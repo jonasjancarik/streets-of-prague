@@ -79,15 +79,23 @@ impl State {
             .reserve_temporary_gpu(bytes)
             .context("traffic signs current/candidate/Queue shared GPU prepayment")
     }
+    fn retained_bytes(gpu_bytes: u64) -> Result<usize> {
+        usize::try_from(gpu_bytes)?.checked_add(2 * 33 * 64)
+            .context("sign uniform Queue bound")
+    }
+    fn split_retired(&mut self, current: u64) -> Result<TemporaryGpu> {
+        let owner = self.gpu.as_mut().context("missing standing sign GPU loan")?;
+        let retired = owner.bytes().checked_sub(Self::retained_bytes(current)?)
+            .context("standing sign retired beyond resident GPU credit")?;
+        owner.split_owned(retired)
+    }
     fn finish_gpu(
         &mut self,
         cache: &Cache<PreparedTile>,
         candidate: &mut TemporaryGpu,
         renderer: &sop_render::Renderer,
     ) -> Result<()> {
-        let retained = usize::try_from(renderer.road_signs_gpu_bytes())?
-            .checked_add(2 * 33 * 64)
-            .context("sign uniform Queue bound")?;
+        let retained = Self::retained_bytes(renderer.road_signs_gpu_bytes())?;
         if self.gpu.is_none() {
             self.gpu = Some(Self::gpu(cache, 0)?);
         }
@@ -190,12 +198,18 @@ impl State {
         let old_gpu = renderer.road_signs_gpu_bytes();
         renderer.retire_road_sign_pages(&live);
         self.pages.retain(|p| live.contains(&p.ticket));
-        if renderer.road_signs_gpu_bytes() < old_gpu {
-            // Removed buffers/atlases can still belong to an earlier submitted
-            // draw. Keep their exact loan until the actual Queue acknowledges.
-            runtime.block_on(renderer.wait_source_preparation())?;
-            let mut candidate = Self::gpu(cache, 0)?;
-            self.finish_gpu(cache, &mut candidate, renderer)?;
+        let current = renderer.road_signs_gpu_bytes();
+        if current < old_gpu {
+            // Shared atlases still held by another page or actor remain in
+            // current. Only the exact difference can follow the old draws.
+            if let Some(cpu) = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES) {
+                let retired = self.split_retired(current)?;
+                crate::streaming::retire_after_submission(renderer, retired, cpu);
+            } else {
+                runtime.block_on(renderer.wait_source_preparation())?;
+                let mut candidate = Self::gpu(cache, 0)?;
+                self.finish_gpu(cache, &mut candidate, renderer)?;
+            }
         }
         // CPU-only constructor/support pages are not standing GPU pages. Their
         // actual Scene tickets still contribute selected physical posts below.
@@ -299,6 +313,7 @@ impl State {
             } else {
                 None
             };
+            let _upload = crate::native_cpu_phase("sign_page_upload");
             let page = runtime.block_on(renderer.prepare_road_sign_page(
                 ticket,
                 p,
@@ -487,6 +502,7 @@ impl State {
             } else {
                 None
             };
+            let _upload = crate::native_cpu_phase("sign_art_upload");
             runtime.block_on(renderer.prepare_retained_sign_art(
                 post.key().source,
                 ids,
@@ -524,7 +540,8 @@ impl State {
                 });
             }
         }
-        if !renderer.road_signs_actors_current(&wanted) {
+        if picture_changed {
+            let _upload = crate::native_cpu_phase("sign_actor_upload");
             let frame = runtime.block_on(renderer.prepare_road_sign_actors(&wanted))?;
             if !physics.publish_sign_posts(
                 epoch,
@@ -602,6 +619,26 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retired_sign_pages_keep_their_charge_until_each_ack() {
+        let total = State::retained_bytes(9600).unwrap();
+        let cache = Cache::<PreparedTile>::new(sop_world::streaming::Budget {
+            tiles: 1, jobs: 1, cpu_bytes: 4096, gpu_bytes: total,
+        }).unwrap();
+        let mut state = State { gpu: cache.reserve_temporary_gpu(total), ..Default::default() };
+        let a = state.split_retired(6400).unwrap();
+        let b = state.split_retired(6300).unwrap();
+        assert_eq!((a.bytes(), b.bytes()), (3200, 100));
+        assert!(state.split_retired(6301).is_err());
+        assert_eq!(cache.gpu_limit(), 0);
+        drop(b);
+        assert_eq!(cache.gpu_limit(), 100);
+        assert!(cache.reserve_temporary_gpu(101).is_none());
+        drop(state);
+        assert_eq!(cache.gpu_limit(), total - 3200);
+        drop(a);
+        assert_eq!(cache.gpu_limit(), total);
+    }
     #[test]
     fn collision_support_does_not_request_standing_sign_art() {
         assert!(!standing_page(Readiness::Collision));

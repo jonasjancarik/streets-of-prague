@@ -40,7 +40,18 @@ pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
 // The two retained loans plus the pinned wgpu SmallVec callback/current/drain
 // capacity overlap. Reserved in the SAME CPU ledger before boxing a callback.
-const RENDER_RETIRE_CPU_BYTES:usize=std::mem::size_of::<(sop_world::streaming::TemporaryGpu,sop_world::streaming::TemporaryCpu)>()+6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
+pub(crate) const RENDER_RETIRE_CPU_BYTES:usize=std::mem::size_of::<(sop_world::streaming::TemporaryGpu,sop_world::streaming::TemporaryCpu)>()+6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
+/// Retire an already funded upload or draw without draining unrelated work.
+/// Queue writes can still be pending even when this camera is never drawn.
+pub(crate) fn retire_after_submission(
+    renderer: &Renderer,
+    gpu: sop_world::streaming::TemporaryGpu,
+    cpu: sop_world::streaming::TemporaryCpu,
+) {
+    debug_assert!(cpu.bytes() >= RENDER_RETIRE_CPU_BYTES);
+    renderer.queue.submit([]);
+    renderer.queue.on_submitted_work_done(move || drop((gpu, cpu)));
+}
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
@@ -1231,8 +1242,7 @@ impl Streaming {
                 self.tram_rails.retire_render(ticket, renderer);
                 self.tram_bed.retire_render(ticket, renderer);
                 renderer.retire_tile(ticket);
-                renderer.queue.submit([]);
-                renderer.queue.on_submitted_work_done(move || { drop(gpu); drop(cpu); });
+                retire_after_submission(renderer, gpu, cpu);
             }
             if let Some((_,ground,_))=&render_union
                 &&self.overlay_ground.accept(&self.cache,ground){

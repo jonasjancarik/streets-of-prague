@@ -162,7 +162,6 @@ impl Effects {
     }
     pub(super) fn update(
         &mut self,
-        queue: &wgpu::Queue,
         traces: &sop_core::police::Tracers,
         spot: Option<Spot>,
     ) -> Result<()> {
@@ -256,10 +255,12 @@ impl Effects {
             self.rows.len() <= COUNT,
             "Source 24 tracer + one watching searchlight envelope"
         );
-        if !self.rows.is_empty() {
-            self.storage.write(queue,bytemuck::cast_slice(&self.rows));
-        }
         Ok(())
+    }
+    pub(super) fn write(&self, queue: &wgpu::Queue) -> bool {
+        if self.rows.is_empty() { return false }
+        self.storage.write(queue, bytemuck::cast_slice(&self.rows));
+        true
     }
     pub(super) fn clear(&mut self) {
         self.rows.clear();

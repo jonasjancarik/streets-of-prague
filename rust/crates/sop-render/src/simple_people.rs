@@ -721,9 +721,20 @@ impl Renderer {
         Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn has_source_people_queue(&self)->bool{self.simple_people.as_ref().is_some_and(|bank|bank.scene.is_some()&&bank.source_queue.is_some())}
+    pub fn has_source_people_queue(&self)->bool{self.simple_people.as_ref().is_some_and(|bank|bank.scene.is_some()&&bank.source_queue.is_some())}
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn mark_source_people_dirty(&self){if let Some(source)=self.simple_people.as_ref().and_then(|bank|bank.source_queue.as_ref()){source.dirty.store(true,std::sync::atomic::Ordering::Release);}}
+    /// Police and aircraft have their own recurring staging credits. Native
+    /// Source draws can share the people fence because the CPU rows stay with
+    /// the current bank until the last camera refresh preceding a draw.
+    pub(crate) fn stage_service_poses(&self) -> bool {
+        #[cfg(not(target_arch="wasm32"))]
+        if self.has_source_people_queue() {
+            self.mark_source_people_dirty();
+            return true;
+        }
+        false
+    }
     /// Native uses one prepaid full-row Queue prefix, flushed once per draw.
     #[cfg(not(target_arch="wasm32"))]
     pub fn poll_source_simple_people(&self)->Result<bool>{
@@ -747,13 +758,16 @@ impl Renderer {
         ensure!(source.pending.load(Ordering::Acquire)==0,"Source simple people prior Queue write is pending");
         source.dirty.store(false,Ordering::Release);
         let mut wrote=self.flush_source_civilian_pose()?;wrote|=self.flush_source_foreground_pose()?;
+        wrote |= self.flush_source_police_bodies();
+        wrote |= self.flush_source_officers();
+        wrote |= self.flush_source_aircraft();
         if !bank.frame.packed.is_empty(){
             let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);wrote=true;
             if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}
         }
         if wrote {
             // The prepaid prefix owns the staging copies, not the resident
-            // buffers. Submit the three pose families together before encoding
+            // buffers. Submit the funded pose families together before encoding
             // shadows and HDR. Their callback can retire staging independently
             // of the render pass. Queue order still places the draw after these
             // writes and before the next frame's writes to the same buffers.

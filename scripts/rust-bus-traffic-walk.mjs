@@ -18,12 +18,35 @@ export function alternatives(from,previous,next){
   }
   return out;
 }
-export function trafficDetours({controlBatch=1}={}){
+// A street entrance projected from the driver's door can lie inside the
+// very car we just left. Walk beside it to the end facing the next leg.
+// Returning to the original projection would walk straight back into it.
+// The caller requests a fresh WalkingWay from the genuine resulting pose.
+export function besideForeground(from,car,way,index){
+  if(index!==0||way.points.length<2||Math.hypot(car.vx,car.vy)>.1)return [];
+  const {length,width}=car.interaction_geometry??{};
+  if(![car.x,car.y,car.h,length,width].every(Number.isFinite)||length<=0||width<=0)return [];
+  const along=[Math.cos(car.h),Math.sin(car.h)],side=[-along[1],along[0]];
+  const project=(point,axis)=>(point[0]-car.x)*axis[0]+(point[1]-car.y)*axis[1];
+  const [first,next]=way.points;
+  if(Math.abs(project(first,along))>length/2+.4||Math.abs(project(first,side))>width/2+.4)return [];
+  const lateral=project(from,side);
+  if(Math.abs(lateral)<width/2||Math.abs(lateral)>width/2+1)return [];
+  const sign=Math.sign(project(next,along)-project(first,along));
+  if(!sign)return [];
+  const ahead=sign*(length/2+1.25)-project(from,along);
+  if(sign*ahead<.5||Math.abs(ahead)>8)return [];
+  const offset=.2*Math.sign(lateral);
+  const a=from.map((v,i)=>v+side[i]*offset);
+  const end=a.map((v,i)=>v+along[i]*ahead);
+  return [{points:[a,end],length:Math.abs(offset)+Math.abs(ahead),offset,along:sign,fresh_route:true}];
+}
+export function trafficDetours({controlBatch=1,foreground=false}={}){
   assert(Number.isInteger(controlBatch)&&controlBatch>=1&&controlBatch<=6,'bounded ordinary bypass control sampling');
   const receipts=[];
   async function onObstruction({call,advance,status,check,mark,way,index}){
     const s=status(),w=s.game.walker,level=s.game.walker_support.level,
-      push=s.crowd?.person_contacts?.mutation_records?.find(m=>m.PlayerPush?.car?.City)?.PlayerPush;
+      push=s.crowd?.person_contacts?.mutation_records?.find(m=>m.PlayerPush?.car?.City||(foreground&&m.PlayerPush?.car==='Foreground'))?.PlayerPush;
     if(!push||level!==0||w.down>0||w.flight!==null||w.perch>.05||Math.abs(w.z)>.05)return false;
     assert(receipts.length<4,'bounded bus local-car detour count exhausted');
     const from=[w.x,w.y],previous=index?way.points[index-1]:[way.from.x,way.from.y],next=way.points[index],
@@ -31,7 +54,9 @@ export function trafficDetours({controlBatch=1}={}){
         source_way:{revision:way.revision,index,previous,next},control_batch_max:controlBatch,candidates:[],selected:null,surface_queries:0,steps:0};
     receipts.push(receipt);const until=Date.now()+30000;
     try{
-      for(const candidate of alternatives(from,previous,next)){
+      const paths=push.car==='Foreground'?besideForeground(from,s.game.car,way,index):alternatives(from,previous,next);
+      if(!paths.length)return false;
+      for(const candidate of paths){
         let a=from,lastHeight=null,refusal=null;
         for(const b of candidate.points){const n=Math.max(1,Math.ceil(distance(a,b)/.2));
           for(let i=0;i<=n&&!refusal;i++){
@@ -65,9 +90,34 @@ export function trafficDetours({controlBatch=1}={}){
       receipt.finish=[status().game.walker.x,status().game.walker.y];return true;
     }finally{mark('bus-local-traffic-obstruction',{...status(),courier_walk:{local_traffic_detour:receipt}});}
   }
-  return{receipts,onObstruction};
+  function contactBlocked(s,way,index){
+    const w=s.game.walker;
+    return foreground&&index===0&&s.game.walker_support.level===0&&w.down<=0&&w.flight===null&&
+      w.perch<=.05&&Math.abs(w.z)<=.05&&
+      s.crowd?.person_contacts?.mutation_records?.some(m=>m.PlayerPush?.car==='Foreground')&&
+      besideForeground([w.x,w.y],s.game.car,way,index).length>0;
+  }
+  return{receipts,onObstruction,contactBlocked};
 }
 export async function selfTest(){
+  const parked={x:-4244.64488,y:2781.05913,h:-1.57153,vx:0,vy:0,interaction_geometry:{length:3.9,width:1.75}};
+  const route={points:[[-4243.63348,2781.05621],[-4244.06,2811.08]]},door=[-4245.88988,2781.05769];
+  const blocked={game:{walker:{x:door[0],y:door[1],z:0,perch:0,flight:null,down:0},walker_support:{level:0},car:parked},
+    crowd:{person_contacts:{mutation_records:[{PlayerPush:{car:'Foreground'}}]}}};
+  const travel=trafficDetours({foreground:true});
+  assert.equal(trafficDetours().contactBlocked(blocked,route,0),false);
+  assert(travel.contactBlocked(blocked,route,0));
+  assert.equal(travel.contactBlocked(blocked,route,1),false);
+  blocked.crowd.person_contacts.mutation_records.length=0;
+  assert.equal(travel.contactBlocked(blocked,route,0),false);
+  const [back]=besideForeground(door,parked,route,0);
+  assert(back.fresh_route&&back.length<4&&back.points.every(([x])=>x<door[0]));
+  assert(back.points.at(-1)[1]>parked.y+3);
+  const reverse={points:[route.points[0],[parked.x,parked.y-20]]};
+  assert(besideForeground(door,parked,reverse,0)[0].points.at(-1)[1]<parked.y-3);
+  assert.deepEqual(besideForeground(door,{...parked,vx:1},route,0),[]);
+  assert.deepEqual(besideForeground(door,parked,route,1),[]);
+  assert.deepEqual(besideForeground(door,parked,{points:route.points.slice().reverse()},0),[]);
   const from=[-4200.97529789949,2211.9033218112613],previous=[-4201.08,2212.49],next=[-4200.69,2208.05],paths=alternatives(from,previous,next);
   assert.equal(paths.length,4);assert(paths.every(p=>p.length<=22&&distance(p.rejoin,next)<1e-8));
   assert(paths[0].points[0][1]>from[1]&&paths[0].points[1][0]>from[0]&&paths[1].points[1][0]<from[0]);

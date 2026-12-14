@@ -7441,6 +7441,7 @@ impl App {
         let mut source_error=None;
         if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
             let runtime=&self.runtime;
+            let _sign_phase = native_cpu_phase("extract_road_signs");
             source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street,held_start_preview).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
@@ -7463,6 +7464,7 @@ impl App {
                     })
             });
         // Same standing catalogue rows are replaced once by the CPU rigid owner.
+        let bin_phase = native_cpu_phase("extract_furniture_bins");
         let bin_picture=self.physics.with_render_poses(u64::from(self.scene_epoch), |rigid| gpu.renderer.update_furniture_bins_with_rigid(
             camera,
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
@@ -7478,10 +7480,12 @@ impl App {
             self.scripted_product_fault.record_error("bin rigid picture",error);
         }
         bin_picture?;
+        drop(bin_phase);
 
         #[cfg(feature="rapier-physics")]
-        if !held_start_preview && let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
+        if !held_start_preview && let Some(stream)=&mut self.streaming{let _pole_phase = native_cpu_phase("extract_wire_poles");let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
+            let _bench_phase = native_cpu_phase("extract_benches");
             self.physics.enable_benches(true);
             let result=if held_start_preview {
                 stream.benches.preview(&stream.cache,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()))
@@ -7738,7 +7742,7 @@ impl App {
             }
             self.window.as_ref().unwrap().request_redraw();return;
         }
-        if self.map_key(key,state,repeat){return;}
+        if self.map_key(key,state,repeat,from_pad){return;}
         if self.transfer.is_open() {
             if state == ElementState::Pressed && !repeat {
                 let transfer_key = match key {
@@ -8032,8 +8036,10 @@ impl App {
         if !delta_y.is_finite() { return Err(native_overhead_zoom::Error::Input); }
         // The start screen's map zooms with the wheel, as the satnav map does.
         if self.start_map_up() {if delta_y!=0.{self.start_map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
+        if self.navigation_map.active(){
+            if self.pointer_panel()!=native_pointer::Panel::None || self.occluded || self.suspended {return Ok(false);}
+            if delta_y!=0.{self.map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
         if !self.overhead_input_available() { return Ok(false); }
-        if self.navigation_map.active(){if delta_y!=0.{self.map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
         self.pad.keyboard_used();
         if self.photo.active() {
             self.photo.wheel(self.scene_epoch,delta_y).map_err(|_|native_overhead_zoom::Error::Input)?;
@@ -8082,6 +8088,10 @@ impl App {
         // Resolve only the visible page before delivering any releases.
         // Panel presses are edge-triggered and cannot also confirm or move.
         let shortcut = frame.panel_shortcut().and_then(|button| match self.visible_panel(focused) {
+            native_pointer::Panel::StartMap => native_satnav_main::pad_map_shortcut(button, true, false),
+            native_pointer::Panel::MapSearch => native_satnav_main::pad_map_shortcut(button, false, true),
+            native_pointer::Panel::None if self.navigation_map.active() =>
+                native_satnav_main::pad_map_shortcut(button, false, false),
             native_pointer::Panel::Help => self.controls_help.pad_shortcut(button),
             native_pointer::Panel::Pause if self.pause_snapshot().operation != native_pause_menu::Operation::Loading =>
                 native_controls_help::pause_shortcut(button),
@@ -9036,7 +9046,7 @@ impl App {
             pointer_layout = gpu.renderer.hud_with_layout(rows, gpu.config.width, gpu.config.height)
                 .filter(|_| !self.pad.using_pad());
         } else if self.navigation_map.active() {
-            let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
+            let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving,self.pad.using_pad());pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.photo.active() {
             let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
             pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
@@ -9083,7 +9093,8 @@ impl App {
             let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),10),gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), gpu.config.width, gpu.config.height)
+                .filter(|_| !self.pad.using_pad());
         } else if self.metro_trip.active() {
             let riding = self.metro_trip.phase() == Some(native_metro_trip::Phase::Ride);
             match self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad()) {
@@ -9259,7 +9270,10 @@ impl App {
         // Police effects and player/patrol aircraft write the same funded
         // bank. Fence both at the end of one packet, including camera replay.
         let full_police = self.police.owner.as_ref().is_some_and(|p| p.full_source());
-        let police_packet = if full_police
+        // Source holds one funded write per family through the same draw
+        // callback. Only immediate renderers need independent refresh packets.
+        let staged_services = self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.has_source_people_queue());
+        let police_packet = if full_police && !staged_services
             && let (Some(stream), Some(gpu)) = (&self.streaming, &self.gpu)
             && let Some(credit) = &gpu.police_credit
         {
@@ -9272,7 +9286,7 @@ impl App {
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_vehicles");
         if let Err(error)=self.refresh_aircraft_view(){self.police.gpu_error=Some(format!("{error:#}"));}
-        if full_police && police_packet.is_none()
+        if full_police && !staged_services && police_packet.is_none()
             && let Some(gpu) = &self.gpu
             && let Err(error) = self.runtime.block_on(gpu.renderer.wait_source_preparation())
         {

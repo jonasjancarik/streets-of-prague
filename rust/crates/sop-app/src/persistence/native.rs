@@ -129,9 +129,13 @@ impl FileStorage {
 
     /// Keep the original file before a game write or New Game would retire an
     /// unsupported slot. The worker serializes mutations for this profile.
-    /// Linking preserves even non-UTF8 and oversize records without reading
-    /// past the storage budget. Recovery files are outside the kv namespace.
-    fn preserve_unreadable_save(&self, key: &str) -> io::Result<Option<Staged>> {
+    /// Recovery names are outside the kv namespace. The filesystem arbitrates
+    /// collisions at publication even when another process wins the name.
+    fn recover_unreadable(
+        &self,
+        key: &str,
+        preserve: impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Option<PathBuf>> {
         match self.get_item(key) {
             Ok(None) => return Ok(None),
             Ok(Some(raw)) if super::decode(&raw).is_ok() => return Ok(None),
@@ -149,16 +153,10 @@ impl FileStorage {
             let recovery = self
                 .root
                 .join(format!("recovered-save-{}-{id}.json", std::process::id()));
-            match self.recover(&source, &recovery) {
+            match preserve(&source, &recovery) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
-                Ok(()) => {
-                    return Ok(Some(Staged {
-                        path: recovery,
-                        file: None,
-                        committed: false,
-                    }));
-                }
+                Ok(()) => return Ok(Some(recovery)),
             }
         }
         Err(io::Error::new(
@@ -166,15 +164,32 @@ impl FileStorage {
             "cannot preserve unreadable save",
         ))
     }
+    fn preserve_unreadable_save(&self, key: &str) -> io::Result<Option<Staged>> {
+        let saved = self.recover_unreadable(key, |source, backup| self.recover(source, backup))?;
+        Ok(saved.map(|path| Staged { path, file: None, committed: false }))
+    }
     /// Explicit slot deletion remains separate from starting a new game.
     pub fn clear_auto_for_new_game(&mut self) -> io::Result<()> {
         let key = super::key("auto");
-        let recovery = self.preserve_unreadable_save(&key)?;
-        self.remove_item(&key)?;
-        if let Some(mut link) = recovery {
-            link.committed = true;
+        #[cfg(windows)]
+        {
+            // New Game has no replacement payload. A single same-directory
+            // rename can preserve an arbitrarily large opaque auto file even
+            // on volumes without links. Never unlink the path after moving it.
+            if self.recover_unreadable(&key, move_new)?.is_some() {
+                return Ok(());
+            }
+            self.remove_item(&key)
         }
-        Ok(())
+        #[cfg(not(windows))]
+        {
+            let recovery = self.preserve_unreadable_save(&key)?;
+            self.remove_item(&key)?;
+            if let Some(mut link) = recovery {
+                link.committed = true;
+            }
+            Ok(())
+        }
     }
     /// Publish a complete new value without replacing any existing key. This
     /// uses same-directory no-replace rename on Windows and a new hard link
@@ -427,6 +442,56 @@ impl Storage for FileStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn new_game_preserves_oversize_auto_without_copying_or_replacing_a_winner() -> io::Result<()> {
+        use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!("move-{}-{}", std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir(&dir)?;
+        let mut store = FileStorage::open_with_limit(&dir, 8)?;
+        let source = store.path("save:auto");
+        let opaque = b"\xffoversize auto\0";
+        fs::write(&source, opaque)?;
+        store.insert_item("save:hand:1", "manual")?;
+        let guard = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&source)?;
+        assert!(store.clear_auto_for_new_game().is_err());
+        assert_eq!(fs::read(&source)?, opaque);
+        assert_eq!(fs::read_dir(&dir)?.count(), 2);
+        drop(guard);
+        store.clear_auto_for_new_game()?;
+        assert_eq!(store.get_item("save:auto")?, None);
+        assert_eq!(store.get_item("save:hand:1")?.as_deref(), Some("manual"));
+        let first = fs::read_dir(&dir)?.map(|e| e.unwrap().path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("recovered-save-")).unwrap();
+        assert_eq!(fs::read(&first)?, opaque);
+        fs::write(&source, b"\xffbad")?;
+        let winner = Cell::new(None);
+        let attempts = Cell::new(0);
+        let recovery = store.recover_unreadable("save:auto", |from, to| {
+            if attempts.get() == 0 {
+                File::create_new(to)?.write_all(b"winner")?;
+                winner.set(Some(to.to_owned()));
+            }
+            attempts.set(attempts.get() + 1);
+            move_new(from, to)
+        })?.unwrap();
+        assert_eq!(attempts.get(), 2);
+        let winner = winner.take().unwrap();
+        assert_eq!(fs::read(&winner)?, b"winner");
+        assert_eq!(fs::read(&recovery)?, b"\xffbad");
+        assert_eq!(store.length()?, 1);
+        store.remove_item("save:hand:1")?;
+        for file in [first, winner, recovery] {
+            fs::remove_file(file)?;
+        }
+        fs::remove_dir(dir)
+    }
 
     #[cfg(windows)]
     #[test]

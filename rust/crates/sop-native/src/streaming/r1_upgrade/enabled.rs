@@ -145,13 +145,7 @@ pub(crate) struct RequiredRender {
     pub charged:bool,
     pub render:bool,
 }
-const RETIRE_CPU:usize=std::mem::size_of::<(TemporaryGpu,TemporaryCpu)>()
-    +6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
-fn retire_after_submission(renderer:&Renderer,gpu:TemporaryGpu,cpu:TemporaryCpu){
-    // Flush writes/BufferInit even on cancellation without a subsequent draw.
-    renderer.queue.submit([]);
-    renderer.queue.on_submitted_work_done(move||drop((gpu,cpu)));
-}
+const RETIRE_CPU:usize=RENDER_RETIRE_CPU_BYTES;
 // A CPU-only opening can leave the render union in the same update as
 // publication. Keep only committed ticket identities, never World owners.
 #[derive(Clone,Copy,serde::Serialize)]

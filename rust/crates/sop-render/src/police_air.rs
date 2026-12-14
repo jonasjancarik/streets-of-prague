@@ -473,7 +473,19 @@ impl Renderer {
             .as_mut()
             .unwrap()
             .effects
-            .update(&self.queue, traces, if self.light_fx.is_some(){None}else{spot})
+            .update(traces, if self.light_fx.is_some(){None}else{spot})?;
+        if !self.stage_service_poses() {
+            self.police_air.as_ref().unwrap().effects.write(&self.queue);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn flush_source_aircraft(&self) -> bool {
+        let Some(ready) = &self.police_air else { return false };
+        let effects = ready.effects.write(&self.queue);
+        if ready.rows.is_empty() { return effects }
+        ready.poses.write(&self.queue, bytemuck::cast_slice(&ready.rows));
+        true
     }
     pub fn police_air_status(&self) -> Option<Status<'_>> {
         self.police_air.as_ref().map(Ready::status)
@@ -508,6 +520,7 @@ impl Renderer {
             self.police_air_ready(source, input.len()),
             "police air complete current owner/capacity"
         );
+        let staged = self.stage_service_poses();
         let ready = self.police_air.as_mut().unwrap();
         for (n, instance) in input.clone().enumerate() {
             let h = instance.pose;
@@ -598,7 +611,7 @@ impl Renderer {
             }
             ready.ids.push(instance.key);
         }
-        if !ready.rows.is_empty() {
+        if !staged && !ready.rows.is_empty() {
             ready.poses.write(&self.queue,bytemuck::cast_slice(&ready.rows));
         }
         ready.sequence = ready

@@ -83,9 +83,9 @@ fn panel_hint(source: &str, out: &mut String) {
         }
         "UP DOWN SELECT - ENTER CHOOSE" => "DPAD/LS SELECT - A CHOOSE",
         "ŠIPKY VÝBĚR - ENTER ZVOLIT" => "DPAD/LS VÝBĚR - A ZVOLIT",
-        "UP DOWN SELECT - ENTER CHOOSE | F1 HELP" => "DPAD/LS SELECT - A CHOOSE | X HELP",
+        "UP DOWN SELECT - ENTER CHOOSE | F1 HELP" => "DPAD/LS SELECT  A CHOOSE  X HELP  L3 MAP",
         "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT | F1 NÁPOVĚDA" => {
-            "DPAD/LS VÝBĚR - A POTVRDIT | X NÁPOVĚDA"
+            "DPAD/LS VÝBĚR  A POTVRDIT  X NÁPOVĚDA  L3 MAPA"
         }
         "ESC RESUME - F10 SOUND - F11 CAMERA | L ČEŠTINA" =>
             "B RESUME | LB SOUND | RB CAMERA | Y ČEŠTINA",
@@ -274,7 +274,7 @@ mod tests {
             let input = [menu, help, menu, difficulty].map(String::from);
             let rows = hints.panel(&input, true, 1);
             assert_eq!(rows[0], menu);
-            assert!(rows[1].contains("X "));
+            assert!(rows[1].contains("X ") && rows[1].contains("L3 MAP"));
             for key in ["B ", "LB ", "RB ", "Y "] { assert!(rows[2].contains(key)); }
             assert!(rows[3].starts_with("VIEW ") && !rows[3].contains("V/"));
             assert!(rows.iter().all(|l| l.chars().count() <= 48));

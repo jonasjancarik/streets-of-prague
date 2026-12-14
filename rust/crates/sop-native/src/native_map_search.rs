@@ -56,8 +56,12 @@ pub struct Finished {
     _memory: Option<GraphMemory>,
     _request: Option<Request>,
 }
+// Local street matching folds diacritics. Include address numbers, spaces
+// and decimal coordinates without growing the retained HUD or input buffers.
+const PAD_KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyz 0123456789-/.,";
 #[derive(Default)]
 pub struct State {
+    pad_index: usize,
     scope: Option<Arc<Scope>>,
     active: bool,
     query: String,
@@ -186,6 +190,7 @@ impl State {
             *self = fresh;
         }
         self.active = true;
+        self.pad_index = 0;
         self.selected = None;
         self.preedit.clear();
         self.composing = false;
@@ -465,7 +470,16 @@ impl State {
         }
         true
     }
-    pub fn rows(&mut self, lang: Lang) -> &[String; ROWS] {
+    fn pad_at(&self, offset: i32) -> usize {
+        (self.pad_index as i32 + offset).rem_euclid(PAD_KEYS.len() as i32) as usize
+    }
+    pub fn pad_shift(&mut self, delta: i32) {
+        self.pad_index = self.pad_at(delta);
+    }
+    pub fn pad_char(&self) -> char {
+        char::from(PAD_KEYS[self.pad_index])
+    }
+    pub fn rows(&mut self, lang: Lang, pad: bool) -> &[String; ROWS] {
         let cs = lang == Lang::Cs;
         for r in &mut self.rows {
             r.clear();
@@ -557,6 +571,13 @@ impl State {
                     "Search text is too long."
                 }
             }
+            _ if pad && !self.composing => {
+                if cs {
+                    "Nahoru/dolů volí výsledek. Bez volby A hledá adresu online."
+                } else {
+                    "Up/down selects a match. With none selected A searches online."
+                }
+            }
             _ => {
                 if cs {
                     "Psaní hledá v místních názvech; Enter hledá adresu."
@@ -569,6 +590,21 @@ impl State {
         for (i, hit) in self.hits.iter().enumerate() {
             self.rows[i + 3].push_str(if self.selected == Some(i) { "> " } else { "  " });
             self.rows[i + 3].extend(hit.label.chars().take(60));
+        }
+        if pad && !self.composing {
+            self.rows[11].push_str("< ");
+            for offset in -3..=3 {
+                let key = char::from(PAD_KEYS[self.pad_at(offset)]);
+                if offset == 0 { self.rows[11].push('['); }
+                self.rows[11].push(if key == ' ' { '_' } else { key });
+                if offset == 0 { self.rows[11].push(']'); }
+            }
+            self.rows[11].push_str(if cs {
+                " > LB/RB SKOK  X PSÁT  Y MAZAT  A OK  B MAPA"
+            } else {
+                " > LB/RB SKIP  X TYPE  Y ERASE  A OK  B MAP"
+            });
+            return &self.rows;
         }
         self.rows[11].push_str(if cs {
             "ŠIPKY VOLBA  ENTER VYBRAT/HLEDAT  ESC MAPA"
@@ -591,7 +627,7 @@ impl State {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"active":self.active,"query":self.query,"selected":self.selected,"names":self.names.as_ref().map(|n|n.data.rows.len()),"names_bytes":self.names.as_ref().map(|n|n.data.retained_bytes()),"loading_names":self.names_pending.is_some(),"pending":self.pending.is_some(),"hits":self.hits.iter().map(|h|serde_json::json!({"name":h.label,"point":h.point,"geographic":h.geographic})).collect::<Vec<_>>(),"note":self.note,"endpoint":self.endpoint,"attribution":data::ADDRESS_ATTRIBUTION,"client_version":env!("CARGO_PKG_VERSION"),"source_lookup":"dev.ts","native_action":"select_existing_map_then_confirm_satnav"})
+        serde_json::json!({"active":self.active,"query":self.query,"pad_char":self.pad_char(),"selected":self.selected,"names":self.names.as_ref().map(|n|n.data.rows.len()),"names_bytes":self.names.as_ref().map(|n|n.data.retained_bytes()),"loading_names":self.names_pending.is_some(),"pending":self.pending.is_some(),"hits":self.hits.iter().map(|h|serde_json::json!({"name":h.label,"point":h.point,"geographic":h.geographic})).collect::<Vec<_>>(),"note":self.note,"endpoint":self.endpoint,"attribution":data::ADDRESS_ATTRIBUTION,"client_version":env!("CARGO_PKG_VERSION"),"source_lookup":"dev.ts","native_action":"select_existing_map_then_confirm_satnav"})
     }
 }
 /// Native's validated endpoint, then the shared Source/Native request
@@ -759,6 +795,30 @@ impl Rate {
 mod tests {
     use super::*;
     use sop_core::network::{GraphBudget, GraphLimits};
+    #[test]
+    fn pad_alphabet_wraps_and_keeps_keyboard_ime_and_attribution() {
+        let mut s = State::default();
+        for lang in [Lang::Cs, Lang::En] {
+            for _ in 0..PAD_KEYS.len() {
+                let key = s.pad_char();
+                let rows = s.rows(lang, true);
+                assert!(rows[0].contains("OpenStreetMap"));
+                assert!(rows[11].contains(&format!("[{}]", if key == ' ' { '_' } else { key })));
+                assert!(rows.iter().all(|row| row.chars().count() <= 64 && row.len() <= 256));
+                assert!(rows[11].chars().count() <= 64 && rows[11].len() <= 256);
+                s.pad_shift(-6);
+                s.pad_shift(6);
+                assert_eq!(s.pad_char(), key);
+                s.pad_shift(-1);
+            }
+            assert_eq!(s.pad_char(), 'a');
+            assert!(s.rows(lang, false)[11].contains("ENTER"));
+            s.composing = true;
+            assert!(s.rows(lang, true)[11].contains("ENTER"));
+            s.composing = false;
+        }
+    }
+
     fn actual() -> (Arc<MapIndex>, Vec<u8>) {
         let root = std::env::var_os("SOP_TEST_DATA")
             .map(std::path::PathBuf::from)
@@ -797,6 +857,16 @@ mod tests {
         let retained = s.names.as_ref().unwrap().data.retained_bytes();
         assert_eq!(retained, 666925);
         assert_eq!(budget.usage().bytes, owner + retained);
+        // Use the ordinary local matcher and preserve the folded Czech label.
+        for shift in [13, -13, 17, -3, -11, 10, -5] {
+            s.pad_shift(shift);
+            let mut glyph = [0; 4];
+            s.text(s.pad_char().encode_utf8(&mut glyph)).unwrap();
+        }
+        assert_eq!(s.query, "narodni");
+        assert!(s.hits.iter().any(|h| h.label.as_ref() == "Národní"));
+        assert!(s.pending.is_none());
+        s.clear().unwrap();
         s.text("Narodni").unwrap();
         assert!(s.hits.iter().any(|h| h.label.as_ref() == "Národní"));
         s.clear().unwrap();
@@ -810,7 +880,7 @@ mod tests {
         assert!(!chosen.geographic);
         for lang in [Lang::En, Lang::Cs] {
             assert!(
-                s.rows(lang)
+                s.rows(lang, false)
                     .iter()
                     .all(|r| r.chars().count() <= 64 && r.len() <= 256)
             );

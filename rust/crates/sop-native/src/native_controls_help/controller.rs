@@ -11,6 +11,7 @@ pub(crate) fn pause_shortcut(button: u32) -> Option<KeyCode> {
         4 => KeyCode::F10,
         5 => KeyCode::F11,
         8 => KeyCode::KeyD,
+        10 => KeyCode::KeyN,
         _ => return None,
     })
 }
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn pause_and_help_bind_only_the_visible_panel_in_both_languages() {
         for (button, key) in [(2, KeyCode::F1), (3, KeyCode::KeyL), (4, KeyCode::F10),
-            (5, KeyCode::F11), (8, KeyCode::KeyD)] {
+            (5, KeyCode::F11), (8, KeyCode::KeyD), (10, KeyCode::KeyN)] {
             assert_eq!(pause_shortcut(button), Some(key));
         }
         let mut panel = Panel::default();

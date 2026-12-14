@@ -3,11 +3,33 @@ use crate::{App, GroundView, native_navigation_map::Action};
 use anyhow::{Context, Result, ensure};
 use sop_core::satnav::Contact;
 use winit::{event::ElementState, keyboard::KeyCode};
+/// Only special actions on the visible map. Stick, D-pad, A and B already
+/// arrive through the shared panel path. Search owns its own editing keys.
+pub(super) fn pad_map_shortcut(button: u32, start: bool, search: bool) -> Option<KeyCode> {
+    if search {
+        return match button {
+            2 => Some(KeyCode::Insert),
+            3 => Some(KeyCode::Backspace),
+            4 => Some(KeyCode::PageUp),
+            5 => Some(KeyCode::PageDown),
+            _ => None,
+        };
+    }
+    match button {
+        4 => Some(KeyCode::Minus),
+        5 => Some(KeyCode::Equal),
+        2 if !start => Some(KeyCode::Space),
+        3 if !start => Some(KeyCode::KeyK),
+        8 if !start => Some(KeyCode::KeyF),
+        _ => None,
+    }
+}
 impl App {
     pub(super) fn map_available(&self) -> bool {
-        self.overhead_input_available()
-            && !self.game.paused
-            && !self.photo.active()
+        self.overhead_input_available() && !self.game.paused && self.map_activity_ready()
+    }
+    fn map_activity_ready(&self) -> bool {
+        !self.photo.active()
             && !self.metro_trip.active()
             && !self.missions.as_ref().is_some_and(|m| m.dialog_active())
             && self.recovery.pending.is_none()
@@ -19,6 +41,9 @@ impl App {
                 .is_some_and(|g| g.renderer.source_scene().is_some())
     }
     pub(super) fn map_action(&mut self, action: Action) -> Result<()> {
+        self.apply_map_action(action, false)
+    }
+    fn apply_map_action(&mut self, action: Action, pause_key: bool) -> Result<()> {
         if self.navigation_map.search_active() {
             ensure!(matches!(action, Action::Close), "close place search first");
         }
@@ -28,7 +53,7 @@ impl App {
         }
         if matches!(action, Action::Open) && !self.navigation_map.active() {
             ensure!(
-                self.map_available(),
+                self.map_available() || pause_key,
                 "Map is unavailable during the current view or activity"
             );
             let stream = self.streaming.as_ref().unwrap();
@@ -108,9 +133,9 @@ impl App {
         }
         Ok(accepted)
     }
-    pub(super) fn map_key(&mut self, key: KeyCode, state: ElementState, repeat: bool) -> bool {
+    pub(super) fn map_key(&mut self, key: KeyCode, state: ElementState, repeat: bool, from_pad: bool) -> bool {
         if self.navigation_map.search_active() {
-            return self.map_search_key(key, state, repeat);
+            return self.map_search_key(key, state, repeat, from_pad);
         }
         if self.navigation_map.active()
             && !self.start_map_up()
@@ -127,8 +152,17 @@ impl App {
             if key != KeyCode::KeyN || state != ElementState::Pressed || repeat {
                 return false;
             }
-            if let Err(error) = self.map_action(Action::Open) {
+            // A pad shortcut already passed the focused visible-panel check.
+            let pause_key = self.pause_menu.is_open()
+                && self.map_from_pause_available(from_pad || self.input_focused);
+            if let Err(error) = self.apply_map_action(Action::Open, pause_key) {
                 tracing::debug!(%error,"map opening refused");
+            }
+            return true;
+        }
+        if key == KeyCode::Space && state == ElementState::Pressed && !repeat {
+            if let Err(error) = self.pick_map_centre() {
+                tracing::debug!(%error, "map centre selection unavailable");
             }
             return true;
         }
@@ -155,6 +189,26 @@ impl App {
             }
         }
         true
+    }
+    fn map_from_pause_available(&self, focused: bool) -> bool {
+        use crate::native_pause_menu::{Notice, Operation};
+        self.game.paused && self.visible_panel(focused) == crate::native_pointer::Panel::Pause
+            && !self.suspended && !self.occluded && self.mvp.is_some()
+            && self.pause_snapshot().operation != Operation::Loading
+            && !matches!(self.pause_menu.status().notice, Notice::ConfirmNew | Notice::ConfirmReturn)
+            && !self.transfer.is_open() && !self.transfer.busy()
+            && self.map_activity_ready()
+    }
+    fn pick_map_centre(&mut self) -> Result<()> {
+        let stream = self.streaming.as_ref().context("map navigation owner absent")?;
+        self.navigation_map.pick_centre(
+            &stream.coverage, &stream.navigation, self.pause_menu.status().language,
+        )?;
+        self.refresh(0.);
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        Ok(())
     }
     pub(super) fn update_satnav(&mut self, dt: f64) {
         if self.metro_trip.active() {
@@ -256,5 +310,39 @@ impl App {
                 .and_then(|g| g.renderer.navigation_map_status())
         );
         v
+    }
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+    #[test]
+    fn search_start_and_live_map_own_disjoint_pad_actions() {
+        for button in 0..16 {
+            assert_eq!(pad_map_shortcut(button, false, true), match button {
+                2 => Some(KeyCode::Insert),
+                3 => Some(KeyCode::Backspace),
+                4 => Some(KeyCode::PageUp),
+                5 => Some(KeyCode::PageDown),
+                _ => None,
+            });
+            let start = pad_map_shortcut(button, true, false);
+            let live = pad_map_shortcut(button, false, false);
+            match button {
+                4 => assert_eq!((start, live), (Some(KeyCode::Minus), Some(KeyCode::Minus))),
+                5 => assert_eq!((start, live), (Some(KeyCode::Equal), Some(KeyCode::Equal))),
+                2 => assert_eq!((start, live), (None, Some(KeyCode::Space))),
+                3 => assert_eq!((start, live), (None, Some(KeyCode::KeyK))),
+                8 => assert_eq!((start, live), (None, Some(KeyCode::KeyF))),
+                _ => assert_eq!((start, live), (None, None)),
+            }
+        }
+        let mut map = crate::native_navigation_map::State::default();
+        for lang in [sop_app::persistence::preferences::Lang::En, sop_app::persistence::preferences::Lang::Cs] {
+            let pad = map.rows(lang, true, true);
+            assert!(pad[3].starts_with("X ") && pad[4].contains("Y ") && pad[5].contains("LB/RB"));
+            let keys = map.rows(lang, false, false);
+            assert!(keys[4].contains("ENTER") && !keys[5].contains("LB/RB"));
+        }
     }
 }

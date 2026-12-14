@@ -55,7 +55,17 @@ export function walkingCruiseSteps(s,point,{goal=point,stalled=0,waypointRadius=
   const nearGoal=distance(s,goal)<=14,reserve=d<3||nearGoal?waypointRadius:2;
   return Math.max(1,Math.min(nearGoal?6:60,Math.floor((d-reserve)/speed*60)));
 }
-export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null,interrupted=()=>null,waypointRadius=.2,pace='walk'}){
+// A guide can leave a stop between ordinary controls. Request a new
+// WalkingWay on material displacement, with finer feedback near the goal.
+// A finished route can only continue toward a genuinely moved target.
+function followPoint(walker,previous,current,finished){
+  assert(Array.isArray(current)&&current.length===2&&current.every(Number.isFinite),'missing live walking target');
+  const moved=Math.hypot(current[0]-previous[0],current[1]-previous[1]);
+  const gap=Math.hypot(walker.x-previous[0],walker.y-previous[1]);
+  const threshold=finished ? .2 : Math.min(20,Math.max(2,gap*.25));
+  return moved>threshold ? [...current] : null;
+}
+export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,movingGoal=null,onObstruction=null,contactBlocked=null,stepAllowance=null,interrupted=()=>null,waypointRadius=.2,pace='walk'}){
   assert(Number.isFinite(waypointRadius)&&waypointRadius>=.2&&waypointRadius<=1,'bounded ordinary intermediate-node steering radius');
   assert(['walk','run'].includes(pace),'ordinary walking or running controls required');
   let s=await call({op:'status'}),way,index=0,steps=0,queries=0,readyPaths=0,stalled=0,best=Infinity,obstructionTried=false;
@@ -77,6 +87,10 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       if(reason){
         mark(`courier-${label}-walking-interrupted`,{...s,courier_walk_interruption:reason});
         return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock,interrupted:reason};
+      }
+      if(movingGoal&&way){
+        const target=followPoint(s.game.walker,goal,movingGoal(s),index>=way.points.length);
+        if(target){goal=target;way=undefined;}
       }
       if(!way||way.revision!==s.navigation.revision){
         assert(queries<1200&&readyPaths<64,'bounded walking query/readiness budget exhausted');
@@ -108,7 +122,10 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       const count=walkingCruiseSteps(s,point,{goal,stalled,waypointRadius:index+1<way.points.length?waypointRadius:.2});
       await advance(pace==='run'?{throttle:1,run:true}:{throttle:d<1?.4:.8,run:d>3&&distance(s,goal)>14},count);
       if(d<best-.05){best=d;stalled=0;}else stalled+=count;
-      if(onObstruction&&!obstructionTried&&stalled>=90){
+      // A caller can prove a specific contact from the ordinary post-step
+      // readback. Keep the existing timeout for every unclassified stall.
+      if(onObstruction&&!obstructionTried&&(stalled>=90||
+          (stalled>=8&&contactBlocked?.(s,way,index)))){
         obstructionTried=true;
         if(await onObstruction({call,advance:async(input,count=1)=>{await advance(input,count);return s;},status:()=>s,check,mark,way,index})){
           detours.push({point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock});
@@ -123,6 +140,13 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
   return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,batching,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
 }
 export async function selfTest(){
+  const at={x:1,y:0};
+  assert.equal(followPoint(at,[120,0],[130,0],false),null);
+  assert.deepEqual(followPoint(at,[120,0],[100,1],false),[100,1]);
+  assert.deepEqual(followPoint(at,[2,0],[5,0],false),[5,0]);
+  assert.equal(followPoint(at,[2,0],[2,0],true),null);
+  assert.deepEqual(followPoint(at,[2,0],[2.5,0],true),[2.5,0]);
+  assert.throws(()=>followPoint(at,[2,0],[NaN,0],false));
   const prior={points:[[0,0],[4,0],[8,0]]},next={points:[[1,0],[4,0],[8,0]]};
   assert.equal(continuedWalkIndex(prior,1,next,{x:2,y:0},.2),1);
   assert.equal(continuedWalkIndex(prior,1,next,{x:2,y:1},.2),0);

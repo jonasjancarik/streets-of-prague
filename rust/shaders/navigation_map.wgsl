@@ -17,6 +17,14 @@ fn segment_distance(p:vec2<f32>,a:vec2<f32>,b:vec2<f32>)->f32{let d=b-a;return l
 @fragment fn paper(o:Out)->@location(0) vec4<f32> {return colour(vec3(236.,228.,214.)/255.,1.);}
 @fragment fn stroke(o:Out)->@location(0) vec4<f32>{if(!inside(o.clip.xy)){discard;}let a=clamp(map.settings.x*map.extent.z*.5+.5-segment_distance(o.clip.xy,o.a,o.b),0.,1.)*map.colour.w;if(a<=0.){discard;}return colour(map.colour.xyz,a);}
 @fragment fn markers(o:Out)->@location(0) vec4<f32>{let p=o.clip.xy;if(!inside(p)){discard;}let dpr=map.extent.z;let ink=vec3(20.,13.,12.)/255.;
+    // The map centre is a selectable point with either keys or a pad.
+    // Leave the actor, waypoint and road underneath fully visible.
+    let delta=abs((p-map.rect.xy-map.rect.zw*.5)/dpr);
+    let along=max(delta.x,delta.y);
+    let across=min(delta.x,delta.y);
+    if(along>=13. && along<23. && across<2.){
+        return colour(select(vec3(1.),ink,along>=14. && along<22. && across<1.),1.);
+    }
     let d=length(p-pixel(map.actor.xy));if(d<7.*dpr){return colour(select(ink,vec3(1.),d<5.*dpr),1.);}
     if(map.pin.z>0.){let at=pixel(map.pin.xy);let dot=length(p-at);if(dot<7.*dpr){return colour(select(ink,vec3(200.,36.,29.)/255.,dot<5.*dpr),1.);}
         if(abs(p.x-at.x)<.7*dpr&&abs(p.y-at.y)<12.*dpr||abs(p.y-at.y)<.7*dpr&&abs(p.x-at.x)<12.*dpr){return colour(ink,1.);}}

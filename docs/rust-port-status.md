@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R465 staged vehicle poses, map controls and autosave recovery (14 Dec)
+
+R464 opt3 e6fc4a36 remains private. On fixed High DX12 FIFO at rainy Lidická, 960×640, 10 s warmup and 30 s sample, R463 → R464 fell from 51.20 to 40.06 ticks/s and 25.10 to 21.40 FPS. Frame p95 rose from 62.63 to 87.47 ms and profiled CPU work including waits and held redraws, excluding acquisition, from 19.01 to 21.10 ms/tick. Traced world work fell from 7.58 to 7.41 ms/tick and Rapier solve from 1.28 to 1.22. GPU encoder time rose from 8.48 to 9.21 ms/frame. Physical cars ended at 66 → 57, parked origins 31 → 21, awake 13 → 10, slow awake 9 → 7. Adjacent sampled handle changes were 2/586 → 4/556, wakes 18 → 15, with no Motion or Scene fault.
+
+R464 passed the full 18-family/eight-bank wet estate drive, braking from 24 km/h in 107 ticks, GPU recovery with 304 identical spray rows, walk, frozen controller menus, save, menu and fresh reload, both exits zero. Near umbrella poses and shadow counts matched across recovery. Kampa reached 1,081 civilians, then the walking observer tried to cross the parked player car. Its optional bypass now checks contact and ground, walks around the car and re-queries the real route, including when a guide moves.
+
+Police upload waits cost 5.47 s of the sample. R465 defers native police and aircraft writes until the funded Source draw submission. Retired sign pages keep their exact credit through the queue callback. Controller users can open the map from pause, aim, zoom and enter search text. Windows New Game can preserve an oversized unreadable autosave by no-replace rename. Replacement writes still require links for oversized recovery. The real linkless-volume check remains open.
+
+The six-tile native tram support test installs all 59 layers under the 192 MiB shape budget. Three older shared-profile assertions remain unresolved for the north and west conversion totals and the six-tile historical shape floor. No thresholds changed. R462 remains delivered pending qualification.
+
 ## R464 passage readiness, pose uploads, vehicles and controller menus (14 Dec)
 
 R463 opt3 62779ffc stayed private. Matched High DX12 FIFO at rainy Lidická, 960×640, 10 s warmup and 30 s sample, R462 → R463. Ticks/s 49.72 → 51.20, FPS 23.47 → 25.10, frame p95 64.85 → 62.63 ms. All traced world steps cost 9.02 → 7.58 ms/tick. Profiled CPU work including waits and held redraws but excluding acquisition rose 14.72 → 19.01 ms/tick. Held redraws 126 → 1,030 and police packet waits took 5.76 s. Four-wheelers 18 → 68 vs 37 → 66, ending with 30 vs 31 parking-origin, 15 vs 13 awake, 12 vs 9 awake below 0.1 m/s. Adjacent parked handle changes 1/661 vs 2/586, sampled wakes 14 vs 18. No recorded Motion or Scene fault.

@@ -1149,6 +1149,21 @@ impl Renderer {
             "police person update model owner mismatch"
         );
         ready.frame.prepare_counted(source, instances,count)?;
+        if !self.stage_service_poses() {
+            self.write_officer_pose(member);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn flush_source_officers(&self) -> bool {
+        let mut wrote = false;
+        for member in 0..self.police_people.len() {
+            wrote |= self.write_officer_pose(member);
+        }
+        wrote
+    }
+    fn write_officer_pose(&self, member: usize) -> bool {
+        let Some(ready) = &self.police_people[member] else { return false };
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
             let writes=ready.pose.write(&self.queue,bytes);
@@ -1157,8 +1172,9 @@ impl Renderer {
                 uploads.0 += bytes.len() as u64;
                 uploads.1 += writes;
             }
+            return true;
         }
-        Ok(())
+        false
     }
     pub fn clear_police_people(&mut self) {
         for ready in self.police_people.iter_mut().flatten() {

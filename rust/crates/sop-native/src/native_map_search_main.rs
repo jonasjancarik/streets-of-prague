@@ -140,6 +140,7 @@ impl App {
         key: KeyCode,
         state: ElementState,
         repeat: bool,
+        from_pad: bool,
     ) -> bool {
         if !self.navigation_map.search_active() || key == KeyCode::F5 {
             return false;
@@ -147,7 +148,31 @@ impl App {
         if state != ElementState::Pressed {
             return true;
         }
+        let search = self.navigation_map.search_mut().unwrap();
+        if search.composing() {
+            return true;
+        }
+        if from_pad {
+            let shift = match key {
+                KeyCode::ArrowLeft => -1,
+                KeyCode::ArrowRight => 1,
+                KeyCode::PageUp => -6,
+                KeyCode::PageDown => 6,
+                _ => 0,
+            };
+            if shift != 0 {
+                search.pad_shift(shift);
+                self.refresh(0.);
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+                return true;
+            }
+        }
         let input = match key {
+            KeyCode::Insert if from_pad && !repeat => Some(Input::Text {
+                value: search.pad_char().to_string(),
+            }),
             KeyCode::Escape if !repeat => Some(Input::Close),
             KeyCode::Enter if !repeat => Some(Input::Submit),
             KeyCode::ArrowDown => Some(Input::Next),
@@ -189,6 +214,7 @@ impl App {
                 true
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
+                self.pad.keyboard_used();
                 if text.len() > native_map_search::QUERY_LIMIT {
                     self.navigation_map.search_mut().unwrap().input_limit();
                     self.refresh(0.);
@@ -205,6 +231,7 @@ impl App {
                 true
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed { self.pad.keyboard_used(); }
                 if let PhysicalKey::Code(key) = event.physical_key {
                     if key == KeyCode::F5 {
                         return false;
@@ -222,7 +249,7 @@ impl App {
                             | KeyCode::ArrowDown
                             | KeyCode::Backspace
                     ) {
-                        return self.map_search_key(key, event.state, event.repeat);
+                        return self.map_search_key(key, event.state, event.repeat, false);
                     }
                     if event.state == ElementState::Pressed
                         && !self.navigation_map.search().unwrap().composing()

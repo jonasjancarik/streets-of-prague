@@ -608,6 +608,13 @@ impl Renderer {
         ensure!(ready.owns(s), "police picture asset mismatch");
         let ready = self.police_cars.as_mut().unwrap();
         ready.frame.prepare(camera, aspect, input)?;
+        if !self.stage_service_poses() {
+            self.flush_source_police_bodies();
+        }
+        Ok(())
+    }
+    pub(crate) fn flush_source_police_bodies(&self) -> bool {
+        let Some(ready) = &self.police_cars else { return false };
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
             let mut calls=ready.instances.write(&self.queue,bytes);
@@ -620,8 +627,9 @@ impl Renderer {
                 uploads.0 += (bytes.len()+external.len()+dents.len()+ready.frame.beacons.len()*size_of::<beacons::Beacon>()) as u64;
                 uploads.1 += calls;
             }
+            return true;
         }
-        Ok(())
+        false
     }
     pub fn clear_police_cars(&mut self) {
         // Clear coupled donors too: a cleared/replaced body cannot retain a driver.
@@ -629,6 +637,9 @@ impl Renderer {
             d.clear_draws();
         }
         if let Some(r) = &mut self.police_cars {
+            r.frame.packed.clear();
+            r.frame.external.clear();
+            r.frame.dents.clear();
             r.frame.status.visible=0;r.frame.status.bodies=[0;4];r.frame.status.plates.clear();r.frame.status.beacon_lamps=0;r.frame.beacons.clear();
             for range in &mut r.frame.ranges {
                 *range = 0..0;

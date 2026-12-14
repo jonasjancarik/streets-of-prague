@@ -463,9 +463,9 @@ impl State {
         self.dirty = true;
         Ok(accepted)
     }
-    pub fn rows(&mut self, lang: Lang, walking: bool) -> &[String] {
+    pub fn rows(&mut self, lang: Lang, walking: bool, pad: bool) -> &[String] {
         if self.search_active() {
-            return self.prepared.as_mut().unwrap().search.rows(lang);
+            return self.prepared.as_mut().unwrap().search.rows(lang, pad);
         }
         let cs = lang == Lang::Cs;
         for r in &mut self.rows {
@@ -518,18 +518,19 @@ impl State {
                         "Pick a spot inside Prague."
                     }
                 }
-                _ => {
-                    if cs {
-                        "Kliknutím vyberete místo."
-                    } else {
-                        "Click a street to choose a destination."
-                    }
-                }
+                _ if pad && cs => "X VYBRAT STŘED MAPY",
+                _ if pad => "X PICK MAP CENTRE",
+                _ if cs => "Kliknutím nebo mezerníkem vyberete místo.",
+                _ => "Click a street or press Space to pick the centre.",
             },
         );
         write(
             &mut self.rows[4],
-            if cs {
+            if pad && cs {
+                "A POTVRDIT  Y UKONČIT NAVIGACI  B ZPĚT"
+            } else if pad {
+                "A CONFIRM  Y STOP NAVIGATING  B BACK"
+            } else if cs {
                 "ENTER POTVRDIT  K UKONČIT NAVIGACI  ESC ZPĚT"
             } else {
                 "ENTER CONFIRM  K STOP NAVIGATING  ESC BACK"
@@ -537,7 +538,11 @@ impl State {
         );
         write(
             &mut self.rows[5],
-            if cs {
+            if pad && cs {
+                "DPAD/LS POSUN  LB/RB ZOOM  VIEW HLEDÁNÍ"
+            } else if pad {
+                "DPAD/LS PAN  LB/RB ZOOM  VIEW SEARCH"
+            } else if cs {
                 "ŠIPKY POSUN  +/- PŘIBLÍŽIT    F HLEDAT MÍSTO"
             } else {
                 "ARROWS PAN  +/- ZOOM    F FIND A PLACE"

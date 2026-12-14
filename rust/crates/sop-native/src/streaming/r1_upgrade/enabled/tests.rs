@@ -59,6 +59,83 @@ fn joined_border_invoice(p: &sop_world::tile_job::PreparedTile) -> usize {
     vertex_bytes + index_bytes + headers
 }
 
+fn joined_tile(
+    files: &Files,
+    index: &Arc<MapIndex>,
+    sources: &Arc<TileSources>,
+    catalogue: &Arc<sop_world::native_bins::Catalogue>,
+    id: TileId,
+    available: usize,
+    capture: bool,
+) -> sop_world::tile_job::PreparedTile {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let mut bytes=ready(TileBytes::fetch(files,index,id)).unwrap().with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_worker_budget(if capture{WorkerBudget::generated_within(available).unwrap()}else{WorkerBudget::Generated}).with_roof_clutter(false)
+        .with_standing_request(sop_world::standing_trees::Request::Requested).with_static_tram_request(sop_world::static_tram::Request::Requested)
+        .with_land_use_request(sop_world::land_use::Request::Requested).with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+        .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+    if capture{bytes=bytes.with_ground_spacing(sop_world::ground_quality::Spacing{fine:4.,flat:8.}).unwrap();}
+    ready(bytes.fetch_shell(files,index,sop_world::building_shell::Request::Requested));ready(bytes.fetch_ground_relief(files,index));
+    ready(bytes.fetch_traffic_signs(files,index,sources,Default::default(),&||false)).unwrap();
+    if capture{bytes.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap()}
+    else{bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap()}
+}
+
+// Keep the shared geometry receipts independent. The native worker also
+// captures terrain topology, receives its own temporary loan and cooks with
+// source-specific limits before handing retained shapes to the live scene.
+#[test]
+fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
+    use crate::native_physics as r2;
+    use sop_world::models::furniture_bins::PreparedBins;
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let assets = Arc::new(r2::bins::Assets::prepare(Arc::new(PreparedBins::prepare().unwrap())).unwrap());
+    let limits = r2::Limits {
+        props: r2::NATIVE_R2_PROP_CAPACITY,
+        chunks: r2::NATIVE_R2_SOURCE_CHUNKS,
+        shape_bytes: r2::NATIVE_R2_SHAPE_BYTES,
+        ..Default::default()
+    };
+    let mut scene = r2::Scene::new_with_memory_profile(
+        3, index.clone(), assets, limits, r2::SceneMemoryProfile::NativeFullCityCache49,
+    ).unwrap();
+    scene.configure_r2_budget().unwrap();
+    let mut home_shapes = 0;
+    let mut shapes = 0;
+    let mut layers = 0;
+    for tile in [TileId(52,61), TileId(51,61), TileId(51,60), TileId(52,62), TileId(52,60), TileId(51,62)] {
+        let captured = joined_tile(&files, &index, &sources, &catalogue, tile, 256_826_749, true);
+        let source = captured.physics.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(source.tile(), tile);
+        assert_eq!(source.capture_profile(), sop_world::ground_work::Profile::NativeFullCityCache49);
+        let cooked = r2::Cooked::prepare(source, r2::CookLimits::for_source(source), || false).unwrap();
+        let stats = cooked.stats();
+        match tile {
+            TileId(52,61) => home_shapes = stats.shape_reservation_bytes,
+            TileId(51,61) | TileId(52,62) => {
+                assert!(home_shapes + stats.construction_live_peak_bytes > 63 * 1024 * 1024);
+            }
+            _ => {}
+        }
+        shapes += stats.shape_reservation_bytes;
+        layers += stats.layers;
+        let ticket = sop_world::streaming::Ticket { tile, generation: 1 };
+        scene.expect(3, ticket).unwrap();
+        scene.install(3, ticket, cooked).unwrap();
+        assert!(scene.status().shape_reservation_bytes >= shapes);
+    }
+    assert_eq!(layers, 59);
+    assert!(shapes > r2::R2_SHAPE_BYTES);
+    assert_eq!(scene.status().chunks, 6);
+    assert_eq!(scene.status().shape_limit_bytes, r2::NATIVE_R2_SHAPE_BYTES);
+    assert!(scene.status().shape_reservation_bytes <= scene.status().shape_limit_bytes);
+    assert_eq!(scene.steps(), 0);
+}
+
 #[test]
 fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
@@ -67,19 +144,7 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
     let id=TileId(54,58);let available=256_826_749usize;
-    let build=|capture|{
-        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
-            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
-            .with_worker_budget(if capture{WorkerBudget::generated_within(available).unwrap()}else{WorkerBudget::Generated}).with_roof_clutter(false)
-            .with_standing_request(sop_world::standing_trees::Request::Requested).with_static_tram_request(sop_world::static_tram::Request::Requested)
-            .with_land_use_request(sop_world::land_use::Request::Requested).with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
-            .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
-        if capture{bytes=bytes.with_ground_spacing(sop_world::ground_quality::Spacing{fine:4.,flat:8.}).unwrap();}
-        ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(bytes.fetch_ground_relief(&files,&index));
-        ready(bytes.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();
-        if capture{bytes.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap()}
-        else{bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap()}
-    };
+    let build=|capture|joined_tile(&files,&index,&sources,&catalogue,id,available,capture);
     let old=build(false);let old_world=Arc::downgrade(&old.world);
     let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:2*1024*1024*1024,gpu_bytes:1280*1024*1024}).unwrap();
     cache.reconcile([Demand{tile:id,priority:0,required:true,cpu_required:false,gpu_requested:true}]).unwrap();
