@@ -370,6 +370,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
         let (rule, damage, dent_force, heard, notice) = if let Some(speed) = fixing {
             if fallback {
                 b.detach(prop.body);
+                b.car_spin(prop,speed)?;
                 prop.detached = true;
             }
             prop.pending_fixing = None;

@@ -40,7 +40,6 @@ pub const WHEEL_COUNT: usize = 4;
 /// They are never physical wheel/ground support. No body identity is encoded.
 pub(super) const SOURCE_ROOT_PROXY_TAG: u64 = 0x534f5054524f4f54;
 pub(super) const FOOT_PROXY:u128=PERSON_PROXY|1;
-pub(super) const LOOSE_PROP:u128=0x534f504c4f4f5345_u128<<64;
 pub(super) fn person_proxy(tag:u128)->bool {matches!(tag,PERSON_PROXY|FOOT_PROXY)}
 pub(super) const PERSON_PROXY: u128 = 0x534f50504552534f_u128 << 64;
 pub(super) fn support_collider(_: ColliderHandle, collider: &rapier3d_f64::geometry::Collider) -> bool {

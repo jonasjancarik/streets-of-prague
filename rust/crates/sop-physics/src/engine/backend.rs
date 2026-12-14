@@ -27,6 +27,9 @@ pub(super) struct Backend {
     pub(super) world: PhysicsWorld,
     pub(super) bicycle_shape: Option<SharedShape>,
     pub(super) source_revision:u64,
+    // Source Math.random for looseFurniture spin, independent of the
+    // main.ts seeded stream (population, spill, debris, fire and missions).
+    pub(super) spin_seed:u32,
     solve_timing: bool,
     solve_count: u64,
     solve_ms: f64,
@@ -41,7 +44,7 @@ impl Backend {
     pub fn new() -> Self {
         let mut world = PhysicsWorld::new();
         world.integration_parameters.dt = DT;
-        Self { world,bicycle_shape:None,source_revision:0,solve_timing:false,solve_count:0,solve_ms:0. }
+        Self { world,bicycle_shape:None,source_revision:0,spin_seed:0xa341_316c,solve_timing:false,solve_count:0,solve_ms:0. }
     }
     pub(super) fn set_solve_timing(&mut self,enabled:bool){self.solve_timing=enabled;}
     pub(super) fn solve_timing(&self)->(bool,u64,f64){(self.solve_timing,self.solve_count,self.solve_ms)}
@@ -149,8 +152,29 @@ impl Backend {
         // geometry revision advances once per detach, including reshaped posts.
         let body=&mut self.world.bodies[prop.body];
         body.user_data=u128::from(self.source_revision);
-        self.world.colliders[prop.collider].user_data=super::raycast_vehicle::LOOSE_PROP;
         body.set_body_type(RigidBodyType::Dynamic, true);
+    }
+    pub(super) fn spin_draw(seed:&mut u32)->f64{
+        *seed^=*seed<<13;
+        *seed^=*seed>>17;
+        *seed^=*seed<<5;
+        f64::from(*seed)/4294967296.
+    }
+    // Source launch and loosen set a random angular velocity increment on
+    // the upright box. Apply its angular impulse once, at physical release.
+    pub(super) fn car_spin(&mut self,prop:&super::Prop,speed:f64)->Result<(),super::Error>{
+        let scale=match prop.source{
+            super::PropSource::Pole(..)|super::PropSource::Lamp(..)=>0.5*0.3,
+            super::PropSource::Sign(..)|super::PropSource::Board(..)=>0.7*0.3,
+            super::PropSource::Bench(..)|super::PropSource::Bin(_)=>0.6,
+        };
+        let half=self.world.colliders[prop.body.collider].shape().as_cuboid().ok_or(super::Error::Backend)?.half_extents;
+        let rb=&mut self.world.bodies[prop.body.body];
+        if !rb.is_dynamic() || !speed.is_finite() || speed<=0. {return Err(super::Error::Backend);}
+        let inertia=prop.mass()*(half.x*half.x+half.z*half.z)/3.;
+        let yaw=(Self::spin_draw(&mut self.spin_seed)-0.5)*speed*scale;
+        rb.apply_torque_impulse(Vector::Y*(inertia*yaw),true);
+        Ok(())
     }
     pub fn step(&mut self) {
         self.step_with_sources(&[]);
@@ -415,5 +439,28 @@ mod solver_point_bounds {
         assert!(seen.insert(0, 256).is_err());
         assert_eq!(std::mem::size_of::<super::SolverPoints>(), 32);
         assert_eq!(std::mem::size_of::<super::super::Error>(), 24);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn car_release_spins_the_existing_box_once_without_linear_work() {
+    use super::{Prop,PropSource};
+    use sop_world::models::furniture_solids::Family;
+    for family in [Family::BikeStand,Family::Metal,Family::Planter] {
+        let mut b=Backend::new();
+        let body=b.insert_prop([0.24,0.65,0.83],[2.,1.,0.],[0.,0.,0.,1.],family.policy().0);
+        let prop=Prop{row:None,home:sop_world::streaming::TileId(0,0),digest:[0;32],body,detached:true,
+            heard_step:None,spills:0,pending_fixing:None,pending_fixing_by:None,
+            source:PropSource::Bench(std::sync::Weak::new(),family)};
+        let mut expected=b.spin_seed;
+        let omega=(Backend::spin_draw(&mut expected)-0.5)*7.5*0.6;
+        b.detach(body);
+        let key=b.world.bodies[body.body].user_data;
+        b.car_spin(&prop,7.5).unwrap();
+        assert_eq!(b.spin_seed,expected);
+        assert_eq!(b.world.bodies[body.body].user_data,key);
+        assert_eq!(b.velocity(body),[0.;3]);
+        assert!((b.angular_velocity(body)[1]-omega).abs()<1e-10);
     }
 }

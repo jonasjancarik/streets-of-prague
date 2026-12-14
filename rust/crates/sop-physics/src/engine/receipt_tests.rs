@@ -146,8 +146,14 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
         cooked.stats().degenerate_triangles,
         source.stats().degenerate_triangles
     );
-    assert_eq!(cooked.stats().layers, 7);
-    assert_eq!(cooked.colliders.len(), 7);
+    // Keep all seven prior solids and the additional R484 permanent
+    // furniture cuboids. This cold, unmerged cook must retain both.
+    let mut fixed=source.layers().iter().filter(|l|l.provenance()==sop_world::physics_source::Provenance::FixedFurniture);
+    let faces=fixed.next().expect("actual Újezd 2_1 permanent furniture").triangles().len();
+    assert!(faces>0 && faces.is_multiple_of(12));
+    assert!(fixed.next().is_none());
+    assert_eq!(cooked.stats().layers, 7+1);
+    assert_eq!(cooked.colliders.len(), 7+1);
     assert!(Arc::ptr_eq(&cooked.world, &tile.world));
     eprintln!("actual 2_1 cooked {:?}", cooked.stats());
     let neighbor = ready(TileBytes::fetch(&files, &index, TileId(2, 2)))

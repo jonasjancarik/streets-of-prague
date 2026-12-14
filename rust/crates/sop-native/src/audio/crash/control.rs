@@ -47,7 +47,7 @@ pub struct TreeKey {pub epoch:u32,pub tile:[i32;2],pub ordinal:usize,pub digest:
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct ShelterKey{pub epoch:u32,pub tile:[i32;2],pub row:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(in super::super) enum SourceKey {Sign(SignKey),Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
+pub(in super::super) enum SourceKey {Loose{epoch:u32,tram:bool},Sign(SignKey),Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
 #[derive(Clone,Copy,Debug)]
 pub struct ShelterInput{pub key:ShelterKey,pub speed:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy,Debug)]
@@ -150,6 +150,9 @@ pub enum Suppressed {
 #[derive(Clone, Copy)]
 pub(super) struct Recent {
     pub(super) key: u64,
+    // Preserve full tram IDs and loose-body release serials. The nonzero
+    // namespace fits in the former Option discriminant (same 32-byte slot).
+    scope: std::num::NonZeroU64,
     pub(super) time: f64,
     pub(super) speed: f64,
 }
@@ -257,7 +260,11 @@ impl Control {
             return Ok(Inspection::Suppressed(Suppressed::Quiet));
         }
         let mut next = self.state;
-        if let Some(key)=board {
+        let scope=match board {
+            Some(SourceKey::Loose{epoch,tram})=>std::num::NonZeroU64::new((u64::from(epoch)<<2) | if tram{2}else{3}).unwrap(),
+            _=>std::num::NonZeroU64::MIN,
+        };
+        if let Some(key)=board.filter(|key|!matches!(key,SourceKey::Loose{..})) {
             for entry in &mut next.boards {if entry.is_some_and(|e|t-e.time>=1.){*entry=None;}}
             if let Some(last)=next.boards.iter().flatten().find(|e|e.key==key){
                 if t-last.time<0.3&&input.speed<last.speed*1.5{return Ok(Inspection::Suppressed(Suppressed::Cooldown));}
@@ -272,7 +279,7 @@ impl Control {
             }
         }
         for key in [Some(input.a), input.b].into_iter().flatten() {
-            if let Some(last) = next.recent.iter().flatten().find(|e| e.key == key) {
+            if let Some(last) = next.recent.iter().flatten().find(|e| e.key == key && e.scope==scope) {
                 if t - last.time < 0.3 && input.speed < last.speed * 1.5 {
                     return Ok(Inspection::Suppressed(Suppressed::Cooldown));
                 }
@@ -285,11 +292,11 @@ impl Control {
             let slot = next
                 .recent
                 .iter()
-                .position(|e| e.is_some_and(|e| e.key == key))
+                .position(|e| e.is_some_and(|e| e.key == key && e.scope==scope))
                 .or_else(|| next.recent.iter().position(Option::is_none))
                 .ok_or(Error::RecentFull)?;
             next.recent[slot] = Some(Recent {
-                key,
+                key,scope,
                 time: t,
                 speed: input.speed,
             });

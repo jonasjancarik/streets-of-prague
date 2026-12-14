@@ -19,6 +19,22 @@ pub struct Strike {
     pub point: [f64; 2],
     pub speed: f64,
 }
+impl Strike {
+    pub(in super::super) fn piece(b: &Backend, p: &Prop, closing: f64) -> Self {
+        let centre = b.world.bodies[p.body.body].translation();
+        Self {
+            material: match p.source {
+                PropSource::Bin(_) | PropSource::Bench(..) => {
+                    Material::Furniture(p.furniture_family())
+                }
+                PropSource::Board(_) => Material::Board,
+                _ => Material::Post,
+            },
+            point: [centre.x, -centre.z],
+            speed: closing * (p.mass() / 300.).sqrt().clamp(0.3, 1.),
+        }
+    }
+}
 pub(in super::super) struct Sweep {
     recoil: [f64; 2],
     hits: Box<[Option<Strike>]>,
@@ -72,18 +88,7 @@ impl Sweep {
                 continue;
             }
             p.heard_step = Some(sequence);
-            let centre = b.world.bodies[p.body.body].translation();
-            self.hits[self.count] = Some(Strike {
-                material: match p.source {
-                    PropSource::Bin(_) | PropSource::Bench(..) => {
-                        Material::Furniture(p.furniture_family())
-                    }
-                    PropSource::Board(_) => Material::Board,
-                    _ => Material::Post,
-                },
-                point: [centre.x, -centre.z],
-                speed: hit.closing * (p.mass() / 300.).sqrt().clamp(0.3, 1.),
-            });
+            self.hits[self.count] = Some(Strike::piece(b, p, hit.closing));
             self.count += 1;
         }
         if impulse.length_squared() > 0. {
@@ -101,8 +106,9 @@ impl Sweep {
                     } else {
                         pair.collider1
                     };
-                    b.world.colliders[other].user_data != super::super::raycast_vehicle::LOOSE_PROP
-                        && pair.total_impulse_magnitude() > 0.
+                    b.world.colliders[other].parent().is_some_and(|h| {
+                        !super::super::bridge_opening::released(&b.world.bodies[h])
+                    }) && pair.total_impulse_magnitude() > 0.
                 });
             let delta = if mixed {
                 -impulse * (DT / rb.mass())

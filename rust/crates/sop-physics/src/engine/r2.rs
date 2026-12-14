@@ -79,7 +79,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     use std::mem::size_of;
     let bodies = limits.props + 1 + actors::PROXY_CAPACITY + 2;
     let colliders = limits.colliders + bodies;
-    size_of::<R2>() + foot_bin::Sweep::heap_bytes()
+    size_of::<R2>() + foot_bin::Sweep::heap_bytes() + loose_effects::Effects::heap_bytes()
         + size_of::<super::player_air::Hull>() + 2*size_of::<usize>()
         + Proxies::heap_capacity_bytes()
         + super::sparse_contacts::Budget::heap_capacity_bytes()
@@ -131,6 +131,7 @@ pub(super) struct R2 {
     last: Option<Readback>,
     last_step: Option<u64>,
     prop_effects: super::prop_impacts::Effects,
+    pub(super) loose:loose_effects::Effects,
     pub(super) sweep:foot_bin::Sweep,
     npc_prop_effects: super::npc_prop_impacts::Effects,
 }
@@ -753,6 +754,7 @@ impl Scene {
                 last: None,
                 last_step: None,
                 prop_effects: Default::default(),
+                loose:Default::default(),
                 sweep:Default::default(),
                 npc_prop_effects: Default::default(),
             }));
@@ -1076,12 +1078,15 @@ impl Scene {
                 }
                 if let Some((by, speed, point, normal)) = best {
                     if matches!(prop.source,PropSource::Sign(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::sign_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Lamp(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::lamp_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Pole(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::wire_poles::detach(&mut self.backend,prop,body,speed,normal)?;}else{self.backend.detach(prop.body);prop.detached=true;}
+                    self.backend.car_spin(prop,speed)?;
+                    prop.heard_step=Some(self.steps+1);
                     prop.pending_fixing = Some(speed);
                     prop.pending_fixing_by = by;
                     if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
                 }
             }
             super::benches::castor_grip(&mut self.backend,&self.props);
+            r.loose.begin(&self.backend,&self.props,self.steps+1)?;
             let foot=r.proxies.walking_body().map(|body| {
                 super::prop_impacts::Motion::sample(&self.backend,body)
                     .map(|motion|(body,motion,self.backend.world.bodies[body.body].translation()))
@@ -1164,9 +1169,14 @@ impl Scene {
             }
             self.advance_tree_falls()?;
             r.npc_prop_effects.finish();
+            r.loose.rails(&self.backend,&r.proxies,&mut self.props,&props)?;
             for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i]).map_err(|e|e.at("furniture landing"))?{r.prop_effects.furniture_landing(prop,hit,self.steps)?;}}
             for(i,prop)in self.props.iter_mut().enumerate(){super::wire_poles::landing(&self.backend,&mut self.pole_events,prop,props[i],self.steps)?;}
             for(i,prop)in self.props.iter_mut().enumerate(){super::lamp_posts::landing(&self.backend,&mut self.lamp_events,prop,props[i],self.steps)?;super::sign_posts::landing(&self.backend,&mut self.sign_events,prop,props[i],self.steps)?;}
+            for (p,&motion) in self.props.iter_mut().zip(&props){
+                super::boards::landing(&self.backend,&mut self.board_events,p,motion,self.steps)?;
+            }
+            r.loose.apart(&self.backend,&mut self.props,&props)?;
             r.prop_effects.finish();
             Ok((a, other))
         })();

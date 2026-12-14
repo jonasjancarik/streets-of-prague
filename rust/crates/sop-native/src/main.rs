@@ -3864,9 +3864,11 @@ impl App {
             let events=&mut self.audio_events;
             let mut sound=self.sound.as_mut();
             self.physics.kick_bins(u64::from(self.scene_epoch),&self.game.walker,self.game.walker_support.height,
-                &mut ||self.random.draw(),|k,draw|{
+                |k|{
                     events.bin_kick(&k,listener,sound.as_deref_mut());
                     if let (Some(p),Some(eye))=(particles.as_deref_mut(),eye){
+                        let draw=&mut ||self.random.draw();
+                        p.hit(native_fire_particles::Hit::rail(k.point,k.speed),eye,&world,draw);
                         p.spill(k.centre,k.velocity,(k.spill,false),eye,&world,draw);
                     }
                 })?;
@@ -3876,12 +3878,18 @@ impl App {
             let active=!self.game.driving && !self.game.boarding.active() && !play_options.external_walker_motion
                 && self.game.walker.down<=0. && self.game.walker.flight.is_none() && self.game.walker.z<0.5;
             let listener=traffic_listener(&self.game,self.camera,self.car_key());
+            let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
             let response=self.physics.take_foot_sweep(u64::from(self.scene_epoch),|hit|{
-                if active{self.audio_events.foot_sweep(hit,listener,self.sound.as_mut());}
+                if active{
+                    self.audio_events.foot_sweep(hit,listener,self.sound.as_mut());
+                    if let (Some(p),Some(eye))=(self.fire.particles.as_deref_mut(),eye){
+                        p.loose_hit(hit,eye,&world,&mut ||self.random.draw());
+                    }
+                }
             })?;
             active.then_some(response)
         }else{None};
-        self.physics.kick_boards(u64::from(self.scene_epoch),&self.game.walker,self.game.walker_support.level.unwrap_or(0),!self.game.driving&&!self.game.boarding.active()&&!play_options.external_walker_motion,&mut ||self.random.draw())?;
+        self.physics.kick_boards(u64::from(self.scene_epoch),&self.game.walker,self.game.walker_support.level.unwrap_or(0),!self.game.driving&&!self.game.boarding.active()&&!play_options.external_walker_motion)?;
         #[cfg(feature="rapier-physics")]
         if let Some(delta)=recoil {native_r2_host::foot_recoil(&mut self.game,&world,foot_before,delta);}
         // Bind genuine notifications to the occupied actor before a fall/exit
@@ -4067,25 +4075,60 @@ impl App {
         if !self.police.inspector_updated&&!self.game.paused{self.inspector_step(dt,false)?;}
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2{native_r2_host::finish_fallback(self)?;}
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2{
+            let listener=native_player_air_main::listener(&self.player_air,&self.game,self.camera,self.car_key());
+            let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
+            self.physics.take_loose_cues(u64::from(self.scene_epoch),false,|cue|{
+                self.audio_events.loose_cue(cue,listener,self.sound.as_mut());
+                if let (Some(p),Some(eye),Some(mvp))=(self.fire.particles.as_deref_mut(),eye,self.mvp.as_ref()){
+                    p.loose_hit(cue.hit,eye,&GroundView::new(&mvp.world,self.streaming.as_ref()),&mut ||self.random.draw());
+                }
+            })?;
+        }
         self.finish_r1_after_contacts()?;
         let board_listener=native_player_air_main::listener(&self.player_air,&self.game,self.camera,self.car_key());
+        #[cfg(feature="rapier-physics")]
+        let mut scatter=|point:[f64;3],speed:f64,metal:bool|{
+            if let (Some(p),Some(camera),Some(mvp))=(self.fire.particles.as_deref_mut(),self.camera,self.mvp.as_ref()){
+                let centre=self.street_lamps.city_view(self.scene_epoch,camera,0.).0;
+                let mut hit=native_fire_particles::Hit::rail([point[0],-point[2]],speed);
+                hit.metal=metal;
+                p.hit(hit,centre,&GroundView::new(&mvp.world,self.streaming.as_ref()),&mut ||self.random.draw());
+            }
+        };
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
-        self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|{
+            events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
+            #[cfg(feature="rapier-physics")]
+            scatter(point,speed,false);
+            Ok(())
+        })?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_lamp_post_knocks(u64::from(self.scene_epoch),|_,hit|{
             // Initial/car Post is already the maximum same-step world notice.
-            if hit.kind==native_physics::lamp_posts::Kind::Landing{let lamp=hit.source().context("actual lamp audio descriptor lifetime")?;events.lamp_post_knock(audio::crash::LampKey{epoch:self.scene_epoch,recipe:lamp.key().recipe},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+            if hit.kind==native_physics::lamp_posts::Kind::Landing{let lamp=hit.source().context("actual lamp audio descriptor lifetime")?;events.lamp_post_knock(audio::crash::LampKey{epoch:self.scene_epoch,recipe:lamp.key().recipe},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
+                scatter(hit.point,hit.speed,true);
+            }Ok(())
         })?;
         #[cfg(feature="rapier-physics")]
-        self.physics.with_sign_post_knocks(u64::from(self.scene_epoch),|_,hit|{use native_physics::sign_posts::Kind;match hit.kind{Kind::Detachment|Kind::Landing=>{let post=hit.source().context("actual Source sign audio lifetime")?;anyhow::ensure!(!post.fixed(),"fixed gantry cannot emit sign-fall audio");let k=post.key();events.sign_post_knock(audio::crash::SignInput{key:audio::crash::SignKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],mesh:post.mesh(),part:post.part(),digest:k.source},speed:hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},mass:hit.mass,x:hit.point[0],y:-hit.point[2]},board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;},Kind::Contact=>{}}Ok(())})?;
+        self.physics.with_sign_post_knocks(u64::from(self.scene_epoch),|_,hit|{use native_physics::sign_posts::Kind;match hit.kind{Kind::Detachment|Kind::Landing=>{let post=hit.source().context("actual Source sign audio lifetime")?;anyhow::ensure!(!post.fixed(),"fixed gantry cannot emit sign-fall audio");let k=post.key();events.sign_post_knock(audio::crash::SignInput{key:audio::crash::SignKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],mesh:post.mesh(),part:post.part(),digest:k.source},speed:hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},mass:hit.mass,x:hit.point[0],y:-hit.point[2]},board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
+            scatter(hit.point,hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},true);
+        },Kind::Contact=>{}}Ok(())})?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
             // Initial/car contacts already flow through the maximum Post
             // world notice; only this distinct loose landing is submitted here.
-            if hit.kind==native_physics::wire_poles::Kind::Landing{let pole=hit.source().context("actual post audio descriptor lifetime")?;let k=pole.key();events.wire_pole_knock(audio::crash::PoleKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],ordinal:k.ordinal,digest:k.source_digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+            if hit.kind==native_physics::wire_poles::Kind::Landing{let pole=hit.source().context("actual post audio descriptor lifetime")?;let k=pole.key();events.wire_pole_knock(audio::crash::PoleKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],ordinal:k.ordinal,digest:k.source_digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
+                scatter(hit.point,hit.speed,true);
+            }Ok(())
         })?;
         #[cfg(feature="rapier-physics")]
-        self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.flat,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|{
+            events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.flat,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
+            scatter(hit.point,hit.speed,false);
+            Ok(())
+        })?;
         #[cfg(feature="rapier-physics")]
         if let Some(stream)=&mut self.streaming {
             let camera=self.camera.context("actual shelter listener camera")?;let random=&mut self.random;
@@ -4912,6 +4955,16 @@ impl App {
                     self.sound.as_mut(),
                 );
             }
+        }
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 && !tail_resume && receipt.updated && self.options.trams {
+            let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
+            self.physics.take_loose_cues(u64::from(self.scene_epoch),true,|cue|{
+                self.audio_events.loose_cue(cue,listener,self.sound.as_mut());
+                if let (Some(p),Some(eye))=(self.fire.particles.as_deref_mut(),eye){
+                    p.loose_hit(cue.hit,eye,&world,&mut random);
+                }
+            })?;
         }
         if !contacts_resume&&!tours_resume&&initialized&&receipt.updated&&let Some(trams)=&mut self.tram_service.owner{
             let seen=|p:[f64;2]|(p[0]-centre[0]).hypot(p[1]-centre[1])<=radius;

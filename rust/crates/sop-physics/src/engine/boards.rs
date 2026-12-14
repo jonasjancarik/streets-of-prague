@@ -38,6 +38,16 @@ impl Batch {
         self.records.iter().flatten()
     }
 }
+pub(super) fn landing(b:&Backend,batch:&mut Batch,p:&mut Prop,motion:prop_impacts::Motion,step:u64)->Result<(),Error>{
+    if !matches!(p.source,PropSource::Board(_)) || !p.detached ||
+        p.heard_step.is_some_and(|s|(step-s) as f64*DT<=0.25){return Ok(());}
+    if let Some(hit)=benches::prop_landing(b,p,motion)? && hit.closing>2.5 {
+        p.heard_step=Some(step);
+        let point=b.world.bodies[p.body.body].translation().to_array();
+        emit(batch,p,hit.closing*(MASS/300.).sqrt().clamp(0.3,1.),MASS,point,None)?;
+    }
+    Ok(())
+}
 pub(super) fn emit(
     batch: &mut Batch,
     prop: &Prop,
@@ -371,6 +381,7 @@ impl Scene {
             if dx.hypot(dy) < 0.35 && dx * walker.vx + dy * walker.vy > 0. {
                 self.backend.detach(p.body);
                 p.detached = true;
+                p.heard_step=Some(self.steps);
                 // signFalls.start -> looseFurniture.launch authored initial blow.
                 let nx = walker.vx / speed;
                 let ny = walker.vy / speed;
@@ -434,8 +445,12 @@ pub(super) fn contact(
         .filter(|_| prop.pending_fixing_by == by)
         .or_else(|| (!prop.detached && hit.closing > TOUGH).then_some(hit.closing));
     if let Some(speed) = fixing {
-        backend.detach(prop.body);
-        prop.detached = true;
+        // A pre-solve release already owns its handle, identity and spin.
+        if !prop.detached {
+            backend.detach(prop.body);
+            backend.car_spin(prop,speed)?;
+            prop.detached = true;
+        }
         prop.pending_fixing = None;
         prop.heard_step = Some(sequence);
         car.damage += GIVE * 2. * super::r2::impact_scale(car);

@@ -733,3 +733,21 @@ fn actual_source_crashes_through_shared_callback_and_real_voice_iterator() {
         assert!(max < 0.03, "{} sparse error{max}", c["name"]);
     }
 }
+
+#[test]
+fn full_tram_and_both_loose_piece_keys_have_independent_cooldowns(){
+    let mut c=running();
+    let id=(1u64<<63)+42;
+    for (key,b) in [(None,None),(Some(SourceKey::Loose{epoch:3,tram:true}),None),
+        (Some(SourceKey::Loose{epoch:3,tram:false}),Some(74)),(Some(SourceKey::Loose{epoch:4,tram:false}),Some(74))]{
+        let hit=Input{b,..input(id)};
+        match c.inspect_keyed(hit,listener(None),||0.,key).unwrap(){
+            Inspection::Ready(p)=>p.commit(0.5).unwrap(),_=>panic!("independent cooldown")
+        }
+    }
+    let loose=Some(SourceKey::Loose{epoch:3,tram:false});
+    for who in [id,74]{
+        assert!(matches!(c.inspect_keyed(input(who),listener(None),||0.1,loose).unwrap(),Inspection::Suppressed(Suppressed::Cooldown)));
+    }
+    assert_eq!(std::mem::size_of::<Option<Recent>>(),32);
+}

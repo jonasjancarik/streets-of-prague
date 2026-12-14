@@ -38,6 +38,12 @@ fn paint(s: Option<&str>) -> [f64; 3] {
     [16, 8, 0].map(|shift| f64::from((n >> shift) & 255u32) / 255.)
 }
 impl Particles {
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn loose_hit(&mut self,hit:crate::native_physics::foot_bin::Strike,eye:[f64;2],world:&impl Ground,r:&mut dyn FnMut()->f64){
+        let mut impact=Hit::rail(hit.point,hit.speed);
+        impact.metal=crate::native_audio::sweep_metal(hit.material);
+        self.hit(impact,eye,world,r);
+    }
     pub(crate) fn hit(
         &mut self,
         hit: Hit<'_>,
@@ -346,6 +352,25 @@ mod tests {
         }
         fn height(&self, _: f64, _: f64) -> f64 {
             0.
+        }
+    }
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn loose_material_obeys_source_event_gate_and_seeded_draws(){
+        use crate::native_physics::foot_bin::{Material,Strike};
+        use sop_world::models::furniture_solids::Family;
+        for (material,speed,expected) in [
+            (Material::Post,1.199,0),
+            (Material::Furniture(None),1.2,32),
+            (Material::Furniture(Some(Family::Glass)),7.,90),
+            (Material::Board,7.,90),
+        ]{
+            let mut effects=Particles::new(&DriveGraph::default(),1).unwrap();
+            let hit=Strike{material,point:[0.,0.],speed};
+            effects.loose_hit(hit,[160.,0.],&Road,&mut ||panic!("distant debris"));
+            let mut draws=0;
+            effects.loose_hit(hit,[0.;2],&Road,&mut ||{draws+=1;0.5});
+            assert_eq!(draws,expected);
         }
     }
     #[test]

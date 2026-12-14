@@ -812,19 +812,23 @@ impl State {
     pub fn board_pose(&self,epoch:u64,board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{
         let Some(scene)=&self.scene else{return Ok(None);};scene.board_pose(epoch,board).map_err(|e|anyhow::anyhow!("actual board pose: {e:?}"))
     }
+    pub fn take_loose_cues(&mut self,epoch:u64,rails_only:bool,emit:impl FnMut(crate::native_physics::loose_effects::Cue))->Result<()>{
+        self.scene.as_deref_mut().context("missing R2 loose effects")?
+            .take_loose_cues(epoch,rails_only,emit).map_err(|e|anyhow::anyhow!("R2 loose effects: {e:?}"))
+    }
     pub fn take_foot_sweep(&mut self,epoch:u64,emit:impl FnMut(crate::native_physics::foot_bin::Strike))->Result<[f64;2]>{
         self.scene.as_deref_mut().context("missing R2 sweep owner")?
             .take_foot_sweep(epoch,emit).map_err(|e|anyhow::anyhow!("R2 foot sweep: {e:?}"))
     }
     pub fn kick_bins(&mut self,epoch:u64,walker:&sop_core::player::Walker,gz:Option<f64>,
-        draw:&mut dyn FnMut()->f64,emit:impl FnMut(crate::native_physics::foot_bin::Kick,&mut dyn FnMut()->f64))->Result<()>{
+        emit:impl FnMut(crate::native_physics::foot_bin::Kick))->Result<()>{
         if let Some(scene)=&mut self.scene{
-            scene.kick_bins(epoch,walker,gz,draw,emit).map_err(|e|anyhow::anyhow!("Source bin kick: {e:?}"))?;
+            scene.kick_bins_live(epoch,walker,gz,emit).map_err(|e|anyhow::anyhow!("Source bin kick: {e:?}"))?;
         }
         Ok(())
     }
-    pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool,draw:&mut dyn FnMut()->f64)->Result<()>{
-        if let Some(scene)=&mut self.scene{scene.kick_boards(epoch,walker,level,active,draw).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
+    pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool)->Result<()>{
+        if let Some(scene)=&mut self.scene{scene.kick_boards_live(epoch,walker,level,active).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
     }
     pub fn with_tree_knocks(&mut self,epoch:u64,mut consume:impl FnMut(crate::native_physics::trunks::TreeKnock)->Result<()>)->Result<()> {
         if let Some(scene)=&mut self.scene{for hit in scene.take_tree_knocks(epoch).map_err(|e|anyhow::anyhow!("Source tree receipt: {e:?}"))?.into_iter().flatten(){consume(hit)?;}}Ok(())

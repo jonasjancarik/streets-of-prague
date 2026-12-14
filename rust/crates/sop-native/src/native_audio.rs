@@ -8,6 +8,19 @@ use sop_app::sound::{
 use sop_core::{Camera, play::Game};
 use std::collections::VecDeque;
 const HISTORY: usize = 64;
+#[cfg(feature="rapier-physics")]
+fn sweep_sound(material:crate::native_physics::foot_bin::Material)->audio::CrashKind{
+    use crate::native_physics::foot_bin::Material;
+    match material{
+        Material::Furniture(family)=>furniture_sound(family),
+        Material::Post=>audio::CrashKind::Post,
+        Material::Board=>audio::CrashKind::Timber,
+    }
+}
+#[cfg(feature="rapier-physics")]
+pub fn sweep_metal(material:crate::native_physics::foot_bin::Material)->bool{
+    !matches!(sweep_sound(material),audio::CrashKind::Timber|audio::CrashKind::Bottles)
+}
 #[derive(Clone, Copy)]
 struct DoorRecord {
     stamp: EventStamp,
@@ -438,12 +451,7 @@ impl Events {
     }
     #[cfg(feature="rapier-physics")]
     pub fn foot_sweep(&mut self,k:crate::native_physics::foot_bin::Strike,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
-        use crate::native_physics::foot_bin::Material;
-        let kind=match k.material{
-            Material::Furniture(family)=>furniture_sound(family),
-            Material::Post=>audio::CrashKind::Post,
-            Material::Board=>audio::CrashKind::Timber,
-        };
+        let kind=sweep_sound(k.material);
         self.foot_crash(kind,k.speed,k.point,listener,sound);
     }
     #[cfg(feature="rapier-physics")]
@@ -461,8 +469,22 @@ impl Events {
         self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
     }
     #[cfg(feature="rapier-physics")]
+    pub fn loose_cue(&mut self,cue:crate::native_physics::loose_effects::Cue,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
+        let hit=cue.hit;
+        if !audio::crash::source_emits(hit.speed,true){return;}
+        let input=audio::CrashInput{a:cue.origin,b:cue.target,kind:sweep_sound(hit.material),
+            speed:hit.speed,x:hit.point[0],y:hit.point[1],mass:cue.mass};
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:None,right:listener.right};
+        self.sequence+=1;
+        self.crash_total+=1;
+        let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
+        let result=sound.map(|s|s.loose_crash(input,self.epoch,cue.target.is_none(),ears));
+        if self.crashes.len()==HISTORY{self.crashes.pop_front();}
+        self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
+    }
+    #[cfg(feature="rapier-physics")]
     pub fn r2_prop_preflight(&self,epoch:u64)->Result<(),&'static str>{
-        if epoch!=self.epoch()||self.sequence.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64).is_none()||self.crash_total.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
+        if epoch!=self.epoch()||self.sequence.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none()||self.crash_total.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
     }
     /// Actual dynamic owner's landing -> its furniture -> wall, then the other
     /// parked body's furniture. Legacy hosted City intrinsic order is unchanged.

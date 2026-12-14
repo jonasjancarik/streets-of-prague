@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R492 loose street impacts and aftermath (14 Dec 2026)
+
+Car releases now apply Source spin as a single torque impulse. Launch randomness uses an independent reproducible stream for Source Math.random, leaving seeded debris and gameplay draws separate. Solved tram and loose-piece strikes carry full identities, mass, material and cooldown through audio and nearby particles. Foot knocks, boards, trees, signs and pole landings feed debris. An Újezd pole test caught R491 overwriting the cleared root tag. The hook now reads the existing body serial and the original test passes. The 2_1 cook fixture now requires seven earlier layers and the extra R484 permanent furniture layer. Fifteen physics checks, 29 audio/debris/host checks and strict native and shared builds passed. Final board landing and scatter hooks compiled. Mixed impacts, event timing and actual city playback still need integration.
+
 ## R491 on-foot furniture contacts (14 Dec 2026)
 
 The R2 ground walker now contacts detached street furniture in the same Rapier solve as vehicles. Only that solver moves loose pieces. Readback supplies the blocked-axis walking response and material-specific sound with Source cooldown. The established 75 kg contact body stays common to vehicle and furniture contacts, while walker crash audio uses Source’s 80 kg. Focused solves distinguished a light stand from a heavy planter, excluded standing pieces and other decks, and checked debounce and one-shot drain. Native recoil, audio and map tests and strict release checks passed. Live crowd, mixed car contacts, landings and in-game sound remain unqualified.

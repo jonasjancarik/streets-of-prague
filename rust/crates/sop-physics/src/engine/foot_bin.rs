@@ -82,6 +82,20 @@ impl Scene {
             })
         }))
     }
+    /// Keep the authored spin stream separate from the host's seeded
+    /// particles. The tests below can inject a draw to check event order.
+    pub fn kick_bins_live(&mut self,epoch:u64,w:&Walker,gz:Option<f64>,mut emit:impl FnMut(Kick))->Result<(),Error>{
+        let mut seed=self.backend.spin_seed;
+        let result=self.kick_bins(epoch,w,gz,&mut ||super::Backend::spin_draw(&mut seed),|hit,_|emit(hit));
+        self.backend.spin_seed=seed;
+        result
+    }
+    pub fn kick_boards_live(&mut self,epoch:u64,w:&Walker,level:i32,active:bool)->Result<(),Error>{
+        let mut seed=self.backend.spin_seed;
+        let result=self.kick_boards(epoch,w,level,active,&mut ||super::Backend::spin_draw(&mut seed));
+        self.backend.spin_seed=seed;
+        result
+    }
     pub fn kick_bins(
         &mut self,
         epoch: u64,

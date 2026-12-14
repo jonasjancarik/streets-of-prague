@@ -31,6 +31,7 @@ mod raycast_vehicle;
 pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
 pub mod foot_bin;
+pub mod loose_effects;
 mod stream_bins;
 pub mod boards;
 pub mod wire_poles;
@@ -1182,7 +1183,9 @@ impl Step<'_> {
                     let speed = p.closing_speed(contact.point, contact.normal);
                     if speed>prop.tough() {
                         s.backend.detach(prop.body);
+                        s.backend.car_spin(prop,speed)?;
                         prop.detached = true;
+                        prop.heard_step=Some(s.steps+1);
                         if let Some(row)=prop.row {s.knocks.push(Knock {row,speed,point:contact.point,normal:contact.normal});}
                         else {boards::emit(&mut s.board_events,prop,speed*0.5,12.,contact.point,None)?;}
                     }

@@ -23,23 +23,28 @@ impl Hooks<'_>{
             && tile(c).is_none_or(|id|!self.current(id,handle).is_some_and(|w|w.source_bridge_opening_rays(bounds,origin[1])))
     }
 }
+// Only Backend::detach assigns a nonzero release serial to a rigid body.
+// The collider must lose its standing root tag and remain wheel-supporting.
+pub(super) fn released(body:&RigidBody)->bool {body.is_dynamic() && body.user_data!=0}
 impl PhysicsHooks for Hooks<'_>{
     fn filter_contact_pair(&self,c:&PairFilterContext)->Option<SolverFlags>{
         // Only a grounded, walking player can sweep loose furniture. Other
         // people retain the vehicle-only bridge. Ground is still Source-owned.
-        use super::raycast_vehicle::{person_proxy,FOOT_PROXY,LOOSE_PROP};
+        use super::raycast_vehicle::{person_proxy,FOOT_PROXY};
         let a=c.colliders[c.collider1].user_data;
         let b=c.colliders[c.collider2].user_data;
         if person_proxy(a) || person_proxy(b) {
             let (who,tag,body)=if person_proxy(a) {(a,b,c.rigid_body2)} else {(b,a,c.rigid_body1)};
-            return ((tag>>64==SOURCE_ORIGIN>>64 || (who==FOOT_PROXY && tag==LOOSE_PROP)) && c.bodies.get(body?)?.is_dynamic())
+            let rb=c.bodies.get(body?)?;
+            return ((tag>>64==SOURCE_ORIGIN>>64 && rb.is_dynamic()) || (who==FOOT_PROXY && released(rb)))
                 .then_some(SolverFlags::COMPUTE_RIGID_IMPULSES);
         }
         super::trunks::root_proxy::Hooks.filter_contact_pair(c)
     }
     fn modify_solver_contacts(&self,c:&mut ContactModificationContext){
         let tags=[c.collider1,c.collider2].map(|h|c.colliders[h].user_data);
-        if tags.contains(&super::raycast_vehicle::LOOSE_PROP) && tags.contains(&super::raycast_vehicle::FOOT_PROXY) {
+        if tags.contains(&super::raycast_vehicle::FOOT_PROXY) &&
+            [c.rigid_body1,c.rigid_body2].into_iter().flatten().any(|h|released(&c.bodies[h])) {
             // Let Rapier resolve penetration and the low-restitution foot impact.
             if let Some(m)=c.rigid_mut(){*m.restitution=0.1;}
             return;
