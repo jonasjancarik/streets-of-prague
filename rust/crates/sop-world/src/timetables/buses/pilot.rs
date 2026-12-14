@@ -196,6 +196,7 @@ pub struct Pilot<Id> {
     source: std::sync::Arc<Catalogue>,
     states: Vec<Option<State<Id>>>,
     last: f64,
+    pending: std::collections::VecDeque<(Request, Option<f64>)>,
 }
 impl<Id: Copy> Pilot<Id> {
     pub fn new(source: &std::sync::Arc<Catalogue>) -> Self {
@@ -203,10 +204,18 @@ impl<Id: Copy> Pilot<Id> {
             source: source.clone(),
             states: vec![None; 7 * source.trips.len()],
             last: f64::NEG_INFINITY,
+            pending: std::collections::VecDeque::with_capacity(source.trips.len() * 2),
         }
     }
+    pub fn reservation(trips: usize) -> usize {
+        size_of::<Self>()
+            + 7 * trips * size_of::<Option<State<Id>>>()
+            + 2 * trips * size_of::<(Request, Option<f64>)>()
+    }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + self.states.capacity() * size_of::<Option<State<Id>>>()
+        size_of::<Self>()
+            + self.states.capacity() * size_of::<Option<State<Id>>>()
+            + self.pending.capacity() * size_of::<(Request, Option<f64>)>()
     }
     fn state_index(key: Key) -> usize {
         key.trip * 7 + key.day
@@ -222,11 +231,75 @@ impl<Id: Copy> Pilot<Id> {
     pub fn update(
         &mut self,
         now: f64,
-        mut observe: impl FnMut(Id) -> Observed,
-        mut near: impl FnMut(f64, f64) -> bool,
+        observe: impl FnMut(Id) -> Observed,
+        near: impl FnMut(f64, f64) -> bool,
         platform: Option<&str>,
         mut spawn: impl FnMut(Request) -> Option<(Id, f64)>,
     ) -> Result<(), DecodeError> {
+        self.begin(now, observe, near, platform)?;
+        while let Some(request) = self.next_request() {
+            self.resolve(spawn(request))?;
+        }
+        Ok(())
+    }
+
+    /// Keep a road or caption readiness wait on its exact offer. No earlier
+    /// spawn, upstream retry, retirement observation or RNG draw is replayed.
+    pub fn next_request(&self) -> Option<Request> {
+        self.pending.front().map(|(request, _)| *request)
+    }
+
+    pub fn resolve(&mut self, admitted: Option<(Id, f64)>) -> Result<(), DecodeError> {
+        let Some((request, retry)) = self.pending.front_mut() else {
+            return Err(invalid("bus pilot offer absent"));
+        };
+        if let Some((id, along)) = admitted {
+            if !along.is_finite() {
+                return Err(invalid("bus pilot spawn progress"));
+            }
+            let schedule = request.schedule;
+            let slot = &mut self.states[Self::state_index(schedule.key)];
+            *slot = Some(State {
+                run: Some((id, schedule)),
+                delay: slot.map_or(0., |s| s.delay),
+                along,
+                finished: false,
+            });
+        } else if let Some(at) = retry.take() {
+            request.max = request.max.min(request.along);
+            request.along = at;
+            return Ok(());
+        }
+        self.pending.pop_front();
+        Ok(())
+    }
+
+    pub fn schedule_of(&self, mut matches: impl FnMut(Id) -> bool) -> Option<Schedule> {
+        self.states
+            .iter()
+            .flatten()
+            .filter_map(|s| s.run)
+            .find_map(|(id, schedule)| matches(id).then_some(schedule))
+    }
+
+    pub fn visit_active(&mut self, mut visit: impl FnMut(&mut Id, Schedule)) {
+        for state in self.states.iter_mut().flatten() {
+            if let Some((id, schedule)) = &mut state.run {
+                visit(id, *schedule);
+            }
+        }
+    }
+
+    pub fn begin(
+        &mut self,
+        now: f64,
+        mut observe: impl FnMut(Id) -> Observed,
+        mut near: impl FnMut(f64, f64) -> bool,
+        platform: Option<&str>,
+    ) -> Result<(), DecodeError> {
+        if !self.pending.is_empty() {
+            return Err(invalid("bus pilot offer unresolved"));
+        }
         let source = &self.source;
         if !(0. ..WEEK).contains(&now) {
             return Err(invalid("bus pilot clock or source"));
@@ -351,33 +424,15 @@ impl<Id: Copy> Pilot<Id> {
                     follow_clock: true,
                 };
                 let upstream = slot.map_or(0., |s| s.along).max(from.along).max(max - 150.);
-                let run = spawn(Request {
-                    schedule,
-                    along,
-                    max,
-                })
-                .or_else(|| {
-                    if pickup.is_some() && upstream < along {
-                        spawn(Request {
-                            schedule,
-                            along: upstream,
-                            max: max.min(along),
-                        })
-                    } else {
-                        None
-                    }
-                });
-                if let Some((id, at)) = run {
-                    if !at.is_finite() {
-                        return Err(invalid("bus pilot spawn progress"));
-                    }
-                    *slot = Some(State {
-                        run: Some((id, schedule)),
-                        delay,
-                        along: at,
-                        finished: false,
-                    });
-                }
+                let retry = (pickup.is_some() && upstream < along).then_some(upstream);
+                self.pending.push_back((
+                    Request {
+                        schedule,
+                        along,
+                        max,
+                    },
+                    retry,
+                ));
             }
         }
         Ok(())
@@ -394,6 +449,44 @@ mod tests {
         Pilot::new(&std::sync::Arc::new(Catalogue::decode(&input).unwrap()))
     }
     const KEY: Key = Key { day: 0, trip: 0 };
+    #[test]
+    fn readiness_wait_preserves_exact_offer_and_single_upstream_retry() {
+        let mut p = pilot();
+        assert_eq!(p.retained_bytes(), Pilot::<u32>::reservation(1));
+        p.begin(199., |_| panic!(), |_, _| true, Some("B")).unwrap();
+        let offer = p.next_request().unwrap();
+        assert!(p.begin(199., |_| panic!(), |_, _| true, Some("B")).is_err());
+        assert_eq!(p.next_request().unwrap().along, offer.along);
+        p.resolve(None).unwrap();
+        let retry = p.next_request().unwrap();
+        assert!(retry.along < offer.along);
+        assert_eq!(retry.max, offer.along);
+        assert!(p.resolve(Some((41, f64::NAN))).is_err());
+        assert_eq!(p.next_request().unwrap().along, retry.along);
+        p.resolve(Some((41, retry.along))).unwrap();
+        assert!(p.next_request().is_none());
+        assert!(p.resolve(None).is_err());
+        p.visit_active(|owner, s| {
+            assert_eq!(s.key, KEY);
+            assert_eq!(*owner, 41);
+            *owner = 42;
+        });
+        p.begin(
+            200.,
+            |id| {
+                assert_eq!(id, 42);
+                Observed {
+                    along: retry.along,
+                    stop: 1,
+                    active: true,
+                }
+            },
+            |_, _| true,
+            None,
+        )
+        .unwrap();
+        assert!(p.next_request().is_none());
+    }
     #[test]
     fn original_pilot_delay_rejoin_and_seek() {
         let mut p = pilot();

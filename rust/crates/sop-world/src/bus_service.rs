@@ -8,7 +8,17 @@ use sop_core::{
 };
 use std::{mem::size_of, sync::Arc};
 pub const READ_LIMIT: usize = 2 * 1024 * 1024;
+pub const PID_SHA: &str = "bbe39c8eb813340cff831931e6bec3de3b76f88f9f1d6408133640680f9ea8c4";
 pub const SOURCE_SHA: &str = "9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9";
+/// Catalogue plus the SHA-256 of all 64 shard digests, in numeric order.
+/// Checking only the route file could pair signs with a different service week.
+pub fn verify_pilot_book(catalogue: [u8; 32], shards: &[[u8; 32]; 64]) -> Result<()> {
+    let hex = |digest: [u8; 32]| digest.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    ensure!(hex(catalogue) == PID_SHA
+        && hex(sha256(shards.as_flattened())) == "2bf556e1cd8eb8e89cf207d0b30ee92cd534b74a9713a37af4ca33df2bba9c10",
+        "line 227 timetable catalogue/shard edition mismatch");
+    Ok(())
+}
 /// An owned temporary parse loan authenticated against its actual Cache before
 /// asynchronous IO. It funds only its actual temporary phase and exclusive
 /// immutable catalogue slices; city Run/Board allocations remain on GraphBudget.
@@ -40,9 +50,8 @@ pub struct Prepared {
     memory: Storage,
 }
 impl Prepared {
-    /// This initial live profile authenticates the actual complete Praha feed.
-    /// Its genuine source document has neither timetable shards nor pilot227;
-    /// a changed/other feed needs its real provider, never an invented absence.
+    /// The two complete Praha feeds are pinned independently. The portable
+    /// profile remains bound to its original embedded model bank.
     pub fn prepare(
         index: Arc<MapIndex>,
         graph: &DriveGraph,
@@ -88,25 +97,35 @@ impl Prepared {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         ensure!(
-            source == SOURCE_SHA && index.area == "praha",
+            matches!(source.as_str(), SOURCE_SHA | PID_SHA) && index.area == "praha",
             "The live bus profile requires its qualified actual Praha route feed"
         );
         Ok(source_sha256)
     }
     fn decode(index:Arc<MapIndex>,graph:DriveGraphIdentity,budget:&GraphBudget,bytes:&[u8],cancel:&impl Fn()->bool,source_sha256:[u8;32])->Result<Arc<Self>>{
         let routes = Arc::new(Routes::decode(bytes)?);
-        ensure!(
-            routes.lines.len() == 602 && routes.shards.iter().all(|v| !*v),
-            "actual bus route feed/declared timetable profile"
-        );
+        let count = if let Some(pilot) = &routes.pilot {
+            ensure!(
+                routes.lines.len() == 598 && routes.shards.iter().all(|v| *v)
+                    && pilot.trips().len() == 101,
+                "PID bus route feed/declared timetable profile"
+            );
+            routes.lines.len() + pilot.trips().len()
+        } else {
+            ensure!(
+                routes.lines.len() == 602 && routes.shards.iter().all(|v| !*v),
+                "actual bus route feed/declared timetable profile"
+            );
+            routes.lines.len()
+        };
         let memory = budget.reserve_memory(
             size_of::<Self>()
                 + index.retained_bytes()?
                 + routes.retained_bytes()
-                + routes.lines.len() * size_of::<Arc<Line>>()
+                + count * size_of::<Arc<Line>>()
                 + 4 * size_of::<usize>(),
         )?;
-        let mut lines = Vec::with_capacity(routes.lines.len());
+        let mut lines = Vec::with_capacity(count);
         for line in &routes.lines {
             ensure!(!cancel(), "bus metadata preparation canceled");
             let stops = line
@@ -125,6 +144,21 @@ impl Prepared {
                 stops,
                 budget,
             )?);
+        }
+        // Source BusPilot creates a separate line per trip. Keep stop-board
+        // indices in the base catalogue stable and append in timetable order.
+        if let Some(pilot) = &routes.pilot {
+            for (i, trip) in pilot.trips().iter().enumerate() {
+                ensure!(!cancel(), "bus pilot metadata preparation canceled");
+                let path = pilot.path(i).ok_or_else(|| anyhow::anyhow!("bus pilot path"))?;
+                let stops = trip.calls.iter().map(|h| Halt {
+                    along: h.along,
+                    name: h.name.clone(),
+                    platform: Some(h.platform.clone()),
+                }).collect();
+                let calls = trip.calls.iter().map(|h| [h.arrival, h.departure]).collect();
+                lines.push(Line::prepare_timed("227".into(), trip.destination.clone(), path.clone(), stops, calls, budget)?);
+            }
         }
         Ok(Arc::new(Self {
             index,
@@ -196,6 +230,48 @@ impl Prepared {
 mod tests {
     use super::*;
     use sop_core::network::{DriveGraph, GraphBudget, GraphLimits};
+    #[test]
+    #[ignore = "requires PID edition with the matching CPU-exported bus and stop banks"]
+    fn complete_pid_edition_matches_each_trip_and_platform() {
+        use crate::models::{bus_service::PreparedBuses, stop_bank::Bank, stop_signs::Expected};
+        use crate::timetables::buses::Stops;
+        let root = std::path::PathBuf::from(std::env::var_os("SOP_TEST_PID").unwrap());
+        let banks = root.parent().unwrap();
+        let public = std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap());
+        let index = Arc::new(MapIndex::decode(&std::fs::read(public.join("data/praha_now/index.json")).unwrap()).unwrap());
+        let raw = std::fs::read(root.join("buses.json")).unwrap();
+        let graph = DriveGraph::with_budget(GraphBudget::new(GraphLimits::default()));
+        let service = Prepared::prepare(index, &graph, &raw, &|| false).unwrap();
+        let drivers = std::fs::read(public.join("car-drivers.glb")).unwrap();
+        let models = PreparedBuses::decode(std::fs::read(banks.join("bus-service-v1.bin")).unwrap().into(), &drivers).unwrap();
+        let mut shards = std::array::from_fn(|i| sha256(&std::fs::read(root.join(format!("bus-timetable-{i}.json"))).unwrap()));
+        verify_pilot_book(service.source_sha256, &shards).unwrap();
+        shards.swap(0, 1);
+        assert!(verify_pilot_book(service.source_sha256, &shards).is_err());
+        assert_eq!(service.lines.len(), 699);
+        assert_eq!(models.metadata.captions.lines_sha256, PID_SHA);
+        for (i, line) in service.lines.iter().enumerate() {
+            let route = &models.metadata.captions.routes[i];
+            assert_eq!(line.reference, route.reference);
+            assert_eq!(line.destination, route.to);
+            assert_eq!(line.retained_bytes(), line.storage_charge());
+            if i >= service.routes.lines.len() {
+                let set = models.decode_caption_set(i, &|| false).unwrap();
+                assert!(models.owns_set(&set));
+                assert!(line.stops.iter().all(|s|s.platform.is_some()));
+            }
+        }
+        let stops = Stops::prepare(&service.routes);
+        let manifest = std::fs::read(banks.join("stop-bank-v2/stop-bank-v2.json")).unwrap();
+        let expected = |catalog_sha256| Expected {catalog_sha256, routes: &service.routes, stops: &stops};
+        let bank = Bank::decode(&manifest, expected(service.source_sha256)).unwrap();
+        assert_eq!(bank.signs.len(), 3099);
+        let legacy = std::fs::read(public.join("data/praha_now/buses.json")).unwrap();
+        assert!(Bank::decode(&manifest, expected(sha256(&legacy))).is_err());
+        let mut changed = raw;
+        changed.push(b' ');
+        assert!(Prepared::prepare(service.index.clone(), &graph, &changed, &|| false).is_err());
+    }
     #[test]
     fn complete_actual_praha_feed_is_bounded_owned_and_cancellable() {
         let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from)

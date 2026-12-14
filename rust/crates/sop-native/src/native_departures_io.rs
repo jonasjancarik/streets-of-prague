@@ -37,6 +37,7 @@ pub async fn prepare(
     let mut encoded_bytes = raw.len();
     drop(raw);
     let mut book = Book::default();
+    let mut fingerprints = [[0u8; 32]; 64];
     // Load only declared source shards, one at a time. Book applies its own
     // complete-payload cap; an encoded catalogue never accumulates in memory.
     for (id, needed) in routes.shards.iter().enumerate() {
@@ -46,9 +47,13 @@ pub async fn prepare(
                 4 * 1024 * 1024,
             )
             .await?;
+            fingerprints[id] = sha256(&bytes);
             book.insert(id, &bytes)?;
             encoded_bytes += bytes.len();
         }
+    }
+    if routes.pilot.is_some() {
+        sop_world::bus_service::verify_pilot_book(catalog_sha256, &fingerprints)?;
     }
     let stops = Stops::prepare(&routes);
     let signs = if let Some(path) = sign_cache {

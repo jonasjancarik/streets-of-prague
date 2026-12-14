@@ -109,11 +109,15 @@ impl Bank {
                 && m.images_bytes > 0,
             "stop bank version/map/range file"
         );
+        let current = m.generator_sha256 == "9bcca9d1f49982930acf70636f50646a9cf864700c73c0a9efc63e51b5a5b0b0";
+        let count = match m.catalog_sha256.as_str() {
+            crate::bus_service::SOURCE_SHA if current || m.generator_sha256 == hex(descriptor::GENERATOR_HASH) => 3102,
+            crate::bus_service::PID_SHA if current => 3099,
+            _ => anyhow::bail!("unrecognized stop bank feed/exporter pair"),
+        };
         ensure!(
             m.catalog_sha256 == hex(expected.catalog_sha256)
-                && m.catalog_sha256 == crate::bus_service::SOURCE_SHA
-                && m.geometry_sha256 == hex(PreparedStopSigns::geometry_hash())
-                && m.generator_sha256 == hex(descriptor::GENERATOR_HASH),
+                && m.geometry_sha256 == hex(PreparedStopSigns::geometry_hash()),
             "stop bank source feed/geometry/exporter"
         );
         let names = ["src/stopSign.ts", "src/wear.ts", "src/webgpu/wear.ts"];
@@ -128,7 +132,7 @@ impl Bank {
         );
         ensure!(
             m.signs.len() == expected.stops.stops.len()
-                && m.signs.len() == 3102
+                && m.signs.len() == count
                 && m.images.len() <= 6220
                 && m.images.len() >= 4,
             "stop bank complete actual sign/image count"

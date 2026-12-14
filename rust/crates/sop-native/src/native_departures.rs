@@ -65,8 +65,26 @@ pub struct Row {
     pub minute: u8,
     pub day: Option<u8>,
 }
+/// Exactly the six displayed live rows can suppress a duplicate timetable
+/// prediction, and only on the boarding side with the same trip and time.
+#[derive(Clone, Copy)]
+pub struct LiveRows<'a> {
+    pub count: usize,
+    pub mine: [Option<(&'a str, f64)>; 6],
+}
+impl LiveRows<'_> {
+    fn shown(&self, call: &Row) -> bool {
+        self.mine.iter().take(self.count).flatten().any(|&(trip, departure)|
+            !trip.is_empty() && trip == call.trip && departure == call.departure)
+    }
+}
+#[cfg(test)]
+impl From<usize> for LiveRows<'_> {
+    fn from(count: usize) -> Self { Self { count, mine: [None; 6] } }
+}
 pub struct State {
     pub prepared: Option<Prepared>,
+    pub(crate) catalogue_credit: Option<sop_world::streaming::TemporaryCpu>,
     pub availability: Availability,
     pub error: Option<String>,
     selected: Option<usize>,
@@ -82,6 +100,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             prepared: None,
+            catalogue_credit: None,
             availability: Availability::Pending,
             error: None,
             selected: None,
@@ -96,6 +115,14 @@ impl Default for State {
     }
 }
 impl State {
+    // The local worker decodes before the streaming Cache exists. Transfer
+    // the retained catalogue charge to that Cache before publishing it.
+    pub(crate) fn retained_catalogue_bytes(&self) -> usize {
+        self.prepared.as_ref().map_or(0, |p| {
+            p.routes.retained_bytes() + p.stops.retained_bytes()
+                + p.book.stats().retained_payload + std::mem::size_of::<Prepared>()
+        })
+    }
     pub fn install(&mut self, prepared: Prepared) {
         *self = Self {
             availability: if prepared.stops.stops.is_empty() {
@@ -269,8 +296,9 @@ impl State {
         }
     }
 
-    pub fn turn_page(&mut self, sign: usize, live: usize, forward: bool) -> bool {
-        let pages = self.calls(sign).len().div_ceil(9 - live.min(6));
+    pub fn turn_page<'a>(&mut self, sign: usize, live: impl Into<LiveRows<'a>>, forward: bool) -> bool {
+        let live = live.into();
+        let pages = self.calls(sign).iter().filter(|c| !live.shown(c)).count().div_ceil(9 - live.count.min(6));
         if pages < 2 {
             return false;
         }
@@ -285,15 +313,16 @@ impl State {
 
     /// Keep all six Source live slots. An ambient run has no timetable trip
     /// identity, so a matching route number alone must never hide a call.
-    pub fn fill_board(&self, sign: usize, live: usize, cs: bool, rows: &mut [String; 12]) {
+    pub fn fill_board<'a>(&self, sign: usize, live: impl Into<LiveRows<'a>>, cs: bool, rows: &mut [String; 12]) {
+        let live = live.into();
         use std::fmt::Write;
         let Some(stop) = self.prepared.as_ref().and_then(|p| p.stops.stops.get(sign)) else {
             return;
         };
-        let calls = self.calls(sign);
-        let start = 3 + live.min(6);
+        let calls = self.calls(sign).iter().filter(|c| !live.shown(c));
+        let start = 3 + live.count.min(6);
         let size = rows.len() - start;
-        let pages = calls.len().div_ceil(size);
+        let pages = calls.clone().count().div_ceil(size);
         let page = self.page.min(pages.saturating_sub(1));
         rows[2].push_str(if cs {
             "AUTOBUSY ZE ZASTÁVKY "
@@ -304,7 +333,7 @@ impl State {
         if pages > 1 {
             let _ = write!(rows[2], "  PGUP/PGDN {}/{pages}", page + 1);
         }
-        if calls.is_empty() && live == 0 {
+        if pages == 0 && live.count == 0 {
             rows[3].push_str(if cs {
                 "ZATÍM NEJEDE ŽÁDNÝ AUTOBUS"
             } else {
@@ -316,7 +345,7 @@ impl State {
         } else {
             ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
         };
-        for (row, call) in rows[start..].iter_mut().zip(calls.iter().skip(page * size)) {
+        for (row, call) in rows[start..].iter_mut().zip(calls.skip(page * size)) {
             row.extend(call.reference.chars().take(8));
             row.push(' ');
             if let Some(day) = call.day {
@@ -389,6 +418,29 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(state.selected, Some(sign));
+    }
+
+    #[test]
+    fn only_a_displayed_same_side_trip_at_the_same_instant_hides_a_call() {
+        let mut state = station();
+        sample(&mut state, 0, 604799.);
+        let at = state.rows[0].departure;
+        let mut live = LiveRows::from(6);
+        live.mine[0] = Some(("run-176", at + 86400.));
+        live.mine[1] = Some(("run-175", at));
+        let mut rows: [String; 12] = std::array::from_fn(|_| String::new());
+        state.fill_board(0, live, false, &mut rows);
+        assert!(rows[9].starts_with("176 ") && rows[2].ends_with("1/3"));
+        for row in &mut rows { row.clear(); }
+        live.mine[5] = Some(("run-176", at));
+        state.fill_board(0, live, false, &mut rows);
+        assert!(rows[9].starts_with("177 ") && rows[2].ends_with("1/2"));
+        assert!(state.turn_page(0, live, true));
+        for row in &mut rows { row.clear(); }
+        state.fill_board(0, live, false, &mut rows);
+        assert!(rows[11].starts_with("182 ") && rows[2].ends_with("2/2"));
+        live.count = 5;
+        assert!(!live.shown(&state.rows[0]));
     }
 
     #[test]

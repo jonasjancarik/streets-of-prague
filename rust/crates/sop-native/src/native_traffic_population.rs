@@ -27,7 +27,10 @@ impl Meta {
     reason = "Additive actual life receipt is consumed by the shared-bike host"
 )]
 pub(crate) enum BusRefill{Complete(Option<CityActorId>),Pending}
+#[cfg(target_arch="wasm32")]
 pub(crate) type BusRefillFn<'a>=dyn FnMut(&mut Traffic,&mut dyn FnMut()->f64,&mut dyn FnMut(f64,f64)->bool,usize)->Result<BusRefill,NetworkError>+'a;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) type BusRefillFn<'a>=dyn FnMut(&mut Traffic,&mut dyn FnMut()->f64,&mut dyn FnMut(f64,f64)->bool,usize,Option<(&CityLife,[f64;2])>)->Result<BusRefill,NetworkError>+'a;
 pub(crate) type BeforeLifeFn<'a>=dyn FnMut(&CityLife,&mut Traffic,&mut dyn FnMut()->f64,usize)->Result<bool,NetworkError>+'a;
 pub struct CityLife {
     pub(super) sequence: u64,
@@ -376,6 +379,30 @@ impl NativeTraffic {
                     value
                 } else { 1. };
                 let life=CityLife{sequence:self.steps,clock:frame.clock};
+                #[cfg(not(target_arch="wasm32"))]
+                if let Some(callback) = on_bus_refill.as_deref_mut() {
+                    let [x, y] = actor(g);
+                    let mut avoid = |px, py| {
+                        let d = distance(px - x, py - y);
+                        d > 25. && d < LIFE_RADIUS && (frame.offscreen)(px, py)
+                            && world.ready(px, py) && world.base_cell(px, py) != 255
+                    };
+                    loop {
+                        let protected = self.mounted_riders()
+                            + self.external_bodies.iter().filter(|b| b.mounted_rider).count();
+                        if self.events.len() == self.limits.events {
+                            return Err(NetworkError::Limit("scheduled bus event capacity"));
+                        }
+                        match callback(&mut self.traffic, random, &mut avoid, protected, Some((&life, [x, y])))? {
+                            BusRefill::Pending => return Ok(false),
+                            BusRefill::Complete(None) => break,
+                            BusRefill::Complete(Some(id)) => {
+                                self.event(Event::Spawned(id))?;
+                                receipt.spawned += 1;
+                            }
+                        }
+                    }
+                }
                 let used=self.external_bodies.len()+self.traffic.agents().len();let available=1024usize.saturating_sub(used);
                 if let Some(before)=before_life.as_deref_mut()&& !before(&life,&mut self.traffic,random,available)?{return Ok(false);}
                 self.population_before_life=false;
@@ -475,6 +502,10 @@ impl NativeTraffic{
   if self.events.len()==self.limits.events{return Err(NetworkError::Limit("bus refill native event capacity"));}
   let [x,y]=actor(frame.game);let mut avoid=|px,py|{let d=distance(px-x,py-y);(frame.offscreen)(px,py)&&d>40.&&d<LIFE_RADIUS&&(!world.ready(px,py)||world.base_cell(px,py)!=255)};
   let protected=self.mounted_riders()+self.external_bodies.iter().filter(|b|b.mounted_rider).count();
-  match callback(&mut self.traffic,random,&mut avoid,protected)?{BusRefill::Pending=>Ok(false),BusRefill::Complete(id)=>{if let Some(id)=id{let a=self.traffic.agents().iter().find(|a|a.vehicle().id()==id&&a.bus().is_some()).ok_or(NetworkError::Invalid("bus refill actual adopted agent"))?;if !world.ready(a.vehicle().car.x,a.vehicle().car.y){return Err(NetworkError::Invalid("bus refill support changed after admission"));}self.event(Event::Spawned(id))?;receipt.spawned+=1;}self.bus_refill_pending=false;Ok(true)}}
+  #[cfg(target_arch="wasm32")]
+  let outcome = callback(&mut self.traffic,random,&mut avoid,protected)?;
+  #[cfg(not(target_arch="wasm32"))]
+  let outcome = callback(&mut self.traffic,random,&mut avoid,protected,None)?;
+  match outcome{BusRefill::Pending=>Ok(false),BusRefill::Complete(id)=>{if let Some(id)=id{let a=self.traffic.agents().iter().find(|a|a.vehicle().id()==id&&a.bus().is_some()).ok_or(NetworkError::Invalid("bus refill actual adopted agent"))?;if !world.ready(a.vehicle().car.x,a.vehicle().car.y){return Err(NetworkError::Invalid("bus refill support changed after admission"));}self.event(Event::Spawned(id))?;receipt.spawned+=1;}self.bus_refill_pending=false;Ok(true)}}
  }
 }

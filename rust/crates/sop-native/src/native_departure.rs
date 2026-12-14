@@ -40,7 +40,6 @@ pub(crate) fn platform(row: &mut String, cs: bool, tram: bool, scale: f64, door:
     }
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) fn delay(row: &mut String, cs: bool, seconds: f64) {
     if seconds >= 60. {
         let minutes = sop_core::money::js_round(seconds / 60.);

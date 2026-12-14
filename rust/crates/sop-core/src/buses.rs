@@ -23,6 +23,8 @@ pub struct Line {
     pub destination: String,
     pub path: Polyline,
     pub stops: Vec<Halt>,
+    // (arrival, departure) seconds from service midnight. Empty on ambient lines.
+    calls: Vec<[f64; 2]>,
     budget: GraphBudget,
     storage: LineStorage,
 }
@@ -37,6 +39,7 @@ pub struct Run {
     pub lost: bool,
     pub back: f64,
     pub away: bool,
+    relative: Option<f64>,
     plan: VecDeque<Arc<DriveEdge>>,
     _memory: GraphMemory,
 }
@@ -66,6 +69,7 @@ impl Run {
             lost: false,
             back: 0.,
             away: false,
+            relative: None,
             plan: VecDeque::with_capacity(PLAN_CAP),
             _memory: memory,
         })
@@ -74,6 +78,7 @@ impl Run {
         if !along.is_finite() || !self.line.budget.same_owner(&line.budget) {
             return Err(NetworkError::Invalid("bus source policy work reset"));
         }
+        self.relative = None;
         self.line = line;
         self.along = along;
         self.ahead = along;
@@ -96,6 +101,7 @@ impl Run {
         {
             return Err(NetworkError::Invalid("bus policy work owner/capacity"));
         }
+        self.relative = source.relative;
         self.line = source.line.clone();
         self.along = source.along;
         self.ahead = source.ahead;
@@ -110,6 +116,15 @@ impl Run {
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.plan.capacity() * size_of::<Arc<DriveEdge>>()
+    }
+    /// Called before traffic preflight, using the existing city clock. On a
+    /// time seek the original run keeps its route but stops following time.
+    pub fn follow(&mut self, relative: Option<f64>) -> Result<(), NetworkError> {
+        if relative.is_some_and(|t| !t.is_finite() || self.line.calls.is_empty()) {
+            return Err(NetworkError::Invalid("bus schedule clock"));
+        }
+        self.relative = relative;
+        Ok(())
     }
     pub fn track(&mut self, x: f64, y: f64) -> Result<(), NetworkError> {
         if !x.is_finite() || !y.is_finite() {
@@ -301,9 +316,15 @@ impl Run {
             });
         }
         self.track(x, y)?;
+        // Track can advance the stop when rejoining after a detour.
+        let timing = self.relative.zip(self.line.calls.get(self.stop));
         if self.dwell > 0. {
+            let early = timing.is_some_and(|(t, times)| t < times[1]);
             self.dwell -= dt;
-            let doors = self.dwell > 1.6;
+            if early {
+                self.dwell = self.dwell.max(1.);
+            }
+            let doors = self.dwell > 1.6 || early;
             if self.dwell <= 0. {
                 self.stop += 1;
             }
@@ -325,8 +346,15 @@ impl Run {
                 }
                 self.dwell = 10. + r * 5.;
             } else {
+                let mut target = (2. * 1.1 * left.max(0.)).sqrt() + 0.3;
+                if let Some((t, times)) = timing {
+                    let remaining = times[0] - t;
+                    if remaining > 0. && left > 1. {
+                        target = target.min((left / remaining).max(0.6));
+                    }
+                }
                 return Ok(StopControl {
-                    target: Some((2. * 1.1 * left.max(0.)).sqrt() + 0.3),
+                    target: Some(target),
                     doors: None,
                 });
             }
@@ -354,9 +382,28 @@ impl Line {
         stops: Vec<Halt>,
         budget: &GraphBudget,
     ) -> Result<Arc<Self>, NetworkError> {
-        let bytes=Self::storage_bytes(&reference,&destination,&path,&stops)?;
-        let memory=budget.reserve_memory(bytes)?;
-        Ok(Arc::new(Self{reference,destination,path,stops,budget:budget.clone(),storage:LineStorage::Graph(memory)}))
+        Self::prepare_timed(reference, destination, path, stops, Vec::new(), budget)
+    }
+    pub fn prepare_timed(
+        reference: String,
+        destination: String,
+        path: Polyline,
+        stops: Vec<Halt>,
+        calls: Vec<[f64; 2]>,
+        budget: &GraphBudget,
+    ) -> Result<Arc<Self>, NetworkError> {
+        if !calls.is_empty() && (calls.len() != stops.len()
+            || calls.iter().any(|[a, d]| !a.is_finite() || !d.is_finite() || a > d)
+            || calls.windows(2).any(|w| w[0][1] > w[1][0]))
+        {
+            return Err(NetworkError::Invalid("bus schedule calls"));
+        }
+        let bytes = Self::storage_bytes(&reference, &destination, &path, &stops)?
+            .checked_add(calls.capacity() * size_of::<[f64; 2]>())
+            .ok_or(NetworkError::Limit("bus schedule storage"))?;
+        let memory = budget.reserve_memory(bytes)?;
+        Ok(Arc::new(Self { reference, destination, path, stops, calls,
+            budget: budget.clone(), storage: LineStorage::Graph(memory) }))
     }
     /// World authenticates its map/feed and splits an exclusive SAME-Cache
     /// lease before calling. Every Arc/Run retains this actual non-Clone debit;
@@ -364,7 +411,7 @@ impl Line {
     pub fn prepare_source(reference:String,destination:String,path:Polyline,stops:Vec<Halt>,budget:&GraphBudget,credit:crate::cpu_lease::CpuLease,sha:[u8;32])->Result<Arc<Self>,NetworkError>{
         let bytes=Self::storage_bytes(&reference,&destination,&path,&stops)?;
         if credit.bytes()!=bytes{return Err(NetworkError::Limit("Source Line exact owned CPU credit"));}
-        Ok(Arc::new(Self{reference,destination,path,stops,budget:budget.clone(),storage:LineStorage::Source{credit,sha}}))
+        Ok(Arc::new(Self{reference,destination,path,stops,calls:Vec::new(),budget:budget.clone(),storage:LineStorage::Source{credit,sha}}))
     }
     /// Actual capacities are needed: these inputs are already constructed under
     /// the authenticated cold phase and must remain paid before Arc escape.
@@ -402,11 +449,58 @@ impl Line {
             + self.destination.capacity()
             + self.path.retained_bytes()
             - size_of::<Polyline>()
+            + self.calls.capacity() * size_of::<[f64; 2]>()
             + self.stops.capacity() * size_of::<Halt>()
             + self
                 .stops
                 .iter()
                 .map(|h| h.name.capacity() + h.platform.as_ref().map_or(0, String::capacity))
                 .sum::<usize>()
+    }
+}
+
+#[cfg(test)]
+mod timed_tests {
+    use super::*;
+    use crate::network::GraphLimits;
+
+    #[test]
+    fn timetable_controls_speed_and_doors_without_extra_draws() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let line = Line::prepare_timed(
+            "227".into(), "Háje".into(),
+            Polyline::new(vec![[0., 0.], [250., 0.]]).unwrap(),
+            vec![Halt { along: 105., name: "Test".into(), platform: Some("S".into()) }],
+            vec![[100., 120.]], &budget,
+        ).unwrap();
+        assert_eq!(line.retained_bytes(), line.storage_charge());
+        let mut run = Run::new(line.clone(), 70., &budget).unwrap();
+        let dt = 1. / 60.;
+        let mut draws = 0;
+        let mut random = || { draws += 1; 0.5 };
+        run.follow(Some(0.)).unwrap();
+        assert_eq!(run.stop_control(70., 0., 12., 3., dt, &mut random).unwrap().target, Some(0.6));
+        run.follow(Some(90.)).unwrap();
+        assert_eq!(run.stop_control(70., 0., 12., 3., dt, &mut random).unwrap().target, Some(3.));
+        let mut probe = Run::new(line.clone(), 60., &budget).unwrap();
+        probe.copy_policy_from(&run).unwrap();
+        assert_eq!(probe.stop_control(70., 0., 12., 3., dt, &mut random).unwrap().target, Some(3.));
+        probe.reset_policy(line, 70.).unwrap();
+        assert!(probe.stop_control(70., 0., 12., 3., dt, &mut random).unwrap().target.unwrap() > 8.);
+        run.stop_control(100., 0., 12., 0., dt, &mut random).unwrap();
+        assert_eq!(run.dwell, 12.5);
+        for i in 0..1800 {
+            run.follow(Some(90. + i as f64 * dt)).unwrap();
+            let c = run.stop_control(100., 0., 12., 0., dt, &mut random).unwrap();
+            assert_eq!((c.doors, c.target, run.stop), (Some(true), Some(0.), 0));
+        }
+        assert_eq!(run.dwell, 1.);
+        run.follow(Some(120.)).unwrap();
+        for _ in 0..60 {
+            assert_eq!(run.stop_control(100., 0., 12., 0., dt, &mut random).unwrap().doors, Some(false));
+        }
+        assert_eq!(run.stop, 1);
+        assert_eq!(draws, 1);
+        assert!(run.follow(Some(f64::NAN)).is_err());
     }
 }

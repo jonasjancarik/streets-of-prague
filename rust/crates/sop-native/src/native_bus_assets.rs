@@ -58,6 +58,7 @@ pub async fn prepare(
     })?;
     ensure!(
         models.metadata.captions.routes.len() == service.lines.len()
+            && models.metadata.captions.lines_sha256 == service.source_sha256.iter().map(|b| format!("{b:02x}")).collect::<String>()
             && models
                 .metadata
                 .captions

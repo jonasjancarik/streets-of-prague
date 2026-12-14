@@ -182,7 +182,7 @@ impl State {
         renderer: Option<&Renderer>,
     ) -> serde_json::Value {
         let actors=traffic.map(|t|t.agents().iter().filter_map(|a|{let b=a.bus()?;let ahead=a.route().lookahead(80.).p;Some(serde_json::json!({"id":a.vehicle().id(),"kind":a.vehicle().car.body_key(),"driving_goal":[ahead.x,ahead.y],"route":self.owner.as_ref().and_then(|o|o.route_of(a.vehicle().id())),"reference":b.line.reference,"to":b.line.destination,"stop":b.stop,"along":b.along,"dwell":b.dwell,"lost":b.lost,"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"speed":a.speed(),"doors":a.vehicle().car.door,"hired":a.hired(),"external_motion":a.vehicle().car.external_motion}))}).collect::<Vec<_>>());
-        let runtime=self.owner.as_ref().map(|o|{let mut v=serde_json::json!({"epoch":o.epoch,"initial_left":o.initial_left,"hold":o.hold,"vehicle":o.ride.vehicle,"destination":o.ride.destination,"scale":o.ride.scale,"waiting":o.ride.waiting,"held":o.ride.held,"off":o.ride.off,"boardings":o.boardings,"alightings":o.alightings,"last_landing":o.last_landing});v["captions"]=o.pool.status();v["selected_stop"]=o.board.selected.into();v["due"]=serde_json::json!(o.board.due.iter().map(|d|serde_json::json!({"id":d.id,"route":d.route,"eta":d.eta,"here":d.here,"mine":d.mine})).collect::<Vec<_>>());v["metadata_tiles"]=o.metadata_tiles().len().into();v["actors"]=serde_json::json!(actors);v});
+        let runtime=self.owner.as_ref().map(|o|{let mut v=serde_json::json!({"epoch":o.epoch,"initial_left":o.initial_left,"hold":o.hold,"vehicle":o.ride.vehicle,"destination":o.ride.destination,"scale":o.ride.scale,"waiting":o.ride.waiting,"held":o.ride.held,"off":o.ride.off,"boardings":o.boardings,"alightings":o.alightings,"last_landing":o.last_landing});v["captions"]=o.pool.status();v["selected_stop"]=o.board.selected.into();v["due"]=serde_json::json!(o.board.due.iter().map(|d|serde_json::json!({"id":d.id,"route":d.route,"eta":d.eta,"here":d.here,"mine":d.mine,"scheduled":d.scheduled,"late":d.late})).collect::<Vec<_>>());v["metadata_tiles"]=o.metadata_tiles().len().into();v["actors"]=serde_json::json!(actors);v});
         serde_json::json!({"profile":"native_known_actual_complete_bus_feed","ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"runtime":runtime,"render":renderer.and_then(|r|r.buses_status()),"required_gaps":["complete_ambient_constructor_order","ambient_stop_queue_qualification","scheduled_bus_finite_gpu_qualification","bus_driving_ordinary_gpu_qualification","bus_dent_burnt_weather_finish"]})
     }
     pub fn rows(
@@ -207,7 +207,7 @@ impl State {
                 crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, destination);
             }
             if let Some(sign) = owner.board.selected {
-                platform.departures.fill_board(sign, owner.board.due.len(), cs, &mut self.rows);
+                platform.departures.fill_board(sign, owner.shown(), cs, &mut self.rows);
             }
         }
         if driven.is_none() && self.active() {
@@ -447,6 +447,7 @@ impl App {
                 dt,
                 [self.game.walker.x, self.game.walker.y],
                 eligible,
+                self.progress.clock.t,
                 &prepared.stops,
                 traffic,
             )?;
@@ -654,7 +655,7 @@ impl App {
                 && let Some(owner) = &self.bus_service.owner
                 && let Some(sign) = owner.board.selected
             {
-                return Ok(self.departures.turn_page(sign, owner.board.due.len(), key == KeyCode::PageDown));
+                return Ok(self.departures.turn_page(sign, owner.shown(), key == KeyCode::PageDown));
             }
             // A shown board owns Space even inside eight seconds. Only the
             // speed-up policy depends on ETA, and flight keeps parachute input.

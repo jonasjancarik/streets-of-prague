@@ -75,6 +75,10 @@ impl NativeTraffic {
         Ok(())
     }
     pub(crate) fn take_passenger_bus(&mut self,permit:sop_core::buses::Takeover)->Result<(sop_core::traffic::CityVehicle,sop_core::traffic::BusDriver),NetworkError>{permit.release(&mut self.traffic)}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn timetable_run(&mut self, id: CityActorId) -> Option<&mut sop_core::buses::Run> {
+        self.traffic.agents_mut_bus(id)
+    }
     pub(crate) fn core_traffic(&self) -> &Traffic {
         &self.traffic
     }

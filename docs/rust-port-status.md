@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R500 Scheduled bus traffic and platform boards (14 Dec 2026)
+
+The native host now dispatches line 227 before pavement departures at the Source life boundary on the matching PID edition. It uses actual lane selection, loaded clearance, caption preflight, one Traffic ID and the existing physical controller. Early buses ease their approach and hold doors. The board matches platform, trip and departure, shows delay and keeps live ETAs after a time seek. Pending work retains the same offer across polls. The incoming Cache pays for retained departure data.
+
+The isolated PID build binds 598 base lines, 101 trip lines, 3099 signs and 64 ordered shards by edition. Both caption pools passed. Swapped shards, mismatched signs and mutated feeds were rejected. A focused test on 116 real lane references at Hájová admitted 227_111_260615 at 336.4 m and matched the live board (4.62 s ETA), including a clock seek. This tests graph admission and board logic only. Live clearance, R2 motion, passenger, reload and visual checks remain open. The 602-line player edition is unchanged. For the disk guard 20 obsolete sop_world test executables were removed after checking their compiler arguments, retained inputs and logs. No game binaries changed.
+
 ## R499 Dense street furniture and population replay (14 Dec 2026)
 
 R498 frozen 0bc7d92d took 338 s optimized. On T15 #304 (1797284617558-27732), one stop served before a genuine stall at tick 14645. Seven bins and 25 street items consumed the old joint 32 while posts used 31 of the other slots. The R483 crowd boundary remains untested. Native Cache49 now borrows unused slots within the existing 160, retaining other bodies, the bin/board limit, post limits and detached ownership. Rigid exclusions, GPU staging and CPU invoices cover the same pool. Three real Praha tiles supported 158 concurrent handoffs plus two bins, cancellation, over-cap rejection and standing return. The shared profile stays at 32.

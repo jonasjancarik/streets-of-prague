@@ -71,6 +71,9 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                     l.reference,
                 );
                 departure::append(&mut rows[3 + i], cs, d.here, d.eta);
+                if let (Some(_), Some(seconds)) = (d.scheduled, d.late) {
+                    departure::delay(&mut rows[3 + i], cs, seconds);
+                }
                 rows[3 + i].push(' ');
                 rows[3 + i].extend(l.destination.chars().take(36));
             }

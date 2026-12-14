@@ -219,9 +219,18 @@ impl Navigation {
         nearby: &mut NearbyTiles,
     ) -> Result<Vec<std::sync::Arc<sop_core::network::DriveEdge>>, sop_core::network::NetworkError>
     {
+        self.traffic_edges_within(coverage, at, 330., nearby)
+    }
+    pub fn traffic_edges_within(
+        &self,
+        coverage: &Coverage,
+        at: [f64; 2],
+        radius: f64,
+        nearby: &mut NearbyTiles,
+    ) -> Result<Vec<std::sync::Arc<sop_core::network::DriveEdge>>, sop_core::network::NetworkError> {
         use sop_core::network::NetworkError;
         coverage
-            .around(at, 330., nearby)
+            .around(at, radius, nearby)
             .map_err(|_| NetworkError::Limit("traffic nearby tiles"))?;
         self.near(nearby)
             .map_err(|_| NetworkError::Invalid("traffic graph receipts unavailable"))?;

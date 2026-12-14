@@ -4444,6 +4444,7 @@ impl App {
             .as_mut()
             .context("city motion owner absent")?;
         if !city_resume&&let Some(bus)=&mut self.bus_service.owner{
+            bus.follow_clock(traffic, self.progress.clock.t)?;
             bus.prepare_navigation(traffic,&stream.navigation,&stream.coverage,dt)?;
             if bus.pending_origin().is_some_and(|o|o!=native_buses::Origin::Refill){bus.publish_pending(traffic,&stream.navigation,&stream.coverage,&world,&gpu.renderer,&mut random)?;}
             if traffic.initialized()&&bus.initial_left>0&&bus.can_select(&gpu.renderer){let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;let mut avoid=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);if !bus.select_random(traffic.core_traffic(),graph,&edges,&mut random,&mut avoid,native_buses::Origin::Initial)?{bus.initial_left-=1;}}
@@ -5509,7 +5510,21 @@ impl App {
             };
             let pending=if let Some(bus)=&mut self.bus_service.owner {
                 let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;
-                let mut refill=|t:&mut sop_core::traffic::Traffic,rng:&mut dyn FnMut()->f64,avoid:&mut dyn FnMut(f64,f64)->bool,protected:usize|bus.refill(t,&stream.navigation,&stream.coverage,&world,&gpu.renderer,&edges,rng,avoid,protected).map_err(|error|{tracing::error!(%error,"actual source bus refill");sop_core::network::NetworkError::Invalid("actual source bus refill failed")});
+                let mut refill = |t: &mut sop_core::traffic::Traffic, rng: &mut dyn FnMut()->f64,
+                    avoid: &mut dyn FnMut(f64,f64)->bool, protected: usize,
+                    phase: Option<(&native_traffic::CityLife, [f64; 2])>| {
+                    let result = if let Some((life, centre)) = phase {
+                        bus.dispatch(life, centre, self.departures.prepared.as_ref().map(|p| &p.stops),
+                            t, &stream.navigation, &stream.coverage, &world, &gpu.renderer, rng, avoid, protected)
+                    } else {
+                        bus.refill(t, &stream.navigation, &stream.coverage, &world, &gpu.renderer,
+                            &edges, rng, avoid, protected)
+                    };
+                    result.map_err(|error| {
+                        tracing::error!(%error, "actual source bus dispatch");
+                        sop_core::network::NetworkError::Invalid("actual source bus dispatch failed")
+                    })
+                };
                 bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,Some(&mut refill),&mut retired,&mut pavement)
             }else{bridge.finish_population_polling(traffic,motion,population,graph,&world,&mut post_frame,&mut random,admission,&mut vehicle_ready,on_city_life,None,&mut retired,&mut pavement)}.map_err(|e|anyhow::anyhow!("deferred city population: {e:?}"))?;
             let original_boundary=original_retirement.is_some();
@@ -8725,6 +8740,7 @@ impl App {
             "error":self.departures.error,"name":self.departures.name,"platform":self.departures.platform,
             "rows":self.departures.rows,"revision":self.departures.revision(),"catalog_sha256":self.departures_catalog,
             "encoded_catalogue_bytes":self.departures_encoded,
+            "catalogue_credit_bytes":self.departures.catalogue_credit.as_ref().map_or(0,|c|c.bytes()),
             "scheduled_book":self.departures.prepared.as_ref().map(|p|p.book.stats()),
             "pilot227_catalogue_trips":self.departures.prepared.as_ref().and_then(|p|p.routes.pilot.as_ref()).map_or(0,|p|p.trips().len()),
             "stop_count":self.departures.prepared.as_ref().map(|p|p.stops.stops.len()),
@@ -11514,6 +11530,14 @@ impl ApplicationHandler<Event> for App {
                         self.gpu.as_ref().map(|g| &g.renderer.adapter),
                     ).and_then(|stream|if self.options.dynamic_countryside {stream.with_dynamic_country(&self.options.data,self.options.countryside_archive.as_deref().context("country archive absent")?,self.options.countryside_elevation.as_deref())}else{stream.with_countryside(&self.options.data,self.options.countryside_cache.as_deref())}) {
                         Ok(mut stream) => {
+                            let departures_bytes = self.departures.retained_catalogue_bytes();
+                            if departures_bytes > 0 {
+                                let Some(credit) = stream.cache.reserve_temporary_cpu(departures_bytes) else {
+                                    self.fail(event_loop, "Source timetable catalogue CPU credit".into());
+                                    return;
+                                };
+                                self.departures.catalogue_credit = Some(credit);
+                            }
                             // Eight bounded1,024-row vectors grow256B each (2MiB);
                             // near/formed upload overlap adds512KiB. The remaining
                             // 512KiB covers packet copies and fixed motion recovery. Charge before births,

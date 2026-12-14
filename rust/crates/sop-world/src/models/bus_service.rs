@@ -10,6 +10,7 @@ pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
 pub const CAPTION_PEAK_BYTES: usize = 1024 * 1024;
 pub const RESIDENT_SETS: usize = 64;
 pub const PORTABLE_BYTES:&[u8]=include_bytes!("../../../../assets/bus-service-v1.bin.gz");
+const PID_BANK: &str = "6cf91d591b49db78c7c4d233ac1fdb1aa2c6ec4766c2189130fa2054b9a58490";
 const CANONICAL: &str = "69177968213e95b6c71a7bbf2cc0378904f59fea0c56c5e9ae4cbc3202eeddbd";
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -171,8 +172,13 @@ impl PreparedBuses {
                 && 64 + ml + pl == cache.len(),
             "bus bank actual format/bounds"
         );
+        let (feed, records, routes) = match hex(sha256(&cache)).as_str() {
+            CANONICAL => (crate::bus_service::SOURCE_SHA, 1523, 602),
+            PID_BANK => (crate::bus_service::PID_SHA, 1517, 699),
+            _ => anyhow::bail!("unrecognized bus/caption bank"),
+        };
         ensure!(
-            hex(sha256(&cache)) == CANONICAL && sha256(&cache[64..]) == cache[32..64],
+            sha256(&cache[64..]) == cache[32..64],
             "canonical actual Source bus/caption bank"
         );
         let metadata: Metadata = serde_json::from_slice(&cache[64..64 + ml])?;
@@ -190,10 +196,10 @@ impl PreparedBuses {
             "actual Source commercial driver donor"
         );
         ensure!(
-            metadata.captions.records.len() == 1523
-                && metadata.captions.routes.len() == 602
-                && metadata.captions.lines_sha256 == crate::bus_service::SOURCE_SHA
-                && metadata.captions.raw_bytes == 199622656,
+            metadata.captions.records.len() == records
+                && metadata.captions.routes.len() == routes
+                && metadata.captions.lines_sha256 == feed
+                && metadata.captions.raw_bytes == records * 131072,
             "complete actual Source caption catalogue"
         );
         let bytes = &cache[payload..];

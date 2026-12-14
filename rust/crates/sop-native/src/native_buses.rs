@@ -24,10 +24,15 @@ use sop_world::{
 use std::{mem::size_of, sync::Arc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
+    #[cfg(not(target_arch="wasm32"))]
+    Scheduled,
     Initial,
     Refill,
     Waiting,
 }
+#[cfg(not(target_arch="wasm32"))]
+#[path = "native_bus_pilot.rs"]
+mod pilot;
 struct Record {
     id: CityActorId,
     route: usize,
@@ -60,6 +65,8 @@ pub struct State {
     pub last_landing: Option<Landing>,
     pub hold: Option<&'static str>,
     pub(crate) restored:Option<CityActorId>,
+    #[cfg(not(target_arch="wasm32"))]
+    pilot: Option<pilot::Dispatch>,
     records: Vec<Record>,
     pending: Option<Pending>,
     pub initial_left: usize,
@@ -98,7 +105,11 @@ impl State {
             + 1024 * size_of::<[f64; 2]>()
             + 128 * size_of::<TileId>()
             + 64 * 1024;
+        #[cfg(not(target_arch="wasm32"))]
+        let bytes = bytes + pilot::Dispatch::reservation(&assets);
         let memory = graph.budget().reserve_memory(bytes)?;
+        #[cfg(not(target_arch="wasm32"))]
+        let pilot = pilot::Dispatch::new(&assets)?;
         let pool=match pool{Some(pool)=>pool,None=>Pool::with_budget(&assets.models,graph.budget())?};
         Ok(Self {
             pool,
@@ -111,6 +122,8 @@ impl State {
             last_landing: None,
             hold: None,
             restored:None,
+            #[cfg(not(target_arch="wasm32"))]
+            pilot,
             records: Vec::with_capacity(1024),
             pending: None,
             initial_left: 3,
@@ -137,10 +150,19 @@ impl State {
         dt: f64,
         at: [f64; 2],
         eligible: bool,
+        #[cfg(not(target_arch="wasm32"))] now: f64,
         stops: &sop_world::timetables::buses::Stops,
         t: &NativeTraffic,
     ) -> Result<bool> {
         let records = &self.records;
+        #[cfg(target_arch="wasm32")]
+        let (now, schedule) = (0., |_| None);
+        #[cfg(not(target_arch="wasm32"))]
+        let schedule = |id| {
+            let schedule = self.pilot.as_ref()?.schedule_of(id)?;
+            let trip = self.assets.service.routes.pilot.as_ref()?.trips().get(schedule.key.trip)?;
+            Some((schedule, trip))
+        };
         self.board.update(
             dt,
             at,
@@ -149,6 +171,8 @@ impl State {
             &self.assets.service.lines,
             t.core_traffic(),
             &|id| records.iter().find(|r| r.id == id).map(|r| r.route),
+            now,
+            &schedule,
         )
     }
     pub fn rebind(&mut self, epoch: u32) {
@@ -161,6 +185,10 @@ impl State {
         self.records.iter().find(|r| r.id == id).map(|r| r.halt)
     }
     pub fn remember_runs(&mut self, t: &NativeTraffic) {
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(pilot) = &mut self.pilot {
+            pilot.observe(t.core_traffic());
+        }
         for r in &mut self.records {
             if let Some(run) = t.core_traffic().bus_agent(r.id).and_then(|a| a.bus()) {
                 r.halt = run.stop;
@@ -224,7 +252,10 @@ impl State {
             self.pending.is_none() && self.records.len() < 1024 && self.pool.spare() > 0,
             "bus selection required resources"
         );
-        let starts = Starts::prepare(g, &self.assets.service.lines, edges)?;
+        let lines = &self.assets.service.lines;
+        #[cfg(not(target_arch="wasm32"))]
+        let lines = self.pilot.as_ref().map_or(lines, |p| &p.ambient);
+        let starts = Starts::prepare(g, lines, edges)?;
         let mut ok = |x, y| {
             avoid(x, y)
                 && !t
@@ -261,6 +292,10 @@ impl State {
             .get(line)
             .context("actual waiting bus line")?
             .clone();
+        // Source draws the waiting choice and distance before rejecting 227.
+        if self.assets.service.routes.pilot.is_some() && source.reference == "227" {
+            return Ok(false);
+        }
         let starts = Starts::prepare(g, std::slice::from_ref(&source), edges)?;
         let mut ok = |x, y| {
             avoid(x, y)
@@ -302,6 +337,10 @@ impl State {
         self.pool.complete(c)
     }
     pub fn cancel_pending_for_arrival(&mut self) {
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(pilot) = &mut self.pilot {
+            pilot.cancel_pending();
+        }
         self.pending = None;
         self.board.selected = None;
         self.board.due.clear();
@@ -487,7 +526,7 @@ impl State {
         if self
             .pending
             .as_ref()
-            .is_none_or(|p| p.origin == Origin::Refill)
+            .is_none_or(|p| !matches!(p.origin, Origin::Initial | Origin::Waiting))
         {
             return Ok(None);
         }
@@ -581,6 +620,17 @@ impl State {
         if !self.constructor_ready(t, nav, coverage, world, r)? {
             return Ok(BusRefill::Pending);
         }
+        self.publish_life(t, nav, world, random, protected)
+    }
+
+    fn publish_life(
+        &mut self,
+        t: &mut sop_core::traffic::Traffic,
+        nav: &Navigation,
+        world: &impl Ground,
+        random: &mut dyn FnMut() -> f64,
+        protected: usize,
+    ) -> Result<BusRefill> {
         t.preflight_bus(&nav.drive)?;
         if t.available_ids() <= protected {
             self.hold = Some("protected_person_capacity");

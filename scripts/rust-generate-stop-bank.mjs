@@ -13,8 +13,12 @@ const out=resolve(root,process.argv[3]??'.codex-attachments/cache/stop-bank-v2')
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const codeHash=p=>hash(Buffer.from(readFileSync(p,'utf8').replace(/\r\n/g,'\n')));
 const inputBytes=readFileSync(inputPath);assert(inputBytes.length<=8*1024*1024);
-const input=JSON.parse(inputBytes);assert(input.version===2&&input.map==='praha_now'&&input.signs.length===3102);
-assert.equal(input.catalog_sha256,'9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9');
+const input=JSON.parse(inputBytes);assert(input.version===2&&input.map==='praha_now');
+const profiles=new Map([
+ ['9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9',3102],
+ ['bbe39c8eb813340cff831931e6bec3de3b76f88f9f1d6408133640680f9ea8c4',3099],
+]);
+assert.equal(input.signs.length,profiles.get(input.catalog_sha256));
 for(const [i,s]of input.signs.entries()){
  assert.equal(s.key,i);assert(s.descriptor.name.length<=192&&s.descriptor.routes.length<=32);
  assert.equal(hash(Buffer.from(JSON.stringify(s.descriptor))),s.descriptor_sha256);
@@ -65,7 +69,7 @@ try{
  const sources=['src/stopSign.ts','src/wear.ts','src/webgpu/wear.ts'].map(path=>({path,sha256:codeHash(join(root,path))}));
  const metadata={version:2,map:input.map,catalog_sha256:input.catalog_sha256,geometry_sha256:hash(readFileSync(join(root,'rust/assets/stop-signs-geometry-v1.bin'))),generator_sha256:codeHash(import.meta.filename),sources,three:'187',images_file:'stop-images-v2.bin',images_bytes:offset,images,signs,icon,distant,browser:{version:browser.version()},raw_unique_bytes:rawBytes,qualification:'Complete actual Source StopSign Canvas/geometry, GPU-disabled CPU batches; standing pictures, no post/physics or GPU acceptance.'};
  const bytes=Buffer.from(JSON.stringify(metadata));assert(bytes.length<=8*1024*1024);writeFileSync(join(out,'stop-bank-v2.json'),bytes,{flag:'wx'});
- const arr=s=>'['+[...Buffer.from(s,'hex')].join(',')+']';writeFileSync(join(root,'rust/crates/sop-world/src/models/stop_bank_descriptor.rs'),'// Complete actual Source StopSign bank exporter identity.\n'+`pub const GENERATOR_HASH:[u8;32]=${arr(metadata.generator_sha256)};\n`);
+ const arr=s=>'['+[...Buffer.from(s,'hex')].join(',')+']';writeFileSync(join(out,'stop_bank_descriptor.rs'),'// Complete actual Source StopSign bank exporter identity.\n'+`pub const GENERATOR_HASH:[u8;32]=${arr(metadata.generator_sha256)};\n`);
  writeFileSync(join(out,'receipt.json'),JSON.stringify({passed:true,signs:signs.length,images:images.length,compressed_bytes:offset,metadata_bytes:bytes.length,raw_unique_bytes:rawBytes,metadata_sha256:hash(bytes),gpu:false},null,2));console.log(JSON.stringify({passed:true,output:out,signs:signs.length,compressed_bytes:offset,metadata_bytes:bytes.length,raw_unique_bytes:rawBytes,gpu:false}));
 }catch(error){try{closeSync(fd);}catch{}writeFileSync(join(out,'failed.json'),JSON.stringify({passed:false,completed:signs.length,error:String(error),gpu:false}));throw error;}
 finally{await browser?.close();}
