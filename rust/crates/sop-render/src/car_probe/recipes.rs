@@ -1,5 +1,6 @@
 //! Only the existing MIRROR_LAYER colour entries, prepared at one sample from
 //! the SAME paid immutable AA recipes. No new shader source or asset bank.
+pub(super) mod cold;
 use crate::{Renderer, antialiasing::Pipeline};
 use anyhow::{Context, Result, ensure};
 #[derive(Clone)]
@@ -28,8 +29,7 @@ fn join_required<const N: usize>(ready:&Option<[Colour;N]>,source:Option<[&Pipel
 fn join<const N:usize>(device:&wgpu::Device,ready:&Option<[Colour;N]>,source:Option<[&Pipeline;N]>)->Result<Option<[Colour;N]>>{
     if join_required(ready,source)? {Ok(Some(prepare(device,source.unwrap(),None)?))} else {Ok(ready.clone())}
 }
-// Extra two temporary Option<Colour> rows during exact single-sample preparation.
-pub(crate) const CUE_SCRATCH_BYTES:usize=2*std::mem::size_of::<Option<Colour>>();
+pub(crate) const CUE_SCRATCH_BYTES:usize=cold::SCRATCH;
 // The largest real capture family is the twelve signal colour entries.
 pub(crate) const FILTER_SCRATCH_BYTES:usize=std::mem::size_of::<[Option<Colour>;12]>()+crate::antialiasing::probe_scratch_bytes();
 #[derive(Clone)]
@@ -64,7 +64,6 @@ impl Pipelines {
             finish:rows(device,&self.finish,recipes,soft)?,paint:rows(device,&self.paint,recipes,soft)?,shops:rows(device,&self.shops,recipes,soft)?,trees:rows(device,&self.trees,recipes,soft)?,
             lamps:rows(device,&self.lamps,recipes,soft)?,trams:rows(device,&self.trams,recipes,soft)?,signals:rows(device,&self.signals,recipes,soft)?})
     }
-    pub fn prepare(r: &Renderer) -> Result<Self> {Self::prepare_filter(r,None)}
     pub(crate) fn prepare_filter(r:&Renderer,soft:Option<bool>)->Result<Self>{
         let d = &r.device;
         let [world] = prepare(

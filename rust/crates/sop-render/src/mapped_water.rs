@@ -404,7 +404,10 @@ impl crate::Renderer {
                 immediate_size: 0,
             });
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
-        let pipelines = [false, true].map(|shade| {
+        use crate::antialiasing::street_variants;
+        let ([surface,shore,base,front_depth],workers)=street_variants::prepare(self,|slot|{
+            if slot<2{
+            let shade=slot==1;
             crate::antialiasing::create_world(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source water/shore ordered picture"),
                     layout: Some(&pl),
@@ -450,8 +453,8 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
-        let depth = [false, true].map(|front| {
+            }else{
+            let front=slot==3;
             crate::antialiasing::create_world(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source Base minus0.3 street depth, exact paired water"),
                     layout: Some(&pl),
@@ -493,12 +496,16 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+            }
+        },street_variants::pop);
+        let pipelines=[surface,shore];
+        let depth=[base,front_depth];
         let asphalt_bind = asphalt.bind.clone();
         let v = validation.pop();
         let o = oom.pop();
         let v = v.await;
         let o = o.await;
+        for worker in workers{worker.await?;}
         if let Some(e) = v.or(o) {
             anyhow::bail!("water pipeline/resource preparation: {e}");
         }

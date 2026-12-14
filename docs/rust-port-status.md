@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R496 cold renderer preparation (14 Dec 2026)
+
+R483 Auto spent 2.94 s preparing retained actors, 2.29 s in streets and 2.06 s in lamps and facades. Independent DX12 lamp, window, shell, roof, mapped water and vehicle reflection colour pipelines now share the bounded compiler lanes. All 30 possible probe slots preserve installed owners, optional families and validation scopes. An already matching one-sample recipe reuses its immutable pipeline. The probe timer is nested inside the existing retained-actor stage.
+
+Corrected the cold scratch reservation for four compiler lanes, formerly charged for two. The complete AA CPU quote is now 651,272 bytes, plus a separate temporary probe reservation. Ten renderer tests and strict native and shared checks passed. Actual GPU preparation, recovery, startup savings and moving mirror coverage need integrated measurement.
+
 ## R495 native map gestures (14 Dec 2026)
 
 Fixed a native input regression where the start panel swallowed mouse wheels before the shared map handler. Both maps accept native touch taps, one-finger drags, two-finger pan and pinch without rotation, and trackpad magnification. Zoom preserves the moving midpoint at both scale limits. A multi-contact gesture cannot turn into a destination tap on release. Focus loss, resize, keyboard takeover, closure and cancellation drop contact ownership.

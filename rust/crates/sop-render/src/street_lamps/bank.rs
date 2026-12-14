@@ -455,17 +455,19 @@ impl Renderer {
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         const C: [wgpu::VertexAttribute; 4] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
-        let opaque = pipeline(
+        use crate::antialiasing::street_variants;
+        let ([opaque,close,panes,glow,cable_pipeline],workers)=street_variants::prepare(self,|slot|match slot {
+            0 => pipeline(
             self, &module, &pl, "vs_model", "fs_model", 36, &A, 0, samples,
-        );
-        let close = pipeline(
+        ),
+            1 => pipeline(
             self, &module, &pl, "vs_close", "fs_close", 44, &C, 0, samples,
-        );
-        let panes = pipeline(
+        ),
+            2 => pipeline(
             self, &module, &pl, "vs_close", "fs_panes", 44, &C, 1, samples,
-        );
-        let glow = pipeline(self, &module, &pl, "vs_glow", "fs_glow", 0, &[], 2, samples);
-        let cable_pipeline = pipeline(
+        ),
+            3 => pipeline(self, &module, &pl, "vs_glow", "fs_glow", 0, &[], 2, samples),
+            4 => pipeline(
             self,
             &module,
             &pl,
@@ -475,7 +477,9 @@ impl Renderer {
             &wgpu::vertex_attr_array![0=>Float32x3],
             3,
             samples,
-        );
+        ),
+            _=>unreachable!(),
+        },street_variants::pop);
         let pool_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -588,6 +592,7 @@ impl Renderer {
         let oom = oom.pop();
         let validation = validation.await;
         let oom = oom.await;
+        for worker in workers{worker.await?;}
         ensure!(
             validation.is_none() && oom.is_none(),
             "Source lamp preparation {validation:?} {oom:?}"

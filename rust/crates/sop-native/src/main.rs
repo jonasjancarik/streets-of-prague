@@ -6872,7 +6872,11 @@ impl App {
                         Err(error) => metro_error = Some(format!("{error:#}")),
                     }
                 }
-                if let Some(credit)=probe_credit&&renderer.car_probe_supported(){renderer.prepare_car_probe(credit).await?;}
+                if let Some(credit)=probe_credit&&renderer.car_probe_supported(){
+                    let at=Instant::now();
+                    renderer.prepare_car_probe(credit).await?;
+                    startup.span("mirror_probe_within_retained_actors",at,None);
+                }
                 if immediate {
                     anyhow::ensure!(
                         surface

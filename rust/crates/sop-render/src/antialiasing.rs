@@ -33,13 +33,16 @@ pub const PIPELINE_CPU_DELTA: usize =
 /// Pipeline clones share this allocation; the cold census conservatively pays
 /// one descriptor per possible installed slot before any kit is constructed.
 pub const PIPELINE_RECIPE_CPU_BYTES: usize = PIPELINE_CPU_DELTA + pipeline::RECIPE_ALLOCATION_BYTES;
-// Two independent descriptor builders on native and two fixed slot
+// Charge every native compiler lane and two fixed slot
 // buffers. All families run sequentially, with at most 24 single slots
 // or eight pairs. The browser continues to build on one owner.
 #[cfg(not(target_arch="wasm32"))]
-const STREET_SCRATCH: usize = pipeline::SCRATCH_BYTES
-    + 2 * std::mem::size_of::<[Option<Pipeline>;24]>()
-    + 2 * std::mem::size_of::<[Option<[Pipeline;2]>;8]>();
+const STREET_SCRATCH: usize = (street_variants::LANES-1) * pipeline::SCRATCH_BYTES
+    + std::mem::size_of::<[std::sync::OnceLock<Pipeline>;24]>()
+    + std::mem::size_of::<[Pipeline;24]>()
+    + std::mem::size_of::<[std::sync::OnceLock<[Pipeline;2]>;8]>()
+    + std::mem::size_of::<[[Pipeline;2];8]>()
+    + street_variants::LANES * 1024; // join handles, error-scope results and queue metadata
 #[cfg(target_arch="wasm32")]
 const STREET_SCRATCH: usize = 0;
 pub const COLD_RECIPE_CPU_BYTES: usize = (<crate::Renderer as visit::Visit>::STATIC_SLOTS

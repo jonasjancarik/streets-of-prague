@@ -341,7 +341,9 @@ impl ReadyNativeWindow {
         let shell_shader=crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())},stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
+        use crate::antialiasing::street_variants;
+        let ([pipeline,shell_pipeline,roof_pipeline],workers)=street_variants::prepare_on(adapter,device,|slot|match slot{
+            0=>crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source window HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -389,8 +391,8 @@ impl ReadyNativeWindow {
             },
             multiview_mask: None,
             cache: None,
-        });
-        let shell_pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
+        }),
+            1=>crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source shell HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -438,8 +440,8 @@ impl ReadyNativeWindow {
             },
             multiview_mask: None,
             cache: None,
-        });
-        let roof_pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
+        }),
+            2=>crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source shell HDR/depth32"),
             layout: Some(&roof_layout),
             vertex: wgpu::VertexState {
@@ -487,13 +489,16 @@ impl ReadyNativeWindow {
             },
             multiview_mask: None,
             cache: None,
-        });
+        }),
+            _=>unreachable!(),
+        },street_variants::pop);
         let submission = queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
         crate::gpu_ready::wait(device, queue, submission, loss, owner, Duration::from_secs(30), "bounded native_windows resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for worker in workers{worker.await?;}
         loss.poll_and_check(device, owner)?;
         ensure!(
             validation.is_none() && oom.is_none(),

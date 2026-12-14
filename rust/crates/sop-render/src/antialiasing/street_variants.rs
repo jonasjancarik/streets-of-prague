@@ -4,6 +4,8 @@
 use anyhow::Result;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LANES: usize = 4;
+#[cfg(not(target_arch = "wasm32"))]
 fn split<const N: usize, T: Send + Sync, E: Send>(
     lanes: usize,
     build: impl Fn(usize) -> T + Sync,
@@ -13,7 +15,7 @@ fn split<const N: usize, T: Send + Sync, E: Send>(
         OnceLock,
         atomic::{AtomicUsize, Ordering},
     };
-    let lanes = lanes.min(N).min(4);
+    let lanes = lanes.min(N).min(LANES);
     if lanes < 2 {
         return (std::array::from_fn(build), Vec::new());
     }
@@ -58,12 +60,20 @@ pub(crate) fn prepare<const N: usize, T: Send + Sync, E: Send>(
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    let lanes = if renderer.adapter.get_info().backend == wgpu::Backend::Dx12 {
+    prepare_on(&renderer.adapter, &renderer.device, build, pop)
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn prepare_on<const N: usize, T: Send + Sync, E: Send>(
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    build: impl Fn(usize) -> T + Sync,
+    pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
+) -> ([T; N], Vec<E>) {
+    let lanes = if adapter.get_info().backend == wgpu::Backend::Dx12 {
         std::thread::available_parallelism().map_or(1, |n| n.get() / 2)
     } else {
         1
     };
-    let device = &renderer.device;
     split(lanes, build, |run| {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -75,6 +85,16 @@ pub(crate) fn prepare<const N: usize, T: Send + Sync, E: Send>(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn prepare<const N: usize, T, E>(
     _: &crate::Renderer,
+    build: impl Fn(usize) -> T,
+    _: impl FnOnce(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E,
+) -> ([T; N], Vec<E>) {
+    (std::array::from_fn(build), Vec::new())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn prepare_on<const N: usize, T, E>(
+    _: &wgpu::Adapter,
+    _: &wgpu::Device,
     build: impl Fn(usize) -> T,
     _: impl FnOnce(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E,
 ) -> ([T; N], Vec<E>) {

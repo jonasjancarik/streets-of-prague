@@ -444,13 +444,14 @@ impl Renderer {
         let camera = self.prepare_probe_camera().await?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (colours,workers)=recipes::cold::prepare(self);
         let built = (|| -> Result<_> {
             camera.prepare_bindings(
                 &self.device,
                 self.native_stone.as_ref(),
                 self.signal_heads.as_ref(),
             )?;
-            let pipelines = recipes::Pipelines::prepare(self)?;
+            let pipelines = colours?;
             let sampling = Sampling::new(
                 &self.device,
                 &self.queue,
@@ -586,6 +587,7 @@ impl Renderer {
             validation.is_none() && oom.is_none(),
             "Source probe GPU preparation refused: {validation:?} {oom:?}"
         );
+        for worker in workers { worker.await?; }
         let (ready, environment, near, police, sedan, coupe) = built?;
         ready.check(self)?;
         // All preparation, owner checks and ACKs precede this infallible publication.
