@@ -298,7 +298,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
         &mut|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?;
     if let Some(error)=support_error{return Err(error);}
     if let Some(pins)=pins {
-        pins.finish_scatter_batch(&stream.cache,&stream.coverage,crowd.contact_people().map(|(_,p,_)|[p.x,p.y]))?;
+        pins.finish_scatter_batch(&stream.cache,&stream.coverage,crowd.scatter_support_positions())?;
     }
     Ok(ready)
 }

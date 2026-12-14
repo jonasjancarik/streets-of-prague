@@ -34,6 +34,7 @@ pub fn rig_target(
 }
 impl crate::App {
     pub(super) fn refresh_umbrella_picture(&mut self) -> Result<()> {
+        let _phase=crate::native_cpu_phase("paint_umbrellas");
         if !self.options.source_atmosphere || !self.options.crowd || self.city_crowd.is_none() {
             if let Some(g) = &self.gpu {
                 g.renderer.clear_umbrellas();

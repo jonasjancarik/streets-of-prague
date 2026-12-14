@@ -770,8 +770,7 @@ impl App {
             .agent(self.city_traffic.as_ref().unwrap())
             .unwrap();
         let order = a.taxi_order().unwrap();
-        let left = order.stop.left(a.route());
-        let there = order.final_stop && left < 2. && speed < 0.5;
+        let (left, there) = a.taxi_approach().context("lost replanned passenger order")?;
         if self.taxi.coming() && there {
             self.taxi.phase = Phase::Waiting;
             self.taxi.wait = 90.;

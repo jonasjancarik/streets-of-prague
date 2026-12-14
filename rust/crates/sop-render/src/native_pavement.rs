@@ -275,7 +275,9 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
-        let pipeline = [false, true].map(|double| {
+        use crate::antialiasing::street_variants;
+        let (pipeline, worker) = street_variants::prepare(self, |i| {
+            let double = i == 1;
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("pavement unchanged ground HDR/depth"),
                     layout: Some(&pl),
@@ -321,13 +323,14 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
         crate::gpu_ready::wait(&self.device, &self.queue, submission, &self.device_loss, &self.lighting_owner, Duration::from_secs(30), "bounded native_pavement resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
+        if let Some(errors) = worker { errors.await?; }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         ensure!(

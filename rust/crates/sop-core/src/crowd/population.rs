@@ -106,6 +106,16 @@ impl Pass {
             else { Phase::Retire { next: crowd.people().len(), done: 0 } };
         Ok(Self { sampler, want, only_far, centre, phase, _memory: memory })
     }
+    /// Number of original positions already visited by this pass. A
+    /// returned relocation can still be waiting for its chosen ground.
+    pub fn relocation_prefix(&self) -> Option<usize> {
+        if self.only_far { return None; }
+        match self.phase {
+            Phase::Retire { .. } => Some(0),
+            Phase::Relocate { next } => Some(next),
+            Phase::Add { .. } | Phase::Complete => None,
+        }
+    }
     pub fn next(
         &mut self,
         crowd: &Crowd,

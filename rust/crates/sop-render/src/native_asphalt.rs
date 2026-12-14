@@ -321,7 +321,8 @@ impl crate::Renderer {
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let court_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
-        let pipeline = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,20,21,22,23].map(|i| {
+        use crate::antialiasing::street_variants;
+        let (pipeline, worker) = street_variants::prepare(self, |i| {
             let double = i % 2 == 1;
             let kerb=i>=22;let tread=i>=20;let court=i>=6&&!tread;
             let area = i == 2 || i == 3 || court;
@@ -389,13 +390,14 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
         crate::gpu_ready::wait(&self.device, &self.queue, submission, &self.device_loss, &self.lighting_owner, Duration::from_secs(30), "bounded native_asphalt resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
+        if let Some(errors) = worker { errors.await?; }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         ensure!(

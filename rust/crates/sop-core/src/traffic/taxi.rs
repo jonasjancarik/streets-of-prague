@@ -47,6 +47,15 @@ pub struct Order {
     pub final_stop: bool,
 }
 impl Agent {
+    /// Read all arrival conditions from one accepted order and its route.
+    /// A partial stop can be replaced during the same passenger frame.
+    pub fn taxi_approach(&self) -> Option<(f64, bool)> {
+        let order = self.taxi_order()?;
+        let left = order.stop.left(self.route());
+        let car = &self.vehicle().car;
+        Some((left, order.final_stop && left < 2. && car.vx.hypot(car.vy) < 0.5))
+    }
+
     pub fn taxi_order(&self) -> Option<&Order> {
         self.controller.taxi.as_ref()
     }

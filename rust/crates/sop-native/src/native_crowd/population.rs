@@ -63,6 +63,25 @@ impl NativeCrowd {
     pub(crate) fn source_population_ready(&self) -> bool {
         self.source_population.as_ref().is_none_or(|s| s.initialized && s.pass.is_none() && s.choice.is_none() && s.action.is_none())
     }
+    // Only used while constructing a private, unpublished roster. A
+    // partial batch refresh may sample old constructor positions, but
+    // these walkers must still be relocated before handoff. Incidental
+    // overlap with another search cannot pin that page for the whole pass.
+    // Keep every visited position (including a suspended choice), plus
+    // the actors exempt from relocation, even when held.
+    pub(crate) fn scatter_support_positions(&self) -> impl Iterator<Item=[f64;2]> + '_ {
+        let prefix = self.source_population.as_ref()
+            .filter(|s| !s.initialized)
+            .and_then(|s| s.pass.as_ref())
+            .and_then(Pass::relocation_prefix)
+            .unwrap_or(usize::MAX);
+        let mission = self.mission.as_ref().and_then(|m|m.active);
+        self.contact_people().enumerate().filter_map(move |(i,(id,p,_))| {
+            (i < prefix || p.kept
+                || p.state != crowd::State::Walk || Some(id)==mission)
+                .then_some([p.x,p.y])
+        })
+    }
     pub(crate) fn source_support_region(&self) -> Option<[[f64; 2]; 2]> {
         self.source_population.as_ref().and_then(|s| s.needed).or(self.tours_needed)
     }
@@ -237,6 +256,36 @@ mod tests {
         for (id,_,_) in crowd.contact_people(){assert!(crowd.contact_person(id).is_some());}
         assert!(crowd.retire(id));assert!(crowd.contact_person(id).is_none());
     }
+    #[test]
+    fn constructor_positions_do_not_pin_other_walkers_searches() {
+        let mut graph=WalkGraph::default();
+        let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"foot","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,-2],[100,-2]]}
+        ])).unwrap()).unwrap();
+        let settings=Settings::default();
+        let ids=CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let mut c=NativeCrowd::new_source(&graph,ids,8,settings).unwrap();
+        let edges=graph.edges();
+        c.set_source_constructor_topology(crowd::PopulationTopology::prepare(&graph,edges).unwrap()).unwrap();
+        assert!(c.construct_source_roster(&graph,&Floor,Wardrobe::default(),&mut||0.7,&mut |_|true,&mut |_|true).unwrap());
+        let sampler=crowd::population::Sampler::new(&graph,edges,|e|Ok(e.path().length())).unwrap();
+        c.make_source_pass(&graph,sampler,4,false,[0.,0.]).unwrap();
+        assert_eq!(c.scatter_support_positions().count(),0);
+        let calls=Cell::new(0);
+        let mut random=||{calls.set(calls.get()+1);0.7};
+        for _ in 0..2 {
+            assert!(!c.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|false,&mut |_|true).unwrap());
+            assert_eq!(c.contact_people().count(),4);
+            assert_eq!(c.scatter_support_positions().count(),1);
+        }
+        let before=calls.get();
+        assert!(!c.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|false,&mut |_|true).unwrap());
+        assert_eq!(calls.get(),before);
+        assert!(c.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|true,&mut |_|true).unwrap());
+        assert_eq!(c.scatter_support_positions().count(),4);
+        assert_eq!(c.contact_people().count(),4);
+    }
+
     #[test]
     fn cold_source_room_needs_no_neighbor_floor_and_cannot_publish_unsupported_people() {
         struct Missing;

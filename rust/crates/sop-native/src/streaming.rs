@@ -1403,9 +1403,10 @@ impl Streaming {
             let warm=!capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
                 && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
                 && physics.as_deref().is_some_and(|p|p.requested())
-                && source.inner.dynamic_country().is_none() && !self.memory.pressure()
+                && source.inner.dynamic_country().is_none()
                 && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
-                && worker_pool::near_source(player,centre,index.tile)
+                && self.memory.collision_lookahead().is_some_and(|radius|
+                    worker_pool::near_source(player,centre,index.tile,radius))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)|
                     worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()));
             let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);

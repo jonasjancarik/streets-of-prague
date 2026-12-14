@@ -609,6 +609,12 @@ fn actual_praha_wenceslas_rail_receiver() {
 }
 
 #[test]
+#[ignore = "full Prague banks and matching native 61_63 guide tram bed"]
+fn actual_praha_guide_bed() {
+    exercise_praha_projection(&[false], Some(TileId(61, 63)), true, true);
+}
+
+#[test]
 #[ignore = "full Prague banks and matching native 61_64 deck failure"]
 fn actual_praha_large_deck() {
     exercise_praha_projection(&[false], Some(TileId(61, 64)), true, true);

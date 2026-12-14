@@ -221,15 +221,28 @@ pub struct SourceGpuTimeline {
     pub lamps_probe_sun_ms: f64,
     pub mirrors_ms: f64,
     pub between_passes_ms: f64,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub world_ms: Option<f64>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub umbrellas_ms: Option<f64>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub spray_ms: Option<f64>,
 }
-fn source_timeline(v: &[u64; 6], period: f64) -> Option<SourceGpuTimeline> {
+fn source_timeline(v: &[u64; 6], period: f64, detail: Option<[u64;4]>) -> Option<SourceGpuTimeline> {
     // Keep 0..4 compatible with the original pass-only timer.
     let [hdr, hdr_end, output, end, start, mirrors] = *v;
     let ms = |ticks: u64| ticks as f64 * period / 1_000_000.;
     if hdr > hdr_end || output > end || !period.is_finite() || period <= 0. {
         return None;
     }
+    // Subranges are part of HDR, never additive to its duration.
+    // Never use stale slots from a different sample or coerce reversed
+    // device timestamps to a zero cost.
+    let detail = detail.filter(|&[a,b,c,d]| hdr<=a && a<=b && b<=c && c<=d && d<=hdr_end);
     Some(SourceGpuTimeline {
+        world_ms: detail.map(|[a,..]|ms(a-hdr)),
+        umbrellas_ms: detail.map(|[a,b,..]|ms(b-a)),
+        spray_ms: detail.map(|[_,_,c,d]|ms(d-c)),
         encoder_ms: ms(end.checked_sub(start)?),
         lamps_probe_sun_ms: ms(mirrors.checked_sub(start)?),
         mirrors_ms: ms(hdr.checked_sub(mirrors)?),
@@ -288,6 +301,7 @@ pub struct GpuTimer {
     pub sampled: u64,
     source_status: SourceGpuTimingStatus,
     encoder_timestamps: bool,
+    pass_timestamps: bool,
 }
 impl GpuTimer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
@@ -295,6 +309,8 @@ impl GpuTimer {
             return None;
         }
         let period = queue.get_timestamp_period() as f64;
+        let pass_timestamps = device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES);
+        let count = if pass_timestamps { 10 } else { 6 };
         if !period.is_finite() || period <= 0. {
             return None;
         }
@@ -305,17 +321,17 @@ impl GpuTimer {
                     query: device.create_query_set(&wgpu::QuerySetDescriptor {
                         label: Some("frame pass timestamps"),
                         ty: wgpu::QueryType::Timestamp,
-                        count: 6,
+                        count,
                     }),
                     resolve: device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("timestamp resolve"),
-                        size: 48,
+                        size: u64::from(count)*8,
                         usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                         mapped_at_creation: false,
                     }),
                     read: device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("asynchronous timestamp readback"),
-                        size: 48,
+                        size: u64::from(count)*8,
                         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                         mapped_at_creation: false,
                     }),
@@ -329,6 +345,7 @@ impl GpuTimer {
         Some(Self {
             slots,
             period,
+            pass_timestamps,
             encoder_timestamps: device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
             skipped: 0,
             errors: 0,
@@ -382,8 +399,11 @@ impl GpuTimer {
             encoder.write_timestamp(&self.slots[index].query, if mirrors { 5 } else { 4 });
         }
     }
+    pub(crate) fn weather_marker(&self, index: usize, pass: &mut wgpu::RenderPass<'_>, offset: u32) {
+        if self.pass_timestamps { pass.write_timestamp(&self.slots[index].query, 6 + offset); }
+    }
     pub fn resolve_source(&self, index: usize, encoder: &mut wgpu::CommandEncoder) {
-        self.resolve_count(index, encoder, if self.encoder_timestamps { 6 } else { 4 });
+        self.resolve_count(index, encoder, if self.pass_timestamps { 10 } else if self.encoder_timestamps { 6 } else { 4 });
     }
     fn resolve_count(&self, index: usize, encoder: &mut wgpu::CommandEncoder, count: u32) {
         let s = &self.slots[index];
@@ -473,7 +493,8 @@ impl GpuTimer {
                             hud_ms,
                             pending.submitted.elapsed().as_secs_f64() * 1000.,
                             if source && self.encoder_timestamps {
-                                source_timeline(&values, self.period)
+                                source_timeline(&values, self.period, self.pass_timestamps.then(||
+                                    std::array::from_fn(|i|u64::from_le_bytes(bytes[i+6]))))
                             } else { None },
                         ));
                         self.sampled += 1;
@@ -524,11 +545,16 @@ mod tests {
     fn source_commands_cover_lamps_mirrors_hdr_intermediate_and_output_once() {
         let n = 1_u64 << 60;
         let mut v = [14, 30, 34, 36, 0, 10].map(|i| n + i);
-        let t = source_timeline(&v, 1_000_000.).unwrap();
+        let t = source_timeline(&v, 1_000_000., Some([n+18,n+19,n+22,n+25])).unwrap();
+        assert_eq!((t.world_ms,t.umbrellas_ms,t.spray_ms),(Some(4.),Some(1.),Some(3.)));
+        for ranges in [None, Some([n+18,n+17,n+22,n+25]),Some([n+18,n+19,n+22,n+31])] {
+            let incomplete = source_timeline(&v,1.,ranges).unwrap();
+            assert!(incomplete.spray_ms.is_none() && incomplete.umbrellas_ms.is_none());
+        }
         assert_eq!(t.encoder_ms, 36.);
         assert_eq!(t.lamps_probe_sun_ms + t.mirrors_ms + 16. + t.between_passes_ms + 2., t.encoder_ms);
         v[5] = n + 15;
-        assert!(source_timeline(&v, 1.).is_none());
+        assert!(source_timeline(&v, 1.,None).is_none());
         assert!(durations(&v, 1., true).is_some());
     }
     #[test]

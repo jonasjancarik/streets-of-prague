@@ -842,6 +842,16 @@ impl<'a> GroundIndex<'a> {
     /// Typed unrounded level-zero producers from one actual render packet.
     /// This is eligibility only: independent exact edge/opposite-interior and
     /// endpoint-cast proofs must establish every repaired footprint fragment.
+    pub(super) fn cut_terrain(&self, t: &GroundTriangle, owner: usize) -> bool {
+        use crate::physics_source::{Kind, Provenance};
+        let tag = t.source_code & SOURCE_MASK;
+        tag != 0 && tag != BORE_SOURCE && (t.source_code >> 28) as usize == owner
+            && self.owners.get(owner).filter(|o|o.render_proof)
+                .and_then(|o| o.world.render_ground_layers())
+                .and_then(|l| l.get((tag >> TRIANGLE_BITS) as usize))
+                .is_some_and(|l| l.level()==0 && l.kind()==Kind::Terrain
+                    && matches!(l.provenance(), Provenance::TerrainTin | Provenance::TerrainLattice))
+    }
     pub(crate) fn source_partition(&self,t:&GroundTriangle)->Option<(usize,usize,crate::physics_source::Kind)>{
         self.partition::<false>(t)
     }

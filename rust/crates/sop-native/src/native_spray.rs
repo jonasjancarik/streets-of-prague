@@ -153,6 +153,7 @@ impl App {
         gpu.renderer.stage_skids(stream.index(),self.scene_epoch,&state.tracks.pieces,state.tracks.laid)
     }
     pub(super) fn refresh_spray_picture(&mut self) -> Result<()> {
+        let _phase=crate::native_cpu_phase("paint_spray_skids");
         if !self.options.stream
             || !self.options.source_atmosphere
             || self.street_lamps.input.is_none()
@@ -239,6 +240,7 @@ impl App {
             }
             let conditions = self.progress.weather.conditions();
             let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);
+            let spray_phase=crate::native_cpu_phase("spray_emit_stage");
             state
                 .ring
                 .update_steps(&mut self.weather.borrow_mut().spray_steps, now,
@@ -262,6 +264,7 @@ impl App {
                 frame,
                 witness,
             )?;
+            drop(spray_phase);
             gpu.renderer.stage_skids(&map,self.scene_epoch,&state.tracks.pieces,state.tracks.laid)
         })();
         state.error = result.as_ref().err().map(|e| format!("{e:#}"));

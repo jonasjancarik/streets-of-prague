@@ -242,6 +242,164 @@ fn outside_edge(c: &Cell, [a, b, d]: Face) -> bool {
         })
 }
 
+// A tunnel clip can keep an entire triangle edge while moving the
+// opposite corner. Recover that edge only if both endpoints survived
+// exactly and the remaining XYZ point lies on one of the parent's legs.
+fn surviving_edge(parent: Face, cut: Face) -> bool {
+    let [a, b, c] = parent.map(cast);
+    cut[0] == a
+        && cut[1] == b
+        && side(a, b, c) * side(parent[0], parent[1], parent[2]) > 0.
+        && side(a, b, c) * side(a, b, cast(cut[2])) > 0.
+        && (station(a, c, cut[2]).is_some() || station(b, c, cut[2]).is_some())
+}
+
+fn uncut_road_edge(
+    index: &GroundIndex<'_>,
+    owner: usize,
+    cut: Face,
+    meter: &mut Meter<'_>,
+) -> Result<Option<Face>> {
+    use crate::physics_source::{Kind, Provenance};
+    let Some(layers) = index.bore_layers(owner) else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for layer in layers {
+        meter.tick(3)?;
+        if layer.level() != 0
+            || layer.kind() != Kind::Road
+            || layer.provenance() != Provenance::RoadDrape
+        {
+            continue;
+        }
+        let o = layer.origin();
+        for ids in layer.triangles() {
+            meter.tick(24)?;
+            let point = |i: usize| {
+                let p = layer.positions()[ids[i] as usize];
+                [o[0] + p[0], o[2] + p[2], -(o[1] + p[1])]
+            };
+            for i in 0..3 {
+                let p = point(i);
+                if cast(p) != cut[0] {
+                    continue;
+                }
+                for j in [1, 2] {
+                    meter.tick(192)?;
+                    let tri = [p, point((i + j) % 3), point((i + 3 - j) % 3)];
+                    if surviving_edge(tri, cut) && found.replace([tri[0], tri[1], cut[2]]).is_some()
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+// The exact RoadDrape/terrain step may span several shorter terrain
+// edges. Keep the original drawn planes, splitting each fragment at
+// the common pre-cast XZ edge inside the existing union transaction.
+pub(super) fn join(
+    current: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    edges: &mut super::Cache,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    use super::{flat, near_pending};
+    if !index.has_bore_sources() {
+        return Ok(());
+    }
+    let mut mask = None;
+    for (i, t) in candidates.iter().enumerate() {
+        meter.tick(1)?;
+        if !t.has_bore_source() {
+            continue;
+        }
+        let owner = (t.source_code >> 28) as usize;
+        'edge: for e in 0..3 {
+            if !near_pending(pending, candidates, i, e, &mut mask, edges, meter)? {
+                continue;
+            }
+            meter.tick(96)?;
+            let Some(cut) = index.bore_source(t)? else {
+                continue;
+            };
+            let rotate = |p: Face| [p[e], p[(e + 1) % 3], p[(e + 2) % 3]];
+            let draw = rotate(t.points);
+            let cut = rotate(cut);
+            if cut[..2] != draw[..2] {
+                continue;
+            }
+            let mut proof = None;
+            for (j, u) in candidates.iter().enumerate() {
+                meter.tick(4)?;
+                if !index.cut_terrain(u, owner) {
+                    continue;
+                }
+                for f in 0..3 {
+                    if !near_pending(pending, candidates, j, f, &mut mask, edges, meter)? {
+                        continue;
+                    }
+                    let Some(b) = edges.source(u, j, &|x| index.source(x), meter)? else {
+                        continue;
+                    };
+                    if proof.is_none() {
+                        proof = uncut_road_edge(index, owner, cut, meter)?;
+                    }
+                    let Some(a) = proof else { continue 'edge };
+                    meter.tick(160)?;
+                    let mut road = *t;
+                    road.points = draw.map(flat);
+                    let mut terrain = *u;
+                    terrain.points = u.points.map(flat);
+                    let Some(wedges) =
+                        super::bands_overlapping(&road, 0, a.map(flat), &terrain, f, b.map(flat))
+                    else {
+                        continue;
+                    };
+                    for w in wedges.iter().filter(|w| w.len >= 3) {
+                        let start = current.len();
+                        if super::subtract::<true>(pending, current, w, i, meter)? {
+                            mask = None;
+                            for k in start..current.len() {
+                                super::partition(current, k, i, j, a, 0, meter)?;
+                            }
+                            if pending.len() + current.len() - 1 > super::super::MAX_CELLS {
+                                return Err(super::super::capacity_limit("cut step union"));
+                            }
+                            if pending.is_empty() {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cut_step_needs_two_original_endpoints_and_the_real_third_leg() {
+    let a = [[0., 1., 0.], [8., 3., 8.], [0., 2., 8.]];
+    let mut cut = [a[0], a[1], [4., 2.5, 8.]];
+    assert!(surviving_edge(a, cut));
+    cut[2][1] += 0.01;
+    assert!(!surviving_edge(a, cut));
+    cut[2] = [0., 1.5, 4.];
+    assert!(surviving_edge(a, cut));
+    cut[0][0] = f64::EPSILON;
+    assert!(!surviving_edge(a, cut));
+    cut[0] = a[0];
+    cut[2] = [0., 2.5, 12.];
+    assert!(!surviving_edge(a, cut));
+}
+
 fn terrain_repair(
     cells: &mut Vec<Cell>,
     candidates: &[GroundTriangle],

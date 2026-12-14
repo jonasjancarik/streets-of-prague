@@ -6708,6 +6708,7 @@ impl App {
         let camera = view.camera.context("city render camera absent")?;
         let aspect = view.width.max(1) as f32 / view.height.max(1) as f32;
         if !view.held {
+            let _gather = native_cpu_phase("city_car_instances");
             scratch.clear();
             for p in traffic
                 .zip(bridge)
@@ -6758,10 +6759,13 @@ impl App {
         }
         // Refuse a genuinely dense selection before changing any accepted
         // cockpit/body mask or uploading a partial picture.
+        let capacity = native_cpu_phase("city_car_capacity");
         gpu.renderer.preflight_city_car_near(camera,sop_render::near_city_cars::NearView{street:view.street,reach:view.car_reach,cockpit:None},scratch.iter().map(|p|sop_render::city_cars::capacity::Selection{id:Some(p.id),position:p.position,ordinary:p.paint[3]==1.&&p.lamps&128==0}),view.player)?;
+        drop(capacity);
         gpu.renderer.set_original_hatch_cockpit(false)?;
         gpu.renderer.source_hatch_cockpit(match view.cockpit{Some(CockpitBody::City(id))if source_id==Some(id)=>Some(id),_=>None})?;
         if gpu.renderer.near_city_cars_ready() {
+            let picture = native_cpu_phase("city_car_buffers");
             gpu.renderer.update_city_cars_with_player_and_weather(
                 camera,
                 aspect,
@@ -6780,6 +6784,7 @@ impl App {
                     view.weather.cover as f32,
                 )?,
             )?;
+            drop(picture);
             if gpu.renderer.near_city_drivers_ready() {
                 if !view.held{driver_roles.clear();
                 for p in traffic.into_iter().flat_map(|t| t.poses()) {

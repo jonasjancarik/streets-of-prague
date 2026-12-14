@@ -1137,6 +1137,9 @@ fn repair_union_mode<const REFINED:bool>(
         if REFINED && !collapsed_end(pending, meter)? {
             collapsed::join(original, current, pending, candidates, index.ok_or(super::Error::Foreign)?, meter)?;
         }
+        if REFINED && !collapsed_end(pending, meter)? {
+            cut_road::join(current,pending,candidates,index.ok_or(super::Error::Foreign)?,edges,meter)?;
+        }
         // After single-band repair the absence bitmap can be reused. A
         // complete subtraction consumes this ordered pair on every pending
         // piece. Descendants are subsets: clipping against it again can

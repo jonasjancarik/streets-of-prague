@@ -99,6 +99,44 @@ fn overturned_cab_is_unavailable_even_if_the_booking_predates_rollover() {
 }
 
 #[test]
+fn distant_replan_cannot_charge_at_the_obsolete_temporary_stop() {
+    let (mut g, batch) = graph("");
+    let mut t = taxi(&g, "road");
+    let booking = pickup(&g, 125.).nearest_free(&t, Firm::Zipp, [125.,0.], None)
+        .unwrap().unwrap();
+    let id = booking.id();
+    assert!(t.hire_taxi(&g, booking, &mut || 0.95).unwrap());
+    let goal = [1000.,0.];
+    assert!(t.route_taxi(&g, id, None, goal, &mut || 0.25).unwrap());
+    let mut signals = |_: &crate::routing::Route, _, _, _|
+        Ok(SignalAhead{distance:f64::INFINITY,held:false});
+    let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
+    let mut input = ControllerInputs {
+        near:&mut near, parked_cars:None, external_cars:&[], emergencies:&[],
+        signals:SignalProvider::Driver(&mut signals),
+    };
+    for _ in 0..2400 {
+        assert!(t.update(&g,1./60.,&mut input,&mut ||0.25).unwrap().is_empty());
+    }
+    let a=&t.agents()[0];
+    let (old,arrived)=a.taxi_approach().unwrap();
+    assert!(old<2. && a.vehicle.car.speed()<0.5 && !arrived);
+    let extension = g.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"next","u":"b","v":"c","pts":[[300,0],[1030,0]],"hw":"residential","width":6,"lanes":1,"oneway":true}
+    ])).unwrap()).unwrap();
+    let stop=Stop::nearest(&g,g.edges(),goal,30.,false).unwrap().unwrap();
+    assert!(t.route_taxi(&g,id,Some(stop),goal,&mut ||0.25).unwrap());
+    let a=&t.agents()[0];
+    assert_eq!(a.vehicle.id(),id);
+    assert!(a.taxi_order().unwrap().final_stop);
+    let (left,arrived)=a.taxi_approach().unwrap();
+    assert!(left>690. && !arrived);
+    drop(t);
+    drop(g.release(extension).unwrap());
+    drop(g.release(batch).unwrap());
+}
+
+#[test]
 fn booking_brakes_at_pickup_routes_and_releases_same_traffic_car() {
     let (mut g, batch) = graph("");
     for firm in [Firm::Street, Firm::Zipp, Firm::Hopla] {

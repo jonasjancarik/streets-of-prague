@@ -342,6 +342,7 @@ impl Registry {
     pub fn plan_promotions_with_provider(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar,&Self)->Result<bool>)->Result<bool>{
         self.promotions.clear();self.demand=None;self.wait=None;
         let result=(||{
+            let seeds=crate::native_cpu_phase("parking_seeds");
             for h in 0..self.homes.len(){for r in 0..self.homes[h].cars.len(){
                 // Clear every row before contact expansion, in the same pass
                 // as the independent seed tests. Only successful stages set it.
@@ -349,6 +350,7 @@ impl Registry {
                 let selected=if let Some(p)=self.homes[h].cars[r].owner.as_ref(){relevant(p,self)?}else{false};
                 if selected&&!self.stage(h,r,motion,world,budget)?{return Ok(false);}
             }}
+            drop(seeds);
             // Same complete contact closure, using the existing immutable Source
             // cell index instead of all-pairs scans or a nearest-N selection.
             let mut cursor=0;

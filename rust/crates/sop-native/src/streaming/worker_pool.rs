@@ -15,12 +15,12 @@ pub(crate) async fn in_ticket_order<T>(packet: T, prior: Option<tokio::task::Joi
 }
 
 /// Capture the immutable collision source during the original, already
-/// scheduled city build. This is a lookahead of one tile from the player
-/// to the closest point on the tile, never a body or Scene membership rule.
-pub(crate) fn near_source(player: [f64; 2], centre: [f64; 2], side: f64) -> bool {
+/// scheduled city build. Use the accepted view radius to the closest point
+/// on the tile, never its centre or a body or Scene membership rule.
+pub(crate) fn near_source(player: [f64; 2], centre: [f64; 2], side: f64, radius: f64) -> bool {
     let edge = |axis: usize| ((player[axis] - centre[axis]).abs() - 0.5 * side).max(0.);
-    side > 0. && player.into_iter().chain(centre).all(f64::is_finite)
-        && edge(0).hypot(edge(1)) <= side
+    side > 0. && radius > 0. && player.into_iter().chain(centre).chain([side,radius]).all(f64::is_finite)
+        && edge(0).hypot(edge(1)) <= radius
 }
 
 /// Upgrade only full loans after normal one/two-job admission. Leave the
@@ -938,9 +938,15 @@ mod tests {
     #[test]
     fn lookahead_uses_actual_tile_bounds_and_pays_only_available_capture_gap() {
         use sop_world::tile_job::physics_budget::WorkerBudget;
-        assert!(near_source([-150., 50.], [0., 0.], 100.));
-        assert!(!near_source([-150., 51.], [0., 0.], 100.));
-        assert!(!near_source([f64::NAN, 0.], [0., 0.], 100.));
+        assert!(near_source([-150., 50.], [0., 0.], 100., 100.));
+        assert!(!near_source([-150., 51.], [0., 0.], 100., 100.));
+        assert!(!near_source([f64::NAN, 0.], [0., 0.], 100., 100.));
+        let player = [-4066.2217986356804, 1435.133178680797];
+        for (x,y) in [(51.,59.), (54.,58.)] {
+            let centre = [(x+0.5)*250.-17313.84, (y+0.5)*250.-13069.33];
+            assert!(!near_source(player, centre, 250., 250.));
+            assert!(near_source(player, centre, 250., 400.));
+        }
         let full = WorkerBudget::Generated;
         let mut recipe = WorkerBudget::SourceGround;
         let limit = 2 * PHYSICS_BYTES + full.bytes();

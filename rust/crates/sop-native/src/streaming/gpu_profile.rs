@@ -125,6 +125,13 @@ impl Governor {
                 .saturating_add(carve),
         ]
     }
+    // Only the accepted graphics demand can spend discretionary credit.
+    // While the memory envelope is being resized, keep the mandatory path.
+    pub(super) fn collision_lookahead(&self) -> Option<f64> {
+        self.demand.filter(|_| !self.pressure && self.pending.is_none())
+            .map(|d| d.view)
+            .filter(|radius| radius.is_finite() && *radius > 0.)
+    }
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }
@@ -223,9 +230,11 @@ mod tests {
         let no_probe = |_| panic!("unexpected hardware sample");
         g.update_with(&mut profile, &mut cache, demand, start, no_probe);
         assert!(!g.pressure());
+        assert_eq!(g.collision_lookahead(),Some(demand.view));
         let queued = cache.reserve_temporary_gpu(1152 * mib).unwrap();
         g.update_with(&mut profile, &mut cache, demand, at(250), no_probe);
         assert!(g.pressure());
+        assert!(g.collision_lookahead().is_none());
         plan.cpu = 1536 * mib;
         plan.gpu = 1024 * mib;
         g.update_with(&mut profile, &mut cache, demand, at(5000), |held| {
@@ -233,6 +242,7 @@ mod tests {
             plan
         });
         assert!(g.pending.is_some() && g.pressure());
+        assert!(g.collision_lookahead().is_none());
         assert_eq!(cache.cpu_limit(), 2048 * mib);
         assert_eq!(cache.gpu_capacity(), 1152 * mib);
         drop(queued);
@@ -240,6 +250,7 @@ mod tests {
         assert!(g.pending.is_some());
         g.update_with(&mut profile, &mut cache, demand, at(5250), no_probe);
         assert!(g.pending.is_none() && !g.pressure());
+        assert_eq!(g.collision_lookahead(),Some(demand.view));
         assert_eq!(cache.cpu_limit(), 1536 * mib);
         assert_eq!(cache.gpu_capacity(), 896 * mib);
         assert_eq!(profile.bytes() - cache.gpu_capacity(), 128 * mib);

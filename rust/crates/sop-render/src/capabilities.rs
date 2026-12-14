@@ -31,6 +31,8 @@ mod tests {
         assert_eq!(c.enabled_features(), wgpu::Features::TIMESTAMP_QUERY);
         c.available_features |= wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
         assert_eq!(c.enabled_features(), wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+        c.available_features |= wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES;
+        assert!(c.enabled_features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES));
         c.available_features = wgpu::Features::empty();
         assert!(c.enabled_features().is_empty());
         c.available_features = wgpu::Features::all();
@@ -119,7 +121,7 @@ impl Capabilities {
     }
     pub fn enabled_features(&self) -> wgpu::Features {
         if self.profile == Profile::NativeTimed {
-            self.available_features & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+            self.available_features & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES)
         } else {
             wgpu::Features::empty()
         }

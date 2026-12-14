@@ -423,7 +423,8 @@ impl crate::Renderer {
                 label: Some("Source tram deck mosaic"),
                 source: wgpu::ShaderSource::Wgsl(b_code.into()),
             },self.shadow_quality());
-        for (kind, entry) in [
+        use crate::antialiasing::street_variants;
+        let families = [
             (Kind::Rail, "fs_tram_rail"),
             (Kind::Trambed, "fs_tram_gravel"),
             (Kind::DeckMosaic, "fs_tram_mosaic"),
@@ -432,7 +433,9 @@ impl crate::Renderer {
             (Kind::SurveyPavement, "fs_tram_survey_pavement"),
             (Kind::SurveyRoad, "fs_tram_survey_road"),
             (Kind::Paint, "fs_deck_paint"),
-        ] {
+        ];
+        let (pairs, worker) = street_variants::prepare::<8,_,_>(self, |slot| {
+            let (kind, entry) = families[slot];
             let mosaic = kind == Kind::DeckMosaic;
             let module = if mosaic { &b } else { &a };
             let materials = if mosaic {
@@ -466,8 +469,8 @@ impl crate::Renderer {
                     attributes: &held_attrs,
                 }),
             ];
-            for top_only in [false, true] {
-                pipelines.push(crate::antialiasing::create(&self.device,
+            [false, true].map(|top_only| {
+                crate::antialiasing::create(&self.device,
                     &wgpu::RenderPipelineDescriptor {
                         label: Some("Source static tram surface"),
                         layout: Some(&pl),
@@ -521,12 +524,13 @@ impl crate::Renderer {
                         multiview_mask: None,
                         cache: None,
                     },
-                ));
-            }
-        }
+                )
+            })
+        }, street_variants::pop);
+        pipelines.extend(pairs.into_iter().flatten());
         let ground = mask(self, &layout, &cut, 0, None)?;
         let projection=projection::prepare(self,samples)?;
-        Ok((pipelines,layout,cut,ground,projection))
+        Ok((pipelines,layout,cut,ground,projection,worker))
         })();
         let validation = validation.pop();
         let oom = oom.pop();
@@ -542,7 +546,8 @@ impl crate::Renderer {
             validation.is_none() && oom.is_none(),
             "tram prepare {validation:?} {oom:?}"
         );
-        let (pipelines,layout,cut,ground,projection)=result?;
+        let (pipelines,layout,cut,ground,projection,worker)=result?;
+        if let Some(errors) = worker { errors.await?; }
         self.static_tram = Some(Ready {
             overlays: Vec::new(),
             owner: self.lighting_owner.clone(),
