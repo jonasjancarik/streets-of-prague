@@ -796,9 +796,9 @@ impl Scene {
     pub fn handback_r2_owned(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4])->Result<bool,Error>{
         self.validate_r2_owned_handback(epoch,id,car,matrix)?;
         let r=self.r2.as_mut().unwrap();
-        let Some(slot)=r.riders.slots.iter().position(Option::is_none)else{return Ok(false);};
+        let Some(slot)=r.riders.vacancy()else{return Ok(false);};
         let old=r.owned.take().unwrap();
-        r.riders.slots[slot]=Some(super::ridden::Rider{id:old.id,bike:old.hatch,birth:old.birth});
+        r.riders.install(slot,super::ridden::Rider{id:old.id,bike:old.hatch,birth:old.birth});
         Ok(true)
     }
     pub fn prepare_r2_owned_original(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4],original:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
@@ -838,7 +838,7 @@ impl Scene {
             let slot=r.riders.slots.iter().position(|v|v.as_ref().is_some_and(|v|v.id==id)).unwrap();
             let mut next=r.riders.slots[slot].take().unwrap();
             let old=r.owned.take().unwrap();
-            r.riders.slots[slot]=Some(super::ridden::Rider{id:old.id,bike:old.hatch,birth:old.birth});
+            r.riders.install(slot,super::ridden::Rider{id:old.id,bike:old.hatch,birth:old.birth});
             next.bike.player_adopted();
             r.owned=Some(OwnedVehicle{id,hatch:next.bike,birth:next.birth,last:None});
             let _=self.prepare_r2_contact_budget(epoch)?;

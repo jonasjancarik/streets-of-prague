@@ -51,13 +51,17 @@ fn pole_wear(c0:vec3<f32>,p:vec3<f32>,h:f32)->vec3<f32>{
  // Source POLE_WEAR dust=0; dust octave contributes exactly zero.
  return mix(c0,c,material.control.z);
 }
-// Dither only the lower case and pole where the walker and post occupy
-// the same pavement. Preserve depth, the overhead M and the station name.
+// Dither the street shaft below the printed name. The overhead post and
+// translucent M have their own cutaway at the same entrance.
 fn shaft_cutaway(in:Output) {
  let fade=in.shaft.y*(1.-smoothstep(1.86,2.06,in.shaft.x));
  if(fade>0. && fract(52.9829189*fract(dot(floor(in.clip.xy),vec2(.06711056,.00583715))))<fade){discard;}
 }
 @fragment fn fs_frame(in:Output)->@location(0) vec4<f32>{shaft_cutaway(in);return stop_fog(vec4(stop_standard(in.color,normalize(in.normal),in.world,normalize(in.view_normal)),1.),in.depth);}
 @fragment fn fs_print(in:Output)->@location(0) vec4<f32>{shaft_cutaway(in);let c=textureSample(prints,canvas_sampler,in.uv,in.layers.x).rgb;return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world)+textureSample(emission,canvas_sampler,in.uv,in.layers.x).rgb*material.control.w,1.),in.depth);}
-@fragment fn fs_pole(in:Output)->@location(0) vec4<f32>{shaft_cutaway(in);let c=pole_wear(in.color,in.world,in.shaft.x);return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
-@fragment fn fs_icon(in:Output)->@location(0) vec4<f32>{return stop_fog(textureSample(icon,icon_sampler,in.uv,in.layers.y),in.depth);}
+@fragment fn fs_pole(in:Output)->@location(0) vec4<f32>{
+ var post=in;post.shaft.x=0.;shaft_cutaway(post);let c=pole_wear(in.color,in.world,in.shaft.x);return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
+@fragment fn fs_icon(in:Output)->@location(0) vec4<f32>{
+ let c=stop_fog(textureSample(icon,icon_sampler,in.uv,in.layers.y),in.depth);
+ return vec4(c.rgb,c.a*(1.-.82*in.shaft.y));
+}

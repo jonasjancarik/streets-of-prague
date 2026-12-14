@@ -11826,19 +11826,20 @@ impl ApplicationHandler<Event> for App {
                     if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
                     else if let Some(bounds)={#[cfg(feature="rapier-physics")]{prefix_support.filter(|p|p.cpu_only()).map(|p|p.region).or_else(||self.city_continuation.filter(|p|p.epoch==self.scene_epoch).and_then(|_|stream.consumer_support()))}#[cfg(not(feature="rapier-physics"))]{None}} {stream.set_consumer_support(bounds);}
                     else { stream.set_rider_support(self.refuse.target().map(|p|[[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]).or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region())); }
+                    let update_result = {
                     #[cfg(feature="rapier-physics")]
                     let consumer_stamp=self.physics.r2_contacts_stamp().ok().filter(|(epoch,_)|*epoch==u64::from(self.scene_epoch));
                     #[cfg(feature="rapier-physics")]
-                    let consumer_plan=&self.r2_ridden_plan;
+                    let consumer_plan=&self.r2_ridden_plan.membership();
                     #[cfg(feature="rapier-physics")]
                     let consumer_regions=self.city_traffic.iter().filter(|_|self.options.rapier_r2).flat_map(|t|
-                        t.agents().iter().filter(move |a|!t.actor_held(a.vehicle().id())&&consumer_plan.contains(a.vehicle().id())
+                        t.agents().iter().filter(move |a|!t.actor_held(a.vehicle().id())&&consumer_plan(a.vehicle().id())
                             &&a.vehicle().car.external_motion.is_some_and(|m|Some((m.owner,m.sequence))==consumer_stamp))
                         .map(|a|crate::native_physics::actors::legacy_car_consumer_region(&a.vehicle().car)
                             .map_err(|e|anyhow::anyhow!("actual retained Traffic consumer footprint: {e:?}"))));
                     #[cfg(not(feature="rapier-physics"))]
                     let consumer_regions=[];
-                    if let Err(e) = stream.update_with_physics(
+                    stream.update_with_physics(
                         &mut self.game,
                         StreamView {
                             eye,
@@ -11898,7 +11899,9 @@ impl ApplicationHandler<Event> for App {
                         source_continuation,
                         consumer_regions,
                         self.options.scripted.then_some(&mut self.scripted_product_fault),
-                    ) {
+                    )
+                    };
+                    if let Err(e) = update_result {
                         if self.recover_observed_device_loss(){return;}
                         self.fail(event_loop, format!("{e:#}"));
                         return;
@@ -12018,6 +12021,8 @@ impl ApplicationHandler<Event> for App {
                         return;
                     },Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
                 }
+                sample.pose_poll_ms = elapsed(paint_clock);
+                let mut picture_phase = self.profiler.clock();
                 let photo_life_size=self.render_life_size();
                 if !self.manual_quality_pending(){
                 let dimensions = self
@@ -12058,6 +12063,8 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 drop(_paint_city);
+                sample.city_picture_ms = elapsed(picture_phase);
+                picture_phase = self.profiler.clock();
                 let _paint_people=stream_phase("paint_people");
                 if let Err(error) = Self::render_city_people(
                     self.gpu.as_deref_mut(),
@@ -12076,6 +12083,8 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 drop(_paint_people);
+                sample.people_picture_ms = elapsed(picture_phase);
+                picture_phase = self.profiler.clock();
                 let _paint_surfaces=stream_phase("paint_surfaces");
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
@@ -12087,6 +12096,8 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();
+                sample.surface_picture_ms = elapsed(picture_phase);
+                picture_phase = self.profiler.clock();
                 }
                 if self.manual_quality_pending()&&!self.manual_quality_canvas_current(){return;}
                 let packets=stream_phase("paint_packets");
@@ -12124,6 +12135,7 @@ impl ApplicationHandler<Event> for App {
                     return;
                 };
                 drop(packets);
+                sample.packet_ms = elapsed(picture_phase);
                 sample.picture_ms = elapsed(paint_clock);
                 let acquire_clock = self.profiler.clock();
                 let (texture, worker_ms) = match gpu.surface.acquire() {

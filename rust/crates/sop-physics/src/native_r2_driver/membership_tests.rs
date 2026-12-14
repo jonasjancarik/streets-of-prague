@@ -76,11 +76,15 @@ fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
     #[cfg(target_pointer_width="64")]
     {
         // 257 u16 car chain heads consume 512 extra bytes after alignment.
-        assert_eq!(shared, 19_216_401 + roster::SCRATCH);
-        assert_eq!(native, 19_227_153 + roster::SCRATCH);
+        // The prepaid rider Vec retains the same payload. R2's inline
+        // header additionally owns the used length and physical capacity.
+        let header = 2 * std::mem::size_of::<usize>();
+        assert_eq!(header, 16);
+        assert_eq!(shared, 19_216_401 + roster::SCRATCH + header);
+        assert_eq!(native, 19_227_153 + roster::SCRATCH + header);
         // Keep the entire previously measured auxiliary owner allocation.
         let aggregate = 19_738_124 - 19_231_625 + native;
-        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH);
+        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH + header);
         assert!(aggregate < R2_OWNER_RECORD_BYTES);
     }
     let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();

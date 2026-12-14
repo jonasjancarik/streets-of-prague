@@ -136,9 +136,44 @@ fn grow_compact_slots(
     Ok(())
 }
 impl Prepared {
+    // The clipping buffers are deliberately large. Once scratch and the ground
+    // index have dropped, keep just the emitted words if both copies fit.
+    fn fit_retained(mut self, limits: Limits, external: usize, cancelled: &dyn Fn() -> bool) -> Result<Self> {
+        let n = self.vertices.len();
+        let m = self.indices.len();
+        if n == self.vertices.capacity() && m == self.indices.capacity() {
+            return Ok(self);
+        }
+        let Some(bytes) = STACK_ALLOWANCE.checked_add(external)
+            .and_then(|b| b.checked_add(self.retained_bytes())) else { return Ok(self) };
+        let mut meter = Meter { limits, work: self.work, bytes, cancelled: &cancelled };
+        meter.tick(0)?;
+        if n.saturating_add(m) as u64 > limits.work.saturating_sub(self.work) {
+            return Ok(self);
+        }
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        if meter.reserve(&mut vertices, n).is_err() || meter.reserve(&mut indices, m).is_err() {
+            self.preparation_bytes = self.preparation_bytes.max(meter.bytes);
+            return Ok(self);
+        }
+        for chunk in self.vertices.chunks(512) {
+            meter.tick(chunk.len() as u64)?;
+            vertices.extend_from_slice(chunk);
+        }
+        for chunk in self.indices.chunks(512) {
+            meter.tick(chunk.len() as u64)?;
+            indices.extend_from_slice(chunk);
+        }
+        meter.tick(0)?;
+        self.work = meter.work;
+        self.preparation_bytes = self.preparation_bytes.max(meter.bytes);
+        self.vertices = vertices;
+        self.indices = indices;
+        Ok(self)
+    }
     /// Lossless final-f32 index compaction for retained surface projections.
     /// Triangle order and all position/coordinate bit patterns are preserved.
-    /// Existing contact-shade callers retain their original allocation policy.
     pub fn compact(
         self,
         limits: Limits,
@@ -1754,7 +1789,12 @@ fn project_streamed(
 pub fn prepare(
     source: &Source, owners: &[Ground], limits: Limits, cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
-    prepare_internal(source, owners, limits, &cancelled, false).map(|p| p.0)
+    let (prepared, _) = prepare_internal(source, owners, limits, &cancelled, false)?;
+    if source.tram.is_none() {
+        prepared.fit_retained(limits, source.retained_bytes(), cancelled)
+    } else {
+        Ok(prepared)
+    }
 }
 /// Complete CPU coverage/seam proof with separate native visibility inputs. Renderer integration
 /// and actual picture qualification are required before a native caller uses it.
@@ -2194,6 +2234,30 @@ mod tests {
                 ]
             })
             .collect()
+    }
+    #[test]
+    fn contact_storage_preserves_words_and_pays_for_both_buffers() {
+        let fixture = || {
+            let mut v = Vec::with_capacity(256);
+            v.extend([Vertex { position: [-0., 1., 2.], alpha: 0.5 }; 3]);
+            let mut i = Vec::with_capacity(256);
+            i.extend([2, 1, 0]);
+            compact_fixture(v, i)
+        };
+        let old = fixture().retained_bytes();
+        let expected = STACK_ALLOWANCE + 17 + old + 60;
+        let limits = Limits { bytes: expected, work: 43, ..Limits::default() };
+        let p = fixture().fit_retained(limits, 17, &|| false).unwrap();
+        assert_eq!(p.retained_bytes(), size_of::<Prepared>() + 60);
+        assert_eq!((p.work, p.preparation_bytes), (43, expected));
+        assert_eq!(p.indices(), &[2, 1, 0]);
+        assert_eq!(expanded_words(&p), expanded_words(&fixture()));
+        assert_eq!(p.bounds(), fixture().bounds());
+        for limited in [Limits { bytes: expected - 1, ..limits }, Limits { work: 42, ..limits }] {
+            let original = fixture().fit_retained(limited, 17, &|| false).unwrap();
+            assert_eq!((original.retained_bytes(), original.work), (old, 37));
+        }
+        assert!(matches!(fixture().fit_retained(limits, 17, &|| true), Err(Error::Cancelled)));
     }
     #[test]
     fn spatial_emission_collisions_keep_height_alpha_and_bounded_refusal() {

@@ -215,7 +215,26 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
     state.refresh_demands(anchor).unwrap();
     let work = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, work.prepare()).unwrap());
-    assert!(state.begin_r2_anchor(3, DT, anchor, &cache).unwrap());
+    // The host's admission pass must have precisely the same obligations
+    // as another fresh support survey, even on first installation.
+    state.synchronize_anchor(anchor, &cache).unwrap();
+    assert!(state.ready());
+    let snapshot = |s: &State| (
+        s.required.iter().map(|d| (d.tile,d.priority,d.required,d.cpu_required,d.gpu_requested)).collect::<Vec<_>>(),
+        s.scene.as_deref().unwrap().poses().iter().map(|p|p.row).collect::<Vec<_>>(),
+        s.scene.as_deref().unwrap().steps(),
+    );
+    let first = snapshot(&state);
+    state.refresh_demands(anchor).unwrap();
+    state.synchronize(&cache).unwrap();
+    assert_eq!(snapshot(&state),first);
+    state.hold_support();
+    assert!(!state.begin_synchronized_r2(3, DT, anchor).unwrap());
+    assert!(state.before.is_none());
+    state.synchronize_anchor(anchor, &cache).unwrap();
+    assert!(state.begin_synchronized_r2(4, DT, anchor).is_err());
+    assert!(state.begin_synchronized_r2(3, DT, anchor).unwrap());
+    assert_eq!(snapshot(&state),first);
     let inputs = Default::default();
     assert!(state.prepare_r2_pair(3, &game.car, anchor, &inputs, None, None).unwrap());
     state.run_r2(3, &mut game.car, None, &inputs, Default::default()).unwrap();

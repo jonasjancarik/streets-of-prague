@@ -8,14 +8,17 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &winit::event_loop::EventLoopProxy<Event>,
         other_jobs: usize,
+        only: Option<sop_world::streaming::Ticket>,
     ) -> anyhow::Result<()> {
         if !renderer.foot_shade_ready() {
             return Ok(());
         }
-        let Some(work) = self
-            .shades
-            .next_work(&self.cache, other_jobs + self.wires_pending())?
-        else {
+        let busy = other_jobs + self.wires_pending();
+        let work = match only {
+            Some(ticket) => self.shades.work_for(&self.cache, busy, Some(ticket))?,
+            None => self.shades.next_work(&self.cache, busy)?,
+        };
+        let Some(work) = work else {
             return Ok(());
         };
         let key = work.key();

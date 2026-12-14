@@ -103,6 +103,10 @@ impl State {
     pub fn pending_jobs(&self) -> usize {
         0
     }
+    pub fn synchronize_anchor(&mut self, anchor: [[f64;4];4], cache: &Cache<PreparedTile>) -> Result<()> {
+        self.refresh_demands(anchor)?;
+        self.synchronize(cache)
+    }
     pub fn synchronize(&mut self, _cache: &Cache<PreparedTile>) -> Result<()> {
         super::validate_request(self.requested)
     }

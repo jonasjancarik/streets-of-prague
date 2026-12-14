@@ -33,6 +33,17 @@ impl NativeCrowd{
         self.shared_people.iter().flatten().any(|&(id,kind)|kind==role&&self.core.people().iter().any(|p|p.id()==id))
     }
     pub(super) fn note_shared_person(&mut self,id:CityActorId,role:Role)->Result<(),NetworkError>{
+        // In the full city, passengers.ts and main.ts publish through
+        // Crowd.spawnAt. Once published the walker owns a Crowd slot and
+        // lease. The door callback must be reusable at the next stop even
+        // if everyone from the previous stop is still in view. A reused
+        // Source slot can also have an old role under the same full ID.
+        if self.source_population.is_some() && matches!(role, Role::TramDriver | Role::TramAlighter) {
+            for row in &mut self.shared_people {
+                if row.is_some_and(|(old,_)| old==id) { *row=None; }
+            }
+            return Ok(());
+        }
         let at=self.shared_people.iter().position(|p|p.is_some_and(|(old,_)|old==id))
             .or_else(||self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|!self.core.people().iter().any(|a|a.id()==old))))
             .ok_or(NetworkError::Limit("shared civilian role records"))?;

@@ -170,7 +170,7 @@ impl Frame {
             if i < 8 {
                 status.keys[i] = s.key;
             }
-            let fade = if street { s.shaft_fade } else { 0. };
+            let fade = s.shaft_fade;
             status.fading += usize::from(fade > 0.);
             self.scratch.push(Tagged {
                 pose: Packed {
@@ -938,8 +938,8 @@ mod tests {
         let near = Instance { shaft_fade: 0.94, ..input };
         for street in [true,false] {
             let (s,_) = f.prepare(&source,&loaded,camera,1.5,street,1.,0.,&[near]).unwrap();
-            assert_eq!(s.fading,usize::from(street));
-            assert_eq!(f.data.poses[0].relative[3],if street {0.94} else {0.});
+            assert_eq!(s.fading,1);
+            assert_eq!(f.data.poses[0].relative[3],0.94);
             assert_eq!(f.data.poses[0].world,[-14.,0.,28.,1.]);
         }
         let invalid=Instance{shaft_fade:f32::NAN,..input};

@@ -23,6 +23,17 @@ fn shaft_fade(root: [f64;4], [x,y,z]: [f64;3]) -> f32 {
     (0.94*t*t*(3.-2.*t)) as f32
 }
 
+// The overhead sign is a north-aligned 2.2 m square (metro.ts). Only
+// attenuate the marker on the walker's actual floor. The icon stays
+// anchored at the entrance and becomes opaque again over the last step.
+#[cfg(not(target_arch="wasm32"))]
+fn overview_fade(root: [f64;4], [x,y,z]: [f64;3]) -> f32 {
+    if ![x,y,z].into_iter().all(f64::is_finite) || (root[1]-z).abs() > 0.6 { return 0.; }
+    let distance = (root[0]-x).abs().max((root[2]+y).abs());
+    let t = ((1.55-distance)/0.65).clamp(0.,1.);
+    (t*t*(3.-2.*t)) as f32
+}
+
 pub struct Prepared {
     pub catalogue: Arc<Catalogue>,
     pub source: Option<PreparedMetroMarkers>,
@@ -158,9 +169,10 @@ impl State {
         &self.placement
     }
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn clear_walker_silhouette(&mut self, walker: [f64;3]) {
+    pub(crate) fn clear_walker_silhouette(&mut self, walker: [f64;3], street: bool) {
         for instance in &mut self.instances {
-            instance.shaft_fade = shaft_fade(instance.root[3],walker);
+            instance.shaft_fade = if street { shaft_fade(instance.root[3],walker) }
+                else { overview_fade(instance.root[3],walker) };
         }
     }
 
@@ -426,6 +438,19 @@ mod invoice_tests {
         assert_eq!(fade(1.,0.),0.);
         assert_eq!(fade(0.,3.),0.);
         assert_eq!(fade(0.,-3.),0.);
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn overhead_metro_cutaway_tracks_the_square_on_the_same_floor() {
+        let root=[-4020.,10.,-3466.9,1.];
+        let fade=|dx:f64,dy:f64,dz:f64|overview_fade(root,[root[0]+dx,-root[2]+dy,root[1]+dz]);
+        assert_eq!(fade(0.,0.,0.),1.);
+        assert_eq!(fade(0.85,-0.85,0.),1.);
+        assert!(fade(1.1,0.,0.)>fade(1.4,0.,0.));
+        assert_eq!(fade(0.,-1.6,0.),0.);
+        assert_eq!(fade(0.,0.,-3.),0.);
+        assert_eq!(fade(0.,0.,3.),0.);
     }
 
     #[test]

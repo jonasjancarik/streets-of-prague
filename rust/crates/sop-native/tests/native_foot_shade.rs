@@ -75,12 +75,69 @@ fn actual_native_cold_shadow_uses_the_same_paid_precast_ground() -> Result<()> {
     let input=shade::Source::from_tile(ticket,&p,limits,&||false)?;
     let baseline=shade::prepare(&input,&old,limits,&||false);
     let result=shade::prepare(&input,&proven,limits,&||false)?;
+    assert_eq!(result.retained_bytes(), std::mem::size_of_val(&result)
+        + std::mem::size_of_val(result.vertices()) + std::mem::size_of_val(result.indices()));
+    eprintln!("retained contact bytes={}", result.retained_bytes());
     assert!(result.source_triangles>0);assert!(result.covered_area>0.);
     assert!((result.source_area-result.covered_area-result.quantized_area-result.collapsed_area).abs()<1e-8);
     assert!(result.quantized_area<=result.source_area*1e-5);
     assert!(matches!(shade::prepare(&input,&proven,limits,&||true),Err(shade::Error::Cancelled)));
     native_foot_shade::check_actual_ir_stamp(ticket,&mut p);
-    eprintln!("actual cold shadow: clusters={} faces={} old={:?} covered={} quantized={} source_seams={}",p.close.len(),result.source_triangles,baseline.as_ref().map(|p|p.quantized_area),result.covered_area,result.quantized_area,result.source_seam_cells);
+    let mut keys = p.close.iter().map(|c| c.primary.key.clone()).collect::<Vec<_>>();
+    let mut outside = keys[0].clone();
+    outside.ticket.tile = TileId(51,58);
+    let mut cache = Cache::new(Budget {
+        tiles:49, jobs:2, cpu_bytes:768*1024*1024, gpu_bytes:512*1024*1024,
+    })?;
+    let count = p.close.len();
+    let mut pages = vec![(id,p)];
+    pages.extend(packets);
+    cache.reconcile(pages.iter().map(|(tile,_)| Demand {
+        tile:*tile, cpu_required:true, gpu_requested:true, priority:0, required:true,
+    }))?;
+    while let Some(request) = cache.requests().first().copied() {
+        let i = pages.iter().position(|(t,_)| *t==request.tile).context("actual shade page")?;
+        let (_,page) = pages.swap_remove(i);
+        if request.tile==id { assert_eq!(request,ticket); }
+        let bytes = page.cpu_budget_bytes;
+        assert!(cache.finish(request,Ok((page,bytes))));
+    }
+    assert!(pages.is_empty());
+    let base = cache.counts().cpu_bytes;
+    let mut state = native_foot_shade::State::new()?;
+    state.reconcile(&mut cache,None)?;
+    state.apply_selection(&keys,&mut cache,None)?;
+    assert!(state.work_for(&cache,1,Some(ticket))?.is_none());
+    let stale = Ticket { generation:ticket.generation+1, ..ticket };
+    assert!(state.work_for(&cache,0,Some(stale))?.is_none());
+    assert_eq!(cache.counts().cpu_bytes,base);
+    let first = state.work_for(&cache,0,Some(ticket))?.context("actual cold shade")?;
+    keys.push(outside);
+    state.apply_selection(&keys,&mut cache,None)?;
+    assert!(state.complete(first.run(),&mut cache)?);
+    let paid = cache.counts().cpu_bytes;
+    assert!(paid>base);
+    keys.pop();
+    state.apply_selection(&keys,&mut cache,None)?;
+    assert_eq!(cache.counts().cpu_bytes,paid);
+    assert_eq!(state.status()["source_faces"],result.source_triangles);
+    assert!(state.next_work(&cache,0)?.is_none());
+    let wall = keys.pop().unwrap();
+    state.apply_selection(&keys,&mut cache,None)?;
+    assert_eq!(cache.counts().cpu_bytes,base);
+    let obsolete = state.next_work(&cache,0)?.context("changed walls")?;
+    keys.push(wall);
+    state.apply_selection(&keys,&mut cache,None)?;
+    assert!(!state.complete(obsolete.run(),&mut cache)?);
+    let cancelled = state.next_work(&cache,0)?.context("readmitted walls")?;
+    state.cancel_all();
+    assert!(!state.complete(cancelled.run(),&mut cache)?);
+    assert_eq!(cache.counts().cpu_bytes,base);
+    let current = state.next_work(&cache,0)?.context("retry after ground cancellation")?;
+    assert!(state.complete(current.run(),&mut cache)?);
+    assert_eq!(cache.counts().cpu_bytes,paid);
+    assert_eq!(state.status()["source_faces"],result.source_triangles);
+    eprintln!("actual cold shadow: clusters={} faces={} old={:?} covered={} quantized={} source_seams={}",count,result.source_triangles,baseline.as_ref().map(|p|p.quantized_area),result.covered_area,result.quantized_area,result.source_seam_cells);
     Ok(())
 }
 #[test]

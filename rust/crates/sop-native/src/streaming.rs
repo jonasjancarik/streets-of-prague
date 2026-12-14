@@ -1314,7 +1314,21 @@ impl Streaming {
                 self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy,continuation)?;
             }
         }
-        let external=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        let mut external=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        // A selected wall can be waiting solely on its shade while the
+        // optional camera ring continually refills. Give only that home
+        // a turn before optional fetches, in the same paid job window.
+        if external == 0 && continuation.is_none() && !self.memory.pressure()
+            && self.required_gpu.complete && !self.actor_gpu_waiting()
+            && self.parking_wire_priority().is_none() && !self.upgrades.active()
+            && self.physics_jobs.is_empty() && !self.worker_pool.priority()
+            && let Some(ticket) = self.close.shade_waiting
+            && self.cache.resident(ticket.tile).is_some_and(|r| r.ticket == ticket && r.gpu_requested())
+            && self.cache.residents().all(|r| !(r.required() || r.cpu_required()) || r.payload.is_some())
+        {
+            self.start_foot_shade(renderer, runtime, proxy, external, Some(ticket))?;
+            external += self.shades.pending_jobs();
+        }
         // Only typed retained-capacity failures are automatically requeued.
         // Their measured-size permit must exist before requests marks Loading.
         self.cache.requeue_cpu_capacity();
@@ -1498,7 +1512,7 @@ impl Streaming {
             self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),Some(page.ticket))?;
         }
         if external==0 {self.start_wire_job(runtime,proxy,false)?;}
-        self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
+        self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs(),None)?;
         if self.overlay_ground.current(&self.cache){self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;}
         self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
         let idle = external == 0 && self.cache.counts().pending_jobs == 0

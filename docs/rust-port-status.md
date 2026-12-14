@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R477 results and R478 tram circulation, R2 roster and contact shade (14 Dec)
+
+R477 6d451ba3b opt3 cc5089cd. Inspector 1797245690598-36340 passed 50_68 through two station arrivals, the 0.04515 roll, Decide and device recovery. No witnessed fare arrest in the observer window. Paving 1797245927390-34320 passed wet walking, menu and fresh restore, two GPU recreations and clean exits. No blue seam seen. Close shade changed from eight keys and 40 faces to seven keys without a ready projection, then six and 34 faces on restart. T15 #305 in 1797246129708-35560 cleared the split rail but stopped after two of five arrivals at Národní třída. Doors waited 2,400 ticks with 1,389 crowd slots free. 252.6 s simulated in 323.35 s stepping, including 4,159 requests and 87 s of outer status work.
+
+R478 fixes a host regression. Source passengers.ts and people.ts keep alighters in the crowd without charging future door callbacks. Published native passengers and drivers now keep their ordinary leases and release callback credit. Eight waves and 49 simultaneous passengers passed. Tram scare now reaches the whole Source radius. The R2 bank keeps stable slots through holes, tracks the occupied prefix and uses generation-checked lookup. Support scans repeat on deferred cooks and pin changes. Wire readiness follows installed tickets independently of cached recipes. Picture timing now separates trace overhead. The same-floor metro cutaway needs live review.
+
+Contact shade keeps unchanged per-home work across unrelated selection changes, retries acknowledged cancellation and prioritizes a visible wall on an idle ready lane. Exact copies release spare clipping capacity within paid peak and work. Native and portable strict passed, along with 62 world tests. Controller, transfer, membership, host and marker regressions passed. Three broader host geometry budget failures also reproduced on unchanged R477 (northern boundary, six-tile tram, western pair). No thresholds changed. R474 stays delivered. No new capability closure.
+
 ## R476 results and R477 stacked geometry and restore scheduling (14 Dec)
 
 R476 68c72763b opt3 c197a85a. R474 stays delivered. Matched rainy Lidická 960×640 High DX12 Immediate against R474 reached 89.53 vs 74.27 FPS, 13.75 vs 15.93 ms p95, 58.12 vs 59.19 completed ticks/s. Simulation 5.64 ms/tick, process CPU 17.44 ms/tick on the aligned 1,715 ticks. Physical four-wheelers 17→53 with 57 peak, parking 4→19, zero handle changes in 439 adjacent parking matches. Auto reached 77.17 FPS, 16.23 ms p95, 59.46 ticks/s and 34.19 process CPU ms/tick. Same seed and time but starting IDs differed, so no matched Auto claim.

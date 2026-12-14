@@ -47,9 +47,15 @@ impl Plan {
     /// One immutable pass. The borrow prevents a stale slot or generation
     /// after a caller mutates the public roster.
     pub fn membership(&self) -> impl Fn(CityActorId) -> bool + '_ {
+        let slot=self.slot_lookup();
+        move |id| slot(id).is_some()
+    }
+    /// Reuse the contact table for the mutable owner pass. Keep the first
+    /// equal full ID, just like scanning the roster in original slot order.
+    pub fn slot_lookup(&self) -> impl Fn(CityActorId) -> Option<usize> + '_ {
         let mut table = membership::Membership::ZERO;
         table.rebuild(self);
-        move |id| table.contains(self, id)
+        move |id| table.slot(self, id)
     }
     pub fn contains(&self, id: CityActorId) -> bool {
         self.values.iter().flatten().any(|p| p.id == id)

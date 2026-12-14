@@ -108,6 +108,13 @@ pub struct Frame {
     pub acquire_ms: f64,
     pub fifo_worker_ms: Option<f64>,
     pub picture_ms: f64,
+    // Split pre-acquire picture work. A delayed Queue acknowledgement
+    // and a slow producer can otherwise have identical frame totals.
+    pub pose_poll_ms: f64,
+    pub city_picture_ms: f64,
+    pub people_picture_ms: f64,
+    pub surface_picture_ms: f64,
+    pub packet_ms: f64,
     pub redraw_work_ms: Option<f64>,
     pub unpresented_work_ms: f64,
     pub unpresented_redraws: u64,

@@ -51,12 +51,8 @@ impl NativeCrowd {
         point: [f64; 2],
         random: &mut dyn FnMut() -> f64,
     ) -> Result<(), NetworkError> {
-        let people:[Option<(CityActorId,[f64;2])>;super::MAX_CIVILIANS]=std::array::from_fn(|i|self.core.people().get(i).and_then(|a|{let p=a.person();
-            (matches!(p.state,crowd::State::Walk|crowd::State::Rejoin|crowd::State::Hold)&&(p.x-point[0]).hypot(p.y-point[1])<=10.).then_some((a.id(),[p.x,p.y]))}));
-        for (id,p) in people.into_iter().flatten(){
-            let a=(p[1]-point[1]).atan2(p[0]-point[0])+(random()-0.5)*0.8;
-            let speed=5.+random();let seconds=2.5+random()*2.;self.core.alighter(id,[a.cos()*speed,a.sin()*speed],seconds)?;
-        }
+        // people.ts visits the entire logical population in insertion order.
+        self.core.source_scare(point, 10., random)?;
         self.prepared = false;
         Ok(())
     }
@@ -163,6 +159,60 @@ mod driving_tests {
         fn road_at(&self,_:f64,_:f64)->Option<bool>{Some(false)}
         fn ready_region(&self,_:[[f64;2];2])->bool{self.region.get()}
     }
+    #[test]
+    fn source_successive_stops_keep_published_walkers_and_reuse_only_callback_credit() {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"foot","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,-2],[100,-2]]}
+        ])).unwrap()).unwrap();
+        let settings = crowd::population::Settings::default();
+        let ids = CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let pool = ids.crowd_pool().unwrap();
+        let mut c = NativeCrowd::new_source(&graph,ids.clone(),16,settings).unwrap();
+        let world = Flat { region: Cell::new(true) };
+        let point = [10., -2.];
+        let mut live = vec![];
+        let mut driver = c.reserve_tram_driver(&graph).unwrap();
+        let exit = super::super::bus_driver::DriverExit {
+            point, side:[0.,1.], forward:[1.,0.], shared:false, pulled:false,
+        };
+        assert!(c.prepare_tram_driver(&mut driver, &mut None, &mut None, exit, &graph,
+            &world, Wardrobe::default(), &mut ||0.4, &mut |_|true).unwrap());
+        live.push(c.publish_tram_driver(&mut driver,0.,&world,&mut ||0.4).unwrap());
+        for wave in [4,7,3,7,7,7,7,7] {
+            assert!(c.reserve_tram_wave(wave));
+            assert!(!c.reserve_tram_wave(1));
+            let left = pool.available();
+            for _ in 0..wave {
+                let id = c.tram_alighter(&graph,&world,point,0.,Wardrobe::default(),7,
+                    &mut ||0.4,&mut |_|true).unwrap().unwrap();
+                live.push(id);
+                assert_eq!(pool.available(),left);
+                assert!(c.contact_person(id).is_some());
+            }
+            assert_eq!(c.tram_reserved,0);
+            assert_eq!(c.core.people().iter().map(|p|p.id()).collect::<Vec<_>>(),live);
+            assert_eq!(left,settings.capacity()-live.len());
+            assert_eq!(ids.available(),1024);
+        }
+        assert!(live.len()>MAX_CIVILIANS);
+        let env = NativeEnvironment { ground:&world,traffic:None,velocities:None,foreground:None };
+        let spot = c.core.nearest(&env,point[0],point[1]).unwrap().unwrap();
+        c.core.prepare_at(&graph,&env,spot,Wardrobe::default(),&mut ||0.4).unwrap();
+        let last = c.core.admit(&pool,&mut |_|true).unwrap().unwrap();
+        let mut draws = 0;
+        c.tram_scare(point,&mut || {draws+=1;0.4}).unwrap();
+        assert_eq!(draws,3);
+        let p = c.core.people().last().unwrap();
+        assert_eq!(p.id(),last);
+        assert_eq!(p.person().state,crowd::State::Flee);
+        assert!(c.reserve_tram_wave(7));
+        c.tram_cancel_spawn();
+        assert_eq!(pool.available(),settings.capacity()-live.len()-1);
+        drop(c);
+        assert_eq!(pool.available(),settings.capacity());
+    }
+
     #[test]
     fn driver_and_seven_alighters_keep_ordinary_eight_and_once_only_choices() {
         let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();

@@ -285,14 +285,25 @@ impl State {
             p.cancel.store(true, Ordering::Release)
         }
     }
-    /// One global canonical Source tier admission set. No strong geometry owner escapes
-    /// the cache; replacing the key token cancels stale asynchronous shade.
+    /// A global close selection only changes a home's shade when it changes
+    /// membership in that home's actual immutable list of completed walls.
     pub fn select_close(
         &mut self,
         keys: &[sop_world::building_close::Key],
         cache: &mut Cache<PreparedTile>,
         renderer: &mut Renderer,
     ) -> Result<(), Error> {
+        self.apply_selection(keys, cache, Some(renderer))
+    }
+    pub(crate) fn apply_selection(
+        &mut self,
+        keys: &[sop_world::building_close::Key],
+        cache: &mut Cache<PreparedTile>,
+        mut renderer: Option<&mut Renderer>,
+    ) -> Result<(), Error> {
+        if renderer.is_none() && self.rows.iter().any(|r| r.gpu.is_some()) {
+            return Err(Error::Accounting);
+        }
         if keys.len() > sop_world::building_close::MAX_SOURCE_WALLS {
             return Err(Error::Limit);
         }
@@ -303,10 +314,31 @@ impl State {
         {
             return Ok(());
         }
-        self.cancel_all();
-        self.close_selection = Some(Arc::new(keys.to_vec()));
+        let next = Arc::new(keys.to_vec());
+        let previous = self.close_selection.replace(next.clone());
         for row in &mut self.rows {
-            Self::release(row, cache, Some(&mut *renderer))?;
+            // Same predicate as facade_shade::selected_triangles. Geometry
+            // order comes from p.close, never from the global selection.
+            let unchanged = row.home.current(cache) && row.home.close.as_ref()
+                .and_then(Weak::upgrade)
+                .is_some_and(|walls| walls.iter().all(|wall| {
+                    let k = &wall.primary.key;
+                    previous.as_ref().is_none_or(|old| old.contains(k)) == keys.contains(k)
+                }));
+            let pending = self.pending.as_mut().filter(|p| p.key.ticket == row.home.ticket);
+            if unchanged {
+                if let Some(signature) = &mut row.signature {
+                    signature.selection = Some(Arc::downgrade(&next));
+                }
+                if let Some(job) = pending {
+                    job.signature.selection = Some(Arc::downgrade(&next));
+                }
+                continue;
+            }
+            if let Some(job) = pending {
+                job.cancel.store(true, Ordering::Release);
+            }
+            Self::release(row, cache, renderer.as_deref_mut())?;
             let p = cache
                 .resident(row.home.ticket.tile)
                 .filter(|r| r.ticket == row.home.ticket)
@@ -456,12 +488,21 @@ impl State {
         cache: &Cache<PreparedTile>,
         other_jobs: usize,
     ) -> Result<Option<Work<sop_world::streaming::TemporaryCpu>>, Error> {
+        self.work_for(cache, other_jobs, None)
+    }
+    pub(crate) fn work_for(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        other_jobs: usize,
+        only: Option<Ticket>,
+    ) -> Result<Option<Work<sop_world::streaming::TemporaryCpu>>, Error> {
         self.backpressure = None;
         if self.pending.is_some() || other_jobs != 0 || cache.counts().pending_jobs != 0 {
             return Ok(None);
         }
         for row in &self.rows {
-            if row.attempted || !row.home.current(cache) {
+            if only.is_some_and(|ticket| ticket != row.home.ticket)
+                || row.attempted || !row.home.current(cache) {
                 continue;
             }
             let mut pin = 0usize;
@@ -582,7 +623,11 @@ impl State {
         }
         let pending = self.pending.take().unwrap();
         drop(finished.permit.take());
+        // A selection change can revalidate the identical wall list while
+        // this worker runs. Keep its original home and ground proofs intact.
+        finished.signature.selection = pending.signature.selection;
         if pending.cancel.load(Ordering::Acquire) || !finished.signature.current(cache) {
+            self.retry_cancelled(finished.key.ticket);
             return Ok(false);
         }
         let Some(row) = self
@@ -615,11 +660,22 @@ impl State {
             }
         }
     }
+    fn retry_cancelled(&mut self, ticket: Ticket) {
+        // A replaced receiver can cancel an in-flight job before the home
+        // has a published signature. Release its attempt on acknowledgement.
+        if let Some(row) = self.rows.iter_mut().find(|r| r.home.ticket == ticket)
+            && row.signature.is_none() && row.error.is_none() {
+            row.attempted = false;
+        }
+    }
     pub fn worker_failed(&mut self, key: &Key, error: String) -> Result<(), Error> {
         if !self.pending.as_ref().is_some_and(|p| p.key.same(key)) {
             return Err(Error::Stale);
         }
-        self.pending = None;
+        if self.pending.take().unwrap().cancel.load(Ordering::Acquire) {
+            self.retry_cancelled(key.ticket);
+            return Ok(());
+        }
         if let Some(row) = self.rows.iter_mut().find(|r| r.home.ticket == key.ticket) {
             row.error = Some(message(error));
         }

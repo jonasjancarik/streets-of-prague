@@ -176,29 +176,33 @@ impl App {
         Ok(())
     }
     pub(super) fn synchronize_r1(&mut self) -> Result<()> {
+        self.synchronized_anchor().map(|_| ())
+    }
+    fn synchronized_anchor(&mut self) -> Result<Option<[[f64;4];4]>> {
         if !self.physics.requested() || self.startup_pending() || self.menu_loading {
-            return Ok(());
+            return Ok(None);
         }
         self.yield_parking_for_required_world();
         let (Some(mvp), Some(stream), Some(assets)) =
             (&self.mvp, &self.streaming, &self.bin_source)
         else {
-            return Ok(());
+            return Ok(None);
         };
         let ground = GroundView::new(&mvp.world, Some(stream));
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2&&self.player_vehicle.body(&self.game,Key::Foreground).is_none(){
             let anchor=if let Some(matrix)=self.player_air_anchor(){Some(matrix)}else{without_original_anchor(&self.player_vehicle,&self.game,&ground)?};
-            let Some(matrix)=anchor else{self.physics.hold_support();return Ok(());};
+            let Some(matrix)=anchor else{self.physics.hold_support();return Ok(None);};
             self.physics.configure_without_original(u64::from(self.scene_epoch),stream.physics_map_scope().context("R2 actual map scope absent")?.clone(),assets.model.clone(),[matrix[3][0],-matrix[3][2]],&stream.cache)?;
-            self.physics.refresh_demands(matrix)?;return self.physics.synchronize(&stream.cache);
+            self.physics.synchronize_anchor(matrix, &stream.cache)?;
+            return Ok(Some(matrix));
         }
         if !self.options.rapier_r2 && self.player_vehicle.controls(&self.game, Key::Foreground)
             && self.game.car.physical.is_none()
         {
             if actual_support_pose(&self.game.car, &self.game.car_support, &ground)?.is_none() {
                 self.physics.hold_support();
-                return Ok(());
+                return Ok(None);
             }
             initialize_driven_original(&self.player_vehicle, &mut self.game, &ground)?;
         }
@@ -213,7 +217,7 @@ impl App {
         };
         let Some(matrix) = actual_support_pose(car, support, &ground)? else {
             self.physics.hold_support();
-            return Ok(());
+            return Ok(None);
         };
         self.physics.configure(
             u64::from(self.scene_epoch),
@@ -223,8 +227,8 @@ impl App {
             role,
             &stream.cache,
         )?;
-        self.physics.refresh_demands(matrix)?;
-        self.physics.synchronize(&stream.cache)
+        self.physics.synchronize_anchor(matrix, &stream.cache)?;
+        Ok(Some(matrix))
     }
     pub(super) fn begin_r1_fixed(&mut self, dt: f64) -> Result<bool> {
         if !self.physics.requested() {
@@ -235,7 +239,10 @@ impl App {
             self.physics.discard_wall_debt();
             return Ok(false);
         }
-        self.synchronize_r1()?;
+        let Some(matrix) = self.synchronized_anchor()? else {
+            self.physics.discard_wall_debt();
+            return Ok(false);
+        };
         if !self.physics.ready() {
             self.physics.discard_wall_debt();
             return Ok(false);
@@ -251,13 +258,13 @@ impl App {
                 .furniture_bins_owns(&assets.model, &assets.atlas),
             "R1 actual bin renderer owner unavailable"
         );
-        let ground = GroundView::new(&mvp.world, Some(stream));
+        // No pose, cache or Scene writer between the above synchronization
+        // and this point. R2 uses the same anchor with or without a Hatch.
         #[cfg(feature="rapier-physics")]
-        if self.options.rapier_r2&&self.player_vehicle.body(&self.game,Key::Foreground).is_none(){
-            let anchor=if let Some(matrix)=self.player_air_anchor(){Some(matrix)}else{without_original_anchor(&self.player_vehicle,&self.game,&ground)?};
-            let Some(matrix)=anchor else{self.physics.hold_support();return Ok(false);};
-            return self.physics.begin_r2_anchor(u64::from(self.scene_epoch),dt,matrix,&stream.cache);
+        if self.options.rapier_r2 {
+            return self.physics.begin_synchronized_r2(u64::from(self.scene_epoch), dt, matrix);
         }
+        let ground = GroundView::new(&mvp.world, Some(stream));
         let controlled = self.player_vehicle.controls(&self.game, Key::Foreground);
         // Source creates Physical on a genuine driven transition. A parked
         // null-control car is never repeatedly initialized after planting.
@@ -268,14 +275,10 @@ impl App {
             }
             initialize_driven_original(&self.player_vehicle, &mut self.game, &ground)?;
         }
-        let (car, support) = self
+        let (car, _) = self
             .player_vehicle
             .body(&self.game, Key::Foreground)
             .unwrap();
-        let Some(matrix) = actual_support_pose(car, support, &ground)? else {
-            self.physics.hold_support();
-            return Ok(false);
-        };
         let admitted=self.physics.begin_fixed(
             u64::from(self.scene_epoch),
             dt,

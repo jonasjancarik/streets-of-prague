@@ -43,16 +43,36 @@ pub(super) struct Rider {
     pub birth:Option<Birth>,
 }
 pub(super) struct Riders {
-    pub slots: Box<[Option<Rider>; CAPACITY]>,
+    // Full bank prepaid once. Only the prefix through the last occupied
+    // slot is visited. Holes retain their indices and first-free order.
+    pub slots: Vec<Option<Rider>>,
 }
 impl Default for Riders {
     fn default() -> Self {
         Self {
-            slots: std::iter::repeat_with(||None).take(CAPACITY).collect::<Vec<_>>().into_boxed_slice().try_into().unwrap_or_else(|_|panic!("Source controller bank length")),
+            slots: Vec::with_capacity(CAPACITY),
         }
     }
 }
 impl Riders {
+    pub(super) fn vacancy(&self) -> Option<usize> {
+        self.slots.iter().position(Option::is_none)
+            .or_else(|| (self.slots.len() < CAPACITY).then_some(self.slots.len()))
+    }
+    pub(super) fn install(&mut self, slot: usize, rider: Rider) {
+        if slot == self.slots.len() {
+            assert!(slot < CAPACITY && slot < self.slots.capacity());
+            self.slots.push(Some(rider));
+        } else {
+            assert!(self.slots[slot].is_none());
+            self.slots[slot] = Some(rider);
+        }
+    }
+    fn trim_vacancies(&mut self) {
+        while self.slots.last().is_some_and(Option::is_none) {
+            self.slots.pop();
+        }
+    }
     pub fn contains(&self, id: CityActorId) -> bool {
         self.slots.iter().flatten().any(|r| r.id == id)
     }
@@ -75,7 +95,9 @@ impl Riders {
             .slots
             .iter()
             .position(|r| r.as_ref().is_some_and(|r| r.id == id))?;
-        let rider=self.slots[i].take()?;Some((rider.bike,rider.birth))
+        let rider=self.slots[i].take()?;
+        self.trim_vacancies();
+        Some((rider.bike,rider.birth))
     }
     pub fn prepare(
         &mut self,
@@ -136,16 +158,13 @@ impl Riders {
                 });
             }
         }
+        self.trim_vacancies();
         for p in input.iter().flatten() {
             let id = p.vehicle.id();
             if self.contains(id) {
                 continue;
             }
-            let i = self
-                .slots
-                .iter()
-                .position(Option::is_none)
-                .ok_or(Error::Limit)?;
+            let i = self.vacancy().ok_or(Error::Limit)?;
             let mut bike = if p.vehicle.car.requires_external_import(){Controller::insert_stopped(backend,&p.vehicle.car,p.matrix,epoch,Some(id),sequence)?}else if matches!(p.intent,Some(Intent::Parked))||p.vehicle.pavement_import(epoch,sequence){Controller::insert_source_parked(backend,p.vehicle,p.matrix,epoch,sequence)?}else if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
             let body = Body {
                 body: bike.body(),
@@ -165,7 +184,7 @@ impl Riders {
             }
             if p.vehicle.car.requires_external_import()&&p.vehicle.car.claim_external_stop(Some(id),epoch).is_err(){backend.remove(body);return Err(Error::ForeignSource);}
             let birth=(!bike.legacy_import_pending()).then(||Birth::new(id,&p.vehicle.car,p.matrix,epoch,sequence));
-            self.slots[i] = Some(Rider { id, bike, birth });
+            self.install(i, Rider { id, bike, birth });
         }
         for p in input.iter().flatten(){let id=p.vehicle.id();let rider=self.slots.iter_mut().flatten().find(|r|r.id==id).ok_or(Error::ForeignSource)?;rider.bike.sync_source_mass(backend,&p.vehicle.car,epoch,id)?;}
         Ok(())
@@ -406,6 +425,20 @@ mod tests{
             max_moto=max_moto.max(moto.car.speed());assert!(moto.car.speed()<60.,"same finite pair must not receive the old106m/s kinematic relay");
             if step==0{moto.car.leave_cycle().unwrap();moto.car.tip_cycle(1.,0.).unwrap();}
         }
+        // A temporary takeover cannot compact or reorder surviving bodies.
+        assert_eq!(riders.slots.len(),2);
+        let bank=riders.slots.as_ptr();
+        let (bike,birth)=riders.take(sedan.id()).unwrap();
+        assert_eq!(riders.vacancy(),Some(0));
+        assert_eq!(riders.slots[1].as_ref().unwrap().bike.body(),handles.unwrap().1);
+        riders.install(0,Rider{id:sedan.id(),bike,birth});
+        assert_eq!(riders.ids().collect::<Vec<_>>(),[sedan.id(),moto.id()]);
+        assert_eq!(riders.take(moto.id()).unwrap().0.body(),handles.unwrap().1);
+        assert_eq!(riders.slots.len(),1);
+        assert_eq!(riders.take(sedan.id()).unwrap().0.body(),handles.unwrap().0);
+        assert!(riders.slots.is_empty());
+        assert_eq!(riders.slots.capacity(), CAPACITY);
+        assert_eq!(riders.slots.as_ptr(),bank);
         assert!(saw_contact);assert!(moto.car.cycle_rider().is_none());assert!(moto.car.two_wheel().unwrap().tipped.is_some());assert!(ids.is_live(moto.id()));
         eprintln!("captured finite pair: Moto maxspeed={max_moto}; body retained through same Source ejection");
     }

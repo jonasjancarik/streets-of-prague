@@ -8,6 +8,10 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 const ACTORS: usize = 32;
+// Only installed Scene tickets can enter source_wait, one per chunk.
+// The CPU wire recipe cache independently admits more homes.
+const POST_TICKETS: usize = crate::native_physics::NATIVE_R2_SOURCE_CHUNKS;
+const _: () = assert!(POST_TICKETS <= crate::native_stream_wires::MAX_HOMES);
 struct Kept {
     source: Arc<Pole>,
     charge: TemporaryCpu,
@@ -19,10 +23,10 @@ pub struct State {
     pub error: Option<String>,
     preparation_cpu: Option<usize>,
     transactions: u64,
-    source_wait: [Option<sop_world::streaming::Ticket>; crate::native_stream_wires::MAX_HOMES],
+    source_wait: [Option<sop_world::streaming::Ticket>; POST_TICKETS],
 }
 impl Default for State {
-    fn default()->Self{Self{epoch:0,kept:Vec::new(),metadata:None,error:None,preparation_cpu:None,transactions:0,source_wait:[None;crate::native_stream_wires::MAX_HOMES]}}
+    fn default()->Self{Self{epoch:0,kept:Vec::new(),metadata:None,error:None,preparation_cpu:None,transactions:0,source_wait:[None;POST_TICKETS]}}
 }
 impl State {
     pub(crate) fn lamp_shadow_down(&self,epoch:u64,physics:&crate::native_physics_main::State,live:LiveSource<'_>,ordinal:u32)->Result<bool>{if self.epoch!=epoch{return Ok(false);}for kept in &self.kept{if kept.source.key().ordinal==ordinal&&kept.source.matches_receipt(live.ticket,live.world,live.receipt){return Ok(physics.wire_pole_state(epoch,&kept.source)?.is_some_and(|s|s.0));}}Ok(false)}

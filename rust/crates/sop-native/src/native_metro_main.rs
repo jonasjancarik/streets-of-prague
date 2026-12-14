@@ -23,8 +23,7 @@ impl App {
     pub(super) fn update_metro_markers(&mut self) -> Result<()> {
         let detail=self.render_detail();
         let walker = (!self.game.driving && !self.game.boarding.active()
-            && !self.play_options().external_walker_motion && !self.photo.active()
-            && self.game.view != sop_core::play::View::Overhead)
+            && !self.play_options().external_walker_motion && !self.photo.active())
             .then_some(self.game.walker_support.height).flatten().map(|z| {
                 let w=&self.game.walker;
                 [w.x,w.y,z+w.z]
@@ -57,7 +56,7 @@ impl App {
         let result = metro
             .refresh(&world, camera, radius, street,few_reach)
             .and_then(|()| {
-                if let Some(at)=walker { metro.clear_walker_silhouette(at); }
+                if let Some(at)=walker { metro.clear_walker_silhouette(at, street); }
                 metro.draw(&mut gpu.renderer, camera, aspect, street, dark)
             });
         if result.is_err() {

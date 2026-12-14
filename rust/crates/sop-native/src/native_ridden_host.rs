@@ -188,18 +188,15 @@ pub fn borrow<'a>(
         riders: std::iter::repeat_with(||None).take(plan.len()).collect(),
         loose_owned: None,
     };
+    let slot = plan.slot_lookup();
     let mut insert = |v: &'a mut CityVehicle| -> anyhow::Result<()> {
         if Some(v.id()) == owned {
             anyhow::ensure!(out.loose_owned.is_none(), "duplicate owned lease");
             out.loose_owned = Some(v);
             return Ok(());
         }
-        if let Some((i, p)) = plan
-            .values
-            .iter()
-            .enumerate()
-            .find_map(|(i, p)| p.filter(|p| p.id == v.id()).map(|p| (i, p)))
-        {
+        if let Some(i) = slot(v.id()) {
+            let p = plan.values[i].as_ref().expect("borrowed roster slot");
             anyhow::ensure!(out.riders[i].is_none(), "duplicate ridden lease");
             let matrix = matrix(&v.car, &v.support, world)?;
             out.riders[i] = Some(crate::native_physics::ridden::Input {

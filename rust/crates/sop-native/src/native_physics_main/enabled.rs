@@ -1300,6 +1300,21 @@ impl State {
                 .is_some_and(|(t, p)| scene.matches_source(t, p))
         })
     }
+    pub fn synchronize_anchor(&mut self, anchor: [[f64;4];4], cache: &Cache<PreparedTile>) -> Result<()> {
+        self.refresh_demands(anchor)?;
+        // Synchronization can install a deferred cook or add bins with new
+        // pins. Only these transitions require a second pass over support.
+        let deferred = self.pending.as_ref().is_some_and(|p| p.finished.is_some());
+        let bins = self.scene.as_deref().map(|s| s.poses().len());
+        let previous_support = self.bin_support;
+        self.synchronize(cache)?;
+        if self.r2_requested && self.ready() && (deferred || previous_support != self.bin_support
+            || bins != self.scene.as_deref().map(|s| s.poses().len())) {
+            self.refresh_demands(anchor)?;
+            self.synchronize(cache)?;
+        }
+        Ok(())
+    }
     pub fn synchronize(&mut self, cache: &Cache<PreparedTile>) -> Result<()> {
         if !self.requested || self.scene.is_none() {
             return Ok(());
@@ -1360,18 +1375,10 @@ impl State {
                 }
             }
         }
-        if self.home_rows.iter().all(|row|self.scene.as_deref().unwrap().poses().iter().any(|p|p.row==*row)) {
-            self.bin_support=None;
-        }
-        self.ready = self.sources_ready(cache)
-            && self.home_rows.iter().all(|row| {
-                self.scene
-                    .as_ref()
-                    .unwrap()
-                    .poses()
-                    .iter()
-                    .any(|p| p.row == *row)
-            });
+        let poses = self.scene.as_deref().unwrap().poses();
+        let complete = self.home_rows.iter().all(|row| poses.iter().any(|p| p.row == *row));
+        if complete { self.bin_support = None; }
+        self.ready = complete && self.sources_ready(cache);
         Ok(())
     }
     /// One actual cook at a time; caller shares its pending count with existing
@@ -1612,7 +1619,14 @@ impl State {
     }
     pub fn begin_r2_anchor(&mut self,epoch:u64,dt:f64,anchor:[[f64;4];4],cache:&Cache<PreparedTile>)->Result<bool>{
         FixedClock::scripted(dt)?;ensure!(self.r2_requested&&epoch==self.epoch,"R2 support-anchor epoch");
-        self.before=None;self.refresh_demands(anchor)?;self.synchronize(cache)?;
+        self.before=None;
+        self.synchronize_anchor(anchor, cache)?;
+        self.begin_synchronized_r2(epoch, dt, anchor)
+    }
+    pub fn begin_synchronized_r2(&mut self,epoch:u64,dt:f64,anchor:[[f64;4];4])->Result<bool>{
+        FixedClock::scripted(dt)?;
+        ensure!(self.r2_requested&&epoch==self.epoch,"R2 support-anchor epoch");
+        self.before=None;
         if !self.ready(){self.clock.discard();return Ok(false);}
         self.before=Some(anchor);Ok(true)
     }

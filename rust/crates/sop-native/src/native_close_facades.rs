@@ -235,7 +235,7 @@ pub struct State {
     offers_dirty: bool,
     ambiguous: Vec<String>,
     admission_deferred: usize,
-    shade_waiting: Option<Ticket>,
+    pub(crate) shade_waiting: Option<Ticket>,
     // All actual metadata buffers above drop before their retained Cache loan.
     metadata: Option<TemporaryCpu>,
 }
