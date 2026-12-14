@@ -22,6 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SO
 */
 use anyhow::{Result, ensure};
 pub mod poster;
+pub mod poster_sheet;
 const A: f64 = 6_378_137.;
 #[derive(Clone, Debug)]
 pub struct LocalProjection {

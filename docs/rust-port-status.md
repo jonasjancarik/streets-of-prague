@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R490 native poster map (14 Dec 2026)
+
+The native start and destination maps now fetch Source OpenFreeMap vector tiles and Noto glyphs on a cancellable worker, paint the Prague layers and Czech labels, fit the city and pick rendered names at the tap scale. Local roads remain available while loading. A live two-tile pan reused 2,216 features and 29 labels and returned its reservation on close. A real Anděl tile retained Lidická and Smíchov. DX12 display and capture, focused map tests and strict native and shared checks passed. Simplified symbol placement, extended glyph coverage, offline recovery and in-game selection still need comparison and integrated verification.
+
 ## R489 inferred street furniture (14 Dec 2026)
 
 The production worker now paints the Source furniture zones from ordered roads, effective paving, clearance outlines, clipped decks, standing trees and reserved lamp positions. It merges surveyed rows after inference, retaining original survey IDs and assigning separate stable 14 m cell identities to new props. The mapped-only test path remains explicit. Five real Prague tiles produced two additional bins, two benches and a courtyard planter with unique identities and the 12 m replacement check. The Újezd mapped test, zone regressions, CPU observer and strict native and shared checks passed. Citywide capacity, device views and actual interactions still await integration.

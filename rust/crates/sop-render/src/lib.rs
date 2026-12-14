@@ -1209,10 +1209,10 @@ impl Renderer {
         anyhow::ensure!(self.source_scene().is_some(),"map requires installed source scene");
         if self.navigation_map.is_none(){self.navigation_map=Some(navigation_map::Gpu::new(&self.device,self.format));}Ok(())
     }
-    pub fn update_navigation_map(&mut self,picture:Option<navigation_map::Picture<'_>>)->Result<()> {
+    pub fn update_navigation_map(&mut self,picture:Option<navigation_map::Picture<'_>>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<()> {
         if self.navigation_map.is_none()&&picture.is_none(){return Ok(());}
         let map=self.navigation_map.as_mut().context("map render resources unavailable")?;
-        let(bytes,calls)=map.update(&self.queue,picture)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;Ok(())
+        let(bytes,calls)=map.update(&self.device,&self.queue,picture,cache)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;Ok(())
     }
     pub fn navigation_map_status(&self)->Option<navigation_map::Status>{self.navigation_map.as_ref().map(navigation_map::Gpu::status)}
     pub fn texture(&self, width: u32, height: u32, depth: bool) -> wgpu::Texture {
@@ -1371,6 +1371,7 @@ impl Renderer {
     pub fn retained_texture_bytes(&self) -> u64 {
         self.retained_castle_texture_bytes()+self.retained_ironwork_texture_bytes()+self.retained_actor_texture_bytes()
             + self.minimap_status().map_or(0, |m| m.texture_bytes)
+            + self.navigation_map_status().map_or(0,|m|m.texture_bytes)
             + self.portraits.as_ref().map_or(0, portraits_gpu::Gpu::texture_bytes)
             + self.mission_portraits.as_ref().map_or(0, |_| mission_portraits::TEXTURE_BYTES)
             + self.retained_hatch_texture_bytes()

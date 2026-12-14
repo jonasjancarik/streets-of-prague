@@ -302,9 +302,10 @@ impl App {
                 window.scale_factor() as f32,
                 self.pause_menu.status().language,
             )?;
+            self.navigation_map.refresh_poster(&self.runtime,&stream.cache)?;
         }
         gpu.renderer
-            .update_navigation_map(self.navigation_map.picture())?;
+            .update_navigation_map(self.navigation_map.picture(),&stream.cache)?;
         Ok(())
     }
     pub(super) fn navigation_map_status(&self) -> serde_json::Value {

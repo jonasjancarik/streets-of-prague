@@ -1,5 +1,6 @@
 //! Actual N/pointer map choice; no actor, route query side effects or clock.
 mod hits;
+mod tiles;
 use crate::{native_minimap, navigation::Navigation};
 use anyhow::{Context, Result, ensure};
 use sop_app::persistence::preferences::Lang;
@@ -137,6 +138,7 @@ impl Prepared {
 #[derive(Default)]
 pub struct State {
     prepared: Option<Prepared>,
+    maps:tiles::Maps,
     active: bool,
     was_paused: bool,
     centre: [f64; 2],
@@ -148,6 +150,9 @@ pub struct State {
     latitude: f64,
     pick_radius: f64,
     fit_on_open: bool,
+    start:bool,
+    fit_city:bool,
+    zoom_range:[f64;2],
     revision: Option<u64>,
     dirty: bool,
     note: Option<&'static str>,
@@ -197,6 +202,9 @@ impl State {
         self.centre = me;
         self.half_height = 560.;
         self.fit_on_open = true;
+        self.start=false;
+        self.fit_city=false;
+        self.zoom_range=hits::range(470.,1.,50.);
         self.selected = current.cloned();
         self.pending_point = None;
         self.pending_name = None;
@@ -207,6 +215,10 @@ impl State {
         self.dirty = true;
         self.note = None;
         Ok(())
+    }
+    pub(super) fn for_start(&mut self,fit_city:bool){
+        self.start=true;
+        self.fit_city=fit_city;
     }
     pub fn action(&mut self, action: Action) -> Result<Outcome> {
         ensure!(self.active, "map is closed");
@@ -241,8 +253,8 @@ impl State {
             Action::Right => self.centre[0] += self.half_height * 0.2,
             Action::Up => self.centre[1] += self.half_height * 0.2,
             Action::Down => self.centre[1] -= self.half_height * 0.2,
-            Action::ZoomIn => self.half_height = (self.half_height / 1.5).max(80.),
-            Action::ZoomOut => self.half_height = (self.half_height * 1.5).min(3000.),
+            Action::ZoomIn => self.half_height = (self.half_height / 1.5).max(self.zoom_range[0]),
+            Action::ZoomOut => self.half_height = (self.half_height * 1.5).min(self.zoom_range[1]),
         }
         let index = &self.prepared.as_ref().unwrap().index;
         for k in 0..2 {
@@ -254,6 +266,7 @@ impl State {
                 p.search.close();
             }
             self.active = false;
+            self.maps=tiles::Maps::default();
             self.frame = None;
         } else {
             self.dirty = true;
@@ -311,6 +324,33 @@ impl State {
     pub fn note(&self) -> Option<&'static str> {
         self.note
     }
+    fn poster_name(&self,point:[f64;2],lang:Lang)->Result<Option<Box<str>>>{
+        let Some(p)=self.prepared.as_ref()else{return Ok(None);};
+        let Some(view)=self.frame.map(Frame::poster_view).transpose()?else{return Ok(None);};
+        let Some(sheet)=self.maps.ready(view)else{return Ok(None);};
+        let half=view.size.map(|v|f64::from(v)*0.5);
+        let at=[half[0]+(point[0]-view.centre[0])*view.pixels_per_metre,
+            half[1]-(point[1]-view.centre[1])*view.pixels_per_metre];
+        let street=sheet.names.streets().filter_map(|(name,line)|
+            hits::distance(line,at,24.*view.dpr).map(|d|(name,d)))
+            .min_by(|a,b|a.1.total_cmp(&b.1)).map(|(name,_)|name);
+        let mut area=None;
+        let mut best=f64::INFINITY;
+        for (name,[x,y]) in sheet.names.places(){
+            let d=(at[0]-x).hypot(at[1]-y);
+            if d<best && p.city.contains(p.projection.to_lon_lat(
+                view.centre[0]+(x-half[0])/view.pixels_per_metre,
+                view.centre[1]-(y-half[1])/view.pixels_per_metre)?){
+                best=d;area=Some(name);
+            }
+        }
+        let label=match(street,area){
+            (Some(s),Some(a))=>format!("{s} · {a}"),
+            (Some(n),None)|(None,Some(n))=>n.to_owned(),
+            (None,None)=>if lang==Lang::Cs{"Místo v Praze"}else{"A spot in Prague"}.to_owned(),
+        };
+        Ok(Some(label.into_boxed_str()))
+    }
     fn pick(
         &mut self,
         point: [f64; 2],
@@ -326,8 +366,8 @@ impl State {
         }
         // Keep the tap's original CSS scale during async street learning.
         self.pick_radius = self.frame.map(hits::radius).transpose()?.unwrap_or(24. * 40_075_016.685_578_49 * geo[1].to_radians().cos() / (512. * 32768.));
+        self.pending_name = self.poster_name(point,lang)?;
         self.pending_point = Some(point);
-        self.pending_name = None;
         self.selected = None;
         let selected = self.resolve_pick(nav, coverage, lang)?;
         self.dirty = true;
@@ -351,22 +391,24 @@ impl State {
             self.note = Some("loading");
             return Ok(false);
         }
-        nav.minimap_edges(coverage, point, extent, &mut p.nearby, |edge| {
-            edges += 1;
-            work += edge.raw().pts.len();
-            ensure!(edges <= 16384 && work <= 131072, "map name query limit");
-            if let Some(label) = edge.raw().name.as_deref().filter(|n| !n.is_empty()) {
-                ensure!(label.len() <= 256, "map street-name length");
-                if let Some(d) = hits::distance(&edge.raw().pts, point, radius)
-                    && d < best
-                {
-                    best = d;
-                    len = label.len();
-                    name[..len].copy_from_slice(label.as_bytes());
+        if self.pending_name.is_none() {
+            nav.minimap_edges(coverage, point, extent, &mut p.nearby, |edge| {
+                edges += 1;
+                work += edge.raw().pts.len();
+                ensure!(edges <= 16384 && work <= 131072, "map name query limit");
+                if let Some(label) = edge.raw().name.as_deref().filter(|n| !n.is_empty()) {
+                    ensure!(label.len() <= 256, "map street-name length");
+                    if let Some(d) = hits::distance(&edge.raw().pts, point, radius)
+                        && d < best
+                    {
+                        best = d;
+                        len = label.len();
+                        name[..len].copy_from_slice(label.as_bytes());
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+        }
         let label = if let Some(label) = self.pending_name.as_deref() {
             label
         } else if len == 0 {
@@ -404,14 +446,19 @@ impl State {
             self.resolve_pick(nav, coverage, lang)?;
         }
         let p = self.prepared.as_mut().context("map owner absent")?;
-        if self.dirty || self.revision != Some(nav.revision()) {
-            self.latitude = p.projection.to_lon_lat(self.centre[0], self.centre[1])?[1];
-            if self.fit_on_open {
-                let scale = dpr.clamp(0.5, 2.);
-                let rect = sop_render::navigation_map::rect(width, height, scale)?;
-                self.half_height = hits::initial_extent(rect.height, scale, self.latitude);
-                self.fit_on_open = false;
+        if self.dirty || self.revision != Some(nav.revision()) || self.frame.is_some_and(|f|(f.width,f.height,f.dpr)!=(width,height,dpr.clamp(0.5,2.))) {
+            let scale = dpr.clamp(0.5, 2.);
+            let rect = sop_render::navigation_map::rect(width, height, scale)?;
+            if self.fit_on_open && self.fit_city{
+                (self.centre,self.half_height)=hits::fit(rect,scale,&p.outline[..p.city.rings[0].len()/2]);
             }
+            self.latitude = p.projection.to_lon_lat(self.centre[0], self.centre[1])?[1];
+            self.zoom_range=hits::range(rect.height,scale,self.latitude);
+            if self.fit_on_open && !self.fit_city{
+                self.half_height = hits::initial_extent(rect.height, scale, self.latitude);
+            }
+            self.fit_on_open=false;
+            self.half_height=self.half_height.clamp(self.zoom_range[0],self.zoom_range[1]);
             p.roads.reset_scene();
             let radius = (self.half_height * 1.5).min(5000.);
             p.roads.update(
@@ -458,10 +505,18 @@ impl State {
         );
         Ok(())
     }
+    pub(super) fn refresh_poster(&mut self,rt:&tokio::runtime::Runtime,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<()>{
+        if let (Some(p),Some(frame))=(&self.prepared,self.frame){
+            self.maps.refresh(frame.poster_view()?,&p.projection,rt,cache);
+        }
+        Ok(())
+    }
     pub fn picture(&self) -> Option<Picture<'_>> {
         let p = self.prepared.as_ref()?;
         Some(Picture {
             frame: self.frame?,
+            show_actor:!self.start,
+            sheet:self.frame.and_then(|f|f.poster_view().ok()).and_then(|v|self.maps.ready(v)),
             roads: p.roads.layer().unwrap_or(sop_render::minimap::Layer {
                 revision: 0,
                 segments: &[],
@@ -602,8 +657,9 @@ impl State {
         );
         &self.rows
     }
+    fn ready_poster(&self)->bool{self.picture().is_some_and(|p|p.sheet.is_some())}
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":false,"search":self.search().map(|s|s.status())})
+        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":self.ready_poster(),"vector_poster":self.maps.status(),"search":self.search().map(|s|s.status())})
     }
 }
 

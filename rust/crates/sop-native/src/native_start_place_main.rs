@@ -81,13 +81,7 @@ impl App {
             current.as_ref(),
             true,
         )?;
-        if current.is_none() {
-            // Source fits Prague's bounds when nothing is picked: the widest
-            // view the map has.
-            for _ in 0..5 {
-                self.navigation_map.action(MapAction::ZoomOut)?;
-            }
-        }
+        self.navigation_map.for_start(current.is_none());
         self.start.place.set_map(Map::Open);
         self.clear_play_input();
         Ok(true)

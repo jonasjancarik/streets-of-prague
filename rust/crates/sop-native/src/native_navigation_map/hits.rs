@@ -5,7 +5,32 @@ use sop_render::navigation_map::{Frame, rect};
 
 pub(super) fn initial_extent(height: f32, dpr: f32, latitude: f64) -> f64 {
     let metres_at_15 = 40_075_016.685_578_49 * latitude.to_radians().cos() / (512. * 32768.);
-    (0.5 * f64::from(height) / f64::from(dpr) * metres_at_15).clamp(80., 3000.)
+    0.5 * f64::from(height) / f64::from(dpr) * metres_at_15
+}
+
+/// Source fits the first ring with 24 CSS pixels of padding, then limits the
+/// scale to zoom 9 through 18.5 irrespective of window size or device density.
+pub(super) fn fit(
+    r: sop_render::navigation_map::Rect,
+    dpr: f32,
+    ring: &[sop_render::minimap::Segment],
+) -> ([f64; 2], f64) {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for s in ring {
+        for i in 0..2 {
+            lo[i] = lo[i].min(f64::from(s.a[i]));
+            hi[i] = hi[i].max(f64::from(s.a[i]));
+        }
+    }
+    let centre = std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5);
+    let extent = ((hi[0] - lo[0]) / f64::from((r.width - 48. * dpr).max(1.)))
+        .max((hi[1] - lo[1]) / f64::from((r.height - 48. * dpr).max(1.)));
+    (centre, extent * f64::from(r.height) * 0.5)
+}
+pub(super) fn range(height: f32, dpr: f32, lat: f64) -> [f64; 2] {
+    let base = initial_extent(height, dpr, lat);
+    [base / 2f64.powf(3.5), base * 64.]
 }
 
 pub(super) fn radius(frame: Frame) -> Result<f64> {
@@ -85,5 +110,12 @@ mod tests {
         let h = initial_extent(470., 1., 50.);
         assert_eq!(h, initial_extent(940., 2., 50.));
         assert!((359. ..362.).contains(&h));
+        let [near, far] = range(470., 1., 50.);
+        assert!((31. ..33.).contains(&near) && (22_000. ..24_000.).contains(&far));
+        let ring = [[0., 0.], [36_000., 0.], [36_000., 30_000.], [0., 30_000.]]
+            .map(|a| sop_render::minimap::Segment { a, b: a });
+        let (centre, extent) = fit(rect(960, 640, 1.).unwrap(), 1., &ring);
+        assert_eq!(centre, [18_000., 15_000.]);
+        assert!((16_700. ..16_710.).contains(&extent));
     }
 }

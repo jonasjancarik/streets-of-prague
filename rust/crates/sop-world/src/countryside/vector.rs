@@ -5,18 +5,18 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::BTreeMap;
 pub type Point = [f64; 2];
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     b: &'a [u8],
     p: usize,
 }
 impl<'a> Reader<'a> {
-    fn new(b: &'a [u8]) -> Self {
+    pub(crate) fn new(b: &'a [u8]) -> Self {
         Self { b, p: 0 }
     }
-    fn n(&mut self) -> Result<u64> {
+    pub(crate) fn n(&mut self) -> Result<u64> {
         varint(self.b, &mut self.p)
     }
-    fn tag(&mut self) -> Result<Option<(u32, u8)>> {
+    pub(crate) fn tag(&mut self) -> Result<Option<(u32, u8)>> {
         if self.p == self.b.len() {
             return Ok(None);
         }
@@ -38,7 +38,7 @@ impl<'a> Reader<'a> {
         self.p = end;
         Ok(a)
     }
-    fn bytes(&mut self) -> Result<&'a [u8]> {
+    pub(crate) fn bytes(&mut self) -> Result<&'a [u8]> {
         let len = usize::try_from(self.n()?)?;
         let end = self.p.checked_add(len).context("country protobuf length")?;
         let b = self
@@ -48,7 +48,7 @@ impl<'a> Reader<'a> {
         self.p = end;
         Ok(b)
     }
-    fn skip(&mut self, wire: u8) -> Result<()> {
+    pub(crate) fn skip(&mut self, wire: u8) -> Result<()> {
         match wire {
             0 => {
                 self.n()?;
@@ -260,9 +260,14 @@ impl<'a> Layer<'a> {
         Ok(l)
     }
     pub fn features(&self) -> impl Iterator<Item = Result<Feature>> + '_ {
-        self.features.iter().map(|b| self.feature(b))
+        self.features.iter().map(|b| self.feature(b,false))
     }
-    fn feature(&self, b: &[u8]) -> Result<Feature> {
+    /// OpenMapTiles uses a distinct property vocabulary from the country
+    /// producer. Decode one feature at a time, never expanding the whole tile.
+    pub(crate) fn poster_features(&self) -> impl Iterator<Item=Result<Feature>>+'_ {
+        self.features.iter().map(|b| self.feature(b,true))
+    }
+    fn feature(&self, b: &[u8], poster:bool) -> Result<Feature> {
         let mut r = Reader::new(b);
         let mut kind = 0;
         let mut props = BTreeMap::new();
@@ -277,7 +282,10 @@ impl<'a> Layer<'a> {
                         ensure!(props.len() < 256, "country feature property bound");
                         let key = *self.keys.get(k).context("country property key index")?;
                         let value = self.values.get(v).context("country property value index")?;
-                        if matches!(
+                        if poster && matches!(key,"class"|"brunnel"|"name"|"name:cs"){
+                            ensure!(value.as_str().is_none_or(|s|s.len()<=1024),"poster property length");
+                            props.insert(key.to_owned(),value.clone());
+                        }else if !poster && matches!(
                             key,
                             "kind"
                                 | "kind_detail"
@@ -297,6 +305,7 @@ impl<'a> Layer<'a> {
             }
         }
         ensure!((1..=3).contains(&kind), "country MVT feature type");
+        if poster{ensure!(geometry_points(geometry)?<=131072,"poster feature vertex limit");}
         Ok(Feature {
             kind,
             props,
