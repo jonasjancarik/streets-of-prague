@@ -7238,6 +7238,7 @@ impl App {
         self.refresh_streaks();
         self.refresh_car_environment();
         self.refresh_street_vegetation()?;
+        self.refresh_fallen_fences()?;
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view)?;
         let overhead = self.source_overhead_history()?;
         if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view_with_overhead(page_view, overhead);}
@@ -12592,6 +12593,7 @@ impl ApplicationHandler<Event> for App {
                 self.refresh_streaks();
                 if let Err(error)=self.refresh_castle_horizon(){self.fail(event_loop,format!("Source castle picture: {error:#}"));return;}
                 if let Err(error)=self.refresh_street_ironwork(){self.fail(event_loop,format!("Source close ironwork picture: {error:#}"));return;}
+                if let Err(error)=self.refresh_fallen_fences(){self.fail(event_loop,format!("fallen fence picture: {error:#}"));return;}
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();

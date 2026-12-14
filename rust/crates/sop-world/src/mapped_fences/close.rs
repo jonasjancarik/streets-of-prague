@@ -42,11 +42,20 @@ pub struct Patch {
     pub skin: [u32; 2],
     pub leaves: [u32; 2],
 }
+/// Source streetHedges.ts ranges relative to each patch's GPU buffers.
+#[derive(Clone, Copy, Debug)]
+pub struct Sprays {
+    pub section: u32,
+    pub patch: u32,
+    pub skin: [u32; 2],
+    pub leaves: [u32; 2],
+}
 #[derive(Default)]
 pub struct Prepared {
     pub skin: Vec<Skin>,
     pub leaves: Vec<Leaf>,
     pub patches: Vec<Patch>,
+    pub sprays: Vec<Sprays>,
     pub work: u64,
     pub peak: usize,
 }
@@ -54,6 +63,7 @@ impl Prepared {
     pub fn heap_bytes(&self) -> usize {
         self.skin.capacity() * 36
             + self.leaves.capacity() * size_of::<Leaf>()
+            + self.sprays.capacity() * size_of::<Sprays>()
             + self.patches.capacity() * size_of::<Patch>()
     }
     pub fn gpu_bytes(&self) -> usize {
@@ -233,6 +243,8 @@ pub(super) fn build(
     );
     let live = scratch + out.heap_bytes();
     reserve(&mut out.patches, groups.len(), MAX_PATCHES, live, bytes)?;
+    let live = scratch + out.heap_bytes();
+    reserve(&mut out.sprays, hedges, super::MAX_SECTIONS, live, bytes)?;
     out.peak = scratch + out.heap_bytes();
     for (patch, group) in groups.iter().enumerate() {
         let skin = out.skin.len() as u32;
@@ -245,6 +257,8 @@ pub(super) fn build(
             }
             let s = &sections[r.section];
             let g = Grown::new(s);
+            let start = out.skin.len() as u32;
+            let leaf = out.leaves.len() as u32;
             skin_section(&mut out, &g, ordinal, r.own, &mut meter)?;
             let mut rng = Random::new(s, ordinal);
             let n = jsround(g.len * Outline::new(g.at(0.5)[1], g.h).round * 17.)?;
@@ -308,6 +322,12 @@ pub(super) fn build(
                     )?;
                 }
             }
+            out.sprays.push(Sprays {
+                section: r.section as u32,
+                patch: patch as u32,
+                skin: [start - skin, out.skin.len() as u32 - start],
+                leaves: [leaf - first, out.leaves.len() as u32 - leaf],
+            });
             ordinal += 1;
         }
         let b = group.bounds;

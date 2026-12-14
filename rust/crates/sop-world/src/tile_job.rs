@@ -1327,7 +1327,9 @@ impl TileBytes {
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("mapped fences actual remaining phase")?.min(crate::mapped_fences::PREPARATION_BYTES);
                 let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("mapped fences remaining R1 packet")?}else{preparation_bytes};
-                Ok(Some(Box::new(crate::mapped_fences::prepare(&world,source_digest,crate::mapped_fences::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
+                let bank=crate::mapped_fences::prepare(&world,source_digest,crate::mapped_fences::Budget{preparation_bytes,retained_bytes},&cancelled)?;
+                ensure!(world.fence_sections.set(bank.standing.clone()).is_ok(),"duplicate mapped fence owner");
+                Ok(Some(Box::new(bank)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,mapped_fences.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;

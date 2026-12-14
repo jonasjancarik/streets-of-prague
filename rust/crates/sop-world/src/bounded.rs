@@ -121,6 +121,7 @@ pub struct World {
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
     pub land_use_request:crate::land_use::Request,
+    pub fence_sections:std::sync::OnceLock<Arc<crate::mapped_fences::Standing>>,
     pub mapped_fences_request:crate::mapped_fences::Request,
     pub static_tram_request:crate::static_tram::Request,
     pub standing:Option<crate::standing_trees::Prepared>,
@@ -464,7 +465,7 @@ impl World {
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
-            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
+            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
             base_grid_digest:[0;32],
             width,
@@ -1362,6 +1363,7 @@ impl World {
     pub fn pavement_fences_blocked(&self,x:f64,y:f64,r:f64)->bool{self.boat_fences_blocked(x,y,r,0.)}
     pub(crate) fn boat_fences_blocked(&self,x:f64,y:f64,r:f64,up:f64)->bool {
         if ![x,y,r,up].into_iter().all(f64::is_finite)||r<0.{return true;}
+        if let Some(state)=self.fence_sections.get(){return state.blocks(x,y,r,up);}
         for tile in &self.tiles {
             let b=tile.metadata.r#box;let reach=r+0.4;
             if x+reach<b[0]||y+reach<b[1]||x-reach>b[2]||y-reach>b[3]{continue;}

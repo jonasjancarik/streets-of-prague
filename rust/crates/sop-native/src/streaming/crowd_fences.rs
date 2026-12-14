@@ -2,7 +2,7 @@
 //! This is an immutable query index. Only the installed tile owns a section.
 use sop_core::network::NetworkError;
 use sop_world::{
-    mapped_fences::{Kind, Section},
+    mapped_fences::Section,
     streaming::{Cache, TemporaryCpu, TileId},
     tile_job::PreparedTile,
 };
@@ -11,6 +11,7 @@ use sop_world::{
 struct Entry {
     cell: [i32; 2],
     tile: TileId,
+    ordinal: usize,
     section: Section,
 }
 
@@ -58,26 +59,27 @@ impl Query {
     }
 
     fn hits(&self, section: &Section) -> bool {
-        let hedge = section.kind == Kind::Hedge as u32;
-        if !hedge && self.up + 0.6 >= f64::from(section.height) {
-            return false;
-        }
-        let [a, b, c, d] = section.endpoints.map(f64::from);
-        let [x, y] = self.point;
-        let (dx, dy) = (c - a, d - b);
-        let len = dx * dx + dy * dy;
-        let t = (((x - a) * dx + (y - b) * dy) / if len == 0. { 1. } else { len }).clamp(0., 1.);
-        (a + dx * t - x).hypot(b + dy * t - y) < self.radius + if hedge { 0.4 } else { 0. }
+        section.blocks(self.point[0], self.point[1], self.radius, self.up)
     }
 
+    #[cfg(test)]
     fn indexed(&self, rows: &[Entry], include: &dyn Fn(i32, i32) -> bool) -> bool {
+        self.standing(rows, include, &|_| true)
+    }
+
+    fn standing(
+        &self,
+        rows: &[Entry],
+        include: &dyn Fn(i32, i32) -> bool,
+        live: &dyn Fn(&Entry) -> bool,
+    ) -> bool {
         for i in self.low[0]..=self.high[0] {
             let at = rows.partition_point(|row| row.cell < [i, self.low[1]]);
             for row in &rows[at..] {
                 if row.cell > [i, self.high[1]] {
                     break;
                 }
-                if include(row.tile.0, row.tile.1) && self.hits(&row.section) {
+                if include(row.tile.0, row.tile.1) && self.hits(&row.section) && live(row) {
                     return true;
                 }
             }
@@ -142,11 +144,13 @@ impl Field {
             let Ok(bank) = bank else {
                 return;
             };
-            self.entries.extend(bank.iter().map(|&section| Entry {
-                cell: cell(section.endpoints),
-                tile,
-                section,
-            }));
+            self.entries
+                .extend(bank.iter().enumerate().map(|(ordinal, &section)| Entry {
+                    ordinal,
+                    cell: cell(section.endpoints),
+                    tile,
+                    section,
+                }));
         }
         self.entries.sort_unstable_by_key(|row| row.cell);
         self.current = Some(revision);
@@ -163,12 +167,25 @@ impl super::Streaming {
         include: &dyn Fn(i32, i32) -> bool,
     ) -> Result<bool, NetworkError> {
         let q = Query::new(x, y, r, up)?;
+        let live = |id, ordinal| {
+            self.cache
+                .resident(id)
+                .and_then(|r| r.payload.as_ref())
+                .and_then(|p| p.world.fence_sections.get())
+                .and_then(|state| state.fall(ordinal))
+                .is_none()
+        };
         let field = &self.crowd_fences;
         if field.current == Some(self.joined) {
-            return Ok(q.indexed(&field.entries, include));
+            return Ok(q.standing(&field.entries, include, &|row| live(row.tile, row.ordinal)));
         }
         for (id, bank) in Field::banks(&self.cache) {
-            if include(id.0, id.1) && bank?.iter().any(|s| q.scalar(s)) {
+            if include(id.0, id.1)
+                && bank?
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| q.scalar(s) && live(id, i))
+            {
                 return Ok(true);
             }
         }
@@ -179,8 +196,10 @@ impl super::Streaming {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sop_world::mapped_fences::Kind;
     fn row(tile: TileId, a: [f32; 4], h: f32, kind: Kind) -> Entry {
         Entry {
+            ordinal: 0,
             cell: cell(a),
             tile,
             section: Section {

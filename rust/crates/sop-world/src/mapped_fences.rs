@@ -22,6 +22,16 @@ use crate::{bounded::World, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 pub use close::{Leaf, Patch, Skin, QUAD_INDICES as HEDGE_QUAD_INDICES};
 pub use geometry::{KINDS, Kind, Section, Vertex};
+mod fallen;
+mod standing;
+pub use standing::Standing;
+pub use fallen::{Fall, Material};
+pub use close::Sprays;
+impl Prepared {
+    pub fn sprays(&self, section: usize) -> Option<Sprays> {
+        self.close.sprays.iter().find(|r| r.section as usize == section).copied()
+    }
+}
 use std::{
     mem::size_of,
     sync::{Arc, Weak},
@@ -69,7 +79,7 @@ pub struct Prepared {
     pub tile: TileId,
     pub source_digest: [u8; 32],
     parts: [Vec<Vertex>; 5],
-    sections: Vec<Section>,
+    pub standing: Arc<Standing>,
     close: close::Prepared,
     pub stats: Stats,
 }
@@ -151,7 +161,7 @@ impl Prepared {
         &self.parts[kind as usize]
     }
     pub fn sections(&self) -> &[Section] {
-        &self.sections
+        self.standing.sections()
     }
     pub fn hedge_skin(&self) -> &[Skin] {
         &self.close.skin
@@ -170,7 +180,7 @@ impl Prepared {
         size_of::<Self>()+size_of::<World>()
             + 2 * size_of::<usize>()
             + self.parts.iter().map(|p| p.capacity() * 32).sum::<usize>()
-            + self.sections.capacity() * size_of::<Section>()
+            + self.standing.bytes()
             + self.close.heap_bytes()
     }
     pub fn gpu_bytes(&self) -> usize {
@@ -227,9 +237,11 @@ pub fn prepare(
     )?;
     let vertices = std::array::from_fn(|i| g.parts[i].len());
     let gs = g.stats;
-    let base = g.heap_bytes();
+    let base = g.heap_bytes() - g.sections.capacity()*size_of::<Section>();
+    let standing=Arc::new(Standing::new(g.sections)?);
+    let base=base+standing.bytes();
     let close = close::build(
-        &g.sections,
+        standing.sections(),
         bytes
             .checked_sub(base)
             .context("close hedge remaining phase")?,
@@ -250,7 +262,7 @@ pub fn prepare(
         tile,
         source_digest: digest,
         parts: g.parts,
-        sections: g.sections,
+        standing,
         close,
         stats: Stats {
             lines: rows.len(),

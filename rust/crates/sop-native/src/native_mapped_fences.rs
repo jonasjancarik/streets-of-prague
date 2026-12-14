@@ -1,4 +1,4 @@
-//! Optional complete static Source fence pictures; no loose/breakable registry.
+//! Source fence pictures and resident section updates.
 use crate::{App, assets::Assets};
 use anyhow::Result;
 use sop_render::mapped_fences::assets::{FILES, Prepared};
@@ -27,6 +27,17 @@ pub async fn prepare(
         .await
 }
 impl App {
+    pub(super) fn refresh_fallen_fences(&mut self)->Result<()> {
+        if let (Some(stream),Some(gpu))=(&self.streaming,&mut self.gpu){
+            for r in stream.cache.residents(){
+                if let Some(bank)=r.payload.as_ref().and_then(|p|p.mapped_fences.as_ref().ok()).and_then(|p|p.as_deref())
+                    && bank.standing.count()!=0 {
+                    gpu.renderer.sync_fallen_fences(r.ticket,bank)?;
+                }
+            }
+        }
+        Ok(())
+    }
     pub(super) fn mapped_fence_packet(
         &self,
         packet: sop_render::source_scene::SourceFramePacket,

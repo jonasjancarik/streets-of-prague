@@ -1,6 +1,7 @@
 //! Immutable Source fence/hedge pages and the shared original photographed kit.
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 mod filtering;
+mod fallen;
 pub mod assets;
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -163,6 +164,7 @@ impl Ready {
     }
 }
 pub(crate) struct GpuPart {
+    applied: usize,
     vertices: wgpu::Buffer,
     count: u32,
     instances: u32,
@@ -638,10 +640,11 @@ impl crate::Renderer {
             &self.device,
             "Source fence/hedge geometry",
             raw,
-            wgpu::BufferUsages::VERTEX,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         )?;
         self.poll_device_loss()?;
         self.pages.get_mut(&ticket).unwrap().fences.push(GpuPart {
+            applied:0,
             vertices,
             count,
             instances,

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R501 Fallen sections and close hedge ranges (14 Dec 2026)
+
+Source physicalStep calls move and fences.collide. Native already cooks static barriers. The new shared section state feeds crowd, pavement and boat queries and patches the same resident wgpu buffers before play and capture. Falling panels retain sloped feet and rotated normals, and flattened hedges lose only their own close skin and sprays. Ten position and normal hashes match TypeScript for both directions across all five kinds. Eight world tests passed with the genuine directed facade cache after the first invocation omitted its path. Native strict checks passed. Physical break triggers, base raster handling, re-entry and live visual and contact verification remain open. No qualification change.
+
 ## R500 Scheduled bus traffic and platform boards (14 Dec 2026)
 
 The native host now dispatches line 227 before pavement departures at the Source life boundary on the matching PID edition. It uses actual lane selection, loaded clearance, caption preflight, one Traffic ID and the existing physical controller. Early buses ease their approach and hold doors. The board matches platform, trip and departure, shows delay and keeps live ETAs after a time seek. Pending work retains the same offer across polls. The incoming Cache pays for retained departure data.
