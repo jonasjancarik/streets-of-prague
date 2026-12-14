@@ -270,7 +270,11 @@ impl World {
                             ensure!(input.len() < 16384, "paved intersection triangles");
                             physics::push(&mut input, t)
                         };
-                        if wide {
+                        // A dense square can fill the intersection budget with
+                        // internal ear diagonals even when its AABB still fits
+                        // the query buffer. Use the same perimeter and hole
+                        // planes as an overflowing AABB before fragmentation.
+                        if wide || candidates.len() > 8192 {
                             authored.intersect_paved(&candidates, cancel, &mut emit)?;
                         } else {
                             authored.intersect_source_cancellable(&candidates, Some(cancel), &mut emit)?;
@@ -386,6 +390,34 @@ mod tests {
     use super::super::bridge_source_tests::{Files, ready};
     use super::*;
     use crate::{AssetSource, tile_job::TileBytes};
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn actual_central_squares_keep_full_high_ground_and_paving() -> Result<()> {
+        let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let mut complete = 0;
+        for explicit in [false,true] {
+        for (id,original) in [(crate::streaming::TileId(60,59),17424),(crate::streaming::TileId(60,63),21614)] {
+            let mut input=ready(TileBytes::fetch(&files,&index,id))?
+                .with_source_ground().with_static_tram_request(crate::static_tram::Request::Requested)
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
+            if explicit {
+                input=input.with_ground_spacing(crate::ground_quality::Spacing{fine:2.,flat:8.})?;
+            }
+            let prepared=input.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],None,||false)?;
+            let paved=prepared.world.paved.as_ref().context("actual High paved receipt")?;
+            eprintln!("{id:?} error={:?} stats={:?}",paved.error,paved.stats);
+            if !explicit { assert_eq!(paved.stats.source_triangles,original); }
+            if paved.error.is_none() && !paved.source_absent && paved.stats.triangles>0 {
+                ensure!(paved.stats.work<=paved.stats.work_cap && paved.stats.bytes<=OUTPUT, "paving limits");
+                complete += 1;
+            }
+        }
+        }
+        assert_eq!(complete,4);
+        Ok(())
+    }
     #[test]
     #[cfg(not(target_arch="wasm32"))]
     fn actual_fine_55_58_paved_preparation_keeps_original_limits()->Result<()>{

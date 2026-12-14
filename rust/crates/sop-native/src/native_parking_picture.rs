@@ -292,17 +292,17 @@ impl App {
             && (self.parking.cold.is_some() || self.parking.candidate.is_some());
         let player = self.controlled_view.packet();
         let source = gpu.renderer.source_hatch_id();
-        let visible = |p: &native_traffic::Pose| {
-            source != Some(p.id)
+        let visible = |id, class| {
+            source != Some(id)
                 && !matches!(
-                    p.class,
+                    class,
                     sop_core::vehicle::FourWheelClass::Police
                         | sop_core::vehicle::FourWheelClass::Bus
                         | sop_core::vehicle::FourWheelClass::Minibus
                         | sop_core::vehicle::FourWheelClass::Ambulance
                         | sop_core::vehicle::FourWheelClass::Fire
                 )
-                && !player.is_some_and(|v| v.id() == p.id)
+                && !player.is_some_and(|v| v.id() == id)
         };
         let live = self
             .city_traffic
@@ -311,13 +311,16 @@ impl App {
             .into_iter()
             .flat_map(|(t, (_, b))| b.merged_poses(t))
             .copied()
-            .chain(self.parking.live.iter().flat_map(|r| r.poses()))
-            .filter(move |p| !replacing && !held && visible(p))
+            .filter(move |p| !replacing && !held && visible(p.id,p.class))
             .map(|p| Selection {
                 id: Some(p.id),
                 position: [p.x, p.y],
                 ordinary: p.paint[3] == 1.,
             });
+        let parked = self.parking.live.iter().filter(|_| !replacing && !held)
+            .flat_map(|r| r.selections())
+            .filter(|(id,class,_,_)| visible(*id,*class))
+            .map(|(id,_,position,ordinary)| Selection { id: Some(id), position, ordinary });
         let accepted = self
             .near_instances
             .iter()
@@ -343,13 +346,9 @@ impl App {
             .parking
             .candidate
             .iter()
-            .flat_map(|c| c.registry.poses())
             .filter(move |_| replacing)
-            .map(|p| Selection {
-                id: Some(p.id),
-                position: [p.x, p.y],
-                ordinary: p.paint[3] == 1.,
-            });
+            .flat_map(|c| c.registry.selections())
+            .map(|(id,_,position,ordinary)| Selection { id: Some(id), position, ordinary });
         let result = gpu.renderer.preflight_city_car_near(
             camera,
             sop_render::near_city_cars::NearView {
@@ -357,7 +356,7 @@ impl App {
                 reach: self.graphics_settings.inputs().street.car_reach as f32,
                 cockpit: None,
             },
-            live.chain(accepted).chain(fresh).chain(replacement),
+            live.chain(parked).chain(accepted).chain(fresh).chain(replacement),
             player,
         );
         match result {

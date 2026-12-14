@@ -749,6 +749,16 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
     if inside.is_empty() {
         return Ok(mesh);
     }
+    // All interpolants, source policies and range tags now live on points
+    // and faces. Retire the input allocation before funding the output.
+    // No prism queries or clip lists survive the triangle loop.
+    drop(mesh);
+    if let Some(m) = memory.as_mut() {
+        ensure!(scratch.used.get() == 0, "tunnel clip lists still live");
+        m.held = index.retained_bytes()
+            .checked_add(size_of::<Mesh>() + size_of::<ClipBudget>())
+            .context("tunnel fixed output metadata")?;
+    }
     // The old witness is already an external Stage owner. Prepay the entire
     // replacement allocation beside all live points/faces and upcoming output.
     // Only actual visible floor faces get proof; hidden bore interiors do not.

@@ -1,9 +1,37 @@
-//! One bounded source-preparation lane. Required physics and missing Source
+//! Bounded source-preparation loans. Required physics and missing Source
 //! constructor support precede optional close work; unrelated unconfigured
 //! restore searches do not retain an unused capture reservation.
 use sop_world::streaming::{Cache, Replacement, TemporaryCpu};
 use std::sync::{Arc, Weak};
 const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
+
+/// Serialize enqueue only. A stale first result still has its ordinary
+/// completion, and abandoning this future drops the entire paid packet.
+pub(crate) async fn in_ticket_order<T>(packet: T, prior: Option<tokio::task::JoinHandle<()>>) -> T {
+    if let Some(first) = prior {
+        let _ = first.await;
+    }
+    packet
+}
+
+/// A second ordinary cook owns its entire reservation. Keep two maximum
+/// recipes free for publication overlap and the next required physics job.
+pub(crate) fn reserve_companion<T>(
+    cache: &Cache<T>,
+    first: &TemporaryCpu,
+    first_budget: sop_world::tile_job::physics_budget::WorkerBudget,
+    second: sop_world::tile_job::physics_budget::WorkerBudget,
+) -> Option<TemporaryCpu> {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let full = |b| matches!(b, WorkerBudget::Maximum | WorkerBudget::Generated | WorkerBudget::SourceGround);
+    if !full(first_budget) || !full(second) || !cache.owns_temporary_cpu(first)
+        || first.bytes() < first_budget.bytes()
+        || cache.cpu_headroom() < second.bytes() + 2 * PHYSICS_BYTES
+    {
+        return None;
+    }
+    cache.reserve_temporary_cpu(second.bytes())
+}
 
 /// Only a real retained fixed phase with paused unpublished parking work
 /// yields for an actual queued CPU-only prerequisite. This never changes the
@@ -339,6 +367,72 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn companion_needs_two_full_independent_loans_and_preserves_physics_overlap() {
+        use sop_world::tile_job::physics_budget::WorkerBudget::*;
+        let budget = Budget { tiles: 2, jobs: 2, cpu_bytes: 3 * PHYSICS_BYTES + SourceGround.bytes(), gpu_bytes: 1 };
+        let cache = Cache::<()>::new(budget).unwrap();
+        let other = Cache::<()>::new(budget).unwrap();
+        let first = cache.reserve_temporary_cpu(SourceGround.bytes()).unwrap();
+        assert!(reserve_companion(&other, &first, SourceGround, Maximum).is_none());
+        assert!(reserve_companion(&cache, &first, Maximum, Maximum).is_none());
+        assert!(reserve_companion(&cache, &first, SourceGroundWithin { bytes: first.bytes() }, Maximum).is_none());
+        let one = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(reserve_companion(&cache, &first, SourceGround, Maximum).is_none());
+        drop(one);
+        let second = reserve_companion(&cache, &first, SourceGround, Maximum).unwrap();
+        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
+        drop(first);
+        assert_eq!(cache.cpu_headroom(), budget.cpu_bytes - Maximum.bytes());
+        drop(second);
+        assert_eq!(cache.cpu_headroom(), budget.cpu_bytes);
+    }
+    #[tokio::test]
+    async fn faster_second_tile_cannot_pass_a_retired_first_or_release_its_loan() {
+        use sop_world::tile_job::physics_budget::WorkerBudget::Maximum;
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 4 * PHYSICS_BYTES, gpu_bytes: 1,
+        }).unwrap();
+        let first = Demand { tile: TileId(60, 63), priority: 0, required: true, cpu_required: false, gpu_requested: true };
+        let second = Demand { tile: TileId(60, 59), priority: 1, ..first };
+        cache.reconcile([second, first]).unwrap();
+        let a = cache.reserve_temporary_cpu(Maximum.bytes()).unwrap();
+        let b = reserve_companion(&cache, &a, Maximum, Maximum).unwrap();
+        let tickets = cache.requests_admitted(0, |_, _| true);
+        let (one, two) = (tickets[0], tickets[1]);
+        assert_eq!((one.tile, two.tile), (first.tile, second.tile));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slow = tx.clone();
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let start = gate.clone();
+        let prior = tokio::spawn(async move {
+            while !start.load(std::sync::atomic::Ordering::Acquire) {
+                tokio::task::yield_now().await;
+            }
+            slow.send((one, a)).unwrap();
+        });
+        let fast = tokio::spawn(async move {
+            tx.send(in_ticket_order((two, b), Some(prior)).await).unwrap();
+        });
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err());
+        assert_eq!(cache.reconcile([second]).unwrap(), vec![one]);
+        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
+        gate.store(true, std::sync::atomic::Ordering::Release);
+        fast.await.unwrap();
+        let (stale, a) = rx.try_recv().unwrap();
+        assert_eq!(stale, one);
+        assert!(!cache.finish(stale, Ok(((), 1))));
+        drop(a);
+        assert_eq!(cache.cpu_headroom(), 3 * PHYSICS_BYTES);
+        let (current, b) = rx.try_recv().unwrap();
+        assert_eq!(current, two);
+        assert!(cache.finish(current, Ok(((), 1))));
+        drop(b);
+        assert_eq!(cache.counts().stale_results, 1);
+        assert_eq!(cache.counts().pending_jobs, 0);
+        assert_eq!(cache.cpu_headroom(), 4 * PHYSICS_BYTES - 1);
+    }
     #[test]
     fn live_parking_and_cpu_donor_remain_independently_funded_until_both_join() {
         let tile = TileId(55, 59);

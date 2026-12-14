@@ -1202,7 +1202,7 @@ impl Streaming {
             let _view_demand_cpu=self.add_view_distance_demands(&mut demand)?;
             // A refused complete view plan cannot evict the accepted cone.
             // Drop its grown Vec BEFORE releasing its same-cache CPU loan.
-            let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,&mut demand,overhead){Ok(union)=>Some(union),Err(error)=>{
+            let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,physics.as_deref(),&mut demand,overhead){Ok(union)=>Some(union),Err(error)=>{
                 if !self.view_distance.refusal_logged{
                     tracing::warn!("protected render union refused: {error:#}");
                     self.view_distance.refusal_logged=true;
@@ -1322,6 +1322,11 @@ impl Streaming {
         let worker_lent=self.r1_worker_lent();
         let optional_worker=self.worker_pool.optional_jobs()!=0;
         let coverage=&self.coverage;
+        // Two independent ordinary tiles may share the existing job window.
+        // Never pass a capture, paid retry or country generation in the queue.
+        let mut pairable=self.signs_requested && self.source.inner.dynamic_country().is_none()
+            && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
+            && !self.memory.pressure() && self.parking_wire_priority().is_none();
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
             let worker_budget=if constructor&&!physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){constructor_budget}else{worker_budget};
@@ -1335,9 +1340,21 @@ impl Streaming {
                 retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
                 retry_permits[retry_reserved]=Some(permit);retry_reserved+=1;return true;
             }
-            // One bounded source cook; measured non-capturing retries retain
-            // both current output and real actual-phase worker credit.
-            if worker_lent || optional_worker || reserved!=0 || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
+            if worker_lent || optional_worker || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
+            pairable &= !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))
+                && !self.source.inner.needs_country_worker(ticket.tile)
+                && cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none());
+            if reserved!=0 {
+                if reserved!=1 || !pairable {return false;}
+                let (_,first,budget)=permits[0].as_ref().expect("first admitted source loan");
+                let Some(permit)=worker_pool::reserve_companion(cache,first,*budget,worker_budget) else {
+                    pairable=false;
+                    return false;
+                };
+                permits[1]=Some((ticket,permit,worker_budget));
+                reserved+=1;
+                return true;
+            }
             let bounded_required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required())
                 && !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)
                 && matches!(worker_budget,sop_world::tile_job::physics_budget::WorkerBudget::SourceGround|sop_world::tile_job::physics_budget::WorkerBudget::Generated);
@@ -1358,8 +1375,7 @@ impl Streaming {
             // Preserve the existing conservative capture worker overlap.
             if let Some(rejected)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
                 && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{worker_budget.bytes()}).saturating_add(rejected.needed_bytes){return false;}
-            // One bounded source cook at a time; ordinary work may use the
-            // other shared slot. Idle credit is lent, never reserved twice.
+            // Idle credit is lent, never reserved twice.
             let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(worker_budget.bytes())) else{return false;};
             if permit.bytes()<worker_budget.bytes(){idle_worker=Some(permit);return false;}
             permits[reserved]=Some((ticket,permit,worker_budget));reserved+=1;
@@ -1367,6 +1383,7 @@ impl Streaming {
         });
         if let Some(permit)=idle_worker {self.worker_pool.give_back(permit);}
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
+        let mut previous:Option<tokio::task::JoinHandle<()>>=None;
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
@@ -1386,7 +1403,8 @@ impl Streaming {
             let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
             let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
-            runtime.spawn(async move {
+            let prior=previous.take();
+            let job=runtime.spawn(async move {
                 let result=async {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
                     let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
@@ -1415,12 +1433,18 @@ impl Streaming {
                 let retry_permit=retry_permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined retained retry still borrowed")));
                 let event=match (permit,retry_permit){
                     (Some(worker),Some(retained))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
-                    (Some(permit),None)=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope))),
+                    (Some(permit),None)=>{
+                        let done=Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope));
+                        // Keep both the payload and its loan through ordered enqueue,
+                        // even when a later fetch fails or finishes first.
+                        Event::StreamPhysicsTile(worker_pool::in_ticket_order(done,prior).await)
+                    },
                     (None,Some(permit))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope")))),
                     (None,None)=>Event::StreamTile(ticket,result,map_scope),
                 };
                 let _=proxy.send_event(event);
             });
+            if reserved==2 {previous=Some(job);}
         }
         drop(request_phase);
         let projection_phase = phase("world_projection");

@@ -293,7 +293,7 @@ impl State {
                 return Ok(false);
             };
             let atlas = (if need_base {
-                art_bound(&source, Role::Base, &[])? + art_bound(&source, Role::Emissive, &[])?
+                art_bound(&source, Role::Base, &[])? + art_bound(&source, Role::Emissive, &[])?.max(4)
             } else {
                 0
             }) + (if need_dir {
@@ -332,12 +332,11 @@ impl State {
                 None
             };
             let _upload = crate::native_cpu_phase("sign_page_upload");
-            // The page quote already includes both resident and mapped
-            // geometry. Only a fully retained atlas can take this path.
-            let overlap = if need_base || need_dir {
-                None
-            } else if let Some(cpu) = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES) {
-                Some((cpu, candidate.split_owned(geometry)?))
+            // Split the already prepaid second copy. Upload new textures on
+            // this same queue before drawing. Both generations stay charged
+            // until the ACK, including art that fails publication.
+            let overlap = if let Some(cpu) = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES) {
+                Some((cpu, candidate.split_owned(atlas + geometry)?))
             } else { None };
             let result = runtime.block_on(renderer.prepare_road_sign_page(
                 ticket, p, base.as_ref(), emissive.as_ref(), direction.as_ref(),

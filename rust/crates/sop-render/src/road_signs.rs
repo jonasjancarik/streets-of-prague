@@ -27,6 +27,27 @@ pub const PAGES: usize = 51;
 pub const ACTORS: usize = 32;
 pub const CPU_BYTES: usize = 128 * 1024;
 const MODELS_BYTES: u64 = (33 * 64) as u64;
+/// New sign images are the same immutable decoded mip sources as on
+/// the synchronous path. Reserve the complete chain and the black fallback
+/// for every atlas that has no separate emissive picture.
+fn atlas_copy_bytes(base: &Image, emissive: Option<&Image>) -> Result<usize> {
+    let bytes = base.gpu_bytes().checked_add(emissive.map_or(4, Image::gpu_bytes))
+        .context("sign atlas copy size")?;
+    Ok(usize::try_from(bytes)?)
+}
+#[cfg(test)]
+#[test]
+fn atlas_credit_includes_both_mip_chains_or_black_texel() {
+    use sop_world::models::road_signs::Role;
+    let image = |role| Image { role, width: 7, height: 5, rgba: vec![0;7*5*4] };
+    let base = image(Role::Base);
+    let emission = image(Role::Emissive);
+    let direction = image(Role::Direction);
+    let chain = 4 * (7*5 + 3*2 + 1);
+    assert_eq!(atlas_copy_bytes(&base,Some(&emission)).unwrap(),2*chain);
+    assert_eq!(atlas_copy_bytes(&direction,None).unwrap(),chain+4);
+}
+
 struct Atlas {
     source: [u8; 32],
     ids: Vec<u32>,
@@ -258,9 +279,9 @@ impl Renderer {
         let validation = validation.pop();
         let oom = oom.pop();
         let polled = if mapped_overlap {
-            // Only already-bound atlas references and newly unmapped VERTEX
-            // buffers are allowed here. The owner submits any pending copies
-            // ahead of the next draw and holds both generations through ACK.
+            // The owner prepays mapped vertices plus any new atlas copies,
+            // submits them ahead of the next draw and holds both generations
+            // through ACK, even on a validation error.
             self.poll_device_loss()
         } else {
             let submission = self.queue.submit([]);
@@ -666,15 +687,17 @@ impl Renderer {
             "sign actual current tile owner"
         );
         if let Some(loan) = mapped {
-            ensure!(
-                r.atlas(source.source_digest, &[]).is_some()
-                    && (source.direction_ids().is_empty()
-                        || r.atlas(source.source_digest, source.direction_ids()).is_some()),
-                "sign page overlap requires current art"
-            );
-            let bytes = [source.traffic(), source.directions()].into_iter().flatten()
+            let mut bytes = [source.traffic(), source.directions()].into_iter().flatten()
                 .try_fold(0usize, |n, mesh| n.checked_add(mesh.position().len().checked_mul(size_of::<Vertex>())?))
                 .context("sign mapped geometry overflow")?;
+            if r.atlas(source.source_digest, &[]).is_none() {
+                let atlas = atlas_copy_bytes(base.context("sign base art not ready")?, emissive)?;
+                bytes = bytes.checked_add(atlas).context("sign traffic copy overflow")?;
+            }
+            if !source.direction_ids().is_empty() && r.atlas(source.source_digest, source.direction_ids()).is_none() {
+                let atlas = atlas_copy_bytes(direction.context("sign direction art not ready")?, None)?;
+                bytes = bytes.checked_add(atlas).context("sign direction copy overflow")?;
+            }
             ensure!(loan.bytes() >= bytes, "sign page copy credit");
         }
         self.checked_sign_candidate(

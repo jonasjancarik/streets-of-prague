@@ -252,23 +252,20 @@ struct Scene {
 struct SourceQueue{dirty:std::sync::atomic::AtomicBool,pending:Arc<std::sync::atomic::AtomicU8>}
 #[cfg(not(target_arch="wasm32"))]
 pub const SOURCE_QUEUE_CPU_BYTES:usize=6*std::mem::size_of::<Box<dyn FnOnce()+Send>>()+std::mem::size_of::<Option<SourceQueue>>()+(std::mem::size_of::<std::sync::atomic::AtomicU8>()+2*std::mem::size_of::<usize>()).next_multiple_of(std::mem::align_of::<usize>());
-// One resident allowance. Each additional prefix must have its own CPU
-// callback and GPU loan. Bits are independent as ACKs can arrive during draw.
+// Exactly one resident staging allowance belongs to this bank. A second
+// simultaneous prefix has its own temporary GPU and callback credit. These
+// are independent bits because a queue completion can arrive during draw.
 #[cfg(not(target_arch="wasm32"))]
 const BASE: u8 = 1;
 #[cfg(not(target_arch="wasm32"))]
 const EXTRA: u8 = 2;
 #[cfg(not(target_arch="wasm32"))]
-const LAST: u8 = 4;
-#[cfg(not(target_arch="wasm32"))]
-const ALL_SLOTS: u8 = BASE | EXTRA | LAST;
-#[cfg(not(target_arch="wasm32"))]
-const _: () = assert!(ALL_SLOTS.count_ones() as u64 == crate::navigation_indicators::QUEUE_IMAGES);
-#[cfg(not(target_arch="wasm32"))]
 fn staging_slot(pending: u8, paid: bool) -> Option<u8> {
-    if pending & BASE == 0 { return Some(BASE); }
-    if !paid { return None; }
-    [EXTRA, LAST].into_iter().find(|bit| pending & bit == 0)
+    match pending {
+        0 | EXTRA => Some(BASE),
+        BASE if paid => Some(EXTRA),
+        _ => None,
+    }
 }
 #[cfg(not(target_arch="wasm32"))]
 pub struct PoseLoan {
@@ -296,34 +293,6 @@ mod staging_tests {
     use sop_world::streaming::{Budget,Cache};
 
     #[test]
-    fn three_distinct_credits_survive_all_ack_orders_and_never_admit_a_fourth() {
-        let bytes = SOURCE_QUEUE_CPU_BYTES + std::mem::size_of::<PoseLoan>();
-        let cache=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:2*bytes,gpu_bytes:8192}).unwrap();
-        for first in [BASE, EXTRA, LAST] {
-            for second in [BASE, EXTRA, LAST].into_iter().filter(|s|*s!=first) {
-                let pending = std::sync::atomic::AtomicU8::new(ALL_SLOTS);
-                let mut loans = [None, PoseLoan::reserve(&cache,4096), PoseLoan::reserve(&cache,4096)];
-                assert!(loans[1..].iter().all(Option::is_some));
-                assert_eq!(cache.cpu_headroom(),0);
-                assert_eq!(cache.gpu_limit(),0);
-                assert_eq!(staging_slot(ALL_SLOTS,true),None);
-                let mut mask = ALL_SLOTS;
-                for bit in [first, second, ALL_SLOTS ^ first ^ second] {
-                    drop(loans[bit.trailing_zeros() as usize].take());
-                    finish_slot(&pending,bit);
-                    mask ^= bit;
-                    assert_eq!(pending.load(std::sync::atomic::Ordering::Acquire),mask);
-                    assert_eq!(staging_slot(mask,false), (mask & BASE == 0).then_some(BASE));
-                    if bit == first {assert_eq!(staging_slot(mask,true),Some(bit));}
-                    let free = 2 - (mask & !BASE).count_ones() as usize;
-                    assert_eq!(cache.cpu_headroom(),free*bytes);
-                    assert_eq!(cache.gpu_limit(),free*4096);
-                }
-            }
-        }
-    }
-
-    #[test]
     fn only_a_fully_paid_second_frame_can_overlap() {
         let bytes = SOURCE_QUEUE_CPU_BYTES + std::mem::size_of::<PoseLoan>();
         let cache=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:bytes,gpu_bytes:4096}).unwrap();
@@ -336,8 +305,7 @@ mod staging_tests {
         assert_eq!(cache.gpu_limit(),0);
         assert_eq!(staging_slot(BASE,true),Some(EXTRA));
         let full=BASE|EXTRA;
-        assert_eq!(staging_slot(full,false),None);
-        assert!(PoseLoan::reserve(&cache,1).is_none());
+        assert_eq!(staging_slot(full,true),None);
         // Both completion orders, including re-use of the base credit
         // before the second callback, leave the other packet outstanding.
         for first in [BASE,EXTRA] {
@@ -860,21 +828,21 @@ impl Renderer {
         self.pending_poses().count_ones()
     }
     #[cfg(not(target_arch="wasm32"))]
-    pub fn pose_staging_full(&self, third: bool) -> bool {
-        self.outstanding_pose_uploads() >= if third { 3 } else { 2 }
+    pub fn pose_staging_full(&self) -> bool {
+        self.pending_poses() == BASE | EXTRA
     }
-    /// Recheck the live packet after extraction, before any write.
+    /// The caller can only offer a second draw with an actual temporary
+    /// credit. Recheck the live packet after extraction, before any write.
     #[cfg(not(target_arch="wasm32"))]
     pub fn source_pose_loan<T>(&self, cache: &sop_world::streaming::Cache<T>) -> Option<PoseLoan> {
-        let mask = self.pending_poses();
-        if mask & BASE == 0 || mask == ALL_SLOTS { return None }
+        if self.pending_poses() != BASE { return None }
         PoseLoan::reserve(cache, self.source_pose_bytes()?)
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn resident_pose_slot_free(&self) -> bool {
         staging_slot(self.pending_poses(), false).is_some()
     }
-    /// Capture and handoff always require all outstanding staging copies to retire.
+    /// Capture and handoff always require both possible staging copies to retire.
     #[cfg(not(target_arch="wasm32"))]
     pub fn poll_source_simple_people(&self)->Result<bool>{
         if !self.source_simple_queue_ready(){self.device.poll(wgpu::PollType::Poll).context("Source simple actual Queue completion poll")?;}
@@ -916,11 +884,11 @@ impl Renderer {
             let prior = pending.fetch_or(slot, Ordering::AcqRel);
             debug_assert_eq!(prior & slot, 0);
             let submitted = self.queue.submit([command]);
-            if slot != BASE {
-                let loan = reservation.expect("additional pose write must have a staging loan");
+            if slot == EXTRA {
+                let loan = reservation.expect("second pose write must have a staging loan");
                 self.queue.on_submitted_work_done(move || {
                     drop(loan);
-                    finish_slot(&pending, slot);
+                    finish_slot(&pending, EXTRA);
                 });
             } else {
                 self.queue.on_submitted_work_done(move || finish_slot(&pending, BASE));

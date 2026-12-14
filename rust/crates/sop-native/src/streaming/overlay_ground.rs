@@ -99,6 +99,59 @@ impl Plan {
         demand: &[Demand],
         render: &[TileId],
     ) -> Result<Self> {
+        Self::project(cache, rails, bed, demand, render, None)
+    }
+    // A speculative retirement must prove the whole union before the first
+    // mutation. In particular keep the exact CPU opening that led us to
+    // request a new ground donor even if its old receiver role goes away.
+    pub(super) fn after_retirement(
+        cache: &Cache<PreparedTile>,
+        rails: &native_static_tram_jobs::State,
+        bed: &native_static_tram_jobs::State,
+        demand: &[Demand],
+        render: &[TileId],
+        protected: impl Fn(Ticket) -> bool,
+    ) -> Result<Option<(Ticket, Self)>> {
+        for r in cache.residents() {
+            if r.required() || r.gpu_bytes == 0 || render.contains(&r.ticket.tile)
+                || protected(r.ticket) || !r.payload.as_ref().is_some_and(projected)
+                || demand.iter().any(|d| d.tile == r.ticket.tile && d.required)
+            {
+                continue;
+            }
+            let mut plan = match Self::project(cache, rails, bed, demand, render, Some(r.ticket)) {
+                Ok(plan) => plan,
+                Err(e) if capacity_error(&e) => continue,
+                Err(e) => return Err(e),
+            };
+            let mut complete = plan.cpu;
+            let fit = (|| -> Result<()> {
+                for &id in render { complete.add(id)?; }
+                for d in demand.iter().filter(|d| d.required || d.cpu_required) {
+                    complete.add(d.tile)?;
+                }
+                for row in cache.residents() {
+                    let Some(p) = row.payload.as_ref() else { continue };
+                    if !p.world.passages.pending_ground_neighbors().is_empty() {
+                        complete.add(row.ticket.tile)?;
+                        plan.cpu.add(row.ticket.tile)?;
+                        plan.additions.add(row.ticket.tile)?;
+                    }
+                }
+                Ok(())
+            })();
+            if fit.is_ok() { return Ok(Some((r.ticket, plan))); }
+        }
+        Ok(None)
+    }
+    fn project(
+        cache: &Cache<PreparedTile>,
+        rails: &native_static_tram_jobs::State,
+        bed: &native_static_tram_jobs::State,
+        demand: &[Demand],
+        render: &[TileId],
+        retire: Option<Ticket>,
+    ) -> Result<Self> {
         let mut out = Self::default();
         // Freeze actual draw consumers BEFORE adding any receivers. A World
         // queried by Crowd/physics is not itself a rail image: promoting a
@@ -108,9 +161,10 @@ impl Plan {
             let Some(p) = r.payload.as_ref() else {
                 continue;
             };
-            let draw = demand.iter().any(|d| d.tile == r.ticket.tile && (d.required || d.gpu_requested))
-                || render.contains(&r.ticket.tile)
-                || r.gpu_bytes != 0;
+            let draw = retire != Some(r.ticket) && (
+                demand.iter().any(|d| d.tile == r.ticket.tile && (d.required || d.gpu_requested))
+                || render.contains(&r.ticket.tile) || r.gpu_bytes != 0
+            );
             let source = projected(p);
             if source {
                 if draw {
@@ -317,6 +371,24 @@ mod tests {
         let retained=Plan::prepare(&cache,&rails,&bed,&[demand(home)],&[])?;
         assert!(retained.sources.contains(home));assert!(!retained.donor_only.contains(home));
         assert!(needed.iter().all(|id|retained.cpu.contains(*id)));
+        // One off-camera allocated page can pin three additional floors.
+        // Do not touch its ticket, image or quota during prospective planning.
+        assert!(Plan::prepare(&cache,&rails,&bed,&rows,&render).is_err());
+        let plan = |render: &[TileId], pinned| Plan::after_retirement(
+            &cache,&rails,&bed,&rows,render,|_|pinned);
+        assert!(plan(&render,true)?.is_none());
+        assert!(plan(&[home],false)?.is_none());
+        let (old, next) = plan(&render,false)?.unwrap();
+        assert_eq!(old,ticket);
+        assert!(next.donor_only.contains(home) && !next.sources.contains(home));
+        assert_eq!(cache.resident(home).unwrap().gpu_bytes,1);
+        assert!(cache.defer_optional_render(old));
+        let loan = cache.retire_render(old)?;
+        assert_eq!(cache.counts().external_gpu_bytes,1);
+        assert_eq!(cache.resident(home).unwrap().ticket,ticket);
+        assert!(Plan::prepare(&cache,&rails,&bed,&rows,&render)?.donor_only.contains(home));
+        drop(loan);
+        assert_eq!(cache.counts().external_gpu_bytes,0);
         eprintln!("ACTUAL_CROWD_RAIL_ROLE render=39 floors=9 chosen=1 legacy_refused=true exact_receivers={needed:?} World/IR_retained=true");
         Ok(())
     }

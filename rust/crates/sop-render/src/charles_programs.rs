@@ -4,6 +4,71 @@ use crate::{Renderer, charles_statues, charles_stone};
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 
+/// Every draw uses the same queue, after these copies. A separate cache loan
+/// covers the full old/new resource and staging invoice until the real ACK,
+/// including a candidate rejected by an error scope. Without this extra room
+/// the original synchronous path drains the same submission before returning.
+pub struct UploadCredit {
+    cpu: sop_world::streaming::TemporaryCpu,
+    gpu: sop_world::streaming::TemporaryGpu,
+}
+impl UploadCredit {
+    const CPU_BYTES: usize = std::mem::size_of::<Self>()
+        + 6 * std::mem::size_of::<Box<dyn FnOnce() + Send>>();
+    pub fn reserve<T>(cache: &sop_world::streaming::Cache<T>, bytes: u64) -> Option<Self> {
+        let cpu = cache.reserve_temporary_cpu(Self::CPU_BYTES)?;
+        let gpu = cache.reserve_temporary_gpu(bytes.try_into().ok()?)?;
+        Some(Self { cpu, gpu })
+    }
+    fn covers(&self, bytes: u64) -> bool {
+        self.cpu.bytes() >= Self::CPU_BYTES && self.gpu.bytes() as u64 >= bytes
+    }
+    pub(crate) fn submit(
+        renderer: &Renderer, credit: Option<Self>, bytes: u64,
+    ) -> Result<()> {
+        let submission = renderer.queue.submit([]);
+        let mode = if let Some(loan) = credit.filter(|c| c.covers(bytes)) {
+            renderer.queue.on_submitted_work_done(move || drop(loan));
+            wgpu::PollType::Poll
+        } else {
+            wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(30)),
+            }
+        };
+        renderer.device.poll(mode)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+    use sop_world::streaming::{Budget, Cache};
+
+    #[test]
+    fn concurrent_replacements_require_separate_credits_until_ack() {
+        let bytes = charles_statues::GPU_ALLOWANCE_BYTES;
+        let stone = charles_stone::GPU_ALLOWANCE_BYTES;
+        let gpu_bytes = (bytes + stone) as usize;
+        let cpu_bytes = UploadCredit::CPU_BYTES * 3;
+        let cache = Cache::<()>::new(Budget { tiles: 1, jobs: 1, cpu_bytes, gpu_bytes }).unwrap();
+        let a = UploadCredit::reserve(&cache, bytes).unwrap();
+        assert!(a.covers(bytes));
+        assert!(UploadCredit::reserve(&cache, stone + 1).is_none());
+        assert_eq!(cache.cpu_headroom(), cpu_bytes - UploadCredit::CPU_BYTES);
+        let b = UploadCredit::reserve(&cache, stone).unwrap();
+        assert!(!b.covers(bytes));
+        assert_eq!(cache.gpu_limit(), 0);
+        assert!(UploadCredit::reserve(&cache, stone).is_none());
+        drop(a);
+        assert_eq!(cache.gpu_limit(), bytes as usize);
+        drop(b);
+        assert_eq!(cache.gpu_limit(), gpu_bytes);
+        assert_eq!(cache.cpu_headroom(), cpu_bytes);
+    }
+}
+
 pub struct Compiler {
     pub(crate) device: wgpu::Device,
     pub(crate) camera_layout: wgpu::BindGroupLayout,

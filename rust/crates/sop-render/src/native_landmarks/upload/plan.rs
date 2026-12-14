@@ -148,6 +148,18 @@ impl Plan {
         }
         None
     }
+    pub fn texture_batch(
+        &self, first: Step, room: usize,
+        encode: impl FnMut(usize, u32, std::ops::Range<u32>, [u32; 2]),
+    ) -> Self {
+        if matches!(first.part, Part::Rgb { .. }) {
+            let mut written = self.clone();
+            written.commit(first);
+            written.mip_batch(room - first.bytes, encode)
+        } else {
+            self.mip_batch(room, encode)
+        }
+    }
     /// Build a tentative cursor. It cannot consume the next image's RGB
     /// credit or move the published cursor before submission acknowledgement.
     pub fn mip_batch(
@@ -239,6 +251,35 @@ mod tests {
         assert!(matches!(after.next(budget).unwrap().part, Part::Rgb {image: 1, row: 0, ..}));
         assert_eq!(p.status(), before);
         assert_eq!(after.debited - p.debited, (1024*1024-1)/3*4);
+    }
+    #[test]
+    fn texture_submission_uses_only_paid_rows_and_precedes_next_image() {
+        let mut p = Plan::new(1, 12, &[[512,512],[1024,1024]]).unwrap();
+        let room = upload_budget::FRAME_BYTES;
+        while let Some(step) = p.next(room) {
+            if matches!(step.part, Part::Rgb {..}) {break;}
+            p.commit(step);
+        }
+        let before = p.status();
+        let first = p.next(room).unwrap();
+        let split = p.next(first.bytes - 4096).unwrap();
+        let partial = p.texture_batch(split, split.bytes, |_,_,_,_|panic!("premature mip"));
+        assert_eq!(partial.debited, p.debited + split.bytes);
+        let mut levels = 0;
+        let done = p.texture_batch(first, room, |image, level, rows, size| {
+            assert_eq!(image, 0);
+            levels += 1;
+            assert_eq!(level, levels);
+            assert_eq!(rows, 0..size[1]);
+        });
+        assert_eq!(levels, 9);
+        assert_eq!(p.status(), before);
+        assert_eq!(done.debited - p.debited, first.bytes + (512*512-1)/3*4);
+        let next = done.next(room).unwrap();
+        assert!(matches!(next.part, Part::Rgb { image:1, row:0, rows:512 }));
+        let full = done.texture_batch(next, room, |_,_,_,_|panic!("no credit left"));
+        assert_eq!(full.debited - done.debited, room);
+        assert!(matches!(full.next(room).unwrap().part, Part::Rgb { image:1, row:512, .. }));
     }
     fn drive(mut p: Plan, expected: usize) -> usize {
         let mut frames = 0;

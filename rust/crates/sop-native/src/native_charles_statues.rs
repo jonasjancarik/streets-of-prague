@@ -134,7 +134,8 @@ impl App {
             if !source.groups.is_empty() {
                 let ready = self
                     .runtime
-                    .block_on(gpu.renderer.prepare_charles_statues_with_programs(&source, gpu.bridge_programs.demand(&gpu.renderer, &stream.cache)?))?;
+                    .block_on(gpu.renderer.prepare_charles_statues_upload(&source, gpu.bridge_programs.demand(&gpu.renderer, &stream.cache)?,
+                    sop_render::charles_programs::UploadCredit::reserve(&stream.cache, sop_render::charles_statues::GPU_ALLOWANCE_BYTES)))?;
                 gpu.renderer.install_charles_statues(ready, &source)?;
             } else {
                 gpu.renderer.retire_charles_statues();
@@ -154,7 +155,8 @@ impl App {
             };
             let ready = self
                 .runtime
-                .block_on(gpu.renderer.prepare_charles_statues_with_programs(source, gpu.bridge_programs.demand(&gpu.renderer, &stream.cache)?))?;
+                .block_on(gpu.renderer.prepare_charles_statues_upload(source, gpu.bridge_programs.demand(&gpu.renderer, &stream.cache)?,
+                    sop_render::charles_programs::UploadCredit::reserve(&stream.cache, sop_render::charles_statues::GPU_ALLOWANCE_BYTES)))?;
             gpu.renderer.install_charles_statues(ready, source)?;
             self.charles_statues.error = None;
         }

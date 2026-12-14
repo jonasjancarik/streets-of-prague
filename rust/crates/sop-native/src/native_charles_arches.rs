@@ -151,7 +151,10 @@ impl App {
         };
         self.charles_arches.attempt = Some(gpu.renderer.owner_stamp());
         let result = self.runtime.block_on(async {
-            let prepared = gpu.renderer.prepare_charles_arches(source).await?;
+            let prepared = gpu.renderer.prepare_charles_arches_upload(source,
+                sop_render::charles_programs::UploadCredit::reserve(
+                    &stream.cache, sop_render::charles_arches::GPU_ALLOWANCE_BYTES),
+            ).await?;
             gpu.renderer.install_charles_arches(prepared, source)
         });
         if let Err(e) = result {

@@ -13,7 +13,6 @@ use sop_world::models::{
 use std::{
     mem::size_of,
     sync::{Arc, Weak},
-    time::Duration,
 };
 pub const GPU_ALLOWANCE_BYTES: u64 = 32 * 1024 * 1024;
 pub const PREPARATION_CPU_BYTES: usize = 48 * 1024 * 1024;
@@ -189,6 +188,11 @@ impl Renderer {
         if let Some(shared)=&self.shared_atmosphere{*shared.sun_shadows.last.lock().unwrap()=None;}
     }
     pub async fn prepare_charles_arches(&self, source: &Arc<Prepared>) -> Result<Ready> {
+        self.prepare_charles_arches_upload(source, None).await
+    }
+    pub async fn prepare_charles_arches_upload(
+        &self, source: &Arc<Prepared>, credit: Option<crate::charles_programs::UploadCredit>,
+    ) -> Result<Ready> {
         let scene = self
             .source_scene
             .as_ref()
@@ -433,11 +437,7 @@ impl Renderer {
         // Pop both in LIFO even if a mapped upload failed inside the closure.
         let validation = validation.pop();
         let oom = oom.pop();
-        let submission = self.queue.submit([]);
-        let polled = self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::from_secs(30)),
-        });
+        let polled = crate::charles_programs::UploadCredit::submit(self, credit, GPU_ALLOWANCE_BYTES);
         let validation = validation.await;
         let oom = oom.await;
         polled?;

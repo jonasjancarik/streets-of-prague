@@ -764,6 +764,14 @@ mod reset_view_tests {
         let mut game=sop_core::play::Game::default();game.walker.x=old.point[0];game.walker.y=old.point[1];
         let mut lamps=native_street_lamps::State::for_profile(false)?;
         assert!(lamps.prepare_parking_recipes(&source,&env,&cache,std::iter::once(&world))?);
+        let mut original_posts = Vec::new();
+        lamps.visit_pristine_parking_posts(&source,&world,|p|original_posts.push((p.point,p.radius)))?;
+        for _ in 0..3 {
+            assert!(lamps.prepare_parking_recipes(&source,&env,&cache,std::iter::once(&world))?);
+            let mut repeated = Vec::new();
+            lamps.visit_pristine_parking_posts(&source,&world,|p|repeated.push((p.point,p.radius)))?;
+            assert_eq!(original_posts,repeated);
+        }
         let mut pristine=0;lamps.visit_pristine_parking_posts(&source,&world,&mut |_|pristine+=1)?;assert!(pristine>0);
         assert!(lamps.visit_parking_posts(&source,2,&world,&mut |_|{}).is_err(),"cold camera cannot mint a live Source placement epoch");
         // First real cold publication permits live recipes BEFORE the first view.

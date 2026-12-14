@@ -260,11 +260,13 @@ impl Streaming {
     }
     pub(super) fn plan_render_union(
         &mut self,
-        renderer: &Renderer,
+        renderer: &mut Renderer,
+        physics: Option<&crate::native_physics_main::State>,
         demand: &mut Vec<Demand>,
         overhead: Option<([f64;2],f64)>,
     ) -> Result<(Tiles, overlay_ground::Plan, Option<TemporaryCpu>)> {
         let tiles = self.collect_render_union(renderer, Some(demand),overhead)?;
+        let mut retiring = None;
         let ground = match overlay_ground::Plan::prepare(
             &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
         ) {
@@ -276,11 +278,33 @@ impl Streaming {
                 let deferred = overlay_ground::defer_unallocated(
                     &self.cache, demand, tiles.slice(),
                 );
-                if deferred == 0 { return Err(error); }
                 self.view_distance.deferred += deferred;
-                overlay_ground::Plan::prepare(
-                    &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
-                )?
+                let retry = if deferred == 0 { Err(error) } else {
+                    overlay_ground::Plan::prepare(
+                        &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
+                    )
+                };
+                match retry {
+                    Ok(plan) => plan,
+                    Err(error) if overlay_ground::capacity_error(&error) && !self.retiring_images() => {
+                        // Only an optional image outside BOTH the accepted and
+                        // prospective views may yield. Keep the CPU/IR owner.
+                        let Some((ticket, plan)) = overlay_ground::Plan::after_retirement(
+                            &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
+                            |t| self.required_gpu.protected(t)
+                                || self.initial_source_upload_required(physics,t)
+                                || physics.is_some_and(|p|p.capture_required(t.tile))
+                                || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,t).unwrap_or(t)),
+                        )? else { return Err(error) };
+                        let Some(cpu) = self.cache.reserve_temporary_cpu(RETIRE_CPU) else { return Err(error) };
+                        retiring = Some((ticket,cpu));
+                        for d in demand.iter_mut().filter(|d|d.tile == ticket.tile) {
+                            d.gpu_requested = false;
+                        }
+                        plan
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Err(error) => return Err(error),
         };
@@ -354,6 +378,10 @@ impl Streaming {
                     gpu_requested: tiles.contains(tile),
                 });
             }
+        }
+        if let Some((ticket,cpu)) = retiring {
+            self.retire_optional_image(renderer, ticket, cpu)?;
+            self.view_distance.deferred += 1;
         }
         Ok((tiles, ground, credit))
     }

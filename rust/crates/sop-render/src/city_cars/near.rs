@@ -175,6 +175,12 @@ impl LogicalCapacity {
         Ok(Self{history:vector(count)?,next_history:vector(count)?,ids:vector(count)?,far:vector(count)?})
     }
 }
+// Only the hysteresis band can change classification based on history.
+// Keep the original strict thresholds and full generation lookup there.
+fn selected_at(distance2: f64, reach: f64, previous: impl FnOnce() -> bool) -> bool {
+    let outer = reach * 1.15;
+    distance2 < reach * reach || (distance2 < outer * outer && previous())
+}
 impl Frame {
     fn install_logical(&mut self,mut next:LogicalCapacity)->Result<()>{
         ensure!(next.ids.capacity()>=self.ids.capacity(),"logical car capacity cannot shrink");
@@ -189,12 +195,16 @@ impl Frame {
         let player_selection=player.map(|p|super::capacity::Selection{id:Some(p.id()),position:p.instance.position,ordinary:p.instance.paint[3]==1.&&p.instance.lamps&128==0});
         let mut selected=0;
         for i in candidates.into_iter().chain(player_selection){
-            let old=i.id.and_then(|id|self.history.binary_search_by_key(&id.encoded(),|h|h.id.encoded()).ok()).map(|n|self.history[n]);
-            let driven=player.filter(|p|i.id==Some(p.id()));
-            let reach=f64::from(if driven.is_some(){view.reach.max(24.)}else{view.reach})*if old.is_some_and(|h|h.near){1.15}else{1.};
-            let d=(i.position[0]-camera.eye[0]).powi(2)+(i.position[1]+camera.eye[2]).powi(2);
-            let near=driven.map_or(view.street&&d<reach*reach,|p|p.near())&&i.ordinary;
-            selected+=usize::from(near);
+            if !i.ordinary { continue; }
+            if let Some(p) = player.filter(|p|i.id==Some(p.id())) {
+                selected += usize::from(p.near());
+            } else if view.street {
+                let d=(i.position[0]-camera.eye[0]).powi(2)+(i.position[1]+camera.eye[2]).powi(2);
+                selected += usize::from(selected_at(d, f64::from(view.reach), || {
+                    i.id.and_then(|id|self.history.binary_search_by_key(&id.encoded(),|h|h.id.encoded()).ok())
+                        .is_some_and(|n| self.history[n].near)
+                }));
+            }
         }
         if selected>MAX_INSTANCES{return Err(super::capacity::NearCapacity{selected}.into());}Ok(())
     }
@@ -286,11 +296,10 @@ impl Frame {
             }
             self.ids.push(i.id.encoded());
         }
-        self.ids.sort_unstable();
         if let Some(p) = player {
             self.ids.push(p.id().encoded());
-            self.ids.sort_unstable();
         }
+        self.ids.sort_unstable();
         ensure!(
             self.ids.windows(2).all(|w| w[0] != w[1]),
             "duplicate near traffic identity"
@@ -312,13 +321,18 @@ impl Frame {
             candidates: instances.len() + usize::from(player.is_some()),
             ..Default::default()
         };
+        let mut cursor = 0;
         for i in instances.iter().copied().chain(player.map(|p| p.instance)) {
             let class = super::class_index(i.class)?;
-            let old = self
-                .history
-                .binary_search_by_key(&i.id.encoded(), |h| h.id.encoded())
-                .ok()
-                .map(|n| self.history[n]);
+            // Parked rows usually arrive in issuer order. Only reuse a slot
+            // on a full identity match. Births, handbacks and recycled IDs
+            // can reorder either bank independently during this prepare.
+            let prior = if self.history.get(cursor).is_some_and(|h| h.id == i.id) {
+                Some(cursor)
+            } else {
+                self.history.binary_search_by_key(&i.id.encoded(), |h| h.id.encoded()).ok()
+            };
+            let old = prior.map(|n| { cursor = n + 1; self.history[n] });
             if let Some(old) = old {
                 ensure!(
                     old.class == i.class,
@@ -415,6 +429,10 @@ impl Frame {
                 });
                 status.far += 1;
             }
+            if let Some(n) = prior.filter(|&n| self.next_history.get(n).is_some_and(|v| v.id == h.id)) {
+                self.next_history[n] = h;
+                continue;
+            }
             match self
                 .next_history
                 .binary_search_by_key(&h.id.encoded(), |v| v.id.encoded())
@@ -443,7 +461,8 @@ impl Frame {
                 }
             }
         }
-        self.next_history.sort_unstable_by_key(|h| h.id.encoded());
+        // All insertions above preserve the sorted history invariant.
+        debug_assert!(self.next_history.windows(2).all(|p| p[0].id.encoded() < p[1].id.encoded()));
         self.tagged.sort_unstable_by_key(|i| i.class);
         self.packed.clear();
         self.external.clear();
@@ -1490,6 +1509,21 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn preflight_reads_history_only_between_the_two_strict_lod_edges() {
+        for reach in [0., 12., 24., 70.] {
+            let outer = reach * 1.15_f64;
+            for d in [0., reach*reach, outer*outer, (outer*outer).next_down(), f64::INFINITY, f64::NAN] {
+                for near in [false,true] {
+                    let threshold = if near { outer } else { reach };
+                    let mut read = false;
+                    assert_eq!(selected_at(d, reach, || { read=true; near }), d < threshold*threshold);
+                    assert_eq!(read, d >= reach*reach && d < outer*outer);
+                }
+            }
+        }
+    }
 
     #[test]
     fn full_parked_census_keeps_far_shadow_rows_and_holds_dense_near_before_mutation() {

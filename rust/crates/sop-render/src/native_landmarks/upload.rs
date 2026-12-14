@@ -170,37 +170,36 @@ pub(super) fn advance(
                         gpu.indices.unmap();
                     }
                 }
-                Part::Rgb { image, row, rows } => {
-                    ensure!(upload_budget::row_stride(model.textures[image].size[0]).context("landmark aligned row width")?*rows as usize<=upload_budget::QUEUE_BYTES,"landmark actual stripe exceeds prepaid Queue peak");
-                    crate::native_asphalt::image::upload_rgb_rows(
-                        queue,
-                        &gpu.images[image].texture,
-                        model.textures[image]
-                            .rgb8
-                            .as_ref()
-                            .context("landmark retained RGB8 absent")?,
-                        model.textures[image].size,
-                        row,
-                        rows,
-                        &mut pending.scratch,
-                    )?;
-                    let mut after = pending.plan.clone();
-                    after.commit(step);
-                    pending.submitted(device, queue.submit([]), after, left);
-                    return Ok(false);
-                }
-                Part::Mip { .. } => {
-                    let mut encoder =
-                        device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("bounded Source landmark mip rows"),
-                        });
-                    let after = pending.plan.mip_batch(*left, |image, level, rows, dimensions| {
+                Part::Rgb { .. } | Part::Mip { .. } => {
+                    if let Part::Rgb { image, row, rows } = step.part {
+                        ensure!(upload_budget::row_stride(model.textures[image].size[0]).context("landmark aligned row width")?*rows as usize<=upload_budget::QUEUE_BYTES,"landmark actual stripe exceeds prepaid Queue peak");
+                        crate::native_asphalt::image::upload_rgb_rows(
+                            queue,
+                            &gpu.images[image].texture,
+                            model.textures[image]
+                                .rgb8
+                                .as_ref()
+                                .context("landmark retained RGB8 absent")?,
+                            model.textures[image].size,
+                            row,
+                            rows,
+                            &mut pending.scratch,
+                        )?;
+                    }
+                    // Queue texture writes run before commands in the same submission.
+                    // Start mips only once this image's last row is present. Never
+                    // reserve a second stripe or expose the tentative cursor early.
+                    let mut encoder = None;
+                    let after = pending.plan.texture_batch(step, *left, |image, level, rows, dimensions| {
+                        let encoder = encoder.get_or_insert_with(|| device.create_command_encoder(
+                            &wgpu::CommandEncoderDescriptor { label: Some("bounded Source landmark mip rows") },
+                        ));
                         pending.mips.encode(
-                            device, &mut encoder, &gpu.images[image].texture,
+                            device, encoder, &gpu.images[image].texture,
                             level, rows, dimensions,
                         );
                     });
-                    pending.submitted(device, queue.submit([encoder.finish()]), after, left);
+                    pending.submitted(device, queue.submit(encoder.map(wgpu::CommandEncoder::finish)), after, left);
                     return Ok(false);
                 }
             }

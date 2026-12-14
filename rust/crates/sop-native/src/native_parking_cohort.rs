@@ -142,6 +142,28 @@ impl Cohort {
     /// Same original around() order, restricted to genuinely new accepted Worlds.
     /// A shared monotonically increasing serial rejects old jobs in this epoch.
     pub fn live(index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,budget:&GraphBudget,scope:(u32,[f64;2],bool,u64),known:&[Option<sop_world::streaming::TileId>;49],keep:&[Option<sop_world::streaming::TileId>;49])->Result<Option<Self>>{
+        // A live update normally has no births. Authenticate the same
+        // accepted Worlds, without allocating a speculative recipe vector
+        // and sorting the entire parked cohort just to discard every row.
+        let mut count = 0;
+        let mut unchanged = true;
+        for r in cache.residents().filter(|r| keep.contains(&Some(r.ticket.tile))
+            && r.payload.as_ref().is_some_and(accepted_world)) {
+            if !known.contains(&Some(r.ticket.tile)) {
+                unchanged = false;
+                break;
+            }
+            sop_world::parking_inputs::context::Page::from_prepared(
+                index, r.ticket, r.payload.as_ref().unwrap(),
+            )?;
+            count += 1;
+        }
+        if unchanged {
+            ensure!(scope.0 > 0 && scope.1.into_iter().all(f64::is_finite),
+                "parking initial cohort source scope");
+            ensure!(count > 0 && count <= HOMES, "parking actual accepted Source World cohort");
+            return Ok(None);
+        }
         let mut next=Self::new(index,scope.0,scope.1,scope.2,cache,budget,keep)?;
         next.homes.retain(|t|!known.contains(&Some(t.tile)));next.recipes.truncate(next.homes.len());next.serial=scope.3;
         Ok((!next.homes.is_empty()).then_some(next))

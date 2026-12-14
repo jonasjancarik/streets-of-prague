@@ -47,6 +47,9 @@ pub struct State {
     owners: Vec<Weak<World>>,
     serial: u64,
     post_cells:Vec<(i64,u32)>,
+    // Set only after a complete sync. A pending bridge still polls the real
+    // deck even when the resident Worlds themselves have not changed.
+    indexed_owners: Option<u64>,
     pub status: Status,
 }
 fn cell(p: [f64; 2]) -> i64 {
@@ -74,6 +77,7 @@ impl State {
             owners,
             serial: 0,
             post_cells,
+            indexed_owners: None,
             status: Status {
                 bytes,
                 ..Default::default()
@@ -83,6 +87,7 @@ impl State {
     pub fn clear(&mut self) {
         self.lamps.clear();
         self.post_cells.clear();
+        self.indexed_owners = None;
         self.owners.iter_mut().for_each(|o| *o = Weak::new());
         self.serial = 0;
         self.status = Status {
@@ -202,6 +207,16 @@ impl State {
                 *old = Weak::new();
             }
         }
+        // Compare both directions. An expired owner, a replacement at the
+        // same tile, a new World or any earlier error requires a full sync.
+        if self.indexed_owners.take() == Some(current) && self.status.bridge_pending == 0
+            && worlds.iter().all(|world| self.owners.iter().enumerate().any(|(i, old)|
+                current & (1u64 << i) != 0 && old.ptr_eq(world)))
+        {
+            self.indexed_owners = Some(current);
+            self.status.work = 0;
+            return Ok(());
+        }
         let mut retired = 0;
         for l in &mut self.lamps {
             let was = l.owners;
@@ -240,6 +255,7 @@ impl State {
                 return Err(e);
             }
             self.owners[slot] = Arc::downgrade(&world);
+            current |= bit;
         }
         // Deferred bridge spots require the current real deck and neighbour
         // support. Errors retain a pending spot; no invented ground is installed.
@@ -309,6 +325,7 @@ impl State {
         self.status.owners = self.owners.iter().filter(|o| o.strong_count() > 0).count();
         self.status.work = work;
         self.index_posts();
+        self.indexed_owners = Some(current);
         Ok(())
     }
     fn fill(

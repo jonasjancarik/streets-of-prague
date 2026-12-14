@@ -194,6 +194,16 @@ impl Registry {
     pub fn logical(&self)->impl Iterator<Item=&ParkedCar>{self.homes.iter().flat_map(|h|h.cars.iter().filter_map(|e|e.owner.as_ref()))}
     /// Genuine stopped cars retain their current footprints until fresh body admission.
     pub fn stopped_interests(&self)->impl Iterator<Item=([f64;2],[f64;2])>+'_ {self.logical().filter(|p|p.car().requires_external_import()).map(|p|{let c=p.car();([c.x,c.y],[c.x+c.vx*3.,c.y+c.vy*3.])})}
+    /// Same logical four-wheel roster as poses(), without building every
+    /// door, wheel, paint, damage and transform packet for a count query.
+    pub fn selections(&self)->impl Iterator<Item=(CityActorId,sop_core::vehicle::FourWheelClass,[f64;2],bool)>+'_ {
+        self.logical().filter_map(|p| {
+            let car = p.car();
+            let class = car.four_wheel()?.class;
+            p.support().height?;
+            Some((p.id(), class, [car.x,car.y], car.burnt != Some(true)))
+        })
+    }
     pub fn poses(&self)->impl Iterator<Item=crate::native_traffic::Pose>+'_ {
         self.homes.iter().flat_map(|h|h.cars.iter()).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let class=c.four_wheel()?.class;
             Some(crate::native_traffic::Pose{id:p.id(),class,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,braking:false,angular_velocity:0.,loose:true,broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:crate::native_traffic::WheelPicture::from_car(c),transform:e.pose})})

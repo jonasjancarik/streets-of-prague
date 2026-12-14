@@ -521,6 +521,7 @@ impl State {
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 NPC prop owner absent");
         self.scene.as_deref_mut().context("R2 NPC prop Scene absent")?.take_r2_npc_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 NPC prop receipt: {e:?}"))
     }
+    pub fn consumer_wait_reason(&self) -> Option<&'static str> { self.r2_consumer_wait }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
     /// Population resumes after its physical/contact work. Only the exact
     /// acknowledged frame may stop pinning far logical actors' old Cache
