@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R616 Admit CPU-only support alongside street views and Ultra probe images (15 Dec 2026)
+
+The street and probe preflights counted every CPU-only World as an image before the final receiver plan could apply FullCity support credit. Reuse its distinct image and support limits in both paths. Preserve mandatory rows to final union preflight. Optional intent stays capped at 49. No new cache, GPU page, Rapier slot or byte limit.
+
+Both paths admitted 49 required image homes alongside 16 CPU-only homes in the real Cache with generated grid inputs. A 66th home, duplicate promoting a 50th image, and the same union on a 49-slot profile refused before mutation. Strict native, 156 checks and both opt-ins passed. R237 snapshot replay retained 25 images plus six ground receivers in 12 visits. Live city pressure and journey effects unverified.
+
 ## R615 Correct compass-relative Photo panning and stream the target neighbourhood (15 Dec 2026)
 
 Port regression in level pointermove. testkit.ts rad converts compass headings to (90−heading) degrees. Restore that conversion and correct the test that encoded the old axis. All 28 samples evaluated from the actual TS level pointer handler match (7 headings × 4 tilts). Native Photo also previously requested one terrain home outside the eye ring. Add TileWorld.around at the wanted target with main.ts gameplay viewRadius()+220 and all selected tiles requested for drawing, independent of orbit distance. Keep eye, retained image, terrain, player and collision owners separate. Pay nearby scratch and Vec growth before allocation. The circle stays subject to normal render admission.

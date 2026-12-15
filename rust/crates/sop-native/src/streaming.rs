@@ -3117,14 +3117,14 @@ mod tests {
         let view=sop_world::streaming::StreetView::new([1125.,1125.],[1.,0.],55.,1.5,1000,250.,[0.,0.]).unwrap();
         let cpu=Demand{tile:TileId(15,15),priority:0,required:false,cpu_required:true,gpu_requested:false};
         let mut demand=Vec::with_capacity(256);demand.push(cpu);let mut tiles=sop_world::streaming::ViewTiles::default();
-        view_distance::State::add(&coverage,view,&mut tiles,&mut demand).unwrap();
+        view_distance::State::add(&coverage,view,&mut tiles,&mut demand,49).unwrap();
         assert_eq!(demand.len(),tiles.len()+1);assert!(demand.iter().any(|d|d.tile==cpu.tile&&d.cpu_required));
         for(_,id)in tiles.iter(){let row=demand.iter().find(|r|r.tile==id).unwrap();assert_eq!(row.required,view.in_cone(id));assert!(row.gpu_requested);}
         //49 genuine existing map owners cannot be silently truncated for a new
         // render cone. Preflight leaves all flags/priorities/ownership intact.
         demand.clear();demand.extend((0..16).flat_map(|i|(0..16).map(move|j|TileId(i,j))).filter(|id|!view.in_cone(*id)).take(49).map(|tile|Demand{tile,priority:17,required:false,cpu_required:true,gpu_requested:false}));
         assert_eq!(demand.len(),49);let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();
-        assert!(view_distance::State::add(&coverage,view,&mut tiles,&mut demand).is_err());
+        assert!(view_distance::State::add(&coverage,view,&mut tiles,&mut demand,49).is_err());
         assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
 
         let index=test_index(16,16,250.);let coverage=Coverage::new(&index);
@@ -3135,8 +3135,52 @@ mod tests {
         assert!(probe_interest::collect(&coverage,&index,[149.,1125.],None).is_err());
         let mut hole=index.clone();hole.tiles.retain(|t|t[0]!=3||t[1]!=3);assert!(probe_interest::collect(&Coverage::new(&hole),&hole,[1125.,1125.],None).is_err());
         demand.clear();demand.extend((0..16).flat_map(|i|(0..16).map(move|j|TileId(i,j))).filter(|id|!cube.iter().any(|t|t==*id)).take(49).map(|tile|Demand{tile,priority:17,required:false,cpu_required:true,gpu_requested:false}));
-        let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();assert!(cube.add(&mut demand).is_err());assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
+        let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();assert!(cube.add(&mut demand,49).is_err());assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
 
+    }
+
+    #[test]
+    fn full_city_view_and_probe_admit_cpu_only_support_without_lending_image_slots() {
+        let index=test_index(16,16,250.);
+        let coverage=Coverage::new(&index);
+        let point=[1125.,1125.];
+        let cube=probe_interest::collect(&coverage,&index,point,None).unwrap();
+        let view=sop_world::streaming::StreetView::new(point,[1.,0.],55.,1.5,300,250.,[0.,0.]).unwrap();
+        let mut tiles=sop_world::streaming::ViewTiles::default();
+        coverage.street_view_tiles(view,&mut tiles).unwrap();
+        for probe in [false,true] {
+            let count=if probe {cube.len} else {tiles.iter().filter(|(_,id)|view.in_cone(*id)).count()};
+            assert!(count>0 && count<=9);
+            let add=|rows:&mut Vec<Demand>,limit| {
+                if probe { cube.add(rows,limit) } else {
+                    view_distance::State::add(&coverage,view,&mut Default::default(),rows,limit)
+                }
+            };
+            let mut rows=Vec::with_capacity(128);
+            let row=|i:usize| Demand{
+                tile:TileId(10+(i/16) as i32,(i%16) as i32),
+                priority:0,required:i<49-count,cpu_required:i>=49-count,gpu_requested:i<49-count,
+            };
+            rows.extend((0..CPU_WORLDS-count).map(row));
+            let original=rows.len();
+            assert!(add(&mut rows,49).is_err());
+            // A 66th home or a second row requesting an image for a
+            // support-only ticket must refuse before any mutation.
+            for extra in [row(original),Demand{cpu_required:false,gpu_requested:true,..row(original-1)}] {
+                rows.push(extra);
+                assert!(add(&mut rows,CPU_WORLDS).is_err());
+                assert_eq!(rows.len(),original+1);
+                rows.pop();
+            }
+            add(&mut rows,CPU_WORLDS).unwrap();
+            assert_eq!(rows.iter().filter(|d| d.required).count(),49);
+            assert_eq!(rows.iter().filter(|d| d.cpu_required && !d.gpu_requested).count(),16);
+            let mut cache=Cache::<()>::new(Budget{tiles:CPU_WORLDS,..Default::default()}).unwrap();
+            let pictures=rows.iter().filter(|d|d.required).map(|d|d.tile).collect::<Vec<_>>();
+            cache.reconcile_render_union(rows,&pictures).unwrap();
+            assert_eq!(cache.counts().wanted,CPU_WORLDS);
+            for i in 0..original {assert!(cache.resident(row(i).tile).is_some());}
+        }
     }
 
     #[test]

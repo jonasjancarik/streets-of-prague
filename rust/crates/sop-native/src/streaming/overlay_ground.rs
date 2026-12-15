@@ -71,6 +71,35 @@ impl Default for Tiles {
     }
 }
 impl Tiles {
+    // Before publishing a street cone or probe, use the same split as
+    // the final receiver plan. A duplicate GPU request for a CPU support
+    // tile spends an image slot, whichever row was seen first.
+    pub(super) fn check_view(
+        demand: &[Demand], images: impl Iterator<Item=(TileId,bool)>, limit:usize,
+    ) -> Result<()> {
+        let mut complete=Self::default();
+        for (tile,required) in images {
+            if required || demand.iter().any(|d| d.tile==tile && d.cpu_required) {
+                complete.add(tile)?;
+            }
+        }
+        complete.finish_support(demand,limit)?;
+        Ok(())
+    }
+    fn finish_support(mut self,demand:&[Demand],support_limit:usize)->Result<usize>{
+        if support_limit > 49 {
+            for d in demand.iter().filter(|d| d.required || d.gpu_requested &&
+                (d.cpu_required || demand.iter().any(|other| other.tile==d.tile && other.cpu_required))) {
+                self.add(d.tile)?;
+            }
+            self.limit=support_limit.min(super::CPU_WORLDS);
+        }
+        for d in demand.iter().filter(|d| d.cpu_required || d.required) {
+            self.add(d.tile)?;
+        }
+        Ok(self.len)
+    }
+
     pub fn add(&mut self, id: TileId) -> Result<()> {
         if !self.contains(id) {
             ensure!(self.len < self.limit, Capacity);
@@ -116,22 +145,7 @@ impl Plan {
     pub(super) fn protected_count(&self,demand:&[Demand],render:&[TileId])->Result<usize>{
         let mut complete=self.cpu;
         for &id in render { complete.add(id)?; }
-        if self.support_limit <= 49 {
-            for d in demand.iter().filter(|d| d.required || d.cpu_required) {
-                complete.add(d.tile)?;
-            }
-            return Ok(complete.len);
-        }
-        for d in demand.iter().filter(|d| d.required || d.gpu_requested && (d.cpu_required || demand.iter().any(|other| other.tile==d.tile && other.cpu_required))){
-            complete.add(d.tile)?;
-        }
-        // No GPU intent can consume these slots, even if a different
-        // duplicate row labels the same tile as CPU-only.
-        complete.limit=self.support_limit.clamp(49,super::CPU_WORLDS);
-        for d in demand.iter().filter(|d| d.cpu_required) {
-            complete.add(d.tile)?;
-        }
-        Ok(complete.len)
+        complete.finish_support(demand,self.support_limit)
     }
     // A speculative retirement must prove the whole union before the first
     // mutation. In particular keep the exact CPU opening that led us to

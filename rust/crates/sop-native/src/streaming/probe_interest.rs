@@ -13,25 +13,8 @@ impl Tiles {
             .iter()
             .map(|p| p.expect("filled probe tile prefix"))
     }
-    pub fn add(&self, demand: &mut Vec<sop_world::streaming::Demand>) -> Result<()> {
-        let mut union = [None; 49];
-        let mut len = 0;
-        for id in demand
-            .iter()
-            .filter(|d| d.required || d.cpu_required)
-            .map(|d| d.tile)
-            .chain(self.iter())
-        {
-            if union[..len].contains(&Some(id)) {
-                continue;
-            }
-            anyhow::ensure!(
-                len < union.len(),
-                "complete probe/support render union exceeds49 owners"
-            );
-            union[len] = Some(id);
-            len += 1;
-        }
+    pub fn add(&self, demand: &mut Vec<sop_world::streaming::Demand>, limit:usize) -> Result<()> {
+        super::overlay_ground::Tiles::check_view(demand,self.iter().map(|id|(id,true)),limit)?;
         for tile in self.iter() {
             if let Some(row) = demand.iter_mut().find(|r| r.tile == tile) {
                 row.required = true;

@@ -31,32 +31,14 @@ impl State {
         view: StreetView,
         out: &mut ViewTiles,
         demand: &mut Vec<Demand>,
+        limit: usize,
     ) -> Result<()> {
         coverage.street_view_tiles(view, out)?;
         // Preflight the COMPLETE actual required/CPU-support/cone union before
         // modifying any existing demand. Refusal never discards actor/support.
-        let mut union = [None; 49];
-        let mut len = 0;
-        for id in demand
-            .iter()
-            .filter(|d| d.required || d.cpu_required)
-            .map(|d| d.tile)
-            .chain(
-                out.iter()
-                    .filter(|(_, id)| view.in_cone(*id))
-                    .map(|(_, id)| id),
-            )
-        {
-            if union[..len].contains(&Some(id)) {
-                continue;
-            }
-            anyhow::ensure!(
-                len < union.len(),
-                "Source view complete required union exceeds existing49 owner slots"
-            );
-            union[len] = Some(id);
-            len += 1;
-        }
+        super::overlay_ground::Tiles::check_view(
+            demand,out.iter().map(|(_,id)|(id,view.in_cone(id))),limit,
+        )?;
         // Cache.reconcile already owns/sorts/deduplicates its wanted Vec. Quote
         // only actual possible added rows, no separate World/Scene/worker bank.
         // The caller prepaid exact worst-case Vec growth before this helper.
@@ -212,7 +194,7 @@ impl Streaming {
             None
         };
         if let Some(probe) = probe
-            && probe.add(demand).is_err()
+            && probe.add(demand,self.cache.tile_limit()).is_err()
         {
             self.view_distance.error =
                 Some("complete probe/view/support union exceeds existing Cache admission");
@@ -224,6 +206,7 @@ impl Streaming {
                 view,
                 &mut self.view_distance.scratch,
                 demand,
+                self.cache.tile_limit(),
             )
             .is_err()
         {
@@ -237,6 +220,7 @@ impl Streaming {
                 view,
                 &mut self.view_distance.scratch,
                 demand,
+                self.cache.tile_limit(),
             )
             .is_err()
         {
@@ -245,7 +229,7 @@ impl Streaming {
         }
         // Exactly Cache::reconcile's duplicate merge and ranking, in the paid
         // Vec before its BTreeMap allocation. Complete mandatory/cone demand
-        // was checked above; only optional/lazy intent can exceed49.
+        // is checked again by the final independent render/receiver plan.
         demand.sort_unstable_by_key(|d| d.tile);
         demand.dedup_by(|a, b| {
             if a.tile != b.tile {
@@ -258,8 +242,11 @@ impl Streaming {
             true
         });
         demand.sort_unstable_by_key(|d| (!(d.required || d.cpu_required), d.priority, d.tile));
-        self.view_distance.deferred = demand.len().saturating_sub(49);
-        demand.truncate(49);
+        // Keep every mandatory row through final preflight. Only a paid
+        // CPU-only excess may extend the union. Never widen optional intent.
+        let keep = demand.partition_point(|d| d.required || d.cpu_required).max(49);
+        self.view_distance.deferred = demand.len().saturating_sub(keep);
+        demand.truncate(keep);
         Ok(memory)
     }
     pub(crate) fn view_distance_ready(&self, renderer: &Renderer) -> Result<bool> {
