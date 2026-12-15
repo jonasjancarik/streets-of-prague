@@ -108,6 +108,7 @@ pub mod road_signs;
 mod metro_prepare;
 pub mod metro_markers;
 pub mod metro_ride;
+mod srgb_mip;
 pub mod tram_service;
 pub mod bus_service;
 pub mod heavy_road;

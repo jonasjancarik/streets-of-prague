@@ -327,42 +327,6 @@ pub fn shader() -> Result<String> {
         crate::car_environment::frame::wgsl(),crate::source_wear::WGSL
     ))
 }
-pub(crate) fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
-    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-    let mut out = vec![0; (nw * nh * 4) as usize];
-    for y in 0..nh {
-        for x in 0..nw {
-            for c in 0..4 {
-                let mut sum = 0.;
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let v = f64::from(
-                            src[((((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4) + c)
-                                as usize],
-                        ) / 255.;
-                        sum += if c == 3 {
-                            v
-                        } else if v <= 0.04045 {
-                            v / 12.92
-                        } else {
-                            ((v + 0.055) / 1.055).powf(2.4)
-                        };
-                    }
-                }
-                let v = sum * 0.25;
-                let v = if c == 3 {
-                    v
-                } else if v <= 0.0031308 {
-                    v * 12.92
-                } else {
-                    1.055 * v.powf(1. / 2.4) - 0.055
-                };
-                out[((y * nw + x) * 4 + c) as usize] = (v * 255.).round().clamp(0., 255.) as u8;
-            }
-        }
-    }
-    out
-}
 
 fn texture_bytes(w: u32, h: u32, layers: usize) -> u64 {
     (0..(w.max(h).ilog2() + 1))
@@ -756,8 +720,9 @@ impl Renderer {
                 || b.slots[slot] == Some(set.route),
             "bus caption slot still published by prior owner"
         );
+        let filter = crate::srgb_mip::Filter::new();
         for (n, image) in set.images.iter().enumerate() {
-            let mut pixels = image.pixels.clone();
+            let mut pixels = std::borrow::Cow::Borrowed(image.pixels.as_slice());
             let (mut w, mut h) = (image.width, image.height);
             let mips = w.max(h).ilog2() + 1;
             for mip in 0..mips {
@@ -789,7 +754,7 @@ impl Renderer {
                     },
                 );
                 if mip + 1 < mips {
-                    pixels = downsample(&pixels, w, h);
+                    pixels = std::borrow::Cow::Owned(filter.downsample(&pixels, w, h));
                     w = (w / 2).max(1);
                     h = (h / 2).max(1);
                 }

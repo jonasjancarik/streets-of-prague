@@ -466,6 +466,7 @@ impl Renderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let filter = crate::srgb_mip::Filter::new();
         let mut pixels = pixels;
         let (mut mw, mut mh) = (w, h);
         for mip in 0..mip_levels {
@@ -489,7 +490,7 @@ impl Renderer {
                 },
             );
             if mip + 1 < mip_levels {
-                pixels = crate::bus_service::downsample(&pixels, mw, mh);
+                pixels = filter.downsample(&pixels, mw, mh);
                 mw = (mw / 2).max(1);
                 mh = (mh / 2).max(1);
             }

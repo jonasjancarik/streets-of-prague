@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R691 Sample vehicle texture levels at Source texel centres (15 Dec 2026)
+
+Tram, bus, ambulance and fire mips now follow Three WebGPUTexturePassUtils destination centres even at 56×9 and 7×1. Share the tunnel filter, reuse a 256-entry linear decoder, copy uniform taps directly and borrow the first bus image. Unchanged full mip counts, padded edges and upload budgets.
+
+Isolated opt3 CPU filter on all 184 SHA-checked padded tram layers, nine alternating measured pairs after warmup, median 387.113 → 54.541 ms (.codex-attachments/r691-bench.log). Six focused checks including scalar RGBA chain equivalence passed, one optional anchor check ignored. Native and wasm strict passed after correcting a chunks lint. Full startup, eye and overhead appearance, and recovery still require integrated checks.
+
 ## R690 Reuse prepaid neighbouring tiles across the first playable frame (15 Dec 2026)
 
 R666 High and Auto each prepared 20 private neighbours, consumed eight and rebuilt seven others within seconds (1.86 s combined High worker time, not serial wall time). Keep existing paid results for at most eight seconds after startup while below the adaptive targets with two workers of headroom. Drop on suspension, exit, occlusion, menu load, pressure, CPU refusal or expiry. No speculative dispatch after handoff. Live ticket, map, work profile, capture and loan checks unchanged.

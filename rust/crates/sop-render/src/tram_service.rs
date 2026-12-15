@@ -374,42 +374,6 @@ pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroup
      wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2Array,multisampled:false},count:None},
      wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None}]
 }
-fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
-    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-    let mut out = vec![0; (nw * nh * 4) as usize];
-    for y in 0..nh {
-        for x in 0..nw {
-            for c in 0..4 {
-                let mut sum = 0.;
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let v = f64::from(
-                            src[((((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4) + c)
-                                as usize],
-                        ) / 255.;
-                        sum += if c == 3 {
-                            v
-                        } else if v <= 0.04045 {
-                            v / 12.92
-                        } else {
-                            ((v + 0.055) / 1.055).powf(2.4)
-                        };
-                    }
-                }
-                let v = sum * 0.25;
-                let v = if c == 3 {
-                    v
-                } else if v <= 0.0031308 {
-                    v * 12.92
-                } else {
-                    1.055 * v.powf(1. / 2.4) - 0.055
-                };
-                out[((y * nw + x) * 4 + c) as usize] = (v * 255.).round().clamp(0., 255.) as u8;
-            }
-        }
-    }
-    out
-}
 
 fn pipeline(
     r: &Renderer,
@@ -537,6 +501,7 @@ impl Renderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let filter = crate::srgb_mip::Filter::new();
         for (i, image) in source.images.iter().enumerate() {
             // Cold bounded padding keeps each actual source image's clamped edge,
             // including small roof/fleet canvases, through the retained mip chain.
@@ -576,7 +541,7 @@ impl Renderer {
                     },
                 );
                 if mip + 1 < MIPS {
-                    pixels = downsample(&pixels, w, h);
+                    pixels = filter.downsample(&pixels, w, h);
                     w = (w / 2).max(1);
                     h = (h / 2).max(1);
                 }

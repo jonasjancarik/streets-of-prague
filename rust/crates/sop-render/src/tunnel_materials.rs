@@ -72,41 +72,12 @@ impl TextureChain {
             height,
             rgba,
         }];
+        let filter = crate::srgb_mip::Filter::new();
         while levels.last().is_some_and(|m| m.width > 1 || m.height > 1) {
             let source = levels.last().unwrap();
             let width = (source.width / 2).max(1);
             let height = (source.height / 2).max(1);
-            let mut rgba = vec![0; width as usize * height as usize * 4];
-            for y in 0..height {
-                for x in 0..width {
-                    // Three WebGPUTexturePassUtils generates each mip with a
-                    // linear textureSample at destination texel centers. Odd
-                    // source dimensions therefore are not area-box resampled.
-                    let sx =
-                        (f64::from(x) + 0.5) * f64::from(source.width) / f64::from(width) - 0.5;
-                    let sy =
-                        (f64::from(y) + 0.5) * f64::from(source.height) / f64::from(height) - 0.5;
-                    let x0 = sx.floor() as u32;
-                    let y0 = sy.floor() as u32;
-                    let x1 = (x0 + 1).min(source.width - 1);
-                    let y1 = (y0 + 1).min(source.height - 1);
-                    let (fx, fy) = (sx.fract(), sy.fract());
-                    for channel in 0..4 {
-                        let read = |x, y| {
-                            let v = f64::from(
-                                source.rgba[(y * source.width + x) as usize * 4 + channel],
-                            ) / 255.;
-                            if channel < 3 { srgb_to_linear(v) } else { v }
-                        };
-                        let top = read(x0, y0) * (1. - fx) + read(x1, y0) * fx;
-                        let bottom = read(x0, y1) * (1. - fx) + read(x1, y1) * fx;
-                        let v = top * (1. - fy) + bottom * fy;
-                        let v = if channel < 3 { linear_to_srgb(v) } else { v };
-                        rgba[(y * width + x) as usize * 4 + channel] =
-                            (v * 255.).round().clamp(0., 255.) as u8;
-                    }
-                }
-            }
+            let rgba = filter.downsample(&source.rgba, source.width, source.height);
             levels.push(MipLevel {
                 width,
                 height,
@@ -119,20 +90,6 @@ impl TextureChain {
     }
     pub fn bytes(&self) -> usize {
         self.levels.iter().map(|m| m.rgba.len()).sum()
-    }
-}
-fn srgb_to_linear(value: f64) -> f64 {
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-fn linear_to_srgb(value: f64) -> f64 {
-    if value <= 0.0031308 {
-        value * 12.92
-    } else {
-        1.055 * value.powf(1. / 2.4) - 0.055
     }
 }
 
