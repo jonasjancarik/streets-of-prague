@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R572 Index sleeping parking contacts in both street axes (15 Dec 2026)
+
+R566 parking seed work averaged 0.574 ms per Auto tick. After the first complete miss validates the immutable roster, a bounded 2 KiB cell table now screens subsequent sleeping-contact queries. Shared bits only add candidates. Exact loose order, target checks, heights, circles, stale lease errors, full fallback and physical authority remain intact. Signed edges, wrapping, alias order and the actual contact/return suite pass. Matched High/Auto timing and membership remain pending.
+
 ## R571 Restore route symbols and Source distance readouts (15 Dec 2026)
 
 Source satnav.ts and cs.ts supply the eight direction icons, Czech instructions, remaining-distance order and walk/drive map labels. The final leg now puts distance beside the instruction and a held plan cannot show a stale street or distance. Matched twelve Source far() cases, including 1.15→1.1 and 1.25→1.3 km. Renderer 24 and host 32 checks passed, including a real walking search. The production OpenFreeMap request returned 2216 features and 29 labels from two tiles, retained the same 1650528-byte cache after panning and released all credit on close (r571-map-service.log). Strict native and portable compilation passed. Live moving navigation and visual acceptance pending.

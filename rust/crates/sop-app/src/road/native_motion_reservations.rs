@@ -3,50 +3,84 @@
 //! envelope; dropping this private slot permit only cancels reserved capacity.
 use super::*;
 
-// After a full miss the immutable roster has passed every owner, epoch
-// and floor check. Index by X for this pass only. Walking set bits from
-// low to high preserves the original first hit and first error even when
-// the sorted X order differs. Larger or invalid rosters use the full scan.
-const PARKED_WORDS: usize = 8;
-struct ParkedWindow {
-    by_x: [u16; PARKED_WORDS * 64],
-    len: usize,
-}
+// Build only after a complete miss validates all sources. Each 16 m cell
+// records the sleeping origins whose strict 7 m box can reach it. Hash
+// collisions and shared bits across groups of 64 only add exact tests.
+// Enumerate in loose order so the first contact/error is unchanged.
+struct ParkedWindow([u64; 256]);
 
 impl ParkedWindow {
-    fn build(loose: &[LooseVehicle]) -> Option<Self> {
-        if loose.len() > PARKED_WORDS * 64 { return None; }
-        let mut window = Self { by_x: [0; PARKED_WORDS * 64], len: 0 };
-        for (i, v) in loose.iter().enumerate() {
-            let car = &v.vehicle.car;
-            if !v.vehicle.source_parked_origin() || car.requires_external_import() {
-                continue;
-            }
-            if car.external_motion.is_some_and(|m| {
-                m.sleeping && m.linear_velocity == [0.; 3] && m.angular_velocity == [0.; 3]
-            }) {
-                if !car.x.is_finite() {
-                    return None;
-                }
-                window.by_x[window.len] = i as u16;
-                window.len += 1;
+    fn cell(v: f64) -> i32 { (v / 16.).floor() as i32 }
+
+    fn bucket(x: i32, y: i32) -> usize {
+        ((x.wrapping_mul(73) ^ y.wrapping_mul(151)) & 255) as usize
+    }
+
+    fn mark(&mut self, i: usize, x: f64, y: f64) -> Option<()> {
+        if !(x.abs() <= 1e7 && y.abs() <= 1e7) { return None; }
+        // One metre of slack keeps rounding outside the strict test.
+        for cy in Self::cell(y - 8.)..=Self::cell(y + 8.) {
+            for cx in Self::cell(x - 8.)..=Self::cell(x + 8.) {
+                self.0[Self::bucket(cx, cy)] |= 1 << (i & 63);
             }
         }
-        let x = |&i: &u16| loose[usize::from(i)].vehicle.car.x;
-        window.by_x[..window.len].sort_unstable_by(|a, b| x(a).total_cmp(&x(b)));
+        Some(())
+    }
+
+    fn build(loose: &[LooseVehicle]) -> Option<Self> {
+        if loose.len() > 512 { return None; }
+        let mut window = Self([0; 256]);
+        for (i, v) in loose.iter().enumerate() {
+            let car = &v.vehicle.car;
+            if v.vehicle.source_parked_origin() && !car.requires_external_import()
+                && car.external_motion.is_some_and(|m| {
+                    m.sleeping && m.linear_velocity == [0.; 3] && m.angular_velocity == [0.; 3]
+                })
+            {
+                window.mark(i, car.x, car.y)?;
+            }
+        }
         Some(window)
     }
 
-    fn candidates(&self, loose: &[LooseVehicle], x: f64) -> [u64; PARKED_WORDS] {
-        let mut words = [0; PARKED_WORDS];
-        let rows = &self.by_x[..self.len];
-        let dx = |&i: &u16| loose[usize::from(i)].vehicle.car.x - x;
-        let start = rows.partition_point(|i| dx(i) <= -7.);
-        for &i in rows[start..].iter().take_while(|i| dx(i) < 7.) {
-            let i = usize::from(i);
-            words[i / 64] |= 1 << (i % 64);
+    fn candidates(&self, x: f64, y: f64) -> u64 {
+        self.0[Self::bucket(Self::cell(x), Self::cell(y))]
+    }
+
+    fn indices(bits: u64, len: usize) -> impl Iterator<Item = usize> {
+        let mut mask = bits;
+        let mut base = 0;
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                base += 64;
+                if bits == 0 || base >= len { return None; }
+                mask = bits;
+            }
+            let i = base + mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            (i < len).then_some(i)
+        }).fuse()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sleeping_window_covers_edges_and_returns_aliases_in_source_order() {
+    for x in [-6144., -16.01, -8., -0.001, 0., 8., 32., 1e7] {
+        let mut w = ParkedWindow([0; 256]);
+        for i in [511, 65, 130, 0] {
+            w.mark(i, x, -x).unwrap();
         }
-        words
+        for dx in [-7., 0., 7.] {
+            for dy in [-7., 0., 7.] {
+                let bits = w.candidates(x + dx, -x + dy);
+                let rows = ParkedWindow::indices(bits, 512).collect::<Vec<_>>();
+                assert!(rows.windows(2).all(|p| p[0] < p[1]));
+                assert!([511, 65, 130, 0].iter().all(|i| rows.contains(i)));
+                assert_eq!(ParkedWindow::indices(bits, 65).collect::<Vec<_>>(), [0,1,2,63,64]);
+            }
+        }
+        assert!(w.mark(0, f64::NAN, x).is_none());
     }
 }
 
@@ -229,21 +263,9 @@ impl NativeMotion {
         if epoch==0||!ids.is_parked_pool()||!parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
         let target=parked.car();let height=parked.support().height.filter(|h|h.is_finite()).ok_or(Error::MissingBody)?;
         body_contact::validate(target).map_err(Error::Contact)?;
-        let mut bits = window.map(|w| w.candidates(&self.loose, target.x));
-        let mut all = self.loose.iter();
-        let mut word = 0;
-        let rows = std::iter::from_fn(|| {
-            let Some(words) = &mut bits else { return all.next(); };
-            while let Some(mask) = words.get_mut(word) {
-                if *mask != 0 {
-                    let i = word * 64 + mask.trailing_zeros() as usize;
-                    *mask &= *mask - 1;
-                    return Some(&self.loose[i]);
-                }
-                word += 1;
-            }
-            None
-        });
+        let bits = window.map_or(u64::MAX, |w| w.candidates(target.x, target.y));
+        if bits == 0 { return Ok(false); }
+        let rows = ParkedWindow::indices(bits, self.loose.len()).map(|i| &self.loose[i]);
         for v in rows {
             let source=&v.vehicle;let car=&source.car;
             // Same strict Source footprint as below. Nearby pairs still use
