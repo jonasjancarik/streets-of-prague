@@ -358,8 +358,10 @@ impl crate::Renderer {
                     cache: None,
                 })
         };
-        let pipeline = make_pipeline(Some(wgpu::Face::Back));
-        let double_pipeline = make_pipeline(None);
+        use crate::antialiasing::street_variants;
+        let ([pipeline, double_pipeline], workers) = street_variants::prepare(
+            self, |slot| make_pipeline((slot == 0).then_some(wgpu::Face::Back)), street_variants::pop,
+        );
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -370,6 +372,7 @@ impl crate::Renderer {
         let validation = validation.await;
         let oom = oom.await;
         polled?;
+        for errors in workers { errors.await?; }
         self.poll_device_loss()?;
         ensure!(
             validation.is_none() && oom.is_none(),

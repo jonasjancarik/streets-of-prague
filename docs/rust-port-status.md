@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R624 Prepare independent terrain, tree, service and post pipelines on bounded DX12 workers (15 Dec 2026)
+
+R607 High spent 3.663 s in ground materials and 3.527 s in street setup, including uploads and other work. Reused the existing bounded compiler for the five land passes, single and double sided landmarks, colour and caster pairs for standing trees, umbrellas and café timber, heavy amber lights alongside body and glass, and five regular plus four optional ambient post pipelines. Same slot order, parent and worker error scopes and queue acknowledgements before publication. Added runtime post candidate scratch to the AA quote. Other backends keep their serial path.
+
+Renderer tests passed including 2,001 real Lidická trees in four directions. The added DX12 test prepared ordinary and ambient kits together in 305 ms at 1× and 279 ms at 4× on the focused carrier. These are isolated timings without a matched baseline. Native and shared Web strict checks passed. Integrated startup, gameplay, fit and recovery comparisons remain pending.
+
 ## R623 Restore far traffic lamps, weather and local reflections (15 Dec 2026)
 
 The distant loader dropped Lamp and Tail material ownership while CarPool retained all four corners. All eight shipped bodies now mark them after the world transform. Distant and overhead traffic keep broken lights, headlamps, tails and brake emission, plus snow, wet paint, local reflection strips and the existing Ultra probe. The main and reflected colour passes use the car environment. Depth-only paths keep their original group 2. A finite float bit pattern carries the 14-bit dent row and 11 Source area/char/lamp bits losslessly within the same 80-byte instance. External row markers remain invalid.

@@ -1,18 +1,6 @@
-use std::time::{Duration, Instant};
+use crate::test_device::{dx12, ready};
+use std::time::Duration;
 use wgpu::util::DeviceExt;
-
-fn ready<F: std::future::Future>(f: F) -> F::Output {
-    use std::task::{Context, Poll, Waker};
-    let mut f = std::pin::pin!(f);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Poll::Ready(value) = f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            return value;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
 
 // Exercise production WGSL on the device. Each strip uses the same local
 // material coordinates and a real eight-blow layout. No game actors involved.
@@ -39,19 +27,7 @@ struct Sample {
 #[test]
 #[ignore = "requires a Windows DX12 GPU and FXC"]
 fn dx12_impact_materials_follow_the_live_blow_rows() {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::DX12;
-    descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-    let instance = wgpu::Instance::new(descriptor);
-    let r = ready(crate::Renderer::new(
-        &instance,
-        None,
-        &sop_world::Mesh::default(),
-        crate::Profile::Native,
-    ))
-    .unwrap();
-    assert_ne!(r.adapter.get_info().device_type, wgpu::DeviceType::Cpu);
-
+    let r = dx12();
     let device = &r.device;
     let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let size = wgpu::Extent3d {

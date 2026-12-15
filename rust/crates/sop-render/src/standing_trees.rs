@@ -336,7 +336,7 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x2,7=>Float32x4,8=>Float32x3];
-        let pipeline = crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
+        let colour = || crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("standing Source DoubleSide opaque alpha-cut"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
@@ -377,7 +377,19 @@ impl crate::Renderer {
                 multiview_mask: None,
                 cache: None,
             });
-        let shadow_pipeline=crate::sun_shadows::vertex_pipeline(&self.device,&module,&[Some(&self.camera_layout),Some(&layout),Some(&empty),Some(&shared.layout)],"vs_tree",&[Some(wgpu::VertexBufferLayout{array_stride:108,step_mode:wgpu::VertexStepMode::Vertex,attributes:&attrs})],None,Some("fs_tree_shadow"));
+        let caster=|| crate::sun_shadows::vertex_pipeline(&self.device,&module,&[Some(&self.camera_layout),Some(&layout),Some(&empty),Some(&shared.layout)],"vs_tree",&[Some(wgpu::VertexBufferLayout{array_stride:108,step_mode:wgpu::VertexStepMode::Vertex,attributes:&attrs})],None,Some("fs_tree_shadow"));
+        use crate::antialiasing::street_variants;
+        enum Pass {
+            Colour(crate::antialiasing::Pipeline),
+            Caster(wgpu::RenderPipeline),
+        }
+        let (passes, workers) = street_variants::prepare(
+            self,
+            |slot| if slot == 0 { Pass::Colour(colour()) } else { Pass::Caster(caster()) },
+            street_variants::pop,
+        );
+        let [Pass::Colour(pipeline), Pass::Caster(shadow_pipeline)] = passes
+            else { unreachable!("fixed standing tree pipeline slots") };
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -403,6 +415,7 @@ impl crate::Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "standing preparation {validation:?} {oom:?}"

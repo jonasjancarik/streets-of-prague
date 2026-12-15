@@ -125,7 +125,9 @@ pub struct Status {
     pub cpu_allowance: usize,
 }
 impl Renderer {
-    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,timber:bool)->(crate::antialiasing::Pipeline,wgpu::RenderPipeline){
+    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,timber:bool)
+        -> (crate::antialiasing::Pipeline, wgpu::RenderPipeline, Vec<impl Future<Output = Result<()>> + use<>>)
+    {
         const WOOD:[wgpu::VertexAttribute;4]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,8=>Float32x2];
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
@@ -180,7 +182,11 @@ impl Renderer {
                     cache: None,
                 })
         };
-        (pipeline(false),crate::antialiasing::raw(pipeline(true)))
+        use crate::antialiasing::street_variants;
+        let ([colour, shadow], workers) = street_variants::prepare(
+            self, |slot| pipeline(slot == 1), street_variants::pop,
+        );
+        (colour, crate::antialiasing::raw(shadow), workers)
     }
     pub async fn prepare_umbrellas(&mut self, capacity: usize, samples: u32) -> Result<()> {
         ensure!(
@@ -272,7 +278,7 @@ impl Renderer {
                 label: Some("Source double-sided umbrella"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let (pipeline,shadow)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,false);
+        let (pipeline,shadow,workers)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,false);
         let ready = Ready {
             #[cfg(not(target_arch="wasm32"))]
             birds: None,
@@ -303,6 +309,7 @@ impl Renderer {
         if let Err(error)=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"Source umbrella preparation acknowledgement").await{self.device.destroy();drop(validation);drop(oom);return Err(error);}
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "Source umbrella GPU prepare: {validation:?} {oom:?}"

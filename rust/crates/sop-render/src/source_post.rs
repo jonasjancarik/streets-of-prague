@@ -92,7 +92,9 @@ pub const GLOW_TARGET_CPU_COLD_BYTES:usize=BLUR_BUFFER_BYTES as usize
     +4*std::mem::size_of::<Vec<f64>>()
     +25*std::mem::size_of::<wgpu::BindGroupEntry<'static>>() +std::mem::size_of::<Vec<wgpu::BindGroupEntry<'static>>>();
 pub const GLOW_CPU_COLD_BYTES:usize=4*(SHADER.len()+crate::grade::WGSL.len())
-    +4*std::mem::size_of::<String>()+GLOW_TARGET_CPU_COLD_BYTES;
+    +4*std::mem::size_of::<String>()+GLOW_TARGET_CPU_COLD_BYTES
+    // A runtime AA candidate can rebuild the post kit outside cold startup.
+    +crate::antialiasing::STREET_SCRATCH;
 /// Actual Source AO retained kit and once-only noise Queue peak. The recurring
 /// frame writes only the208B matrix/control prefix; its constants stay mapped.
 pub const AMBIENT_GPU_BYTES:u64=AMBIENT_BYTES+DENOISE_NOISE_BYTES;
@@ -657,17 +659,23 @@ impl Preparation {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
-        let high = fullscreen(d, "Source bloom high pass", &high_m, &colour_layout, "fs_high", HDR);
-        let blur = fullscreen(d, "Source bloom blur", &blur_m, &blur_layout, "fs_blur", HDR);
-        let composite = fullscreen(d, "Source bloom composite", &composite_m, &composite_layout, "fs_composite", HDR);
-        let output = OUTPUT_FORMATS
-            .map(|f| fullscreen(d, "Source post grade/OETF/vignette", &output_m, &colour_layout, "fs_post", f));
+        use crate::antialiasing::street_variants;
+        let ([high, blur, composite, bgra, rgba], workers) = street_variants::prepare_on(
+            &self.adapter, d, |slot| match slot {
+                0 => fullscreen(d, "Source bloom high pass", &high_m, &colour_layout, "fs_high", HDR),
+                1 => fullscreen(d, "Source bloom blur", &blur_m, &blur_layout, "fs_blur", HDR),
+                2 => fullscreen(d, "Source bloom composite", &composite_m, &composite_layout, "fs_composite", HDR),
+                _ => fullscreen(d, "Source post grade/OETF/vignette", &output_m, &colour_layout, "fs_post", OUTPUT_FORMATS[slot-3]),
+            }, street_variants::pop,
+        );
+        let output = [bgra, rgba];
         let uniform = d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Source post frame"),
             size: UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let mut ambient_workers = Vec::new();
         let ambient = ambient_s.zip(noise).map(|((high_s, output_s, gtao_s), noise)| {
             let high_m = module(high_s, "Source post high pass with ambient shading");
             let output_m = module(output_s, "Source post output with ambient shading");
@@ -682,11 +690,15 @@ impl Preparation {
                 label: Some("Source GTAO depth/frame"),
                 entries: &[depth_entry(0, samples), uniform_entry(1, AMBIENT_BYTES)],
             });
-            let gtao = fullscreen(d, "Source GTAO", &gtao_m, &gtao_layout, "fs_gtao", AO_FORMAT);
-            let high = fullscreen(d, "Source bloom high pass with ambient shading", &high_m, &colour_layout, "fs_high", HDR);
-            let output = OUTPUT_FORMATS.map(|f| {
-                fullscreen(d, "Source post output with ambient shading", &output_m, &colour_layout, "fs_post", f)
-            });
+            let ([gtao, high, bgra, rgba], checks) = street_variants::prepare_on(
+                &self.adapter, d, |slot| match slot {
+                    0 => fullscreen(d, "Source GTAO", &gtao_m, &gtao_layout, "fs_gtao", AO_FORMAT),
+                    1 => fullscreen(d, "Source bloom high pass with ambient shading", &high_m, &colour_layout, "fs_high", HDR),
+                    _ => fullscreen(d, "Source post output with ambient shading", &output_m, &colour_layout, "fs_post", OUTPUT_FORMATS[slot-2]),
+                }, street_variants::pop,
+            );
+            ambient_workers = checks;
+            let output = [bgra, rgba];
             // Noise and kernel are constant: written once with the buffer.
             let uniform = crate::buffer_upload::create(d,"Source GTAO/denoise frame",bytemuck::bytes_of(&AmbientUniform::constants()),wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST)?;
             let size = wgpu::Extent3d { width: DENOISE_NOISE, height: DENOISE_NOISE, depth_or_array_layers: 1 };
@@ -735,6 +747,7 @@ impl Preparation {
         }
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers.into_iter().chain(ambient_workers) { errors.await?; }
         ensure!(validation.is_none() && oom.is_none(), "Source post preparation failed: {validation:?} {oom:?}");
         Ok(ReadyPost {
             owner: Arc::clone(&self.lighting_owner),

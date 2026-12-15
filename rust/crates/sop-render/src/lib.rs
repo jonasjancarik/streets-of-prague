@@ -78,6 +78,8 @@ mod gpu_ready;
 mod road_pose;
 mod portable_depth;
 pub mod source_post;
+#[cfg(test)]
+mod test_device;
 pub mod source_mirror;
 pub mod source_river_mirror;
 pub mod source_streaks;

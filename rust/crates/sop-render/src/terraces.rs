@@ -190,11 +190,12 @@ impl Renderer {
             },
             self.shadow_quality(),
         );
-        let (wood, shadow) =
+        let (wood, shadow, workers) =
             self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, true);
         let validation = validation.pop();
         let oom = oom.pop();
         let (validation, oom) = (validation.await, oom.await);
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "terrace GPU preparation: {validation:?} {oom:?}"

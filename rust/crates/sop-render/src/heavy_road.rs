@@ -536,12 +536,21 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
         use crate::antialiasing::street_variants;
-        let ([opaque, glass], workers) = street_variants::prepare(
+        enum Pass {
+            Body(crate::sun_shadows::Pipeline),
+            Beacon(crate::antialiasing::Pipeline),
+        }
+        let (passes, workers) = street_variants::prepare(
             self,
-            |slot| pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, false),
+            |slot| if slot == 2 {
+                Pass::Beacon(amber_pipeline(self, &module, &pipeline_layout, scene.sample_count()))
+            } else {
+                Pass::Body(pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, false))
+            },
             street_variants::pop,
         );
-        let amber_led=amber_pipeline(self,&module,&pipeline_layout,scene.sample_count());
+        let [Pass::Body(opaque), Pass::Body(glass), Pass::Beacon(amber_led)] = passes
+            else { unreachable!("fixed heavy road pipeline slots") };
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);

@@ -454,10 +454,18 @@ impl crate::Renderer {
                     cache: None,
                 })
         };
-        let base = [build(true, false,false), build(true, true,false)];
-        let picture_base=build(false,true,true);
-        let reveal_base=build(true,true,true);
-        let pipeline = build(false, true,false);
+        use crate::antialiasing::street_variants;
+        // Front, double, picture overlay, reveal and live overlay retain
+        // their exact vertex layouts, depth bias and draw order.
+        let ([front, double, picture_base, reveal_base, pipeline], workers) =
+            street_variants::prepare(self, |slot| match slot {
+                0 => build(true, false, false),
+                1 => build(true, true, false),
+                2 => build(false, true, true),
+                3 => build(true, true, true),
+                _ => build(false, true, false),
+            }, street_variants::pop);
+        let base = [front, double];
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -467,6 +475,7 @@ impl crate::Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "land GPU preparation: {validation:?} {oom:?}"

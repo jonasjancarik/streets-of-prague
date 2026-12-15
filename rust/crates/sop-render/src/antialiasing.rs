@@ -37,14 +37,14 @@ pub const PIPELINE_RECIPE_CPU_BYTES: usize = PIPELINE_CPU_DELTA + pipeline::RECI
 // buffers. All families run sequentially, with at most 24 single slots
 // or eight pairs. The browser continues to build on one owner.
 #[cfg(not(target_arch="wasm32"))]
-const STREET_SCRATCH: usize = (street_variants::LANES-1) * pipeline::SCRATCH_BYTES
+pub(crate) const STREET_SCRATCH: usize = (street_variants::LANES-1) * pipeline::SCRATCH_BYTES
     + std::mem::size_of::<[std::sync::OnceLock<Pipeline>;24]>()
     + std::mem::size_of::<[Pipeline;24]>()
     + std::mem::size_of::<[std::sync::OnceLock<[Pipeline;2]>;8]>()
     + std::mem::size_of::<[[Pipeline;2];8]>()
     + street_variants::LANES * 1024; // join handles, error-scope results and queue metadata
 #[cfg(target_arch="wasm32")]
-const STREET_SCRATCH: usize = 0;
+pub(crate) const STREET_SCRATCH: usize = 0;
 pub const COLD_RECIPE_CPU_BYTES: usize = (<crate::Renderer as visit::Visit>::STATIC_SLOTS
     + HEAP_PIPELINE_SLOTS)
     * PIPELINE_RECIPE_CPU_BYTES
