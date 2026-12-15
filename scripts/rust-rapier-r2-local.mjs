@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 export const adaptiveProfile='native_full_city_192_19_adaptive_v1_tiles49';
-export const cache49Profile=p=>p===adaptiveProfile||p==='native_full_city_192_19_cache2048_tiles49';
+export const furnitureProfile='native_full_city_192_20_adaptive_v1_tiles49';
+export const isAdaptive=p=>p===adaptiveProfile||p===furnitureProfile;
+export const cache49Profile=p=>isAdaptive(p)||p==='native_full_city_192_19_cache2048_tiles49';
 
 // Recompute from the adapter snapshot. Never trust a larger declared ceiling
 // or infer a dedicated pool from shared system memory.
@@ -63,7 +65,9 @@ export function scenePropCounts(p,{partial=false}={}){
 export function checkLocalR2(s,{ready=false}={}){
   const p=s.physics;assert(p?.compiled&&p.requested&&p.r2_requested,'actual R2 backend required');
   assert(!p.error&&!p.scene?.fault&&!p.io?.upgrade?.error,'actual R2 fault');
-  const full=p.owner_record_reservation_bytes===19*1024*1024,recordLimit=(full?19:2)*1024*1024;
+  const records=p.memory_profile===furnitureProfile?20:19;
+  const full=p.owner_record_reservation_bytes===records*1024*1024,recordLimit=(full?records:2)*1024*1024;
+  const engineLimit=(full?19:2)*1024*1024;
   const cache49=cache49Profile(p.memory_profile);
   const native=cache49||p.memory_profile==='native_full_city_192_19_cache2048';
   const supplementary=p.supplementary_shape_credit_bytes??0;assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual Native supplementary shape credit');
@@ -71,9 +75,9 @@ export function checkLocalR2(s,{ready=false}={}){
   if(s.brief_owned_drive)assert.equal(s.validation_scope,'praha_parked_owned_drive_v1','unknown partial owner transport');
   if(p.scene)scenePropCounts(p,{partial:s.brief_owned_drive===true});
   const sixTile=full&&p.shape_reservation_limit_bytes===125*1024*1024;
-  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=p.memory_profile===adaptiveProfile?adaptiveMemory(p.io.cpu_admission).cpu:(native?2048:full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
+  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=isAdaptive(p.memory_profile)?adaptiveMemory(p.io.cpu_admission).cpu:(native?2048:full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
   if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=recordLimit,'actual aggregate declared record reservation');
-  if(full){assert.equal(p.shape_reservation_limit_bytes,(native?192:sixTile?125:109)*1024*1024+supplementary,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(native?211:sixTile?144:128)*1024*1024+supplementary,'actual prepaid R2 Scene credit');}
+  if(full){assert.equal(p.shape_reservation_limit_bytes,(native?192:sixTile?125:109)*1024*1024+supplementary,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(native?192+records:sixTile?144:128)*1024*1024+supplementary,'actual prepaid R2 Scene credit');}
   if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');
   if(p.r2?.active){const r=p.r2,e=r.local_envelope,sparse=e?.sparse_contacts===true;assert.equal(e?.scope,sparse?'city_car_union_sparse_contacts_full_scheduled_rail_reserved_services':full?'local_road_police_inspector_full_scheduled_rail_reserved_services':'local_road_police_inspector');
     // Four genuine kinematic rail pieces have separate slots/footprints;
@@ -84,7 +88,7 @@ export function checkLocalR2(s,{ready=false}={}){
     if(full&&e.tram_circulation_places!==undefined){assert.equal(e.ordinary_civilian_places,8);assert.equal(e.tram_circulation_places,8);assert.equal(e.civilian_people,e.fire_driver_places===32?48:16);if(e.fire_driver_places!==undefined)assert.equal(e.fire_driver_places,32);}
     if(full){assert.deepEqual(e.reserved_medical,[4,16]);assert.deepEqual(e.reserved_fire,[4,24]);assert.equal(e.scheduled_tram_parts,1326);}
     if(sparse){assert.equal(e.solver_records,32768);const a=r.sparse_contact_admission;if(a){assert(a.solver<=32768&&a.host<=1653||!p.r2_ready,"sparse contact overflow was not held before solve");}}else assert.equal(e.pair_records,e.car_bodies*(e.car_bodies-1)/2);
-    assert.equal(e.global_city_union,'required_open');assert.equal(r.proxy_slots,e.actors+railParts+airParts);assert(r.known_record_capacity_bytes<recordLimit);assert.equal(r.primitive_shape_capacity_bytes,(e.actors+railParts+airParts+2)*128);assert(p.scene.owned_bytes<recordLimit);
+    assert.equal(e.global_city_union,'required_open');assert.equal(r.proxy_slots,e.actors+railParts+airParts);assert(r.known_record_capacity_bytes<engineLimit);assert.equal(r.primitive_shape_capacity_bytes,(e.actors+railParts+airParts+2)*128);assert(p.scene.owned_bytes<engineLimit);
     if(s.police?.body_presence)assert.equal(r.original_present,s.police.body_presence.original,'Source retirement and real chassis disagree');}
   return s;
 }

@@ -45,7 +45,7 @@ fn cook_worker_bytes(
     );
     Ok(bytes)
 }
-fn record_budget(r2:bool)->usize{if r2{crate::native_physics::R2_OWNER_RECORD_BYTES}else{crate::native_physics::OWNER_RECORD_BYTES}}
+const fn record_budget(r2:bool)->usize{if r2{super::NATIVE_R2_RECORD_BYTES}else{crate::native_physics::OWNER_RECORD_BYTES}}
 fn shape_budget(r2:bool)->usize{scene_reservation(r2)-record_budget(r2)}
 fn scene_limits(r2:bool)->crate::native_physics::Limits{
     crate::native_physics::Limits{props:if r2{crate::native_physics::NATIVE_R2_PROP_CAPACITY}else{crate::native_physics::BASE_PROP_CAPACITY},chunks:if r2{crate::native_physics::NATIVE_R2_SOURCE_CHUNKS}else{crate::native_physics::Limits::default().chunks},shape_bytes:shape_budget(r2),..Default::default()}
@@ -57,12 +57,34 @@ fn source_chunk_record_delta(r2:bool)->usize{
         -Scene::source_chunk_record_capacity_bytes(crate::native_physics::Limits::default().chunks).expect("bounded historical Source item profile")
         +(scene_limits(r2).chunks-crate::native_physics::Limits::default().chunks)*std::mem::size_of::<Option<Ticket>>() // synchronous old-ticket retirement scratch
 }
-const _:()=assert!(super::R2_SCENE_RESERVATION==crate::native_physics::NATIVE_R2_SHAPE_BYTES+crate::native_physics::R2_OWNER_RECORD_BYTES);
+const _:()=assert!(super::R2_SCENE_RESERVATION==crate::native_physics::NATIVE_R2_SHAPE_BYTES+record_budget(true));
 // Persistent full-profile post plan plus its synchronous candidate bank. The
 // historical9-item banks remain inside the original host record category.
 const POST_SOURCE_TILES:usize=crate::native_physics::NATIVE_R2_SOURCE_CHUNKS;
 fn prop_record_delta(r2:bool)->usize{
     Scene::prop_record_capacity_bytes(scene_limits(r2).props).expect("bounded Native prop aggregate")-Scene::prop_record_capacity_bytes(crate::native_physics::BASE_PROP_CAPACITY).expect("historical prop bank")
+}
+// Admission, step checks and observer receipts must price identical banks.
+// In particular native exclusions use all prop slots and all Source chunks.
+fn record_invoice(cols: usize, rows: usize, r2: bool) -> Option<(usize, usize)> {
+    let limits = scene_limits(r2);
+    let host = cols.checked_mul(rows)?
+        .checked_add(scene_inline_bytes())?
+        .checked_add(128 * 1024)?
+        .checked_add(POLICE_SOURCE_RECORD_BYTES)?
+        .checked_add(source_chunk_record_delta(r2))?
+        .checked_add(post_source_record_delta())?
+        .checked_add(prop_record_delta(r2))?;
+    let total = host
+        .checked_add(if r2 { Scene::r2_record_capacity_bytes(limits) } else { 0 })?
+        .checked_add(Scene::step_record_capacity_bytes())?
+        .checked_add(Scene::board_record_capacity_bytes())?
+        .checked_add(Scene::wire_pole_record_capacity_bytes())?
+        .checked_add(Scene::lamp_post_record_capacity_bytes())?
+        .checked_add(Scene::sign_post_record_capacity_bytes())?
+        .checked_add(Scene::shelter_record_capacity_bytes())?
+        .checked_add(Scene::bench_record_capacity_bytes(limits))?;
+    Some((host, total))
 }
 fn post_source_record_delta()->usize{
     2*(POST_SOURCE_TILES-9)*std::mem::size_of::<Option<TileId>>()
@@ -872,8 +894,8 @@ impl State {
         let actual=self._charge.as_ref().map_or(0,|c|c.bytes())+extra;
         if actual!=expected{return Err(("physics.scene_reservation",actual,expected));}
         let map=self.map.as_ref().ok_or(("physics.map",0,1))?;
-        let aggregate=map.cols as usize*map.rows as usize+scene_inline_bytes()+128*1024+POLICE_SOURCE_RECORD_BYTES+source_chunk_record_delta(true)+post_source_record_delta()+prop_record_delta(true)
-            +Scene::r2_record_capacity_bytes(scene_limits(true))+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::wire_pole_record_capacity_bytes()+Scene::lamp_post_record_capacity_bytes()+Scene::sign_post_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default());
+        let (_, aggregate) = record_invoice(map.cols as usize, map.rows as usize, true)
+            .ok_or(("physics.aggregate_owner_records", usize::MAX, record_budget(true)))?;
         if aggregate>record_budget(true){return Err(("physics.aggregate_owner_records",aggregate,record_budget(true)));}
         Ok(())
     }
@@ -1178,17 +1200,11 @@ impl State {
         // All actual consumers preflight before replacing the old CPU owner.
         // The global map/Coverage are shared and separately charged. The actual
         // Scene pin grid and body/chunk/host records fit the declared mode reservation.
-        let records = (index.cols as usize)
-            .checked_mul(index.rows as usize)
-            .and_then(|n| n.checked_add(scene_inline_bytes()))
-            .and_then(|n| n.checked_add(128 * 1024))
-            .and_then(|n|n.checked_add(POLICE_SOURCE_RECORD_BYTES))
-            .and_then(|n|n.checked_add(source_chunk_record_delta(self.r2_requested)))
-            .and_then(|n|n.checked_add(post_source_record_delta()))
-            .and_then(|n|n.checked_add(prop_record_delta(self.r2_requested)))
+        let (records, total) = record_invoice(index.cols as usize, index.rows as usize, self.r2_requested)
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
-        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(scene_limits(self.r2_requested))}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::board_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::wire_pole_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::lamp_post_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::sign_post_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::shelter_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default()))).is_some_and(|n|n<=record_budget(self.r2_requested)),"full local Scene/host/doorstep record reservation limit");
+        let budget = record_budget(self.r2_requested);
+        ensure!(total <= budget, "full local Scene/host/doorstep record reservation limit ({total} > {budget} bytes)");
         ensure!(scope.scene_reservation_bytes()==scene_reservation(self.r2_requested),"Scene mode requires its actual prepaid cache reservation before allocation");
         let Some(charge)=scope.scene_credit(cache)? else{self.ready=false;return Ok(());};
         let assets = Arc::new(bins::Assets::prepare(model)?);
@@ -1756,7 +1772,7 @@ impl State {
         !self.requested || (self.ready && !self.pole_wait && !self.lamp_wait && !self.sign_wait && !self.support_unready && (!self.benches_enabled||(!self.benches_wait&&self.scene.as_deref().is_some_and(Scene::benches_current))))
     }
     pub fn status(&self) -> serde_json::Value {
-        let mut status=serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_deref().map(Scene::r2_status),"trunks":self.scene.as_deref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_deref().map(Scene::step_status),"boards":self.scene.as_deref().map(Scene::board_status),"shelters":self.scene.as_deref().map(Scene::shelter_status),"benches":self.scene.as_deref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes())+self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+scene_inline_bytes()+128*1024+POLICE_SOURCE_RECORD_BYTES+source_chunk_record_delta(self.r2_requested)+post_source_record_delta()+prop_record_delta(self.r2_requested)+if self.r2_requested{Scene::r2_record_capacity_bytes(scene_limits(self.r2_requested))}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::wire_pole_record_capacity_bytes()+Scene::lamp_post_record_capacity_bytes()+Scene::sign_post_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":self.scene.as_deref().map_or(shape_budget(self.r2_requested),|s|s.status().shape_limit_bytes),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|p|p.construction_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_deref().map(Scene::status),"installed":self.scene.as_deref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_deref().map(Scene::poses)});
+        let mut status=serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_deref().map(Scene::r2_status),"trunks":self.scene.as_deref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_deref().map(Scene::step_status),"boards":self.scene.as_deref().map(Scene::board_status),"shelters":self.scene.as_deref().map(Scene::shelter_status),"benches":self.scene.as_deref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes())+self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().and_then(|m|record_invoice(m.cols as usize,m.rows as usize,self.r2_requested)).map(|(_,total)|total),"shape_reservation_limit_bytes":self.scene.as_deref().map_or(shape_budget(self.r2_requested),|s|s.status().shape_limit_bytes),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|p|p.construction_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_deref().map(Scene::status),"installed":self.scene.as_deref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_deref().map(Scene::poses)});
         status["reused_cooks"]=self.reused.into();
         status["warmed_cooks"]=self.warmed.into();
         status["retained_cooks"]=self.reusable.iter().flatten().count().into();

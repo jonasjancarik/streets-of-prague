@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R519 Native host and Scene reservation (15 Dec 2026)
+
+R518 ac4933773 optimized 5d77486e built in 324s. T15 1797294591272-23224 failed at Scene admission before any solve. The expanded furniture bank exceeded the host record partition. R498 had only 532 bytes spare. The same failure reproduced directly in actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice. Configuration, status and scripted checks now share one checked calculation using the real 49-chunk and 160-prop bank instead of default bench limits. The combined 19,936,892 bytes now get a prepaid 20 MiB native partition, leaving the engine-only 19 MiB check, 192 MiB shapes, R1, shared and historical profiles unchanged. Both real Prague Scene modes, coarse startup and charge lifecycle passed (four tests), strict native and observer self-tests passed. R518 cannot be promoted. T15, High and Auto need a new integrated binary.
+
 ## R518 Reflection and sun pass ordering (15 Dec 2026)
 
 Restored main.ts pass order. The river mirror, car probe and wet-street mirror read the preceding directional depth map before the view refreshes it. A charged 80-byte GPU staging buffer publishes its new matrix at that boundary, since Queue writes alone precede all passes. Invalidated pairs read disabled. Removed unrelated road signs from the river-only layer, retaining street and shadow draws. Timestamp samples split river, probe, wet street and sun while preserving aggregate totals. Nine renderer checks, strict native and shared wasm checks and benchmark script syntax passed. Live validation including quality changes remains open.

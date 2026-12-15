@@ -81,6 +81,9 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
         assert!(state.scene.is_some());assert_eq!(state.home,Some(home));assert_eq!(state.epoch,1);assert_eq!(state.source_ground_work_profile(),if r2{sop_world::ground_work::Profile::NativeFullCityCache49}else{sop_world::ground_work::Profile::Shared});
         assert_eq!(cache.counts().cpu_bytes,before,"configure borrows the actual existing mode-sized charge");
         assert_eq!(state.status()["reservation_bytes"],scene_reservation(r2));
+        let (_, total)=record_invoice(index.cols as usize,index.rows as usize,r2).unwrap();
+        assert_eq!(state.status()["aggregate_owner_record_reservation_bytes"],total);
+        assert!(total <= record_budget(r2));
         assert_eq!(state.status()["shape_reservation_limit_bytes"],shape_budget(r2));
         // A genuine cross-tile static Source home is a persistent physics
         // demand, not merely a one-frame cache/view interest.
@@ -118,10 +121,17 @@ fn actual_coarse_vit_home_bootstraps_required_capture_without_solving() {
 #[test]
 fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
-    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,192*1024*1024));
+    assert_eq!((record_budget(true),shape_budget(true)),(20*1024*1024,192*1024*1024));
     assert_eq!(crate::native_physics::R2_SHAPE_BYTES,125*1024*1024,"shared/browser partition is unchanged");
     assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),super::super::R2_SCENE_RESERVATION);
     assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());
+    for mode in [false,true] {
+        let (host, total) = record_invoice(139,105,mode).unwrap();
+        eprintln!("Praha host records r2={mode} host={host} aggregate={total} budget={}",record_budget(mode));
+        assert!(host <= record_budget(false) && total <= record_budget(mode));
+        assert!(record_invoice(usize::MAX, 2, mode).is_none());
+        assert!(record_invoice(usize::MAX, 1, mode).is_none());
+    }
     assert_eq!(scene_limits(false).chunks,9);
     assert_eq!(scene_limits(true).chunks,49);
     assert_eq!(source_chunk_record_delta(false),0);
@@ -130,7 +140,7 @@ fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!(crate::native_wire_poles::State::default().source_wait().len(),49);
     let delta=source_chunk_record_delta(true);
     assert_eq!(delta,Scene::source_chunk_record_capacity_bytes(49).unwrap()-Scene::source_chunk_record_capacity_bytes(9).unwrap()+40*std::mem::size_of::<Option<Ticket>>());
-    assert!(delta>0&&delta<16*1024,"exact typed extra records, inside the unchanged19MiB mode credit");
+    assert!(delta>0&&delta<16*1024,"exact typed extra records, inside the native mode credit");
     eprintln!("Native49 exact Source pin/ticket/chunk record delta={delta}B; current+prior Source epochs each retain their own complete Scene credit");
 }
 #[test]

@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
-import {adaptiveProfile,adaptiveMemory,cache49Profile,checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {adaptiveProfile,furnitureProfile,isAdaptive,adaptiveMemory,cache49Profile,checkLocalR2} from './rust-rapier-r2-local.mjs';
 // Immutable historical partitions and the measured full scheduled-rail R2
 // partition stay explicit. No arbitrary or uncharged Scene is accepted.
 export function sceneBudget(p){
   const cache49=cache49Profile(p.memory_profile),supplementary=p.supplementary_shape_credit_bytes??0;
   assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual supplementary Scene funding');
   const base=p.reservation_bytes-supplementary;
-  assert([64,96,128,144,211].map(n=>n*1024*1024).includes(base),'unknown physics Scene reservation');
+  const current=p.memory_profile===furnitureProfile;
+  assert((current?[212]:[64,96,128,144,211]).map(n=>n*1024*1024).includes(base),'unknown physics Scene reservation');
   assert([p.scene.owned_bytes,p.scene.shape_reservation_bytes].every(n=>Number.isSafeInteger(n)&&n>=0),'invalid physics reservation accounting');
   // Absent metadata belongs to the immutable historical 1 MiB partition.
   const records=p.owner_record_reservation_bytes??1024*1024;
-  const native=base===211*1024*1024;
-  if(native){assert(cache49||p.memory_profile==='native_full_city_192_19_cache2048','unknown Native Scene profile');assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert(p.scene.chunks<=(cache49?49:9),'Native Source item ceiling');assert.equal(p.shape_reservation_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);if(p.io?.cpu_admission?.limit_bytes!==undefined)assert.equal(p.io.cpu_admission.limit_bytes,p.memory_profile===adaptiveProfile?adaptiveMemory(p.io.cpu_admission).cpu:2048*1024*1024);}
-  const full=[128,144,211].map(n=>n*1024*1024).includes(base);
-  assert(full?p.r2_requested&&records===19*1024*1024:records===1024*1024 || (p.reservation_bytes===96*1024*1024 && records===2*1024*1024),'unknown physics owner partition');
-  assert(p.scene.owned_bytes<=records,'physics owner records exceed charged partition');
+  const native=base===(current?212:211)*1024*1024;
+  if(native){assert(cache49||p.memory_profile==='native_full_city_192_19_cache2048','unknown Native Scene profile');assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert(p.scene.chunks<=(cache49?49:9),'Native Source item ceiling');assert.equal(p.shape_reservation_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);if(p.io?.cpu_admission?.limit_bytes!==undefined)assert.equal(p.io.cpu_admission.limit_bytes,isAdaptive(p.memory_profile)?adaptiveMemory(p.io.cpu_admission).cpu:2048*1024*1024);}
+  const full=current||[128,144,211].map(n=>n*1024*1024).includes(base);
+  assert(full?p.r2_requested&&records===(current?20:19)*1024*1024:records===1024*1024 || (p.reservation_bytes===96*1024*1024 && records===2*1024*1024),'unknown physics owner partition');
+  if(current)assert(Number.isSafeInteger(p.aggregate_owner_record_reservation_bytes)&&p.aggregate_owner_record_reservation_bytes>=0&&p.aggregate_owner_record_reservation_bytes<=records,'aggregate native records exceed host partition');
+  assert(p.scene.owned_bytes<=(current?19*1024*1024:records),'physics owner records exceed charged partition');
   if(p.r2?.local_envelope)checkLocalR2({physics:p});
   const shapes=p.reservation_bytes-records;
   assert(p.shape_reservation_limit_bytes===undefined || p.shape_reservation_limit_bytes===shapes,'physics shape partition mismatch');
@@ -45,6 +47,19 @@ export function selfTest(){
       live.io.cpu_admission={limit_bytes:3072*M,source_gpu_profile:'native_full_city_adaptive_v1',source_gpu_profile_bytes:2048*M,
         memory_plan:{shared:true,ram:{total:16384*M,available:7168*M},local:{budget:8192*M,usage:3072*M,dedicated:0},cpu:3072*M,gpu:2048*M}};
       assert.equal(sceneBudget(live),192*M);checkLocalR2({physics:live});
+      const furniture=structuredClone(live);
+      furniture.memory_profile=furnitureProfile;
+      furniture.owner_record_reservation_bytes=20*M;
+      furniture.aggregate_owner_record_reservation_bytes=20*M;
+      furniture.reservation_bytes=212*M;
+      assert.equal(sceneBudget(furniture),192*M);checkLocalR2({physics:furniture});
+      for(const change of [b=>b.memory_profile=adaptiveProfile,b=>b.owner_record_reservation_bytes-=M,
+        b=>b.reservation_bytes-=M,b=>b.aggregate_owner_record_reservation_bytes++]){
+        const bad=structuredClone(furniture);change(bad);
+        assert.throws(()=>sceneBudget(bad));assert.throws(()=>checkLocalR2({physics:bad}));
+      }
+      const engineOver=structuredClone(furniture);engineOver.scene.owned_bytes++;
+      assert.throws(()=>sceneBudget(engineOver));
       for(const mutate of [a=>a.limit_bytes++,a=>a.memory_plan.cpu++,a=>a.source_gpu_profile_bytes++,
         a=>a.memory_plan.shared=false,a=>a.memory_plan.local.usage+=2048*M,a=>a.memory_plan.ram.available--]){
         const bad=structuredClone(live);mutate(bad.io.cpu_admission);
