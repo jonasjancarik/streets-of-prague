@@ -4238,6 +4238,9 @@ impl App {
         if !self.mission_updated && self.missions.is_some() && self.mission_progress.is_some()
             && self.city_crowd.is_some() && self.city_traffic.is_some() && self.city_motion.is_some() {
             self.mission_action(native_mission_host::Action::Update(dt))?;
+            if let Some(runtime) = &mut self.missions {
+                self.ticket_notice.job(runtime.take_banner(), self.pause_menu.status().language);
+            }
             self.mission_updated=true;
         }
         // The last real job/Brigade/Fire reference releases its same inert leased
@@ -5187,6 +5190,7 @@ impl App {
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
                 },native_mission_host::TourResources {sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage }})?;
+                self.ticket_notice.job(runtime.take_banner(), self.pause_menu.status().language);
                 self.mission_updated=true;
             }
             if cycle_consumers {
@@ -5247,6 +5251,7 @@ impl App {
                                     tracing::error!(%error,"mission update before body contacts failed");
                                     native_motion_bridge::Error::BeforeContacts
                                 })?;
+                                self.ticket_notice.job(runtime.take_banner(), self.pause_menu.status().language);
                                 self.mission_updated=true;
                             }
                             #[cfg(feature="rapier-physics")]

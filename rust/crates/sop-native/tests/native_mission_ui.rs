@@ -818,6 +818,31 @@ fn pedestrian_briefing_is_one_actual_line_one_ack_and_never_completes_from_readi
     assert_eq!(m.snapshot().state, taxi::State::Offer);
 }
 #[test]
+fn parcel_card_counts_final_metres_without_granting_a_handoff() {
+    let foot = pedestrian_offer();
+    let classic = offer_family("Újezd", "Karlovo náměstí", taxi::Family::Courier);
+    let mut h = hud::State::default();
+    let mut s = on();
+    s.steps = 3;
+    for step in 0..3 {
+        s.step = Some(step);
+        for (plan, parcel) in [(foot.plan(), step != 0), (classic.plan(), false)] {
+            for (d, close, ordinary) in [
+                (0.,0,0), (0.01,1,0), (2.79,3,0), (2.8,3,0), (4.9,5,0),
+                (5.,5,10), (11.01,12,10), (19.9,20,20), (20.,20,20), (21.1,20,20)
+            ] {
+                let mut i = input(&s, plan, Lang::En);
+                i.target = Some([d,0.]);
+                let rows = h.rows(i).unwrap();
+                let metres = if parcel {close} else {ordinary};
+                assert!(rows[4].split(" - ").any(|part|part==format!("{metres} m")), "{}", rows[4]);
+                assert!(rows[6].is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn pedestrian_cards_use_source_goals_explicit_handoff_and_same_family_cache_identity() {
     let foot = pedestrian_offer();
     let p = foot.plan().unwrap();

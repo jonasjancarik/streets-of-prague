@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R692 Show Source job results and count the final parcel metres (15 Dec 2026)
+
+All three native scheduler update paths consume one real BannerDone or BannerFailed. Preserve the plan family across stop, paid amount, existing six-second card and silent interruptions. The ordinary street banner now shows the localized title and award for all nine families or the alert reason for 3.5 seconds. Foot delivery cards use ceil metres below 20 m on both handoff steps even before interaction is possible, without changing reachability.
+
+40 focused owner and notice checks passed including real cargo reward order, one optional hospital inventory ignored. 18 UI checks passed including both close approaches, briefing and vehicle controls. Native strict passed. Live EN/CZ timing, interrupted jobs and delivery journey pending.
+
 ## R691 Sample vehicle texture levels at Source texel centres (15 Dec 2026)
 
 Tram, bus, ambulance and fire mips now follow Three WebGPUTexturePassUtils destination centres even at 56×9 and 7×1. Share the tunnel filter, reuse a 256-entry linear decoder, copy uniform taps directly and borrow the first bus image. Unchanged full mip counts, padded edges and upload budgets.

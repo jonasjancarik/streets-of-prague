@@ -999,6 +999,9 @@ fn run_physical_pipeline(missing_cargo: bool) {
                 _ => {}
             }
         }
+        assert_eq!(runtime.take_banner(), rewarded.map(|paid|
+            crate::native_mission_runtime::JobBanner::Done(tm::Family::Taxi, paid)));
+        assert_eq!(runtime.take_banner(), None);
         source_events.extend(e);
         if rewarded.is_some() {
             break;

@@ -337,17 +337,7 @@ impl State {
             }
             MissionState::On => {
                 let family = k.family.ok_or(Error::Invalid)?;
-                let title = match family {
-                    Family::Tram=>text(k.lang,"Tram shift","Směna v tramvaji"),
-                    Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
-                    Family::Ambulance=>text(k.lang,"Patient run","Převoz pacienta"),
-                    Family::Fire=>text(k.lang,"Fire call","Výjezd k požáru"),
-                    Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
-                    Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
-                    Family::Fetch => text(k.lang, "Bring a car", "Přivez auto"),
-                    Family::Wreck => text(k.lang, "Settle a debt", "Vyrovnat dluh"),
-                    Family::Getaway=>text(k.lang,"Getaway","Útěk"),
-                };
+                let title = title(k.lang, family);
                 self.scratch[0].push_str(title);
                 let step = k.step.ok_or(Error::Invalid)?;
                 if family == Family::Tour {
@@ -630,7 +620,12 @@ impl Cache {
                     return Err(Error::Invalid);
                 }
                 let d = distance(i.me[0] - target[0], i.me[1] - target[1]);
-                Some(if d < 1000. {
+                // missions.ts checks the step's handoff, not whether its
+                // action is already reachable. Never show 0 m on approach.
+                let parcel = pedestrian && s.step.is_some_and(|step| step >= s.steps - 2);
+                Some(if parcel && d < 20. {
+                    (false, d.ceil() as u64)
+                } else if d < 1000. {
                     (false, (js_round(d / 10.) * 10.) as u64)
                 } else {
                     (true, fixed1(d / 1000.))
@@ -721,7 +716,21 @@ fn fixed1(n: f64) -> u64 {
     let rem = m & ((1_u128 << shift) - 1);
     (whole + u128::from(rem >= (1_u128 << (shift - 1)))) as u64
 }
-fn failure(lang: Lang, f: Failure) -> &'static str {
+pub(crate) fn title(lang: Lang, family: Family) -> &'static str {
+    match family {
+        Family::Tram=>text(lang,"Tram shift","Směna v tramvaji"),
+        Family::Taxi => text(lang, "Taxi fare", "Taxikaření"),
+        Family::Ambulance=>text(lang,"Patient run","Převoz pacienta"),
+        Family::Fire=>text(lang,"Fire call","Výjezd k požáru"),
+        Family::Courier => text(lang, "Courier run", "Kurýrní zásilka"),
+        Family::Tour => text(lang, "Sightseeing tour", "Vyhlídková jízda"),
+        Family::Fetch => text(lang, "Bring a car", "Přivez auto"),
+        Family::Wreck => text(lang, "Settle a debt", "Vyrovnat dluh"),
+        Family::Getaway=>text(lang,"Getaway","Útěk"),
+    }
+}
+
+pub(crate) fn failure(lang: Lang, f: Failure) -> &'static str {
     match f {
         Failure::PassengerKnocked => text(
             lang,

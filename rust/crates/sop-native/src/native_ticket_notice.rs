@@ -6,6 +6,25 @@ use sop_core::money::{PidRide, PidState, TicketKind};
 
 pub(crate) use crate::native_banner::TicketNotice;
 impl TicketNotice {
+    pub fn job(&mut self, event: Option<crate::native_mission_runtime::JobBanner>, lang: Lang) {
+        use crate::native_mission_hud::{failure, title};
+        use crate::native_mission_runtime::JobBanner;
+        use std::fmt::Write;
+        let cs = lang == Lang::Cs;
+        match event {
+            Some(JobBanner::Done(family, paid)) => {
+                self.show(if cs { "Hotovo · " } else { "Job done · " });
+                write!(self.text, "{}: +{}", title(lang, family), sop_core::money::kc(paid, cs)).unwrap();
+            }
+            Some(JobBanner::Failed(reason)) => {
+                self.show(if cs { "Nepovedlo se · " } else { "Job failed · " });
+                self.text.push_str(failure(lang, reason));
+                self.left = 3.5;
+                self.style = Banner::Alert;
+            }
+            None => {}
+        }
+    }
     pub fn inspection(&mut self, pending: &mut crate::native_police::inspector::notice::Notice, lang: Lang) {
         use crate::native_police::inspector::notice::Notice;
         let cs = lang == Lang::Cs;
@@ -159,6 +178,38 @@ impl TicketNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_notifications_keep_source_titles_amounts_and_alert_order() {
+        use crate::native_mission_runtime::JobBanner::{Done, Failed};
+        use sop_core::taxi_mission::{Failure, Family::*};
+        let mut banner = TicketNotice::default();
+        for (family, en, cs) in [
+            (Taxi,"Taxi fare","Taxikaření"), (Courier,"Courier run","Kurýrní zásilka"),
+            (Tram,"Tram shift","Směna v tramvaji"), (Fire,"Fire call","Výjezd k požáru"),
+            (Ambulance,"Patient run","Převoz pacienta"), (Fetch,"Bring a car","Přivez auto"),
+            (Tour,"Sightseeing tour","Vyhlídková jízda"), (Wreck,"Settle a debt","Vyrovnat dluh"),
+            (Getaway,"Getaway","Útěk")
+        ] {
+            for (lang, expected) in [(Lang::En, format!("Job done · {en}: +12,345 Kč")),
+                (Lang::Cs, format!("Hotovo · {cs}: +12 345 Kč"))] {
+                banner.job(Some(Done(family, 12345.)), lang);
+                assert_eq!(banner.picture().unwrap().text(), expected);
+                assert_eq!(banner.style, Banner::Normal);
+                assert_eq!(banner.left, 2.6);
+            }
+        }
+        banner.job(Some(Failed(Failure::FireExploded)), Lang::Cs);
+        banner.advance(1.);
+        banner.job(None, Lang::En);
+        assert_eq!(banner.picture().unwrap().text(), "Nepovedlo se · Auto vybuchlo dřív, než se ho podařilo uhasit");
+        assert_eq!(banner.left, 2.5);
+        assert_eq!(banner.style, Banner::Alert);
+        banner.job(Some(Failed(Failure::Timeout)), Lang::En);
+        assert_eq!(banner.message(), Some("Job failed · You ran out of time"));
+        banner.advance(3.5);
+        assert!(banner.picture().is_none());
+    }
 
     #[test]
     fn fast_ride_arrival_uses_unscaled_seconds_and_yields_to_the_next_banner() {

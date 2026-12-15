@@ -234,7 +234,14 @@ struct View {
     target: Option<[f64; 2]>,
     handoff: Option<Availability>,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum JobBanner {
+    Done(core::Family, f64),
+    Failed(core::Failure),
+}
+
 pub struct NativeMissionRuntime {
+    banner: Option<JobBanner>,
     epoch: u64,
     scope: Scope,
     sequence: u64,
@@ -452,6 +459,7 @@ impl NativeMissionRuntime {
             hud: Default::default(),
             prepared: None,
             lang,
+            banner: None,
             note: None,
             run: None,
             view: None,
@@ -547,6 +555,9 @@ impl NativeMissionRuntime {
     }
     pub fn courier_done(&self) -> Option<f64> {
         self.scheduler.courier_done()
+    }
+    pub(crate) fn take_banner(&mut self) -> Option<JobBanner> {
+        self.banner.take()
     }
     pub fn plan(&self) -> Option<&Plan> {
         self.scheduler.plan()
@@ -723,6 +734,7 @@ impl NativeMissionRuntime {
         }
         if c.vehicle==Some(Vehicle::Fire)&&c.car.as_ref().is_none_or(|a|!matches!(a.key,Key::City(_))||!sop_core::traffic::CityVehicle::supported_fire_body(a.car)){return Err(Error::Invalid("Fire job needs actual occupied canonical engine"));}
         self.sequence += 1;
+        self.banner = None;
         self.awaiting = true;
         self.last_error = None;
         Ok(())
@@ -794,6 +806,8 @@ impl NativeMissionRuntime {
         self.require_fetch(fetch_cars.is_some()||c.cargo.fetch_ready())?;
         self.begin(c)?;
         let input = c.input();
+        // Source stops the run before notifying the player, losing the title.
+        let family = self.plan().map(Plan::family);
         let mut earn = None;
         let result = {
             let mut host = Adapter {
@@ -817,7 +831,20 @@ impl NativeMissionRuntime {
             };
             self.scheduler.update(dt, input, &mut host, wallet)
         };
-        self.finish(c, result, earn, foot)
+        self.finish(c, result, earn, foot)?;
+        // Only actual banner events count. The six-second card also covers
+        // silent failures (hospital/arrest), refusal and giving up.
+        for event in self.scheduler.events() {
+            match *event {
+                CoreEvent::BannerDone { paid } => {
+                    let job = family.ok_or(Error::Invalid("completion without job"))?;
+                    self.banner = Some(JobBanner::Done(job, paid));
+                }
+                CoreEvent::BannerFailed(reason) => self.banner = Some(JobBanner::Failed(reason)),
+                _ => {}
+            }
+        }
+        Ok(())
     }
     pub fn key<G: Ground>(
         &mut self,
@@ -1214,6 +1241,7 @@ impl NativeMissionRuntime {
             return Ok(false);
         }
         self.sequence += 1;
+        self.banner = None;
         self.awaiting = true;
         self.last_error = None;
         Ok(self.dialog.handle(key))
@@ -1370,6 +1398,7 @@ impl NativeMissionRuntime {
         self.epoch = next_epoch;
         self.scope = Scope(Arc::new(()));
         self.sequence = 0;
+        self.banner = None;
         self.events.clear();
         self.awaiting = false;
         self.last_error = None;
