@@ -84,6 +84,24 @@ fn held_frame_save_preserves_the_original_ticket_until_simulation_expires_it() {
 }
 
 #[test]
+fn unwinding_worker_preserves_the_document_and_releases_manual_and_exit_writes() {
+    let mut session = Session::new(Some(PathBuf::from("unused")));
+    let prior = Arc::new(capture(&game()));
+    session.base = Some(prior.clone());
+    for slot in ["hand:9", "auto"] {
+        let job = session.begin(index(),
+            Session::snapshot(5., &game(), &progress(), "#a03f3f", 7).unwrap(),
+            Some(slot.into())).unwrap();
+        let receipt = job.run_with(|_| panic!("injected save adapter unwind"));
+        assert_eq!(receipt.slot, slot);
+        let (saved, retired) = session.finish(receipt);
+        assert!(!saved && retired.is_none() && !session.busy());
+        assert_eq!(session.completed, 0);
+        assert!(Arc::ptr_eq(session.base.as_ref().unwrap(), &prior));
+    }
+}
+
+#[test]
 fn storage_exhaustion_preserves_last_successful_write_and_allows_retry() {
     use std::io::ErrorKind;
     let mut session = Session::new(Some(PathBuf::from("unused")));

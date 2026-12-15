@@ -88,7 +88,8 @@ fn explicit_export_is_bound_to_context_and_one_write_with_no_profile_changes() {
         } else {
             assert!(matches!(c.payload, Payload::Exported(Ok(()))));
         }
-        state.ack(c, 7, &profile);
+        let effect = state.ack(c, 7, &profile);
+        assert_eq!(matches!(effect, Effect::WriteFailed), exists);
         assert!(!state.busy());
         assert!(state.is_open());
         assert_eq!(

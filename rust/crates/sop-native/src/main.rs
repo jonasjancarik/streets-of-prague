@@ -2194,7 +2194,10 @@ impl App {
         self.runtime.spawn_blocking(move || {
             let _ = proxy.send_event(Event::SaveCatalog(
                 serial,
-                saves::catalog::read_with_language(&root, &area, language),
+                std::panic::catch_unwind(|| saves::catalog::read_with_language(&root, &area, language))
+                    .unwrap_or_else(|_| saves::catalog::Catalog {
+                        entries: Vec::new(), language: None, issue: Some(saves::catalog::Issue::Read),
+                    }),
             ));
         });
         Ok(())
@@ -2244,7 +2247,9 @@ impl App {
                 self.saved_io = Some((serial, Operation::Deleting));
                 let proxy = self.proxy.clone();
                 self.runtime.spawn_blocking(move || {
-                    let result = saves::catalog::remove(&root, &slot).map_err(|e| e.to_string());
+                    let result = std::panic::catch_unwind(|| saves::catalog::remove(&root, &slot))
+                        .map_err(|_| "saved game deletion worker failed".to_owned())
+                        .and_then(|result| result.map_err(|e| e.to_string()));
                     let _ = proxy.send_event(Event::SaveDeleted(serial, result));
                 });
             }
@@ -5918,6 +5923,7 @@ impl App {
         self.exit_requested = false;
         self.exit_write_started = false;
         self.game.paused = self.exit_previous_pause;
+        if let Some(stream) = &mut self.streaming { stream.start_navigation(&self.runtime, &self.proxy); }
         self.keys.clear();
         self.keyboard_keys.clear();
         self.pad.suspend();self.street_touch.cancel();
@@ -5934,8 +5940,19 @@ impl App {
             self.pad.focus_lost();
         }
     }
+    // A profile completion can start a follow-up read (e.g. after deletion).
+    // Only resume once the original worker and every successor have drained.
+    fn resume_profile_exit(&mut self, event_loop: &ActiveEventLoop) {
+        if self.exit_requested && !self.exit_write_started && !self.saves.busy()
+            && self.saved_io.is_none() && !self.transfer.busy()
+        {
+            self.exit_requested = false;
+            self.game.paused = self.exit_previous_pause;
+            self.request_exit(event_loop);
+        }
+    }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
-        if self.exit_after_source.is_some() {
+        if self.exit_requested || self.exit_after_source.is_some() {
             return;
         }
         // Pausing or retiring navigation here would strand the current credit.
@@ -5956,18 +5973,13 @@ impl App {
             return;
         }
         self.cancel_auto_quality_for_exit();
-        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
-        if self.transfer.busy() {
-            self.transfer.cancel_read();
+        // A cancelled read still owns its worker until its matching receipt.
+        self.transfer.cancel_read();
+        if self.transfer.busy() || self.saved_io.is_some() {
+            self.exit_previous_pause = self.game.paused;
             self.exit_requested = true;
             self.game.paused = true;
             self.clear_play_input();
-            return;
-        }
-        // A preview/result is uncommitted UI. Retire it before the ordinary
-        // final save; an actual write above must still acknowledge first.
-        self.transfer.cancel_read();
-        if self.exit_requested {
             return;
         }
         if self.menu_loading
@@ -11707,6 +11719,7 @@ impl ApplicationHandler<Event> for App {
                 if self.saved_io == Some((serial, native_saved_games::Operation::Reading)) {
                     self.saved_io = None;
                     self.saved_games.install(catalog);
+                    self.resume_profile_exit(event_loop);
                 }
             }
             Event::SaveTransfer(completion) => {
@@ -11722,12 +11735,14 @@ impl ApplicationHandler<Event> for App {
                         self.saved_games
                             .report(native_saved_games::Notice::WriteFailed);
                         tracing::warn!(%error,"saved game deletion failed");
+                        if self.exit_requested { self.cancel_exit(); }
                     } else {
                         self.saved_games.report(native_saved_games::Notice::Deleted);
                         if let Err(error) = self.refresh_saved_catalog() {
                             self.saved_games
                                 .report(native_saved_games::Notice::ReadFailed);
                             tracing::warn!(%error,"saved games refresh unavailable");
+                            if self.exit_requested { self.cancel_exit(); }
                         }
                     }
                 }
@@ -12236,21 +12251,13 @@ impl ApplicationHandler<Event> for App {
             Event::NavigationMetadata(finished) => {
                 if let Some(stream) = &mut self.streaming {
                     stream.complete_navigation(*finished);
-                    if self.exit_requested {
-                        stream.cancel_navigation();
-                    } else {
-                        stream.start_navigation(&self.runtime, &self.proxy);
-                    }
+                    if !self.exit_requested { stream.start_navigation(&self.runtime, &self.proxy); }
                 }
             }
             Event::NavigationMetadataFailed(key, error) => {
                 if let Some(stream) = &mut self.streaming {
                     stream.navigation_worker_failed(key, error);
-                    if self.exit_requested {
-                        stream.cancel_navigation();
-                    } else {
-                        stream.start_navigation(&self.runtime, &self.proxy);
-                    }
+                    if !self.exit_requested { stream.start_navigation(&self.runtime, &self.proxy); }
                 }
             }
             Event::StreamWater(done)=>{if let Some(stream)=&mut self.streaming && let Err(error)=stream.complete_water(*done){tracing::debug!(%error,"retired water completion");}}
@@ -13413,7 +13420,12 @@ impl ApplicationHandler<Event> for App {
     fn device_event(&mut self,_:&ActiveEventLoop,_:winit::event::DeviceId,event:winit::event::DeviceEvent){
         if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
     }
-    fn exiting(&mut self,_:&ActiveEventLoop){self.release_look();}
+    fn exiting(&mut self,_:&ActiveEventLoop){
+        // A rejected final write returns to the same live city.
+        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
+        if let Some(stream) = &mut self.streaming { stream.cancel_navigation(); }
+        self.release_look();
+    }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.check_look();
         self.idle_cursor();

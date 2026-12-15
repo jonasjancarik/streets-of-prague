@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R698 Drain profile operations before the final save and surface failed writes (16 Dec 2026)
+
+Closing while listing saved games or deleting a manual slot waits through the matching completion and any successor refresh before requesting the final save. A failed deletion, committed import or export cancels closing and keeps the actual failure visible. Repeated close requests cannot start a second final write. Final cancellation no longer retires shared-bike loading or discards navigation requests. Listing, deletion and save workers now report an unwind instead of stranding the owner. Prior document and slot survive failed writes.
+
+Strict native passed. The native sweep passed 84 and the overlapping transfer host sweep 72 in sandbox. Both hit access denied on unreadable-slot replacement. That single case passed in both binaries under ordinary Windows permissions. Additional staged Jiráskův most restore passed. Live close during list refresh, deletion and writes, including unsuccessful final save and resumed play, remains open.
+
 ## R697 Share vehicle depth pipelines and separate lamp casters from sunlight (16 Dec 2026)
 
 R694 High recorded 619/438/516/755/500/369 ms in police, heavy, ambulance, fire, bus and tram GPU preparation respectively. Within each device preparation the two same-vertex, same-cull body variants now share one depth pipeline. Tram shares body with fleet, keeping two-sided glass separate. Bus captions reuse the identical blended glass colour state in their original draw order. Source car.ts puts vehicle pages on the lamp layer, webgpu/lampShadows.ts excludes transparent draws. Bus, heavy, ambulance and fire lamp depth now exclude glass, with directional glass unchanged. Separate bus boards and beacons.ts lights have neither caster flag and no longer stamp depth. All visible draws, poses and clocks remain.

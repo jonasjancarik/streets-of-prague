@@ -92,6 +92,7 @@ impl Destination {
 }
 pub enum Effect {
     None,
+    WriteFailed,
     Imported(String),
     ChooseDestination(Destination),
 }
@@ -312,13 +313,14 @@ impl State {
                     self.last_imported_slot = Some(slot.clone());
                     Effect::Imported(slot)
                 } else {
-                    Effect::None
+                    Effect::WriteFailed
                 }
             }
             Payload::Exported(result) => {
                 self.flow = None;
+                let failed = result.is_err();
                 self.panel.report_export(result);
-                Effect::None
+                if failed { Effect::WriteFailed } else { Effect::None }
             }
             Payload::Cancelled(_) => {
                 self.flow = None;
@@ -481,7 +483,7 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        for kind in [Kind::ImportRead, Kind::Exported] {
+        for kind in [Kind::ImportRead, Kind::Committed, Kind::Exported] {
             let mut state = State::default();
             if kind == Kind::ImportRead {
                 state.panel.begin_read(true);
@@ -498,11 +500,13 @@ mod tests {
             let c = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
             assert!(matches!(
                 c.payload,
-                Payload::ImportRead(Err(Error::Read)) | Payload::Exported(Err(Error::Write))
+                Payload::ImportRead(Err(Error::Read)) | Payload::Exported(Err(Error::Write)) | Payload::Committed(Err(Error::Write))
             ));
-            state.ack(c, 1, Path::new("unused-profile"));
+            let effect = state.ack(c, 1, Path::new("unused-profile"));
+            assert_eq!(matches!(effect, Effect::WriteFailed), kind != Kind::ImportRead);
             assert!(!state.busy());
-            assert!(state.is_open());
+            // Only a real preview confirmation puts the import panel into Writing.
+            if kind != Kind::Committed { assert!(state.is_open()); }
         }
     }
 }

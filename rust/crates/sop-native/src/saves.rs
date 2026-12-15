@@ -387,16 +387,22 @@ impl Session {
 }
 impl WriteJob {
     pub fn run(self) -> Written {
-        let result = (|| -> Result<Arc<SaveData>> {
-            let data = self.capture()?.patched([persistence::SavePatch::set(
+        self.run_with(|job| {
+            let data = job.capture()?.patched([persistence::SavePatch::set(
                 &["season"],
-                serde_json::json!(self.snapshot.progress.season_day),
+                serde_json::json!(job.snapshot.progress.season_day),
             )])?;
             let encoded = persistence::encode(&data)?;
-            let mut storage = FileStorage::open(&self.root)?;
-            storage.set_item(&persistence::key(&self.slot), &encoded)?;
+            let mut storage = FileStorage::open(&job.root)?;
+            storage.set_item(&persistence::key(&job.slot), &encoded)?;
             Ok(Arc::new(data))
-        })();
+        })
+    }
+    fn run_with(self, write: impl FnOnce(&Self) -> Result<Arc<SaveData>>) -> Written {
+        // An unwinding adapter must still release the event thread's busy
+        // flag via the normal failed receipt. Never claim a successful write.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(&self)))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("save worker failed")));
         Written {
             car_key: self.snapshot.car.as_ref().map(|c| c.key),
             slot: self.slot,

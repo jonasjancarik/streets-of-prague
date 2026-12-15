@@ -156,15 +156,17 @@ impl App {
             .context("native profile is off")?;
         let effect = self.transfer.ack(completion, self.scene_epoch, &profile);
         if self.exit_requested {
-            self.transfer.cancel_read();
-            if !self.transfer.busy() {
-                self.exit_requested = false;
-                self.request_exit(event_loop);
+            if matches!(effect, native_save_transfer_host::Effect::WriteFailed) {
+                // Leave the actual write result on screen for acknowledgement.
+                self.cancel_exit();
+            } else {
+                self.transfer.cancel_read();
+                self.resume_profile_exit(event_loop);
             }
             return Ok(());
         }
         match effect {
-            native_save_transfer_host::Effect::None => {}
+            native_save_transfer_host::Effect::None | native_save_transfer_host::Effect::WriteFailed => {}
             native_save_transfer_host::Effect::Imported(slot) => {
                 tracing::debug!(%slot,"imported new manual save");
                 self.refresh_saved_catalog()?;
