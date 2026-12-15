@@ -632,7 +632,7 @@ impl City {
                     drop(v);
                     Ok(())
                 },
-                |_,_,_,_,_|Ok(true),
+                |_,_,_,_,_,_|Ok(true),
             ).map_err(|error|life_error.or(people_error).or(bus_error).map_or_else(||anyhow::Error::from(error),|error|error.context("actual Source city life")))?;
             let original_boundary=original_retirement.is_some();
             if let Some(proof)=original_retirement.as_ref(){

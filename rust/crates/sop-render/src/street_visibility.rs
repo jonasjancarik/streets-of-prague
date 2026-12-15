@@ -426,6 +426,26 @@ fn nearby(eye: Eye, [x, y]: [f64; 2]) -> bool {
 // 2 windows (2.6 MB), 1.3 MB ray distances, 25 retained tiles plus
 // scratch and pending (1.7 MB), worker stack, weak headers and queues.
 pub const RESERVE: usize = 9 * 1024 * 1024;
+// The Source predictor is useful for moving eyes. On pause there is no
+// further simulated travel. Finish one exact sweep even if the last moving
+// prediction landed just inside the normal 10 cm re-request threshold.
+fn target_eye(eye: Eye, velocity: Eye, lag: f64, paused: bool) -> Eye {
+    if paused {
+        eye
+    } else {
+        std::array::from_fn(|i| eye[i] + velocity[i] * lag)
+    }
+}
+fn same_request(asked: Option<Eye>, predicted: Eye, paused: bool) -> bool {
+    asked.is_some_and(|a| {
+        if paused {
+            a == predicted
+        } else {
+            (predicted[0] - a[0]).hypot(predicted[1] - a[1]) <= 0.1
+                && (predicted[2] - a[2]).abs() <= RISE * 0.25
+        }
+    })
+}
 pub(crate) struct State {
     grids: Vec<Grid>,
     raster: Option<Raster>,
@@ -479,7 +499,7 @@ impl State {
             _loan: loan,
         })
     }
-    fn update(&mut self, eye: Eye, pages: &Pages) {
+    fn update(&mut self, eye: Eye, pages: &Pages, paused: bool) {
         let now = Instant::now();
         if let Ok(w) = self
             .rx
@@ -502,7 +522,7 @@ impl State {
                 self.velocity = [0.; 3];
             }
         }
-        let predicted: Eye = std::array::from_fn(|i| eye[i] + self.velocity[i] * self.lag);
+        let predicted = target_eye(eye, self.velocity, self.lag, paused);
         let old = self.grids.len();
         self.grids
             .retain(|g| nearby(eye, g.origin) && current(pages, &g.key));
@@ -553,10 +573,7 @@ impl State {
             self.grids.push(self.raster.take().unwrap().grid);
             self.asked = None;
         }
-        if self.asked.is_some_and(|a| {
-            (predicted[0] - a[0]).hypot(predicted[1] - a[1]) <= 0.1
-                && (predicted[2] - a[2]).abs() <= RISE * 0.25
-        }) {
+        if same_request(self.asked, predicted, paused) {
             return;
         }
         if self.grids.is_empty() {
@@ -707,6 +724,28 @@ mod tests {
         w
     }
     #[test]
+    fn paused_eye_converges_on_the_cold_stationary_sweep() {
+        let eye = [-4191.991964286077, 2247.928935359434, 14.196802421686249];
+        let velocity = [0.6, -0.4, 0.2];
+        let moving = target_eye(eye, velocity, 0.08, false);
+        assert!(same_request(Some(moving), eye, false));
+        let frozen = target_eye(eye, velocity, 0.08, true);
+        assert!(!same_request(Some(moving), frozen, true));
+        assert!(same_request(Some(frozen), eye, true));
+        assert!(!same_request(None, eye, true));
+        let a = street(moving);
+        let b = street(frozen);
+        let cold = street(target_eye(eye, [0.; 3], 0.05, false));
+        assert_ne!(a.seen, b.seen);
+        assert_eq!(b.seen, cold.seen);
+        assert_eq!(b.blocks, cold.blocks);
+        assert!(!same_request(
+            Some(eye),
+            [eye[0] + 0.11, eye[1], eye[2]],
+            false
+        ));
+    }
+    #[test]
     fn source_edge_rays_whole_window_match() {
         // Node executing src/occlusionSweep.ts on these strips, openings and
         // low walls. Include negative and exact-boundary eye coordinates.
@@ -750,10 +789,37 @@ mod tests {
 }
 
 impl crate::Renderer {
+    /// Snapshot of the worker used by the real main pass. Only report
+    /// convergence once every current nearby raster and reply is installed.
+    pub fn street_sweep_status(&self, camera: sop_core::Camera) -> Option<([f64; 3], usize, bool)> {
+        let state = self.street_visibility.as_ref()?;
+        let w = state.usable(&self.pages, camera.eye)?;
+        let eye = [camera.eye[0], -camera.eye[2], camera.eye[1]];
+        let settled = state.raster.is_none()
+            && state.spare.is_some()
+            && state.asked == Some(eye)
+            && w.eye == eye
+            && state.grids.iter().all(|g| current(&self.pages, &g.key))
+            && self.pages.iter().all(|(ticket, page)| {
+                if !page.renderable() || state.grids.iter().any(|g| g.key.0 == *ticket) {
+                    return true;
+                }
+                let Some(world) = page.landmark_world.as_ref().and_then(Weak::upgrade) else {
+                    return true;
+                };
+                let [tile] = world.tiles.as_slice() else {
+                    return true;
+                };
+                let [x, y, r, b] = tile.metadata.r#box;
+                !is_tile([x, y, r, b]) || !nearby(eye, [x, y])
+            });
+        Some((w.eye, w.sources.len(), settled))
+    }
     pub fn prepare_street_visibility<T>(
         &mut self,
         camera: sop_core::Camera,
         cache: &sop_world::streaming::Cache<T>,
+        paused: bool,
     ) {
         if !camera.eye.iter().all(|v| v.is_finite()) {
             return;
@@ -773,7 +839,11 @@ impl crate::Renderer {
                 .map(Box::new);
         }
         if let Some(state) = self.street_visibility.as_mut() {
-            state.update([camera.eye[0], -camera.eye[2], camera.eye[1]], &self.pages);
+            state.update(
+                [camera.eye[0], -camera.eye[2], camera.eye[1]],
+                &self.pages,
+                paused,
+            );
         }
     }
 }

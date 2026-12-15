@@ -76,7 +76,7 @@ pub(crate) struct State {
     pub gpu_error: Option<String>,
     gpu_attempt: Option<sop_render::RendererOwner>,
     pub credit: Option<Prefix>,
-    pub cannon_credit:Option<Prefix>,
+    pub cannon_credit:Option<(Prefix,bool)>,
     pub knocked:u64,
     pub waits: RefCell<Waits>,
     epoch: Option<u32>,

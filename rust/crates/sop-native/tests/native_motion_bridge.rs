@@ -817,6 +817,54 @@ fn standing_contact(kind: &str) {
     assert!(bridge.fault().is_none());
 }
 
+#[cfg(feature="rapier-physics")]
+#[test]
+fn pavement_departure_moves_the_same_lease_without_a_stale_wheel_picture() {
+    use sop_core::{support::Support,traffic::{ParkedCar,PavementRun,Traffic,source_constructor_profile},vehicle::FourWheelClass};
+    let source:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    let mut graph=DriveGraph::default();
+    let _batch=graph.add_batch(serde_json::from_value(source["raws"].clone()).unwrap()).unwrap();
+    let edge=graph.edges().iter().find(|e|e.path().length()>50.).unwrap().clone();
+    let p=edge.path().at(10.);
+    for (class,pictured) in [(FourWheelClass::Van,true),(FourWheelClass::Hatch,false)] {
+        let ids=CityIds::new_with_parked_pool(graph.budget(),1024,2416,1).unwrap();
+        let pool=ids.parked_pool().unwrap();
+        let mut count=pool.reserve_capacity(1).unwrap();
+        let(profile,paint)=source_constructor_profile(class,&mut||0.5).unwrap();
+        let car=Car::from_profile(profile,p.x+p.ang.sin()*3.,p.y-p.ang.cos()*3.,p.ang).unwrap();
+        let mut support=Support::default();
+        assert!(support.restore_surface(car.x,car.y,0,0.));
+        let transform=sop_core::presentation::car_transform(&car,&support,&Flat).unwrap();
+        let mut parked=ParkedCar::from_prepared(&pool,&mut count,car,support,paint).unwrap();
+        parked.publish_source_loose().unwrap();
+        let id=parked.id();
+        let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();
+        let mut bridge=NativeMotionBridge::new(graph.budget()).unwrap();
+        let mut traffic=Traffic::new(&graph,ids.clone(),Default::default()).unwrap();
+        let run=PavementRun::choose(parked.car(),edge.clone(),10.,&mut||0.).unwrap().unwrap();
+        let proof=parked.prepare_activation(graph.budget()).unwrap();
+        let vehicle=parked.activate(proof).unwrap_or_else(|_|panic!("activation"));
+        motion.insert_source_parked(2,vehicle,&pool,&Flat).map_err(|e|e.error).unwrap();
+        if pictured{bridge.publish_parked_picture(&motion,id,transform).unwrap();}
+        let car=&motion.vehicle(id).unwrap().car;
+        let before=[car.x,car.y,car.h,car.vx,car.vy,car.w];
+        let adoption=traffic.prepare_pavement(&graph,&pool,id,car,&run,&mut||0.5).unwrap();
+        let foreign=CityIds::new_with_parked_pool(graph.budget(),1024,2416,1).unwrap();
+        assert!(bridge.take_pavement_vehicle(&mut motion,id,&foreign.parked_pool().unwrap()).is_err());
+        assert_eq!(bridge.loose_poses().len(),usize::from(pictured));
+        assert!(motion.vehicle(id).is_some());
+        let departing=bridge.take_pavement_vehicle(&mut motion,id,&pool).unwrap();
+        traffic.adopt_pavement(departing,adoption).unwrap();
+        bridge.refresh_loose_wheel_pictures(&motion).unwrap();
+        assert!(bridge.loose_poses().is_empty()&&motion.vehicle(id).is_none());
+        let a=&traffic.agents()[0];
+        let c=&a.vehicle().car;
+        assert_eq!([c.x,c.y,c.h,c.vx,c.vy,c.w],before);
+        assert!(a.on_pavement()&&a.vehicle().id()==id&&ids.is_live(id));
+        assert_eq!(pool.active(),1);
+    }
+}
+
 #[test]
 fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     use native_player_vehicle::NativePlayerVehicle;

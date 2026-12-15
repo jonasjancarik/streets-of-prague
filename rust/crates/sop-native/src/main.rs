@@ -4248,7 +4248,7 @@ impl App {
                 native_city_continuation::Phase::PlayerAir=>{anyhow::ensure!(self.player_air.effects.as_ref().is_some_and(|p|p.epoch==self.scene_epoch&&p.dt==dt),"actual aircraft Source continuation credit");None}
                 native_city_continuation::Phase::Police=>{anyhow::ensure!(self.police.owner.as_ref().is_some_and(|p|p.air_credit_matches(self.scene_epoch,dt)),"Police Source continuation fixed credit");self.police.navigation_scope}
                 native_city_continuation::Phase::Brigade=>{let prefix=self.fire.credit.context("Fire continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Fire Source continuation fixed credit");None}
-                native_city_continuation::Phase::Cannon=>{let prefix=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
+                native_city_continuation::Phase::Cannon=>{let (prefix,_)=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
                 native_city_continuation::Phase::Refuse=>{let prefix=self.refuse.credit.context("Refuse continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Refuse Source fixed credit");self.refuse.navigation_scope}
                 native_city_continuation::Phase::Medical=>{let prefix=self.medical.credit.context("medical continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"medical Source continuation fixed credit");None}
                 native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Contacts|native_city_continuation::Phase::Fires|native_city_continuation::Phase::Population=>{let prefix=&self.contact_prefix.as_ref().context("actual contact continuation payload absent")?.frame;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"actual contact Source fixed credit");Some(prefix.scope)}
@@ -4840,11 +4840,12 @@ impl App {
             let (Some(assets),Some(fires),Some(sources),Some(crowd))=(&self.fire.assets,&mut self.fire.fires,&mut self.fire.sources,&mut self.city_crowd)else{anyhow::bail!("Cannon actual precredited owners missing");};
             let stamp=motion.source_frame_stamp().context("Cannon Source stamp")?;
             let conditions=sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false};
-            let prefix=self.fire.cannon_credit.unwrap_or(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,centre,radius,conditions});
+            // A readiness yield retries the same Source water application, including its original button sample.
+            let (prefix,water_held)=self.fire.cannon_credit.unwrap_or_else(||(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,centre,radius,conditions},self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF)||self.street_touch.water()));
             anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt&&prefix.stamp==stamp,"actual Cannon fixed prefix");
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
-            let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.visibility_loss,self.scene_epoch,stamp,dt,self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF),&mut self.fire.knocked,&mut random)?;
-            if !complete {self.fire.cannon_credit=Some(prefix);self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Cannon});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_cannon_source_support"));return Ok(());}
+            let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.visibility_loss,self.scene_epoch,stamp,dt,water_held,&mut self.fire.knocked,&mut random)?;
+            if !complete {self.fire.cannon_credit=Some((prefix,water_held));self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Cannon});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_cannon_source_support"));return Ok(());}
             if cannon_resume{self.fire.cannon_credit=None;self.city_continuation=None;}
         }
         let mut refuse_people=self.refuse.owner.as_deref_mut().map(|owner|native_refuse::People{owner,world:&world});
@@ -5585,10 +5586,10 @@ impl App {
                 else{if referenced{return Err(sop_core::network::NetworkError::Invalid("Source semantic retirement owner absent"));}drop(vehicle);Ok(())}
             };
             let platforms=self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?;
-            let mut pavement=|life:&native_traffic::CityLife,rng:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut sop_core::traffic::Traffic,available:usize|{
+            let mut pavement=|life:&native_traffic::CityLife,rng:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut sop_core::traffic::Traffic,available:usize,bridge:&mut native_motion_bridge::NativeMotionBridge|{
                 let physics=life_physics.borrow();
                 let context=native_parking_context::DepartureContext{loose_original:bodies.body(native_motion::Key::Foreground).filter(|_|!(bodies.game().driving&&bodies.controlled_key()==native_motion::Key::Foreground)).map(|b|b.car),epoch:self.scene_epoch,stream,ground:&world,lamps:&self.street_lamps,signals:self.signal_head_placement.as_ref(),physics:&physics,stops:platforms};
-                life_parking.borrow_mut().on_pavement_life(life,actual,motion,graph,&world,at,available,rng,&mut|x,y|(x-centre[0]).hypot(y-centre[1])<=radius,&context)
+                life_parking.borrow_mut().on_pavement_life(life,actual,motion,bridge,graph,&world,at,available,rng,&mut|x,y|(x-centre[0]).hypot(y-centre[1])<=radius,&context)
                     .map_err(|error|{tracing::error!(%error,"actual pavement departure");sop_core::network::NetworkError::Invalid("actual pavement departure")})
             };
             let pending=if let Some(bus)=&mut self.bus_service.owner {
@@ -9546,6 +9547,7 @@ impl App {
         }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
         let touch_overlay=self.touch_overlay();
+        let transport_buttons=self.touch_transport(touch_overlay);
         let touch_foot=touch_overlay.is_some() && self.transit_on_foot();
         let touch_taxi=(touch_foot && self.options.rapier_r2 && self.city_traffic.is_some()
             && (self.options.buses||self.options.trams||self.options.funiculars||self.options.ferries))
@@ -9637,7 +9639,7 @@ impl App {
         if render_life_size && !self.options.no_street_culling && !self.metro_trip.active()
             && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
             let _phase=native_cpu_phase("street_visibility");
-            gpu.renderer.prepare_street_visibility(camera,&stream.cache);
+            gpu.renderer.prepare_street_visibility(camera,&stream.cache,self.game.paused);
         }
         let progress_hud = self.progress.hud();
         if !self.game.paused && !self.photo.active() {
@@ -9798,6 +9800,9 @@ impl App {
         // live departures while the same nearby handoff owns the key.
         let tram_board = self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
         let board = (page_sign.is_some() || tram_board).then_some((tram_board, self.tram_service.wait_scale));
+        let mut touch_tram=false;
+        let mut touch_bus=false;
+        let boat_near=!g.driving&&native_interaction::street_level(g)&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some());
         let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && board.is_some()) {
             self.boarding_hint.clear();
             parcel.write_action(&mut self.boarding_hint, passenger_hud.lang, passenger_hud.pad);
@@ -9809,16 +9814,23 @@ impl App {
                     let owner = self.bus_service.owner.as_ref()?;
                     let id = owner.boardable(g, self.city_traffic.as_ref()?, &gpu.renderer).ok()??;
                     let line = owner.assets.service.lines.get(owner.route_of(id)?)?;
+                    touch_bus=true;
                     Some((&line.reference, &line.destination))
                 },
                 || {
                     let owner = self.tram_service.owner.as_ref()?;
                     let actor = owner.service.actor(owner.boardable(g)?)?;
                     let line = owner.service.line_for(actor);
+                    touch_tram=true;
                     Some((&line.reference, line.headsign(owner.service.front(actor))))
                 })
         } else { None };
-        let touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,handoff,door,touch_foot,touch_taxi);
+        let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,handoff,touch_bus||touch_tram,touch_foot,touch_taxi);
+        transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
+        if touch_foot && boarding && !handoff {
+            if touch_bus {touch_buttons.action=Some(sop_render::street_touch::Action::Ride);}
+            else if boat_near {touch_buttons.action=Some(sop_render::street_touch::Action::Enter);}
+        }
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
@@ -9923,7 +9935,7 @@ impl App {
                 pointer_layout = gpu.renderer.hud_layout();
             }
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.boats.active()||(!g.driving&&native_interaction::street_level(g)&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.boats.active()||boat_near{if let Some(rows)=self.boats.rows(&world,g,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.ferries.active()||(!g.driving&&native_interaction::street_level(g)&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Ferry,passenger_hud.decision.is_some());}
         } else if self.funicular.active()||(!g.driving&&native_interaction::street_level(g)&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);
@@ -10571,6 +10583,8 @@ impl App {
             value["metro_trip"] = self.metro_trip_status();value["heavy_roads"]=self.heavy_road_status();
             value["lane_assist"] = self.lane_assist.status();
             value["street_touch"]=self.street_touch.status();
+            value["street_sweep"]=self.gpu.as_ref().and_then(|gpu|gpu.renderer.street_sweep_status(self.camera?))
+                .map(|(eye,tiles,settled)|serde_json::json!({"eye":eye,"tiles":tiles,"settled":settled})).unwrap_or_default();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true,

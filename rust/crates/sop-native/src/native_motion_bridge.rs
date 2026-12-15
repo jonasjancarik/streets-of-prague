@@ -193,6 +193,14 @@ impl NativeMotionBridge {
         let v=motion.vehicle(id).ok_or(Error::Ownership)?;if !v.source_parked_origin()||self.poses.iter().any(|p|p.id==id)||self.cycle_poses.iter().any(|p|p.id==id){return Err(Error::Ownership);}let c=&v.car;let mut paint=native_traffic::paint(v.paint()).map_err(Error::Traffic)?;if c.burnt==Some(true){paint[3]=2.;}let height=v.support.height.ok_or(Error::Pose)?;
         match c.kind(){VehicleKind::FourWheel(_)=>{if !self.parked_picture_room(1,0)?{return Err(Error::Limit);}self.poses.push(Pose{id,class:c.four_wheel().ok_or(Error::Pose)?.class,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,braking:c.braking,angular_velocity:c.w,loose:true,broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:native_traffic::WheelPicture::from_car(c),transform});},VehicleKind::TwoWheel(kind)=>{if !self.parked_picture_room(0,1)?{return Err(Error::Limit);}self.cycle_poses.push(CyclePose{id,kind,courier:c.courier,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:true,braking:c.braking,transform,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()});}}Ok(())
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn take_pavement_vehicle(
+        &mut self, motion: &mut NativeMotion, id: CityActorId, pool: &sop_core::city_identity::CityIds,
+    ) -> Result<sop_core::traffic::CityVehicle, Error> {
+        motion.parked_handback_ready(id).map_err(Error::Motion)?;
+        self.retire_source_loose_picture(motion,id,pool)?;
+        motion.retire_mission_loose(id).map_err(Error::Motion)
+    }
     pub fn parked_handback_picture_ready(&self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_picture_room(0,0)?;motion.parked_handback_ready(id).map_err(Error::Motion)?;if self.cycle_poses[..self.traffic_cycles].iter().any(|p|p.id==id){return Err(Error::Sequence);}Ok(())}
     pub fn handback_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_handback_picture_ready(motion,id)?;self.poses.retain(|p|p.id!=id);self.cycle_poses.retain(|p|p.id!=id);Ok(())}
     /// Called while the real Source lease and its issuer are still borrowed.
@@ -640,7 +648,7 @@ impl NativeMotionBridge {
         ) -> Result<bool, NetworkError>,
         on_bus_refill:Option<&mut native_traffic::BusRefillFn<'_>>,
         on_retired:&mut dyn FnMut(sop_core::traffic::CityVehicle)->Result<(),NetworkError>,
-        mut before_life:impl FnMut(&native_traffic::CityLife,&mut dyn FnMut()->f64,&mut NativeMotion,&mut sop_core::traffic::Traffic,usize)->Result<bool,NetworkError>,
+        mut before_life:impl FnMut(&native_traffic::CityLife,&mut dyn FnMut()->f64,&mut NativeMotion,&mut sop_core::traffic::Traffic,usize,&mut Self)->Result<bool,NetworkError>,
     ) -> Result<Option<native_traffic::Population>, Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -648,8 +656,13 @@ impl NativeMotionBridge {
         if self.pending.is_some() || motion.frame_pending() {
             return Err(Error::Sequence);
         }
-        let motion=std::cell::RefCell::new(motion);
-        let mut before=|life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,random:&mut dyn FnMut()->f64,available:usize|before_life(life,random,&mut motion.borrow_mut(),traffic,available);
+        // Both sequential Population callbacks transfer the same Motion lease
+        // and its accepted picture. Neither callback owns a second roster.
+        let owners=std::cell::RefCell::new((motion,&mut *self));
+        let mut before=|life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,random:&mut dyn FnMut()->f64,available:usize|{
+            let (motion,bridge)=&mut *owners.borrow_mut();
+            before_life(life,random,motion,traffic,available,bridge)
+        };
         let result = traffic
             .finish_population_polling(
                 population,
@@ -659,7 +672,10 @@ impl NativeMotionBridge {
                 random,
                 admission,
                 ready,
-                &mut |life, random, traffic| on_city_life(life, random, &mut motion.borrow_mut(), traffic,self),
+                &mut |life, random, traffic| {
+                    let (motion,bridge)=&mut *owners.borrow_mut();
+                    on_city_life(life, random, motion, traffic,bridge)
+                },
                 on_bus_refill,
                 on_retired,
                 &mut Some(&mut before),

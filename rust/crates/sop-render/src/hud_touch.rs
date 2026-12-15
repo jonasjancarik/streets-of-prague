@@ -9,6 +9,7 @@ pub struct Layout {
     pub centre: Point,
     pub radius: f64,
     pub pedals: bool,
+    pub passenger: bool,
     pub stick_only: bool,
     toggle: Option<Rect>,
     gas: Rect,
@@ -44,6 +45,17 @@ pub enum Action {
     CancelTaxi,
     Horn,
     Bell,
+    HoldWait,
+    Fast,
+    TakeTram,
+    TakeBus,
+    Ticket,
+    Fine,
+    Doors,
+    Request,
+    Requested,
+    Beacon,
+    Water,
 }
 impl Action {
     fn text(self, cs: bool) -> &'static str {
@@ -60,6 +72,17 @@ impl Action {
             Self::CancelTaxi => ("CANCEL TAXI", "ZRUŠIT TAXI"),
             Self::Horn => ("HORN", "KLAKSON"),
             Self::Bell => ("BELL", "ZVONEK"),
+            Self::HoldWait => ("HOLD TO WAIT", "PODRŽET A ČEKAT"),
+            Self::Fast => ("HOLD TO SPEED UP", "PODRŽET A ZRYCHLIT"),
+            Self::TakeTram => ("TAKE OVER THE TRAM", "PŘEVZÍT TRAMVAJ"),
+            Self::TakeBus => ("TAKE OVER THE BUS", "PŘEVZÍT AUTOBUS"),
+            Self::Ticket => ("BUY A TICKET", "KOUPIT JÍZDENKU"),
+            Self::Fine => ("PAY THE FINE", "ZAPLATIT POKUTU"),
+            Self::Doors => ("DOORS", "DVEŘE"),
+            Self::Request => ("REQUEST STOP", "PŘÍŠTÍ ZASTÁVKA"),
+            Self::Requested => ("STOP REQUESTED", "ZASTAVÍME"),
+            Self::Beacon => ("BLUE LIGHTS", "MAJÁKY"),
+            Self::Water => ("WATER CANNON", "VODNÍ DĚLO"),
         };
         if cs { cz } else { en }
     }
@@ -70,6 +93,7 @@ pub struct Buttons {
     pub jump: bool,
     pub taxi: Option<Action>,
     pub horn: Option<Action>,
+    pub transport: [Option<Action>; 3],
 }
 impl Layout {
     fn buttons(self, b: Buttons) -> impl Iterator<Item = (Action, Rect)> {
@@ -79,19 +103,37 @@ impl Layout {
         } else {
             self.gas.3
         };
+        // CSS t-right stacks from the bottom. The invisible foot action
+        // still reserves its slot, so a moving offer cannot shift Jump.
+        let slot_count = 1
+            + usize::from(b.jump)
+            + usize::from(b.taxi.is_some())
+            + b.transport.iter().flatten().count();
+        let gap = if bottom < 80. && slot_count >= 3 {
+            2.
+        } else {
+            10.
+        };
         let height = if self.size[1] as f64 / self.scale <= 460. {
-            44.
+            44_f64
         } else {
             52.
+        }
+        .min((bottom + gap - 6.) / slot_count as f64 - gap);
+        let mut y = bottom;
+        let mut row = move |action: Option<Action>, w: f64, keep: bool| {
+            let rect = Rect(right - w, y - height, right, y);
+            if keep || action.is_some() {
+                y -= height + gap;
+            }
+            action.map(|a| (a, rect))
         };
-        let above = bottom - height - 10.;
         [
-            b.action
-                .map(|a| (a, Rect(right - 150., bottom - height, right, bottom))),
-            b.jump
-                .then_some((Action::Jump, Rect(right - 96., above - 52., right, above))),
-            b.taxi
-                .map(|a| (a, Rect(right - 144., above - 114., right, above - 62.))),
+            row(b.transport[0].filter(|a| *a == Action::Beacon), 166., false),
+            row(b.transport[1].filter(|a| *a == Action::Water), 166., false),
+            row(b.action, if self.passenger { 176. } else { 150. }, true),
+            row(b.jump.then_some(Action::Jump), 96., false),
+            row(b.taxi, 144., false),
             b.horn.map(|a| {
                 (
                     a,
@@ -103,10 +145,13 @@ impl Layout {
                     ),
                 )
             }),
+            row(b.transport[2], 176., false),
+            row(b.transport[0].filter(|a| *a != Action::Beacon), 176., false),
+            row(b.transport[1].filter(|a| *a != Action::Water), 176., false),
         ]
         .into_iter()
         .flatten()
-        .filter(|(_, r)| r.1 >= 0.)
+        .filter(|(_, r)| r.1 >= 0. && r.3 - r.1 >= 15.)
     }
     pub fn hit(self, p: Point, b: Buttons) -> Option<Target> {
         self.buttons(b)
@@ -135,6 +180,7 @@ impl Layout {
             centre: [28. + radius, h - 28. - radius],
             radius,
             pedals,
+            passenger: false,
             stick_only: false,
             toggle: None,
             gas: Rect(split, top, right, bottom),
@@ -171,6 +217,9 @@ impl Layout {
                 return Some(Target::Pedals);
             }
         }
+        if self.passenger {
+            return None;
+        }
         let [w, h] = self.size.map(|v| v as f64 / self.scale);
         Rect(0., 0.45 * h, 0.5 * w, h)
             .contains(p)
@@ -198,6 +247,8 @@ pub struct Picture {
     pub aircraft: bool,
     pub buttons: Buttons,
     pub horn: bool,
+    pub fast: bool,
+    pub water: bool,
     pub cs: bool,
 }
 const PAPER: [f32; 3] = [0.925, 0.894, 0.839];
@@ -244,7 +295,9 @@ impl Paint<'_> {
         }
         let ink = if down { DARK } else { PAPER };
         let cells = text.chars().count() as f64;
-        let unit = 2_f64.min((r - l - 8.) / (6. * cells - 1.));
+        let unit = 2_f64
+            .min((r - l - 8.) / (6. * cells - 1.))
+            .min((b - t - 2.) / 11.);
         let x = (l + r - unit * (6. * cells - 1.)) / 2.;
         for (i, c) in text.chars().enumerate() {
             for (row, bits) in glyph(c).rows().into_iter().enumerate() {
@@ -262,9 +315,9 @@ impl Paint<'_> {
 impl State {
     fn append_touch(&mut self, p: Picture) -> bool {
         let l = p.layout;
-        // Three rings, eight two-quad buttons and at most 72 nine-row
+        // Three rings, eleven two-quad buttons and at most 128 nine-row
         // glyphs. Refuse the whole picture before touching the paid Vec.
-        let room = 3 * 40 * 6 + 96 + 72 * 9 * 5 * 6;
+        let room = 3 * 40 * 6 + 132 + 128 * 9 * 5 * 6;
         if !self.valid
             || self.placement.is_some()
             || self.extent != (l.size[0], l.size[1])
@@ -276,22 +329,24 @@ impl State {
             out: &mut self.vertices,
             scale: l.size.map(|v| 2. * l.scale / v as f64),
         };
-        let origin = p.origin.unwrap_or(l.centre);
-        paint.ring(origin, l.radius, 0., DARK, 0.48);
-        paint.ring(
-            origin,
-            l.radius,
-            l.radius - 2.,
-            PAPER,
-            if p.origin.is_some() { 1. } else { 0.46 },
-        );
-        paint.ring(
-            [origin[0] + p.push[0] * 48., origin[1] - p.push[1] * 48.],
-            30.,
-            0.,
-            PAPER,
-            0.84,
-        );
+        if !l.passenger {
+            let origin = p.origin.unwrap_or(l.centre);
+            paint.ring(origin, l.radius, 0., DARK, 0.48);
+            paint.ring(
+                origin,
+                l.radius,
+                l.radius - 2.,
+                PAPER,
+                if p.origin.is_some() { 1. } else { 0.46 },
+            );
+            paint.ring(
+                [origin[0] + p.push[0] * 48., origin[1] - p.push[1] * 48.],
+                30.,
+                0.,
+                PAPER,
+                0.84,
+            );
+        }
         if l.pedals {
             if !l.stick_only {
                 paint.button(
@@ -331,7 +386,9 @@ impl State {
             let horn = matches!(button, Action::Horn | Action::Bell);
             paint.button(
                 rect,
-                horn && p.horn,
+                horn && p.horn
+                    || matches!(button, Action::HoldWait | Action::Fast) && p.fast
+                    || button == Action::Water && p.water,
                 p.buttons.action == Some(button),
                 button.text(p.cs),
             );
@@ -418,6 +475,88 @@ mod tests {
         }
     }
     #[test]
+    fn published_transport_and_service_rows_stay_inside_compact_layouts() {
+        for size in [[240, 180], [360, 240], [360, 300], [960, 640], [1920, 1280]] {
+            for dpr in [1., 1.5, 2.] {
+                for (passenger, pedals, buttons, count) in [
+                    (
+                        true,
+                        false,
+                        Buttons {
+                            action: Some(Action::Request),
+                            transport: [
+                                Some(Action::Fast),
+                                Some(Action::TakeTram),
+                                Some(Action::Fine),
+                            ],
+                            ..Default::default()
+                        },
+                        4,
+                    ),
+                    (
+                        false,
+                        true,
+                        Buttons {
+                            action: Some(Action::Exit),
+                            horn: Some(Action::Horn),
+                            transport: [Some(Action::Beacon), Some(Action::Water), None],
+                            ..Default::default()
+                        },
+                        4,
+                    ),
+                    (
+                        false,
+                        true,
+                        Buttons {
+                            action: Some(Action::Exit),
+                            horn: Some(Action::Bell),
+                            transport: [None, Some(Action::Doors), None],
+                            ..Default::default()
+                        },
+                        3,
+                    ),
+                    (
+                        false,
+                        false,
+                        Buttons {
+                            action: Some(Action::Enter),
+                            taxi: Some(Action::CancelTaxi),
+                            jump: true,
+                            transport: [Some(Action::HoldWait), None, Some(Action::Fine)],
+                            ..Default::default()
+                        },
+                        5,
+                    ),
+                ] {
+                    let mut l = Layout::new(size, dpr, pedals).unwrap();
+                    if buttons.horn == Some(Action::Horn) {
+                        l = l.vehicle(false);
+                    }
+                    l.passenger = passenger;
+                    assert_eq!(l.buttons(buttons).count(), count);
+                    for (a, Rect(x, y, r, b)) in l.buttons(buttons) {
+                        assert!(
+                            x >= 0.
+                                && y >= 0.
+                                && r * l.scale <= size[0] as f64
+                                && b * l.scale <= size[1] as f64
+                        );
+                        for point in [
+                            [x + 1., y + 1.],
+                            [(x + r) * 0.5, (y + b) * 0.5],
+                            [r - 1., b - 1.],
+                        ] {
+                            assert_eq!(l.hit(point, buttons), Some(Target::Button(a)));
+                        }
+                    }
+                    if passenger {
+                        assert_eq!(l.hit(l.centre, buttons), None);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn thumb_tail_fits_without_changing_text_offer_or_capacity() {
         let mut s = State::new();
         for size in [[360, 300], [960, 640], [1920, 1280]] {
@@ -442,6 +581,8 @@ mod tests {
                         ..Default::default()
                     },
                     horn: false,
+                    fast: false,
+                    water: false,
                     cs,
                 };
                 assert!(s.append_touch(p));

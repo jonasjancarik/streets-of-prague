@@ -2,6 +2,7 @@
 //! and pedal state is merged with the normal keyboard and gamepad controls.
 #[path = "native_touch_camera.rs"]
 mod camera;
+use crate::native_fares::Seat as Fare;
 use crate::{App, native_pointer::Panel};
 use sop_app::{mvp::TouchPhase as Phase, touch::Raw};
 use sop_render::street_touch::{Action, Buttons, Layout, Picture, Point, Target};
@@ -10,23 +11,13 @@ pub(super) fn buttons(
     surface: Option<Surface>,
     prompt: Option<crate::native_game_hud::FootPrompt>,
     handoff: bool,
-    board: Option<&str>,
+    door: bool,
     foot: bool,
     taxi: Option<bool>,
 ) -> Buttons {
     use crate::native_game_hud::FootPrompt;
     match surface.map(|s| s.seat) {
         Some(Seat::Street) if foot => {
-            let door = board.is_some_and(|s| {
-                [
-                    "E GET ON THE ",
-                    "X GET ON THE ",
-                    "E NASTOUPIT DO LINKY ",
-                    "X NASTOUPIT DO LINKY ",
-                ]
-                .iter()
-                .any(|prefix| s.starts_with(prefix))
-            });
             let action = if handoff {
                 Some(Action::Deliver)
             } else if door {
@@ -52,6 +43,7 @@ pub(super) fn buttons(
                     }
                 }),
                 horn: None,
+                transport: [None; 3],
             }
         }
         Some(seat @ (Seat::Car(_) | Seat::Tram | Seat::Aircraft)) => Buttons {
@@ -74,6 +66,9 @@ enum Seat {
     Car(u64),
     Aircraft,
     Tram,
+    Rider(Fare),
+    Taxi,
+    Boat,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Surface {
@@ -221,7 +216,7 @@ impl State {
         if air && let Some(a) = raw.merge(Default::default(), false, 0., 0.).aim {
             merged.throttle = a.mag;
         }
-        merged.run |= self.assist;
+        merged.run |= self.assist || self.down(Action::Fast);
         merged
     }
     fn pressed(&self, id: u64) -> Option<Action> {
@@ -230,11 +225,32 @@ impl State {
             _ => None,
         })
     }
+    fn retain_holds(&mut self, buttons: Buttons) {
+        for slot in &mut self.fingers {
+            if let Some(Finger {
+                target: Target::Button(a @ (Action::Fast | Action::HoldWait | Action::Water)),
+                ..
+            }) = slot
+                && !buttons.transport.contains(&Some(*a))
+            {
+                *slot = None;
+            }
+        }
+    }
+    pub(super) fn water(&self) -> bool {
+        self.down(Action::Water)
+    }
+    pub(super) fn waiting(&self) -> bool {
+        self.down(Action::HoldWait)
+    }
     pub(super) fn horn(&self) -> bool {
+        self.down(Action::Horn)
+    }
+    fn down(&self, a: Action) -> bool {
         self.fingers
             .iter()
             .flatten()
-            .any(|f| f.target == Target::Button(Action::Horn))
+            .any(|f| f.target == Target::Button(a))
     }
     pub(super) fn draw(
         &mut self,
@@ -245,6 +261,7 @@ impl State {
     ) {
         self.sync(surface);
         let Some(s) = surface else { return };
+        self.retain_holds(buttons);
         let [gas, brake, hand] = self.pedals();
         let p = Picture {
             layout: s.layout,
@@ -257,6 +274,8 @@ impl State {
             aircraft: s.seat == Seat::Aircraft,
             buttons,
             horn: self.horn(),
+            fast: self.down(Action::Fast) || self.waiting(),
+            water: self.water(),
             cs,
         };
         if r.street_touch(p) {
@@ -270,14 +289,159 @@ impl State {
         let raw = self.raw();
         serde_json::json!({"visible":self.published.is_some(),"contacts":self.fingers.iter().flatten().count(),
             "stick":self.push,"pedal":raw.pedal,"handbrake":raw.brake,
-            "horn":self.horn(),"action":self.buttons.action.map(|a|format!("{a:?}")),
+            "horn":self.horn(),"fast":self.down(Action::Fast),"wait":self.waiting(),"transport":self.buttons.transport.map(|a|a.map(|b|format!("{b:?}"))),"action":self.buttons.action.map(|a|format!("{a:?}")),
             "stick_only":raw.stick_only,"assist":self.assist,
             "scale":self.published.map(|s|s.layout.scale),"hardware_qualified":false})
     }
 }
+#[derive(Default)]
+pub(super) struct Transport {
+    primary: Option<Action>,
+    fare: Option<Action>,
+    takeover: Option<Action>,
+    doors: bool,
+    beacon: bool,
+    water: bool,
+    fast: bool,
+    coming: bool,
+}
+impl Transport {
+    pub(super) fn attach(self, b: &mut Buttons, board: bool, foot: bool) {
+        if b.action != Some(Action::Deliver) {
+            b.action = self.primary.or(b.action);
+        }
+        if self.beacon {
+            b.transport = [
+                Some(Action::Beacon),
+                self.water.then_some(Action::Water),
+                None,
+            ];
+            return;
+        }
+        b.transport = [
+            if self.fast {
+                Some(Action::Fast)
+            } else if foot && (board || self.coming) {
+                Some(Action::HoldWait)
+            } else {
+                None
+            },
+            self.takeover.or(self.doors.then_some(Action::Doors)),
+            self.fare,
+        ];
+    }
+}
+impl Seat {
+    fn fare(self) -> Option<Fare> {
+        match self {
+            Self::Street => Some(Fare::Street),
+            Self::Rider(s) => Some(s),
+            _ => None,
+        }
+    }
+}
 impl App {
+    fn fare_button(&self, seat: Seat) -> Option<Action> {
+        let s = seat.fare()?;
+        if self.fare_visible(s, true) {
+            Some(Action::Fine)
+        } else if self.fare_visible(s, false) {
+            Some(Action::Ticket)
+        } else {
+            None
+        }
+    }
+    pub(super) fn touch_transport(&self, s: Option<Surface>) -> Transport {
+        let Some(s) = s else {
+            return Transport::default();
+        };
+        let mut t = Transport {
+            fare: self.fare_button(s.seat),
+            fast: s.layout.passenger,
+            ..Default::default()
+        };
+        match s.seat {
+            Seat::Street => {
+                t.coming = self.taxi.coming();
+                if self.platform_eligible()
+                    && self
+                        .city_traffic
+                        .as_ref()
+                        .and_then(|a| self.taxi.marker(a, &self.game))
+                        .is_some_and(|m| m.near)
+                {
+                    t.primary = Some(Action::Enter);
+                } else if self.platform_eligible() {
+                    let p = [self.game.walker.x, self.game.walker.y];
+                    if self.funicular.boardable(p, false).is_some()
+                        || self.ferries.near(p, false).is_some()
+                    {
+                        t.primary = Some(Action::Ride);
+                    }
+                }
+            }
+            Seat::Boat | Seat::Taxi => t.primary = Some(Action::Exit),
+            Seat::Rider(Fare::Bus) => {
+                t.takeover = Some(Action::TakeBus);
+                t.primary = Some(Action::Exit);
+            }
+            Seat::Rider(Fare::Tram) => {
+                if self.tram_service.takeover.is_none()
+                    && self.tram_service.takeover_requested.is_none()
+                {
+                    t.takeover = Some(Action::TakeTram);
+                }
+                if let Some(o) = self.tram_service.owner.as_ref() {
+                    t.primary = if o.can_leave().unwrap_or(false) {
+                        Some(Action::Exit)
+                    } else if let Ok((next, n)) = o.ride.upcoming(&o.service) {
+                        Some(if n > 0 && o.ride.destination == Some(next[0]) {
+                            Action::Requested
+                        } else {
+                            Action::Request
+                        })
+                    } else {
+                        None
+                    };
+                }
+            }
+            Seat::Rider(Fare::Ferry) => {
+                t.primary = self
+                    .ferries
+                    .owner
+                    .as_ref()
+                    .and_then(|o| o.me.and_then(|id| o.pose(id)))
+                    .is_some_and(|p| p.stop.is_some())
+                    .then_some(Action::Exit)
+            }
+            Seat::Rider(Fare::Funicular) => {
+                t.primary = self
+                    .funicular
+                    .owner
+                    .rider
+                    .is_some_and(|id| self.funicular.owner.poses[id].stop.is_some())
+                    .then_some(Action::Exit)
+            }
+            Seat::Tram => t.doors = true,
+            Seat::Car(_) if self.player_vehicle.city_id().is_some() => {
+                use sop_core::traffic::CityVehicle as City;
+                let c = &self.game.car;
+                t.doors = self.options.stop_waiting
+                    && City::supported_bus_body(c)
+                    && self.stop_waiting.driven_stop(c).is_some();
+                t.water = City::supported_fire_body(c);
+                t.beacon = c.burnt != Some(true)
+                    && (t.water
+                        || City::supported_ambulance_body(c)
+                        || City::supported_police_body(c));
+            }
+            _ => {}
+        }
+        t
+    }
     fn touch_camera_frame(&self) -> Option<camera::Frame> {
-        if self.pointer_panel() != Panel::None
+        let panel = self.pointer_panel();
+        if !(panel == Panel::None || panel == Panel::Taxi && self.taxi.riding())
             || self.game.paused
             || !self.overhead_input_available()
             || self.photo.active()
@@ -312,12 +476,29 @@ impl App {
             .is_some_and(|o| o.driving())
         {
             Seat::Tram
+        } else if self.boats.active() {
+            Seat::Boat
+        } else if self.taxi.riding() {
+            Seat::Taxi
+        } else if self.tram_service.active() {
+            Seat::Rider(Fare::Tram)
+        } else if self.bus_service.active() {
+            Seat::Rider(Fare::Bus)
+        } else if self.funicular.active() {
+            Seat::Rider(Fare::Funicular)
+        } else if self.ferries.active() {
+            Seat::Rider(Fare::Ferry)
         } else if self.surface_ride() && !self.boats.active() {
             return None;
         } else {
             Seat::Street
         };
-        let layout = Layout::new(frame.size, frame.dpr, seat != Seat::Street)?;
+        let mut layout = Layout::new(
+            frame.size,
+            frame.dpr,
+            matches!(seat, Seat::Car(_) | Seat::Aircraft | Seat::Tram),
+        )?;
+        layout.passenger = matches!(seat, Seat::Rider(_) | Seat::Taxi);
         let layout = match seat {
             Seat::Car(_) | Seat::Aircraft => layout.vehicle(self.audio_preferences.touch_stick()),
             _ => layout,
@@ -368,7 +549,41 @@ impl App {
                     self.taxi_key(KeyCode::KeyT);
                 }
             }
-            Action::Horn => {}
+            Action::Beacon => {
+                if self.touch_transport(self.touch_surface()).beacon {
+                    let key = KeyCode::KeyX;
+                    let _ = self.police_key(key) || self.medical_key(key) || self.fire_key(key);
+                }
+            }
+            Action::Water | Action::Horn | Action::Fast | Action::HoldWait => {}
+            Action::Fine | Action::Ticket => {
+                if let Some(s) = self.touch_surface()
+                    && self.fare_button(s.seat) == Some(a)
+                    && let Some(fare) = s.seat.fare()
+                {
+                    self.seat_fare(fare, KeyCode::KeyB)?;
+                }
+            }
+            Action::TakeTram | Action::TakeBus | Action::Doors => {
+                if let Some(s) = self.touch_surface()
+                    && self.city_continuation.is_none()
+                {
+                    let t = self.touch_transport(Some(s));
+                    if a == Action::Doors && t.doors {
+                        if s.seat == Seat::Tram {
+                            self.tram_key(KeyCode::KeyX)?;
+                        } else {
+                            self.bus_key(KeyCode::KeyX)?;
+                        }
+                    } else if t.takeover == Some(a) {
+                        if a == Action::TakeTram {
+                            self.tram_key(KeyCode::KeyF)?;
+                        } else {
+                            self.bus_key(KeyCode::KeyF)?;
+                        }
+                    }
+                }
+            }
             Action::Bell => {
                 self.tram_driver_key(KeyCode::KeyQ)?;
             }
@@ -476,6 +691,72 @@ mod tests {
         }
     }
     #[test]
+    fn rider_speed_and_wait_are_distinct_holds_and_release_when_the_offer_goes_away() {
+        let mut s = ready(Seat::Street, 1.);
+        let mut b = Buttons::default();
+        Transport::default().attach(&mut b, true, true);
+        s.buttons = b;
+        assert!(s.update(10, Phase::Start, [880., 530.]));
+        assert!(s.waiting());
+        assert!(!s.merge(Default::default(), 0., 0.).run);
+        s.retain_holds(Buttons::default());
+        assert!(!s.waiting() && !s.held());
+        let p = s.published.as_mut().unwrap();
+        p.seat = Seat::Rider(Fare::Bus);
+        p.layout.passenger = true;
+        let offer = Transport {
+            primary: Some(Action::Exit),
+            takeover: Some(Action::TakeBus),
+            fast: true,
+            fare: Some(Action::Ticket),
+            ..Default::default()
+        };
+        offer.attach(&mut s.buttons, false, false);
+        assert!(!s.update(20, Phase::Start, [96., 544.]));
+        for (i, a) in [Action::Exit, Action::Ticket, Action::Fast, Action::TakeBus]
+            .into_iter()
+            .enumerate()
+        {
+            let id = 21 + i as u64;
+            assert!(s.update(id, Phase::Start, [865., 600. - 62. * i as f64]));
+            assert_eq!(s.pressed(id), Some(a));
+        }
+        assert!(!s.waiting());
+        assert!(s.merge(Default::default(), 0., 0.).run);
+        s.buttons.transport[2] = Some(Action::Fine);
+        assert_eq!(s.pressed(22), Some(Action::Ticket));
+        s.update(23, Phase::End, [0.; 2]);
+        assert!(!s.merge(Default::default(), 0., 0.).run);
+        s.sync(None);
+        assert!(!s.held());
+    }
+    #[test]
+    fn fire_service_buttons_are_independent_of_horn_and_pedals() {
+        let mut s = ready(Seat::Car(27), 1.);
+        let mut b = buttons(s.published, None, false, false, false, None);
+        Transport {
+            beacon: true,
+            water: true,
+            ..Default::default()
+        }
+        .attach(&mut b, false, false);
+        s.buttons = b;
+        for (id, x, y) in [
+            (1, 880., 410.),
+            (2, 880., 344.),
+            (3, 780., 460.),
+            (4, 900., 610.),
+        ] {
+            assert!(s.update(id, Phase::Start, [x, y]));
+        }
+        assert_eq!(s.pressed(1), Some(Action::Beacon));
+        assert!(s.water() && s.horn() && s.raw().pedal == 1.);
+        s.retain_holds(Buttons::default());
+        assert!(!s.water() && s.horn() && s.raw().pedal == 1.);
+        s.cancel();
+        assert!(!s.water() && !s.horn() && s.raw().pedal == 0.);
+    }
+    #[test]
     fn one_hand_uses_actual_forward_speed_and_ignores_hidden_pedals() {
         let mut s = ready(Seat::Car(27), 1.);
         let bank = s.published.as_mut().unwrap();
@@ -517,39 +798,25 @@ mod tests {
     fn only_a_boardable_door_replaces_the_actual_foot_action() {
         use crate::native_game_hud::FootPrompt;
         let s = ready(Seat::Street, 1.).published;
-        let actions = buttons(
-            s,
-            Some(FootPrompt::Car),
-            false,
-            Some("HOLD SPACE TO WAIT FOR A BUS"),
-            true,
-            Some(false),
-        );
+        let actions = buttons(s, Some(FootPrompt::Car), false, false, true, Some(false));
         assert_eq!(actions.taxi, Some(Action::Taxi));
         assert!(actions.jump);
         assert_eq!(actions.action, Some(Action::Enter));
-        for label in ["E GET ON THE B TO X", "X NASTOUPIT DO LINKY 12 SMĚR E"] {
-            let board = buttons(
-                s,
-                Some(FootPrompt::Car),
-                false,
-                Some(label),
-                true,
-                Some(true),
-            );
+        {
+            let board = buttons(s, Some(FootPrompt::Car), false, true, true, Some(true));
             assert_eq!(board.action, Some(Action::Ride));
             assert_eq!(board.taxi, Some(Action::CancelTaxi));
             assert_eq!(
-                buttons(s, None, true, Some(label), true, None).action,
+                buttons(s, None, true, true, true, None).action,
                 Some(Action::Deliver)
             );
         }
-        assert!(!buttons(s, None, false, None, false, None).jump);
+        assert!(!buttons(s, None, false, false, false, None).jump);
     }
     #[test]
     fn captured_horn_contacts_release_independently_and_cannot_slide_into_exit() {
         let mut s = ready(Seat::Car(15), 1.);
-        s.buttons = buttons(s.published, None, false, None, false, None);
+        s.buttons = buttons(s.published, None, false, false, false, None);
         for id in [5, 6] {
             s.update(id, Phase::Start, [780., 460.]);
         }

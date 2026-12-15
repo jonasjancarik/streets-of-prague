@@ -139,6 +139,7 @@ impl Registry {
         sequence: u64,
         traffic: &mut Traffic,
         motion: &mut NativeMotion,
+        bridge: &mut crate::native_motion_bridge::NativeMotionBridge,
         graph: &DriveGraph,
         world: &impl Ground,
         point: [f64; 2],
@@ -153,7 +154,7 @@ impl Registry {
             .take()
             .context("pavement real scheduler owner")?;
         let result = self.pavement_inner(
-            &mut state, sequence, traffic, motion, graph, world, point, available, original,
+            &mut state, sequence, traffic, motion, bridge, graph, world, point, available, original,
             random, seen, clear,
         );
         self.departures = Some(state);
@@ -169,6 +170,7 @@ impl Registry {
         sequence: u64,
         traffic: &mut Traffic,
         motion: &mut NativeMotion,
+        bridge: &mut crate::native_motion_bridge::NativeMotionBridge,
         graph: &DriveGraph,
         world: &impl Ground,
         point: [f64; 2],
@@ -403,6 +405,10 @@ impl Registry {
             } else {
                 None
             };
+            if !logical {
+                bridge.source_loose_picture_retirement_ready(motion,id,&self.ids)
+                    .map_err(|e|anyhow::anyhow!("pavement loose picture preflight: {e:?}"))?;
+            }
             let adoption =
                 match traffic.prepare_pavement(graph, &self.ids, id, car, &chosen.run, random) {
                     Ok(p) => p,
@@ -417,8 +423,10 @@ impl Registry {
                 p.activate(activation.context("pavement prepaid activation")?)
                     .map_err(|r| anyhow::anyhow!("pavement canonical activation: {:?}", r.error))?
             } else {
-                motion
-                    .retire_mission_loose(id)
+                // Remove only the authenticated loose picture, while its
+                // real owner still exists. Keep the same physical body and
+                // City lease through Traffic's immediate adoption below.
+                bridge.take_pavement_vehicle(motion,id,&self.ids)
                     .map_err(|e| anyhow::anyhow!("pavement same Motion lease: {e:?}"))?
             };
             traffic

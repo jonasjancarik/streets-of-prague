@@ -525,7 +525,7 @@ impl App {
                         &self.game, self.input, self.transit_on_foot(),
                     ),
                     held: crate::native_transit_input::wait_held(
-                        self.input.handbrake, self.keys.contains(&KeyCode::Space), self.game.walker.flight.is_some(),
+                        self.input.handbrake, self.keys.contains(&KeyCode::Space)||self.street_touch.waiting(), self.game.walker.flight.is_some(),
                     ),
                     search: self.bus_board_frame(dt, board_at, eligible && !tram)?,
                 }
