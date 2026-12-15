@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R706 Announce menu focus, save confirmations, search and dialogue (16 Dec 2026)
+
+Windows UIA reads the current localized selection, changes and confirmations from the published start and character picker, pause, camera, sound, graphics, weather, saves, transfer, help, search, taxi and mission dialogue rows. Respect the active panel, controller label and actual taxi column, keep the moving meter out of destination readings and read new dialogue as a whole. Focus loss clears retained panel selection. No input, fare or simulation change.
+
+Native strict and 55 focused tests passed including confirmation, controller selection, diacritics before the second taxi column, search content resembling a cursor, dialogue and window lifecycle. Live delivery, non-Windows readers, remaining panels and full keyboard accessibility still pending. Build headroom restored by retiring 25 superseded scratch test executables verified against --test, exact output paths and retained results logs (0.97 GiB, 28.77 GiB free).
+
 ## R705 Announce street status changes through Windows UI Automation (16 Dec 2026)
 
 Source index.html and main.ts give money, wanted, district, action and offer live status. Native Windows now connects these five to the game window through a UIA root provider. Reuse the displayed language, boarding and handoff priority, pad key, offer identity and wallet formatter. Ignore title fades, star blinks and countdown changes. Refresh on restore or language change. Background and scripted sessions publish nothing. The window subclass owns a separate provider reference until destruction. The existing pinned Windows bindings now include UIA and Ole, with windows-core 0.62.2 explicit for COM. [Notification API](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisenotificationevent) requires Windows 10 1709 or later.

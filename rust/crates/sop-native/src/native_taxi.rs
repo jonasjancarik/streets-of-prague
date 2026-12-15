@@ -123,7 +123,7 @@ impl Notice {
 
 const FIRMS: [Firm; 3] = [Firm::Street, Firm::Zipp, Firm::Hopla];
 const PLACE_WIDTH: usize = 20;
-const PLACE_COLUMN: usize = 5 + PLACE_WIDTH;
+pub(super) const PLACE_COLUMN: usize = 5 + PLACE_WIDTH;
 const DIGITS: [KeyCode; 10] = [
     KeyCode::Digit1,
     KeyCode::Digit2,

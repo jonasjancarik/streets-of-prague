@@ -85,6 +85,7 @@ pub(super) struct Live {
     last_check: Option<Instant>,
     listening: bool,
     status: Status,
+    reader: crate::native_live_panel::Reader,
 }
 impl Live {
     pub(super) fn attach(&mut self, window: &Window) {
@@ -123,6 +124,7 @@ impl Live {
                 .as_ref()
                 .is_none_or(|link| link.hwnd.load(Ordering::Acquire) == 0)
         {
+            self.reader.reset();
             return false;
         }
         if self
@@ -134,27 +136,41 @@ impl Live {
             self.listening = unsafe { UiaClientsAreListening() }.as_bool();
             if !self.listening {
                 self.status = Status::default();
+                self.reader.reset();
             }
         }
         self.listening
     }
     pub(super) fn publish(&mut self, frame: Frame<'_>) {
         let Some(link) = &self.link else { return };
-        self.status.update(frame, |id, line| {
-            // SAFETY: UI thread retains both the provider and UTF-16 strings
-            // throughout this synchronous call. No borrowed gameplay data escapes.
-            if let Err(e) = unsafe {
-                UiaRaiseNotificationEvent(
-                    &link.provider,
-                    NotificationKind_Other,
-                    NotificationProcessing_MostRecent,
-                    &BSTR::from(line),
-                    &BSTR::from(id),
-                )
-            } {
-                tracing::debug!(%e,"street accessibility notification");
-            }
-        });
+        self.status.update(frame, |id, line| notify(link, id, line));
+    }
+    pub(super) fn panel(
+        &mut self,
+        panel: crate::native_pointer::Panel,
+        dialog: bool,
+        rows: &[String],
+    ) {
+        if let Some(link) = &self.link
+            && let Some(message) = self.reader.update(panel, dialog, rows)
+        {
+            notify(link, "sop.panel", message);
+        }
+    }
+}
+fn notify(link: &Link, id: &str, line: &str) {
+    // SAFETY: UI thread retains both the provider and UTF-16 strings
+    // throughout this synchronous call. No borrowed gameplay data escapes.
+    if let Err(e) = unsafe {
+        UiaRaiseNotificationEvent(
+            &link.provider,
+            NotificationKind_Other,
+            NotificationProcessing_MostRecent,
+            &BSTR::from(line),
+            &BSTR::from(id),
+        )
+    } {
+        tracing::debug!(%e,"street accessibility notification");
     }
 }
 

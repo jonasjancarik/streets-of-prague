@@ -119,6 +119,8 @@ mod native_character_portraits;
 mod native_character_portraits_main;
 mod native_game_hud;
 #[cfg(windows)]
+mod native_live_panel;
+#[cfg(windows)]
 mod native_live_status;
 #[cfg(windows)]
 mod native_uia;
@@ -9805,8 +9807,10 @@ impl App {
         }
         let progress_hud = self.progress.hud();
         #[cfg(windows)]
-        let mut live=self.live_status.begin(self.input_focused && !self.options.scripted
-            && !self.suspended && !self.occluded && !self.game.paused && !self.photo.active()
+        let listening=self.live_status.begin(self.input_focused && !self.options.scripted
+            && !self.suspended && !self.occluded && !self.exit_requested);
+        #[cfg(windows)]
+        let mut live=(listening && !self.game.paused && !self.photo.active()
             && !self.start.screen.is_open()).then(||native_live_status::Frame {
                 epoch:self.scene_epoch,lang:self.pause_menu.status().language,money:progress_hud.rounded_money,
                 stars:0,title:district_title.as_ref().map_or("",|t|t.text()),action:"",offer:None,
@@ -10117,6 +10121,10 @@ impl App {
         } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
+                #[cfg(windows)]
+                if listening && pointer_panel==native_pointer::Panel::Taxi {
+                    self.live_status.panel(pointer_panel,false,rows);
+                }
                 pointer_layout = gpu.renderer.hud_layout();
             }
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
@@ -10374,7 +10382,12 @@ impl App {
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,hints,buttons);
         }
         #[cfg(windows)]
-        if let Some(frame)=live {self.live_status.publish(frame);}
+        if listening {
+            if let Some(frame)=live {self.live_status.publish(frame);}
+            if pointer_panel!=native_pointer::Panel::Taxi {
+                self.live_status.panel(pointer_panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());
+            }
+        }
         gpu.renderer.job_offer_meter(job_card.and_then(|card| {
             card.offer_meter(self.missions.as_ref()?.snapshot().offer_left)
         }));
