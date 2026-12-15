@@ -585,13 +585,37 @@ mod tests {
     fn boarding_line_retains_whole_destination_including_whitespace() {
         let mut state = State::new();
         let lines = ["TRAM 9", "ÚJEZD", "X GET ON THE 9 TO A   B", "NEXT"].map(str::to_string);
-        state.stage_boarding(1, &lines[2]);
+        state.stage_row_action(1, &lines[2]);
         assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
         let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.5).count();
         assert_eq!(bottom, plan(&lines[2..3],960,640).unwrap().vertices - 6 + 18);
         assert!(state.lines().unwrap().ends_with(&lines));
         assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
         assert!(!state.vertices().iter().any(|v|v.position[1] < -0.5));
+    }
+
+    #[test]
+    fn parcel_action_survives_job_compaction_and_card_only_fallback() {
+        let mut state = State::new();
+        for line in ["E  Take parcel", "X  Předat zásilku"] {
+            let card = ["COURIER", "", "", "", "12 s", "", line, "J  give up"].map(String::from);
+            let street = ["WALLET", "E INTERACT", "ROUTE"].map(String::from);
+            let mut rows = [""; MAX_ROWS];
+            let n = compact_cards(&mut rows, &card, &street).unwrap();
+            let tone = JobTone::Running {late:true, away:false};
+            for compact in [true, false] {
+                let trailing = if compact {street.len()} else {0};
+                state.stage_job(tone, &card, compact, trailing);
+                state.stage_row_action(trailing + 1, line);
+                if compact {
+                    assert!(state.update_gameplay("PRAHA", &rows[..n], 960, 640, true).unwrap());
+                } else {
+                    assert!(state.update_gameplay("", &card, 960, 640, false).unwrap());
+                }
+                let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.5).count();
+                assert_eq!(bottom, plan(&card[6..7],960,640).unwrap().vertices - 6 + 18);
+            }
+        }
     }
 
     #[test]

@@ -9525,8 +9525,9 @@ impl App {
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_hud");
         let hud_phase = native_cpu_phase("hud_prompt_sky");
-        let handoff = self.missions.as_ref().and_then(|m|m.navigation_handoff_ready())==Some(true);
-        let boarding = !handoff && self.platform_eligible() && !self.police.active()
+        let parcel_prompt = self.missions.as_ref().and_then(|m|m.handoff_prompt());
+        let handoff = parcel_prompt.is_some();
+        let boarding = self.platform_eligible() && !self.police.active()
             && !self.game.paused && !self.metro_trip.active() && !self.player_air.pending()
             && !self.progress.health.dead() && self.recovery.state.frozen <= 0.
             && self.city_continuation.is_none() && !self.cycle_take.active() && !self.traffic_take.active();
@@ -9777,7 +9778,14 @@ impl App {
                 .filter(|i| i.core.phase == sop_core::inspector::Phase::Decide)
                 .map(|i| i.core.left),
         };
-        let door = if boarding {
+        // Source interact exchanges first. A platform still publishes its
+        // live departures while the same nearby handoff owns the key.
+        let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && (page_sign.is_some()
+            || self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some()))) {
+            self.boarding_hint.clear();
+            parcel.write_action(&mut self.boarding_hint, passenger_hud.lang, passenger_hud.pad);
+            Some(self.boarding_hint.as_str())
+        } else if boarding && !handoff {
             native_transit_input::boarding_hint(&mut self.boarding_hint,
                 passenger_hud.lang == sop_app::persistence::preferences::Lang::Cs, passenger_hud.pad,
                 || {
@@ -9923,7 +9931,7 @@ impl App {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
                 }
                 if door.is_some() {
-                    gpu.renderer.stage_boarding_action(rows.len() - 2, &rows[1]);
+                    gpu.renderer.stage_row_action(rows.len() - 2, &rows[1]);
                 }
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
@@ -9949,7 +9957,7 @@ impl App {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
                 }
                 if door.is_some() {
-                    gpu.renderer.stage_boarding_action(rows.len() - 3, &rows[2]);
+                    gpu.renderer.stage_row_action(rows.len() - 3, &rows[2]);
                 }
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
@@ -10076,12 +10084,20 @@ impl App {
                     Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
                 };
                 if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,true,rows.len());}
-                gpu.renderer.stage_foot_action(rows.len(), action);
+                // The live handoff outranks street offers. Both compact and
+                // full running cards keep the give-up footer below row six.
+                let parcel = handoff && phase == Phase::Active && actor == Actor::Foot;
+                if parcel {
+                    gpu.renderer.stage_row_action(rows.len() + 1, &card[6]);
+                } else {
+                    gpu.renderer.stage_foot_action(rows.len(), action);
+                }
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
                 } else {
                     gpu.renderer.stage_foot_action(0, None);
                     if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,false,0);}
+                    if parcel {gpu.renderer.stage_row_action(1, &card[6]);}
                     gpu.renderer.gameplay_hud(heading,card,gpu.config.width,gpu.config.height);
                     job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
                 }
@@ -10089,7 +10105,7 @@ impl App {
                 if let Some(line) = door {
                     // A long tram can still be within reach between timetable
                     // samples. Keep wallet, navigation and save feedback live.
-                    gpu.renderer.stage_boarding_action(rows.len(), line);
+                    gpu.renderer.stage_row_action(rows.len(), line);
                     let card = std::slice::from_ref(&self.boarding_hint);
                     if gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height).is_none() {
                         gpu.renderer.stage_foot_action(0, None);

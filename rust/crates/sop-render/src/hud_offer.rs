@@ -175,7 +175,7 @@ impl State {
         });
     }
 
-    pub(crate) fn stage_boarding(&mut self, below: usize, line: &str) {
+    pub(crate) fn stage_row_action(&mut self, below: usize, line: &str) {
         let n = line.chars().count();
         self.next_marks.action = (below < super::MAX_ROWS && (3..=super::MAX_COLUMNS).contains(&n))
             .then_some([below as u8, n as u8]);

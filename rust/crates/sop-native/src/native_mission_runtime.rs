@@ -555,7 +555,10 @@ impl NativeMissionRuntime {
     /// Source Satnav's walkJob uses the SAME cached handoff label eligibility,
     /// not parcel completion or a second per-frame world/proximity query.
     pub fn navigation_handoff_ready(&self)->Option<bool>{
-        self.has_pedestrian_handoff().then(||prompt(self.view.and_then(|v|v.handoff)).is_some())
+        self.has_pedestrian_handoff().then(||self.handoff_prompt().is_some())
+    }
+    pub fn handoff_prompt(&self) -> Option<hud::Handoff> {
+        prompt(self.view.and_then(|v| v.handoff)).filter(|_| self.has_pedestrian_handoff())
     }
     pub fn handoff_available(
         &self,

@@ -14,6 +14,28 @@ pub enum Handoff {
     TakeParcel,
     HandOverParcel,
 }
+impl Handoff {
+    pub fn write_action(self, row: &mut String, lang: Lang, pad: bool) {
+        row.push_str(if pad { "X  " } else { "E  " });
+        row.push_str(match self {
+            Self::TakeParcel => text(lang, "Take parcel", "Převzít zásilku"),
+            Self::HandOverParcel => text(lang, "Hand over parcel", "Předat zásilku"),
+        });
+    }
+}
+#[test]
+fn same_parcel_action_on_platform_and_job_card() {
+    for (action, lang, label) in [
+        (Handoff::TakeParcel, Lang::En, "Take parcel"),
+        (Handoff::HandOverParcel, Lang::Cs, "Předat zásilku"),
+    ] {
+        for pad in [false, true] {
+            let mut line = String::new();
+            action.write_action(&mut line, lang, pad);
+            assert_eq!(line, format!("{}  {label}", if pad { "X" } else { "E" }));
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Note {
     NoWork,
@@ -463,16 +485,7 @@ impl State {
                     .expect("String write");
                 }
                 if let Some(handoff) = k.handoff {
-                    write!(
-                        self.scratch[6],
-                        "E  {}",
-                        match handoff {
-                            Handoff::TakeParcel => text(k.lang, "Take parcel", "Převzít zásilku"),
-                            Handoff::HandOverParcel =>
-                                text(k.lang, "Hand over parcel", "Předat zásilku"),
-                        }
-                    )
-                    .expect("String write");
+                    handoff.write_action(&mut self.scratch[6], k.lang, false);
                 }
                 self.scratch[7].push_str(if k.sure {
                     text(

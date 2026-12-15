@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R573 Keep courier exchange prompts visible at street and platform (15 Dec 2026)
+
+Use the same cached near and unexchanged pickup or delivery as the Source handoff label. On foot the localized E/X line moves below the combined or standalone card, retaining the timed warning and give-up footer. At a selected bus or tram stop the exchange takes the boarding prompt slot without hiding the departures. No new interaction or proximity query. HUD and controller regressions pass. Live overlapping encounters and both camera distances remain pending.
+
 ## R572 Index sleeping parking contacts in both street axes (15 Dec 2026)
 
 R566 parking seed work averaged 0.574 ms per Auto tick. After the first complete miss validates the immutable roster, a bounded 2 KiB cell table now screens subsequent sleeping-contact queries. Shared bits only add candidates. Exact loose order, target checks, heights, circles, stale lease errors, full fallback and physical authority remain intact. Signed edges, wrapping, alias order and the actual contact/return suite pass. Matched High/Auto timing and membership remain pending.

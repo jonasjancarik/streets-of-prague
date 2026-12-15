@@ -1108,10 +1108,10 @@ impl Renderer {
             hud.state.stage_action(street_rows, cells);
         }
     }
-    /// Boarding is an entire row. Keep the adjacent service rows in place.
-    pub fn stage_boarding_action(&mut self, below: usize, line: &str) {
+    /// A boarding or parcel prompt occupies a whole row. Other rows stay in place.
+    pub fn stage_row_action(&mut self, below: usize, line: &str) {
         if let Some(hud) = &mut self.hud {
-            hud.state.stage_boarding(below, line);
+            hud.state.stage_row_action(below, line);
         }
     }
     /// Append the Source countdown to the published offer footer. Only the
