@@ -67,6 +67,13 @@ impl App {
         });
         h.map_or(camera.eye, |h| [x,h+1.7,-y])
     }
+    pub(super) fn fleet_view(&self, camera: sop_core::Camera) -> sop_render::city_cars::fleet::View {
+        sop_render::city_cars::fleet::View {
+            eye: self.model_eye(camera),
+            detail: self.render_models(),
+            reach: self.model_quality().car_reach,
+        }
+    }
     pub(super) fn render_life_size(&self) -> bool {
         !self.photo.active() && self.game.view != View::Overhead
     }

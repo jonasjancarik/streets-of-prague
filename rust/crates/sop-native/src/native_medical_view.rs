@@ -17,6 +17,8 @@ use sop_render::{
     ambulance_service::{self, Instance},
     hatch::{ExternalWheels, HatchAppearance, HatchMotion, HatchPose},
 };
+use sop_render::city_cars::fleet::{Mode, View as FleetView};
+
 struct Wheel {
     id: CityActorId,
     motion: HatchMotion,
@@ -73,6 +75,7 @@ impl View {
         ground: &impl Ground,
         renderer: &mut Renderer,
         street: bool,
+        fleet: FleetView,
         eye: bool,
         night: bool,
         time: f64,
@@ -110,7 +113,7 @@ impl View {
                     } else {
                         flash(time)
                     },
-                    street,
+                    fleet, if r.driven() { Mode::Service } else { Mode::Loose },
                     false,
                     night,
                     pack,
@@ -128,7 +131,7 @@ impl View {
                     &v.car,
                     transform,
                     [0.; 2],
-                    street,
+                    fleet, Mode::Loose,
                     false,
                     night,
                     pack,
@@ -150,7 +153,7 @@ impl View {
                 } else {
                     [0.; 2]
                 },
-                street,
+                fleet, Mode::owned(game.driving),
                 eye && game.driving,
                 night,
                 pack,
@@ -194,7 +197,8 @@ impl View {
         car: &Car,
         transform: Transform,
         flash: [f32; 2],
-        street: bool,
+        fleet: FleetView,
+        mode: Mode,
         hide_glass: bool,
         night: bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
@@ -255,16 +259,7 @@ impl View {
                 None,
             )
         };
-        let on = car.burnt!=Some(true)&&night && (physical || car.speed() >= 0.5);
-        let lamps = if car.burnt==Some(true){128}else{0}+u32::from(car.damage_state().map_or(0, |d| d.broken()))
-            + if on { 16 } else { 0 }
-            + if car.braking {
-                64
-            } else if on {
-                32
-            } else {
-                0
-            };
+        let lamps = mode.lamps(car, night) + if car.burnt == Some(true) { 128 } else { 0 };
         let mut pose = HatchPose::new(
             transform.render_matrix(),
             HatchAppearance::from_hex(CityVehicle::SOURCE_AMBULANCE_PAINT, lamps)?,
@@ -278,7 +273,7 @@ impl View {
             id,
             pose,
             external,
-            street:street&&car.burnt!=Some(true),
+            street: fleet.detail,
             hide_glass,
             flash:if car.burnt==Some(true){[0.;2]}else{flash},
         });
@@ -322,7 +317,7 @@ mod tests {
             origin: [car.x, car.y, 0.],
             axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
         };
-        view.body(&source, lease.id(), &car, transform(&car), [1., 0.], true, false, false,&mut|id,at,lamps|{assert_eq!(id,lease.id());assert_eq!(at,[car.x,car.y]);sop_render::car_environment::frame::pack_area(lamps,6)}).unwrap();
+        view.body(&source, lease.id(), &car, transform(&car), [1., 0.], FleetView { eye: [car.x, 3., -car.y], detail: true, reach: 30. }, Mode::Service, false, false,&mut|id,at,lamps|{assert_eq!(id,lease.id());assert_eq!(at,[car.x,car.y]);sop_render::car_environment::frame::pack_area(lamps,6)}).unwrap();
         assert_eq!(view.input.len(), 1);
         assert_eq!(sop_render::car_environment::frame::unpack_area(view.input[0].pose.paint[3] as u32).1,6);
         assert_eq!(view.input[0].id, lease.id());
@@ -330,7 +325,7 @@ mod tests {
         let first = view.input[0].pose.roll;
         view.input.clear();
         car.x += 2.;
-        view.body(&source, lease.id(), &car, transform(&car), [0., 1.], true, false, false,&mut|_,_,lamps|Ok(lamps)).unwrap();
+        view.body(&source, lease.id(), &car, transform(&car), [0., 1.], FleetView { eye: [car.x, 3., -car.y], detail: true, reach: 30. }, Mode::Service, false, false,&mut|_,_,lamps|Ok(lamps)).unwrap();
         assert_eq!(view.wheels.len(), 1, "same actual City ID keeps its wheel history");
         assert_ne!(view.input[0].pose.roll, first);
         assert!(view.input[0].pose.roll.iter().all(|v| v.is_finite()));

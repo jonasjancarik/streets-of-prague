@@ -7,6 +7,7 @@ use sop_world::models::traffic::{CLASSES, PreparedTrafficBodies};
 use std::{mem::size_of, ops::Range};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
+pub mod fleet;
 pub mod near;
 pub mod capacity;
 pub const MAX_CANDIDATES: usize = 16384;

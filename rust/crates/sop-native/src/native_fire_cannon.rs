@@ -119,7 +119,7 @@ pub(crate) fn update<H: HostBodies, E: native_police::Environment, F: native_fir
         bodies,
         traffic,
         motion,
-        |k| k == controlled && player,
+        |k| k == controlled && player || bodies.service_driven(k),
         |_| false,parked.as_deref(),
     )?;
     // Source uses all actual cars here, unlike spatial flame/blast queries.

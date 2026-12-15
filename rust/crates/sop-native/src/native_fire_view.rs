@@ -17,7 +17,11 @@ use sop_render::{
     fire_service::{self, Instance},
     hatch::{ExternalWheels, HatchAppearance, HatchMotion, HatchPose},
 };
+use sop_render::city_cars::fleet::{Mode, View as FleetView};
+
 struct Wheel {
+    previous: bool,
+    close: bool,
     id: CityActorId,
     motion: HatchMotion,
 }
@@ -77,6 +81,7 @@ impl View {
         ground: &impl Ground,
         renderer: &mut Renderer,
         street: bool,
+        fleet: FleetView,
         eye: bool,
         night: bool,
         time: f64,
@@ -95,7 +100,8 @@ impl View {
         self.input.clear();
         // Keep history for each genuinely live same model body even outside the
         // current view. Visual LOD changes never manufacture a new registration.
-        self.wheels.retain(|w| {
+        self.wheels.retain_mut(|w| {
+            w.previous = std::mem::take(&mut w.close);
             state.vehicle(w.id).is_some()
                 || motion
                     .vehicle(w.id)
@@ -114,7 +120,7 @@ impl View {
                     } else {
                         flash(time)
                     },
-                    street,
+                    fleet, if r.driven() { Mode::Service } else { Mode::Loose },
                     false,
                     night,
                     pack,
@@ -132,7 +138,7 @@ impl View {
                     &v.car,
                     transform,
                     [0.; 2],
-                    street,
+                    fleet, Mode::Loose,
                     false,
                     night,
                     pack,
@@ -154,7 +160,7 @@ impl View {
                 } else {
                     [0.; 2]
                 },
-                street,
+                fleet, Mode::owned(game.driving),
                 eye && game.driving,
                 night,
                 pack,
@@ -288,13 +294,14 @@ impl View {
         car: &Car,
         transform: Transform,
         flash: [f32; 2],
-        street: bool,
+        fleet: FleetView,
+        mode: Mode,
         hide_glass: bool,
         night: bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         ensure!(
-            CityVehicle::supported_fire_body(car)
+            crate::native_fire::source_body(id, car)
                 && !self.input.iter().any(|i| i.id == id)
                 && self.input.len() < self.input.capacity(),
             "fire actual draw body/full-ID capacity"
@@ -309,6 +316,8 @@ impl View {
             let c = source.metadata.visual_wheels.street.centres;
             let mounts = std::array::from_fn(|i| if i % 4 < 3 { c[i / 4][i % 4] } else { 0. });
             self.wheels.push(Wheel {
+                previous: false,
+                close: false,
                 id,
                 motion: HatchMotion::from_mounts(&mounts, [car.x, car.y])?,
             });
@@ -351,16 +360,9 @@ impl View {
                 None,
             )
         };
-        let on = car.burnt != Some(true) && night && (physical || car.speed() >= 0.5);
-        let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
-            + if on { 16 } else { 0 }
-            + if car.braking {
-                64
-            } else if on {
-                32
-            } else {
-                0
-            };
+        let lamps = mode.lamps(car, night);
+        let street = fleet.close(car, mode, self.wheels[i].previous, hide_glass);
+        self.wheels[i].close = street;
         let mut pose = HatchPose::new(
             transform.render_matrix(),
             HatchAppearance::from_hex(CityVehicle::SOURCE_FIRE_PAINT, lamps)?,
@@ -374,10 +376,10 @@ impl View {
             id,
             pose,
             external,
-            street: street && car.burnt != Some(true),
+            street,
             burnt: car.burnt == Some(true),
             hide_glass,
-            flash,
+            flash: if car.burnt == Some(true) { [0.; 2] } else { flash },
         });
         Ok(())
     }
@@ -403,18 +405,45 @@ mod tests {
         let mut view=View::new(&budget,4).unwrap();
         let transform=|car:&Car|Transform{origin:[car.x,car.y,0.],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]};
         let before=(car.x,car.y,car.h,car.travel,car.external_motion);
-        view.body(&source,lease.id(),&car,transform(&car),[1.,0.],true,false,false,&mut|id,at,lamps|{assert_eq!(id,lease.id());assert_eq!(at,[car.x,car.y]);sop_render::car_environment::frame::pack_area(lamps,6)}).unwrap();
+        view.body(&source,lease.id(),&car,transform(&car),[1.,0.],FleetView { eye: [car.x, 3., -car.y], detail: true, reach: 30. }, Mode::Service,false,false,&mut|id,at,lamps|{assert_eq!(id,lease.id());assert_eq!(at,[car.x,car.y]);sop_render::car_environment::frame::pack_area(lamps,6)}).unwrap();
         assert_eq!((car.x,car.y,car.h,car.travel,car.external_motion),before);
         assert_eq!(view.input.len(),1);assert_eq!(view.wheels.len(),1);assert_eq!(view.input[0].id,lease.id());
         assert_eq!(sop_render::car_environment::frame::unpack_area(view.input[0].pose.paint[3]as u32).1,6);
         let roll=view.input[0].pose.roll;let plate=view.wheels[0].motion.registration();
-        assert!(view.body(&source,lease.id(),&car,transform(&car),[1.,0.],true,false,false,&mut|_,_,lamps|Ok(lamps)).is_err(),"duplicate current draw/full ID still refuses");
+        assert!(view.body(&source,lease.id(),&car,transform(&car),[1.,0.],FleetView { eye: [car.x, 3., -car.y], detail: true, reach: 30. }, Mode::Service,false,false,&mut|_,_,lamps|Ok(lamps)).is_err(),"duplicate current draw/full ID still refuses");
         view.input.clear();car.x+=2.;
-        view.body(&source,lease.id(),&car,transform(&car),[0.,1.],true,false,false,&mut|_,_,lamps|Ok(lamps)).unwrap();
+        view.body(&source,lease.id(),&car,transform(&car),[0.,1.],FleetView { eye: [car.x, 3., -car.y], detail: true, reach: 30. }, Mode::Service,false,false,&mut|_,_,lamps|Ok(lamps)).unwrap();
         assert_eq!(view.wheels.len(),1);assert_eq!(view.wheels[0].motion.registration(),plate);
         assert_ne!(view.input[0].pose.roll,roll);assert!(view.input[0].pose.roll.iter().all(|v|v.is_finite()));
         assert_eq!(view.input[0].flash,[0.,1.]);assert_eq!(view.input[0].dents,dents);
         assert_eq!(car.damage_state().unwrap().blows(),&[blow]);
+
+        // Follow a real Source burn transition on this same lease. A wreck
+        // keeps its registered wheels and dents but loses its blue lights.
+        use sop_core::fire::{Blaze, Body, Key, BURNING};
+        let mut blaze = Blaze::default();
+        car.damage = BURNING;
+        let body = Body { damage: car.damage, burnt: false, pedal_bike: false, driven: car.service_driven(false) };
+        let mut draws = 0;
+        for tick in 1..=361 {
+            let step = blaze.advance(body, 1./60., 10., true, false, &mut || { draws += 1; 0.5 }).unwrap();
+            if step.explode {
+                car.burn_from_source(blaze.take_burn(1, Key::City(lease.id()), tick).unwrap()).unwrap();
+                break;
+            }
+        }
+        assert_eq!(draws, 2);
+        view.input.clear();
+        let lens = FleetView { eye: [car.x, 3., -car.y], detail: true, reach: 30. };
+        let other = ids.allocate().unwrap();
+        assert!(view.body(&source, other.id(), &car, transform(&car), [1.,0.], lens, Mode::Loose,
+            false, true, &mut |_,_,lamps| Ok(lamps)).is_err());
+        view.body(&source, lease.id(), &car, transform(&car), [1.,0.], lens, Mode::Loose,
+            false, true, &mut |_,_,lamps| Ok(lamps)).unwrap();
+        assert!(view.input[0].burnt && !view.input[0].street);
+        assert_eq!(view.input[0].flash,[0.;2]);
+        assert_eq!(view.wheels[0].motion.registration(),plate);
+        assert_eq!(view.input[0].dents,dents);
     }
 }
 fn flash(time: f64) -> [f32; 2] {

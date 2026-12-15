@@ -65,6 +65,7 @@ pub struct State {
     pub last_landing: Option<Landing>,
     pub hold: Option<&'static str>,
     pub(crate) restored:Option<CityActorId>,
+    restored_close:Option<CityActorId>,
     #[cfg(not(target_arch="wasm32"))]
     pilot: Option<pilot::Dispatch>,
     records: Vec<Record>,
@@ -122,6 +123,7 @@ impl State {
             last_landing: None,
             hold: None,
             restored:None,
+            restored_close:None,
             #[cfg(not(target_arch="wasm32"))]
             pilot,
             records: Vec::with_capacity(1024),
@@ -710,6 +712,7 @@ impl State {
         detail: bool,
         reach: f64,
         night: bool,
+        driving: bool,
         owned:Option<(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,bool)>,
         cockpit:Option<CityActorId>,
         #[cfg(not(target_arch="wasm32"))] visible: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
@@ -725,36 +728,29 @@ impl State {
         ensure!(cockpit.is_none_or(|id|owned.is_some_and(|p|p.0==id&&!p.3)),"Bus cockpit actual seated owner");
         #[cfg(target_arch="wasm32")]
         let visible = |_: &sop_core::traffic::CityVehicle| true;
+        use sop_render::city_cars::fleet::{Mode, View};
+        let fleet = View { eye: camera.eye, detail, reach };
         self.reap(t, m,owned.map(|v|v.0));
         self.rows.clear();
         for rec in &mut self.records {
-            let (c, traffic, transform, driver) = if let Some((id,c,pose,driver))=owned.filter(|v|v.0==rec.id) {
-                let _=id;(c,false,pose,driver)
+            let (c, mode, transform, driver) = if let Some((id,c,pose,driver))=owned.filter(|v|v.0==rec.id) {
+                let _=id;(c,Mode::owned(driving),pose,driver)
             }else if let Some(v)=t.vehicle(rec.id){
                 if !visible(v) { rec.close = false; continue; }
                 let pose=t.poses().iter().find(|p|p.id==rec.id).map(|p|p.transform).context("bus actual Traffic picture")?;
-                (&v.car,true,pose,true)
+                (&v.car,Mode::Service,pose,true)
             }else if let Some(v)=m.vehicle(rec.id){
                 if !visible(v) { rec.close = false; continue; }
                 let pose=m.loose().iter().find(|p|p.vehicle().id()==rec.id).and_then(|p|p.retained_transform()).context("bus actual loose picture")?;
-                (&v.car,false,pose,false)
+                (&v.car,Mode::Loose,pose,false)
             }else{continue};
             let kind=match c.body_key(){"bus"=>0,"minibus"=>1,_=>anyhow::bail!("bus record changed actual body class")};
             let model = transform.render_matrix_f64().to_cols_array_2d();
-            let close = c.burnt!=Some(true)&&(cockpit==Some(rec.id)||detail
-                && (c.x - camera.eye[0]).hypot(c.y + camera.eye[2])
-                    < reach * if rec.close { 1.15 } else { 1. });
+            let close = fleet.close(c, mode, rec.close, cockpit == Some(rec.id));
             rec.close = close;
             let ready = self.pool.ready(&rec.caption, r, &self.assets.models);
             let slot = ready.then_some(rec.caption.slot() as u32);
-            let on = c.burnt!=Some(true)&&night && (traffic || c.speed() >= 0.5);
-            let lamps = if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0, |d| d.broken()))
-                + u32::from(on) * 16
-                + if c.braking && traffic {
-                    64
-                } else {
-                    u32::from(on) * 32
-                };
+            let lamps = mode.lamps(c, night) + if c.burnt == Some(true) { 128 } else { 0 };
             let base = Instance {
                 dents:sop_render::city_cars::near::dents::Dents::from_car(c),
                 id: rec.id.encoded(),
@@ -782,14 +778,18 @@ impl State {
         // Source saves do not retain Car.line. An actual restored Bus has its
         // authentic body/driver anchor with blank boards, never a fake BusRun.
         // A hidden loose bus retains its restoration lease and blank boards.
+        let previous = self.restored_close.take();
         if let Some(id)=self.restored.filter(|id|!self.records.iter().any(|r|r.id==*id))
             && (owned.is_some_and(|v| v.0 == id) || m.vehicle(id).is_none_or(visible))
         {
             let actual=owned.filter(|v|v.0==id).map(|p|(p.1,p.2,p.3)).or_else(||m.vehicle(id).and_then(|v|m.loose().iter().find(|p|p.vehicle().id()==id).and_then(|p|p.retained_transform()).map(|pose|(&v.car,pose,false))));
             if let Some((c,pose,driver))=actual{
-                let restored=sop_render::bus_service::restored_picture(sop_render::bus_service::RestoredInput{
-                    id,car:c,pose,controlled:owned.is_some_and(|p|p.0==id),driver,camera,detail,reach,night,cockpit,
-                })?;
+                let restored=sop_render::bus_service::restored_picture_after(sop_render::bus_service::RestoredInput{
+                    id,car:c,pose,controlled:driving && owned.is_some_and(|p|p.0==id),driver,camera,detail,reach,night,cockpit,
+                }, previous == Some(id))?;
+                if restored[0].is_some_and(|row| row.surface == 1) {
+                    self.restored_close = Some(id);
+                }
                 for mut row in restored.into_iter().flatten(){row.lamps=pack(id,[c.x,c.y],row.lamps)?;self.rows.push(row);}
             }else{self.restored=None;}
         }

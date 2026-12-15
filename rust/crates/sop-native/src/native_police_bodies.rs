@@ -42,6 +42,12 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
         }
         self.medical=medical;Ok(self)
     }
+    /// Service membership follows Car.mode independently of the crew picture.
+    pub fn service_driven(&self, key: Key) -> bool {
+        self.index(key).is_some_and(|i| self.cars()[i].driven())
+            || self.medical.as_deref().is_some_and(|m| m.rigs().iter().any(|r| Key::City(r.vehicle.id()) == key && r.driven()))
+            || self.fire.as_deref().is_some_and(|f| f.rigs().iter().any(|r| Key::City(r.vehicle.id()) == key && r.driven()))
+    }
     fn medical_index(&self,key:Key)->Option<usize>{match key{Key::City(id)=>self.medical.as_deref()?.rigs().iter().position(|r|r.vehicle.id()==id),_=>None}}
     pub fn with_fire(mut self,fire:Option<&'a mut crate::native_fire::State>)->Result<Self,NetworkError>{
         if let Some(f)=fire.as_deref(){

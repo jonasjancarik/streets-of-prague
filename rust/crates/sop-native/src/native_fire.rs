@@ -55,6 +55,11 @@ pub(crate) trait Targets {
         driven: bool,
     ) -> Result<(), NetworkError>;
 }
+impl Rig {
+    pub(crate) fn driven(&self) -> bool {
+        self.vehicle.car.service_driven(self.policy.wrecked)
+    }
+}
 pub(crate) struct Rig {
     pub vehicle: CityVehicle,
     crew_authority: FireCrew,
@@ -452,9 +457,6 @@ impl State {
 impl State{
     pub fn references(&self,key:fire::Key)->bool{self.calls.iter().any(|c|c.call.target==key)||self.rigs.iter().any(|r|r.target.key==key)||self.crew.iter().any(|c|c.memo.target.key==key||key==fire::Key::City(c.memo.car.id))}
     pub fn completed_stamp(&self)->Option<u64>{self.completed}
-    pub fn target_body(&self,id:CityActorId)->Result<Option<(Target,fire::Body)>,NetworkError>{
-        self.rigs.iter().find(|r|r.vehicle.id()==id).map(|r|{let(mut t,mut b)=target_from(&r.vehicle,fire::Key::City(id))?;b.driven=!r.policy.wrecked||r.vehicle.car.overturned();t.on_fire=false;Ok((t,b))}).transpose()
-    }
     pub fn retired_before_contacts(&self,id:CityActorId)->bool{self.retired.contains(&Some(id))}
     pub fn take_impacts(&mut self)->impl Iterator<Item=(native_motion::Key,native_car::Impacts)>+'_ {self.impacts.iter_mut().filter_map(Option::take)}
     pub fn install_r2_movers(&mut self,epoch:u64,sequence:u64,ids:impl Iterator<Item=CityActorId>)->Result<(),NetworkError>{

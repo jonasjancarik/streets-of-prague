@@ -363,6 +363,7 @@ impl App {
         view.avatar_selection()
     }
     pub(crate) fn refresh_fire_view(&mut self) -> Result<()> {
+        let fleet = self.camera.map(|camera| self.fleet_view(camera));
         let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
         if self.fire.owner.is_none(){return Ok(());}
         if self.population_picture_held()?||self.city_continuation.is_some(){
@@ -379,6 +380,7 @@ impl App {
             Some(stream),
             Some(gpu),
             Some(camera),
+            Some(fleet),
             Some(window),
         ) = (
             &mut self.fire.owner,
@@ -388,6 +390,7 @@ impl App {
             &self.streaming,
             &mut self.gpu,
             self.camera,
+            fleet,
             &self.window,
         )
         else {
@@ -426,6 +429,7 @@ impl App {
             &world,
             &mut gpu.renderer,
             self.game.view != View::Overhead,
+            fleet,
             eye,
             self.progress.clock.night(),
             self.progress.clock.t,

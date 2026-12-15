@@ -487,6 +487,7 @@ impl State {
                 crew: false,
                 calm: false,
                 wrecked: false,
+                block_loose: false,
                 halt: false,
                 held: self.full_source(),
                 source_birth:if self.full_source(){Some(frame.environment.birth_frame((frame.epoch,frame.stamp))?.marker())}else{None},
@@ -551,6 +552,7 @@ impl State {
                 let mass = c.vehicle.car.clear_from_roadblock(block.release(id)?)?;
                 (frame.mass)(mass, &c.vehicle.car)?;
                 c.block = None;
+                if !c.wrecked { c.block_loose = false; }
                 c.calm = true;
             }
         }

@@ -1034,6 +1034,41 @@ mod tests {
         origin.burnt=None;origin.damage=fire::BURNING-1.;assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
     }
     #[test]
+    fn ambulance_contact_damage_uses_the_service_mode_at_ignition() {
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let key = Key::City(lease.id());
+        let profile = vehicle::profile(FourWheelClass::Ambulance, None).unwrap();
+        let mut car = Car::from_profile(profile, 10., 10., 0.).unwrap();
+        let mut support = Support::default();
+        support.height = Some(0.);
+        support.level = Some(0);
+        // main.ts runs ambulance policy before contacts, Fires.update after.
+        // Contact damage can cross both thresholds before the next policy tick.
+        car.damage = fire::BURNING;
+        for (wrecked, end, spreads) in [(false, 301, 2), (true, 3601, 29)] {
+            let mut blaze = fire::Blaze::default();
+            let mut draws = 0;
+            let mut count = 0;
+            for tick in 1..=end {
+                let driven = car.service_driven(wrecked || tick > 1);
+                let body = Sources::entry(key, &car, &support, driven, false).unwrap().body;
+                let step = blaze.advance(body.state, 1./60., 10., false, false,
+                    &mut || { draws += 1; 0.5 }).unwrap();
+                assert_eq!(step.ignite, tick == 1);
+                assert_eq!(step.explode, tick == end);
+                if step.spread {
+                    count += 1;
+                    if count <= 2 { assert_eq!(tick, count * 120 + 1); }
+                }
+            }
+            assert_eq!(count, spreads);
+            assert_eq!(draws, 2);
+        }
+    }
+
+    #[test]
     fn logical_parked_reference_keeps_same_lease_data_and_last_reference_credit() {
         let graph=DriveGraph::default();
         let ids=CityIds::new_with_parked_pool(graph.budget(),1,1,1).unwrap();

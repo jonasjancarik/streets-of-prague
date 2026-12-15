@@ -183,7 +183,7 @@ impl LogicalCapacity {
 }
 // Only the hysteresis band can change classification based on history.
 // Keep the original strict thresholds and full generation lookup there.
-fn selected_at(distance2: f64, reach: f64, previous: impl FnOnce() -> bool) -> bool {
+pub(super) fn selected_at(distance2: f64, reach: f64, previous: impl FnOnce() -> bool) -> bool {
     let outer = reach * 1.15;
     distance2 < reach * reach || (distance2 < outer * outer && previous())
 }

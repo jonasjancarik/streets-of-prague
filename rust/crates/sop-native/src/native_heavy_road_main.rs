@@ -232,6 +232,7 @@ impl App {
 
 impl App {
     pub(crate) fn refresh_heavy_road_view(&mut self) -> Result<()> {
+        let fleet = self.camera.map(|camera| self.fleet_view(camera));
         let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
         let (
             Some(source),
@@ -241,6 +242,7 @@ impl App {
             Some(stream),
             Some(gpu),
             Some(camera),
+            Some(fleet),
             Some(window),
         ) = (
             &self.heavy_roads.source,
@@ -250,6 +252,7 @@ impl App {
             &self.streaming,
             &mut self.gpu,
             self.camera,
+            fleet,
             &self.window,
         )
         else {
@@ -276,11 +279,10 @@ impl App {
             &self.game,
             &world,
             &mut gpu.renderer,
-            self.game.view != View::Overhead,
+            fleet,
             eye,
             self.progress.clock.night(),
             self.progress.weather.conditions().wet as f32,
-            [camera.eye[0], -camera.eye[2]],
             &|v| if peers.view.is_some() { peers.vehicle(v) } else { visible([v.car.x, v.car.y]) },
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )

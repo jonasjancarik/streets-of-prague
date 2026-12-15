@@ -42,12 +42,16 @@ pub struct RestoredInput<'a>{
     pub cockpit:Option<sop_core::city_identity::CityActorId>,
 }
 pub fn restored_picture(i:RestoredInput<'_>)->Result<[Option<Instance>;3]>{
+    restored_picture_after(i, false)
+}
+pub fn restored_picture_after(i:RestoredInput<'_>, previous:bool)->Result<[Option<Instance>;3]>{
+    use crate::city_cars::fleet::{Mode, View};
     let c=i.car;
     ensure!(matches!(c.body_key(),"bus"|"minibus")&&i.reach.is_finite()&&i.reach>0.,"actual restored bus picture class/detail");
-    let close=c.burnt!=Some(true)&&(i.cockpit==Some(i.id)||i.detail&&(c.x-i.camera.eye[0]).hypot(c.y+i.camera.eye[2])<i.reach);
-    let on=c.burnt!=Some(true)&&i.night&&(i.controlled||c.speed()>=0.5);
+    let mode=Mode::owned(i.controlled);
+    let close=View{eye:i.camera.eye,detail:i.detail,reach:i.reach}.close(c,mode,previous,i.cockpit==Some(i.id));
     let base=Instance{dents:crate::city_cars::near::dents::Dents::from_car(c),id:i.id.encoded(),kind:usize::from(c.body_key()=="minibus")as u32,surface:if close{1}else{0},slot:None,route:0,
-        lamps:if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0,|d|d.broken()))+u32::from(on)*16+if c.braking{64}else{u32::from(on)*32},
+        lamps:if c.burnt==Some(true){128}else{0}+mode.lamps(c,i.night),
         model:i.pose.render_matrix_f64().to_cols_array_2d(),doors:c.door.map_or([0.;4],|d|d[..4].try_into().unwrap())};
     Ok([Some(base),(close&&i.cockpit!=Some(i.id)).then_some(Instance{surface:2,..base}),(close&&i.driver).then_some(Instance{surface:3,..base})])
 }

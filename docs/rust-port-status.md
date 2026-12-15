@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R528 Fleet detail and responder state (15 Dec 2026)
+
+Dedicated lorries, refuse vehicles, fire engines and buses now follow CarPool's quality reach, 24 m player minimum and 15% exit band. Ambulances retain their separate detailed renderKey rule. Models from above use the current ground-centred lens. A stopped service or player vehicle keeps its lights independently of visible crew or solver activity. A displaced police roadblock stays loose until release. A burnt fire engine retains its verified city identity, wheel history and dents.
+
+Porting correction in fire collection and retirement. ambulance.ts sets mode fire on dispatch. car.ts includes it in driven. Damage after service policy but before Fires.update can ignite an active rig before the next wreck check. The previous native adapter omitted medical rigs. At a 0.5 draw, the TypeScript update and Rust regression agree on ignition tick 1, spread ticks 121 and 241 and the active transition at 301 versus 3601 for a loose vehicle. The next policy tick cannot resample the initial delay. R2 uses the existing orientation readback. No controller or tick changes.
+
+Strict native and wasm passed, 16 renderer and 45 native checks passed including real caption assets and a complete burn transition. Live transitions, actual responder encounters, photos and GPU recovery remain pending.
+
 ## R527 Service vehicles and bus optics (15 Dec 2026)
 
 Buses, police, responders and heavy vehicles now use the current Source camera box and cutaway for peer body and lamp membership. Caption leases, crews, wheel histories, physical contacts and driven bodies retain separate ownership. Dedicated buses and emergency vehicles no longer require a conventional car row to light the road. Both bus sizes use their production bank mounts, with glow suppression following eyeStreet even when Custom overhead draws detailed models.

@@ -45,6 +45,11 @@ pub(crate) struct R2Skin {
 }
 pub(crate) use environment::Environment;
 
+impl Rig {
+    pub(crate) fn driven(&self) -> bool {
+        self.vehicle.car.service_driven(self.policy.wrecked)
+    }
+}
 pub(crate) struct Rig {
     pub vehicle: CityVehicle,
     crew_authority: sop_core::traffic::AmbulanceCrew,
@@ -672,7 +677,10 @@ impl State {
                         *slot = Some(id);
                         self.event(Event::Retired { car: id })?;
                         let rig=self.rigs.remove(i);
-                        if let Some(retirement)=f.retirement{(retirement.borrow_mut())(rig.vehicle,false)?;}
+                        if let Some(retirement) = f.retirement {
+                            let driven = rig.driven();
+                            (retirement.borrow_mut())(rig.vehicle, driven)?;
+                        }
                         self.stage = Stage::Policy(i);
                     } else {
                         self.stage = Stage::Policy(i + 1);

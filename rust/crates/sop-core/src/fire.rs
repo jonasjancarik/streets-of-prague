@@ -24,7 +24,7 @@ pub struct Body {
     pub damage: f64,
     pub burnt: bool,
     pub pedal_bike: bool,
-    /// Source Car.driven: player, police or FIRE, not an ambulance service rig.
+    /// Source Car.driven: player, police or fire (including ambulances on call).
     pub driven: bool,
 }
 impl Body {

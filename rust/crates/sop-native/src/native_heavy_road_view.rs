@@ -30,7 +30,11 @@ pub(crate) fn kind(class: FourWheelClass) -> Option<u32> {
         _ => None,
     }
 }
+use sop_render::city_cars::fleet::{Mode, View as FleetView};
+
 struct Paint {
+    close: bool,
+    previous: bool,
     id: CityActorId,
     value: [f32; 4],
 }
@@ -66,11 +70,10 @@ impl View {
         game: &Game,
         ground: &impl Ground,
         renderer: &mut Renderer,
-        street: bool,
+        fleet: FleetView,
         eye: bool,
         night: bool,
         wet: f32,
-        camera: [f64; 2],
         vehicle_visible: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
@@ -79,7 +82,8 @@ impl View {
             "actual heavy model GPU owner"
         );
         self.rows.clear();
-        self.paint.retain(|p| {
+        self.paint.retain_mut(|p| {
+            p.previous = std::mem::take(&mut p.close);
             traffic.is_some_and(|t| t.vehicle(p.id).is_some())
                 || motion.vehicle(p.id).is_some()
                 || player.city_id() == Some(p.id)
@@ -95,7 +99,7 @@ impl View {
                         &v.car,
                         v.paint(),
                         pose.render_matrix_f64().to_cols_array_2d(),
-                        street && ((v.car.x - camera[0]).hypot(v.car.y - camera[1]) < 40.),
+                        fleet, Mode::Service,
                         !v.has_empty_cabin(),
                         false,
                         night,
@@ -116,10 +120,10 @@ impl View {
                     &v.car,
                     v.paint(),
                     pose.render_matrix_f64().to_cols_array_2d(),
-                    street && ((v.car.x - camera[0]).hypot(v.car.y - camera[1]) < 40.),
+                    fleet, Mode::Loose,
                     !v.has_empty_cabin(),
                     false,
-                    night && v.car.speed() >= 0.5,
+                    night,
                     wet,
                     pack,
                 )?;
@@ -137,10 +141,10 @@ impl View {
                     .city_paint()
                     .ok_or_else(|| anyhow::anyhow!("actual owned heavy paint"))?,
                 pose.render_matrix_f64().to_cols_array_2d(),
-                street || eye,
+                fleet, Mode::owned(game.driving),
                 false,
                 eye,
-                night && (game.driving || game.car.speed() >= 0.5),
+                night,
                 wet,
                 pack,
             )?;
@@ -161,10 +165,11 @@ impl View {
         car: &Car,
         paint: &str,
         model: [[f64; 4]; 4],
-        street: bool,
+        fleet: FleetView,
+        mode: Mode,
         driver: bool,
         eye: bool,
-        lights: bool,
+        night: bool,
         wet: f32,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
@@ -174,26 +179,20 @@ impl View {
             source.metadata.bodies[kind as usize].class == car.four_wheel().unwrap().class,
             "actual heavy body/profile identity"
         );
-        let colour = if let Some(p) = self.paint.iter().find(|p| p.id == id) {
-            p.value
+        let record = if let Some(p) = self.paint.iter_mut().find(|p| p.id == id) {
+            p
         } else {
             ensure!(self.paint.len() < 1024, "heavy same-car picture envelope");
             let [r, g, b] = HatchAppearance::from_hex(paint, 0)?.linear;
             let c = [r, g, b, 1.];
-            self.paint.push(Paint { id, value: c });
-            c
+            self.paint.push(Paint { id, value: c, close: false, previous: false });
+            self.paint.last_mut().unwrap()
         };
         let burnt = car.burnt == Some(true);
-        let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
-            + if burnt { 128 } else { 0 }
-            + if lights && !burnt { 16 } else { 0 }
-            + if car.braking && !burnt {
-                64
-            } else if lights && !burnt {
-                32
-            } else {
-                0
-            };
+        let street = fleet.close(car, mode, record.previous, eye);
+        record.close = street;
+        let colour = record.value;
+        let lamps = mode.lamps(car, night) + if burnt { 128 } else { 0 };
         let row = Instance {
             id: id.encoded(),
             kind,

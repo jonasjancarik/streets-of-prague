@@ -4521,7 +4521,7 @@ impl App {
             let (Some(sources),Some(fires),Some(particles))=(&mut self.fire.sources,&mut self.fire.fires,&mut self.fire.particles)else{anyhow::bail!("aircraft genuine shared effect owners absent");};
             sources.ensure_live_room(traffic.police_ids())?;fires.prepare_source_union(traffic.police_ids())?;
             let controlled=hosted.controlled_key();let player=hosted.game().driving||hosted.game().boarding.active();
-            sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::PlayerAir,&hosted,traffic,motion,|key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.overturned())))||hosted.fire.as_deref().is_some_and(|f|f.target_body(id).is_ok_and(|v|v.is_some_and(|(_,b)|b.driven)))),|key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
+            sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::PlayerAir,&hosted,traffic,motion,|key| key == controlled && player || hosted.service_driven(key),|key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,centre,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
             let mut landing=None;let mut permit=None;
@@ -4757,7 +4757,7 @@ impl App {
             let controlled=hosted.controlled_key();let player=hosted.game().driving||hosted.game().boarding.active();
             sources.prune_retired(fires,|key|native_loose_life::service_references(hosted.police.as_deref(),hosted.medical.as_deref(),Some(fire),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)})))?;
             sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&hosted,traffic,motion,
-                |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.rollover().is_some())))),
+                |key| key == controlled && player || hosted.service_driven(key),
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),centre:prefix.centre,radius:prefix.radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let protected=crowd.primary_actor_protection(traffic.police_ids(),traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations())?;
@@ -5432,7 +5432,7 @@ impl App {
                 }
             }
             sources.collect_with_parked(self.scene_epoch,stamp,native_fire_sources::Phase::Fires,&bodies,traffic,motion,
-                |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if bodies.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.overturned())))||bodies.fire.as_deref().is_some_and(|f|f.target_body(id).is_ok_and(|v|v.is_some_and(|(_,b)|b.driven)))),
+                |key| key == controlled && player || bodies.service_driven(key),
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)),self.parking.live.as_deref())?;
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let mut ready_picture=|p:&sop_core::crowd::Person|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready&&(self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)));
@@ -9925,8 +9925,9 @@ impl App {
         // Keep the advertised route, vehicle, driver and lamp membership on
         // the same camera. Caption leases and uploads still cover all records.
         let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
-        if let (Some(bus), Some(traffic), Some((motion, _)), Some(gpu), Some(mvp), Some(camera)) = (
-            &mut self.bus_service.owner, &self.city_traffic, &self.city_motion, &mut self.gpu, &self.mvp, self.camera,
+        let bus_camera = self.camera.map(|c| (c, self.fleet_view(c)));
+        if let (Some(bus), Some(traffic), Some((motion, _)), Some(gpu), Some(mvp), Some((camera, fleet))) = (
+            &mut self.bus_service.owner, &self.city_traffic, &self.city_motion, &mut self.gpu, &self.mvp, bus_camera,
         ) {
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
             let owned = self.player_vehicle.city_id()
@@ -9935,8 +9936,8 @@ impl App {
                     .map(|pose| (id, &self.game.car, pose, self.bus_service.driver.is_some())));
             let cockpit = match self.cockpit.map(|c| c.body) { Some(CockpitBody::Bus(id)) => Some(id), _ => None };
             if let Err(error) = bus.update_pictures(
-                &mut gpu.renderer, traffic, motion, &world, camera, tram_detail, transit_quality.car_reach,
-                self.progress.clock.night(), owned, cockpit, &|v| peers.vehicle(v),
+                &mut gpu.renderer, traffic, motion, &world, sop_core::Camera { eye: fleet.eye, ..camera }, fleet.detail, fleet.reach,
+                self.progress.clock.night(), self.game.driving, owned, cockpit, &|v| peers.vehicle(v),
                 &mut |id, at, lamps| self.car_areas.pack(id.encoded(), at, lamps, &world),
             ) {
                 self.bus_service.gpu_error = Some(format!("{error:#}"));

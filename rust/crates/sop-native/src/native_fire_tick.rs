@@ -351,7 +351,7 @@ impl State {
                             || self.calls.iter().any(|c| c.call.target == key)
                             || self.rigs.iter().any(|r| r.target.key == key)
                             || self.crew.iter().any(|m| m.memo.target.key == key||m.memo.car.id==id);
-                        let driven=!r.policy.wrecked||r.vehicle.car.rollover().is_some();
+                        let driven=r.driven();
                         f.targets.retain_retired(r.vehicle, referenced,driven)?;
                         self.stage = Stage::Cannon(i);
                     } else {

@@ -179,15 +179,16 @@ impl View {
         v: &CityVehicle,
         transform: Transform,
         occupied: bool,
+        driven: bool,
         night: bool,
         areas: &mut crate::native_car_environment::CarAreas,
         ground: &impl Ground,
     ) -> Result<()> {
         let Some(key)=v.police_body_key()else{return Ok(())};
-        self.car_parts(assets,v.id(),&v.car,key,transform,occupied,night,false,false,areas,ground)
+        self.car_parts(assets,v.id(),&v.car,key,transform,occupied,driven,night,false,false,areas,ground)
     }
     #[allow(clippy::too_many_arguments)]
-    fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,night:bool,self_owned:bool,cockpit:bool,areas:&mut crate::native_car_environment::CarAreas,ground:&impl Ground)->Result<()>{
+    fn car_parts(&mut self,assets:&Assets,id:CityActorId,car:&sop_core::driving::Car,key:sop_core::police::BodyKey,transform:Transform,occupied:bool,driven:bool,night:bool,self_owned:bool,cockpit:bool,areas:&mut crate::native_car_environment::CarAreas,ground:&impl Ground)->Result<()>{
         ensure!(
             self.input.len() < self.input.capacity()
                 && !self.input.iter().any(|i| i.id == id),
@@ -244,15 +245,8 @@ impl View {
         if !physical {
             wheels.roll[3] = wheels.roll[3].abs();
         }
-        let on = car.burnt!=Some(true)&&night && (occupied || car.speed() >= 0.5);
-        let lamps = u32::from(car.damage_state().map_or(0,|d|d.broken()))+if car.burnt==Some(true){128}else{0}+if on { 16 } else { 0 }
-            + if car.braking && occupied {
-                64
-            } else if on {
-                32
-            } else {
-                0
-            };
+        let lamps = sop_render::city_cars::fleet::Mode::owned(driven).lamps(car, night)
+            + if car.burnt == Some(true) { 128 } else { 0 };
         // Source CarPool.areaOf: the police body's kind of area rides in paint.w.
         let lamps = areas.pack(id.encoded(), [car.x, car.y], lamps, ground)?;
         self.input.push(police_cars::Instance {
@@ -346,12 +340,12 @@ impl View {
                     .find(|p| p.id == v.id())
                     .context("actual police Traffic pose")?
                     .transform;
-                self.car(&assets, v, transform, true, night, areas, ground)?;
+                self.car(&assets, v, transform, true, true, night, areas, ground)?;
             }
         }
         for c in police.cars() {
             if !visible(&c.vehicle) { continue; }
-            self.car(&assets, &c.vehicle, c.transform, c.crew, night, areas, ground)?;
+            self.car(&assets, &c.vehicle, c.transform, c.crew, c.driven(), night, areas, ground)?;
             if !c.calm&&!c.wrecked&&c.vehicle.car.burnt!=Some(true){self.input.last_mut().unwrap().flash=flash(time);}
         }
         for l in motion.loose() {
@@ -362,6 +356,7 @@ impl View {
                     l.retained_transform()
                         .context("actual loose police transform")?,
                     false,
+                    false,
                     night,
                     areas,
                     ground,
@@ -371,7 +366,7 @@ impl View {
         if let Some((id,car,support,driving,cockpit))=controlled{
             let key=CityVehicle::police_body_key_for(car,if car.four_wheel().is_some_and(|c|c.body_style==sop_core::vehicle::BodyStyle::PoliceCity){sop_core::police::Livery::City.paint()}else{sop_core::police::Livery::Silver.paint()}).context("actual controlled Police body key")?;
             let pose=sop_core::presentation::car_transform(car,support,ground).map_err(|e|anyhow::anyhow!("Police owned pose: {e:?}"))?;
-            self.car_parts(&assets,id,car,key,pose,driving,night,true,cockpit,areas,ground)?;
+            self.car_parts(&assets,id,car,key,pose,driving,driving,night,true,cockpit,areas,ground)?;
             if driving&&car.burnt!=Some(true)&&car.beacon!=Some(sop_core::driving::Beacon::Off){self.input.last_mut().unwrap().flash=flash(time);}
         }
         renderer.update_police_cars(&assets.bodies, camera, aspect, &self.input)?;

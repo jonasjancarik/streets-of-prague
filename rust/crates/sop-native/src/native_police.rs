@@ -139,12 +139,18 @@ pub struct Chase {
     pub crew: bool,
     pub calm: bool,
     pub wrecked: bool,
+    block_loose: bool,
     pub halt: bool,
     pub held: bool,
     /// Full-mode constructor pose awaits the next actual supported sole solve.
     /// No external-motion receipt is manufactured for its birth frame.
     source_birth:Option<(u32,u64)>,
     pub transform: Transform,
+}
+impl Chase {
+    pub fn driven(&self) -> bool {
+        !self.block_loose && self.vehicle.car.service_driven(self.wrecked)
+    }
 }
 pub struct Officer {
     lease: ActorLease,
@@ -854,6 +860,7 @@ impl State {
                     crew: true,
                     calm: false,
                     wrecked: false,
+                    block_loose: false,
                     halt: false,
                     held: false,source_birth:traffic.police_birth_scope(id).map(|(epoch,seq)|(epoch as u32,seq)),
                     transform: pose,
@@ -893,6 +900,7 @@ impl State {
             crew: true,
             calm: false,
             wrecked: false,
+            block_loose: false,
             halt: false,
             held: false,source_birth:None,
             transform,
@@ -1483,6 +1491,8 @@ impl State {
             let controls = if c.wrecked {
                 None
             } else if c.block.is_some() {
+                // Source keeps a displaced block loose even after it stops.
+                c.block_loose |= c.vehicle.car.speed() > 1.5;
                 Some(Controls{handbrake:true,..Default::default()})
             } else if c.calm {
                 Some(Controls {
@@ -1755,7 +1765,7 @@ impl State {
                     car: c.vehicle.id(),
                 })?;
                 if let Some(retirement)=frame.retirement{
-                    let driven=!c.wrecked||c.vehicle.car.rollover().is_some();
+                    let driven=c.driven();
                     (retirement.borrow_mut())(c.vehicle,driven)?;
                 }
                 continue;

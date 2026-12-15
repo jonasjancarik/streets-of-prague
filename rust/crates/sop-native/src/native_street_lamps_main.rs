@@ -619,7 +619,7 @@ impl App {
                     Key::City(v.id()),
                     c,
                     &v.support,
-                    Mode::Driven,
+                    if chase.driven() { Mode::Driven } else { Mode::Loose },
                     chase.transform,
                     models.headlamp_body(c.body_key()),
                     false,
@@ -636,7 +636,7 @@ impl App {
                     continue;
                 }
                 light_body(&env, lights, Key::City(v.id()), c, &v.support,
-                    if rig.policy.wrecked { Mode::Loose } else { Mode::Driven },
+                    if rig.driven() { Mode::Driven } else { Mode::Loose },
                     rig.transform, Some(medical.assets().body.headlamp()), false)?;
             }
         }
@@ -645,7 +645,7 @@ impl App {
                 if !near(c)||!peers.vehicle(v){continue;}
                 if !gpu.renderer.fire_engine_light_picture(v.id())?{lights.pending();continue;}
                 light_body(&env,lights,Key::City(v.id()),c,&v.support,
-                    if rig.policy.wrecked{Mode::Loose}else{Mode::Driven},rig.transform,Some(fire.assets().body.headlamp()),false)?;
+                    if rig.driven(){Mode::Driven}else{Mode::Loose},rig.transform,Some(fire.assets().body.headlamp()),false)?;
             }
         }
         let on = self

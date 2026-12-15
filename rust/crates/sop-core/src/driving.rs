@@ -236,6 +236,12 @@ impl Car {
             Chassis::TwoWheel(_, c) => c.lean,
         }
     }
+    /// Police, ambulance and brigade crews stay belted during a roll.
+    /// Source switches a wreck to loose only once it has no roll state.
+    /// R2 reports orientation through its existing physical readback.
+    pub fn service_driven(&self, wrecked: bool) -> bool {
+        !wrecked || self.rollover().is_some() || self.overturned()
+    }
     pub fn overturned(&self) -> bool {
         if let Some(state) = self.external_motion {
             // Same 60-degree threshold as PhysicalHandling.tipped.
