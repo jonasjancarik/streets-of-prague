@@ -71,6 +71,44 @@ fn photo_accepts_rotated_overhead_only_with_a_valid_horizontal_axis() {
         if ok {assert_eq!(p.wanted().unwrap().heading,0.);}
     }
 }
+#[allow(dead_code)]
+#[path = "../src/native_shared_bikes_data.rs"]
+mod native_shared_bikes_data;
+
+#[test]
+fn photo_minute_restore_does_not_bill_a_week_on_either_prague_tariff() {
+    use sop_core::{bike_share::{Rentals, Share}, network::{GraphBudget, GraphLimits}};
+    use std::{fs, path::Path, sync::Arc};
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let index = Arc::new(sop_world::MapIndex::decode(&fs::read(data.join("index.json")).unwrap()).unwrap());
+    let budget = GraphBudget::new(GraphLimits::default());
+    let catalogue = native_shared_bikes_data::Catalogue::prepare(
+        &index, &fs::read(data.join("bikes.json")).unwrap(), &budget, &mut || false,
+    ).unwrap();
+    let mut clock = Clock {t: 2. * DAY + 45296.75, linked_time: true};
+    let systems = catalogue.systems();
+    let mut book = Rentals::new(systems.len()).unwrap();
+    for (system, operator) in systems.iter().enumerate() {
+        let mut share = Share {system, station: Some("origin".into())};
+        let prep = book.prepare_rent(system, &share, clock.t, operator.plan(), |_|true).unwrap();
+        book.rent(prep, system, &mut share, clock.t).unwrap();
+    }
+    let plans = |i: usize| Ok(systems[i].plan());
+    let mut costs = Vec::new();
+    book.charge(clock.t, plans, |n| {costs.push(n); n}).unwrap();
+    assert_eq!(costs, [39., 1.]);
+    let mut photo = State::default();
+    photo.enter(7, camera(), clock.t, false).unwrap();
+    clock.set_time(photo.time(7, 845.).unwrap());
+    book.photo_rewind(photo.rewind_seconds(7).unwrap()).unwrap();
+    clock.set_time(photo.close(7).unwrap().seconds_of_day);
+    clock.advance(0.5);
+    book.charge(clock.t, plans, |_| panic!("unexpected charge after Photo")).unwrap();
+    for (id, rental) in book.active() {
+        assert_eq!((rental.seconds, rental.paid), (0.5, costs[id]));
+    }
+}
+
 #[test]
 fn photo_restores_source_minute_and_pause_without_importing_or_mutating_gameplay() {
     let mut p = State::default();
@@ -85,7 +123,10 @@ fn photo_restores_source_minute_and_pause_without_importing_or_mutating_gameplay
     assert_eq!(clock.day(), day);
     assert_eq!(clock.hour(), 14.);
     assert_eq!(clock.minute(), 5.);
+    assert_eq!(p.rewind_seconds(8), Err(Error::Stale));
+    assert_eq!(p.rewind_seconds(7), Ok(56.75));
     let back = p.close(7).unwrap();
+    assert_eq!(p.rewind_seconds(7), Err(Error::Inactive));
     clock.set_time(back.seconds_of_day);
     assert!(!back.paused);
     assert_eq!(clock.t, 2. * DAY + 12. * 3600. + 34. * 60.);

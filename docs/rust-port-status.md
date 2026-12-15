@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R660 Keep Photo minute restoration from charging a week of bike rental (15 Dec 2026)
+
+Plan 042 inherited clock defect. photo.ts restores the probe's HH:mm through testkit.time. Running the actual TypeScript Clock, probe/time bodies and BikeShare against both Prague plans at Wednesday 12:34:56.75, preview 14:05, restore, then +0.5 s yielded 604743.75 billed seconds. With full funds the totals went from 39 and 1 Kč to 3500 and 10080 Kč. This isolates a Source accounting defect, not evidence of a particular player's loss. Preserve the exact minute and pause contract. Translate only active rentals' private charge anchors by the same discarded fraction, keeping real week rollover, unbilled elapsed time, due balances, public receipts and normal charge order. Prevent entry mid-city continuation. Browser runtime deferred.
+
+Both real tariffs retained 39 and 1 Kč at 0.5 s. 5 core, 9 Photo, 46 ownership and 5 catalogue tests passed, two unrelated country opt-ins unrun. Live rental and Photo combination pending. Shared compilation caught R658's changed Wasm picture size. Compiler measured 2945232 bytes, including 4176 for group links and heads. Updated exact invoice and both reservations. Cold Praha 27-row test passed at 766579744 bytes peak within unchanged 768 MiB. Strict native and Wasm passed.
+
 ## R659 Restore Source briefing and objective text for three job families (15 Dec 2026)
 
 Use jobs.ts and cs.ts for Czech Fire, Getaway and Wreck sender, briefing, offer, objective and failure strings. Both languages now distinguish the debtor's car from the collection job before the mark and show the actual objective after it. English Getaway places interpolate once, keeping placeholder-like street names intact.

@@ -199,6 +199,25 @@ impl<K: Copy + Eq> Rentals<K> {
         self.version = version;
         Ok(fresh)
     }
+    /// Photo restores HH:mm while gameplay is paused. Move the private
+    /// billing anchors by the same sub-minute amount. Otherwise elapsed()
+    /// interprets the rewind as a trip almost a week long. Do not settle
+    /// money or round away time between the last charge and opening Photo.
+    pub fn photo_rewind(&mut self, seconds: f64) -> Result<(), Error> {
+        if !(0. ..60.).contains(&seconds) {
+            return Err(Error::Invalid);
+        }
+        if seconds == 0. || self.active.is_empty() {
+            return Ok(());
+        }
+        let version = self.next_version()?;
+        for a in &mut self.active {
+            a.last = (a.last - seconds).rem_euclid(WEEK);
+        }
+        self.version = version;
+        Ok(())
+    }
+
     fn elapsed(a: &mut Active<K>, now: f64) {
         a.rental.seconds += ((now - a.last) % WEEK + WEEK) % WEEK;
         a.last = now;
@@ -303,6 +322,41 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn photo_changes_neither_rental_debt_nor_unbilled_time() {
+        let plan = plan();
+        for start in [0., 2. * 86400. + 45240., WEEK - 60.] {
+            let mut b = Rentals::new(3).unwrap();
+            let mut share = Share { system: 0, station: Some("first".into()) };
+            for (key, delay) in [(1, 0.), (2, 0.25)] {
+                let now = start + 56.75 - delay;
+                let p = b.prepare_rent(key, &share, now, Some(&plan), |_| true).unwrap();
+                b.rent(p, key, &mut share, now).unwrap();
+                share.station = Some("second".into());
+            }
+            let old = b.prepare_rent(3, &share, start + 56.75, Some(&plan), |_| true).unwrap();
+            let before = b.rental(1).unwrap().clone();
+            for bad in [-0.1, 60., f64::NAN] {
+                assert_eq!(b.photo_rewind(bad), Err(Error::Invalid));
+            }
+            b.photo_rewind(56.75).unwrap();
+            assert_eq!(b.rental(1).unwrap(), &before);
+            assert_eq!(b.rent(old, 3, &mut share, start + 56.75), Err(Error::Stale));
+            let mut due = Vec::new();
+            b.charge(start + 0.5, |_| Ok(Some(&plan)), |n| { due.push(n); 0. }).unwrap();
+            assert_eq!(due, [1., 1.]);
+            assert_eq!(b.rental(1).unwrap().seconds, 0.5);
+            assert_eq!(b.rental(2).unwrap().seconds, 0.75);
+            b.photo_rewind(0.5).unwrap();
+            due.clear();
+            b.charge((start + 59.5) % WEEK, |_| Ok(Some(&plan)), |n| { due.push(n); n }).unwrap();
+            assert_eq!(due, [1., 2.]);
+            b.charge((start + 60.) % WEEK, |_| Ok(Some(&plan)), |n| n).unwrap();
+            assert_eq!(b.rental(1).unwrap().seconds, 60.5);
+            assert_eq!(b.rental(1).unwrap().paid, 2.);
+        }
+    }
+
     #[test]
     fn sealed_rent_partial_wallet_week_wrap_return_and_foreign_receipts() {
         let plan = plan();

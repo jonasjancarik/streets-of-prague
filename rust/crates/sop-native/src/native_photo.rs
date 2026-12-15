@@ -111,6 +111,7 @@ pub struct Restore {
 struct Session {
     epoch: u32,
     was: Restore,
+    rewind_seconds: f64,
     wanted: Free,
     picture: Option<Free>,
     waiting: bool,
@@ -299,6 +300,7 @@ impl State {
         }
         self.session = Some(Session {
             epoch,
+            rewind_seconds: now % 60.,
             was: Restore {
                 seconds_of_day: ((now % DAY) / 60.).floor() * 60.,
                 paused,
@@ -323,6 +325,9 @@ impl State {
             return Err(Error::Stale);
         }
         Ok(s)
+    }
+    pub fn rewind_seconds(&mut self, epoch: u32) -> Result<f64, Error> {
+        Ok(self.session(epoch)?.rewind_seconds)
     }
     pub fn close(&mut self, epoch: u32) -> Result<Restore, Error> {
         let was = self.session(epoch)?.was;

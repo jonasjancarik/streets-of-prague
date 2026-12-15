@@ -338,6 +338,9 @@ impl NativeSharedBikes {
     pub fn event_sequence(&self) -> u64 {
         self.revision
     }
+    pub fn photo_rewind(&mut self, seconds: f64) -> Result<(), Error> {
+        Ok(self.book.photo_rewind(seconds)?)
+    }
     pub fn rentals(&self) -> &Rentals<CityActorId> {
         &self.book
     }

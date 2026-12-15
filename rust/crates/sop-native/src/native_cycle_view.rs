@@ -1250,7 +1250,7 @@ pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
 
 // Target-sized nominal Source room used by the actual cold Graph invoice.
 #[cfg(target_arch="wasm32")]
-const _: ()=assert!(CycleView::population_bytes(2480)==2_941_056);
+const _: ()=assert!(CycleView::population_bytes(2480)==2_945_232);
 
 #[cfg(test)]
 mod cache_picture_tests{

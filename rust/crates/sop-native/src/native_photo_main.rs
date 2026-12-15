@@ -119,7 +119,10 @@ impl App {
         self.overhead_input_available() && self.photo_scene_available()
     }
     pub(super) fn photo_scene_available(&self) -> bool {
-        !self.police.active() && self.game.view == View::Overhead
+        // A suspended city tick may still owe a charge at its pre-Photo
+        // timestamp. Finish that tick before loaning the clock to the slider.
+        self.city_continuation.is_none() && self.contact_prefix.is_none()
+            && !self.police.active() && self.game.view == View::Overhead
             && !self.metro_trip.active() && !self.navigation_map.active()
             && self
                 .gpu
@@ -183,6 +186,11 @@ impl App {
                 self.photo_drag = None;
             }
             PhotoAction::Toggle | PhotoAction::Back => {
+                // The slider changes only the preview clock. Use the actual
+                // entry fraction once, never the offset of a preview hour.
+                if let Some(bikes) = &mut self.shared_bikes {
+                    bikes.photo_rewind(self.photo.rewind_seconds(self.scene_epoch)?)?;
+                }
                 let restore = self.photo.close(self.scene_epoch)?;
                 self.progress.clock.set_time(restore.seconds_of_day);
                 self.game.paused = restore.paused;

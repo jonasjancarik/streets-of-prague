@@ -374,8 +374,10 @@ mod tests {
         peak_delta=peak_delta.max(budget.usage().bytes-base);
         let cache=crate::streaming::Cache::<()>::new(crate::streaming::Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
         let resident=cache.reserve_temporary_cpu(523_714_984).unwrap();
-        let current=cache.reserve_temporary_cpu(2_941_056).unwrap();
-        let candidate=cache.reserve_temporary_cpu(2_941_056).unwrap();
+        // Wasm CycleView::population_bytes(2480), including 1,024 group links and 20 heads.
+        let view=2_945_232usize;
+        let current=cache.reserve_temporary_cpu(view).unwrap();
+        let candidate=cache.reserve_temporary_cpu(view).unwrap();
         let cold=cache.reserve_temporary_cpu(176*1024*1024).unwrap();
         let raw=std::fs::read(root.join("buses.json")).unwrap();
         let dom=crate::bus_service::Prepared::preparation_bound(&raw).unwrap()+raw.capacity();
@@ -404,11 +406,12 @@ mod tests {
         let dom_peak=cache.counts().cpu_bytes;
         assert!(dom_peak<=768*1024*1024);
         drop((births,starts,runs,lanes,service,staging));
-        assert_eq!(cache.counts().cpu_bytes,523_714_984+2*2_941_056+176*1024*1024);
+        assert_eq!(cache.counts().cpu_bytes,523_714_984+2*view+176*1024*1024);
         // R179's authentic row23 receipt, before its failed index replacement.
         // The old CycleView Graph invoice is measured by the Wasm compiler;
-        // the additional 8B loan field belongs to its new Cache invoice.
+        // the 8B loan and R658's group links belong only to the Cache.
         let old_view=2_941_048usize;
+        assert_eq!(view,old_view+8+4*(1024+20));
         let observed=33_419_961usize;
         // Actual target-Wasm cold Police invoices (compiler layout receipt):
         // State+Storage26176, View47904, Local4328, Search+Routes92296,
@@ -416,11 +419,11 @@ mod tests {
         // birth is invented; later actual obligations keep their existing guard.
         let police=26_176+47_904+4328+92_296+980_352;
         assert!(observed+peak_delta+police-old_view<32*1024*1024,"full cold Graph: baseline={observed}, delta={peak_delta}, Police={police}, view={old_view}");
-        assert_eq!(cache.counts().cpu_bytes,523_714_984+2*(old_view+8)+176*1024*1024);
+        assert_eq!(cache.counts().cpu_bytes,523_714_984+2*view+176*1024*1024);
         drop(candidate);assert!(cache.owns_temporary_cpu(&current));
         drop((cold,current,resident,network,crowd,occurrences,rows,drive,walk));
         assert_eq!(budget.usage().bytes,0);assert_eq!(cache.counts().cpu_bytes,0);
-        eprintln!("actual Praha cold bus row23→24 +500m rows{} index/scatter/Network/selection/3Run+birth delta peak={peak_delta} (new Row receipts {row_delta}); observed Graph={observed}; moved picture={old_view}; Police={police}; Graph after peak={}; Cache current+candidate+Ground={} remaining={}; DOM={dom} peak={dom_peak}",tiles.len(),observed+peak_delta+police-old_view,523_714_984+2*(old_view+8)+176*1024*1024,768*1024*1024-(523_714_984+2*(old_view+8)+176*1024*1024));
+        eprintln!("actual Praha cold bus row23→24 +500m rows{} index/scatter/Network/selection/3Run+birth delta peak={peak_delta} (new Row receipts {row_delta}); observed Graph={observed}; moved picture={old_view}; Police={police}; Graph after peak={}; Cache current+candidate+Ground={} remaining={}; DOM={dom} peak={dom_peak}",tiles.len(),observed+peak_delta+police-old_view,523_714_984+2*view+176*1024*1024,768*1024*1024-(523_714_984+2*view+176*1024*1024));
     }
     #[test]
     fn metadata_absence_identity_limits_and_cancellation_are_not_empty_receipts() {
