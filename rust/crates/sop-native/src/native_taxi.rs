@@ -162,6 +162,7 @@ pub(super) struct State {
     // No identity, constructor draw or physical body until the footprint is ready.
     spawn: Option<(SpawnCandidate, Stop)>,
     selected: usize,
+    cursor_visible: bool,
     dest: Option<usize>,
     wait: f64,
     replan: f64,
@@ -335,7 +336,15 @@ impl State {
             game.walker_support.track(world, c.x, c.y);
         }
     }
+    fn takes_toggle(&self, on_foot: bool) -> bool {
+        on_foot || self.phase == Phase::Menu
+    }
     fn choice(&mut self, key: KeyCode) -> bool {
+        // main.ts withholds J/K from Missions while picking a firm. A
+        // controller's D-pad right sends the same J as the keyboard.
+        if self.phase == Phase::Menu && matches!(key, KeyCode::KeyJ | KeyCode::KeyK) {
+            return true;
+        }
         let n = match self.phase {
             Phase::Menu => 3,
             Phase::Riding => 10,
@@ -343,10 +352,12 @@ impl State {
         };
         let index = match key {
             KeyCode::ArrowUp => {
+                self.cursor_visible = true;
                 self.selected = (self.selected + n - 1) % n;
                 return true;
             }
             KeyCode::ArrowDown => {
+                self.cursor_visible = true;
                 self.selected = (self.selected + 1) % n;
                 return true;
             }
@@ -386,18 +397,17 @@ impl App {
             return false;
         }
         if key == KeyCode::KeyT {
+            let on_foot = !self.game.driving
+                && !self.game.boarding.active()
+                && !self.player_air.active()
+                && !self.tram_service.active()
+                && !self.bus_service.active()
+                && !self.boats.active()
+                && !self.funicular.active()
+                && !self.ferries.active();
+            if !self.taxi.takes_toggle(on_foot) { return false; }
             match self.taxi.phase {
-                Phase::Off
-                    if !self.game.driving
-                        && !self.game.boarding.active()
-                        && !self.player_air.active()
-                        && !self.tram_service.active()
-                        && !self.bus_service.active()
-                        && !self.boats.active()
-                        && !self.funicular.active()
-                        && !self.ferries.active()
-                        && !self.police.scripted()
-                        && self.recovery.state.frozen <= 0. =>
+                Phase::Off if !self.police.scripted() && self.recovery.state.frozen <= 0. =>
                 {
                     self.taxi = State {
                         phase: Phase::Menu,
@@ -704,6 +714,7 @@ impl App {
                     {
                         self.taxi.phase = Phase::Riding;
                         self.taxi.selected = 0;
+                        self.taxi.cursor_visible = false;
                         self.taxi.wait = 0.;
                         self.input.jump = false;
                         self.eye_camera = Default::default();
@@ -819,6 +830,7 @@ impl App {
 
 impl State {
     fn menu_rows(&mut self, pad:bool, cs:bool) {
+        self.cursor_visible |= pad;
         use std::fmt::Write;
         let (choose,cancel)=if pad {("D-PAD   A","VIEW")}else{("UP/DOWN   SPACE","T")};
         let _ = write!(
@@ -837,7 +849,7 @@ impl State {
             let _ = write!(
                 self.rows[i + 1],
                 "{} {}  {name}   {} Kč + {} Kč/km{}",
-                if self.selected == i { ">" } else { " " },
+                if self.cursor_visible && self.selected == i { ">" } else { " " },
                 if pad {' '} else {char::from(b'1'+i as u8)},
                 FIRMS[i].start(),
                 [36, 24, 26][i],
@@ -850,6 +862,7 @@ impl State {
     }
 
     fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64) -> &[String] {
+        self.cursor_visible |= pad;
         use std::fmt::Write;
         let dest = self.dest.map_or(if cs {"Kam?"}else{"Where to?"}, |i|place_name(i,cs));
         let choose=if pad {"D-PAD  A"}else{"1-0  UP/DOWN  SPACE"};
@@ -872,7 +885,7 @@ impl State {
                     continue;
                 }
                 let name = place_name(i, cs);
-                let cursor = if i == self.selected { ">" } else { " " };
+                let cursor = if self.cursor_visible && i == self.selected { ">" } else { " " };
                 let chosen = if self.dest == Some(i) { "*" } else { " " };
                 let _ = write!(
                     self.rows[2 + row],
@@ -996,6 +1009,7 @@ mod tests {
             for pad in [false,true] {
                 let mut s=State{phase:Phase::Menu,scale:1.,..Default::default()};
                 s.menu_rows(pad,cs);
+                assert_eq!(s.rows[1].starts_with('>'),pad);
                 assert!(s.rows[0].contains(if pad {"VIEW"} else {" T "}));
                 for (i,key) in DIGITS[..3].iter().enumerate() {
                     assert_eq!(s.rows[i+1].chars().nth(2).unwrap().is_ascii_digit(),!pad);
@@ -1004,7 +1018,9 @@ mod tests {
                 s.phase=Phase::Riding;
                 s.id=Some(lease.id());
                 s.dest=Some(0);
-                s.selected=9;
+                s.cursor_visible = false;
+                assert!(s.choice(KeyCode::ArrowUp));
+                assert_eq!(s.selected,9);
                 for (loading,jam,scale,expected) in [
                     (true,20.,6.,if cs {"Načítání ulic"}else{"Loading streets"}),
                     (false,15.1,6.,if cs {"Kolona"}else{"Stuck in traffic"}),
@@ -1035,6 +1051,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn booking_keys_do_not_accept_jobs_or_cancel_from_another_vehicle() {
+        for phase in [Phase::Off, Phase::Menu, Phase::Coming, Phase::Waiting, Phase::Riding] {
+            let mut s = State {phase, ..Default::default()};
+            assert!(s.takes_toggle(true));
+            assert_eq!(s.takes_toggle(false), phase == Phase::Menu);
+            for key in [KeyCode::KeyJ, KeyCode::KeyK] {
+                assert_eq!(s.choice(key), phase == Phase::Menu);
+            }
+            assert!(s.pending.is_none());
+            assert!(!s.cursor_visible);
+        }
+        let mut s = State { phase: Phase::Menu, ..Default::default() };
+        assert!(s.choice(KeyCode::Space));
+        assert!(matches!(s.pending, Some(Action::Call(_))));
+    }
     #[test]
     fn list_navigation_wraps_without_booking_or_walking() {
         for (phase, count) in [(Phase::Menu, 3), (Phase::Riding, 10)] {

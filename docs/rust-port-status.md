@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R566 Keep booking controls separate from job actions (15 Dec 2026)
+
+Source holds J and K while the firm picker is open. The native keyboard and controller now do the same, including D-pad right. T or View can still close the picker but cannot cancel a waiting cab from a different vehicle. Keyboard lists show the selection arrow only after navigation, while a controller starts on the first entry. The numbered and pointer targets are unchanged. Strict native checks and 29 host checks passed. Integrated pickup, arrival and fare acceptance remain open.
+
 ## R565 Distinguish late jobs, return warnings and completed work (15 Dec 2026)
 
 The mission HUD now colours only the clock when fewer than 20 seconds remain, marks return warnings and failed or declined work in red and completed jobs in green. The real mission state selects the affected glyphs. Compaction, empty rows and optional headings do not transfer the colour to fare amounts, other stop names or directions. Sixteen renderer and 23 host checks and strict native and shared wasm passed. Device contrast and actual live job outcomes still need review.
