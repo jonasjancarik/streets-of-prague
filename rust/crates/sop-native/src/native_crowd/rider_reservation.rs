@@ -269,16 +269,7 @@ impl NativeCrowd {
                 .find(|r| r.is_some_and(|r| r.id == id))
                 .unwrap();
             *request = None;
-            let i = self
-                .core
-                .people()
-                .iter()
-                .position(|p| p.id() == out.person)
-                .ok_or(ejection::Error::Invalid)?;
-            self.held[i] = false;
-            // The very next person pass consumes this actual ejected owner.
-            self.indices[out.person.slot() as usize] = i as u32;
-            self.prepared = false;
+            self.index_ejected_person(out.person)?;
         }
         if result.is_err() && input.owner.fault().is_some() {
             self.fault = Some(NetworkError::Invalid("R2 rider source execution failed"));

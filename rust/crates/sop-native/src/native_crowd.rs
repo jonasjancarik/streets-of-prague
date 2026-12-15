@@ -421,14 +421,7 @@ impl NativeCrowd {
             self.fault = Some(NetworkError::Invalid("native rider ejection failed"));
         }
         if let Ok(Some(out)) = result {
-            let i = self
-                .core
-                .people()
-                .iter()
-                .position(|p| p.id() == out.person)
-                .ok_or(ejection::Error::Invalid)?;
-            self.held[i] = false;
-            self.prepared = false;
+            self.index_ejected_person(out.person)?;
         }
         result
     }
@@ -930,6 +923,16 @@ impl NativeCrowd {
         let i = *self.indices.get(id.slot() as usize)? as usize;
         let actor = self.core.people().get(i).filter(|p| p.id() == id)?;
         Some((actor.person(), self.held[i]))
+    }
+    // Ejection appends to the core crowd before the same tick's person
+    // contacts. Both admission paths must publish the full ID immediately.
+    fn index_ejected_person(&mut self, id: CityActorId) -> Result<(), ejection::Error> {
+        let i = self.core.people().iter().position(|p| p.id() == id)
+            .ok_or(ejection::Error::Invalid)?;
+        self.held[i] = false;
+        self.indices[id.slot() as usize] = i as u32;
+        self.prepared = false;
+        Ok(())
     }
     fn rebuild_indices(&mut self) {
         self.indices.fill(u32::MAX);

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R525 Cycle visibility and rider ejection (15 Dec 2026)
+
+Bikes and motorcycles now use the same current view and cutaway for lean, cadence, rider claims, rendering and lamps. Source clears hidden yaw history. Rapier retains orientation authority. Six contact failures reproduced with the new visibility call removed. The ordinary ejection path omitted the same-tick pedestrian index, now shared with reserved ejection. The solved-receipt fixture retained two motion owners, now transferring the setup solver's real velocities before installing the test receipt. No production reconciliation or contact guard changed. Passed the shared bike/moto turn case, 67 cycle checks including hidden contact, 70 bridge and 21 native checks plus strict native and wasm. Three ignored tests excluded. Integrated movement, views and timing remain open.
+
 ## R524 Source vehicle picture boundaries (15 Dec 2026)
 
 The R520 fixed High first completed frame prepared 2,840 ordinary vehicles. City picture work averaged 0.732 ms across 4,466 nonzero samples with p95 0.836 ms. Native now applies main.ts see(c) to ordinary traffic, loose cars, canonical parking, their driver roles and lamps using the published camera and tunnel cutaway. Controlled and dedicated hatch paths stay separate. No change to world readiness, population, parking transfers or physical admission. Nine focused tests and strict native checks pass. Matched timing and integrated camera, lighting and recovery checks remain open.

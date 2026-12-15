@@ -593,7 +593,7 @@ impl App {
                 }
             }
             for p in bridge.merged_cycle_poses(traffic) {
-                if self.player_vehicle.city_id() == Some(p.id) {
+                if self.player_vehicle.city_id() == Some(p.id) || !peers.includes([p.x,p.y],p.height) {
                     continue;
                 }
                 let vehicle = motion

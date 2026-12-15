@@ -189,6 +189,23 @@ impl Car {
         );
         Ok(true)
     }
+    /// Source see(c) clears the visual yaw sample outside the picture.
+    /// No cadence or lean integration is due until CarPool draws it again.
+    pub fn advance_peer_cycle(&mut self, dt: f64, rigid_owner: bool, drawn: bool) -> Result<(), Error> {
+        if drawn {
+            self.advance_cycle_lean_with_owner(dt, rigid_owner)?;
+            self.advance_cycle_rider(dt, false)?;
+        } else {
+            if !dt.is_finite() || dt < 0. {
+                return Err(Error::Invalid);
+            }
+            if let Chassis::TwoWheel(_, state) = &mut self.chassis {
+                state.last_h = None;
+            }
+        }
+        Ok(())
+    }
+
     /// Call once per actual render refresh, matching CarPool.render's first
     /// loop. Traffic/controller fixed steps must not advance this visual spring.
     pub fn advance_cycle_lean(&mut self, dt: f64) -> Result<(), Error> {
@@ -283,4 +300,39 @@ pub fn crank_matrices(frame: glam::DMat4, phase: f64, scale: f64) -> Result<[[f3
         return Err(Error::Invalid);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod peer_picture {
+    use super::*;
+    use crate::two_wheel::Kind;
+
+    #[test]
+    fn hidden_turn_clears_yaw_without_advancing_rider_or_lean() {
+        for kind in [Kind::Bike, Kind::Moto] {
+            let mut car = Car::from_two_wheel(kind, 0., 0., 0.).unwrap();
+            car.seat_cycle(crate::crowd::Look::SOURCE_SELF).unwrap();
+            car.vx = 6.;
+            car.advance_peer_cycle(0.1, false, true).unwrap();
+            let rider = car.cycle_animation().unwrap();
+            assert_eq!(car.two_wheel().unwrap().last_h, Some(0.));
+            car.h = 0.6;
+            car.advance_peer_cycle(0.2, false, false).unwrap();
+            assert_eq!(car.two_wheel().unwrap().last_h, None);
+            assert_eq!(car.cycle_animation(), Some(rider));
+            assert_eq!(car.lean(), 0.);
+            car.advance_peer_cycle(0.1, false, true).unwrap();
+            assert_eq!(car.lean(), 0.);
+            assert_ne!(car.cycle_animation(), Some(rider));
+            car.h = 0.7;
+            car.advance_peer_cycle(0.1, false, true).unwrap();
+            let lean = car.lean();
+            assert!(lean > 0.);
+            car.h = -0.5;
+            car.advance_peer_cycle(0.1, true, false).unwrap();
+            car.advance_peer_cycle(0.1, true, true).unwrap();
+            assert_eq!(car.lean(), lean);
+            assert_eq!(car.two_wheel().unwrap().last_h, None);
+        }
+    }
 }

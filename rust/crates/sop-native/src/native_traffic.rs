@@ -1142,6 +1142,15 @@ impl NativeTraffic {
         dt: f64,
         owns: &impl Fn(CityActorId) -> bool,
     ) -> Result<(), NetworkError> {
+        self.advance_cycle_picture(dt, owns, &|_| true)
+    }
+
+    pub fn advance_cycle_picture(
+        &mut self,
+        dt: f64,
+        owns: &impl Fn(CityActorId) -> bool,
+        drawn: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
+    ) -> Result<(), NetworkError> {
         if !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("native cycle render clock"));
         }
@@ -1150,10 +1159,9 @@ impl NativeTraffic {
             .vehicles_mut()
             .filter(|v| v.car.two_wheel().is_some())
             .try_for_each(|v| {
-                v.car
-                    .advance_cycle_lean_with_owner(dt, v.car.external_motion.is_none() && owns(v.id()))
-                    .and_then(|_| v.car.advance_cycle_rider(dt, false))
-                    .map(|_| ())
+                let visible = drawn(v);
+                let rigid = v.car.external_motion.is_none() && owns(v.id());
+                v.car.advance_peer_cycle(dt, rigid, visible)
                     .map_err(|_| NetworkError::Invalid("native cycle presentation"))
             });
         self.latch(result)

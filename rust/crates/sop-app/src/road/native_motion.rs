@@ -614,6 +614,15 @@ impl NativeMotion {
         dt: f64,
         owns: &impl Fn(CityActorId) -> bool,
     ) -> Result<(), Error> {
+        self.advance_cycle_picture(dt, owns, &|_| true)
+    }
+
+    pub fn advance_cycle_picture(
+        &mut self,
+        dt: f64,
+        owns: &impl Fn(CityActorId) -> bool,
+        drawn: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
@@ -623,10 +632,9 @@ impl NativeMotion {
         let result = (|| {
             for v in &mut self.loose {
                 if v.vehicle.car.two_wheel().is_some() {
-                    v.vehicle
-                        .car
-                        .advance_cycle_lean_with_owner(dt, v.vehicle.car.external_motion.is_none() && owns(v.vehicle.id()))
-                        .and_then(|_| v.vehicle.car.advance_cycle_rider(dt, false))
+                    let visible = drawn(&v.vehicle);
+                    let rigid = v.vehicle.car.external_motion.is_none() && owns(v.vehicle.id());
+                    v.vehicle.car.advance_peer_cycle(dt, rigid, visible)
                         .map_err(Error::Contact)?;
                 }
             }

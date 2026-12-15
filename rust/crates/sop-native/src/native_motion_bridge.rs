@@ -280,10 +280,21 @@ impl NativeMotionBridge {
         dt: f64,
         owns: &impl Fn(CityActorId) -> bool,
     ) -> Result<(), Error> {
+        self.advance_cycle_picture(traffic, motion, dt, owns, &|_| true)
+    }
+
+    pub fn advance_cycle_picture(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        dt: f64,
+        owns: &impl Fn(CityActorId) -> bool,
+        drawn: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
+    ) -> Result<(), Error> {
         let result = traffic
-            .advance_cycle_presentation_owned(dt, owns)
+            .advance_cycle_picture(dt, owns, drawn)
             .map_err(Error::Traffic)
-            .and_then(|_| motion.advance_cycle_presentation_owned(dt, owns).map_err(Error::Motion));
+            .and_then(|_| motion.advance_cycle_picture(dt, owns, drawn).map_err(Error::Motion));
         self.latch(result)
     }
     #[cfg(test)]
@@ -1454,6 +1465,7 @@ impl NativeMotionBridge {
         world: &impl Ground,
         state: &mut cycles::NativeCycleContacts,
         clock: impl FnOnce() -> anyhow::Result<Option<f64>>,
+        drawn: &impl Fn(&CityVehicle) -> bool,
         owns: &impl Fn(CityActorId) -> bool,
     ) -> anyhow::Result<Option<f64>> {
         if self.presentation_readiness_owned(motion, traffic, host, world)
@@ -1463,7 +1475,7 @@ impl NativeMotionBridge {
             return Ok(None);
         }
         let Some(dt) = clock()? else { return Ok(None) };
-        self.advance_cycle_presentation_owned(traffic, motion, dt, owns)
+        self.advance_cycle_picture(traffic, motion, dt, owns, drawn)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
         self.refresh_ready_poses(motion, traffic, host, world)
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;

@@ -215,6 +215,19 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
     assert_eq!(original.kind,if kind=="moto"{sop_core::two_wheel::Kind::Moto}else{sop_core::two_wheel::Kind::Bike});
     let id = original.id;
     assert_eq!(original.rider.unwrap().seed, None);
+    // Source peer selection affects only the picture. The same hidden
+    // vehicle below must still take the contact and eject its real rider.
+    let hidden = Cell::new(0);
+    let initial_draws = draws.get();
+    bridge.advance_cycle_picture(&mut traffic, &mut motion, 0.1, &|_| false, &|v| {
+        assert_eq!(v.id(), id);
+        hidden.set(hidden.get() + 1);
+        false
+    }).unwrap();
+    assert_eq!(hidden.get(), 1);
+    assert_eq!(traffic.cycle_poses()[0].ride, original.ride);
+    assert_eq!(traffic.cycle_poses()[0].rider, original.rider);
+    assert_eq!(draws.get(), initial_draws);
     let before =
         json!({"traffic":traffic.status(),"bridge":bridge.status(&motion),"ids":ids.available()});
     assert_eq!(
@@ -260,7 +273,12 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
         assert_eq!(ids.available(),before_ids-1);
         assert!(crowd.reserve_mission(&walk,7).is_err(),"actual rider credit cannot be stolen");
         // Explicit solved-receipt receiver fixture: no live physics/contact claim.
-        game.car.external_motion=Some(sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+        // The setup tick installed a Source solver. Transfer its motion
+        // before installing the receipt. Two owners must fail reconciliation.
+        let prior = game.car.physical.take().unwrap();
+        let handoff = prior.handoff(&game.car).unwrap();
+        drop(prior);
+        game.car.external_motion=Some(sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:handoff.linear_velocity,angular_velocity:handoff.angular_velocity,wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:handoff.contact,suspension_length:[0.1;4],up:handoff.axes[2][2],sleeping:false});
         let mut records=[None;32];
         records[0]=Some(native_motion::ExternalContact{source:native_motion::Key::Foreground,response:native_motion::ExternalResponse::LegacyRelay,other:native_motion::Key::City(id),owner:7,sequence:1,
             contact:sop_core::driving::body_contact::Contact{hit:6.,point:[car.x,car.y],normal:[1.,0.],impulse:true},impulse:[900.,0.],incoming_velocity:[6.,0.],other_velocity:[0.;2]});
@@ -379,6 +397,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
     assert_ne!(event.person, civilian);
     assert!(event.bag.is_some());
     assert_eq!(traffic.agents().len(), 0);
+    assert!(crowd.contact_person(event.person).is_some_and(|(p,held)| !held && p.state == sop_core::crowd::State::Down));
     assert_eq!(motion.loose().len(), 1);
     assert_eq!(motion.loose()[0].vehicle().id(), id);
     assert!(motion.loose()[0].vehicle().car.physical.is_none());

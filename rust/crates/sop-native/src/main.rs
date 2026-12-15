@@ -9917,6 +9917,12 @@ impl App {
             self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
         }
         drop(hud_phase);
+        // Publish the current camera and cutaway before the first CarPool
+        // consumer. Static and dynamic lamp uploads still share late composition.
+        let lamp_phase = native_cpu_phase("extract_lamps");
+        if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source cutaway proof held");}
+        self.refresh_street_lamps(camera_dt);
+        drop(lamp_phase);
         let hud_phase = native_cpu_phase("hud_cycle_view");
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
@@ -9955,10 +9961,8 @@ impl App {
         if let Err(error)=self.refresh_medical_view(){self.medical.gpu_error=Some(format!("{error:#}"));}
         if let Err(error)=self.refresh_fire_view(){self.fire.gpu_error=Some(format!("{error:#}"));}
         match self.refresh_refuse_view(){Ok(true)=>(),Ok(false)=>return,Err(error)=>{self.refuse.gpu_error=Some(format!("{error:#}"));return;}}
-        if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source cutaway proof held");}
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_trees");
-        self.refresh_street_lamps(camera_dt);
         if let Err(error)=self.refresh_seasonal_streets(camera_dt){
             if self.options.scripted {self.scripted_product_fault.record_error("seasonal_streets",&error);}
             tracing::warn!(%error,"seasonal street picture");
@@ -10042,6 +10046,8 @@ impl App {
         if self.population_picture_held()?{return Ok(());}
         if self.city_continuation.is_some(){return Ok(());}
         let elapsed=self.game.elapsed;
+        let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
+        let visible = |p: &native_traffic::CyclePose| peers.includes([p.x, p.y], p.height);
         let tier=self.model_quality();
         let detail=self.render_models();let life_size=self.render_life_size();
         if !(self.options.cycles || self.options.stream && !self.options.foundation) {
@@ -10083,6 +10089,7 @@ impl App {
                 if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic() {return Ok(None);}
                 view.consume_gameplay_elapsed(elapsed).map(Some)
             },
+            &|v| v.support.height.is_none_or(|z| peers.includes([v.car.x, v.car.y], z)),
             &owns,
         )? else {return Ok(())};
         view.set_natural_inspector(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref().filter(|i|i.owns(&v.prepared)&&i.ready(&gpu.renderer))).and_then(|i|i.offer()));
@@ -10094,7 +10101,7 @@ impl App {
         }else{self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some())};
         view.set_natural_foreground(foreground);
         view.plan_claims_with_life_size(
-            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
+            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())).filter(visible),
             native_cycle_view::Input {
                 camera,
                 street: detail,
@@ -10152,7 +10159,7 @@ impl App {
         };
         view.update_global_people(
             &mvp.avatar,
-            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
+            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())).filter(visible),
             self.city_crowd
                 .iter()
                 .flat_map(|c| c.poses())
