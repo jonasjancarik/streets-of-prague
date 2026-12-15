@@ -12140,6 +12140,14 @@ impl ApplicationHandler<Event> for App {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.latch_scripted_product_error();
+        if let WindowEvent::KeyboardInput { event, is_synthetic, .. } = &event
+            && !self.desktop.keyboard_event(
+                event.physical_key, event.state, event.repeat, *is_synthetic,
+                self.input_focused && !self.occluded && !self.suspended,
+            )
+        {
+            return;
+        }
         if self.exit_after_source.is_some() {
             match &event {
                 WindowEvent::KeyboardInput { event, .. } => {

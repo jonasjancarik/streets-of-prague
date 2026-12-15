@@ -26,6 +26,42 @@ pub(super) struct Desktop {
     pub drag: Option<MouseButton>,
     modifiers: ModifiersState,
     idle: Idle,
+    pressed_here: std::collections::HashSet<KeyCode>,
+}
+impl Desktop {
+    fn release_keyboard(&mut self) {
+        self.modifiers = ModifiersState::empty();
+        self.pressed_here.clear();
+    }
+
+    // winit replays held keys on focus gain on Windows and X11. Source clears
+    // input on blur. Let releases through, but never let a replay or its OS
+    // repeats interact, confirm a menu, or turn the throttle back on.
+    pub(super) fn keyboard_event(
+        &mut self,
+        key: PhysicalKey,
+        state: ElementState,
+        repeat: bool,
+        synthetic: bool,
+        active: bool,
+    ) -> bool {
+        if state == ElementState::Released {
+            if let PhysicalKey::Code(code) = key {
+                self.pressed_here.remove(&code);
+            }
+            return true;
+        }
+        if synthetic || !active {
+            return false;
+        }
+        if let PhysicalKey::Code(code) = key {
+            if repeat {
+                return self.pressed_here.contains(&code);
+            }
+            self.pressed_here.insert(code);
+        }
+        true
+    }
 }
 // Source cursor.ts starts its wall timer only on movement or a mouse
 // press. Never compete with relative-look capture for OS cursor ownership.
@@ -106,7 +142,7 @@ impl App {
         self.release_look();
         self.pointer.cancel();
         self.navigation_map.cancel_touch();
-        self.desktop.modifiers = ModifiersState::empty();
+        self.desktop.release_keyboard();
     }
     pub(super) fn walking_eye(&self) -> bool {
         self.game.view == View::Eye
@@ -284,6 +320,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_replay_and_repeats_cannot_start_actions_or_advance_menus() {
+        use ElementState::{Pressed, Released};
+        for code in [KeyCode::KeyW, KeyCode::KeyQ, KeyCode::Enter, KeyCode::Escape, KeyCode::ArrowDown] {
+            let k = PhysicalKey::Code(code);
+            let mut d = Desktop::default();
+            assert!(d.keyboard_event(k, Pressed, false, false, true));
+            assert!(d.keyboard_event(k, Pressed, true, false, true));
+            d.modifiers = ModifiersState::ALT;
+            d.release_keyboard();
+            assert!(d.modifiers.is_empty());
+            assert!(!d.keyboard_event(k, Pressed, true, false, true));
+            assert!(!d.keyboard_event(k, Pressed, false, false, false));
+            assert!(d.keyboard_event(k, Released, false, true, false));
+            assert!(!d.keyboard_event(k, Pressed, false, true, true));
+            assert!(!d.keyboard_event(k, Pressed, true, false, true));
+            assert!(d.keyboard_event(k, Released, false, false, true));
+            assert!(d.keyboard_event(k, Pressed, false, false, true));
+            assert!(d.keyboard_event(k, Released, false, false, true));
+            assert!(!d.keyboard_event(k, Pressed, true, false, true));
+        }
+    }
     #[test]
     fn idle_mouse_tracks_wall_time_and_never_owns_look_or_panel_visibility() {
         let mut idle = Idle::default();

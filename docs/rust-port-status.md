@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R543 Keyboard focus and walking around stationary traffic (15 Dec 2026)
+
+Source releases held actions on blur. Windows and X11 replay down events on focus gain. Native now filters those before dispatch, clears the physical key set and modifiers on loss, and accepts repeats only after a genuine press. Releases still pass. Sixty focused tests and strict native checks passed. Live OS switching remains open.
+
+The R541 summer observer tried to rejoin inside stopped hatch 38. It now considers the actual pushed car's full identity, reported rectangle, velocity and level before choosing a supported path around either end and requesting a fresh route. The recorded geometry and refusal cases passed the observer self-test. Original collision, time, surface and arrival requirements remain. The summer receipt stays failed.
+
 ## R542 Production journeys and dense street furniture impacts (15 Dec 2026)
 
 R541 opt3 d793df7c (0cc1e6ad0, 328 s production) stays frozen. R520 remains delivered. Wet 1797306074930-21900 passed the full Praha drive, 38° overhead, GPU recovery, map, Photo, F5, menu and fresh restore, both exits zero. Reviewed Eye and normal overhead. Summer 1797305954398-27576 stopped on a real player push by hatch 38. The observer checked static support but its rejoin was inside that car. T15 1797305812855-33520 boarded 358, bought the 46 Kč ticket by pointer, verified seated 55°, recovered the GPU and served Újezd. The ticket no longer overlapped the takeover heading. A dark partition obstructed the forward passenger view. Step 6288 refused R2 and final autosave was unavailable.

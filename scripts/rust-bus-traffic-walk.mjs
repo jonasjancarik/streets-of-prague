@@ -46,6 +46,36 @@ export function besideForeground(from,car,way,index){
     return {points:clearance?[a,end]:[end],length:clearance+Math.abs(ahead),offset,along:sign,fresh_route:true};
   });
 }
+// A route point inside a stationary car is not a valid place to rejoin.
+// Walk around an end of this exact vehicle, then request a new WalkingWay
+// from the resulting position. All normal surface and step checks still run.
+export function aroundTraffic(s,push,next){
+  const id=push.car?.City;
+  if(!id)return [];
+  const matches=p=>p.id?.slot===id.slot&&p.id.generation===id.generation;
+  const car=s.traffic?.poses?.find(matches),shape=s.traffic?.state?.profiles?.find(matches)?.entry_geometry;
+  if(!car||!shape||car.level!==s.game.walker_support.level||Math.hypot(car.vx,car.vy)>.1)return [];
+  const {x,y,h}=car,{length,width}=shape,w=s.game.walker;
+  if(![x,y,h,length,width,car.vx,car.vy].every(Number.isFinite)||length<=0||width<=0)return [];
+  const c=Math.cos(h),b=Math.sin(h);
+  const local=([i,j])=>[(i-x)*c+(j-y)*b,(j-y)*c-(i-x)*b];
+  const world=([i,j])=>[x+i*c-j*b,y+i*b+j*c];
+  const [u,v]=local([w.x,w.y]),[a,z]=local(next);
+  if(Math.abs(a)>length/2+.4||Math.abs(z)>width/2+.4)return [];
+  const lateral=Math.abs(v)-width/2,front=Math.abs(u)-length/2;
+  const side=lateral>=front,clearance=Math.max(lateral,front);
+  if(clearance<0||clearance>1)return [];
+  const along=side?u:v,normal=side?v:u,half=(side?length:width)/2;
+  const across=Math.sign(normal)*((side?width:length)/2+1);
+  const result=[];
+  for(const sign of [-1,1]){
+    const end=sign*(half+1);
+    const points=[[along,across],[end,across],[end,-across]].map(([i,j])=>world(side?[i,j]:[j,i]));
+    const cost=Math.abs(normal-across)+Math.abs(end-along)+2*Math.abs(across);
+    if(cost<=22)result.push({points,length:cost,actor:id,side,sign,fresh_route:true});
+  }
+  return result.sort((l,r)=>l.length-r.length);
+}
 export function trafficDetours({controlBatch=1,foreground=false}={}){
   assert(Number.isInteger(controlBatch)&&controlBatch>=1&&controlBatch<=6,'bounded ordinary bypass control sampling');
   const receipts=[];
@@ -59,7 +89,8 @@ export function trafficDetours({controlBatch=1,foreground=false}={}){
         source_way:{revision:way.revision,index,previous,next},control_batch_max:controlBatch,candidates:[],selected:null,surface_queries:0,steps:0};
     receipts.push(receipt);const until=Date.now()+30000;
     try{
-      const paths=push.car==='Foreground'?besideForeground(from,s.game.car,way,index):alternatives(from,previous,next);
+      let paths=push.car==='Foreground'?besideForeground(from,s.game.car,way,index):aroundTraffic(s,push,next);
+      if(!paths.length&&push.car!=='Foreground')paths=alternatives(from,previous,next);
       if(!paths.length)return false;
       for(const candidate of paths){
         let a=from,lastHeight=null,refusal=null;
@@ -105,6 +136,21 @@ export function trafficDetours({controlBatch=1,foreground=false}={}){
   return{receipts,onObstruction,contactBlocked};
 }
 export async function selfTest(){
+  // Summer guide, R541. The third point of the old detour was 9 cm
+  // beyond the bumper. The rejoin itself was inside actor 38.
+  const id={slot:38,generation:1},car={id,level:0,x:-2630.47443,y:2348.79121,h:.75394,vx:0,vy:0};
+  const witness={game:{walker:{x:-2632.00103,y:2349.00095},walker_support:{level:0}},
+    traffic:{poses:[car],state:{profiles:[{id,entry_geometry:{length:3.9,width:1.75}}]}}};
+  const pathsFor=()=>aroundTraffic(witness,{car:{City:id}},[-2631.09,2348.04]);
+  assert.equal(pathsFor().length,2);
+  for(const path of pathsFor()){
+    assert(path.fresh_route&&path.length<=22);
+    const [x,y]=path.points[1];
+    assert(Math.abs((x-car.x)*Math.cos(car.h)+(y-car.y)*Math.sin(car.h))>2.9);
+  }
+  car.vx=.2;assert.deepEqual(pathsFor(),[]);car.vx=0;
+  car.id={...id,generation:2};assert.deepEqual(pathsFor(),[]);
+
   const parked={x:-4244.64488,y:2781.05913,h:-1.57153,vx:0,vy:0,interaction_geometry:{length:3.9,width:1.75}};
   const route={points:[[-4243.63348,2781.05621],[-4244.06,2811.08]]},door=[-4245.88988,2781.05769];
   const blocked={game:{walker:{x:door[0],y:door[1],z:0,perch:0,flight:null,down:0},walker_support:{level:0},car:parked},
