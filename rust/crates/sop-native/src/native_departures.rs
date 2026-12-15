@@ -318,7 +318,10 @@ impl State {
     /// Keep all six Source live slots. An ambient run has no timetable trip
     /// identity, so a matching route number alone must never hide a call.
     pub fn fill_board<'a>(&self, sign: usize, live: impl Into<LiveRows<'a>>, cs: bool, rows: &mut [String; 12]) {
-        let live = live.into();
+        self.fill_page(sign,live.into(),cs,rows,false);
+    }
+
+    pub fn fill_page(&self,sign:usize,live:LiveRows<'_>,cs:bool,rows:&mut [String;12],compact:bool) {
         use std::fmt::Write;
         let Some(stop) = self.prepared.as_ref().and_then(|p| p.stops.stops.get(sign)) else {
             return;
@@ -327,8 +330,8 @@ impl State {
         let start = 3 + live.count.min(6);
         let size = rows.len() - start;
         let pages = calls.clone().count().div_ceil(size);
-        let page = self.page.min(pages.saturating_sub(1));
-        if pages > 1 {
+        let page = if compact {0} else {self.page.min(pages.saturating_sub(1))};
+        if !compact && pages > 1 {
             let _ = write!(rows[2], "PGUP/PGDN {}/{pages}  ", page + 1);
         }
         rows[2].push_str(if cs {
@@ -478,6 +481,13 @@ mod tests {
             assert_eq!(state.revision(), revision);
         }
         assert!(rows[10].is_empty() && rows[11].is_empty());
+        // The folded summary always uses the first scheduled candidate,
+        // even after the player read another page of the expanded list.
+        let mut compact:[String;12]=std::array::from_fn(|_|String::with_capacity(256));
+        state.fill_page(0,8usize.into(),true,&mut compact,true);
+        assert!(compact[9].starts_with("176 PO 00:05"));
+        assert!(!compact[2].starts_with("PGUP"));
+        assert_eq!(state.page,2);
         assert!(state.turn_page(0, 8, false));
         assert_eq!(state.page, 1);
         for expected in [2,0,1] {

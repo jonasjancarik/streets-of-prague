@@ -75,6 +75,7 @@ pub struct Completed {
     result: Result<(Arc<native_bus_assets::Prepared>, Arc<std::sync::Mutex<TemporaryCpu>>), String>,
 }
 pub struct Platform<'a> {
+    pub board:Option<crate::native_touch_timetable::Display>,
     pub driven_stop: Option<&'a str>,
     pub assist: Option<(f64,i8)>,
     pub wait_scale: f64,
@@ -222,6 +223,17 @@ impl State {
                 crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, None);
             }
             if let Some(sign) = owner.board.selected {
+                if let Some(board)=platform.board {
+                    let live=owner.shown();
+                    platform.departures.fill_page(sign,live,cs,&mut self.rows,!board.expanded);
+                    let mine=owner.board.due.iter().take(6).position(|r|r.mine)
+                        .or_else(|| {
+                            let next=live.count.min(6);
+                            (!self.rows[3+next].is_empty()).then_some(next)
+                        });
+                    let n=board.apply(&mut self.rows,cs,mine);
+                    return Some(&self.rows[..n]);
+                }
                 platform.departures.fill_board(sign, owner.shown(), cs, &mut self.rows);
             }
         }

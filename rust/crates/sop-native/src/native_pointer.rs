@@ -186,6 +186,7 @@ pub fn nav_rows(first:usize,rows:&[String])->u32{
 pub(super) enum Controls {
     Street(Street),
     Fare(native_fares::Card),
+    Timetable(crate::native_touch_timetable::Button),
 }
 // The poster owns its own multi-touch gesture. This HUD can retain either
 // a mouse map drag or a single pressed touch target, never both.
@@ -479,6 +480,12 @@ impl App {
             if (layout.width,layout.height)!=(size.width,size.height)
                 || (gpu.config.width,gpu.config.height)!=(size.width,size.height){return None;}
             let (row,col)=layout.cell_at(x,y)?;
+            if let Some(Controls::Timetable(button))=state.controls
+                && self.platform_eligible() && self.touch_overlay().is_some() && !self.pad.using_pad()
+                && self.timetable.live(crate::native_touch_timetable::Stop::current(self))
+                && let Some(witness)=button.hit(layout.revision,row,col,layout.width,layout.height) {
+                return Some(Target{panel,item:None,key:KeyCode::Enter,witness});
+            }
             if let Some(Controls::Fare(card))=state.controls && card.revision==layout.revision
                 && self.fare_visible(card.seat,card.fine)
                 && !self.missions.as_ref().is_some_and(|m|m.dialog_active())
@@ -855,6 +862,13 @@ impl App {
                     if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
                         if let Some([x, y]) = self.pointer.position {
                             self.map_pointer(x, y)?;
+                        }
+                    } else if panel==Panel::None && target.key==KeyCode::Enter
+                        && matches!(self.pointer.controls,Some(Controls::Timetable(_))) {
+                        if self.timetable.toggle(target.witness) {
+                            self.pointer.controls=None;
+                            self.transit_card=None;
+                            if let Some(window)=&self.window {window.request_redraw();}
                         }
                     } else if panel==Panel::None && let Some(Controls::Fare(card))=self.pointer.controls
                         && target.item==Some(card.seat as usize)

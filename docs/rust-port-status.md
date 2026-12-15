@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R630 Fold live bus and tram timetables on touch screens (15 Dec 2026)
+
+Source board.ts touch mode now shows a four-row stop card with a timetable toggle. Prefer the first live departure on this side, then a deduplicated local schedule, then another platform. Folding keeps the selected schedule page but previews the earliest call. Expansion keeps the six live slots and full paging. Release checks the drawn label, current layout, epoch, mode and full name. The pointer stayed inside its 256-byte cap after moving presentation state into the host CPU budget. Strict native passed, 197 focused checks passed. Live device and platform transitions remain open.
+
 ## R629 Match touch hints to live street, passenger and flight controls (15 Dec 2026)
 
 Source main.ts hides keyboard duplicates where the active touch overlay already owns the control. Preserve live passenger names, delays, lane-assist limits and turns, door state, damage, hazards, boarding, ticket and clickable shortcut spans. Taxi destinations use tap labels and keep column geometry. Jump now names the actual parachute control during freefall. Keyboard and controller prompts return on device change. Shared bus rows keep non-touch behavior in the deferred host. Strict native and Wasm passed, 192 focused native and four opt-in checks passed. Touch timetable expansion and production device checks remain open.

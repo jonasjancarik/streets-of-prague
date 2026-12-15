@@ -297,6 +297,7 @@ impl State {
     pub fn rows(
         &mut self,
         door: Option<&str>,
+        board: Option<crate::native_touch_timetable::Display>,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
@@ -432,6 +433,11 @@ impl State {
                 if let Some(v) = o.service.actor(r.tram) {
                     departure::delay(row, cs, v.late);
                 }
+            }
+            if let Some(board)=board {
+                let mine=o.board.rows().iter().take(6).position(|r|r.mine);
+                let n=board.apply(&mut self.rows[..12],cs,mine);
+                return Some(&self.rows[..n]);
             }
         }
         Some(&self.rows[..12])

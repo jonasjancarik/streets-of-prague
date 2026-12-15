@@ -1,6 +1,7 @@
 mod native_country_places;
 mod native_gamepad;
 mod native_street_touch;
+mod native_touch_timetable;
 mod native_overhead_zoom;
 mod native_photo;
 mod native_photo_main;
@@ -1005,6 +1006,7 @@ struct App {
     compass: sop_app::overhead_zoom::Compass,
     overhead_zoom_error: Option<native_overhead_zoom::Error>,
     pointer:native_pointer::State,
+    timetable:native_touch_timetable::State,
     transit_card:Option<native_transit_input::Card>,
     pad_hints: native_gamepad::Hints,
     pad_device: native_gamepad::Device,
@@ -9595,6 +9597,9 @@ impl App {
         let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
         let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
+        let stop=native_touch_timetable::Stop::current(self);
+        let timetable=self.timetable.select(stop,touch_hints && touch_foot && boarding);
+        let mut timetable_button=None;
         if let Some(m)=&mut self.missions {m.touch_card(touch_hints);}
         let card_id=self.missions.as_ref().and_then(|m|m.pointer_card());
         let idle_work=jobs_available && card_id.is_some() && self.missions.as_ref()
@@ -9984,7 +9989,7 @@ impl App {
                 self.bus_service.owner.as_ref().zip(self.city_traffic.as_ref()).and_then(|(o,t)|native_transit_input::Choices::bus(o,t))
             };
             if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{
-                departures:&self.departures,door,wait_scale:self.tram_service.wait_scale,
+                board:timetable,departures:&self.departures,door,wait_scale:self.tram_service.wait_scale,
                 driven_stop:driven.and_then(|_|self.stop_waiting.driven_stop(&g.car)),assist:self.lane_assist.hint(),
             },passenger_hud,self.progress.wallet.balance,driven,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding);
@@ -9998,6 +10003,7 @@ impl App {
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
                 let choices=choices.or_else(||native_transit_input::Choices::board(page_sign,rows));
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
+                timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
                 if driven.is_some() && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
                 }
@@ -10012,7 +10018,7 @@ impl App {
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             let choices=native_transit_input::Choices::tram(&self.tram_service);
-            if let Some(rows)=self.tram_service.rows(door,passenger_hud,self.progress.wallet.balance,mission){
+            if let Some(rows)=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
@@ -10023,6 +10029,7 @@ impl App {
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
+                timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
                 if driving && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
                 }
@@ -10195,7 +10202,8 @@ impl App {
         self.pointer.publish(pointer_panel,pointer_layout);
         self.pointer.job=job_card;
         self.pointer.controls=street.map(native_pointer::Controls::Street)
-            .or_else(||fare_card.map(native_pointer::Controls::Fare));
+            .or_else(||fare_card.map(native_pointer::Controls::Fare))
+            .or_else(||timetable_button.map(native_pointer::Controls::Timetable));
         self.transit_card=transit_card;
         if !street.is_some_and(native_pointer::Street::radio_visible){self.game_hud.show_stations(None);}
         if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}
@@ -13896,6 +13904,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         compass: Default::default(),
         overhead_zoom_error: None,
         pointer:Default::default(),
+        timetable:Default::default(),
         transit_card:None,
         pad_hints: Default::default(),
         pad_device,
