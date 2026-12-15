@@ -70,6 +70,13 @@ impl Work {
         Completed { key, result }
     }
 }
+struct BoardFrame {
+    real_dt: f64,
+    coming: bool,
+    movement: f64,
+    held: bool,
+    search: Option<native_buses::waiting::Search>,
+}
 struct TransitFrame {
     steps: sop_core::trams::WorldSteps,
     next: usize,
@@ -84,6 +91,7 @@ pub struct State {
     pub(crate) takeover:Option<crate::native_tram_driver_main::Takeover>,
     pub(super) takeover_requested:Option<crate::native_tram_driver_main::Target>,
     pub owner: Option<native_tram_service::State>,
+    sampled: Option<BoardFrame>,
     frame: Option<TransitFrame>,
     pub world_step: bool,
     pub(super) permit: Option<native_police::inspector::NoTicketPermit>,
@@ -115,6 +123,7 @@ impl Default for State {
         Self {
             takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
+            sampled: None,
             frame: None,
             world_step: false,
             permit: None,
@@ -146,7 +155,7 @@ impl Default for State {
 impl State {
     pub fn driving(&self)->bool{self.owner.as_ref().is_some_and(|o|o.driving())}
     pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{self.owner.as_ref().map(|o|o.mission(epoch)).transpose().map(Option::flatten)}
-    pub(crate) fn frame_pending(&self)->bool{self.frame.is_some()}
+    pub(crate) fn frame_pending(&self)->bool{self.frame.is_some() || self.sampled.is_some()}
     pub(crate) fn completed_world_steps(&self) -> u64 { self.completed_world_steps }
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.active())
@@ -181,6 +190,7 @@ impl State {
         self.owner = None;self.takeover_requested=None;self.takeover=None;self.driver_record_memory=None;self.driver_record_budget=None;
         self.permit = None;
         self.ride_at = None;
+        self.sampled = None;
         self.frame = None;
         #[cfg(feature="rapier-physics")]
         self.fixed_clock.discard();
@@ -491,29 +501,60 @@ impl App {
                 self.tram_service.completed_frames < u64::MAX,
                 "tram real frame counter"
             );
-            // main.ts samples Coming before taxi.update can board, cancel
-            // or reach the kerb. A retained world prefix never samples twice.
-            let coming = self.taxi.coming();
-            let movement = crate::native_transit_input::wait_movement(
-                &self.game, self.input, self.transit_on_foot(),
-            );
+            // Sample once before taxi.update and BusRide.watch. A waiting
+            // line can need a road tile outside the player's 330 m query.
+            if self.game.paused && self.tram_service.sampled.is_some() {
+                return Ok(true);
+            }
+            let mut sample = if let Some(sample) = self.tram_service.sampled.take() {
+                sample
+            } else {
+                let dt = if self.game.paused { 0. } else { real_dt };
+                let board_at = [self.game.walker.x, self.game.walker.y];
+                let eligible = crate::native_transit_input::sample_board(
+                    &self.game, self.tram_service.active(), self.player_air.active(),
+                );
+                if let Some(owner) = self.tram_service.owner.as_mut() {
+                    owner.board.update(&owner.service, dt, board_at, eligible)?;
+                }
+                let tram = self.tram_service.owner.as_ref().is_some_and(|o| o.board.selected().is_some());
+                BoardFrame {
+                    real_dt,
+                    coming: self.taxi.coming(),
+                    movement: crate::native_transit_input::wait_movement(
+                        &self.game, self.input, self.transit_on_foot(),
+                    ),
+                    held: crate::native_transit_input::wait_held(
+                        self.input.handbrake, self.keys.contains(&KeyCode::Space), self.game.walker.flight.is_some(),
+                    ),
+                    search: self.bus_board_frame(dt, board_at, eligible && !tram)?,
+                }
+            };
+            if let Some(search) = &mut sample.search {
+                let bus = self.bus_service.owner.as_mut().context("waiting bus owner")?;
+                let traffic = self.city_traffic.as_ref().context("waiting bus traffic")?;
+                let stream = self.streaming.as_ref().context("waiting bus stream")?;
+                let world = GroundView::new(&self.mvp.as_ref().unwrap().world, Some(stream));
+                if !bus.poll_waiting(search, traffic, &stream.navigation, &stream.coverage,
+                    &world, &mut || self.random.draw())? {
+                    self.tram_service.hold = Some("waiting_road_metadata");
+                    self.tram_service.sampled = Some(sample);
+                    return Ok(false);
+                }
+                sample.search = None;
+            }
+            let BoardFrame { real_dt, coming, movement, held, .. } = sample;
+            let dt = if self.game.paused { 0. } else { real_dt };
             let mut ahead=crate::streaming::PassengerAhead::default();
-            let board_at = [self.game.walker.x, self.game.walker.y];
-            let eligible = crate::native_transit_input::sample_board(
-                &self.game, self.tram_service.active(), self.player_air.active(),
-            );
-            let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt},&mut ahead)?;
-            if self.taxi.preparing(){self.tram_service.hold=Some("taxi_spawn_support");return Ok(false);}
+            let taxi_scale=self.taxi_frame(dt,&mut ahead)?;
+            if self.taxi.preparing(){
+                self.tram_service.sampled = Some(sample);
+                self.tram_service.hold=Some("taxi_spawn_support");
+                return Ok(false);
+            }
             let stream=self.streaming.as_ref().unwrap();
             let world=GroundView::new(&self.mvp.as_ref().unwrap().world,Some(stream));
-            let dt = if self.game.paused { 0. } else { real_dt };
             let tram_steps=if let Some(owner)=self.tram_service.owner.as_mut(){
-            owner.board.update(
-                &owner.service,
-                dt,
-                board_at,
-                eligible,
-            )?;
             owner.frame_steps(
                 real_dt,
                 self.game.paused,
@@ -521,17 +562,12 @@ impl App {
                 &mut |p| Ok(ahead.probe(&stream.coverage,p,||world.ready(p[0],p[1])).unwrap_or(false)),
             )?
             }else{sop_core::trams::WorldSteps::new(real_dt,1.,self.game.paused)?};
-            let tram_priority=self.tram_service.active()||self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
-            self.bus_board_frame(dt, board_at, eligible && !tram_priority)?;
             let bus_steps=self.bus_begin_frame(real_dt,&mut ahead)?;
             self.streaming.as_mut().unwrap().passenger_path(ahead);
             let tram_eta = self.tram_service.owner.as_ref()
                 .and_then(|o| o.board.selected().map(|_| o.board.mine));
             let board_eta = tram_eta.or_else(|| self.bus_service.owner.as_ref()
                 .and_then(crate::native_bus_passenger::board_eta));
-            let held = crate::native_transit_input::wait_held(
-                self.input.handbrake, self.keys.contains(&KeyCode::Space), self.game.walker.flight.is_some(),
-            );
             let (scale, waiting) = crate::native_transit_input::wait_frame(
                 self.tram_service.wait_scale, dt, board_eta, coming, held, movement,
             );

@@ -383,9 +383,8 @@ impl NativeTraffic {
                 if let Some(callback) = on_bus_refill.as_deref_mut() {
                     let [x, y] = actor(g);
                     let mut avoid = |px, py| {
-                        let d = distance(px - x, py - y);
-                        d > 25. && d < LIFE_RADIUS && (frame.offscreen)(px, py)
-                            && world.ready(px, py) && world.base_cell(px, py) != 255
+                        (frame.offscreen)(px, py)
+                            && sop_core::buses::life_spot(world, [x, y], [px, py], 25.)
                     };
                     loop {
                         let protected = self.mounted_riders()
@@ -500,7 +499,8 @@ impl NativeTraffic{
  fn run_bus_refill(&mut self,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,receipt:&mut Receipt,callback:&mut Option<&mut BusRefillFn<'_>>)->Result<bool,NetworkError>{
   let callback=callback.as_mut().ok_or(NetworkError::Invalid("pending bus refill needs its actual consumer"))?;
   if self.events.len()==self.limits.events{return Err(NetworkError::Limit("bus refill native event capacity"));}
-  let [x,y]=actor(frame.game);let mut avoid=|px,py|{let d=distance(px-x,py-y);(frame.offscreen)(px,py)&&d>40.&&d<LIFE_RADIUS&&(!world.ready(px,py)||world.base_cell(px,py)!=255)};
+  let at=actor(frame.game);
+  let mut avoid=|px,py| (frame.offscreen)(px,py) && sop_core::buses::life_spot(world,at,[px,py],40.);
   let protected=self.mounted_riders()+self.external_bodies.iter().filter(|b|b.mounted_rider).count();
   #[cfg(target_arch="wasm32")]
   let outcome = callback(&mut self.traffic,random,&mut avoid,protected)?;

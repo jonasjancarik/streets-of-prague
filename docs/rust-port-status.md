@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R587 Dispatch waiting buses from their own route and preserve draws through road preparation (15 Dec 2026)
+
+Ported main.ts lifeSpots for native initial buses (25 m, no camera exclusion), scheduled/waiting (25 m and offscreen) and refill (40 m and offscreen), all strictly below 330 m. Source TileWorld.grid.at rejects missing tiles and opens real positive levels over blocked base cells. Actual support preflight and sole physical ownership still apply. Waiting uses each proposed line point's 60 m roads instead of the walker's 330 m list. A retained board sample and chosen attempt survive metadata waits without repeating random draws, clocks or taxi updates.
+
+Real TypeScript busAt and native Starts agreed on both line 123 Anděl directions with distance-only selection (47/93 road references, same edge IDs and stations, 0/15 m advance). This isolates geometry. Three core tests, four PID checks, 59 native module checks including the actual tram bank and strict native/Wasm checks passed. Verify live traffic density, boarding, constructor RNG and physical readiness on the next full player. This change can alter the traffic sequence, so timing comparisons must disclose any workload difference.
+
 ## R586 Retain the Source bus sign through board changes and gate scheduled pickup while driving (15 Dec 2026)
 
 Separated StopBoard sampling from boarding input. Native reads the walker position before passenger alighting and samples signs on bus and other non-tram rides. The scheduled pilot now uses the last BusStops.at result across tram priority and suppresses it immediately in a car or aircraft. This follows main.ts board.update and the separate lifeT busStop caller. No extra sign lookup or actor authority.

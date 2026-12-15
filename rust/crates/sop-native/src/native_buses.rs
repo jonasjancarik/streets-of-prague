@@ -33,6 +33,9 @@ pub enum Origin {
 #[cfg(not(target_arch="wasm32"))]
 #[path = "native_bus_pilot.rs"]
 mod pilot;
+#[cfg(not(target_arch="wasm32"))]
+#[path = "native_bus_wait.rs"]
+pub(crate) mod waiting;
 struct Record {
     id: CityActorId,
     route: usize,
@@ -369,7 +372,7 @@ impl State {
             [-radius, 0., radius]
                 .into_iter()
                 .all(|dy| world.ready(at.x + dx, at.y + dy))
-        }) && world.base_cell(at.x, at.y) != 255
+        }) && sop_core::support::untracked_cell(world, at.x, at.y).is_some_and(|cell| cell != 255)
     }
     fn node_ready(
         nav: &Navigation,

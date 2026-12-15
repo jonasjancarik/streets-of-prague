@@ -2,7 +2,10 @@
 use crate::{native_buses::State,native_traffic::NativeTraffic};
 use anyhow::{Context,Result};
 use sop_app::progress::Progress;
-use sop_core::{network::{DriveGraph,DriveEdge},play::Ground,money::PidRide};
+use sop_core::{play::Ground,money::PidRide};
+#[cfg(target_arch="wasm32")]
+use sop_core::network::{DriveGraph,DriveEdge};
+#[cfg(target_arch="wasm32")]
 use std::sync::Arc;
 pub(crate) enum RecoveryLanding{Inactive,Preparing([f64;2]),Ready(PreparedRecoveryLanding)}
 pub(crate) struct PreparedRecoveryLanding{epoch:u32,landing:crate::native_buses::Landing,heading:f64}
@@ -76,6 +79,7 @@ pub fn board_eta(owner: &State) -> Option<f64> {
     Some(owner.board.due.iter().filter(|d| d.mine).map(|d| d.eta)
         .fold(f64::INFINITY, f64::min))
 }
+#[cfg(target_arch="wasm32")]
 #[allow(clippy::too_many_arguments,reason="Source four waiting attempts use the actual accepted candidates/offscreen/RNG")]
 pub fn waiting_start(owner:&mut State,traffic:&NativeTraffic,graph:&DriveGraph,edges:&[Arc<DriveEdge>],world:&impl Ground,centre:[f64;2],radius:f64,random:&mut dyn FnMut()->f64)->Result<()>{
  for _ in 0..4{

@@ -15,6 +15,55 @@ use std::{fs, path::PathBuf, sync::Arc};
 
 #[test]
 #[ignore = "requires complete PID edition and actual Praha roads"]
+fn andel_waiting_search_matches_source_bus_at_in_both_directions() {
+    let source = PathBuf::from(std::env::var_os("SOP_TEST_PID").unwrap());
+    let root = PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap());
+    let index = Arc::new(MapIndex::decode(&fs::read(root.join("index.json")).unwrap()).unwrap());
+    let mut graph = DriveGraph::default();
+    let service = Prepared::prepare(
+        index.clone(), &graph, &fs::read(source.join("buses.json")).unwrap(), &|| false,
+    ).unwrap();
+    // src/buses.ts busAt on the same roads with only lifeSpots' distance
+    // filter. This isolates road selection from live visibility and support.
+    let mut cases = 0;
+    for line in service.lines.iter().filter(|l| l.reference == "123") {
+        let i = line.stops.iter().position(|s| s.name == "Anděl").unwrap();
+        let player = line.path.at(line.stops[i].along);
+        let mut rng = sop_core::random::SessionRandom::default();
+        rng.draw();
+        let (along, p, radius) = board::waiting_roads(line, i, 220. + rng.draw() * 180.);
+        let mut nearby = NearbyTiles::new(128).unwrap();
+        Coverage::new(&index).around(p, radius, &mut nearby).unwrap();
+        let mut roads = Vec::new();
+        let mut edges = Vec::new();
+        for &(_, tile) in nearby.entries() {
+            let bytes = fs::read(root.join(format!("tiles/{}_{}.json", tile.0, tile.1))).unwrap();
+            let data = Input::prepare_metadata(&index, tile, &bytes, &|| false).unwrap();
+            let batch = graph.add_batch(data.drive).unwrap();
+            edges.extend(batch.edges().iter().cloned());
+            roads.push(batch);
+        }
+        let starts = Starts::prepare(&graph, std::slice::from_ref(line), &edges).unwrap();
+        let hit = starts.at(&graph, line.clone(), along, f64::INFINITY, &mut |x,y| {
+            let d = (x - player.x).hypot(y - player.y);
+            d > 25. && d < 330.
+        }).unwrap().unwrap();
+        let (lanes, edge, station, advance) = match line.stops[i].platform.as_deref() {
+            Some("U1040Z12P") => (47, "25675273>25675240>0", 32.48394299245689, 0.),
+            Some("U1040Z14P") => (93, "3896114959>1249876214>0", 61.1773428274725, 15.),
+            _ => panic!("unexpected Anděl platform"),
+        };
+        assert_eq!(edges.len(), lanes);
+        assert_eq!(hit.edge.raw().id, edge);
+        assert!((hit.station - station).abs() < 1e-8);
+        assert_eq!(hit.along, along + advance);
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}
+
+#[test]
+#[ignore = "requires complete PID edition and actual Praha roads"]
 fn hajova_real_trip_uses_graph_lane_and_matches_platform_across_clock_seek() {
     let source = PathBuf::from(std::env::var_os("SOP_TEST_PID").unwrap());
     let root = PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap());

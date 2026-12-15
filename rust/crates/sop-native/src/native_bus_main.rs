@@ -397,17 +397,14 @@ impl App {
     }
     // Source samples both kinds of stop before BusRide.watch can cause
     // alighting. Only the tram board can suppress a bus sign on that sample.
-    pub(super) fn bus_board_frame(&mut self, dt: f64, at: [f64; 2], eligible: bool) -> Result<()> {
-        let (Some(owner), Some(traffic), Some(stream), Some(mvp), Some(gpu)) = (
+    pub(super) fn bus_board_frame(&mut self, dt: f64, at: [f64; 2], eligible: bool) -> Result<Option<native_buses::waiting::Search>> {
+        let (Some(owner), Some(traffic), Some(gpu)) = (
             &mut self.bus_service.owner,
             &mut self.city_traffic,
-            &self.streaming,
-            &self.mvp,
             &self.gpu,
         ) else {
-            return Ok(());
+            return Ok(None);
         };
-        let world = GroundView::new(&mvp.world, Some(stream));
         if let Some(prepared) = &self.departures.prepared {
             let send = owner.update_board(
                 dt,
@@ -418,10 +415,6 @@ impl App {
                 traffic,
             )?;
             if send && owner.can_select(&gpu.renderer) {
-                let edges =
-                    stream
-                        .navigation
-                        .traffic_edges(&stream.coverage, at, &mut self.city_nearby)?;
                 let radius = self.overhead_zoom.offscreen_radius(
                     self.camera.context("bus waiting camera")?.fov,
                     self.window.as_ref().map_or(1., |w| {
@@ -430,10 +423,10 @@ impl App {
                     }),
                 )?;
                 let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,self.camera.unwrap(),radius);
-                crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,centre,radius,&mut||self.random.draw())?;
+                return Ok(Some(native_buses::waiting::Search::new(at, centre, radius)));
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(super) fn bus_begin_frame(

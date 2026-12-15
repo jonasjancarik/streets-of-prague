@@ -4456,7 +4456,7 @@ impl App {
             bus.follow_clock(traffic, self.progress.clock.t)?;
             bus.prepare_navigation(traffic,&stream.navigation,&stream.coverage,dt)?;
             if bus.pending_origin().is_some_and(|o|o!=native_buses::Origin::Refill){bus.publish_pending(traffic,&stream.navigation,&stream.coverage,&world,&gpu.renderer,&mut random)?;}
-            if traffic.initialized()&&bus.initial_left>0&&bus.can_select(&gpu.renderer){let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;let mut avoid=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);if !bus.select_random(traffic.core_traffic(),graph,&edges,&mut random,&mut avoid,native_buses::Origin::Initial)?{bus.initial_left-=1;}}
+            if traffic.initialized()&&bus.initial_left>0&&bus.can_select(&gpu.renderer){let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;let mut avoid=|x,y|sop_core::buses::life_spot(&world,at,[x,y],25.);if !bus.select_random(traffic.core_traffic(),graph,&edges,&mut random,&mut avoid,native_buses::Origin::Initial)?{bus.initial_left-=1;}}
         }
         if !tail_resume{
         traffic.taxi_passenger=self.taxi.riding();

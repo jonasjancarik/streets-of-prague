@@ -10,6 +10,40 @@ mod start;
 pub use detour::Detour;
 pub use ride::{Exit, Ride, Seat, Takeover};
 pub use start::{Start, Starts};
+/// main.ts lifeSpots tests player distance independently of the camera.
+/// TileWorld.grid.at returns 255 for an unloaded tile, but a positive
+/// street level can make a blocked base cell passable. This is a spawn
+/// query only. The constructor still requires the actual support footprint.
+pub fn life_spot(
+    world: &impl crate::play::Ground,
+    player: [f64; 2],
+    point: [f64; 2],
+    minimum: f64,
+) -> bool {
+    let d = (point[0] - player[0]).hypot(point[1] - player[1]);
+    d > minimum && d < crate::crowd::population::LIFE_RADIUS
+        && crate::support::untracked_cell(world, point[0], point[1]).is_some_and(|cell| cell != 255)
+}
+
+#[test]
+fn bus_life_spots_use_open_player_radii_and_actual_grid_levels() {
+    struct Street(bool, i32);
+    impl crate::play::Ground for Street {
+        fn ready(&self, _: f64, _: f64) -> bool { self.0 }
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { true }
+        fn each_level(&self, _: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) { visit(self.1, 6.) }
+    }
+    let test = |w: Street, d: f64, min: f64| life_spot(&w, [-80., 16.], [-80., 16. + d], min);
+    for min in [25., 40.] {
+        for d in [min, min + 0.01, 329.999, 330., 380.] {
+            assert_eq!(test(Street(true, 1), d, min), d > min && d < 330.);
+        }
+        assert!(!test(Street(false, 1), 75., min));
+        assert!(!test(Street(true, -1), 75., min));
+        assert!(!test(Street(true, crate::support::ROOFTOP), 75., min));
+    }
+}
 pub const PLAN_CAP: usize = 4096;
 const OFF: f64 = 12.;
 #[derive(Clone, Debug)]

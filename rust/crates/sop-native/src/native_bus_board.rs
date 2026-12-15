@@ -16,6 +16,15 @@ pub struct Due {
     pub late: Option<f64>,
     order: usize,
 }
+/// main.ts send uses edgesNear at the proposed line position, even
+/// when busAt later finds the first suitable street farther along.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn waiting_roads(line: &Line, halt: usize, back: f64) -> (f64, [f64; 2], f64) {
+    let along = (line.stops[halt].along - back).max(0.);
+    let p = line.path.at(along);
+    (along, [p.x, p.y], 60.)
+}
+
 pub struct Board {
     pub selected: Option<usize>,
     pub due: Vec<Due>,
