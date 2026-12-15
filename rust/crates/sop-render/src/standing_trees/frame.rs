@@ -5,10 +5,10 @@ const MAX_TILES: usize = 128;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct Packed {
-    matrix: [f32; 16],
-    color_year: [f32; 4],
-    outline: [[f32; 4]; 2],
-    kind: [u32; 4],
+    pub(super) matrix: [f32; 16],
+    pub(super) color_year: [f32; 4],
+    pub(super) outline: [[f32; 4]; 2],
+    pub(super) kind: [u32; 4],
 }
 const _: () = assert!(size_of::<Packed>() == 128);
 #[derive(Clone, Copy)]
@@ -480,6 +480,62 @@ mod tests {
         assert!(in_street_cone([-22.,0.],[1.,0.],sin,cos,22.));
         assert!(!in_street_cone([-22.01,0.],[1.,0.],sin,cos,22.));
     }
+    #[test]
+    #[ignore = "requires full Praha data via SOP_NATIVE_DATA"]
+    fn lidicka_street_tree_submission_with_real_crowns() -> Result<()> {
+        let files = Files(std::env::var_os("SOP_NATIVE_DATA").context("SOP_NATIVE_DATA")?.into());
+        let index = Arc::new(MapIndex::decode(&std::fs::read(files.0.join("index.json"))?)?);
+        let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+        let mut pages = Vec::new();
+        for x in 51..=55 {
+            for y in 56..=60 {
+                let bytes = ready(TileBytes::fetch(&files, &index, TileId(x,y)))?
+                    .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                    .with_source_ground()
+                    .with_standing_request(sop_world::standing_trees::Request::Requested);
+                pages.push(bytes.build_with_sources(index.clone(), Some(sources.clone()))?.world.clone());
+            }
+        }
+        let source = PreparedTrees::prepare()?;
+        let mut frame = Frame::new()?;
+        let eye = [-4062.713431542033,17.839548645717247,-1436.0128720002058];
+        let mut dir = [-7.516064048295, -1.375, 1.126401891834];
+        for turn in 0..4 {
+            let camera = sop_core::Camera {
+                eye, target: std::array::from_fn(|i| eye[i]+dir[i]),
+                up:[0.,1.,0.], fov:55., near:0.2,
+            };
+            let input = Input {
+                camera, aspect:1.5, outline:None, detail:true, wood_detail:1.,
+                canopy:true, directional:true, photo_focus:None, season:[0.;4],
+                bare:0., wet:1., snow:0., storm:0., time:0., cut:None,
+            };
+            frame.prepare(input, &mut |v| pages.iter().for_each(v))?;
+            assert_eq!(frame.status.trees, 2001);
+            let matrix = input.camera.matrix(input.aspect);
+            let mut submitted = 0;
+            let mut draws = 0;
+            let mut total = 0;
+            for (p,range) in source.parts().iter().zip(&frame.ranges) {
+                if range.is_empty() { continue; }
+                let triangles = if p.kind<2 {p.simple.map_or(p.count, |x|x[1])} else {p.count} / 3;
+                total += triangles*range.len() as u32;
+                let mut draw = |r: std::ops::Range<u32>| {
+                    assert!(r.start>=range.start && r.end<=range.end);
+                    draws+=1;
+                    submitted+=triangles*r.len() as u32;
+                };
+                if p.kind<4 {
+                    visibility::draw_ranges(&frame.packed, range.clone(), p.bounds, &matrix, |_|false, draw);
+                } else { draw(range.clone()); }
+            }
+            eprintln!("Lidicka turn {turn} trees={} parts={:?} triangles={total}->{submitted} draws={draws}",frame.status.trees,frame.status.parts);
+            assert!(submitted > 0 && submitted < total);
+            dir=[-dir[2],dir[1],dir[0]];
+        }
+        Ok(())
+    }
+
     #[test]
     fn actual_standing_lod_reuse_and_weak_retirement() -> Result<()> {
         let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(std::path::PathBuf::from).unwrap_or_else(||

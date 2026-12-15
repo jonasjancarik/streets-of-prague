@@ -71,7 +71,27 @@ pub fn shader() -> Result<String> {
         include_str!("street_vegetation.wgsl")
     ))
 }
+// Main street camera only. Envelope the actual card vertices once during
+// upload, including maximum width, snow shrink and both gust harmonics.
+struct GrassBounds { lo: glam::Vec3, hi: glam::Vec3 }
+impl GrassBounds {
+    fn new() -> Self {
+        Self { lo: glam::Vec3::splat(f32::INFINITY), hi: glam::Vec3::splat(f32::NEG_INFINITY) }
+    }
+    fn include(&mut self, v: &grass::Vertex) {
+        let c = glam::Vec3::from_array(v.centre);
+        // street_vegetation.wgsl vs_grass: gust <= 1 + .4 + .5,
+        // strength and wind components <= 1, horizontal widening <= 2.6.
+        let bend = (v.uv[1] * v.blade[2]).abs() * 1.05;
+        let r = glam::Vec3::from_array(v.corner).abs() * glam::Vec3::new(2.6,1.,2.6)
+            + glam::Vec3::new(bend,0.,bend) + glam::Vec3::splat(0.25);
+        self.lo = self.lo.min(c-r);
+        self.hi = self.hi.max(c+r);
+    }
+    fn bounds(&self) -> [[f32;3];2] { [self.lo.to_array(), self.hi.to_array()] }
+}
 struct Part {
+    grass_bounds: GrassBounds,
     vertices: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
     count: u32,
@@ -111,16 +131,28 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'a>,
         camera: CameraUniform,
         input: Input,
+        main: crate::source_scene::MainView<'_>,
         stats: &mut DrawStats,
     ) {
         pass.set_bind_group(1, &self.bind, &[]);
         if input.grass {
             pass.set_pipeline(&self.pipelines[0]);
             let focus=input.photo_focus.unwrap_or([f64::from(camera.eye[0]), -f64::from(camera.eye[2])]);
+            let matrix = glam::Mat4::from_cols_array_2d(main.matrix);
             for (cell, p) in &self.cells {
                 if cell.distance(focus)
                     >= grass::REACH + grass::CELL
                 {
+                    continue;
+                }
+                let bounds = p.grass_bounds.bounds();
+                if !sop_world::chunks::bounds_visible(bounds, matrix) {
+                    stats.street_grass_culled += 1;
+                    continue;
+                }
+                if main.hidden(bounds) {
+                    stats.street_grass_culled += 1;
+                    stats.omitted_street_part(u64::from(p.count)/3);
                     continue;
                 }
                 pass.set_vertex_buffer(0, p.vertices.slice(..));
@@ -555,6 +587,7 @@ impl Renderer {
         );
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut grass_bounds = GrassBounds::new();
         let buffers = (|| -> Result<_> {
             let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Source vegetation candidate vertices"),
@@ -570,6 +603,7 @@ impl Renderer {
                     Geometry::Grass(p) => {
                         for (i, card) in p.cards.iter().enumerate() {
                             let v = card.vertices();
+                            for vertex in &v { grass_bounds.include(vertex); }
                             mapped
                                 .slice(i * 176..(i + 1) * 176)
                                 .copy_from_slice(bytemuck::cast_slice(&v));
@@ -637,6 +671,7 @@ impl Renderer {
         );
         let (vertices, indices) = buffers?;
         Ok(Part {
+            grass_bounds,
             vertices,
             indices,
             count: count as u32,
@@ -646,6 +681,31 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn swept_grass_bounds_cover_wind_fade_and_paid_cell_headers() {
+        use super::*;
+        let card = grass::Card {
+            centre: [-4062., 23., -1436.],
+            corners: [[-0.7,0.,0.4],[0.7,0.,-0.4],[0.8,1.2,-0.5],[-0.8,1.2,0.5]],
+            us:[0.,1.], blade:[0.5,0.2,1.4],
+        };
+        let mut b = GrassBounds::new();
+        for v in card.vertices() { b.include(&v); }
+        for v in card.vertices() {
+            for gust in [-0.9,1.9] {
+                for width in [1.,2.6] {
+                    for kept in [0.,1.] {
+                        let p = glam::Vec3::from_array(v.centre)
+                            + glam::Vec3::from_array(v.corner) * glam::Vec3::new(width,kept,width)
+                            + glam::Vec3::new(1.,0.,-1.) * (gust*v.uv[1]*v.blade[2]*0.55);
+                        assert!(p.cmpge(b.lo).all() && p.cmple(b.hi).all());
+                    }
+                }
+            }
+        }
+        assert!(shader().unwrap().len()*3 + grass::CELLS*std::mem::size_of::<(grass::Cell,Part)>()
+            + std::mem::size_of::<Ready>() <= CPU_METADATA_BYTES);
+    }
     #[test]
     #[ignore = "actual authored Source grass photograph; Root serialized CPU qualification"]
     fn actual_source_grass_photograph_has_complete_authenticated_mips() {

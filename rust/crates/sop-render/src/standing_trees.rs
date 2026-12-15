@@ -4,6 +4,7 @@ crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.sampl
 mod filtering;
 pub mod assets;
 mod frame;
+mod visibility;
 mod car_outline;
 pub use car_outline::CarOutline;
 const FRAME_BYTES:usize=std::mem::size_of::<[f32;32]>();
@@ -73,6 +74,14 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
+    pub(crate) fn draw_main<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut crate::diagnostics::DrawStats,
+        main: crate::source_scene::MainView<'_>,
+    ) {
+        self.draw_mode_with(pass, stats, false, None, Some(main));
+    }
     pub(crate) fn draw<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -81,10 +90,10 @@ impl Ready {
         self.draw_mode(pass,stats,false);
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats){let before=stats.standing_tree_draws;self.draw_mode(pass,stats,true);stats.sun_shadow_vegetation_draws+=stats.standing_tree_draws-before;}
-    fn draw_mode<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool){self.draw_mode_with(pass,stats,shadow,None);}
+    fn draw_mode<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool){self.draw_mode_with(pass,stats,shadow,None,None);}
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,false,Some(pipeline));}
-    fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool,probe:Option<&'a wgpu::RenderPipeline>){
+    pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,false,Some(pipeline),None);}
+    fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool,probe:Option<&'a wgpu::RenderPipeline>,main:Option<crate::source_scene::MainView<'_>>){
         if self.frame.status.packed == 0 {
             return;
         }
@@ -113,9 +122,21 @@ impl Ready {
             } else {
                 (part.first, part.count)
             };
-            pass.draw_indexed(first..first + count, 0, instances.clone());
-            stats.standing_tree_draws += 1;
-            stats.triangles += u64::from(count) * u64::from(instances.end - instances.start) / 3;
+            let mut submitted = 0u64;
+            let mut draw = |range: std::ops::Range<u32>| {
+                submitted += u64::from(range.end - range.start);
+                pass.draw_indexed(first..first + count, 0, range);
+                stats.standing_tree_draws += 1;
+            };
+            if let Some(view) = main && self.frame.status.detail && part.kind < 4 {
+                visibility::draw_ranges(&self.frame.packed, instances.clone(), part.bounds, view.matrix, |b| view.hidden(b), draw);
+            } else {
+                draw(instances.clone());
+            }
+            let omitted = u64::from(instances.end - instances.start) - submitted;
+            stats.standing_tree_culled_pictures += omitted;
+            stats.standing_tree_culled_triangles += u64::from(count) * omitted / 3;
+            stats.triangles += u64::from(count) * submitted / 3;
         }
         stats.standing_tree_instances += self.frame.status.trees as u64;
         stats.standing_tree_pictures += self.frame.status.packed as u64;

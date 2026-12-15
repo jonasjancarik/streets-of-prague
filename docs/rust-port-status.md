@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R601 Cull hidden tree crowns and grass cells in the main street view (15 Dec 2026)
+
+Test the actual transformed base crowns against the main frustum and the existing conservative street visibility window. Bound outline, seasonal shrink, trunk fit and fallen matrices. Keep source order, short gaps, all uncertain cases, complete detailed sprays, shadows, mirrors and probes. Grass cells retain a swept box from the uploaded cards including maximum gust, widening and snow shrink within existing metadata credit.
+
+Replayed 25 production Praha pages with all 2,001 trees at the R589 Lidická camera. Frustum alone reduced main tree triangles 414,082 to 130,496 at 7 to 12 draws. Three quarter-turns gave 440,450 to 219,922, 426,860 to 191,506 and 399,634 to 72,366. This measures submissions only. The first fixture lacked effective landmark sources and now loads the actual bank. Ten tree/window and six overlapping vegetation tests passed. The shared check found an R599 stale caller in sop-web. Updated it to the common crowd snapshot and both strict targets passed. Pending matched frame timings and moving Eye, TPV, overhead and GPU recovery review.
+
 ## R600 Use the walking gait for pedestrian avoidance on foot and aboard (15 Dec 2026)
 
 Source passes the pre-movement footView to Crowd.update. Native had rebuilt it from Eye, boarding, driving and down state, allowing the hidden walker in a passenger seat or under arrest to claim shoulder room. Use the same fixed-step gait decision as footsteps even when muted and across held phases, then check current flight, perch and jump height. Physical bodies, contact membership and transport seating are unchanged.

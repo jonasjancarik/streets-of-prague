@@ -2386,7 +2386,7 @@ impl Renderer {
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,&mut stats);}
-                if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,&mut stats);}
+                if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,main_view,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
@@ -2600,7 +2600,7 @@ impl Renderer {
             }
             if indicators_drawn { pass.set_bind_group(0,&self.bind,&[]);self.draw_navigation_indicators(&mut pass,&mut stats); }
             stats.actors_encode_ms = elapsed(actor_start);
-            if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(trees)=&self.standing_trees{trees.draw_main(&mut pass,&mut stats,main_view);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             let foot_shade_start = self.profiling.then(Instant::now);
             if self.world_view.0 && !self.world_view.1
                 && let Some((kit, stone, windows)) = foot_shade

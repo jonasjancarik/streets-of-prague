@@ -442,7 +442,7 @@ impl City {
                 offscreen: &mut offscreen,
                 profile: shared::Profile::NativeKnownActors,
             };
-            if self.buses.is_some(){self.crowd.waiting_traffic_snapshot(world,&self.runtime.traffic);}
+            self.crowd.gather_traffic_people(world, &self.runtime.traffic);
             let mut deferred = self.bridge.step_traffic_owned_deferred(
                 &self.roads.drive,
                 world,
