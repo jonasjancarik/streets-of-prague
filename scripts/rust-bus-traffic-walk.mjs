@@ -79,10 +79,10 @@ export function aroundTraffic(s,push,next){
 export function trafficDetours({controlBatch=1,foreground=false}={}){
   assert(Number.isInteger(controlBatch)&&controlBatch>=1&&controlBatch<=6,'bounded ordinary bypass control sampling');
   const receipts=[];
-  async function onObstruction({call,advance,status,check,mark,way,index}){
+  async function onObstruction({call,advance,status,check,mark,way,index,defer=()=>{}}){
     const s=status(),w=s.game.walker,level=s.game.walker_support.level,
       push=s.crowd?.person_contacts?.mutation_records?.find(m=>m.PlayerPush?.car?.City||(foreground&&m.PlayerPush?.car==='Foreground'))?.PlayerPush;
-    if(!push||level!==0||w.down>0||w.flight!==null||w.perch>.05||Math.abs(w.z)>.05)return false;
+    if(!push||level!==0||w.down>0||w.flight!==null||w.perch>.05||Math.abs(w.z)>.05){defer();return false;}
     assert(receipts.length<4,'bounded bus local-car detour count exhausted');
     const from=[w.x,w.y],previous=index?way.points[index-1]:[way.from.x,way.from.y],next=way.points[index],
       receipt={kind:'ordinary local walking; not a WalkingWay/access certificate',push:structuredClone(push),from,level,
@@ -183,5 +183,10 @@ export async function selfTest(){
   const context={status:()=>state,check:()=>{},way:{points:[previous,next],revision:25},index:1,mark:()=>{},advance:()=>{moved++;assert.fail('refused surface moved walker');},call:async c=>{assert.equal(c.op,'surface');probed++;return{ready:true,level:0,cell:1,height:12};}};
   assert.equal(await driver.onObstruction(context),false);assert.equal(probed,0);
   state.crowd.person_contacts.mutation_records=[{PlayerPush:{car:{City:{slot:53,generation:1}},from,to:from}}];
+  let deferred=0;
+  state.game.walker.down=.01;
+  assert.equal(await driver.onObstruction({...context,defer:()=>deferred++}),false);
+  assert.equal(deferred,1);assert.equal(probed,0);assert.equal(driver.receipts.length,0);
+  state.game.walker.down=0;
   await assert.rejects(driver.onObstruction(context),/no supported local foot corridor/);assert.equal(moved,0);assert.equal(probed,4);
 }

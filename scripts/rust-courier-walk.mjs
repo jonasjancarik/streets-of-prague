@@ -127,7 +127,10 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       if(onObstruction&&!obstructionTried&&(stalled>=90||
           (stalled>=8&&contactBlocked?.(s,way,index)))){
         obstructionTried=true;
-        if(await onObstruction({call,advance:async(input,count=1)=>{await advance(input,count);return s;},status:()=>s,check,mark,way,index})){
+        const bypass=await onObstruction({call,advance:async(input,count=1)=>{await advance(input,count);return s;},status:()=>s,check,mark,way,index,defer:()=>{obstructionTried=false;}});
+        // A knockdown or missing contact at the first sample is not a
+        // corridor attempt. Keep the same stall deadline, one real try.
+        if(bypass){
           detours.push({point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock});
           way=undefined;best=Infinity;stalled=0;continue;
         }
@@ -180,5 +183,14 @@ export async function selfTest(){
   const context={call:async command=>{commands.push(command);return command.op==='walk_route'?{...current,walk_route:{...s.walk_route,start_access:false}}:current;},
     step:()=>assert.fail('unqualified connector must never produce movement'),mark:()=>{},recordWalkRoute:reply=>{replies.push(reply);return{bytes:500,sha256:'actual-test-hash'};}};
   await assert.rejects(walkSourceRoute(context,{goal:[50,0],label:'cpu-contract',arrived:()=>false,guard:()=>{}}),/first walking connector/);
+  for(const readyAt of [135,300]){
+    let ticks=0,tries=0,first;
+    const stuck={...context,recordWalkRoute:()=>({bytes:500,sha256:'actual-test-hash'}),call:async()=>current,step:async(_,n)=>{ticks+=n;return current;}};
+    await assert.rejects(walkSourceRoute(stuck,{goal:[50,0],label:'late-contact',arrived:()=>false,guard:()=>{},
+      onObstruction:async({defer})=>{first??=ticks;if(ticks<readyAt){defer();return false;}tries++;return false;}
+    }),/actual walking route is obstructed/);
+    assert(first>=90&&first<135&&ticks>=240&&ticks<270);
+    assert.equal(tries,readyAt===135?1:0);
+  }
   assert.equal(replies.length,1);assert.equal(replies[0].start_access,false);assert.equal(commands.filter(c=>c.op==='walk_route').length,1);
 }
