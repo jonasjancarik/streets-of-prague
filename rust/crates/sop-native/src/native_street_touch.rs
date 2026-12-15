@@ -125,6 +125,9 @@ pub(super) struct State {
     push: Point,
 }
 impl State {
+    pub(super) fn enabled(&self) -> bool {
+        self.enabled
+    }
     fn held(&self) -> bool {
         self.fingers.iter().any(Option::is_some)
     }
@@ -568,7 +571,7 @@ impl App {
         Some(Surface { seat, layout })
     }
     pub(super) fn touch_overlay(&self) -> Option<Surface> {
-        if self.street_touch.enabled {
+        if self.street_touch.enabled() {
             self.touch_surface()
         } else {
             None

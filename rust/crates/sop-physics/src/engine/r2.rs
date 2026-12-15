@@ -7,10 +7,9 @@ use super::{
     *,
 };
 use rapier3d_f64::math::Vector;
-/// Source Car.takeImpactDamage for ordinary R2 contacts. Touch-aware
-/// receivers handle their additional player reduction separately.
+/// The active Source driver state is frozen with the fixed-step controls.
 pub(super) fn impact_scale(car: &sop_core::driving::Car) -> f64 {
-    if car.two_wheel().is_some() { 1. } else { 0.85 }
+    car.impact_damage_scale()
 }
 
 /// car.ts physicalUpdate emits one landing before the move/wall hit.

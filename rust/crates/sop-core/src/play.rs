@@ -328,6 +328,7 @@ impl Game {
         self.walker_support = self.car_support.clone();
         self.walker_support.track(ground, at[0], at[1]);
         self.driving = false;
+        self.car.set_touch_driver(false);
         self.boarding_camera_transition();
     }
     /// Host must retain the actual occupied vehicle owner and driver callback.

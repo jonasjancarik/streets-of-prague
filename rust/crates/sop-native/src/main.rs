@@ -3792,6 +3792,9 @@ impl App {
             let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);
             self.step_police_arrest(dt,false)?;
             let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
+            // main.ts samples touch.active just before inCar.update. A
+            // retained Rapier prefix must not resample it on a page retry.
+            self.game.car.set_touch_driver(self.game.driving && self.street_touch.enabled());
             if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl,support:None});}
             ctl
         };

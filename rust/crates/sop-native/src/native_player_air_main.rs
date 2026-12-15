@@ -365,9 +365,8 @@ pub(super) fn contacts(
                     .context("aircraft Source car")?
                     .car
             };
-            // Native has no Source touch-driving input. Ordinary keyboard/pad
-            // player cars therefore retain Source's 0.85 damage factor.
-            physics.apply_player_air_car_contact(proof, car, false)?;
+            let touch = car.touch_driver();
+            physics.apply_player_air_car_contact(proof, car, touch)?;
             owner.impact(key, hit)?;
             if hosted {
                 host.refresh_transform(car_key, world)

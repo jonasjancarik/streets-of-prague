@@ -478,15 +478,36 @@ fn smash_inner(
         }
     }
     if impact_damage && c.hit > 8. {
-        a.damage += (c.hit - 8.)
-            * if a.two_wheel().is_some() {
-                1.
-            } else if touch_player {
-                0.7
-            } else {
-                0.85
-            };
-        b.damage += (c.hit - 8.) * if b.two_wheel().is_some() { 1. } else { 0.85 };
+        // A loose body can initiate a contact with the player as B.
+        // Retain the explicit A input of the original shared smash API.
+        let touch_a = touch_player || (a.touch_driver() && matches!(roles, Some((Role::Player, _))));
+        let touch_b = b.touch_driver() && matches!(roles, Some((_, Role::Player)));
+        a.damage += (c.hit - 8.) * a.impact_scale_for(touch_a);
+        b.damage += (c.hit - 8.) * b.impact_scale_for(touch_b);
     }
     Ok(())
+}
+
+#[test]
+fn touch_driver_damage_follows_the_occupied_seat_in_either_contact_order() {
+    use Role::{Loose, Player, Traffic};
+    use crate::two_wheel::Kind;
+    let c = Contact { hit: 18., point: [1.95, 0.], normal: [1., 0.], impulse: true };
+    for (ar, br) in [(Player, Loose), (Loose, Player), (Traffic, Loose)] {
+        let mut a = Car::new(0., 0., 0.);
+        let mut b = Car::new(3.9, 0., 0.);
+        a.set_touch_driver(true);
+        b.set_touch_driver(true);
+        smash_for_roles(&mut a, ar, &mut b, br, c, true, false).unwrap();
+        assert_eq!(a.damage, if ar == Player { 7. } else { 8.5 });
+        assert_eq!(b.damage, if br == Player { 7. } else { 8.5 });
+        a.leave_seat().unwrap();
+        assert_eq!(a.impact_damage_scale(), 0.85);
+    }
+    for kind in [Kind::Bike, Kind::Moto] {
+        let mut car = Car::from_two_wheel(kind, 0., 0., 0.).unwrap();
+        car.set_touch_driver(true);
+        assert!(!car.touch_driver());
+        assert_eq!(car.impact_damage_scale(), 1.);
+    }
 }

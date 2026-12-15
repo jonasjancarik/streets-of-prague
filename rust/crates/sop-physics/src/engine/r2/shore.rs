@@ -78,7 +78,7 @@ impl Scene {
         }
         let handle = h.body();
         let step = car
-            .external_over_side_with_rest(world, false, h.tipped_still)
+            .external_over_side_with_rest(world, car.touch_driver(), h.tipped_still)
             .map_err(|_| Error::BackendAt("occupied bridge landing"))?;
         let state = car.bridge().ok_or(Error::ForeignSource)?.snapshot();
         let anchor = r

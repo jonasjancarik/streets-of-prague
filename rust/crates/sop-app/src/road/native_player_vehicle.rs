@@ -301,6 +301,7 @@ impl NativePlayerVehicle {
         if phase==ControlPhase::Seated{vehicle.car.remove_source_loose();}
         let (car, support, owner) = vehicle.into_parts();
         // The replacements are REAL incoming vehicle values, never placeholders.
+        game.car.set_touch_driver(false);
         let original = ParkedHatch {
             car: std::mem::replace(&mut game.car, car),
             support: std::mem::replace(&mut game.car_support, support),
@@ -407,6 +408,7 @@ impl NativePlayerVehicle {
         let owner = self.city.take().expect("checked controlled ownership slot");
         self.phase = None;
         self.self_look = None;
+        game.car.set_touch_driver(false);
         let car = std::mem::replace(&mut game.car, original.car);
         let support = std::mem::replace(&mut game.car_support, original.support);
         self.original_motion = original.motion;

@@ -221,7 +221,7 @@ pub fn advance_on(
                 .map_err(|_| Error::Unsupported)?;
             if let Some(landing) = landing.filter(|l| l.speed > 0.8) {
                 out.impact = landing.speed * 2.2;
-                car.damage += landing.speed * 2. * 0.85;
+                car.damage += landing.speed * 2. * car.impact_damage_scale();
                 out.impacts.landing(landing, car.mass());
             }
         }
@@ -302,7 +302,7 @@ fn move_on(
             let (tough, scale) = if car.two_wheel().is_some() {
                 (1.5, 1.)
             } else {
-                (3., 0.85)
+                (3., car.impact_damage_scale())
             };
             car.damage += (-vn - tough).max(0.) * scale;
             out.impact = out.impact.max(-vn);

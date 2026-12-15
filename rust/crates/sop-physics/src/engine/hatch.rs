@@ -567,27 +567,33 @@ mod tests {
     fn gravity_landing_uses_raw_damage_but_a_single_scaled_blow_for_dents_and_feedback() {
         use sop_core::driving::motion::{Impact, ImpactKind};
         for height in [1., 3., 6.] {
-            let (mut b, mut h, mut car) = fixture_at(Car::new(0., 0., 0.), height);
-            let owner = h.body();
-            let mut landing = None;
-            for _ in 0..180 {
-                step(&mut b, &mut h, &mut car, Some(Controls::default()));
-                assert_eq!(owner, h.body());
-                if let Some(hit) = h.take_landing() {
-                    landing = Some(hit);
-                    break;
+            let mut reference = None;
+            for touch in [false, true] {
+                let (mut b, mut h, mut car) = fixture_at(Car::new(0., 0., 0.), height);
+                car.set_touch_driver(touch);
+                let owner = h.body();
+                let mut landing = None;
+                for _ in 0..180 {
+                    step(&mut b, &mut h, &mut car, Some(Controls::default()));
+                    assert_eq!(owner, h.body());
+                    if let Some(hit) = h.take_landing() {
+                        landing = Some(hit);
+                        break;
+                    }
                 }
+                let hit = landing.expect("real suspension contact");
+                assert!(hit.speed > 3.);
+                let before = car.external_motion;
+                let raw = Impact { x: hit.x, y: hit.y, speed: hit.speed, mass: car.mass(), kind: ImpactKind::Car };
+                let blow = super::super::r2::apply_landing(&mut car, Some(raw)).unwrap().unwrap();
+                assert_eq!(blow.speed, hit.speed * 2.2);
+                assert_eq!(car.damage, hit.speed * 2. * if touch { 0.7 } else { 0.85 });
+                assert_eq!(car.damage_state().unwrap().version(), 1);
+                assert_eq!(before, car.external_motion);
+                assert!(h.take_landing().is_none());
+                let observed = (before, hit.speed, hit.x, hit.y);
+                assert_eq!(*reference.get_or_insert(observed), observed);
             }
-            let hit = landing.expect("real suspension contact");
-            assert!(hit.speed > 3.);
-            let before = car.external_motion;
-            let raw = Impact { x: hit.x, y: hit.y, speed: hit.speed, mass: car.mass(), kind: ImpactKind::Car };
-            let blow = super::super::r2::apply_landing(&mut car, Some(raw)).unwrap().unwrap();
-            assert_eq!(blow.speed, hit.speed * 2.2);
-            assert_eq!(car.damage, hit.speed * 2. * 0.85);
-            assert_eq!(car.damage_state().unwrap().version(), 1);
-            assert_eq!(before, car.external_motion);
-            assert!(h.take_landing().is_none());
         }
     }
     #[test]

@@ -140,6 +140,10 @@ pub struct Car {
     /// Authenticated transient Source loose-array membership; never save data.
     #[serde(skip)]
     pub(crate) source_loose: crate::city_identity::SourceLoose,
+    /// main.ts inCar.touchDriving, sampled for the active driver's fixed
+    /// step. Never persisted or transferred to a loose or traffic owner.
+    #[serde(skip)]
+    touch_driver: bool,
     /// Actual Source transient player emergency-light selection. It follows
     /// this body through entry/exit, and Source saves intentionally omit it.
     #[serde(skip)]
@@ -276,6 +280,20 @@ impl Car {
             .fold(0., f64::max)
             * 0.8
     }
+    pub fn set_touch_driver(&mut self, enabled: bool) {
+        self.touch_driver = enabled && self.two_wheel().is_none();
+    }
+    pub fn touch_driver(&self) -> bool {
+        self.touch_driver
+    }
+    /// car.ts takeImpactDamage. Does not scale physical impulses, dent
+    /// geometry, the driver's jolt or the reported closing speed.
+    pub fn impact_damage_scale(&self) -> f64 {
+        self.impact_scale_for(self.touch_driver)
+    }
+    pub(crate) fn impact_scale_for(&self, touch_player: bool) -> f64 {
+        if self.two_wheel().is_some() { 1. } else if touch_player { 0.7 } else { 0.85 }
+    }
     pub fn damage_state(&self) -> Option<&crate::damage::DentState> {
         self.four_wheel().map(|c| &c.dents)
     }
@@ -344,6 +362,7 @@ impl Car {
     /// actual body, damage, velocities, wheel picture and settled host state.
     pub fn leave_seat(&mut self) -> Result<(), body_contact::Error> {
         body_contact::validate(self)?;
+        self.touch_driver = false;
         self.physical = None;
         self.tree_escape = None;
         self.rider = None;
@@ -420,6 +439,7 @@ impl Car {
     ) -> Self {
         Self {
             source_loose:Default::default(),
+            touch_driver:false,
             chassis,
             beacon:None,
             share: None,

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R625 Apply Source touch damage only to the occupied four-wheeler (15 Dec 2026)
+
+Source main.ts samples touch.active for inCar.update and car.ts takeImpactDamage applies 0.70 to the player four-wheeler, 0.85 to other four-wheelers and 1 to two-wheelers. Native now samples on a fresh fixed prefix, retains the value across readiness retries and clears it on relinquishing the seat. The transient flag stays out of saves. R2 impact and landing receivers, shore, aircraft contact and either body order use the seat state. No change to Rapier impulses, dent strength or contact ordering.
+
+Core contact orders, two-wheel immunity to the reduction, seat exit and two Rapier landing tests passed. Paired falls from 1, 3 and 6 m produced identical motion, point and speed with the corresponding damage. Native 177 plus 4 opt-in, vehicle integration 41 and strict native and shared web checks passed. Live crashes and transfer still need production evidence. No qualification change.
+
 ## R624 Prepare independent terrain, tree, service and post pipelines on bounded DX12 workers (15 Dec 2026)
 
 R607 High spent 3.663 s in ground materials and 3.527 s in street setup, including uploads and other work. Reused the existing bounded compiler for the five land passes, single and double sided landmarks, colour and caster pairs for standing trees, umbrellas and café timber, heavy amber lights alongside body and glass, and five regular plus four optional ambient post pipelines. Same slot order, parent and worker error scopes and queue acknowledgements before publication. Added runtime post candidate scratch to the AA quote. Other backends keep their serial path.
