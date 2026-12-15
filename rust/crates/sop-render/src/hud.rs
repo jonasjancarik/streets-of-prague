@@ -7,6 +7,9 @@ mod notice;
 mod district;
 #[path="hud_feedback.rs"]
 mod feedback;
+#[cfg(not(target_arch="wasm32"))]
+#[path="hud_touch.rs"]
+pub mod touch;
 #[path="hud_offer.rs"]
 mod offer;
 pub use offer::JobTone;

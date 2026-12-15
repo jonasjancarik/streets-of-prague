@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R603 Connect native touch steering, pedal sliding and handbrake (15 Dec 2026)
+
+Native winit street contacts now use the shared Source 48 logical pixel stick, floating origin, 0.12 dead zone and pedal priority. Slide between brake and gas or hold the independent handbrake. The HUD uses the same DPR-aware hit map, existing paid buffer and ordinary movement path. Cancellation, modal/seat changes and lost focus discard captures. Scripted street_touch accepts only pointer phases and coordinates. Strict native/shared, 28 HUD and 24 input tests passed. One-hand preference, assist, other actions, real contacts, overhead and Eye review remain open.
+
 ## R602 Share avatar programs across service and civilian pose capacities (15 Dec 2026)
 
 R589 High and Auto spent 5.19 s and 3.28 s in the combined responder and transport extraction spans during startup. These inclusive times cover more than shaders. Police and rescue (1024), refuse (16) and civilians (48) duplicated programs for different runtime array lengths. Share detailed and FigureKit programs for matching live renderer, scene and transport, keep separate materials and require exact funded pose bytes before binding. Added cold CPU spans for service preparation. No additional workers. Strict native and shared checks passed, 17 render tests passed (one separate catalogue invoice ignored), 18 native checks including actual tram publication passed. Live device validation, startup delta, reset and Ultra failure remain open.

@@ -1,5 +1,6 @@
 mod native_country_places;
 mod native_gamepad;
+mod native_street_touch;
 mod native_overhead_zoom;
 mod native_photo;
 mod native_photo_main;
@@ -990,6 +991,7 @@ struct App {
     game: Game,
     input: Controls,
     pad: native_gamepad::State,
+    street_touch: native_street_touch::State,
     photo: native_photo::State,
     photo_drag: Option<bool>,
     photo_export: Option<serde_json::Value>,
@@ -2032,7 +2034,7 @@ impl App {
         self.transit_card=None;
         self.keys.clear();
         self.keyboard_keys.clear();
-        self.pad.suspend();
+        self.pad.suspend();self.street_touch.cancel();
         self.input = Controls::default();
         self.release_look();
         self.photo_drag = None;
@@ -3225,7 +3227,7 @@ impl App {
         if let Some(transition) = transition {
             self.keys.clear();
             self.keyboard_keys.clear();
-            self.pad.suspend();
+            self.pad.suspend();self.street_touch.cancel();
             self.input = Controls::default();
             self.release_look();
             self.photo_drag = None;
@@ -5817,7 +5819,7 @@ impl App {
         self.game.paused = self.exit_previous_pause;
         self.keys.clear();
         self.keyboard_keys.clear();
-        self.pad.suspend();
+        self.pad.suspend();self.street_touch.cancel();
         self.input = Controls::default();
         self.sync_audio_state();
     }
@@ -8761,6 +8763,7 @@ impl App {
             handbrake:(self.game.driving||self.player_air.active()||self.tram_service.owner.as_ref().is_some_and(|o|o.driving())) && self.keys.contains(&KeyCode::Space),
             run:self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight), jump:self.input.jump, ..Default::default()
         });
+        self.merge_street_touch();
     }
     fn mission_dialog_key(&mut self,key:native_mission_dialog::Key)->Result<bool> {
         let runtime=self.missions.as_mut().context("missions are unavailable for this profile")?;
@@ -9532,6 +9535,7 @@ impl App {
             None // Source gives the parcel handoff priority over vehicle or bag offers.
         }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
+        let touch_overlay=self.touch_overlay();
         let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
         let walker_ring = if let Some(depth_test)=self.picture_detail().ring_depth(self.game.view)
@@ -10120,6 +10124,8 @@ impl App {
         gpu.renderer.job_offer_meter(job_card.and_then(|card| {
             card.offer_meter(self.missions.as_ref()?.snapshot().offer_left)
         }));
+        self.street_touch.draw(&mut gpu.renderer,touch_overlay,
+            self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);
         self.pointer.job=job_card;
@@ -10548,6 +10554,7 @@ impl App {
             value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();value["traffic_take"]=self.traffic_take.status();value["cycle_take"]=self.cycle_take.status();
             value["metro_trip"] = self.metro_trip_status();value["heavy_roads"]=self.heavy_road_status();
             value["lane_assist"] = self.lane_assist.status();
+            value["street_touch"]=self.street_touch.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true,
@@ -10860,6 +10867,15 @@ impl App {
         // present JSON. Its full refusal still runs ordinary Status refresh(0).
         if let Command::Step{dt,input,count,product_foot_guard:Some(raw),..}=command{
             return self.scripted_steps(dt,input,count,event_loop,None,Some(raw));
+        }
+        if let Command::StreetTouch{id,phase,x,y}=command{
+            if !self.options.scripted || !x.is_finite() || !y.is_finite(){
+                return serde_json::json!({"error":"street_touch needs scripted mode and finite physical coordinates"});
+            }
+            let consumed=self.street_touch_event(id,phase,[x,y]);
+            let mut value=self.execute_command(Command::Status,event_loop);
+            value["touch_consumed"]=consumed.into();
+            return value;
         }
         if let Command::Pointer{input}=command{
             if !self.options.scripted{return serde_json::json!({"error":"pointer harness requires scripted mode"});}
@@ -11259,7 +11275,7 @@ impl App {
             Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}|Command::Boat{..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} |Command::Map{..}|Command::MapPointer{..}|Command::MapSearch{..} => unreachable!("handled before ordinary commands"),
-            Command::PadStep {..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
+            Command::PadStep {..}|Command::StreetTouch{..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
                 if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
                 else if let Err(e) = self.overhead_wheel(delta_y) { error = Some(e.to_string()); }
@@ -11478,7 +11494,7 @@ impl ApplicationHandler<Event> for App {
         self.sync_audio_state();
         self.keys.clear();
         self.keyboard_keys.clear();
-        self.pad.suspend();
+        self.pad.suspend();self.street_touch.cancel();
         self.input = Controls::default();
         self.photo_drag = None;
         self.horn_input(false);
@@ -12284,7 +12300,7 @@ impl ApplicationHandler<Event> for App {
                 _ => {}
             }
         }
-        if self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
+        if self.street_touch_window(&event) || self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
         if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
@@ -12391,7 +12407,7 @@ impl ApplicationHandler<Event> for App {
                 if value {
                     self.keys.clear();
                     self.keyboard_keys.clear();
-                    self.pad.suspend();
+                    self.pad.suspend();self.street_touch.cancel();
                     self.input = Controls::default();
                     self.release_look();
                     self.photo_drag = None;
@@ -12414,7 +12430,7 @@ impl ApplicationHandler<Event> for App {
                 self.profiler.marker("focus_lost", serde_json::Value::Null);
                 self.keys.clear();
                 self.keyboard_keys.clear();
-                self.pad.suspend();
+                self.pad.suspend();self.street_touch.cancel();
                 self.input = Controls::default();
                 self.release_look();
                 self.photo_drag = None;
@@ -13796,6 +13812,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         game: Game::default(),
         input: Controls::default(),
         pad: Default::default(),
+        street_touch: Default::default(),
         photo: Default::default(),
         photo_drag: None,
         photo_export: None,

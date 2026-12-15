@@ -37,6 +37,8 @@ pub mod frontage_boards;
 pub mod hatch;
 mod hud;
 #[cfg(not(target_arch="wasm32"))]
+pub use hud::touch as street_touch;
+#[cfg(not(target_arch="wasm32"))]
 pub mod loading_hud;
 pub mod minimap;
 pub mod navigation_indicators;
@@ -1172,7 +1174,7 @@ impl Renderer {
     pub fn hud_lines(&self)->Option<&[String]>{self.hud.as_ref().and_then(|h|h.state.lines())}
     pub fn hud_layout(&self)->Option<HudLayout>{self.hud.as_ref().and_then(|h|h.state.layout())}
     pub fn hud_status(&self) -> Option<HudStatus> {
-        self.hud.as_ref().map(|h| h.state.status())
+        self.hud.as_ref().map(|h| HudStatus { vertices: h.count as usize, ..h.state.status() })
     }
     /// Source picker portraits (portraits.rs): created once for a start
     /// screen, released with it. Exact invoice: portraits::GPU_BYTES. One bank

@@ -179,7 +179,7 @@ impl App {
                 self.game.paused = true;
                 self.keys.clear();
                 self.keyboard_keys.clear();
-                self.pad.suspend();
+                self.pad.suspend();self.street_touch.cancel();
                 self.input = Default::default();
                 self.photo_drag = None;
             }
@@ -191,7 +191,7 @@ impl App {
                 self.photo_drag = None;
                 self.keys.clear();
                 self.keyboard_keys.clear();
-                self.pad.suspend();
+                self.pad.suspend();self.street_touch.cancel();
                 self.input = Default::default();
             }
             PhotoAction::Hide => self.photo.hide(self.scene_epoch)?,

@@ -190,7 +190,7 @@ impl App {
         )?;
         self.keys.clear();
         self.keyboard_keys.clear();
-        self.pad.suspend();
+        self.pad.suspend();self.street_touch.cancel();
         self.input = Default::default();
         Ok(true)
     }
