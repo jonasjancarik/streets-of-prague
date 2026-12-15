@@ -404,6 +404,7 @@ impl Cohort {
         driver: &DriverLookup<'_>,
         poses: &[CyclePose],
         selected: &[Selected],
+        heads: &[usize; 20],
         order: &[usize],
         input: Input,
         ready: Ready,
@@ -463,25 +464,24 @@ impl Cohort {
                     false,
                 );
             }
-            for &key in order {
-                for (p, s) in poses.iter().zip(selected) {
-                    if key_slot(s.key) != key || p.rider.is_none() || !s.close {
-                        continue;
-                    }
-                    let donor=p.rider.and_then(|r|r.seed).map(|seed|(seed%14)as usize);
-                    let warm=donor.is_some_and(|donor|source(donor).is_some());
-                    claims.offer_with_exit(
-                        Key::mounted_donor(p.id,donor.unwrap_or(9)),
-                        (p.x - eye[0]).hypot(p.y + eye[2]),
-                        warm,
-                        on,
-                        input.avatar_reach,
-                        limit,
-                        ROOM,
-                        p.height - eye[1],
-                        false,
-                    );
+            for i in grouped(selected, heads, order) {
+                let p = &poses[i];
+                if p.rider.is_none() || !selected[i].close {
+                    continue;
                 }
+                let donor=p.rider.and_then(|r|r.seed).map(|seed|(seed%14)as usize);
+                let warm=donor.is_some_and(|donor|source(donor).is_some());
+                claims.offer_with_exit(
+                    Key::mounted_donor(p.id,donor.unwrap_or(9)),
+                    (p.x - eye[0]).hypot(p.y + eye[2]),
+                    warm,
+                    on,
+                    input.avatar_reach,
+                    limit,
+                    ROOM,
+                    p.height - eye[1],
+                    false,
+                );
             }
             roles(true,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,ROOM);})?;
             claims.finish(input.avatar_reach, limit);

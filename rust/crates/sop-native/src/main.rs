@@ -10536,7 +10536,8 @@ impl App {
         };
         view.update_global_people(
             &mvp.avatar,
-            bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())).filter(visible),
+            claimed.then(|| bridge.merged_cycle_poses(traffic).copied()
+                .chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())).filter(visible)),
             self.city_crowd
                 .iter()
                 .flat_map(|c| c.poses())

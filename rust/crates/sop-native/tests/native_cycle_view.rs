@@ -182,6 +182,9 @@ mod native_cycle_view {
             for(i,c)in cars.iter_mut().enumerate(){v.commit_claim(leases[i].id(),c).unwrap();}
             assert_eq!(v.claims().count(), 5);
             v.finish_claims().unwrap();
+            assert!(v.update_global_people(&a.model,None::<[CyclePose;0]>,[],&[],0.,
+                &mut|_,_,l| Ok(l), &mut|_| Ok(false), &mut|_,_|Ok(()), &|_|None)
+                .unwrap_err().to_string().contains("fresh poses required"));
             // Same shared FigureKit path for an alighter, real ambient refill
             // and F driver. IDs are genuine independent allocator leases.
             let people:Vec<_>=(0..3).map(|i|PersonPose{id:leases[5+i].id(),revision:Default::default(),appearance:sop_core::crowd::Appearance{
@@ -195,10 +198,13 @@ mod native_cycle_view {
                 assert!(v.claims().next().is_none());
                 v.finish_claims().unwrap();
                 let mut queried=Vec::new();
-                v.update_with_people_and_areas(&a.model,poses(&cars),people.iter().copied(),&[],1./60.,&mut |id,at,lamps|{
+                let expected:Vec<_>=v.group_order[..v.group_count].iter().flat_map(|key|
+                    v.selected.iter().enumerate().filter_map(move |(i,s)|(key_slot(s.key)==*key).then_some(i))).collect();
+                assert_eq!(grouped(&v.selected,&v.group_heads,&v.group_order[..v.group_count]).collect::<Vec<_>>(),expected);
+                v.update_global_people(&a.model,None::<[CyclePose;0]>,people.iter().copied(),&[],1./60.,&mut |id,at,lamps|{
                     queried.push((id,at,lamps));
                     sop_render::car_environment::frame::pack_area(lamps,6)
-                }).unwrap();
+                },&mut|_|Ok(false),&mut|_,_|Ok(()),&|_|None).unwrap();
                 assert_eq!(queried.len(),cars.len());
                 for(id,at,lamps)in queried{
                     let n=leases.iter().position(|l|l.id()==id).unwrap();

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R658 Reuse current cycle poses and traverse body groups once per rider pass (15 Dec 2026)
+
+Thread current two-wheeler rows through the retained CarPool group order. Seed offers, detailed avatar selection and simple fallbacks visit each row once per pass in the original order. On a frame without a rider claim, reuse the poses just extracted after the clock update. Keep both owner visits and require new poses and matching seeds after any claim. No cross-frame transform reuse. Group storage is charged through the existing picture invoices.
+
+Strict native and 35 cycle, avatar and traffic tests passed, including all fourteen donors, dynamic picture credits and comparison with the prior traversal in street and overhead views. R642 Auto measured 0.46 ms per frame for the whole combined HUD phase. New cost and full-scene pictures remain unmeasured.
+
 ## R657 Use Source job availability for cards and separate physical handoff eligibility (15 Dec 2026)
 
 Keep the idle HUD and pointer card on MissionWorld.busy. Keep actual contact availability on onFootForHandoff, including a tram driver and seated taxi passenger. Waiting for a taxi or the post-recovery timer alone suppresses idle offers without redefining pedestrian geometry or bypassing input handling.

@@ -182,6 +182,24 @@ struct Selected {
     id: CityActorId,
     key: Key,
     close: bool,
+    next_in_group: usize,
+}
+
+// CarPool remembers first-seen body groups across frames. Thread this
+// frame's rows through those groups in encounter order, without sorting
+// the pose arrays used for drawing, transfers and full-ID validation.
+fn grouped<'a>(selected: &'a [Selected], heads: &'a [usize; 20], order: &'a [usize])
+    -> impl Iterator<Item = usize> + 'a
+{
+    order.iter().flat_map(move |&key| {
+        let mut row = heads[key];
+        std::iter::from_fn(move || {
+            if row == usize::MAX { return None; }
+            let current = row;
+            row = selected[current].next_in_group;
+            Some(current)
+        })
+    })
 }
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
 pub struct Status {
@@ -224,6 +242,7 @@ pub struct CycleView {
     selected: Vec<Selected>,
     ids: Vec<u64>,
     group_order: [usize; 20],
+    group_heads: [usize; 20],
     group_count: usize,
     pending: Vec<Pending>,
     claims_finished: bool,
@@ -397,6 +416,7 @@ impl CycleView {
             selected: Vec::with_capacity(MAX_CYCLES),
             ids: Vec::with_capacity(MAX_CYCLES),
             group_order: [0; 20],
+            group_heads: [usize::MAX; 20],
             group_count: 0,
             pending: Vec::with_capacity(MAX_MOUNTED),
             claims_finished: true,
@@ -479,6 +499,7 @@ impl CycleView {
                 },
             },
             close: entry.close,
+            next_in_group: usize::MAX,
         })
     }
     /// Source groups retain first-seen key order, then genuine car order within
@@ -542,48 +563,55 @@ impl CycleView {
             "native mounted rider preview capacity"
         );
         self.selected.clear();
+        self.group_heads.fill(usize::MAX);
+        let mut tails = [usize::MAX; 20];
         for i in 0..self.poses.len() {
             let s = self.select(self.poses[i], input)?;
             let key = key_slot(s.key);
-            if !self.group_order[..self.group_count].contains(&key) {
-                self.group_order[self.group_count] = key;
-                self.group_count += 1;
+            if tails[key] == usize::MAX {
+                self.group_heads[key] = i;
+                if !self.group_order[..self.group_count].contains(&key) {
+                    self.group_order[self.group_count] = key;
+                    self.group_count += 1;
+                }
+            } else {
+                self.selected[tails[key]].next_in_group = i;
             }
+            tails[key] = i;
             self.selected.push(s);
         }
         self.pending.clear();
         if ready.basic() && ready.detailed && input.street {
-            for &key in &self.group_order[..self.group_count] {
-                for (p, s) in self.poses.iter().zip(&self.selected) {
-                    if key_slot(s.key) != key || !s.close {
-                        continue;
-                    }
-                    let Some(rider) = p.rider.filter(|r| r.seed.is_none()) else {
-                        continue;
-                    };
-                    let ordinal = self
-                        .next_ordinal
-                        .checked_add(self.pending.len() as u64)
-                        .context("native rider ordinal overflow")?;
-                    let seed = ordinal
-                        .checked_add(1)
-                        .and_then(|v| v.checked_mul(104729))
-                        .filter(|v| *v <= 9007199254740991)
-                        .context("native rider source seed overflow")?;
-                    ensure!(
-                        self.pending.len() < MAX_MOUNTED,
-                        "native cycle claim capacity"
-                    );
-                    self.pending.push(Pending {
-                        claim: Claim {
-                            id: p.id,
-                            ordinal,
-                            seed,
-                        },
-                        look: rider.look,
-                        committed: false,
-                    });
+            for i in grouped(&self.selected, &self.group_heads, &self.group_order[..self.group_count]) {
+                let p = &self.poses[i];
+                if !self.selected[i].close {
+                    continue;
                 }
+                let Some(rider) = p.rider.filter(|r| r.seed.is_none()) else {
+                    continue;
+                };
+                let ordinal = self
+                    .next_ordinal
+                    .checked_add(self.pending.len() as u64)
+                    .context("native rider ordinal overflow")?;
+                let seed = ordinal
+                    .checked_add(1)
+                    .and_then(|v| v.checked_mul(104729))
+                    .filter(|v| *v <= 9007199254740991)
+                    .context("native rider source seed overflow")?;
+                ensure!(
+                    self.pending.len() < MAX_MOUNTED,
+                    "native cycle claim capacity"
+                );
+                self.pending.push(Pending {
+                    claim: Claim {
+                        id: p.id,
+                        ordinal,
+                        seed,
+                    },
+                    look: rider.look,
+                    committed: false,
+                });
             }
         }
         self.input = Some(input);
@@ -684,10 +712,10 @@ impl CycleView {
     }
     #[allow(clippy::too_many_arguments,reason="One same-epoch Source body/people/area picture and current roof eligibility")]
     pub fn update_with_people_areas_and_hands(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>)->Result<()>{
-        self.update_global_people(model,poses,people,bags,dt,pack,umbrella,&mut|_,_|Ok(()),&|_|None)
+        self.update_global_people(model,Some(poses),people,bags,dt,pack,umbrella,&mut|_,_|Ok(()),&|_|None)
     }
     #[allow(clippy::too_many_arguments,reason="One same-epoch Source picture, current umbrella eligibility and readonly role offers")]
-    pub fn update_global_people(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>,roles:&mut RoleVisit<'_>,driver:&DriverLookup<'_>)->Result<()>{
+    pub fn update_global_people(&mut self,model:&Model,poses:Option<impl IntoIterator<Item=CyclePose>>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>,roles:&mut RoleVisit<'_>,driver:&DriverLookup<'_>)->Result<()>{
         #[cfg(target_arch="wasm32")]
         let _=&roles;
         ensure!(
@@ -721,18 +749,23 @@ impl CycleView {
             while cycles.next_if(|v|*v<id).is_some() {}
             ensure!(cycles.peek()!=Some(&id),"same full ID owns a cycle and civilian picture");
         }
-        self.poses.clear();
-        for p in poses {
-            ensure!(
-                self.poses.len() < self.selected.len(),
-                "native cycle cohort grew after claim plan"
-            );
-            let s = self.selected[self.poses.len()];
-            ensure!(
-                s.id == p.id && s.key.kind == p.kind && s.key.courier == p.courier,
-                "native cycle cohort changed after claim plan"
-            );
-            self.poses.push(p);
+        if let Some(poses) = poses {
+            self.poses.clear();
+            for p in poses {
+                ensure!(
+                    self.poses.len() < self.selected.len(),
+                    "native cycle cohort grew after claim plan"
+                );
+                let s = self.selected[self.poses.len()];
+                ensure!(
+                    s.id == p.id && s.key.kind == p.kind && s.key.courier == p.courier,
+                    "native cycle cohort changed after claim plan"
+                );
+                self.poses.push(p);
+            }
+        } else {
+            // The exclusive redraw has not changed any rider since planning.
+            ensure!(self.pending.is_empty(), "fresh poses required after native rider claims");
         }
         ensure!(
             self.poses.len() == self.selected.len() && bags.len() <= 128,
@@ -753,14 +786,16 @@ impl CycleView {
         self.bags.clear();
         let mut detailed = false;
         #[cfg(not(target_arch="wasm32"))]
-        {let exit=self.ejected_instance().is_some();if let Some(n)=&mut self.natural{n.driver_exit=exit;n.prepare(&self.detailed.prepared,&self.people,&mut self.people_slots,driver,&self.poses,&self.selected,&self.group_order[..self.group_count],input,self.ready,roles)?;}}
+        {let exit=self.ejected_instance().is_some();if let Some(n)=&mut self.natural{n.driver_exit=exit;n.prepare(&self.detailed.prepared,&self.people,&mut self.people_slots,driver,&self.poses,&self.selected,&self.group_heads,&self.group_order[..self.group_count],input,self.ready,roles)?;}}
         let mut detailed_ids=[None;DETAILED_RIDERS];let mut simple_ids=[None;SIMPLE_RIDERS];
         let mut detailed_count=0;let mut simple_count=0;
         let budget=usize::from(input.avatar_budget).saturating_sub(usize::from(self.ejected_person.is_some()));
         // CarPool.render visits body keys in first-seen order; budget selection
         // must use that same order even though body buffers retain their IDs.
-        for &key in &self.group_order[..self.group_count]{for (p,selected) in self.poses.iter().zip(&self.selected){
-            if key_slot(selected.key)!=key||p.rider.is_none(){continue;}
+        for i in grouped(&self.selected, &self.group_heads, &self.group_order[..self.group_count]) {
+            let p = &self.poses[i];
+            if p.rider.is_none(){continue;}
+            let selected = &self.selected[i];
             let known=self.mounted_packets.iter().any(|(id,_)|*id==p.id);
             let distance=(p.x-input.camera.eye[0]).hypot(p.y+input.camera.eye[2]);
             let near=distance<=input.avatar_reach+if known{6.}else{0.}&&(known||distance>=0.3);
@@ -770,7 +805,7 @@ impl CycleView {
             if detailed{
                 detailed_ids[detailed_count]=Some(p.id);detailed_count+=1;
             }else if simple_count<SIMPLE_RIDERS{simple_ids[simple_count]=Some(p.id);simple_count+=1;}
-        }}
+        }
         self.mounted_packets.clear();
         for n in 0..self.poses.len() {
             let p = self.poses[n];
