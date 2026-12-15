@@ -115,6 +115,7 @@ pub(super) struct Marks {
     late: u32,
     warning: u32,
     good: u32,
+    pub(super) action: Option<[u8; 2]>,
 }
 
 impl Marks {
@@ -167,6 +168,13 @@ impl State {
     ) {
         self.next_marks = Marks::card(tone, rows, compact, trailing);
     }
+    pub(crate) fn stage_action(&mut self, street_rows: usize, cells: Option<usize>) {
+        self.next_marks.action = cells.and_then(|n| {
+            ((2..=super::MAX_ROWS).contains(&street_rows) && (3..=super::MAX_COLUMNS).contains(&n))
+                .then(|| [(street_rows - 2) as u8, n as u8])
+        });
+    }
+
     pub(super) fn take_marks(&mut self) {
         let next = std::mem::take(&mut self.next_marks);
         if self.marks != next {

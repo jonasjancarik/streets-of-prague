@@ -255,7 +255,14 @@ impl State {
         };
         let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
         self.offer = None;
-        build(&mut self.vertices, lines, (width, height), &plan, transit, bars, self.marks);
+        let mut marks = self.marks;
+        // Keep the inline presentation while another overlay needs the
+        // lower screen. The same row positions still drive pointer controls.
+        if placement.is_some() || self.title.is_some() || self.edges.iter().any(Option::is_some)
+            || height < 110 + 20 * (lines.len() + self.feedback.rows(width)) as u32 {
+            marks.action = None;
+        }
+        build(&mut self.vertices, lines, (width, height), &plan, transit, bars, marks);
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}
         if placement.is_none()&&let Some(title)=self.title{
@@ -354,17 +361,53 @@ fn build(
         quad(ORIGIN, ORIGIN, (plan.columns as f32 * 6. + 4.) * scale,
             (lines.len() as f32 * 10. + 3.) * scale, colour);
     }
+    // Source #act. Reuse the original glyphs once. Three quads cover the
+    // shadow, paper and key. A tight budget keeps the full inline fallback.
+    let action = marks.action.and_then(|[below, len]| {
+        let row = lines.len().checked_sub(1 + below as usize)?;
+        let text = lines[row].as_ref();
+        let n = len as usize;
+        let w = 12. * n as f32 + 38.;
+        if expected + 18 > MAX_VERTICES || w + 24. > width as f32
+            || !(text.starts_with("E ") || text.starts_with("X "))
+            || !text.chars().skip(n).take(3).eq("   ".chars()) {
+            return None;
+        }
+        let x = ((width as f32 - w) * 0.5).floor();
+        let y = (height as f32 * (1. - cinema)).floor() - 66.;
+        quad(x + 4., y + 4., w, 44., [0.002, 0.002, 0.002]);
+        quad(x, y, w, 44., colour);
+        quad(x + 8., y + 7., 30., 30., [0.94, 0.91, 0.78]);
+        expected += 18;
+        Some((row, n, x, y))
+    });
     for (row, line) in lines.iter().enumerate() {
         for (col, ch) in line.as_ref().chars().enumerate() {
+            let mut ink = marks.colour(lines.len()-1-row, col);
+            let mut left = 16. + col as f32 * 6. * scale;
+            let mut top = 16. + row as f32 * 10. * scale;
+            if let Some((_, n, x, y)) = action.filter(|a| a.0 == row) {
+                if col < n {
+                    top = y + 15.;
+                    left = if col == 0 {
+                        ink = colour;
+                        x + 18.
+                    } else {
+                        x + 48. + (col as f32 - 2.) * 12.
+                    };
+                } else if col >= n + 3 {
+                    left -= (n + 3) as f32 * 12.;
+                }
+            }
             for (y, bits) in glyph(ch).rows().iter().enumerate() {
                 for x in 0..5 {
                     if bits & (1 << (4 - x)) != 0 {
                         quad(
-                            16. + col as f32 * 6. * scale + x as f32 * scale,
-                            16. + row as f32 * 10. * scale + (y as f32 - 2.) * scale,
+                            left + x as f32 * scale,
+                            top + (y as f32 - 2.) * scale,
                             scale,
                             scale,
-                            marks.colour(lines.len()-1-row, col),
+                            ink,
                         );
                     }
                 }
@@ -497,6 +540,33 @@ fn ascii_glyph(c: char) -> [u8; 7] {
 mod tests {
     use super::*;
     use sop_world::asset_hash::sha256;
+
+    #[test]
+    fn street_action_moves_once_and_reverts_without_changing_click_rows() {
+        for label in ["E GET ON", "X METRO STAROMĚSTSKÁ", "E METRO ŽELIVSKÉHO   E  F1"] {
+            let mut s = State::new();
+            let lines = ["JOB".to_string(), "PRAHA".into(), format!("{label}   H HELP"), "N MAP".into()];
+            let draw = |s: &mut State, width| s.update_gameplay("CITY", &lines, width, 480, true).unwrap();
+            assert!(draw(&mut s, 800));
+            let original = s.vertices().to_vec();
+            let nav = s.layout().unwrap().row_rect(4);
+            let mark = |s: &mut State| s.stage_action(3, Some(label.chars().count()));
+            mark(&mut s);
+            assert!(draw(&mut s, 800));
+            assert_eq!(s.vertices().len(), original.len()+18);
+            assert_eq!(s.layout().unwrap().row_rect(4), nav);
+            let below = s.vertices().iter().filter(|v| v.position[1] < -0.5).count();
+            assert_eq!(below, plan(&[label],800,480).unwrap().vertices - 6 + 18);
+            mark(&mut s);
+            assert!(!draw(&mut s, 800));
+            assert!(draw(&mut s, 800));
+            assert_eq!(bytemuck::cast_slice::<_,u8>(s.vertices()), bytemuck::cast_slice::<_,u8>(&original));
+            mark(&mut s);
+            assert!(draw(&mut s, 120));
+            assert_eq!(s.vertices().len(), original.len());
+            assert!(s.vertices().iter().all(|v|v.position[1] > 0.));
+        }
+    }
 
     #[test]
     fn cinema_transition_retains_legible_hud_and_cached_geometry(){

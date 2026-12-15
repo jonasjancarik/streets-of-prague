@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R569 Put nearby street actions beside the player view (15 Dec 2026)
+
+Source main.ts #act now has a bottom-centred keyboard or controller key and localized action for nearby cars, cycles, helicopters, bags and Metro. The typed prefix uses existing glyphs once, keeps shortcuts in the street panel and leaves every map/radio hit row intact. Tight screens, other overlays and near-full buffers retain the inline presentation. 22 renderer and 21 host checks passed with strict native and portable compilation. In-game Eye and overhead review pending.
+
 ## R568 Compile service and transit material variants together (15 Dec 2026)
 
 R566 cold High/Auto CPU spans measured 2.28/1.32 s for initial responders and 2.17/1.52 s for transport. The eight vehicle families now prepare independent material pipelines using the existing funded DX12 lanes, retaining the original slot order and single-owner publication after queue and worker error checks. Other backends and wasm retain serial construction. Seven focused tests including the canonical tram anchor bank and strict native and portable compilation passed. Startup, restore and recovery timings and live GPU validation await the next integrated build.

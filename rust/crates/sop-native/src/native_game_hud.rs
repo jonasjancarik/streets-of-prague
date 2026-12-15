@@ -189,10 +189,10 @@ impl FootPrompt {
         Self::Metro(Text::new(station))
     }
 
-    fn write(self, row: &mut String, lang: Lang) {
+    fn label(self, lang: Lang) -> &'static str {
         let cs = lang == Lang::Cs;
         let t = |en, cz| if cs { cz } else { en };
-        row.push_str(match self {
+        match self {
             Self::Overturned(true) => t("OVERTURNED", "PŘEVRÁCENO"),
             Self::Overturned(false) => t("E GET OUT - OVERTURNED", "E VYSTOUPIT - PŘEVRÁCENO"),
             Self::Car => t("E GET IN", "E NASTOUPIT"),
@@ -200,11 +200,24 @@ impl FootPrompt {
             Self::Helicopter => t("E BOARD HELICOPTER", "E DO VRTULNÍKU"),
             Self::TakeBag => t("E PICK UP BAG", "E ZVEDNOUT TAŠKU"),
             Self::PutBag => t("E PUT DOWN BAG", "E POLOŽIT TAŠKU"),
-            Self::Metro(station) => {
-                write!(row,"E METRO {station}").unwrap();
-                return;
-            }
-        });
+            Self::Metro(_) => "E METRO ",
+        }
+    }
+
+    fn write(self, row: &mut String, lang: Lang) {
+        row.push_str(self.label(lang));
+        if let Self::Metro(station) = self {
+            write!(row, "{station}").unwrap();
+        }
+    }
+
+    /// The controller swaps one key cell. Station names are content, so
+    /// derive the range from the offer itself, never a translated separator.
+    pub fn action_cells(self, lang: Lang) -> usize {
+        self.label(lang).chars().count() + match self {
+            Self::Metro(station) => station.len,
+            _ => 0,
+        }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -907,6 +920,20 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn action_extent_preserves_localized_names_and_controller_key() {
+        for lang in [Lang::En, Lang::Cs] {
+            for offer in [FootPrompt::Car, FootPrompt::Cycle, FootPrompt::Helicopter,
+                FootPrompt::TakeBag, FootPrompt::PutBag, FootPrompt::metro("Želivského   E  F1")] {
+                let mut row = String::new();
+                offer.write(&mut row, lang);
+                assert!(row.starts_with("E "));
+                row.replace_range(..1, "X");
+                assert_eq!(offer.action_cells(lang), row.chars().count());
+            }
+        }
+    }
+
     #[test]
     fn folding_keeps_context_status_and_controller_shortcuts() {
         let mut state = State::default();

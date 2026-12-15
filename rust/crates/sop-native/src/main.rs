@@ -10030,6 +10030,8 @@ impl App {
                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
                 notice,
             }, self.pad.using_pad(), self.audio_preferences.help_folded());
+            let action = foot_prompt.filter(|_| phase == Phase::Active && actor == Actor::Foot)
+                .map(|offer| offer.action_cells(self.pause_menu.status().language));
             let buttons=radio_car.filter(|_|notice.is_none() && phase==Phase::Active).and_then(|id|{
                 let line=rows.iter().position(|r|r.starts_with("[<][>][RADIO]")||r.starts_with("[<][>][RÁDIO]"))?;
                 Some((line,id,self.radio.as_ref()?.station_index()))
@@ -10052,14 +10054,17 @@ impl App {
                     Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
                 };
                 if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,true,rows.len());}
+                gpu.renderer.stage_foot_action(rows.len(), action);
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
                 } else {
+                    gpu.renderer.stage_foot_action(0, None);
                     if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,false,0);}
                     gpu.renderer.gameplay_hud(heading,card,gpu.config.width,gpu.config.height);
                     job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
                 }
             } else {
+                gpu.renderer.stage_foot_action(rows.len(), action);
                 gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
             }
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,buttons);

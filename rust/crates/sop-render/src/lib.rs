@@ -1102,6 +1102,12 @@ impl Renderer {
             hud.state.stage_job(tone, rows, compact, trailing);
         }
     }
+    /// Move only the authored interaction prefix of the next street panel.
+    pub fn stage_foot_action(&mut self, street_rows: usize, cells: Option<usize>) {
+        if let Some(hud) = &mut self.hud {
+            hud.state.stage_action(street_rows, cells);
+        }
+    }
     /// Append the Source countdown to the published offer footer. Only the
     /// small moving suffix needs a write between whole-second text changes.
     pub fn job_offer_meter(&mut self, value: Option<(usize, f64)>) {
