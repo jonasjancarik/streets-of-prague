@@ -567,6 +567,12 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
     let live_handle = bank.slots[1].as_ref().unwrap().collider.unwrap();
     let live_shape = backend.world.colliders[live_handle].shared_shape().clone();
     let live_position = backend.world.colliders[live_handle].translation();
+    // Independent support outside this tile, no forced sleep.
+    let support = backend.insert_static(ColliderBuilder::cuboid(2., 0.5, 2.).build());
+    let remote = backend.insert_bin([0.3, 0.5, 0.3], [0., 1.1, 0.], [0., 0., 0., 1.]);
+    backend.detach(remote);
+    for _ in 0..600 { backend.step(); }
+    assert!(backend.sleeping(remote));
     let bytes = bank.bytes();
     bank.check_replace(ticket, &captured.world).unwrap();
     bank.replace(
@@ -578,6 +584,11 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
         &captured.world,
         &mut backend,
     );
+    assert!(backend.sleeping(remote), "unrelated island woken by tree refinement");
+    backend.step();
+    assert!(backend.sleeping(remote));
+    backend.remove(remote);
+    backend.remove_static(support);
     assert_eq!(new.matrix(fallen), Some(pose));
     assert_eq!(new.ground(fallen), pivot);
     assert_eq!(new.rest_matrix(fallen), old.rest_matrix(fallen));

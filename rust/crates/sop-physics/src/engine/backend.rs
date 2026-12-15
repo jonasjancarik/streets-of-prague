@@ -56,6 +56,34 @@ impl Backend {
         self.source_changed();
         self.world.insert_collider(collider, None)
     }
+    pub(super) fn shift_tree(&mut self, handle: ColliderHandle, rise: f64) {
+        self.source_changed();
+        let collider = &mut self.world.colliders[handle];
+        collider.set_translation(collider.translation() + Vector::new(0., rise, 0.));
+        self.publish_tree(handle);
+    }
+    pub(super) fn publish_tree(&mut self, handle: ColliderHandle) {
+        use rapier3d_f64::parry::bounding_volume::BoundingVolume;
+        let aabb = self.world.colliders[handle].compute_aabb();
+        // Loss of support wakes via Rapier's modified/removed pair pass.
+        // For new overlaps that pass can be too late for the first solve.
+        // Visit only sleeping dynamic shapes for the conservative wake.
+        let area = aabb.loosened(self.world.integration_parameters.prediction_distance());
+        for (_, c) in self.world.colliders.iter() {
+            let Some(parent) = c.parent() else { continue };
+            let b = &self.world.bodies[parent];
+            if b.is_dynamic() && b.is_sleeping() && c.is_enabled()
+                && area.intersects(&c.compute_aabb())
+            {
+                self.world.bodies[parent].wake_up(true);
+            }
+        }
+        self.world.broad_phase.set_aabb(
+            &self.world.integration_parameters,
+            handle,
+            aabb,
+        );
+    }
     pub fn remove_static(&mut self, collider: ColliderHandle) {
         self.source_changed();
         self.world.remove_collider(collider);
@@ -325,6 +353,52 @@ mod tests {
                 }
                 assert!((world.pose(body).0[1] - half[0]).abs() < 0.01);
             }
+        }
+    }
+    #[test]
+    fn static_changes_wake_support_and_new_contacts_only() {
+        for mode in 0..4 {
+            let mut world = Backend::new();
+            floor(&mut world);
+            let mut block = world.insert_static(
+                ColliderBuilder::cuboid(0.6, 0.5, 0.6)
+                    .translation(Vector::new(0., if mode >= 2 { -0.8 } else { 0.5 }, 0.))
+                    .build(),
+            );
+            let mut resting = |x| {
+                let body = world.insert_bin([0.3, 0.5, 0.3], [x, 2., 0.], [0., 0., 0., 1.]);
+                world.detach(body);
+                body
+            };
+            let near = resting(0.);
+            let remote = resting(8.);
+            for _ in 0..600 { world.step(); }
+            assert!(world.sleeping(near) && world.sleeping(remote));
+            let original = world.pose(near).0[1];
+            let held = world.pose(remote);
+            match mode {
+                0 => world.remove_static(block),
+                1 => world.shift_tree(block, -1.3),
+                2 => world.shift_tree(block, 0.45),
+                _ => {
+                    block = world.insert_static(ColliderBuilder::cuboid(0.6, 0.5, 0.6)
+                        .translation(Vector::new(0., -0.35, 0.)).build());
+                    world.publish_tree(block);
+                }
+            }
+            world.step();
+            if mode >= 2 {
+                let pair = world.world.narrow_phase.contact_pair(block, near.collider).unwrap();
+                assert!(pair.has_any_active_contact() && pair.total_impulse().length() > 0.);
+            }
+            assert!(!world.sleeping(near), "missing contact wake {mode}");
+            for _ in 0..120 {
+                assert!(world.sleeping(remote));
+                assert_eq!(world.pose(remote), held);
+                world.step();
+            }
+            let rise = world.pose(near).0[1] - original;
+            assert!(if mode >= 2 { rise > 0.1 } else { rise < -0.9 }, "{mode}: {rise}");
         }
     }
     #[test]

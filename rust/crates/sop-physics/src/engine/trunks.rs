@@ -1473,11 +1473,14 @@ impl Trunks {
         None
     }
     pub(super) fn check_replace(&self, ticket: Ticket, world: &World) -> Result<(), Error> {
-        if self
-            .slots
-            .iter()
-            .flatten()
-            .any(|s| s.ticket == ticket && (!s.check(world)||s.world.standing.as_ref().zip(world.standing.as_ref()).is_none_or(|(a,b)|!b.runtime_compatible(a))))
+        // A ticket has one standing bank. Compare the complete recipe once,
+        // then validate each retained ordinal and its precise world owner.
+        let mut rows = self.slots.iter().flatten().filter(|s| s.ticket == ticket);
+        if let Some(first) = rows.next()
+            && (!first.check(world)
+                || first.world.standing.as_ref().zip(world.standing.as_ref())
+                    .is_none_or(|(a,b)| !b.runtime_compatible(a))
+                || rows.any(|s| !Arc::ptr_eq(&s.world, &first.world) || !s.check(world)))
         {
             return Err(Error::ForeignSource);
         }
@@ -1490,12 +1493,12 @@ impl Trunks {
         world: &Arc<World>,
         backend: &mut Backend,
     ) {
-        let mut moved = false;
+        if let Some(first) = self.slots.iter().flatten().find(|s| s.ticket == old)
+            && let (Some(prior), Some(next)) = (&first.world.standing, &world.standing)
+        {
+            next.inherit_runtime(prior).expect("preflighted same Source tree replacement");
+        }
         for s in self.slots.iter_mut().flatten().filter(|s| s.ticket == old) {
-            if let (Some(old), Some(new)) = (&s.world.standing, &world.standing) {
-                new.inherit_runtime(old)
-                    .expect("preflighted same Source tree replacement");
-            }
             let matrix = world
                 .standing
                 .as_ref()
@@ -1507,26 +1510,12 @@ impl Trunks {
             {
                 // Only Source ground elevation changed. The immutable wood
                 // shape is identical; translate the same authority atomically.
-                backend.source_changed();
-                let collider = &mut backend.world.colliders[handle];
-                collider.set_translation(collider.translation() + Vector::new(0., rise, 0.));
-                let aabb = collider.compute_aabb();
-                backend.world.broad_phase.set_aabb(
-                    &backend.world.integration_parameters,
-                    handle,
-                    aabb,
-                );
-                moved = true;
+                backend.shift_tree(handle, rise);
             }
             if s.kind>=2 && let Some(handle)=s.collider {backend.world.colliders[handle].user_data=root_proxy::tag(world.standing.as_ref().and_then(|t|t.ground(s.ordinal)).expect("preflighted Source ground"));}
             s.matrix = matrix;
             s.ticket = new;
             s.world = world.clone();
-        }
-        if moved {
-            for (_, body) in backend.world.bodies.iter_mut() {
-                body.wake_up(true);
-            }
         }
         self.contacts = [None; STORAGE_CAPACITY];
         self.last_wall = None;
@@ -1565,27 +1554,20 @@ impl Scene {
         let Some(t) = &mut self.trunks else {
             return Ok(());
         };
-        let mut removed = false;
         for s in t.slots.iter_mut().flatten() {
             let Some(time) = &mut s.fall_s else {
                 continue;
             };
             if let Some(handle) = s.collider.take() {
+                // Rapier's removal pass wakes the islands touching this
+                // collider before the next solve, including lost support.
                 self.backend.remove_static(handle);
-                removed = true;
             }
             *time = (*time + DT).min(1.2);
             let u = (*time / 1.1).min(1.);
             let source = s.world.standing.as_ref().ok_or(Error::ForeignSource)?;
             if !source.set_fall_angle(s.ordinal, (std::f64::consts::FRAC_PI_2 - 0.06) * u * u) {
                 return Err(Error::ForeignSource);
-            }
-        }
-        if removed {
-            // A sleeping actor may have rested on wood which just snapped.
-            // Wake the bounded Scene owner so loss of support is not hidden.
-            for (_, body) in self.backend.world.bodies.iter_mut() {
-                body.wake_up(true);
             }
         }
         Ok(())
@@ -1907,12 +1889,7 @@ impl Scene {
             let prepared=bank.prepared[at].take().ok_or(Error::Backend)?;
             let shape_bytes=prepared.shape_bytes;let collider=prepared.collider;
             let handle = self.backend.insert_static(collider);
-            let aabb = self.backend.world.colliders[handle].compute_aabb();
-            self.backend.world.broad_phase.set_aabb(
-                &self.backend.world.integration_parameters,
-                handle,
-                aabb,
-            );
+            self.backend.publish_tree(handle);
             let slot = bank
                 .slots
                 .iter_mut()

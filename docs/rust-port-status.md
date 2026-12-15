@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R641 Keep unrelated sleeping bodies at rest through tree changes (15 Dec 2026)
+
+Prague 52_60 reproduced an unrelated sleeping body waking when one tree refined its ground. Tree falls and ground changes used to wake the entire Scene. Rapier handles previous support through its modified and removed contact graph. A new overlap needs earlier attention. A raised fixture with only automatic waking registered contact but zero impulse and stayed embedded. Wake sleeping dynamic bodies within the new wood bounds plus prediction margin before publishing a tree or shifting it. No sleep command, shape reduction or tick change. Compare the full standing recipe and inherit its runtime once per ticket, retaining owner and ordinal checks for every live tree.
+
+28 focused tests passed including removal, lowered support, raised and new contact, real Prague terrain refinement and Source fall variants. Both new overlaps now deliver first-step impulse and lift the body by 0.15 m. The independent sleeper stays at exactly the same pose. One opt-in funicular query replay was excluded. Strict native and shared wasm passed. Player turnover and timings remain unmeasured for this change.
+
 ## R640 Keep furniture damage and sound on the tick a fixing breaks (15 Dec 2026)
 
 Source looseFurniture.ts calls loosen at the qualifying touch and posts.ts charges damage when a fixing gives. Native boards, bins and benches could instead leave a broken fixing pending for a later collision when Rapier resolved a simultaneous obstacle with zero impulse on the furniture. Retain the real standing witness for its winning body only. Prefer solved data when present, otherwise report the actual point, normal, closing speed and zero impulse. No added shove, spin draw or second knock.
