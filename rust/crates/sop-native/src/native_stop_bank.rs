@@ -1,6 +1,7 @@
 //! Bounded complete-map Source stop pictures. Stops/world own placement; fixed
 //! linear label/print leases own only image readiness, never actors or physics.
 use crate::native_departures::Prepared;
+use sop_world::timetables::buses::StopView;
 use anyhow::{Context, Result, ensure};
 use sop_core::{Camera, play::Ground};
 use sop_render::{
@@ -8,7 +9,7 @@ use sop_render::{
     stop_signs::{Binding, Instance, Slot},
 };
 use sop_world::{
-    models::stop_bank::{Bank, DECODE_CREDIT, Decoded, LABEL_SLOTS, PRINT_SLOTS},
+    models::stop_bank::{Bank, DECODE_CREDIT, Decoded, CITY_LABEL_SLOTS as LABEL_SLOTS, PRINT_SLOTS},
     streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
 };
@@ -22,6 +23,7 @@ use std::{
 };
 #[derive(Clone,Copy)]
 pub(crate) struct Sites<'a> {
+    view: StopView,
     pub(crate) buses: &'a Prepared,
     pub(crate) trams: &'a [crate::native_stop_waiting::TramSign],
     delta: &'a dyn Fn(u32)->Result<Option<[[f32;4];4]>>,
@@ -34,23 +36,19 @@ pub(crate) struct StopPosts<'a> {
     pub template: &'a sop_world::models::stop_signs::PreparedStopSigns,
     pub buses: &'a Prepared,
     pub trams: &'a [crate::native_stop_waiting::TramSign],
-    pub centre: [f64;2],
+    pub view: StopView,
 }
 #[cfg(all(not(target_arch="wasm32"),feature="rapier-physics"))]
 impl StopPosts<'_> {
     pub fn shown(&self,point:[f64;2])->bool{
-        (point[0]-self.centre[0]).abs()<150. && (point[1]-self.centre[1]).abs()<150.
+        self.view.shows(point[0],point[1])
     }
     // Collision membership follows placed Source signs, independent of
     // individual image jobs and GPU slot ownership.
     pub fn visit(self,mut f:impl FnMut(u32,[f64;2],f64)->Result<()>)->Result<()> {
-        let mut result=Ok(());
-        self.buses.stops.near(self.centre[0],self.centre[1],330.,|i,s|{
-            if result.is_ok() && s.placed && self.shown([s.x,s.y]){
-                result=f(i as u32,[s.x,s.y],s.angle);
-            }
-        });
-        result?;
+        for (i,s) in self.buses.stops.in_view(self.view) {
+            if s.placed {f(i as u32,[s.x,s.y],s.angle)?;}
+        }
         for (i,s) in self.trams.iter().enumerate(){
             let (point,angle,placed)=s.site();
             if placed && self.shown(point){f((self.bank.bus_count()+i) as u32,point,angle)?;}
@@ -384,7 +382,7 @@ pub struct Runtime {
     bindings: Vec<Binding>,
     instances: Vec<Instance>,
     until: f64,
-    cell: Option<[i64; 2]>,
+    cell: Option<[i64; 3]>,
     pub status: Status,
 }
 impl Runtime {
@@ -434,7 +432,7 @@ impl Runtime {
     }
     fn reconcile(&mut self, p: Sites<'_>, at: [f64; 2], dt: f64) -> Result<()> {
         self.until -= dt;
-        let cell = [(at[0] / 20.).floor() as i64, (at[1] / 20.).floor() as i64];
+        let cell = [(at[0] / 20.).floor() as i64, (at[1] / 20.).floor() as i64, (p.view.reach / 20.).floor() as i64];
         if self.cell == Some(cell) && self.until > 0. {
             return Ok(());
         }
@@ -447,21 +445,28 @@ impl Runtime {
             .context("stop reconcile sequence")?;
         self.wanted.clear();
         self.status.overflow = false;
+        let capacity = sop_world::models::stop_bank::label_slots(1 + usize::from(self.bank.tram_shared.is_some()));
         let mut requested = 0;
-        let mut request = |key:usize,x:f64,y:f64| {
-            if (x - at[0]).abs() < 200. && (y - at[1]).abs() < 200. {
-                requested += 1;
-                if self.wanted.len() < LABEL_SLOTS {
-                    self.wanted.push(key as u32);
-                } else {
-                    self.status.overflow = true;
+        // A padded cohort covers the time between reconciliations. Reserve
+        // visible signs before speculative work at a dense interchange.
+        for visible in [true,false] {
+            let outer = if visible {p.view} else {p.view.expanded(50.)};
+            let mut request = |key:usize,x:f64,y:f64| {
+                if visible || !p.view.shows(x,y) {
+                    if self.wanted.len() < capacity {
+                        self.wanted.push(key as u32);
+                        requested += 1;
+                    } else if visible {
+                        requested += 1;
+                        self.status.overflow = true;
+                    }
                 }
+            };
+            for (key,s) in p.buses.stops.in_view(outer) {request(key,s.x,s.y);}
+            for (i,t) in p.trams.iter().enumerate(){
+                let ([x,y],_,_)=t.site();
+                if outer.shows(x,y) {request(p.buses.stops.stops.len()+i,x,y);}
             }
-        };
-        p.buses.stops.near(at[0],at[1],330.,|key,s|request(key,s.x,s.y));
-        for (i,t) in p.trams.iter().enumerate(){
-            let ([x,y],_,_)=t.site();
-            request(p.buses.stops.stops.len()+i,x,y);
         }
         self.wanted.sort_unstable();
         self.status.requested = requested;
@@ -555,7 +560,7 @@ impl Runtime {
     ) -> Result<()> {
         // Legacy shared hosts published the exact wear uniform1.0. Keep that
         // appearance and every refresh phase; Native opts in explicitly below.
-        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt, &[], &|_|Ok(None))
+        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt, StopView::from_city(([camera.eye[0], -camera.eye[2]],90.)), &[], &|_|Ok(None))
     }
     #[allow(
         clippy::too_many_arguments,
@@ -572,6 +577,7 @@ impl Runtime {
         street: bool,
         look: bool,
         dt: f64,
+        view: StopView,
         trams: &[crate::native_stop_waiting::TramSign],
         delta: &dyn Fn(u32)->Result<Option<[[f32;4];4]>>,
     ) -> Result<()> {
@@ -583,8 +589,8 @@ impl Runtime {
         let pending=self.bank.tram_shared.is_some() && trams.is_empty();
         if self.status.tram_catalogue_pending!=pending {self.cell=None;}
         self.status.tram_catalogue_pending=pending;
-        let p=Sites{buses:p,trams,delta};
-        self.reconcile(p, [camera.eye[0], -camera.eye[2]], dt)?;
+        let p=Sites{buses:p,trams,delta,view};
+        self.reconcile(p, view.centre, dt)?;
         self.pool.cancel_retired();
         self.publish(p, world, r, camera, aspect, street, look)?;
         // The retired cohort has already stopped consuming its old slots. Upload a
@@ -637,7 +643,7 @@ impl Runtime {
         self.status.pending_support = 0;
         for rec in &self.records {
             let s = p.get(rec.key)?;
-            if (s.x - camera.eye[0]).abs() >= 150. || (s.y + camera.eye[2]).abs() >= 150. {
+            if !p.view.shows(s.x,s.y) {
                 continue;
             }
             self.status.expected_visible += 1;
@@ -664,7 +670,7 @@ impl Runtime {
                     Slot::Print(n) => n,
                     _ => unreachable!(),
                 });
-            if street && (s.x - camera.eye[0]).hypot(s.y + camera.eye[2]) < 55. && printed.is_none()
+            if street && (s.x - p.view.centre[0]).hypot(s.y - p.view.centre[1]) < 55. && printed.is_none()
             {
                 self.status.missing_prints += 1;
             }
@@ -690,6 +696,7 @@ impl Runtime {
             street,
             f32::from(look),
             &self.instances,
+            p.view.centre,
         )?;
         self.status.visible = self.instances.len();
         self.status.printed = r.stop_sign_status().map_or(0, |s| s.printed);

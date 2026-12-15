@@ -51,16 +51,20 @@ impl Placement {
     pub fn update(
         &mut self,
         dt: f64,
-        at: [f64; 2],
+        view: buses::StopView,
         prepared: &mut Prepared,
         stream: &Streaming,
         world: &impl Ground,
     ) -> Result<()> {
-        self.update_with(dt,at,prepared,&stream.navigation,&stream.coverage,world)
+        self.update_view(dt,view,prepared,&stream.navigation,&stream.coverage,world)
     }
+    #[cfg(target_arch="wasm32")]
     pub fn update_with(&mut self,dt:f64,at:[f64;2],prepared:&mut Prepared,nav:&Navigation,coverage:&sop_world::streaming::Coverage,world:&impl Ground)->Result<()>{
+        self.update_view(dt,buses::StopView::from_city((at,90.)),prepared,nav,coverage,world)
+    }
+    fn update_view(&mut self,dt:f64,view:buses::StopView,prepared:&mut Prepared,nav:&Navigation,coverage:&sop_world::streaming::Coverage,world:&impl Ground)->Result<()>{
         ensure!(
-            dt.is_finite() && dt >= 0. && at.into_iter().all(f64::is_finite),
+            dt.is_finite() && dt >= 0. && view.centre.into_iter().all(f64::is_finite) && view.reach.is_finite() && view.reach>0.,
             "invalid stop placement frame"
         );
         self.timer -= dt;
@@ -74,7 +78,7 @@ impl Placement {
             let id = self.cursor % count;
             self.cursor = (id + 1) % count;
             let stop = &mut prepared.stops.stops[id];
-            if stop.placed || (stop.x - at[0]).abs() >= 150. || (stop.y - at[1]).abs() >= 150. {
+            if stop.placed || !view.shows(stop.x,stop.y) {
                 continue;
             }
             attempted += 1;

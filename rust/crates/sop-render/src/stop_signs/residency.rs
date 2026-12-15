@@ -1,6 +1,6 @@
 //! Linear same-key image slot publication over the existing StopSign family.
 use super::*;
-use sop_world::models::stop_bank::{Bank, Decoded, GPU_UPLOAD_CREDIT, LABEL_SLOTS, PRINT_SLOTS};
+use sop_world::models::stop_bank::{Bank, Decoded, GPU_UPLOAD_CREDIT, PRINT_SLOTS};
 use sop_world::models::stop_signs::TextureRole;
 impl Renderer {
     pub fn stop_upload_available(&self) -> bool {
@@ -47,7 +47,7 @@ impl Renderer {
             match slot {
                 Slot::Label(n) => {
                     ensure!(
-                        n < LABEL_SLOTS
+                        n < b.source.visible_capacity()
                             && image.id == sign.label
                             && image.texture.role == TextureRole::Label,
                         "actual stop label association"
@@ -130,6 +130,7 @@ impl Renderer {
         street: bool,
         wear: f32,
         instances: &[Instance],
+        centre: [f64;2],
     ) -> Result<()> {
         ensure!(
             self.stop_bank_ready(source) && bindings.len() <= MAX_VISIBLE,
@@ -161,19 +162,19 @@ impl Renderer {
             }));
             b.source.clone()
         };
-        self.update_stop_signs(&template, camera, aspect, street, wear, instances)
+        self.update_stop_signs_at(&template, camera, aspect, street, wear, instances, centre)
     }
     pub fn stop_residency_status(&self) -> Option<ResidencyStatus> {
         self.stop_signs
             .as_ref()
             .filter(|b| b.slots.is_some())
             .map(|b| ResidencyStatus {
-                label_capacity: LABEL_SLOTS,
+                label_capacity: b.source.visible_capacity(),
                 print_capacity: PRINT_SLOTS,
-                visible_capacity: MAX_VISIBLE,
+                visible_capacity: b.source.visible_capacity(),
                 visible: b.frame.status.visible,
                 printed: b.frame.status.printed,
-                labels: b.slots.as_ref().unwrap().labels,
+                labels: b.slots.as_ref().unwrap().labels[..b.source.visible_capacity()].to_vec(),
                 prints: b.slots.as_ref().unwrap().prints,
                 buffers: b.plan.retained_buffers,
                 textures: b.textures.bytes,
@@ -184,14 +185,14 @@ impl Renderer {
             })
     }
 }
-#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct ResidencyStatus {
     pub label_capacity: usize,
     pub print_capacity: usize,
     pub visible_capacity: usize,
     pub visible: usize,
     pub printed: usize,
-    pub labels: [Option<u32>; LABEL_SLOTS],
+    pub labels: Vec<Option<u32>>,
     pub prints: [Option<u32>; PRINT_SLOTS],
     pub buffers: u64,
     pub textures: u64,

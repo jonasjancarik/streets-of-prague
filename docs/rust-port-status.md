@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R550 Camera-centred platforms, passenger holds and close route plates (15 Dec 2026)
+
+Bus placement, tram placement, waiting, physical stop posts and sign art now use Source camPos and viewRadius + 60 with open square boundaries. Bus queue creation follows catalogue order. Automatic tram observations use the middle section at +100 before the driven tram. Plate detail uses map distance without disturbing lens projection. The mixed bank funds 128 name strips (39,888,800 total texture bytes), preserving the original 32-label bus profile and 16 full plate slots. Probing all 3,722 unplaced stop centres at aspect 1.5 and 38° found peak counts 11/11/17/36/63 at heights 50/100/400/800/1200. This sample is not a universal bound. Overflow is reported.
+
+The initial graph quote exceeded the captured startup head by 17,470 B. Sizing bus references once from real contributors and testing discovery and queue clone capacities brings the full upper bound to 1,715,870 of 1,926,616 B. Refusal and retained credit checks pass. Live density, placement, held passengers, GPU and driving remain open.
+
 ## R549 Single body handoff for bus and tram stop cases (15 Dec 2026)
 
 Bus and tram signs now share the physical street sign transaction. The original model bounds, 50 kg case, fixing and impact sound follow Source. Standing cases use the cached Rapier sweep without the road sign level filter. Detached cases publish the same body's rotation and translation to the renderer. The first Zborovská fixture named the adjacent tile and failed ownership. With owner 52/57, both impact directions retained body and collider through detachment. Cached and scalar sweeps agree including overflow. Live appearance, camera range, coverage and integrated journeys remain open. R520 remains delivered.

@@ -15,7 +15,11 @@ use std::{collections::VecDeque, mem::size_of};
 #[cfg(not(target_arch="wasm32"))]
 #[path="native_stop_waiting_budget.rs"]
 mod budget;
+use sop_world::timetables::buses::StopView;
+#[cfg(target_arch="wasm32")]
 const MAX_QUEUES: usize = 32;
+#[cfg(not(target_arch="wasm32"))]
+const MAX_QUEUES: usize = sop_world::models::stop_bank::CITY_LABEL_SLOTS;
 const MAX_SPOTS: usize = 24;
 // Source WAITING.most, independent of Native's historical eight-person roster.
 const MAX_PEOPLE: usize = 10;
@@ -168,7 +172,7 @@ pub struct State {
     pub capacity_refusals: u64,
     pub error: Option<String>,
     next_discovery: f64,
-    discovery_at: [f64; 2],
+    discovery: StopView,
     tram_signs: Vec<TramSign>,
     tram_owner: std::sync::Weak<sop_world::tram_service::PreparedService>,
     #[cfg(not(target_arch="wasm32"))]
@@ -198,7 +202,7 @@ impl Default for State {
             capacity_refusals: 0,
             error: None,
             next_discovery: 0.,
-            discovery_at: [0.; 2],
+            discovery: StopView::from_city(([0.;2],90.)),
             tram_signs: Vec::new(),
             tram_owner: std::sync::Weak::new(),
             #[cfg(not(target_arch="wasm32"))]
@@ -234,10 +238,10 @@ impl State {
                 let line=routes.lines.get(l.line).ok_or_else(||anyhow::anyhow!("waiting actual line index"))?;
                 add(n,line.reference.len())
             })?;
-            // Pay all simultaneous discovery/Queue clones, growing ref Vecs,
+            // Pay all simultaneous discovery/Queue clones, pre-sized ref Vecs,
             // and the one under-construction stop, preserving Source order.
             let strings=add(add(s.name.len(),s.platform.as_ref().map_or(0,String::len))?,refs)?;
-            stop_bytes=stop_bytes.max(add(strings,mul(mul(2,s.lines.len().max(4))?,size_of::<String>())?)?);
+            stop_bytes=stop_bytes.max(add(strings,mul(s.lines.len(),size_of::<String>())?)?);
         }
         let reference=routes.lines.iter().map(|l|l.reference.len()).max().unwrap_or(0);
         [size_of::<Self>(),
@@ -257,7 +261,7 @@ impl State {
     #[cfg(target_arch="wasm32")]
     pub(crate) fn discover_bus_only(&mut self,epoch:u32,at:[f64;2],stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes)->Result<()>{
         ensure!(self.epoch==epoch&&self._memory.is_some(),"waiting paid actual epoch");
-        if self.begin_discovery(epoch,at){self.discover_buses(stops,routes);}
+        if self.clock>=self.next_discovery || (at[0]-self.discovery.centre[0]).hypot(at[1]-self.discovery.centre[1])>=5. {self.begin_discovery(StopView::from_city((at,90.)));self.discover_buses(stops,routes);}
         Ok(())
     }
     #[cfg(target_arch="wasm32")]
@@ -309,45 +313,70 @@ impl State {
         epoch: u32,
         graph: &WalkGraph,
         world: &impl Ground,
-        at: [f64; 2],
+        view: StopView,
         bus: Option<&crate::native_departures::Prepared>,
         trams: Option<&native_tram_service::State>,
         funicular: &native_funicular::State,
     ) -> Result<()> {
         if self.epoch!=epoch {self.reset_scene(epoch);}
-        if !self.discovery_due(at){return Ok(());}
-        self.prepare_native_budget(graph,bus,trams,funicular)?;
-        if !self.begin_discovery(epoch,at){return Ok(());}
-        if let Some(b)=bus{self.discover_buses(&b.stops,&b.routes);}
-        if let Some(t) = trams {
-            self.discover_trams(t, world, at)?;
+        // Stable catalogue order controls seeded queue creation. Check actual
+        // membership at each tick without rebuilding strings or graph quotes
+        // while the same placed stops remain visible.
+        if self.clock < self.next_discovery && self.same_platforms(view,bus,trams,funicular) {
+            self.discovery = view;
+            return Ok(());
         }
-        self.discover_funicular(funicular,at);
+        self.prepare_native_budget(graph,bus,trams,funicular)?;
+        self.begin_discovery(view);
+        if let Some(b)=bus{self.discover_buses(&b.stops,&b.routes);}
+        if let Some(t) = trams {self.discover_trams(t, world)?;}
+        self.discover_funicular(funicular);
         Ok(())
     }
-    fn discovery_due(&self,at:[f64;2])->bool{self.clock>=self.next_discovery||(at[0]-self.discovery_at[0]).hypot(at[1]-self.discovery_at[1])>=5.}
-    fn begin_discovery(&mut self,epoch:u32,at:[f64;2])->bool{
-        if self.epoch!=epoch {self.reset_scene(epoch);}
-        if !self.discovery_due(at){return false;}
+    #[cfg(not(target_arch="wasm32"))]
+    fn same_platforms(&self,view:StopView,bus:Option<&crate::native_departures::Prepared>,
+        trams:Option<&native_tram_service::State>,funicular:&native_funicular::State)->bool {
+        if self.overflow!=0 || trams.is_some_and(|t|!self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared))) {return false;}
+        let mut old=self.stops.iter();
+        if let Some(b) = bus {
+            for (id,s) in b.stops.in_view(view).filter(|(_,s)|s.placed) {
+                if old.next().is_none_or(|o|o.key!=(Key{kind:Kind::Bus,id}) || o.point!=[s.x,s.y]) {return false;}
+            }
+        }
+        if trams.is_some(){
+            for s in &self.tram_signs {
+                let ([x,y],_,placed)=s.site();
+                if view.shows(x,y) && (placed && old.next().is_none_or(|o|o.key!=s.stop.key)
+                    || !placed && !self.discovery.shows(x,y)) {return false;}
+            }
+        }
+        if let Some(f)=&funicular.prepared {
+            for (li,line) in f.metadata.lines.iter().enumerate() {
+                let car=f.cars.iter().find(|c|c.line==li).unwrap();
+                for (hi,h) in line.stops.iter().enumerate(){
+                    let [x,y]=car.path.at(h.at / line.length * car.path.length).point;
+                    if view.shows(x,y) && old.next().is_none_or(|o|o.key!=(Key{kind:Kind::Funicular,id:li*3+hi})
+                        || o.open!=funicular.owner.poses[car.id].open) {return false;}
+                }
+            }
+        }
+        old.next().is_none()
+    }
+    fn begin_discovery(&mut self,view:StopView){
         self.next_discovery = self.clock + 0.25;
-        self.discovery_at = at;
+        self.discovery = view;
         self.stops.clear();
         self.overflow = 0;
-        true
     }
     fn discover_buses(&mut self,stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes){
-            let at=self.discovery_at;
-            stops.near(at[0], at[1], 150., |id, s| {
-                if !s.placed {
-                    return;
-                }
+            for (id,s) in stops.in_view(self.discovery).filter(|(_,s)|s.placed) {
                 let refs = s
                     .lines
                     .iter()
-                    .map(|l| routes.lines[l.line].reference.clone())
-                    .fold(Vec::new(), |mut v, r| {
-                        if !v.contains(&r) {
-                            v.push(r)
+                    .map(|l| &routes.lines[l.line].reference)
+                    .fold(Vec::with_capacity(s.lines.len()), |mut v, r| {
+                        if !v.contains(r) {
+                            v.push(r.clone())
                         }
                         v
                     });
@@ -367,16 +396,16 @@ impl State {
                     many: 1.,
                     open: true,
                 });
-            });
+            }
     }
     #[cfg(not(target_arch="wasm32"))]
-    fn discover_funicular(&mut self,funicular:&native_funicular::State,at:[f64;2]){
+    fn discover_funicular(&mut self,funicular:&native_funicular::State){
         if let Some(f) = &funicular.prepared {
             for (li, line) in f.metadata.lines.iter().enumerate() {
                 let car = f.cars.iter().find(|c| c.line == li).unwrap();
                 for (hi, h) in line.stops.iter().enumerate() {
                     let p = car.path.at(h.at / line.length * car.path.length);
-                    if (p.point[0] - at[0]).abs() >= 210. || (p.point[1] - at[1]).abs() >= 210. {
+                    if !self.discovery.shows(p.point[0],p.point[1]) {
                         continue;
                     }
                     self.admit_stop(Stop {
@@ -464,12 +493,11 @@ impl State {
         &mut self,
         t: &native_tram_service::State,
         world: &impl Ground,
-        at: [f64; 2],
     ) -> Result<()> {
         ensure!(self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared)),"waiting complete tram catalogue must be prepaid");
         for i in 0..self.tram_signs.len() {
             let sg = &mut self.tram_signs[i];
-            if (sg.stop.point[0] - at[0]).abs() >= 150. || (sg.stop.point[1] - at[1]).abs() >= 150.
+            if !self.discovery.shows(sg.stop.point[0],sg.stop.point[1])
             {
                 continue;
             }
@@ -599,7 +627,10 @@ impl State {
     #[cfg(not(target_arch="wasm32"))]
     fn other_standing(&mut self,trams:Option<&native_tram_service::State>,funicular:&native_funicular::State){
         if let Some(t) = trams {
-            for v in t.service.actors() {
+            // Source appends the driven tram after all automatic observations.
+            for v in t.service.actors().iter().filter(|v|v.manual.is_none())
+                .chain(t.service.actors().iter().filter(|v|v.manual.is_some())) {
+                if v.manual.is_none() && v.parts.get(1).is_none_or(|p|!self.discovery.expanded(40.).shows(p.x,p.y)) {continue;}
                 if v.manual.as_ref().map_or(v.dwell<=0.,|d|!d.doors) {
                     continue;
                 }
@@ -1178,7 +1209,7 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let bytes=self._memory.as_ref().map_or(0,GraphMemory::bytes);
         #[cfg(not(target_arch="wasm32"))]let bytes=bytes+self.tram_memory.as_ref().map_or(0,GraphMemory::bytes);
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs.get(w.reference).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"stop_centre":self.discovery.centre,"stop_reach":self.discovery.reach,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs.get(w.reference).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","live_tram_sign_appearance","player_tram_journey"]})
     }
 }
 
@@ -1209,12 +1240,28 @@ mod tests{
         let raw=read(data.join("buses.json"))?;
         let routes=Routes::decode(&raw)?;
         let stops=Stops::prepare(&routes);
+        // Use the entire unplaced source catalogue as a density probe. The
+        // padded prefetch cohort must not consume the visible slot budget.
+        let points:Vec<_>=stops.stops.iter().map(|s|[s.x,s.y])
+            .chain(sites.iter().map(|s|s.stop.point)).collect();
+        for height in [50.,100.,400.,800.,1200.] {
+            let radius=height*19_f64.to_radians().tan()*1_f64.hypot(1.5)+15.;
+            let peak=points.iter().map(|&at|{
+                let view=StopView::from_city((at,radius));
+                points.iter().filter(|p|view.shows(p[0],p[1])).count()
+            }).max().unwrap();
+            eprintln!("Source platforms centred at all 3722 stops, height={height} peak={peak}");
+            if height<=400. {assert!(peak<MAX_QUEUES);}
+        }
         let dir=path("SOP_COMBINED_STOPS");
         let manifest=read(dir.join("stop-bank-v2.json"))?;
         let bank=stop_bank::Bank::decode(&manifest,Expected{catalog_sha256:sha256(&raw),routes:&routes,stops:&stops})?;
         assert_eq!(bank.bus_count(),3102);
         for (i,(s,row)) in sites.iter().zip(rows).enumerate(){
             let d=&row["descriptor"];
+            let discovery = s.stop.clone();
+            assert_eq!(discovery.refs.capacity(),discovery.refs.len());
+            assert!(discovery.refs.len()<=lines.lines.len());
             assert_eq!(d["name"],s.stop.name,"platform {i}");
             assert_eq!(d["platform"].as_str(),s.stop.platform.as_deref(),"platform {i}");
             let mut refs=Vec::new();
@@ -1230,7 +1277,7 @@ mod tests{
         let [far,icon]=bank.tram_shared.unwrap();
         assert!(bank.template(decode(bank.distant)?,decode(bank.icon)?).is_err());
         let template=bank.template_with_trams(decode(bank.distant)?,decode(bank.icon)?,Some([decode(far)?,decode(icon)?]))?;
-        assert_eq!(template.array_capacities(),Some([18,32,2]));
+        assert_eq!(template.array_capacities(),Some([18,128,2]));
         let plan=sop_render::stop_signs::plan(&template,&wgpu::Limits::default())?;
         assert!(plan.retained_textures>stop_bank::gpu_texture_bytes());
         for i in [0,3101,3102,3333,3721] {
@@ -1305,7 +1352,27 @@ mod tests{
         let data=std::env::var_os("SOP_NATIVE_DATA").expect("actual Praha Source root");
         let raw=std::fs::read(std::path::Path::new(&data).join("buses.json")).unwrap();
         let routes=sop_world::timetables::buses::Routes::decode(&raw).unwrap();
-        let stops=sop_world::timetables::buses::Stops::prepare(&routes);
+        let mut stops=sop_world::timetables::buses::Stops::prepare(&routes);
+        let mut sample=State::default();
+        for s in &mut stops.stops {s.placed=true;}
+        for at in [[-4112.579866,1420.586848],[0.,0.],[stops.stops[0].x,stops.stops[0].y]]{
+            for radius in [55.,90.,200.,300.] {
+                let view=StopView::from_city((at,radius));
+                sample.begin_discovery(view);
+                sample.discover_buses(&stops,&routes);
+                assert!(sample.stops.iter().map(|s|s.key.id).eq(stops.stops.iter().enumerate()
+                    .filter(|(_,s)|(s.x-at[0]).abs()<radius+60.&&(s.y-at[1]).abs()<radius+60.)
+                    .map(|(i,_)|i)));
+                assert_eq!(sample.overflow,0);
+                for s in &sample.stops {
+                    assert_eq!(s.refs.capacity(),stops.stops[s.key.id].lines.len());
+                    let queue = s.clone();
+                    assert_eq!(queue.refs.capacity(),queue.refs.len());
+                }
+            }
+        }
+        let v=StopView::from_city(([1.,-2.],90.));
+        assert!(v.shows(150.,147.)&&!v.shows(151.,0.)&&!v.shows(0.,-152.));
         assert_eq!((routes.lines.len(),stops.stops.len()),(602,3102));
         let bytes=State::bus_bytes(&stops,&routes).unwrap();
         assert!(bytes>size_of::<State>()&&bytes<size_of::<State>()+2*1024*1024);
@@ -1324,6 +1391,6 @@ mod tests{
         let candidate=State::new_buses(8,&budget,&stops,&routes).unwrap();
         drop(candidate);assert_eq!((current.epoch,budget.usage().bytes),(7,bytes));
         drop(current);assert_eq!(budget.usage().bytes,0);
-        eprintln!("actual bus queue Native quote={bytes}; Source602/3102; queues32/spots24/waiters10/events64; current+candidate={}",2*bytes);
+        eprintln!("actual bus queue Native quote={bytes}; Source602/3102; queues{MAX_QUEUES}/spots24/waiters10/events64; current+candidate={}",2*bytes);
     }
 }

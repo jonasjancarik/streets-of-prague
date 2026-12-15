@@ -92,11 +92,11 @@ impl State {
     }
     pub(super) fn post_sources<'a>(&'a self, buses:Option<&'a crate::native_departures::Prepared>,
         catalog:Option<[u8;32]>, waiting:&'a crate::native_stop_waiting::State,
-        trams:Option<&crate::native_tram_service::State>, centre:[f64;2])->Result<Option<native_stop_bank::StopPosts<'a>>>{
+        trams:Option<&crate::native_tram_service::State>, view:sop_world::timetables::buses::StopView)->Result<Option<native_stop_bank::StopPosts<'a>>>{
         let (Some(p),Some(buses),Some(catalog))=(&self.prepared,buses,catalog) else{return Ok(None)};
         anyhow::ensure!(p.bank.catalog==catalog && p.bank.bus_count()==buses.stops.stops.len(),"stop post catalog mismatch");
         let trams=if p.bank.tram_shared.is_some(){waiting.tram_sites(trams)?}else{&[]};
-        Ok(Some(native_stop_bank::StopPosts{bank:&p.bank,template:&p.template,buses,trams,centre}))
+        Ok(Some(native_stop_bank::StopPosts{bank:&p.bank,template:&p.template,buses,trams,view}))
     }
     pub fn image_complete(&mut self, c: native_stop_bank::Completed) {
         if let Some(o) = &mut self.owner
@@ -111,7 +111,7 @@ impl State {
         }
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_complete_source_stop_bank","preparing":self.pending.is_some(),"decode_jobs":self.workers.pending(),"error":self.error,"gpu_error":self.gpu_error,"map_signs":self.prepared.as_ref().map(|p|p.bank.signs.len()),"metadata_bytes":self.prepared.as_ref().map(|p|p.bank.retained_bytes()),"cold_cpu_reservation":PREPARE_CREDIT,"cpu_reservation":self.cpu.as_ref().map(|credit|credit.bytes()),"runtime":self.owner.as_ref().map(|o|o.status()),"gpu":r.and_then(|r|r.stop_residency_status()),"required_gaps":["ambient_stop_queues","falling_post_physics","device_appearance_acceptance"]})
+        serde_json::json!({"profile":"native_known_complete_source_stop_bank","preparing":self.pending.is_some(),"decode_jobs":self.workers.pending(),"error":self.error,"gpu_error":self.gpu_error,"map_signs":self.prepared.as_ref().map(|p|p.bank.signs.len()),"metadata_bytes":self.prepared.as_ref().map(|p|p.bank.retained_bytes()),"cold_cpu_reservation":PREPARE_CREDIT,"cpu_reservation":self.cpu.as_ref().map(|credit|credit.bytes()),"runtime":self.owner.as_ref().map(|o|o.status()),"gpu":r.and_then(|r|r.stop_residency_status()),"required_gaps":["live_stop_queues","live_falling_post_impacts","device_appearance_acceptance"]})
     }
 }
 impl Drop for State {

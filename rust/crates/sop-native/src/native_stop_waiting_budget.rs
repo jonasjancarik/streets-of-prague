@@ -16,7 +16,10 @@ fn mul(a:usize,b:usize)->Result<usize>{a.checked_mul(b).ok_or_else(||anyhow::any
 impl Catalogue {
     pub fn stop(&mut self,name:usize,platform:usize,refs:usize,reference_bytes:usize)->Result<()>{
         let strings=add(add(name,platform)?,reference_bytes)?;
-        let vectors=mul(mul(2,refs.max(4))?,std::mem::size_of::<String>())?;
+        // Discovery preallocates each bus's contributor count. Tram and queue
+        // copies clone only initialized entries. Catalogue growth is paid
+        // separately in catalogue_bytes.
+        let vectors=mul(refs,std::mem::size_of::<String>())?;
         self.stop_heap=self.stop_heap.max(add(strings,vectors)?);Ok(())
     }
     pub fn standing(&mut self,reference:usize,doors:usize){self.reference=self.reference.max(reference);self.doors=self.doors.max(doors);}
@@ -29,14 +32,14 @@ impl Catalogue {
     }
     pub fn tram_halt(&mut self,name:usize,platform:usize,reference:usize)->Result<()>{self.halts=add(self.halts,1)?;self.catalogue_strings=add(self.catalogue_strings,add(add(name,platform)?,reference)?)?;Ok(())}
     pub fn runtime_bytes(&self,l:Layout)->Result<usize>{
-        // Current discovery and Queue copies plus the rejected 33rd temporary;
+        // Current discovery and Queue copies plus one refused temporary;
         // Native also retains all scheduled tram/funicular observations (the bus
         // admission alone is64), and pays Vec growth plus one transient child.
         let scratch=self.spots.max(512).checked_next_power_of_two().ok_or_else(||anyhow::anyhow!("waiting spot capacity"))?;
         let standing=self.standing_rows.max(64).checked_next_power_of_two().ok_or_else(||anyhow::anyhow!("waiting standing capacity"))?;
         let standing_headers=mul(add(standing,standing/2)?,l.standing)?;
         let standing_payload=mul(add(self.standing_rows,1)?,add(mul(self.doors,l.door)?,self.reference)?)?;
-        [l.state,mul(65,add(l.stop,self.stop_heap)?)?,mul(32,add(add(l.queue,mul(24,l.spot)?)?,mul(10,l.waiter)?)?)?,add(standing_headers,standing_payload)?,mul(64,l.event)?,mul(add(mul(2,scratch)?,24)?,l.spot)?,3*std::mem::size_of::<f64>()].into_iter().try_fold(0,add)
+        [l.state,mul(2*super::MAX_QUEUES+1,add(l.stop,self.stop_heap)?)?,mul(super::MAX_QUEUES,add(add(l.queue,mul(24,l.spot)?)?,mul(10,l.waiter)?)?)?,add(standing_headers,standing_payload)?,mul(64,l.event)?,mul(add(mul(2,scratch)?,24)?,l.spot)?,3*std::mem::size_of::<f64>()].into_iter().try_fold(0,add)
     }
     pub fn catalogue_bytes(&self,l:Layout)->Result<usize>{
         // At most one row per halt. Merged refs retain <2N String headers;

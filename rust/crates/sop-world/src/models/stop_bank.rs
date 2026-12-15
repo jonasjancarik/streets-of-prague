@@ -12,6 +12,12 @@ mod descriptor {
     include!("stop_bank_descriptor.rs");
 }
 pub const LABEL_SLOTS: usize = 32;
+// The mixed platform bank covers the zoomed-out city, including tram hubs.
+// Only the small name strips scale. The full route plate pool stays bounded.
+pub const CITY_LABEL_SLOTS: usize = 128;
+pub fn label_slots(modes: usize) -> usize {
+    if modes == 2 { CITY_LABEL_SLOTS } else { LABEL_SLOTS }
+}
 pub const PRINT_SLOTS: usize = 16;
 pub const MANIFEST_LIMIT: usize = 8 * 1024 * 1024;
 pub const FILE_LIMIT: u64 = 256 * 1024 * 1024;
@@ -104,7 +110,7 @@ pub(super) fn texture_bytes(modes: usize) -> u64 {
             .sum()
     };
     bytes(320, 1024) * (PRINT_SLOTS + modes) as u64
-        + bytes(256, 48) * LABEL_SLOTS as u64
+        + bytes(256, 48) * label_slots(modes) as u64
         + bytes(64, 64) * modes as u64
 }
 impl Bank {

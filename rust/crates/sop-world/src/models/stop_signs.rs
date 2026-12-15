@@ -462,7 +462,7 @@ impl PreparedStopSigns {
     }
     pub fn visible_capacity(&self) -> usize {
         if self.residency() {
-            super::stop_bank::LABEL_SLOTS
+            super::stop_bank::label_slots(self.textures().len()/2)
         } else {
             MAX_SIGNS
         }
@@ -470,7 +470,7 @@ impl PreparedStopSigns {
     pub fn array_capacities(&self) -> Option<[usize; 3]> {
         self.residency().then_some([
             super::stop_bank::PRINT_SLOTS + self.textures().len()/2,
-            super::stop_bank::LABEL_SLOTS,
+            super::stop_bank::label_slots(self.textures().len()/2),
             self.textures().len()/2,
         ])
     }

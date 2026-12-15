@@ -17,7 +17,7 @@ mod residency;
 pub(crate) mod shader;
 pub use residency::ResidencyStatus;
 pub use shader::shader;
-pub const MAX_VISIBLE: usize = sop_world::models::stop_bank::LABEL_SLOTS;
+pub const MAX_VISIBLE: usize = sop_world::models::stop_bank::CITY_LABEL_SLOTS;
 const LEGACY_VISIBLE: usize = 8;
 fn pose_bytes(s: &PreparedStopSigns) -> usize {
     64 + 48 * s.visible_capacity()
@@ -61,7 +61,7 @@ struct GpuData {
     projection: [[f32; 4]; 4],
     poses: [Packed; MAX_VISIBLE],
 }
-const _: () = assert!(size_of::<GpuData>() == 1600);
+const _: () = assert!(size_of::<GpuData>() == 64 + 48 * MAX_VISIBLE);
 impl GpuData {
     fn upload(&self, visible: usize) -> &[u8] {
         if visible == 0 {
@@ -112,6 +112,7 @@ impl Frame {
             status: Status::default(),
         }
     }
+    #[cfg(test)]
     fn prepare(
         &mut self,
         keys: &[Key],
@@ -120,6 +121,19 @@ impl Frame {
         street: bool,
         wear: f32,
         instances: &[Instance],
+    ) -> Result<(Status, [bool; MAX_VISIBLE], crate::CameraUniform)> {
+        self.prepare_at(keys, camera, aspect, street, wear, instances, [camera.eye[0], -camera.eye[2]])
+    }
+    #[allow(clippy::too_many_arguments, reason="Source camPos controls print distance independently of the view matrix")]
+    fn prepare_at(
+        &mut self,
+        keys: &[Key],
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        instances: &[Instance],
+        centre: [f64;2],
     ) -> Result<(Status, [bool; MAX_VISIBLE], crate::CameraUniform)> {
         ensure!(
             instances.len() <= MAX_VISIBLE && wear.is_finite() && (0.0..=1.).contains(&wear),
@@ -202,7 +216,7 @@ impl Frame {
                 .position(|k| *k == Some(s.key))
                 .is_some_and(|n| self.printed[n]);
             let radius = if was { 55. } else { 45. };
-            let near = street && (p.x - eye.x).powi(2) + (p.z - eye.z).powi(2) < radius * radius;
+            let near = street && (p.x - centre[0]).powi(2) + (p.z + centre[1]).powi(2) < radius * radius;
             printed[index] = near;
             status.printed += usize::from(near && key.printed > 0);
             if i < LEGACY_VISIBLE {
@@ -820,6 +834,19 @@ impl Renderer{
         wear: f32,
         instances: &[Instance],
     ) -> Result<()> {
+        self.update_stop_signs_at(s, camera, aspect, street, wear, instances, [camera.eye[0], -camera.eye[2]])
+    }
+    #[allow(clippy::too_many_arguments, reason="Keep lens and map centre distinct for chase views")]
+    fn update_stop_signs_at(
+        &mut self,
+        s: &PreparedStopSigns,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        instances: &[Instance],
+        centre: [f64;2],
+    ) -> Result<()> {
         let bank = self
             .stop_signs
             .as_ref()
@@ -833,7 +860,7 @@ impl Renderer{
         let bank = self.stop_signs.as_mut().unwrap();
         let (status, printed, camera) = bank
             .frame
-            .prepare(&bank.keys, camera, aspect, street, wear, instances)?;
+            .prepare_at(&bank.keys, camera, aspect, street, wear, instances, centre)?;
         if status.visible > 0 {
             let bytes = bank.frame.data.upload(status.visible);
             self.queue.write_buffer(&bank.poses, 0, bytes);
@@ -923,6 +950,16 @@ mod tests {
             key,
             root: glam::DMat4::from_translation(glam::dvec3(x, 15.259, 0.)).to_cols_array_2d(),
             angle: 1.468526094444659,
+        }
+    }
+    #[test]
+    fn printed_distances_use_the_map_centre_but_projection_uses_the_lens() {
+        let mut f=Frame::new();
+        for (x, at, printed) in [(50.,10.,1),(10.,-50.,0)] {
+            let (s,_,lens)=f.prepare_at(&key(),camera(),1.5,true,1.,&[instance(70,x)],[at,0.]).unwrap();
+            assert_eq!(s.printed,printed);
+            assert_eq!(lens.eye[0], camera().eye[0] as f32);
+            assert_eq!(f.data.poses[0].world[0], x as f32);
         }
     }
     #[test]
@@ -1177,7 +1214,7 @@ mod tests {
         ] {
             let code = shader_for_pose(profile,true)
                 .unwrap()
-                .replace("array<Pose,8>", "array<Pose,32>");
+                .replace("array<Pose,8>", "array<Pose,128>");
             let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
             wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),
@@ -1195,7 +1232,7 @@ mod tests {
                 .1;
             assert!(matches!(
                 draw.inner,
-                wgpu::naga::TypeInner::Struct { span: 1600, .. }
+                wgpu::naga::TypeInner::Struct { span: 6208, .. }
             ));
             let wgpu::naga::TypeInner::Struct{ref members,..}=draw.inner else{unreachable!()};
             assert_eq!(members[1].offset,64);
@@ -1251,7 +1288,7 @@ mod tests {
         }
         assert_eq!(size_of::<Packed>(), 48);
         assert_eq!(std::mem::offset_of!(Packed, printed), 40);
-        assert_eq!(size_of::<GpuData>(), 1600);
+        assert_eq!(size_of::<GpuData>(), 6208);
         let frame = Frame::new();
         assert_eq!(frame.data.upload(0).len(), 0);
         assert_eq!(frame.data.upload(1).len(), 112);

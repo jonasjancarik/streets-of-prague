@@ -603,7 +603,32 @@ pub struct Stops {
     pub stops: Vec<Stop>,
     cells: BTreeMap<(i32, i32), Vec<usize>>,
 }
+/// Source BusStops.sync, TramStops.sync and nearStops use the same open
+/// square around camPos. A chase eye and a radial proximity query disagree
+/// at the edges, including whether passengers should keep their holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StopView {
+    pub centre: [f64; 2],
+    pub reach: f64,
+}
+impl StopView {
+    pub fn from_city((centre, radius): ([f64; 2], f64)) -> Self {
+        Self { centre, reach: radius + 60. }
+    }
+    pub fn shows(self, x: f64, y: f64) -> bool {
+        (x - self.centre[0]).abs() < self.reach && (y - self.centre[1]).abs() < self.reach
+    }
+    pub fn expanded(self, metres: f64) -> Self {
+        Self { reach: self.reach + metres, ..self }
+    }
+}
 impl Stops {
+    /// Preserve catalogue order for the shared passenger RNG. Grid cell
+    /// order is suitable for proximity queries but not for opening queues.
+    pub fn in_view(&self, view: StopView) -> impl Iterator<Item = (usize, &Stop)> {
+        self.stops.iter().enumerate().filter(move |(_, s)| view.shows(s.x, s.y))
+    }
+
     /// Real capacities plus a conservative typed maximum node per BTree key
     /// (the pinned std B-tree has11 key/value entries and12 child pointers).
     /// Allocator/backend RSS is separate from this logical retained owner.
