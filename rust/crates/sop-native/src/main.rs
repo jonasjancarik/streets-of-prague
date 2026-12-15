@@ -12526,16 +12526,6 @@ impl ApplicationHandler<Event> for App {
                 use sop_app::mvp::PointerInput;
                 self.photo_pointer(if state==ElementState::Pressed {PointerInput::Press}else{PointerInput::Release}, true);
             }
-            WindowEvent::MouseInput { state:ElementState::Released, button:MouseButton::Left, .. }
-                if self.missions.as_ref().is_some_and(|m|m.dialog_active())
-                    && !self.pause_menu.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open()
-                    && !self.menu_loading && !self.game.paused => {
-                let hit=self.mouse_position.is_some_and(|(x,y)|self.dialogue_hit([x,y]).is_some());
-                if hit && let Err(error)=self.mission_dialog_key(native_mission_dialog::Key::Pointer) {
-                    tracing::warn!(%error,"phone pointer input unavailable");
-                }
-                self.window.as_ref().unwrap().request_redraw();
-            }
             WindowEvent::ScaleFactorChanged{..}=>{
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(native_auto_metrics::Blocked::Loading);}
                 if self.cancel_auto_quality_for_resize_or_manual(){return;}

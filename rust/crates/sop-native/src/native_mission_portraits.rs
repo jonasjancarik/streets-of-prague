@@ -400,6 +400,8 @@ pub(super) fn present<T>(
         || o.rows[o.count.saturating_sub(1)] != source_rows[13]
     {
         rows(o, runtime, width, height, dpr, &source_rows[13], using_pad)?;
+        // Until the replacement quads are admitted only the new text is live.
+        o.image_rect = None;
         o.last_count = 0;
         o.draw_start = renderer
             .mission_portraits_status()

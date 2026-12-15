@@ -20,6 +20,23 @@ export async function beginTramShift({call,step,mark,shot,dialogShot=false}){
   assert(m.dialog.active&&m.current_line?.who==='conductor','capture must not advance the dialog');
   assert(s.taxi_mission.portrait.text_published||s.hud?.state?.rows===14,'real dialog text must replace the cab card');
   dialog={runtime:structuredClone(m),portrait:structuredClone(s.taxi_mission.portrait),hud:structuredClone(s.hud),clock:s.progress.clock};
+  // Click the published text (including the top-left fallback during upload).
+  // The first line must stay live until pointerup. No extra simulation step.
+  const hud=s.hud.state;
+  assert(hud.vertices>0&&hud.rows>0&&hud.columns>0);
+  const [l,t,r,b]=hud.panel??[10,10,10+2*(hud.columns*6+4),10+2*(hud.rows*10+3)];
+  const x=(l+r)/2,y=(t+b)/2;
+  const line=m.dialog.line;
+  for(const kind of ['move','press','release']){
+   s=await call({op:'pointer',kind,...(kind==='move'?{x,y}:{})});
+   assert(!s.error);m=job(s);
+   assert.equal(s.progress.clock,dialog.clock);
+   assert.equal(m.run,dialog.runtime.run);
+   if(kind!=='move')assert.equal(s.pointer_consumed,true);
+   if(kind==='release')assert(m.dialog.active&&m.dialog.line===line+1,'one click must advance one conductor line');
+   else assert.equal(m.dialog.line,line);
+  }
+  dialog.pointer={x,y,line,next:m.dialog.line};
  }
  for(let n=0;m.dialog.active;n++){assert(n<3,'bounded genuine conductor briefing');assert.equal(m.current_line.who,'conductor');s=await call({op:'mission',action:'next'});m=job(s);}
  s=await step({},1);m=job(s);assert(m.state==='on'&&m.id==='tram'&&m.tram_shift.served===0);assert.equal(m.tram_vehicle,s.trams.runtime.vehicle);

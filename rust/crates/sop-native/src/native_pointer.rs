@@ -495,10 +495,16 @@ impl App {
         self.pointer.pressed.is_none() && self.pointer.position.is_some_and(|[x,y]|
             self.pointer_target(x,y).is_none() && self.current_transit_pick(x,y).is_none())
     }
+    fn phone_visible(&self, panel: Panel) -> bool {
+        panel == Panel::None && !self.game.paused && !self.suspended && !self.occluded
+            && !self.navigation_map.active() && !self.metro_trip.active() && !self.photo.active()
+            && self.mission_portraits.dialogue.is_some()
+            && self.missions.as_ref().is_some_and(|m| m.dialog_active())
+    }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
         let panel = self.pointer_panel();
         let state = &self.pointer;
-        if panel==Panel::None && self.metro_trip.active(){return None;}
+        if self.phone_visible(panel) || panel==Panel::None && self.metro_trip.active(){return None;}
         if panel==Panel::None && self.navigation_map.active() {
             if state.panel!=panel || self.start_map_up() || self.occluded || self.suspended {return None;}
             let frame=self.navigation_map.picture()?.frame;
@@ -827,6 +833,25 @@ impl App {
             self.photo_pointer(input,false);
             return Ok(true);
         }
+        // portraits.ts uses pointerup on the visible conversation. Use the
+        // physical cursor shared by Winit and PointerInput, not camera drag
+        // coordinates (which are cleared on leaving mouse look).
+        let phone = self.phone_visible(panel);
+        if phone && matches!(input, PointerInput::Press | PointerInput::Release) {
+            self.pointer.pressed = None;
+            self.pointer.capture = Capture::None;
+            let hit = self.pointer.position.is_some_and(|at| self.dialogue_hit(at).is_some());
+            if hit {
+                self.pad.keyboard_used();
+                if matches!(input, PointerInput::Press) {
+                    self.audio_gesture();
+                } else {
+                    self.mission_dialog_key(native_mission_dialog::Key::Pointer)?;
+                }
+                if let Some(window) = &self.window { window.request_redraw(); }
+            }
+            return Ok(hit);
+        }
         let mut overlay_hit = false;
         match input {
             PointerInput::Leave if !modal=>{
@@ -858,7 +883,7 @@ impl App {
                 let target = self.pointer_target(x, y);
                 if let Some(window) = &self.window
                 {
-                    window.set_cursor(if target.is_some() || self.current_transit_pick(x,y).is_some() || self.metro_hit(x,y).is_some() {
+                    window.set_cursor(if target.is_some() || self.current_transit_pick(x,y).is_some() || self.metro_hit(x,y).is_some() || phone && self.dialogue_hit([x,y]).is_some() {
                         winit::window::CursorIcon::Pointer
                     } else {
                         winit::window::CursorIcon::Default

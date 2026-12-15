@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R693 Route phone clicks through the published gameplay pointer (15 Dec 2026)
+
+Source portraits.ts advances on pointerup. Both desktop and scripted pointer releases now use the same visible dialogue, current scene and line, physical cursor and viewport checks as the phone hit surface. No camera-drag coordinates or duplicate window release. Clear the old portrait hit extension on layout change before replacement quads. Retain the touch finger guard and movement keys.
+
+45 focused controls, lifecycle and portrait checks passed, native strict and shift self-test passed. The existing conductor capture now requires the first real pointer release to advance exactly one line at unchanged clock. Live click and device coverage pending.
+
 ## R692 Show Source job results and count the final parcel metres (15 Dec 2026)
 
 All three native scheduler update paths consume one real BannerDone or BannerFailed. Preserve the plan family across stop, paid amount, existing six-second card and silent interruptions. The ordinary street banner now shows the localized title and award for all nine families or the alert reason for 3.5 seconds. Foot delivery cards use ceil metres below 20 m on both handoff steps even before interaction is possible, without changing reachability.
