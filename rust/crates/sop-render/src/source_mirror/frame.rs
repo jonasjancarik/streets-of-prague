@@ -16,7 +16,7 @@ pub const WET: f64 = 0.02;
 /// drawPlane: `Math.min(.5, longest / max(w, h))` with `longest = Infinity`.
 pub const SCALE: f64 = 0.5;
 /// sop_core::Camera::matrices far plane (the same projection is copied).
-pub const FAR: f64 = 4000.;
+pub const FAR: f64 = sop_core::Camera::FAR;
 /// Ground hook uniform: matrix, control (on, K, bright.x, bright.y), night.
 pub const GROUND_UNIFORM_BYTES: u64 = 96;
 /// The mirror camera uniform (CameraUniform: view_projection + eye).
@@ -345,4 +345,32 @@ pub fn ground_shader(code: &str) -> Result<String> {
     ensure!(code.matches(GROUND_PLAIN).count() == 1, "ground mirror hook moved");
     ensure!(!code.contains("@group(2) @binding(0)"), "ground shader group 2 already used");
     Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1))
+}
+
+#[cfg(test)]
+#[test]
+fn source_projection_and_oblique_depth_match_three_for_rotated_map_cockpit_and_street() {
+    // Three r187 WebGPU, main.ts PerspectiveCamera and mirror.ts drawPlane
+    // at 960 x 640. Depth is checked both before and after the plane clip.
+    for (fov,near,eye,target,up,depth,clip,texture_z) in [
+        (38.,1.,[1.,103.,7.001],[1.,3.,7.],[0.8,0.,-0.6],
+            -1.0001666944490748,[-0.00000813554194265,-0.00000610165645688,-1.016942742807893,-101.69427428587403],96.50807189941406),
+        (55.,0.055,[5.,6.,7.],[15.,5.,4.],[0.,1.,0.],
+            -1.0000091667506952,[0.,-1.6237789021250268,-0.15552981138428937,-4.893631270022321],-2.7925543785095215),
+        (72.,0.2,[-202.,23.,17.],[-198.,22.,10.],[0.,1.,0.],
+            -1.0000333344444814,[0.,-1.1803332132569966,-0.14640231683316043,-23.787560889605334],116.10030364990234),
+    ] {
+        let c=sop_core::Camera{eye,target,up,fov,near};
+        let (p,_)=c.matrices(1.5);
+        assert!((p.z_axis.z-depth).abs()<1e-14);
+        for (z,want) in [(near,0.),(6000.,1.)] {
+            let v=p*DVec4::new(0.,0.,-z,1.);
+            assert!((v.z/v.w-want).abs()<1e-13);
+        }
+        let m=MirrorFrame::new(ViewInput{eye,target,up,fov,near},[960,640],3.).unwrap();
+        for (column,want) in m.projection.iter().zip(clip) {
+            assert!((f64::from(column[2])-want).abs()<1e-7*(1.+f64::abs(want)));
+        }
+        assert_eq!(m.texture[3][2],texture_z as f32);
+    }
 }

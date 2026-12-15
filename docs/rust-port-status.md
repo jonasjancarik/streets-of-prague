@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R534 Scene and reflection depth (15 Dec 2026)
+
+The main camera and street and river reflections now share Source's 6000 m far plane. Pinned Three WebGPU and mirror projections matched at overhead and street lenses. Two projection and sun shadow regressions and strict native and wasm checks passed. Live depth effects, wet views, sky, shadows and device recovery remain pending.
+
 ## R533 Heading-up and the overhead lens (15 Dec 2026)
 
 Native --heading-up (also --headingup) follows the Source shortest arc with the short driver lead and returns north on foot. The default stays north-up. Street views retain the last overhead shadow orientation. Metro and Photo accept valid rotated map axes. The native overhead lens now matches main.ts at 38° and 100 m nominal height. Eye and chase lenses are unchanged. Recheck overhead visibility, traffic, shadows, gameplay and timing before comparing candidates.

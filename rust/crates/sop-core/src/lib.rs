@@ -70,12 +70,14 @@ pub struct Camera {
     pub near: f64,
 }
 impl Camera {
+    /// main.ts PerspectiveCamera. Reflections copy the same projection.
+    pub const FAR: f64 = 6000.;
     /// Actual renderer projection/view, shared by Camera80 and atmosphere rays.
     /// Keep aspect's existing f32 rounding and the existing finite far policy.
     pub fn matrices(self, aspect: f32) -> (glam::DMat4, glam::DMat4) {
         let view = glam::DMat4::look_at_rh(self.eye.into(), self.target.into(), self.up.into());
         let projection =
-            glam::DMat4::perspective_rh(self.fov.to_radians(), aspect as f64, self.near, 4000.0);
+            glam::DMat4::perspective_rh(self.fov.to_radians(), aspect as f64, self.near, Self::FAR);
         (projection, view)
     }
     pub fn matrix(self, aspect: f32) -> [[f32; 4]; 4] {
