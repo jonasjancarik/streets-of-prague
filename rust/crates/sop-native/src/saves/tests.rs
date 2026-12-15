@@ -4,6 +4,83 @@ use sop_app::persistence::{RawObject, SavePatch};
 use sop_core::{damage::DentState, play::Ground};
 
 #[test]
+fn first_save_after_each_pid_purchase_reopens_with_exact_wallet_and_expiry() {
+    use sop_core::money::{PidRide, TICKETS};
+    use sop_app::persistence::preferences::Lang;
+    let root = root();
+    for (i, kind) in TICKETS.into_iter().enumerate() {
+        let mut foot = game();
+        foot.driving = false;
+        let mut p = progress();
+        p.wallet.balance = 1000.;
+        let mut pid = PidRide::default();
+        assert!(!p.board_pid(&mut pid));
+        crate::native_ticket_notice::TicketNotice::default().buy(&mut pid, &mut p, kind, Lang::Cs);
+        let held = p.wallet.held().unwrap();
+        assert_eq!(held.minutes, kind.minutes);
+        let slot = if i == 0 { "auto".to_owned() } else { format!("hand:{i}") };
+        let mut session = Session::new(Some(root.clone()));
+        let snapshot = Session::snapshot(2., &foot, &p, "#a03f3f", 7).unwrap();
+        let write = session.begin(index(), snapshot, Some(slot.clone())).unwrap();
+        assert!(write.base.is_none());
+        let written = write.run();
+        assert_eq!(written.result.as_ref().unwrap().field_value(&["ticket"]).unwrap(),
+            Some(json!({"from": 43200, "minutes": kind.minutes as u32})));
+        assert!(session.finish(written).0);
+        let resume = restore::Resume::read(&root, &slot, &index()).unwrap();
+        resume.qualify("#a03f3f").unwrap();
+        let at = resume.target;
+        let mut loaded = progress();
+        resume.apply(&mut foot, &mut loaded, at, &Flat).unwrap();
+        assert_eq!(loaded.wallet.balance, 1000. - kind.price);
+        assert_eq!(loaded.wallet.held(), Some(held));
+        loaded.clock.advance(kind.minutes * 60.);
+        assert!(!loaded.observe_ticket());
+        let snapshot = Session::snapshot(3., &foot, &loaded, "#a03f3f", 7).unwrap();
+        let write = session.begin(index(), snapshot, Some(slot.clone())).unwrap();
+        assert!(session.finish(write.run()).0);
+        let expired = restore::Resume::read(&root, &slot, &index()).unwrap();
+        assert!(expired.plan.held_ticket.is_none());
+        assert_eq!(expired.plan.vitals.money, loaded.wallet.balance);
+    }
+}
+
+#[test]
+fn held_frame_save_preserves_the_original_ticket_until_simulation_expires_it() {
+    use sop_core::money::{HeldTicket, PidRide, TICKET};
+    let mut foot = game();
+    foot.driving = false;
+    let base = Arc::new(capture(&foot).patched([
+        SavePatch::from_raw(&["ticket"], r#"{"from":43200,"minutes":30,"provider":"PID"}"#),
+        SavePatch::set(&["opaque"], json!("preserve")),
+    ]).unwrap());
+    let mut p = progress();
+    let plan = live::prepare_restore(&base, &index()).unwrap();
+    p.wallet.set_held(plan.held_ticket);
+    assert_eq!(p.wallet.held(), Some(HeldTicket { from: 43200., minutes: 30. }));
+    let save = |p: &Progress| WriteJob {
+        root: PathBuf::new(), index: index(), base: Some(base.clone()),
+        base_car_key: None, constructor_choice: None,
+        snapshot: Session::snapshot(2., &foot, p, "#a03f3f", 7).unwrap(),
+        slot: "hand:1".into(),
+    }.capture().unwrap();
+    p.clock.advance(1800.);
+    for _ in 0..4 { assert!(p.hud().ticket.is_none()); }
+    assert_eq!(save(&p).field_value(&["ticket"]).unwrap(), base.field_value(&["ticket"]).unwrap());
+    let mut pid = PidRide::default();
+    assert!(!p.board_pid(&mut pid));
+    let expired = save(&p);
+    assert_eq!(expired.field_value(&["ticket"]).unwrap(), Some(Value::Null));
+    assert_eq!(expired.field_value(&["opaque"]).unwrap(), Some(json!("preserve")));
+    assert!(pid.buy(&mut p.wallet, p.clock.t, TICKET));
+    p.ticket_capture = live::TicketCapture::Purchased;
+    let purchased = save(&p);
+    let restored = live::prepare_restore(&purchased, &index()).unwrap();
+    assert_eq!(restored.held_ticket, p.wallet.held());
+    assert_eq!(restored.vitals.money, p.wallet.balance);
+}
+
+#[test]
 fn storage_exhaustion_preserves_last_successful_write_and_allows_retry() {
     use std::io::ErrorKind;
     let mut session = Session::new(Some(PathBuf::from("unused")));

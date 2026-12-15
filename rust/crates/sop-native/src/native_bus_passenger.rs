@@ -91,8 +91,7 @@ pub fn waiting_start(owner:&mut State,traffic:&NativeTraffic,graph:&DriveGraph,e
  }Ok(())
 }
 pub fn board_ticket(pid:&mut PidRide,progress:&mut Progress){
- let held=progress.wallet.held().is_some();pid.board(&mut progress.wallet,progress.clock.t);
- if held&&progress.wallet.held().is_none(){progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;}
+ progress.board_pid(pid);
 }
 // The Wasm bus host includes this module directly. Native presents the
 // purchase through TicketNotice, using the same PidRide and wallet.
@@ -104,9 +103,7 @@ pub fn buy_ticket(pid:&mut PidRide,progress:&mut Progress,index:usize)->Result<b
 }
 #[allow(clippy::too_many_arguments,reason="Same exact Inspector/PID/Traffic owner and once real-frame stop transition")]
 pub fn finish(owner:&mut State,traffic:&mut NativeTraffic,pid:&mut PidRide,permit:Option<&crate::native_police::inspector::NoTicketPermit>,mut inspector:Option<&mut crate::native_police::inspector::Inspector>,ticket_was:&mut bool,ride_at:&mut Option<bool>,progress:&mut Progress,epoch:u64,point:[f64;2],draw:&mut dyn FnMut()->f64)->Result<()>{
- let ticket=progress.wallet.has_ticket(progress.clock.t);
- if *ticket_was&&!ticket{pid.board(&mut progress.wallet,progress.clock.t);progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;}
- *ticket_was=ticket;
+ progress.finish_pid(pid, ticket_was);
  if !owner.ride.lost(traffic.core_traffic())?{
   let at=owner.ride.at_stop(traffic.core_traffic())?;
   if *ride_at==Some(false)&&at{

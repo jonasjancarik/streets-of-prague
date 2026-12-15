@@ -663,6 +663,9 @@ impl App {
             frame.steps.dt*frame.steps.count as f64,frame.steps.real_dt,
             sop_core::season::Season::at(self.progress.season_day).context("tram actual season")?)?;
         self.weather.borrow_mut().advance(frame.steps.real_dt)?;
+        // main.ts checks the wallet after the last scaled step, before
+        // ride.watch or inspections, including on foot and in a driver's cab.
+        if !self.game.paused { self.progress.observe_ticket(); }
         if let Some(owner) = &mut self.tram_service.owner {
             owner.finish_real_frame(frame.steps.real_dt)?;
         }

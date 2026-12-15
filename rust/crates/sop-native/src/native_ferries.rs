@@ -566,14 +566,7 @@ impl App {
             self.ferries.at = None;
             return Ok(());
         };
-        let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
-        if self.ferries.ticket_was && !ticket {
-            self.ferries
-                .pid
-                .board(&mut self.progress.wallet, self.progress.clock.t);
-            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
-        }
-        self.ferries.ticket_was = ticket;
+        self.progress.finish_pid(&mut self.ferries.pid, &mut self.ferries.ticket_was);
         let pose = *self
             .ferries
             .owner
@@ -668,11 +661,8 @@ impl App {
         self.ferries.standing = None;
         self.ferries.permit = Some(permit);
         self.ferries.at = None;
-        self.ferries
-            .pid
-            .board(&mut self.progress.wallet, self.progress.clock.t);
+        self.ferries.ticket_was = self.progress.board_pid(&mut self.ferries.pid);
         self.pointer.invalidate();
-        self.ferries.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         self.input.jump = false;
         self.game.walker.vx = 0.;
         self.game.walker.vy = 0.;

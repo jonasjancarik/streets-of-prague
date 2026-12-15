@@ -433,12 +433,7 @@ impl State {
                 && (0.5..=4.).contains(&zoom),
             "Metro actual initial camera"
         );
-        let expired =
-            progress.wallet.held().is_some() && !progress.wallet.has_ticket(progress.clock.t);
-        if expired {
-            progress.ticket_capture = TicketCapture::Expired;
-        }
-        let valid = progress.wallet.held().is_some();
+        let valid = progress.observe_ticket();
         let shut = s
             .routes
             .iter()
@@ -610,10 +605,7 @@ impl State {
         );
         // Source wallet HUD clock is outside simulate; job/actor/life clocks are not.
         progress.wallet.update(dt);
-        let held = progress.wallet.held().is_some();
-        if held && !progress.wallet.has_ticket(progress.clock.t) {
-            progress.ticket_capture = TicketCapture::Expired;
-        }
+        progress.observe_ticket();
         if self.phase == Some(Phase::Ride) {
             let trip = self.trip.as_mut().unwrap();
             let u = trip.tick(&mut progress.clock, dt, &mut |p| world.ready(p[0], p[1]))?;

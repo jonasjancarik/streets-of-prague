@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R589 Preserve purchased fares on first save and settle flight exits safely (15 Dec 2026)
+
+A fresh native save now reports a purchased PID ticket to the existing strict adapter. Previously the absent flag contradicted the wallet and rejected the first write. Expiry follows completed simulation and passenger transitions, including stale imported fares at boarding. Drawing the HUD no longer mutates the wallet. In flight, F5 explains the restriction, Load and Quit stay available and exit preserves the last good slot instead of trying an unsupported capture.
+
+Five app and 65 native checks passed, including all four fares through file write, restore, expiry and rewrite, held frames, boarding and the airborne menu. Native and shared wasm strict checks passed. Live in-flight exit and broader platform persistence gates remain open.
+
 ## R588 Keep parked prop queries indexed through the complete R2 roster (15 Dec 2026)
 
 Replaced the 64 dynamic-prop cutoff with a bounded index through all 160 prepaid prop slots. Captured world sweeps include sleeping dynamic props and current parent transforms. Group masks only reject impossible spatial pairs. Hash aliases, large bounds, unknowns and errors still reach ordered scalar tests. Oversized queries use the full scan.

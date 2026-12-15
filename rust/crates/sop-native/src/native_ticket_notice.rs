@@ -21,6 +21,10 @@ impl TicketNotice {
     pub fn picture(&self)->Option<sop_render::car_environment::frame::titles::Title>{
         sop_render::car_environment::frame::titles::Title::notice(&self.text,self.style,self.left)
     }
+    pub fn aircraft_save(&mut self, lang: Lang) {
+        self.show(if lang == Lang::Cs { "Před uložením vystup z vrtulníku" }
+            else { "Get out of the helicopter before saving" });
+    }
     pub fn metro_station(&mut self, name: &str) {
         self.show(name);
     }

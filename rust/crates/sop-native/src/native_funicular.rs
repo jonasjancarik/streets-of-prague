@@ -416,14 +416,7 @@ impl App {
             self.funicular.at = None;
             return Ok(());
         };
-        let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
-        if self.funicular.ticket_was && !ticket {
-            self.funicular
-                .pid
-                .board(&mut self.progress.wallet, self.progress.clock.t);
-            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
-        }
-        self.funicular.ticket_was = ticket;
+        self.progress.finish_pid(&mut self.funicular.pid, &mut self.funicular.ticket_was);
         let at = self.funicular.owner.poses[id].stop;
         if self.funicular.at == Some(None) && at.is_some() {
             let roll = self.transit_random.check();
@@ -501,13 +494,12 @@ impl App {
         self.funicular.standing=Some(floor);
         self.funicular.permit = permit;
         self.funicular.at = None;
-        if ticketed {
-            self.funicular
-                .pid
-                .board(&mut self.progress.wallet, self.progress.clock.t);
-        }
+        self.funicular.ticket_was = if ticketed {
+            self.progress.board_pid(&mut self.funicular.pid)
+        } else {
+            self.progress.observe_ticket()
+        };
         self.pointer.invalidate();
-        self.funicular.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         self.input.jump = false;
         self.game.walker.vx = 0.;
         self.game.walker.vy = 0.;

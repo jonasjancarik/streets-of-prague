@@ -1949,7 +1949,7 @@ impl App {
             Gate::Preparing
         } else if operation != Operation::Idle {
             Gate::Busy
-        } else if !self.save_settled() {
+        } else if self.city_continuation.is_some() || !self.player_settled() {
             Gate::Unsettled
         } else {
             Gate::Ready
@@ -1959,7 +1959,9 @@ impl App {
                 c.class == sop_core::vehicle::FourWheelClass::Hatch && c.variant.is_none()
             });
         Snapshot {
-            save: if gate == Gate::Ready && self.game.driving && !supported_car {
+            save: if gate == Gate::Ready && self.player_air.active() {
+                Gate::Aircraft
+            } else if gate == Gate::Ready && self.game.driving && !supported_car {
                 Gate::Unsupported
             } else {
                 gate
@@ -3649,7 +3651,13 @@ impl App {
         {
             self.tick_tram_frame(dt)?
         } else {
-            self.tick_world_step(dt)?
+            let done = self.tick_world_step(dt)?;
+            // Includes the clock change made by Metro.update before the
+            // Source HUD calls ticketLeft. Held world prefixes do not expire it.
+            if done && !self.game.paused && !self.photo.active() && !self.navigation_map.active() {
+                self.progress.observe_ticket();
+            }
+            done
         };
         // Source main.ts clears a late fare only after all simulate calls,
         // including Fires, and the frame's passenger inspection callbacks.
@@ -5749,6 +5757,10 @@ impl App {
         self.begin_manual_save();
     }
     fn begin_manual_save(&mut self) {
+        if self.player_air.active() && self.saves.enabled() {
+            self.ticket_notice.aircraft_save(self.pause_menu.status().language);
+            return;
+        }
         if let Err(error) = self.request_save(None) {
             tracing::warn!(%error,"manual save unavailable");
             if self.saves.enabled() && !self.saves.busy() {
@@ -5879,7 +5891,9 @@ impl App {
         }
     }
     fn save_settled(&self) -> bool {
-        self.city_continuation.is_none() && self.player_settled()
+        // main.ts settled excludes inHeli. An OS close during a flight
+        // keeps the last good save and awaits any already owned write.
+        self.city_continuation.is_none() && self.player_settled() && !self.player_air.active()
     }
     fn player_settled(&self) -> bool {
         !self.cycle_take.active()&&self.tram_service.takeover.is_none()&&!self.police.active() && self.recovery.state.wasted_t <= 0.

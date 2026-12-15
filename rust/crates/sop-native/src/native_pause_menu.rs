@@ -20,6 +20,7 @@ pub enum Gate {
     Preparing,
     Busy,
     Unsettled,
+    Aircraft,
     Unsupported,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -437,6 +438,7 @@ fn gate_message(gate: Gate) -> &'static str {
         Gate::ProfileDisabled => "SAVING IS OFF FOR THIS RUN",
         Gate::Preparing => "GAME IS STILL GETTING READY",
         Gate::Busy => "PLEASE WAIT FOR THE CURRENT SAVE",
+        Gate::Aircraft => "GET OUT OF THE HELICOPTER BEFORE SAVING",
         Gate::Unsettled => "WAIT UNTIL YOU ARE BACK IN THE GAME",
         Gate::Unsupported => "NOT AVAILABLE IN THIS GAME YET",
     }
@@ -445,6 +447,26 @@ fn gate_message(gate: Gate) -> &'static str {
 #[cfg(test)]
 mod localized_tests {
     use super::*;
+    #[test]
+    fn in_flight_save_notice_does_not_block_load_or_quit() {
+        let flight = Snapshot { save: Gate::Aircraft, load: Gate::Ready, operation: Operation::Idle };
+        let mut menu = Menu::default();
+        for lang in [Lang::Cs, Lang::En] {
+            menu.toggle(false, Operation::Idle);
+            menu.set_language(lang);
+            menu.pointer_focus(1);
+            assert_eq!(menu.input(Key::Activate, flight), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::Unavailable(Gate::Aircraft));
+            let message = text(lang, gate_message(Gate::Aircraft));
+            assert!(menu.rows(flight).iter().any(|row| row.contains(message)));
+            menu.pointer_focus(2);
+            assert_eq!(menu.input(Key::Activate, flight), Action::LoadManual);
+            menu.pointer_focus(6);
+            assert_eq!(menu.input(Key::Activate, flight), Action::Quit);
+            menu.input(Key::Close, flight);
+        }
+    }
+
     #[test]
     fn return_menu_confirmation_uses_save_gate_and_owns_ninth_row_not_footer() {
         use std::time::{Duration,Instant};
@@ -464,7 +486,7 @@ mod localized_tests {
         menu.input_at(Key::Activate,ready,now+Duration::from_secs(5));
         menu.pointer_focus(7);menu.pointer_focus(8);
         assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed,"focus change cancels Return");
-        for gate in [Gate::ProfileDisabled,Gate::Preparing,Gate::Busy,Gate::Unsettled,Gate::Unsupported] {
+        for gate in [Gate::ProfileDisabled,Gate::Preparing,Gate::Busy,Gate::Unsettled,Gate::Aircraft,Gate::Unsupported] {
             assert_eq!(menu.input_at(Key::Activate,Snapshot{save:gate,..ready},now+Duration::from_secs(5)),Action::Consumed);
             assert_eq!(menu.status().notice,Notice::Unavailable(gate));
             assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed);

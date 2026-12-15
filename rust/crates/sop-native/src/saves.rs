@@ -564,7 +564,12 @@ impl WriteJob {
                 jobs: &jobs,
                 rep: &rep,
                 car: car_input.map_or(live::FreshCar::OnFoot, live::FreshCar::Occupied),
-                ticket: live::FreshTicket::Absent,
+                // The first save may follow a purchase without any prior
+                // document. Preserve the adapter's wallet consistency check.
+                ticket: match p.ticket_capture {
+                    live::TicketCapture::Purchased => live::FreshTicket::Purchased,
+                    _ => live::FreshTicket::Absent,
+                },
             },
         )?)
     }

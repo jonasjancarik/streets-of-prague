@@ -536,7 +536,7 @@ impl App {
         }
         crate::native_bus_passenger::board_ticket(&mut self.bus_service.pid,&mut self.progress);
         self.pointer.invalidate();
-        self.bus_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
+        self.bus_service.ticket_was = self.progress.wallet.held().is_some();
         self.bus_service.permit = Some(permit);
         self.bus_service.ride_at = None;
         self.input.jump = false;

@@ -51,14 +51,99 @@ impl Progress {
             ticket_capture: TicketCapture::Unchanged,
         })
     }
-    pub fn hud(&mut self) -> HudSnapshot {
-        let snapshot = hud::sample_hud(&mut self.wallet, &self.health, &self.clock);
-        if snapshot.ticket_expired {
+    /// Observe the real wallet at a Source frame or interaction boundary.
+    /// Record the transition once, even when no HUD is painted before save.
+    pub fn observe_ticket(&mut self) -> bool {
+        if self.wallet.held().is_none() {
+            return false;
+        }
+        let valid = self.wallet.has_ticket(self.clock.t);
+        if !valid {
             self.ticket_capture = TicketCapture::Expired;
         }
-        snapshot
+        valid
+    }
+
+    /// The caller has already admitted the seat. A stale imported ticket
+    /// must be captured as expired even if PidRide starts grace immediately.
+    pub fn board_pid(&mut self, pid: &mut sop_core::money::PidRide) -> bool {
+        let valid = self.observe_ticket();
+        pid.board(&mut self.wallet, self.clock.t);
+        valid
+    }
+
+    pub fn finish_pid(&mut self, pid: &mut sop_core::money::PidRide, was: &mut bool) {
+        let valid = self.observe_ticket();
+        if *was && !valid {
+            pid.board(&mut self.wallet, self.clock.t);
+        }
+        *was = valid;
+    }
+
+    /// Rendering a retained frame or taking a screenshot cannot mutate a
+    /// save. The numeric HUD reader still applies Source's exact ticketLeft.
+    pub fn hud(&self) -> HudSnapshot {
+        hud::sample_hud(&mut self.wallet.clone(), &self.health, &self.clock)
     }
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({"clock":self.clock.t,"money":self.wallet.balance,"health":self.health.value,"season":self.season_day,"weather":{"kind":self.weather.kind(),"fixed":self.weather.fixed,"conditions":self.weather.conditions()},"ticket":self.wallet.held().map(|t|serde_json::json!({"from":t.from,"minutes":t.minutes}))})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::money::{GRACE, HeldTicket, PidRide, PidState, TICKET};
+
+    fn rider() -> Progress {
+        let mut p = Progress::new(PragueTime { day: 6, seconds: 86399. }, 100.).unwrap();
+        p.wallet.set_held(Some(HeldTicket { from: p.clock.t, minutes: 30. }));
+        p
+    }
+
+    #[test]
+    fn ticket_expiry_is_independent_of_draw_count_and_crosses_the_week() {
+        for draws in [0, 1, 60] {
+            let mut p = rider();
+            let from = p.clock.t;
+            p.clock.t = 1798.99;
+            assert!(p.observe_ticket());
+            p.clock.t = 1799.;
+            for _ in 0..draws {
+                assert!(p.hud().ticket.is_none());
+            }
+            assert_eq!(p.wallet.held().unwrap().from, from);
+            assert!(matches!(p.ticket_capture, TicketCapture::Unchanged));
+            assert!(!p.observe_ticket());
+            assert!(p.wallet.held().is_none());
+            assert!(matches!(p.ticket_capture, TicketCapture::Expired));
+            p.ticket_capture = TicketCapture::Cleared;
+            assert!(!p.observe_ticket());
+            assert!(matches!(p.ticket_capture, TicketCapture::Cleared));
+        }
+    }
+
+    #[test]
+    fn stale_boarding_and_mid_ride_expiry_each_start_one_grace_window() {
+        for already_riding in [false, true] {
+            let mut p = rider();
+            let mut pid = PidRide::default();
+            let mut was = already_riding && p.board_pid(&mut pid);
+            p.clock.t = 1799.;
+            if !already_riding { was = p.board_pid(&mut pid); }
+            p.finish_pid(&mut pid, &mut was);
+            assert!(!was);
+            assert!(matches!(p.ticket_capture, TicketCapture::Expired));
+            assert_eq!(pid.state, Some(PidState::Grace));
+            assert_eq!(pid.left, GRACE);
+            pid.update(1.);
+            p.finish_pid(&mut pid, &mut was);
+            assert_eq!(pid.left, GRACE - 1.);
+            p.wallet.balance = 200.;
+            assert!(pid.buy(&mut p.wallet, p.clock.t, TICKET));
+            p.ticket_capture = TicketCapture::Purchased;
+            p.finish_pid(&mut pid, &mut was);
+            assert!(was && matches!(p.ticket_capture, TicketCapture::Purchased));
+        }
     }
 }
