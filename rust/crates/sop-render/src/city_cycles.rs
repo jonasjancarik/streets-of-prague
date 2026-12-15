@@ -615,8 +615,25 @@ impl ReadyCityCycles {
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
         if source{p.set_bind_group(2,&self.empty,&[]);}
+        self.draw_cranks(p, stats, &pipelines[1]);
+        stats.city_cycle_instances += self.frame.status.frames as u64;
+    }
+
+    // cycleCranks.ts owns a MIRROR_LAYER mesh outside CarPool.allMeshes().
+    // Only its Lambert recipe is eligible while capturing a car probe.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn probe_cranks(&self) -> Option<[&crate::antialiasing::Pipeline; 1]> {
+        self.pipelines.as_ref().map(|p| [p[1].aa()])
+    }
+
+    pub(crate) fn draw_cranks<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        pipeline: &'a wgpu::RenderPipeline,
+    ) {
         if self.frame.status.crank_parts > 0 {
-            p.set_pipeline(&pipelines[1]);
+            p.set_pipeline(pipeline);
             p.set_vertex_buffer(0, self.crank.vertices.slice(..));
             p.set_vertex_buffer(1, self.cranks.slice(..));
             p.set_index_buffer(self.crank.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -630,7 +647,6 @@ impl ReadyCityCycles {
             stats.triangles +=
                 u64::from(self.crank.count) * self.frame.status.crank_parts as u64 / 3;
         }
-        stats.city_cycle_instances += self.frame.status.frames as u64;
         stats.cycle_crank_instances += self.frame.status.crank_parts as u64;
     }
     pub(crate) fn draw_sun_shadow<'a>(

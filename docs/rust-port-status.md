@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R613 Restore separate cycle cranks in Ultra captures and batch retained tram draws (15 Dec 2026)
+
+Source cycleCranks.ts marks its own mesh for reflections. CarPool.allMeshes() hides frames and drivers during probe capture but omits those separate cranks. Reuse their real Lambert recipe in the 31-colour cold batch, installed family joins, filter replacement and face draws. Skip eight cube reads where the Source distance weight is exactly zero.
+
+Replace quadratic tram duplicate/actor checks and 79 repeated packing scans with bounded sorted identity keys and stable per-draw scatter. Reuse the first surface in colour, reflection and shadow passes. Full bank CPU quote 4,236,896 B including keys, unchanged GPU and Queue totals. Strict native/shared web checks and 12 focused checks passed including real 37-route, 184-layer bank, five tram kinds, reordered IDs, full 14,144 rows, atomic duplicate refusal and shader validation. Actual moving tram and Ultra device/recovery, visual and frame-cost checks remain open.
+
 ## R612 Reuse exact swept motion during native R2 contact expansion (15 Dec 2026)
 
 Cache immutable per-vehicle sweep inputs once per admission, including each primary. Preserve 3D pair math, original order, independent parked obstacle queries and full scalar fallback above 512. Scratch including construction 93,184 B within 96 KiB. Mixed leased Sedan/Moto regression compares IDs, intent, loose state and order with scalar at 0/1/16/128/512/513, including spin, separate floors, absent support and two primaries. Native strict and 15 focused physics checks passed including 1 MiB stack.

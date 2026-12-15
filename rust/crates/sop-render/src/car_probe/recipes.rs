@@ -46,6 +46,7 @@ pub(crate) struct Pipelines {
     pub trees: Option<[Colour; 1]>,
     pub lamps: Option<[Colour; 3]>,
     pub trams: Option<[Colour; 3]>,
+    pub cranks: Option<[Colour; 1]>,
     pub signals: Option<[Colour; 12]>,
 }
 impl Pipelines {
@@ -132,6 +133,8 @@ impl Pipelines {
                 .as_ref()
                 .map(|p| prepare(d, p.probe_recipes(),soft))
                 .transpose()?,
+            cranks: r.city_cycles.as_ref().and_then(|p| p.probe_cranks())
+                .map(|p| prepare(d, p, soft)).transpose()?,
             signals: r
                 .signal_heads
                 .as_ref()
@@ -192,6 +195,10 @@ impl Pipelines {
             r.tram_service.as_ref().map(|p| p.probe_recipes()),
         )?;
         changed |= join_required(
+            &self.cranks,
+            r.city_cycles.as_ref().and_then(|p| p.probe_cranks()),
+        )?;
+        changed |= join_required(
             &self.signals,
             r.signal_heads.as_ref().map(|p| p.probe_recipes()),
         )?;
@@ -213,6 +220,7 @@ impl Pipelines {
             trees:join(d,&self.trees,r.standing_trees.as_ref().map(|p|p.probe_recipes()))?,
             lamps:join(d,&self.lamps,r.street_lamps.as_ref().map(|p|p.probe_recipes()))?,
             trams:join(d,&self.trams,r.tram_service.as_ref().map(|p|p.probe_recipes()))?,
+            cranks:join(d,&self.cranks,r.city_cycles.as_ref().and_then(|p|p.probe_cranks()))?,
             signals:join(d,&self.signals,r.signal_heads.as_ref().map(|p|p.probe_recipes()))?})
     }
     pub fn visit_keys_mut(&mut self, visit: &mut dyn FnMut(&mut wgpu::RenderPipeline)) {
@@ -238,6 +246,7 @@ impl Pipelines {
         rows(&mut self.trees, visit);
         rows(&mut self.lamps, visit);
         rows(&mut self.trams, visit);
+        rows(&mut self.cranks, visit);
         rows(&mut self.signals, visit);
     }
 }

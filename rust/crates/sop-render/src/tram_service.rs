@@ -72,7 +72,7 @@ fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQ
     Ok(PreparationQuote{
         // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
         // padding/current-next mip Vecs coexist only in the cold factory.
-        cpu_bytes:size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>())+448*72*4+224*36*4,
+        cpu_bytes:size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()+size_of::<u64>())+448*72*4+224*36*4,
         resident_gpu:resident,recurring_gpu:POSE_BYTES,upload_gpu:upload,
     })
 }
@@ -88,6 +88,9 @@ pub struct Status {
 struct Frame {
     rows: Vec<Packed>,
     input: Vec<Instance>,
+    // Scratch stays separate so rejected packets leave the last picture intact.
+    keys: Vec<u64>,
+    surfaces: [Surface; DRAWS],
     ranges: [Range<u32>; DRAWS],
     status: Status,
 }
@@ -96,6 +99,8 @@ impl Frame {
         Self {
             rows: Vec::with_capacity(MAX_INSTANCES),
             input: Vec::with_capacity(MAX_INSTANCES),
+            keys: Vec::with_capacity(MAX_INSTANCES),
+            surfaces: [Surface::Compact; DRAWS],
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
         }
@@ -105,7 +110,9 @@ impl Frame {
             input.len() <= MAX_INSTANCES && self.status.sequence < u64::MAX,
             "tram retained pose capacity/sequence"
         );
-        for (n, i) in input.iter().enumerate() {
+        let mut counts = [0u32; DRAWS];
+        self.keys.clear();
+        for i in input {
             ensure!(
                 i.id <= u64::from(u32::MAX)
                     && i.destination < 2
@@ -133,10 +140,6 @@ impl Frame {
                     && m.w_axis.w == 1.,
                 "tram actual unscaled rigid body"
             );
-            ensure!(
-                !input[..n].iter().any(|j| j.id == i.id && j.draw == i.draw),
-                "duplicate tram actual draw"
-            );
             let k = source
                 .metadata
                 .kinds
@@ -156,52 +159,68 @@ impl Frame {
                 }
                 Surface::Roof => i.part == 0 && i.draw == source.metadata.roof_draw,
             };
-            ensure!(draw, "tram Source geometry/material ownership");
+            ensure!(draw && i.draw < DRAWS, "tram Source geometry/material ownership");
+            counts[i.draw] += 1;
+            self.keys.push((i.id << 32) | i.draw as u64);
         }
         if self.input == input {
             return Ok(false);
         }
-        self.rows.clear();
-        for d in 0..DRAWS {
-            let first = self.rows.len() as u32;
-            for i in input.iter().filter(|i| i.draw == d) {
-                self.rows.push(Packed {
-                    model: i.model.map(|c| c.map(|v| v as f32)),
-                    control: [
-                        i.opening,
-                        i.surface as u32 as f32,
-                        match i.surface {
-                            Surface::Roof => source.metadata.labels[i.route].roof,
-                            Surface::Fleet => source.metadata.fleet.unwrap(),
-                            _ => {
-                                if i.kind == 1 {
-                                    source.metadata.labels[i.route].classic[i.destination]
-                                } else {
-                                    source.metadata.labels[i.route].modern[i.destination]
-                                }
-                            }
-                        } as f32,
-                        0.,
-                    ],
-                    text: [
-                        ((if i.kind == 1 { 7100 } else { 9100 }) + i.id % 800) as f32,
-                        0.,
-                        0.,
-                        0.,
-                    ],
-                });
+        // Sort only validated keys. Keep caller order for actors within a draw,
+        // lamps and all transparent passes, even with nonconsecutive IDs.
+        self.keys.sort_unstable();
+        let mut actors = 0;
+        let mut previous = None;
+        for &key in &self.keys {
+            ensure!(previous != Some(key), "duplicate tram actual draw");
+            if previous.map(|p| p >> 32) != Some(key >> 32) {
+                actors += 1;
             }
-            self.ranges[d] = first..self.rows.len() as u32;
+            previous = Some(key);
+        }
+        let mut first = 0;
+        for (range, count) in self.ranges.iter_mut().zip(counts) {
+            *range = first..first;
+            first += count;
+        }
+        self.rows.resize(input.len(), bytemuck::Zeroable::zeroed());
+        for i in input {
+            let range = &mut self.ranges[i.draw];
+            if range.start == range.end {
+                self.surfaces[i.draw] = i.surface;
+            }
+            self.rows[range.end as usize] = Packed {
+                model: i.model.map(|c| c.map(|v| v as f32)),
+                control: [
+                    i.opening,
+                    i.surface as u32 as f32,
+                    match i.surface {
+                        Surface::Roof => source.metadata.labels[i.route].roof,
+                        Surface::Fleet => source.metadata.fleet.unwrap(),
+                        _ => {
+                            if i.kind == 1 {
+                                source.metadata.labels[i.route].classic[i.destination]
+                            } else {
+                                source.metadata.labels[i.route].modern[i.destination]
+                            }
+                        }
+                    } as f32,
+                    0.,
+                ],
+                text: [
+                    ((if i.kind == 1 { 7100 } else { 9100 }) + i.id % 800) as f32,
+                    0.,
+                    0.,
+                    0.,
+                ],
+            };
+            range.end += 1;
         }
         self.input.clear();
         self.input.extend_from_slice(input);
         self.status.sequence += 1;
         self.status.instances = input.len();
-        self.status.actors = input
-            .iter()
-            .enumerate()
-            .filter(|(n, i)| !input[..*n].iter().any(|j| i.id == j.id))
-            .count();
+        self.status.actors = actors;
         self.status.draws = self.ranges.iter().filter(|r| !r.is_empty()).count();
         Ok(true)
     }
@@ -270,24 +289,13 @@ impl ReadyTrams {
                 if range.is_empty() {
                     continue;
                 }
-                let is_glass = self
-                    .frame
-                    .input
-                    .iter()
-                    .find(|i| i.draw == d)
-                    .is_some_and(|i| i.surface == Surface::Glass);
+                let is_glass = self.frame.surfaces[d] == Surface::Glass;
                 if is_glass != transparent {
                     continue;
                 }
                 if !transparent {
                     p.set_pipeline(
-                        if self
-                            .frame
-                            .input
-                            .iter()
-                            .find(|i| i.draw == d)
-                            .is_some_and(|i| i.surface == Surface::Fleet)
-                        {
+                        if self.frame.surfaces[d] == Surface::Fleet {
                             fleet
                         } else {
                             opaque
@@ -324,24 +332,13 @@ impl ReadyTrams {
                 if range.is_empty() {
                     continue;
                 }
-                let is_glass = self
-                    .frame
-                    .input
-                    .iter()
-                    .find(|i| i.draw == d)
-                    .is_some_and(|i| i.surface == Surface::Glass);
+                let is_glass = self.frame.surfaces[d] == Surface::Glass;
                 if is_glass != transparent {
                     continue;
                 }
                 if !transparent {
                     p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(
-                        if self
-                            .frame
-                            .input
-                            .iter()
-                            .find(|i| i.draw == d)
-                            .is_some_and(|i| i.surface == Surface::Fleet)
-                        {
+                        if self.frame.surfaces[d] == Surface::Fleet {
                             &self.fleet
                         } else {
                             &self.opaque
@@ -755,6 +752,7 @@ impl Renderer {
             size_of::<ReadyTrams>()
                 + b.frame.rows.capacity() * size_of::<Packed>()
                 + b.frame.input.capacity() * size_of::<Instance>()
+                + b.frame.keys.capacity() * size_of::<u64>()
         })
     }
 }

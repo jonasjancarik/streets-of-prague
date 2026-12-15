@@ -11,6 +11,9 @@ fn source_probe_sample(direction:vec3<f32>,layer:u32)->vec4<f32>{
 }
 fn source_car_probe(base:vec3<f32>,r:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  if car_probe.at.w<.5{return base;}
+ let weight=1.-smoothstep(car_probe.fade.w,car_probe.fade.z,distance(world.xz,car_probe.at.xz));
+ // Outside the Source fade, only the street strip contributes.
+ if weight==0.{return base;}
  // Source webgpu/vehicles.ts: four samples blur paint's street reflection.
  let side=normalize(cross(r,vec3(.31,.9,.3)))*.045;
  let up=normalize(cross(r,side))*.045;
@@ -19,7 +22,6 @@ fn source_car_probe(base:vec3<f32>,r:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  for(var i=0u;i<4u;i++){
   sample+=mix(source_probe_sample(r+offsets[i],car_probe.layers.y),source_probe_sample(r+offsets[i],car_probe.layers.x),car_probe.fade.x)*.25;
  }
- let weight=1.-smoothstep(car_probe.fade.w,car_probe.fade.z,distance(world.xz,car_probe.at.xz));
  return mix(base,sample.rgb*car_probe.fade.y,sample.a*weight);
 }
 // END_NATIVE_CAR_PROBE

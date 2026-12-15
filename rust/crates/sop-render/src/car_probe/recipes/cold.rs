@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 
-const COUNT: usize = 30;
+const COUNT: usize = 31;
 type Slots<T> = [Option<T>; COUNT];
 // Up to four descriptor builds, shared work slots, index tables, transient
 // result arrays, and the worker error-scope futures. Refunded at GPU ACK.
@@ -65,6 +65,7 @@ pub(in crate::car_probe) fn prepare(
     let trees = batch.add(r.standing_trees.as_ref().map(|p| p.probe_recipes()));
     let lamps = batch.add(r.street_lamps.as_ref().map(|p| p.probe_recipes()));
     let trams = batch.add(r.tram_service.as_ref().map(|p| p.probe_recipes()));
+    let cranks = batch.add(r.city_cycles.as_ref().and_then(|p| p.probe_cranks()));
     let signals = batch.add(r.signal_heads.as_ref().map(|p| p.probe_recipes()));
     let (built, checks) = street_variants::prepare::<COUNT, _, _>(
         r,
@@ -95,6 +96,7 @@ pub(in crate::car_probe) fn prepare(
             trees: take(&mut data, trees),
             lamps: take(&mut data, lamps),
             trams: take(&mut data, trams),
+            cranks: take(&mut data, cranks),
             signals: take(&mut data, signals),
         };
         ensure!(
@@ -110,6 +112,20 @@ pub(in crate::car_probe) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_probe_keeps_separate_cranks_before_the_twelve_signal_colours() {
+        let mut work = Batch::new();
+        let colours: [usize; 18] = std::array::from_fn(|i| i);
+        let earlier = work.add(Some(colours));
+        let crank = work.add(Some([18]));
+        let expected = std::array::from_fn::<_,12,_>(|i| 19 + i);
+        let signals = work.add(Some(expected));
+        assert_eq!(work.used, COUNT);
+        assert_eq!(take(&mut work.items, signals), Some(expected));
+        assert_eq!(take(&mut work.items, crank), Some([18]));
+        assert_eq!(take(&mut work.items, earlier), Some(colours));
+        assert!(work.items.into_iter().all(|v| v.is_none()));
+    }
     #[test]
     fn absent_families_never_reorder_or_lose_the_twelve_signal_colours() {
         for absent in [false, true] {

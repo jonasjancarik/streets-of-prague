@@ -3030,6 +3030,14 @@ impl Renderer {
   if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_mirror_hatch(&mut pass,source,false,&mut d)?{pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   }
+  // CarPool hides frames, wheels and passengers during probe capture.
+  // Source's separately mirrored CycleCranks use the same retained transforms.
+  #[cfg(not(target_arch="wasm32"))]
+  if let (Some(probe),Some(cycles))=(secondary.probe,&self.city_cycles)
+    &&let Some([crank])=&probe.pipelines.cranks{
+    pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+    cycles.draw_cranks(&mut pass,&mut d,&crank.one);
+  }
   // SeatedDrivers meshes join Source MIRROR_LAYER. They reuse the SAME
   // accepted ranges under group0's reflected camera; CarPool.allMeshes hides
   // them from probe capture, just like every other road-car mesh.

@@ -145,6 +145,53 @@ mod tests {
                     destination: 0,
                 })
                 .collect();
+            // Interleaved actors, nonconsecutive IDs, multiple surfaces. Compare
+            // packed order against independent per-draw scans on real sections.
+            let mut mixed = Vec::new();
+            for id in [u64::from(u32::MAX), 0, 7] {
+                for &row in rows.iter().rev() {
+                    let s = &k.sections[row.part];
+                    let mut add = |draw, surface| mixed.push(Instance { id, draw, surface, ..row });
+                    add(s.glass, Surface::Glass);
+                    if let Some(draw) = s.numbers { add(draw, Surface::Fleet); }
+                    add(row.draw, Surface::Body);
+                }
+            }
+            assert!(frame.prepare(&source, &mixed)?);
+            assert!(!frame.prepare(&source, &mixed)?);
+            assert_eq!(frame.status.actors, 3);
+            let mut first = 0;
+            for (draw, range) in frame.ranges.iter().enumerate() {
+                let mut end = first;
+                for i in mixed.iter().filter(|i| i.draw == draw) {
+                    let p = frame.rows[end];
+                    assert_eq!(p.model, i.model.map(|c| c.map(|v| v as f32)));
+                    assert_eq!(frame.surfaces[draw], i.surface);
+                    assert_eq!(p.control[1], i.surface as u32 as f32);
+                    assert_eq!(p.text[0], ((if kind == 1 { 7100 } else { 9100 }) + i.id % 800) as f32);
+                    end += 1;
+                }
+                assert_eq!(*range, first as u32..end as u32);
+                first = end;
+            }
+            assert_eq!(first, mixed.len());
+            if kind == 0 {
+                let capacities = (frame.keys.capacity(), frame.rows.capacity(), frame.input.capacity());
+                let full: Vec<_> = (0..MAX_INSTANCES).rev()
+                    .map(|n| Instance { id: n as u64, ..mixed[n % mixed.len()] }).collect();
+                assert!(frame.prepare(&source, &full)?);
+                assert_eq!(frame.status.actors, MAX_INSTANCES);
+                assert_eq!(frame.rows.len(), MAX_INSTANCES);
+                assert_eq!(capacities, (frame.keys.capacity(), frame.rows.capacity(), frame.input.capacity()));
+                assert!(frame.prepare(&source, &mixed)?);
+            }
+            let seq = frame.status.sequence;
+            let old = bytemuck::cast_slice::<_,u8>(&frame.rows).to_vec();
+            mixed.push(mixed[0]);
+            assert!(frame.prepare(&source, &mixed).is_err());
+            assert_eq!(frame.status.sequence, seq);
+            assert_eq!(bytemuck::cast_slice::<_,u8>(&frame.rows), old);
+            assert!(!frame.prepare(&source, &mixed[..mixed.len()-1])?);
             frame.prepare(&source, &rows)?;
             let light = frame
                 .light_picture(&source, 7)?
