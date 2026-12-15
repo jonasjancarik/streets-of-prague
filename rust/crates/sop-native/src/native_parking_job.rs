@@ -48,6 +48,28 @@ impl Key {
             && self.map.ptr_eq(&other.map)
     }
 }
+// Only immutable stop geometry can cross parking jobs. Each worker still
+// reads the current optional source, including absence and parse failures.
+pub(crate) struct PaidZones {
+    zones: parking_inputs::stops::Zones,
+    credit: TemporaryCpu,
+}
+impl PaidZones {
+    fn matches(&self, map: &Arc<MapIndex>, bytes: &[u8], permit: &TemporaryCpu) -> bool {
+        self.credit.same_cache_as(permit)
+            && self.zones.owns(map)
+            && self.zones.source_digest() == sop_world::asset_hash::sha256(bytes)
+    }
+
+    fn retain<T>(
+        cache: &sop_world::streaming::Cache<T>,
+        zones: parking_inputs::stops::Zones,
+    ) -> Option<Arc<Self>> {
+        let bytes = zones.retained_bytes().checked_add(size_of::<Self>() + 64)?;
+        let credit = cache.reserve_temporary_cpu(bytes)?;
+        Some(Arc::new(Self { zones, credit }))
+    }
+}
 struct Raw {
     tile: TileId,
     bytes: Vec<u8>,
@@ -64,6 +86,7 @@ pub(crate) struct Work {
     cancel: Arc<AtomicBool>,
     raw: Vec<Raw>,
     buses: Option<Vec<u8>>,
+    pub zones: Option<Arc<PaidZones>>,
     permit: Arc<TemporaryCpu>,
     extra: [Option<TemporaryCpu>; 2],
 }
@@ -92,6 +115,7 @@ pub(crate) struct Completed {
     pub posts: Vec<Post>,
     pub post_stamp: u64,
     pub output: producer::Output,
+    fresh_zones: Option<parking_inputs::stops::Zones>,
     permit: Arc<TemporaryCpu>,
     extra: [Option<TemporaryCpu>; 2],
 }
@@ -183,6 +207,7 @@ impl Work {
             extra: [None, None],
             raw,
             buses: None,
+            zones: None,
         })
     }
     pub fn join_credit(&self)->Arc<TemporaryCpu>{self.permit.clone()}
@@ -318,7 +343,7 @@ impl Work {
             zones.retained_bytes(),
         ],self.bytes())
     }
-    fn prepare(&self) -> Result<producer::Output> {
+    fn prepare(&self) -> Result<(producer::Output, Option<parking_inputs::stops::Zones>)> {
         ensure!(!self.cancelled(), "parking Source preparation cancelled");
         let base = self.home.bytes()
             + size_of::<Self>()
@@ -333,7 +358,10 @@ impl Work {
         // This is the existing maximal per-byte DTO/parser allowance, now
         // applied to the authenticated bytes actually read. No typed allocation
         // or Source constructor/RNG occurs before this same-job credit barrier.
-        let needed=Self::typed_credit(base,self.raw.iter().map(|r|r.bytes.len()),self.buses.as_ref().map(Vec::len))?;
+        let hit = self.zones.as_ref().filter(|z| self.buses.as_ref()
+            .is_some_and(|bytes| z.matches(&self.index, bytes, &self.permit)));
+        let parse = self.buses.as_ref().filter(|_| hit.is_none());
+        let needed=Self::typed_credit(base,self.raw.iter().map(|r|r.bytes.len()),parse.map(Vec::len))?;
         if needed>self.bytes(){return Err(producer::NeedCredit{bytes:needed}.into());}
         let mut metadata = Vec::new();
         metadata.try_reserve_exact(self.raw.len())?;
@@ -359,29 +387,29 @@ impl Work {
                 .context("parking adjacent typed overlap")?;
             metadata.push(m);
         }
-        let zones = if let Some(bytes) = &self.buses {
-            parking_inputs::stops::Zones::prepare(
+        let fresh = if let Some(bytes) = parse {
+            Some(parking_inputs::stops::Zones::prepare(
                 &self.index,
                 bytes,
                 self.bytes()
                     .checked_sub(used)
                     .context("parking bus parsed credit")?,
-            )?
-        } else {
-            parking_inputs::stops::Zones::absent(&self.index)
-        };
+            )?)
+        } else { None };
+        let absent = parking_inputs::stops::Zones::absent(&self.index);
+        let zones = fresh.as_ref().or_else(||hit.map(|z| &z.zones)).unwrap_or(&absent);
         let mut neighbors = Neighborhood::new(self.key.tile);
         for m in &metadata {
             neighbors.insert(Neighbor::metadata(m))?;
         }
-        let used = self.used_inputs(&metadata, &zones)?;
+        let used = self.used_inputs(&metadata, zones)?;
         let result = producer::prepare(
             producer::Frame {
                 home: &self.home,
                 index: &self.index,
                 neighbors: &neighbors,
                 posts: &self.posts,
-                zones: &zones,
+                zones,
                 graph_budget: &self.graph,
                 night: self.night,
             },
@@ -401,11 +429,12 @@ impl Work {
             !self.cancelled(),
             "parking prepared Source result cancelled"
         );
-        result
+        Ok((result?, fresh))
     }
     pub fn run(self) -> ResultKind {
         match self.prepare() {
-            Ok(output) => ResultKind::Complete(Completed {
+            Ok((output, fresh_zones)) => ResultKind::Complete(Completed {
+                fresh_zones,
                 key: self.key,
                 home: self.home,
                 posts: self.posts,
@@ -463,6 +492,9 @@ pub(crate) struct Recipe {
     _credit: [Option<TemporaryCpu>; 3],
 }
 impl Completed {
+    pub fn take_zones<T>(&mut self, cache: &sop_world::streaming::Cache<T>) -> Option<Arc<PaidZones>> {
+        PaidZones::retain(cache, self.fresh_zones.take()?)
+    }
     pub fn retain(self) -> Result<Recipe> {
         let Self {
             key,
@@ -470,9 +502,11 @@ impl Completed {
             posts,
             post_stamp,
             output,
+            fresh_zones,
             permit,
             mut extra,
         } = self;
+        drop(fresh_zones);
         let mut credit = [
             Some(
                 Arc::try_unwrap(permit)
@@ -549,6 +583,40 @@ mod worker_invoice_tests{
         assert!(Work::initial_credit(worker,0).is_err(),"qualified384MiB worker cap stays unchanged");
         assert!(checked_loan_bytes([usize::MAX,1],usize::MAX).is_err());
     }
+    #[test]
+    fn production_stop_geometry_reuse_requires_same_cache_index_and_input() {
+        use sop_world::streaming::{Budget, Cache};
+        let root = std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC")
+            .unwrap_or_else(|| format!("{}/../../../public", env!("CARGO_MANIFEST_DIR")).into()))
+            .join("data/praha_now");
+        let raw = std::fs::read(root.join("index.json")).unwrap();
+        let index = Arc::new(MapIndex::decode(&raw).unwrap());
+        let other = Arc::new(MapIndex::decode(&raw).unwrap());
+        let mut input = std::fs::read(root.join("buses.json")).unwrap();
+        let quote = parking_inputs::stops::Zones::preparation_bytes(input.len()).unwrap();
+        let make = || Cache::<()>::new(Budget {tiles:49,jobs:2,cpu_bytes:128*1024*1024,gpu_bytes:1024*1024}).unwrap();
+        let cache = make();
+        let permit = cache.reserve_temporary_cpu(quote).unwrap();
+        let started = std::time::Instant::now();
+        let zones = parking_inputs::stops::Zones::prepare(&index, &input, quote).unwrap();
+        let cold = started.elapsed();
+        assert!(zones.count() > 0);
+        let paid = PaidZones::retain(&cache, zones).unwrap();
+        let started = std::time::Instant::now();
+        assert!(paid.matches(&index, &input, &permit));
+        eprintln!("Prague stops {} cold {:?} authenticated {:?} retained {}B", paid.zones.count(), cold, started.elapsed(), paid.credit.bytes());
+        assert!(!paid.matches(&other, &input, &permit));
+        assert!(!paid.matches(&index, &input, &make().reserve_temporary_cpu(1).unwrap()));
+        input.push(b' ');
+        assert!(!paid.matches(&index, &input, &permit));
+        let in_flight = paid.clone();
+        let charged = paid.credit.bytes();
+        drop(paid);
+        assert_eq!(cache.counts().cpu_bytes, quote + charged);
+        drop(in_flight);
+        assert_eq!(cache.counts().cpu_bytes, quote);
+    }
+
     #[test]
     fn actual_private_parking_homes_survive_credit_retry_and_reject_obsolete_completion(){
         use sop_world::{AssetSource,tile_job::TileBytes,tile_sources::TileSources,streaming::{Budget,Cache,Demand,Ticket}};

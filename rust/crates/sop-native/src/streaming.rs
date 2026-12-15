@@ -287,6 +287,9 @@ impl Streaming {
     }
     pub(crate) fn parking_should_yield(&self)->bool{self.required_source_cpu_wait()||self.worker_pool.priority()}
     pub(crate) fn parking_cpu_donor_should_yield(&self,held_fixed:bool,paused_parking:bool)->bool{worker_pool::yield_parking_for_cpu_donor(&self.cache,held_fixed,paused_parking)}
+    pub(crate) fn parking_cache_spare(&self) -> bool {
+        !self.memory.pressure() && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES
+    }
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn parking_credit(&mut self, ticket: Ticket, bytes: usize, live: bool, physics_jobs: usize) -> Option<Arc<sop_world::streaming::TemporaryCpu>> {

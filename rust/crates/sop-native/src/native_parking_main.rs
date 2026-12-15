@@ -29,6 +29,7 @@ pub(super) struct State {
     pub(super) candidate: Option<Box<Candidate>>,
     pub live: Option<Box<native_parking_registry::Registry>>,
     placement: Option<PlacementOwner>,
+    zones: Option<Arc<native_parking_job::PaidZones>>,
     placement_pending: Option<(u64, Weak<sop_world::MapIndex>)>,
     serial: u64,
     pub(super) live_mode:bool,
@@ -423,6 +424,7 @@ impl App {
         let mut bytes = Work::initial_credit(home_bytes, post_bytes)?;
         let assets = stream.parking_source();
         if assets.dynamic_country().is_some() && assets.needs_country_worker(ticket.tile) { bytes = bytes.max(sop_world::tile_job::physics_budget::WORKER_BYTES); }
+        if !stream.parking_cache_spare() { self.parking.zones = None; }
         let Some(permit) = stream.parking_credit(ticket, bytes, live, self.physics.pending_jobs()) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(false); };
         let prepared = stream.cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
         let home = if live{Home::pin(stream.index(),ticket,prepared,home_bytes)?}else{Home::pin_pristine(stream.index(), epoch, ticket, prepared, home_bytes)?};
@@ -432,8 +434,9 @@ impl App {
             #[cfg(feature="rapier-physics")] stream,
             wire_receipt: &wires, signals: self.signal_head_placement.as_ref(), stops };
         let snapshot = context.snapshot(post_bytes)?;
-        let work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
+        let mut work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
+        work.zones = self.parking.zones.clone();
         cohort.begin(&work, stream.index())?;self.parking.serial=work.key.serial;
         // The SAME claim now spans the asynchronous read, MoreCredit retries
         // and actual registry publication. A funded worker is not publication.
@@ -453,7 +456,7 @@ impl App {
             let _ = proxy.send_event(Event::ParkingReady(Box::new(result)));
         });
     }
-    pub(super) fn parking_finished(&mut self, result: ResultKind) -> Result<()> {
+    pub(super) fn parking_finished(&mut self, mut result: ResultKind) -> Result<()> {
         let (Some(stream), Some(cohort), Some(source)) = (&self.streaming, &mut self.parking.cold, &self.parking.placement) else { return Ok(()); };
         // An already queued completion may outlive cancel/reset or a newer
         // constructor. Reject it before consulting CURRENT placement/Worlds.
@@ -461,6 +464,12 @@ impl App {
         let current = if let ResultKind::Complete(done) = &result {
             parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?, done)?
         } else { None };
+        if current == Some(true) && stream.parking_cache_spare()
+            && let ResultKind::Complete(done) = &mut result
+            && let Some(zones) = done.take_zones(&stream.cache)
+        {
+            self.parking.zones = Some(zones);
+        }
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
         // A measured loan increase need not wait for the next redraw/input.
         // Leave priority, stale homes and pressure to the regular poll path.

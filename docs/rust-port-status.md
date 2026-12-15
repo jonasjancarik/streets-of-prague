@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R644 Reuse authenticated bus stop geometry across parking jobs (15 Dec 2026)
+
+Parking jobs were decoding the entire Prague bus timetable for each new home. Keep one paid immutable stop-zone table. Each worker reads the current source, checks the same map, memory ledger and full SHA-256, and uses the original parse on any miss. Absence, cancellation, publication and traffic ordering remain independent. Pressure or insufficient spare worker room drops the optional owner. Worker loans stay charged through the last reference.
+
+31 parking and worker tests passed plus strict native checks. Actual Prague 1,586,648 bytes and 7205 stops, 346048 bytes retained. One scratch run measured 55.51 ms cold vs 0.426 ms authenticating in-memory bytes, excluding disk. Changed input, map and ledger rejected. No optimized speedup or resolution of the Auto hold claimed.
+
 ## R643 Cover production house labels and record the R642 journeys (15 Dec 2026)
 
 R642 576db7965 opt3 08631ce6, full 18 families and eight banks. [Ultra rain and snow](evidence/rust-rapier-r2-smoke/1797354506286-33272/result.json) passed with recovery. Reviewed overhead, street and Eye views. Crossings read clearly in rain, washed out in snow. Vehicle bands and ground-floor strips remain. R626 stays delivered.
