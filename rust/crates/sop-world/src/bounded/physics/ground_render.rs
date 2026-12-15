@@ -1,6 +1,8 @@
 //! Render-only variation of the existing Source ground producer. Never emits
 //! Collector triangles or changes any sampler, cell, level or support owner.
 use super::*;
+mod seams;
+pub(super) use seams::Street;
 use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side};
 // The final argument is the actual live kernel/cache capacity at emission,
 // prepaid beside display old/new growth and the render witness lookup/growth.
@@ -45,14 +47,14 @@ impl GroundPicture {
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,None,cancel,work,&mut|t,_,held|emit(t,held))
+        self.finish_attributed(world,input,cache,None,None,cancel,work,&mut|t,_,held|emit(t,held))
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,Some(extra),cancel,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
+        self.finish_attributed(world,input,cache,Some(extra),None,cancel,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
     }
     #[allow(clippy::too_many_arguments)]
-    fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
+    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
         let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
@@ -60,7 +62,7 @@ impl GroundPicture {
         // The existing16MiB mesh ceiling bounds both current+growth allocations;
         // reserve that exact worst construction band BEFORE the kernel allocates.
         let bytes=bytes.checked_sub(32*1024*1024).context("ground batch geometry/display overlap")?;
-        let n=finish(world,input,spacing,bytes,remaining,cache,extra,cancel,emit)?;
+        let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,cancel,emit)?;
         *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
     }
 
@@ -100,7 +102,7 @@ fn seed(world:&World,mut p:[[f64;2];3],available:usize,work_budget:u64,cancel:Op
     let g=prepared.geometry;for ids in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");emit(ids.map(|i|{let p=g.positions[i];[p[0],-p[2],0.]}))?;}Ok(work)
 }
 #[allow(clippy::too_many_arguments)]
-fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
+fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
     spacing.validate()?;ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");
     // Existing shared kernel's128MiB ceiling remains unchanged. This child is
     // additionally capped by the real remaining prepaid Source worker tail.
@@ -156,7 +158,21 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add(index_work)).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
     #[cfg(test)] eprintln!("ground finish actual tile=({},{}),fine={},input={},seed_vertices={},vertices={},indices={},work={},grade={},index={},refine={},cut={},conform={},tail={}",tile.i,tile.j,spacing.fine,input.len(),seed_count,conformed.prepared.geometry.positions.len(),conformed.prepared.geometry.indices.len(),work,grade_work,index_work,refinement_work,cut_work-refinement_work,conformed.prepared.work-cut_work,conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len());
     let emission_held=crate::streaming::checked_bytes([held,conformed.prepared.geometry.retained_bytes(),conformed.sides.as_ref().map_or(0,Vec::capacity)])?;
-    let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),g.extra.as_ref().map(|extra|t.map(|i|extra[i])),emission_held)?;}Ok(work)
+    let g=conformed.prepared.geometry;
+    if g.extra.is_none(){
+        let scratch=available.checked_sub(emission_held).context("ground seam emission overlap")?;
+        if let Some((batch,sett))=street{
+            let total=work.checked_add((g.indices.len()+g.positions.len()) as u64).context("street batch work")?;
+            ensure!(total<=work_budget,"street batch work limit");
+            batch.append(sett,&g,conformed.sides.as_deref(),scratch)?;
+            return Ok(total)
+        }
+        let used=seams::emit(&g,conformed.sides.as_deref(),scratch,work_budget-work,cancel,|_,t,bytes|{
+            emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),None,emission_held+bytes)
+        })?;
+        return Ok(work+used)
+    }
+    for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),g.extra.as_ref().map(|extra|t.map(|i|extra[i])),emission_held)?;}Ok(work)
 }
 
 /// Exact immutable Source footprint AABBs. Existing inclusive rejection,

@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R636 Share draped street vertices across clipped paving and asphalt (15 Dec 2026)
+
+The R309 third-person paving line projected onto a long edge facing independently clipped segments on Praha 52_61. One existing opposite vertex is within 6e-13 m horizontally of that span in f64 but about 0.72 mm off its interpolated height. A second span crossed sett and asphalt materials. Source ground.ts triangulates and subdivides its surfaces. The native visibility subtraction introduced separate cut endpoints. This is a display adaptation. The physical collector and support remain unchanged.
+
+The quality renderer now splits unmatched opposite collinear edges at existing draped vertices on the same terrace before f32 upload, including a common final pass for sett and road. Keeps separate cuts, labels, material order and kerb depth. Scratch, aggregate work and cancellation remain bounded. Scalar kerb faces stay independent. The same production 4/8 fixture projected through pair-third.json changed from 400 to 417 nearby sett/asphalt triangles with no unmatched span in the sampled foreground. This is geometry evidence only. Recheck pair-third and cover-third visually, including eye and overhead, and measure cost in a current player.
+
+Passed ten focused geometry checks, real 53_59 and 55_56 packet checks, three Prague collision/bridge/tunnel checks, 202 native regressions and strict native and shared wasm compilation. No release or visual gate closed.
+
 ## R635 Address remote ground relief and sky view by exact tile coordinates (15 Dec 2026)
 
 The old directory refused coexisting tiles 32 cells apart and stored only ten bits per coordinate. The shared shader and page owner now use exact signed coordinates and bounded linear probing within the same 4096-byte directory. Retirement closes only affected gaps. Digest, generation and texture admission remain mandatory. A directory write is now 16 bytes instead of four.

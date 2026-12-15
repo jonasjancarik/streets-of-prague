@@ -469,6 +469,17 @@ pub(super) struct Ground {
     pub kerb: Mesh,
 }
 impl Ground{
+ fn split_road(&mut self,picture:GroundPicture,fixed:usize,extra:usize)->Result<()>{
+    if crate::pavement_laying::mesh_bytes(&self.road)>=8*1024*1024{
+                ensure!(self.road_parts.len()<9,"Source road family part count");
+                let grow=(self.road_parts.len()+1).checked_mul(std::mem::size_of::<Mesh>()).context("Source road family header growth")?;
+                let held=crate::streaming::checked_bytes([self.road_parts_bytes(),crate::pavement_laying::mesh_bytes(&self.road),crate::pavement_laying::mesh_bytes(&self.terrain),crate::pavement_laying::mesh_bytes(&self.kerb),grow])?;
+                ensure!(held<=RENDER_APPEND_BYTES,"Source road family raw64MiB growth");let _=picture.remaining(fixed.checked_add(held).and_then(|n|n.checked_add(extra)).context("Source road family whole growth")?)?;
+                self.road_parts.try_reserve_exact(1)?;
+                self.road_parts.push(std::mem::take(&mut self.road));
+    }
+    Ok(())
+ }
  pub(super) fn clip_work(&self)->u64{self.work.checked_sub(self.witness_work).expect("witness work belongs to total ground work")}
  pub(super) fn road_parts_bytes(&self)->usize{self.road_parts.capacity()*std::mem::size_of::<Mesh>()+self.road_parts.iter().map(crate::pavement_laying::mesh_bytes).sum::<usize>()}
  pub(super) fn kerb_and_parts_bytes(&self)->usize{crate::pavement_laying::mesh_bytes(&self.kerb)+self.road_parts_bytes()}
@@ -661,22 +672,19 @@ impl World {
         drop(input);
         terrain_picture.remaining(witness.bytes())?.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t,held|terrain_picture.render_witness(&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel))?;
         drop(seeds);
+        let mut street=ground_render::Street::default();
         for (i, (name, p)) in ordered.iter().enumerate() {
+            let joined=quality && matches!(*name,"sett"|"road");
             // Native keeps complete Source material families together. This
             // preserves one layingAngles topology across every pavement/sett
             // family while preventing previous families from filling its16MiB
             // raw display Mesh. All parts stay real paid siblings until stage.
             let native=profile!=crate::ground_work::Profile::Shared;
-            if native&&i>0&&ordered[i-1].0!=*name&&crate::pavement_laying::mesh_bytes(&out.road)>=8*1024*1024{
-                ensure!(out.road_parts.len()<9,"Source road family part count");
-                let grow=(out.road_parts.len()+1).checked_mul(std::mem::size_of::<Mesh>()).context("Source road family header growth")?;
-                let held=crate::streaming::checked_bytes([out.road_parts_bytes(),crate::pavement_laying::mesh_bytes(&out.road),crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb),grow])?;
-                ensure!(held<=RENDER_APPEND_BYTES,"Source road family raw64MiB growth");let _=picture.remaining(fixed.checked_add(held).and_then(|n|n.checked_add(witness.bytes())).context("Source road family whole growth")?)?;
-                out.road_parts.try_reserve_exact(1)?;
-                out.road_parts.push(std::mem::take(&mut out.road));
+            if native&&i>0&&ordered[i-1].0!=*name&&!(joined&&ordered[i-1].0=="sett"){
+                out.split_road(picture,fixed,witness.bytes())?;
             }
             let raw=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb),out.road_parts_bytes()])?;
-            let others=crate::streaming::checked_bytes([fixed,raw])?;
+            let others=crate::streaming::checked_bytes([fixed,raw,street.bytes()])?;
             let _=picture.remaining(others.checked_add(witness.bytes()).context("road witness actual phase")?)?;
             let road_phase=picture.remaining(others)?;
             let road_picture=road_phase;
@@ -740,6 +748,38 @@ impl World {
             .with_context(|| format!("R1 {name} subtraction {i}; prior work={work}, scans={scans}, mask work={}, mask peak={} /8MiB",mask.work(),mask.peak_bytes()))?;
             if work_diagnostics{eprintln!("Source ground work tile=({},{}),surface={name},ordinal={i},input={},scans={scans},prepare={prepare_work},query={},clip_other={},mask_peak={},prior={work}",self.tiles[0].metadata.i,self.tiles[0].metadata.j,input.len(),mask.source_query_work(),mask.work()-prepare_work-mask.source_query_work(),mask.peak_bytes());}
             let mask_work=mask.work();drop(mask);drop(input);
+            if joined {
+                road_picture.capped(road_phase.bytes().checked_sub(witness.bytes()).context("street witness kernel phase")?)
+                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),cancel,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
+                work+=scans+mask_work;
+                if ordered.get(i+1).is_some_and(|(next,_)|matches!(*next,"sett"|"road")){continue;}
+                drop(seeds);
+                let mut family=None;
+                let mut phase=picture.remaining(fixed+raw+street.bytes())?;
+                let mut display=if native{phase.capped(RENDER_APPEND_BYTES-raw)}else{phase};
+                let free=phase.bytes().checked_sub(witness.bytes()+crate::pavement_laying::mesh_bytes(&out.road)).context("street seam workspace")?;
+                street.finish(free,&mut render_work,cancel,|sett,mut t,scratch|{
+                    if family!=Some(sett){
+                        if native&&family.is_some(){
+                            out.split_road(picture,fixed,witness.bytes()+street.bytes()+scratch)?;
+                            let raw=crate::pavement_laying::mesh_bytes(&out.terrain)+crate::pavement_laying::mesh_bytes(&out.kerb)+out.road_parts_bytes();
+                            phase=picture.remaining(fixed+raw+street.bytes())?;
+                            display=phase.capped(RENDER_APPEND_BYTES.checked_sub(raw).context("street display siblings")?);
+                        }
+                        family=Some(sett);
+                        let first=out.road.vertices.len();
+                        out.road.materials.try_reserve(1)?;
+                        out.road.materials.push(crate::MaterialRange{vertices:first..first,family:if sett{crate::MaterialFamily::Setts}else{crate::MaterialFamily::Asphalt}});
+                    }
+                    for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}
+                    let color=if sett{[138,132,122]}else{[98,98,100]}.map(crate::linear);
+                    display.render_witness(&mut out.road,t,color,true,Kind::Road,&mut witness,phase.bytes(),scratch,cancel)?;
+                    out.road.materials.last_mut().context("street range")?.vertices.end=out.road.vertices.len();
+                    Ok(())
+                })?;
+                street=ground_render::Street::default();
+                continue;
+            }
             road_picture.capped(road_phase.bytes().checked_sub(witness.bytes()).context("road witness kernel phase")?).finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t,held|{
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
                 road_picture.render_witness(&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
