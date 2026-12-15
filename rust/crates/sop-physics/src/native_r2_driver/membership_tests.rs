@@ -65,6 +65,71 @@ fn arbitrary_success_and_error_callbacks_keep_complete_plan_and_source_order(){
     assert_eq!(run(Change::Generation,true).result,Err("actual_finite_closure_owner"));
     assert_eq!(run(Change::MutateErr,true).result,Err("actual_source_refusal"));
 }
+fn mixed_roster(count:usize)->Vec<CityVehicle>{
+    let graph=GraphBudget::new(GraphLimits::default());
+    let ids=CityIds::new(&graph,count.max(1)).unwrap();
+    (0..count).map(|i|{
+        let x=(i%32) as f64 * if i<32 {5.}else{14.};
+        let y=(i/32) as f64 * 8.;
+        let mut support=Support::default();
+        support.height=Some(if i%11==7 {12.}else{0.});
+        support.level=Some(0);
+        let mut v=if i%3==2{
+            let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Moto,x,y,0.).unwrap();
+            CityVehicle::from_restored_cycle(&graph,&ids,car,support,"#123456").unwrap()
+        }else{
+            let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),x,y,0.).unwrap();
+            CityVehicle::from_restored_four_wheel(&graph,&ids,car,support,"#123456").unwrap()
+        };
+        v.car.vx=(i%8) as f64 * 4.;
+        v.car.w=(i%5) as f64 * 0.3;
+        if i%7==1 {
+            v.car.origin[2]=if i%2==1 {15.}else{0.};
+            v.car.external_motion=Some(sop_core::driving::ExternalMotion{
+                owner:1,sequence:1,linear_velocity:[-12.,4.,5.],angular_velocity:[1.,2.,3.],
+                wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[false;4],
+                suspension_length:[0.;4],up:1.,sleeping:false,wheel_count:if i%3==2{2}else{4}
+            });
+        }
+        if i%13==6 { v.support.height=None; }
+        v
+    }).collect()
+}
+#[test]
+fn resident_sweeps_match_scalar_order_across_heights_speeds_and_overflow(){
+    let cars=mixed_roster(513);
+    let primary=Car::new(0.,0.,0.);
+    let other=Car::new(35.,0.,0.);
+    for n in [0,1,16,128,512,513]{
+        let sources=||cars[..n].iter().enumerate().map(|(i,vehicle)|ContactCandidate{
+            vehicle,intent:if i%3==0{Some(Intent::Police(Some(Controls{throttle:i as f64/513.,..Default::default()})))}else{None},loose:i%2==0});
+        let run=|cached:bool|{
+            let mut plan=Plan::default();
+            let mut order=Vec::new();
+            for v in cars[..n].iter().skip(11).step_by(7) {
+                let slot=plan.len();plan.values[slot]=Some(Planned{id:v.id(),intent:None});
+            }
+            let select=|plan:&mut Plan,c:ContactCandidate<'_>|->Result<(),&'static str>{
+                let throttle=match c.intent {
+                    Some(Intent::Police(Some(input)))=>Some(input.throttle.to_bits()),
+                    None=>None,
+                    _=>panic!("contact intent changed"),
+                };
+                order.push((c.vehicle.id(),c.loose,throttle));
+                let i=plan.len();
+                plan.values[i]=Some(Planned{id:c.vehicle.id(),intent:None});
+                Ok(())
+            };
+            let primaries=[Some((&primary,0.)),Some((&other,12.))];
+            let owned=Some(cars[17].id());
+            if cached{plan.admit_resident_contacts(sources,owned,primaries,select)}
+            else{plan.admit_contacts(sources,owned,primaries,select)}.unwrap();
+            if n>1 {assert!(!order.is_empty());}
+            (order,plan.ids().collect::<Vec<_>>())
+        };
+        assert_eq!(run(true),run(false),"resident count {n}");
+    }
+}
 #[test]
 fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
     use super::super::{Limits,Scene,R2_OWNER_RECORD_BYTES,NATIVE_R2_PROP_CAPACITY,NATIVE_R2_SOURCE_CHUNKS};

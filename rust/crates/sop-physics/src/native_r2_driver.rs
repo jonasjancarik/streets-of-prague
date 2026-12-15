@@ -132,7 +132,15 @@ fn contact_reachable_with_queries(a: &Car, ah: Option<f64>, b: &Car, bh: Option<
     }
     let (ar, asweep) = contact_envelope(a);
     let (br, bsweep) = contact_envelope(b);
-    let radius = ar + br;
+    swept_contact(a, ah, b, bh, ar + br, legacy_query.then_some(asweep + bsweep))
+}
+
+// The immutable roster already has both swept radii. It needs exactly
+// this 3D test, without the separate parked Source query expansion.
+#[inline]
+fn swept_contact(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>, radius: f64, query: Option<f64>) -> bool {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
     if !radius.is_finite() {
         return false;
     }
@@ -144,8 +152,8 @@ fn contact_reachable_with_queries(a: &Car, ah: Option<f64>, b: &Car, bh: Option<
     let dz = az.zip(bz).map_or(0., |(a, b)| a - b);
     let horizontal = dx * dx + dy * dy;
     if horizontal + dz * dz <= radius * radius { return true; }
-    legacy_query && !sop_core::driving::body_contact::apart(ah, bh)
-        && horizontal <= radius * radius && legacy_query_reachable(a, b, asweep + bsweep)
+    query.is_some_and(|sweep| !sop_core::driving::body_contact::apart(ah, bh)
+        && horizontal <= radius * radius && legacy_query_reachable(a, b, sweep))
 }
 fn legacy_query_reachable(a: &Car, b: &Car, sweep: f64) -> bool {
     use sop_core::driving::body_contact::StandingCapsule;

@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R612 Reuse exact swept motion during native R2 contact expansion (15 Dec 2026)
+
+Cache immutable per-vehicle sweep inputs once per admission, including each primary. Preserve 3D pair math, original order, independent parked obstacle queries and full scalar fallback above 512. Scratch including construction 93,184 B within 96 KiB. Mixed leased Sedan/Moto regression compares IDs, intent, loose state and order with scalar at 0/1/16/128/512/513, including spin, separate floors, absent support and two primaries. Native strict and 15 focused physics checks passed including 1 MiB stack.
+
+Isolated opt3 R611 vs R612 median admission μs over 11 alternating runs of 60 with production Core, synthetic typed rows/seeds 56/15 6.731→3.076, 160/52 44.460→8.170, 300/52 96.503→16.338, 512/80 277.890→42.408. Excludes owner creation and Plan allocation. No live frame claim.
+
+Wider physics initially 158 passed and two stale fixture expectations failed. Independently checked fence identity and direct four-page TriMesh invoices including six fixed fixtures (+33,024 B construction). The district test then exposed the stale unchanged-credit expectation on replacing a full page with a smaller one. Require exactly 33,496 B returned after publication and no refund before it. All 13 pages with 77 grouped colliders plus 17 observed dynamics fit the unchanged 128 ceiling. Both corrected cases and the sweep regression passed together. Eleven opt-in checks passed across runs including the two rerun with signed Újezd inputs and the existing standing funicular receipt. Full production journeys and performance comparison remain open.
+
 ## R611 Route native finger input to live HUD actions and page Metro station lists (15 Dec 2026)
 
 Raw window touches and scripted contacts now reach the same published targets. Metro fares, tabs, trips and skips use Source metro.ts pointerdown. Other row actions validate the finger, current control and owner on release. Map gestures remain separate. Switching from pad-only cards publishes clickable labels before selection. Short Metro lists have native previous and next page controls so a finger can reach stations outside the visible window without purchasing or starting travel. Browser rows unchanged.

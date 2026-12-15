@@ -3,13 +3,19 @@
 //! Arbitrary providers (including observers with side effects) still have
 //! the original streaming API. Large populations use that same full scan.
 use super::{
-    CAPACITY, Car, CityActorId, ContactCandidate, Plan, contact_reachable, membership::Membership,
+    CAPACITY, Car, CityActorId, CityVehicle, ContactCandidate, Intent, Plan, contact_radius,
+    membership::Membership, swept_contact,
 };
 
 const ROWS: usize = 512;
 struct Snapshot<'a> {
-    rows: [Option<ContactCandidate<'a>>; ROWS],
+    // The pair scan needs only owners and radii. Keep bulky controls
+    // out of that scan and recover the original candidate on a hit.
+    vehicles: [Option<&'a CityVehicle>; ROWS],
+    intents: [Option<Intent>; ROWS],
+    loose: [bool; ROWS],
     pending: [u16; ROWS],
+    radii: [f64; ROWS],
 }
 
 // Include stack construction overlap. The original membership charge also
@@ -27,8 +33,8 @@ impl Snapshot<'_> {
     ) -> usize {
         membership.rebuild(plan);
         let mut count = 0;
-        for (i, c) in self.rows[..n].iter().flatten().enumerate() {
-            let id = c.vehicle.id();
+        for (i, c) in self.vehicles[..n].iter().flatten().enumerate() {
+            let id = c.id();
             if Some(id) != owned && !membership.contains(plan, id) {
                 self.pending[count] = i as u16;
                 count += 1;
@@ -53,17 +59,26 @@ impl Plan {
         mut select: impl FnMut(&mut Self, ContactCandidate<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut roster = Snapshot {
-            rows: [None; ROWS],
+            vehicles: [None; ROWS],
+            intents: [None; ROWS],
+            loose: [false; ROWS],
             pending: [0; ROWS],
+            radii: [0.; ROWS],
         };
         let mut n = 0;
         for c in sources() {
             if n == ROWS {
                 return self.admit_contacts(sources, owned, primaries, select);
             }
-            roster.rows[n] = Some(c);
+            // The immutable borrow lasts through every selection callback.
+            // Recompute on the next admission, even for sleeping owners.
+            roster.radii[n] = contact_radius(&c.vehicle.car);
+            roster.vehicles[n] = Some(c.vehicle);
+            roster.intents[n] = c.intent;
+            roster.loose[n] = c.loose;
             n += 1;
         }
+        let primary_sweeps = primaries.map(|p| p.map(|(car, h)| (car, h, contact_radius(car))));
         let mut membership = Membership::ZERO;
         let mut pending = roster.refresh(self, &mut membership, owned, n);
         let mut planned = self.len();
@@ -79,30 +94,50 @@ impl Plan {
                 let id = self.values[pass - 1]
                     .ok_or("actual_finite_closure_order")?
                     .id;
-                Some(
-                    roster.rows[..n]
-                        .iter()
-                        .flatten()
-                        .find(|c| c.vehicle.id() == id)
-                        .ok_or("actual_finite_closure_owner")?
-                        .vehicle,
-                )
+                let row = roster.vehicles[..n]
+                    .iter()
+                    .position(|c| c.is_some_and(|c| c.id() == id))
+                    .ok_or("actual_finite_closure_owner")?;
+                Some((roster.vehicles[row].unwrap(), roster.radii[row]))
             };
             let mut cursor = 0;
             while cursor < pending {
                 let row = roster.pending[cursor];
-                let candidate = roster.rows[usize::from(row)].unwrap();
-                let v = candidate.vehicle;
+                let i = usize::from(row);
+                let radius = roster.radii[i];
+                let v = roster.vehicles[i].unwrap();
                 let reachable = match finite {
-                    None => primaries.into_iter().flatten().any(|(car, height)| {
-                        contact_reachable(car, Some(height), &v.car, v.support.height)
-                    }),
-                    Some(f) => {
-                        contact_reachable(&f.car, f.support.height, &v.car, v.support.height)
-                    }
+                    None => primary_sweeps
+                        .into_iter()
+                        .flatten()
+                        .any(|(car, height, r)| {
+                            swept_contact(
+                                car,
+                                Some(height),
+                                &v.car,
+                                v.support.height,
+                                r + radius,
+                                None,
+                            )
+                        }),
+                    Some((f, r)) => swept_contact(
+                        &f.car,
+                        f.support.height,
+                        &v.car,
+                        v.support.height,
+                        r + radius,
+                        None,
+                    ),
                 };
                 if reachable {
-                    select(self, candidate)?;
+                    select(
+                        self,
+                        ContactCandidate {
+                            vehicle: v,
+                            intent: roster.intents[i],
+                            loose: roster.loose[i],
+                        },
+                    )?;
                     pending = roster.refresh(self, &mut membership, owned, n);
                     planned = self.len();
                     cursor = roster.pending[..pending].partition_point(|i| *i <= row);

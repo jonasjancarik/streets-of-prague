@@ -608,6 +608,7 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
     let mut leaf_storage = 0;
     let mut old_north = None;
     let mut historical = 0;
+    let mut fixed = [0usize; 6];
     let mut home = None;
     for id in [
         TileId(52, 61),
@@ -620,6 +621,7 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
         let stats = cooked.stats();
         historical += stats.construction_reservation_bytes;
+        assert_eq!(cooked.colliders.len(),source.layers().iter().filter(|l|l.role()==Role::Solid).count());
         let mut measured = 0;
         for (collider, layer) in cooked
             .colliders
@@ -635,6 +637,13 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
             }
             let getter = mesh.total_memory_size() + 4096;
             let missing = cook::unreported_leaf_storage(layer.triangles().len()).unwrap();
+            if layer.provenance() == sop_world::physics_source::Provenance::FixedFurniture {
+                let v = mesh.vertices().len();
+                let t = mesh.indices().len();
+                for (sum,value) in fixed.iter_mut().zip([1,v,t,4096+48*v+256*t,getter,missing]) {
+                    *sum += value;
+                }
+            }
             historical_getter += getter;
             leaf_storage += missing;
             measured += getter + missing;
@@ -661,14 +670,17 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
             old_north = Some(tile);
         }
     }
+    // Keep the original four-tile invoice exact. The additional six
+    // fixed fixtures form three separately cooked, fully charged layers.
+    assert_eq!(fixed, [3,48,72,33_024,25_368,576]);
     assert_eq!(
-        historical, 117_982_544,
+        historical, 117_982_544 + fixed[3],
         "current four production tiles, complete construction quote"
     );
-    assert_eq!(leaf_storage, 3_113_328);
+    assert_eq!(leaf_storage, 3_113_328 + fixed[5]);
     let retained = scene.status().shape_reservation_bytes;
     assert_eq!(
-        historical_getter, 69_967_720,
+        historical_getter, 69_967_720 + fixed[4],
         "current four production tiles, topology before leaf storage"
     );
     assert_eq!(
@@ -1053,7 +1065,7 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
         let smooth=matches!(kind,sop_world::physics_source::Kind::Kerb|sop_world::physics_source::Kind::Road);
         use rapier3d_f64::parry::shape::TriMeshFlags;
         assert_eq!(mesh.flags(),if smooth{TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED}else{TriMeshFlags::empty()});
-        let mut v=0;let mut t=0;let mut count=0;let mut parapet=false;
+        let mut v=0;let mut t=0;let mut count=0;let mut parapet=false;let mut fence=false;
         while v<mesh.vertices().len(){
             let layer=layers.next().expect("group must not add geometry");count+=1;
             let [e,n,h]=layer.origin();assert_eq!(collider.translation().to_array().map(f64::to_bits),[e,h,-n].map(f64::to_bits));
@@ -1063,6 +1075,7 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
             for (actual,triangle) in mesh.indices()[t..t+layer.triangles().len()].iter().zip(layer.triangles()){
                 assert_eq!(*actual,triangle.map(|i|i+v as u32));
             }
+            fence|=layer.provenance()==Provenance::MappedFence;
             parapet|=layer.provenance()==Provenance::BridgeGroundParapet;
             v+=layer.positions().len();t+=layer.triangles().len();
         }
@@ -1074,6 +1087,12 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
             if kind==sop_world::physics_source::Kind::Kerb && source.tile()==TileId(52,58){assert_lidicka_kerb(mesh,collider.translation().to_array());}
         }
         if parapet{assert_eq!(count,1);assert_eq!(collider.user_data,super::bridge_opening::parapet_tag(source.tile()));assert_eq!(collider.active_hooks(),rapier3d_f64::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS);}
+        else if fence{
+            assert_eq!(count,1);
+            assert_eq!(collider.user_data,super::fences::TAG);
+            assert!(collider.active_hooks().is_empty());
+            assert_eq!(t,4*source.world().fence_sections.get().unwrap().sections().len());
+        }
         else{assert_eq!(collider.user_data,0);assert!(collider.active_hooks().is_empty());}
         groups+=1;
     }
@@ -1203,7 +1222,12 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
     let tile=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let source=tile.physics.as_ref().unwrap().as_ref().unwrap();let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();
     drop(worker);worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();let key=cache.begin_replacement(old,0).unwrap();let next=key.next();scene.expect(2,next).unwrap();
     assert!(matches!(scene.can_install(2,next,&cooked),Err(Error::Limit)),"unbacked old+candidate physical overlap still refuses");
-    let old_handles=scene.chunks.iter().find(|c|c.ticket==old).unwrap().colliders.clone();let shapes=scene.status().shape_reservation_bytes;let supplement=scene.supplementary_shape_bytes();
+    // This replacement lacks the district's optional layers. Only the exact
+    // old-minus-new shape difference is refundable, and only on publication.
+    let old_chunk=scene.chunks.iter().find(|c|c.ticket==old).unwrap();
+    let refund=old_chunk.bytes.checked_sub(cooked.shape_bytes).unwrap();
+    assert_eq!(refund,33_496);
+    let old_handles=old_chunk.colliders.clone();let shapes=scene.status().shape_reservation_bytes;let supplement=scene.supplementary_shape_bytes();
     let mut token=cache.prepare_reserved_replacement(&key,tile.cpu_budget_bytes,0,&mut worker).unwrap();let (_,backing)=token.staging();assert_eq!(scene.staged_shape_supplement(2,next,&cooked,&backing).unwrap(),0);
     // Deliberately substitute a REAL foreign Cache receipt; keep the genuine
     // old receipt alive locally so no live geometry is ever refunded early.
@@ -1212,7 +1236,8 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
 
     assert!(old_handles.iter().all(|h|scene.backend.world.colliders.contains(*h)));assert_eq!(scene.status().shape_reservation_bytes,shapes);
     scene.prepare_install_staged_funded(2,next,cooked,backing,None).unwrap().publish();token.publish(tile);*published.last_mut().unwrap()=next;
-    assert_eq!(scene.supplementary_shape_bytes(),supplement);assert!(old_handles.iter().all(|h|!scene.backend.world.colliders.contains(*h)),"old colliders genuinely removed at publication");
+    assert_eq!(scene.status().shape_reservation_bytes,shapes-refund);
+    assert_eq!(scene.supplementary_shape_bytes(),supplement-refund);assert!(old_handles.iter().all(|h|!scene.backend.world.colliders.contains(*h)),"old colliders genuinely removed at publication");
     // R214a crossed installation then waited forever at the same exact limit.
     // Real configured R2 birth consumes its ALREADY reserved primitive bank.
     let before_birth=scene.status().shape_reservation_bytes;scene.prepare_r2_original(2,None,&actors::Inputs::default()).unwrap();assert_eq!(scene.status().shape_reservation_bytes,before_birth);
