@@ -65,8 +65,16 @@ impl App {
                 },
                 &mut |placed| match placed.key.render_key() {
                     Ok(key) if self.signal_head_instances.len() < MAX_HEADS => {
+                        let delta=match stream.signal_delta(u64::from(self.scene_epoch),&self.physics,placed.pole) {
+                            Ok(d)=>d,
+                            Err(e)=>{key_error=Some(e); return;}
+                        };
+                        let root=delta.map_or(placed.root,|d| {
+                            (glam::DMat4::from_cols_array_2d(&d)*glam::DMat4::from_cols_array_2d(&placed.root)).to_cols_array_2d()
+                        });
                         self.signal_head_instances.push(Instance {
-                            root: placed.root,
+                            root,
+                            down: delta.is_some(),
                             phase: placed.phase,
                             walk: placed.walk,
                             key,

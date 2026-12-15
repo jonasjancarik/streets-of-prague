@@ -4,6 +4,7 @@ struct SignalCue { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
 fn signal_uv(v:u32)->vec2<f32>{return array<vec2<f32>,6>(vec2(0.,1.),vec2(0.,0.),vec2(1.,1.),vec2(0.,0.),vec2(1.,0.),vec2(1.,1.))[v];}
 @vertex fn vs_signal_glow(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->SignalCue{
  let head=view.controls.x+i;let pose=poses[head];let go=pose.flags.x==0u;let uv=signal_uv(v);
+ if(pose.flags.z!=0u){return SignalCue(vec4(2.,2.,2.,1.),uv,vec3(0.));}
  let up=select(2.44,2.16,go)+.2;
  let centre=pose.relative*vec4(0.,up,.21,1.);
  // The round cue lies in WORLD xz, not in the head's rotated local plane.
@@ -13,6 +14,7 @@ fn signal_uv(v:u32)->vec2<f32>{return array<vec2<f32>,6>(vec2(0.,1.),vec2(0.,0.)
 @vertex fn vs_signal_flare(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->SignalCue{
  let pose=poses[i];let phase=pose.flags.x;let lamp=select(select(0u,1u,phase==1u||phase==3u),2u,phase==0u);
  let up=2.85-.3*f32(lamp);let uv=signal_uv(v);let along=1.-uv.y;
+ if(pose.flags.z!=0u){return SignalCue(vec4(2.,2.,2.,1.),uv,vec3(0.));}
  let p=vec3((uv.x-.5)*1.2,up-along*(up-.05),.5+along*2.2);
  var o:SignalCue;o.clip=view.projection*pose.relative*vec4(p,1.);o.uv=uv;o.color=materials.on[2u-lamp].rgb;return o;
 }

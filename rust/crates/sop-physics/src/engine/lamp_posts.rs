@@ -459,7 +459,7 @@ pub(super) fn standing_contact(
         return Ok(None);
     }
     let Some(mut contact) = backend
-        .standing_contact(car, prop.body)
+        .post_contact(car, prop.body)
         .map_err(|_| Error::BackendAt("lamp post standing witness"))?
     else {
         return Ok(None);

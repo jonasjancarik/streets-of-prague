@@ -4155,7 +4155,8 @@ impl App {
             }Ok(())
         })?;
         #[cfg(feature="rapier-physics")]
-        self.physics.with_sign_post_knocks(u64::from(self.scene_epoch),|_,hit|{use native_physics::sign_posts::Kind;match hit.kind{Kind::Detachment|Kind::Landing=>{let post=hit.source().context("actual Source sign audio lifetime")?;anyhow::ensure!(!post.fixed(),"fixed gantry cannot emit sign-fall audio");let k=post.key();events.sign_post_knock(audio::crash::SignInput{key:audio::crash::SignKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],mesh:post.mesh(),part:post.part(),digest:k.source},speed:hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},mass:hit.mass,x:hit.point[0],y:-hit.point[2]},board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
+        self.physics.with_sign_post_knocks(u64::from(self.scene_epoch),|_,hit|{use native_physics::sign_posts::Kind;match hit.kind{Kind::Detachment|Kind::Landing=>{let post=hit.source().context("actual Source sign audio lifetime")?;anyhow::ensure!(!post.fixed(),"fixed gantry cannot emit sign-fall audio");if post.signal_id().is_some() && hit.kind==Kind::Detachment {return Ok(());} // signals.ts launches silently. The car already owns the Post impact.
+            let k=post.key();events.sign_post_knock(audio::crash::SignInput{key:audio::crash::SignKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],mesh:post.mesh(),part:post.part(),digest:k.source},speed:hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},mass:hit.mass,x:hit.point[0],y:-hit.point[2]},board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;
             scatter(hit.point,hit.speed*if hit.kind==Kind::Detachment{0.6}else{1.},true);
         },Kind::Contact=>{}}Ok(())})?;
         #[cfg(feature="rapier-physics")]
@@ -7981,7 +7982,16 @@ impl App {
             let _sign_phase = native_cpu_phase("extract_road_signs");
             let stops=self.stop_bank.post_sources(self.departures.prepared.as_ref(),self.departures_catalog,
                 &self.stop_waiting,self.tram_service.owner.as_ref(),sop_world::timetables::buses::StopView::from_city(self.street_lamps.city_view(self.scene_epoch,camera,250.)))?;
-            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street,held_start_preview,stops).err();
+            if let (Some(source),Some(mvp))=(self.traffic_signals.source(),self.mvp.as_ref()) {
+                let graph=&stream.navigation.drive;
+                if self.signal_head_placement.is_none() {
+                    self.signal_head_placement=Some(native_signal_placement::State::new(source.clone(),stream.index(),graph)?);
+                }
+                let placement=self.signal_head_placement.as_mut().unwrap();
+                placement.sync_graph(graph,stream.navigation.revision())?;
+                placement.prepare_parking_region(&streaming::GroundView::new(&mvp.world,Some(stream)),[f64::NEG_INFINITY,f64::NEG_INFINITY,f64::INFINITY,f64::INFINITY])?;
+            }
+            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street,held_start_preview,stops,self.signal_head_placement.as_ref()).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
             return source_error.map_or(Ok(()),Err);

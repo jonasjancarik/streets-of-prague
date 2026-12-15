@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R628 Share physical signal poles across car and pedestrian heads (15 Dec 2026)
+
+Source signals.ts now owns one native pole per 0.4 m rounded cell until the final graph head retires. Unresolved pavement holds nearby physical admission. The existing sign transaction installs one 80 kg Rapier body. Both kinds of head follow its double precision displacement, with dark lamps and no overview cues. Policy phases stay live. Parking excludes fallen posts from standing obstacles. The launch uses keep 0.5 for impulse and spin, no second sign-fall sound, and mass-scaled landing audio.
+
+Physical adaptation on Praha 52_58, edge 13090628775>13094018301>0. Three of five fast approaches originally stopped against the upright pole. At 13.175 m/s Rapier resolved 5.287 mm of positive separation before the overlap-only fixing test fired. Sign, lamp and wire fixings now accept an approaching shape cast within the solver prediction margin and this tick, still requiring the original side normal and closing threshold. Five strikes detached once on the same body, a slow hit held and a passing car missed. Six real sign cases, lamp, wire and impulse passed. Three placement and five renderer checks passed including shader validation and rejection of nonrigid transforms. Strict native and Wasm passed. Integrated contacts, audio, live head shading, graph churn and capacity under city load remain open.
+
 ## R627 Promote the R626 native preview and record live journey limits (15 Dec 2026)
 
 R626 replaces R520 in .codex-attachments/play-native.ps1. R520 preserved by native-playable-build-r520.json. Verified all 18 families and eight banks including r548 stops. Ordinary unmuted Windows Continue, F5, H twice, map and Back, Alt+F4, exit 0. Last observed 940 steps, Source validated separate manual and auto saves. Summer Wenceslas guide 1797346065426-11480 passed recovery and departure in two processes. Eye and overhead inspected. No audio-device or full-product acceptance.

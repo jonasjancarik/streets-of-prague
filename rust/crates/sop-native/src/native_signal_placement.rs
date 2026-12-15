@@ -1,6 +1,6 @@
 //! Source signal add/forget/gather on actual live graph owners. No render, posts,
 //! replacement world, file IO or phase clock is created here.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use glam::{DMat4, DVec3};
 use sop_core::{
     network::{DriveEdge, DriveGraph, Polyline, offset_line},
@@ -9,6 +9,44 @@ use sop_core::{
 };
 use sop_world::{MapIndex, signals::Source};
 use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+use sop_world::traffic_signs::post::SignalPole;
+
+// signals.ts poleAt: the first pole survives removal of its own head
+// until the last car or pedestrian head in this cell has gone.
+const POLE_BYTES: usize = 192; // BTree keys, values, links and allocator
+#[derive(Default)]
+struct Poles {
+    cells: BTreeMap<[i32; 2], (SignalPole, usize)>,
+    next: u32,
+}
+fn cell(point: [f64; 2]) -> [i32; 2] {
+    point.map(|v| (v / 0.4 + 0.5).floor() as i32)
+}
+impl Poles {
+    fn bind(&mut self, h: &mut Head) -> Result<()> {
+        if h.road || h.pole.is_some() { return Ok(()); }
+        let entry = match self.cells.entry(cell(h.point)) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => {
+                let id = self.next;
+                self.next = id.checked_add(1).context("signal pole serial exhausted")?;
+                e.insert((SignalPole {id, point:h.point, bridge:h.bridge}, 0))
+            }
+        };
+        entry.1 += 1;
+        h.pole = Some(entry.0.id);
+        Ok(())
+    }
+    fn release(&mut self, h: &Head) {
+        if let Some(id) = h.pole {
+            let key = cell(h.point);
+            let entry = self.cells.get_mut(&key).expect("bound signal pole");
+            debug_assert_eq!(id,entry.0.id);
+            entry.1 -= 1;
+            if entry.1 == 0 { self.cells.remove(&key); }
+        }
+    }
+}
 const MAX_HEADS: usize = 65_536;
 const MAX_EDGES: usize = 32_768;
 const MAX_WORK: usize = 1_000_000;
@@ -35,6 +73,7 @@ impl HeadKey {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
+    pub pole: u32,
     pub root: [[f64; 4]; 4],
     pub phase: Light,
     pub walk: bool,
@@ -62,6 +101,7 @@ pub struct Status {
 }
 #[derive(Clone, Copy)]
 struct Head {
+    pole: Option<u32>,
     key: HeadKey,
     point: [f64; 2],
     heading: f64,
@@ -76,6 +116,7 @@ struct Near {
     root: Option<[[f64; 4]; 4]>,
 }
 pub struct State {
+    poles: Poles,
     source: Arc<Source>,
     edges: BTreeMap<u64, Arc<DriveEdge>>,
     heads: Vec<Head>,
@@ -117,7 +158,7 @@ impl State {
             head_cap <= MAX_HEADS && edge_cap <= MAX_EDGES,
             "signal placement counts"
         );
-        let bytes=size_of::<Self>()+head_cap*2*size_of::<Head>()+edge_cap*(size_of::<Arc<DriveEdge>>()+128)+MAX_DRAW*(size_of::<Near>()+size_of::<Placed>())+64;
+        let bytes=size_of::<Self>()+head_cap*(2*size_of::<Head>()+POLE_BYTES)+edge_cap*(size_of::<Arc<DriveEdge>>()+128)+MAX_DRAW*(size_of::<Near>()+size_of::<Placed>())+64;
         let memory=graph.budget().reserve_memory(bytes)?;
         let mut heads = Vec::new();
         heads.try_reserve_exact(head_cap)?;
@@ -130,6 +171,7 @@ impl State {
         let mut outputs = Vec::new();
         outputs.try_reserve_exact(MAX_DRAW)?;
         let state = Self {
+            poles: Poles::default(),
             source,
             edges: BTreeMap::new(),
             heads,
@@ -173,7 +215,11 @@ impl State {
                 .get(&edge.raw().id)
                 .is_some_and(|live| Arc::ptr_eq(live, edge))
         });
-        self.heads.retain(|h| self.edges.contains_key(&h.key.edge));
+        self.heads.retain(|h| {
+            let keep = self.edges.contains_key(&h.key.edge);
+            if !keep { self.poles.release(h); }
+            keep
+        });
         self.near.clear();
         self.outputs.clear();
         self.dirty = true;
@@ -233,6 +279,7 @@ impl State {
             if let Some(w) = walks {
                 for (ordinal, h) in w.heads.iter().enumerate() {
                     self.staging.push(Head {
+                        pole: None,
                         key: HeadKey {
                             edge: id,
                             walk: true,
@@ -254,6 +301,7 @@ impl State {
                 let p = line.at(line.length() - c.stop);
                 for ordinal in 0..c.poles.len().max(1) {
                     self.staging.push(Head {
+                        pole: None,
                         key: HeadKey {
                             edge: id,
                             walk: false,
@@ -281,6 +329,8 @@ impl State {
             self.edges.insert(e.serial().0, e);
         }
         if !self.staging.is_empty() {
+            ensure!(self.poles.next.checked_add(self.staging.len() as u32).is_some(), "signal pole serial exhausted");
+            for head in &mut self.staging { self.poles.bind(head)?; }
             self.heads.append(&mut self.staging);
             self.dirty = true;
         }
@@ -301,10 +351,14 @@ impl State {
                 self.dirty = true;
             }
         }
-        self.heads.retain(|h| self.edges.contains_key(&h.key.edge));
+        self.heads.retain(|h| {
+            let keep = self.edges.contains_key(&h.key.edge);
+            if !keep { self.poles.release(h); }
+            keep
+        });
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + (self.heads.capacity()+self.staging.capacity())*size_of::<Head>()
+        size_of::<Self>() + self.head_cap*POLE_BYTES + (self.heads.capacity()+self.staging.capacity())*size_of::<Head>()
             + self.staged_edges.capacity()*size_of::<Arc<DriveEdge>>()
             // Conservative BTreeMap node/control/allocator reservation, not the
             // already-charged graph edge allocations or shared Source table.
@@ -331,19 +385,36 @@ impl State {
     /// as an absent post by cold parked-car placement.
     pub(crate) fn prepare_parking_region(&mut self,ground:&impl Ground,bounds:[f64;4])->Result<bool>{
         let mut effort=0;let mut ready=true;
-        for h in &mut self.heads{if h.point[0]>=bounds[0]&&h.point[0]<=bounds[2]&&h.point[1]>=bounds[1]&&h.point[1]<=bounds[3]{ready&=resolve_road(h,ground,&mut effort)?;}}
+        for h in &mut self.heads{if h.point[0]>=bounds[0]&&h.point[0]<=bounds[2]&&h.point[1]>=bounds[1]&&h.point[1]<=bounds[3]{ready&=resolve_road(h,ground,&mut effort)?; self.poles.bind(h)?;}}
         Ok(ready)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn unresolved_contact(&self, query:impl Fn([f64;3],bool)->bool)->bool {
+        // resolve_road can leave the original point or shift by 1..16.5 m.
+        self.heads.iter().filter(|h|h.road).any(|h|{
+            let (s,c)=h.heading.sin_cos();
+            (0..=33).any(|i| {
+                let d=f64::from(i)*0.5;
+                query([h.point[0]+s*d,0.,-h.point[1]+c*d],false)
+            })
+        })
     }
     pub(crate) fn parking_recipe_count_bound(&self)->usize{self.heads.len()}
     pub(crate) fn parking_recipe_owns(&self,index:&Arc<MapIndex>)->bool{self.source.owns(index)}
-    pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2]))->Result<()>{
-        for (i,h) in self.heads.iter().enumerate(){
-            if h.point[0]<bounds[0]||h.point[0]>bounds[2]||h.point[1]<bounds[1]||h.point[1]>bounds[3]{continue;}
-            ensure!(!h.road,"parking actual signal pole pavement preparing");
-            let key=h.point.map(|v|(v/0.4+0.5).floor());
-            if self.heads[..i].iter().any(|old|!old.road&&old.point.map(|v|(v/0.4+0.5).floor())==key){continue;}
-            visit(h.point);
-        }Ok(())
+    pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2],u32))->Result<()>{
+        ensure!(!self.heads.iter().any(|h|h.road && inside(h.point,bounds)), "parking actual signal pole pavement preparing");
+        for (p,_) in self.poles.cells.values() {
+            if inside(p.point,bounds) { visit(p.point,p.id); }
+        }
+        Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn signal_posts(&self) -> (&Source,impl Iterator<Item=SignalPole> + '_) {
+        (&self.source,self.poles.cells.values().map(|(p,_)|*p))
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn owns_pole(&self,point:[f64;2],id:u32)->bool {
+        self.poles.cells.get(&cell(point)).is_some_and(|(p,_)|p.id==id)
     }
     pub fn status(&self) -> Status {
         Status {
@@ -400,6 +471,7 @@ impl State {
                         continue;
                     }
                     if !resolve_road(h,ground,&mut effort)?{self.status.pending_road+=1;continue;}
+                    self.poles.bind(h)?;
                     if (h.point[0] - x).abs() >= r
                         || (h.point[1] - y).abs() >= r
                         || self.near.len() == MAX_DRAW
@@ -468,6 +540,7 @@ impl State {
                 .catalogue()
                 .light(h.junction, h.phase, view.clock_t)?;
             self.outputs.push(Placed {
+                pole: h.pole.context("signal head missing pole")?,
                 root,
                 phase,
                 walk: h.key.walk,
@@ -483,9 +556,46 @@ impl State {
     }
 }
 
+fn inside([x,y]:[f64;2],b:[f64;4])->bool {
+    x>=b[0] && y>=b[1] && x<=b[2] && y<=b[3]
+}
 fn resolve_road(h:&mut Head,ground:&impl Ground,effort:&mut usize)->Result<bool>{
     if !h.road{return Ok(true);}
     let(nx,ny)=(h.heading.sin(),-h.heading.cos());let mut last=-1.;let mut s=0.;
     while s<16.&&s-last<=4.{work(effort,1)?;match ground.road_at(h.point[0]+nx*s,h.point[1]+ny*s){Some(true)=>last=s,Some(false)=>{},None=>return Ok(false),}s+=0.5;}
     if last>=0.{h.point[0]+=nx*(last+1.);h.point[1]+=ny*(last+1.);}h.road=false;Ok(true)
+}
+
+#[cfg(test)]
+mod pole_tests {
+    use super::*;
+    #[test]
+    fn first_support_survives_its_head_and_retires_only_after_last_reference() {
+        let mut poles = Poles::default();
+        let mut car = Head {
+            key: HeadKey {edge:1,walk:false,ordinal:0},
+            point:[-0.2,0.19], heading:0.,bridge:true,junction:0,phase:0,road:false,pole:None,
+        };
+        let mut walk = Head {
+            key: HeadKey {edge:2,walk:true,ordinal:0},
+            point:[0.18,-0.1],bridge:false,..car
+        };
+        let mut other = Head {point:[-0.201,0.19], road:true,..car};
+        poles.bind(&mut car).unwrap();
+        poles.bind(&mut walk).unwrap();
+        poles.bind(&mut walk).unwrap();
+        poles.bind(&mut other).unwrap();
+        assert_eq!(other.pole,None);
+        assert_eq!(car.pole,walk.pole);
+        assert_eq!(poles.cells.len(),1);
+        poles.release(&car);
+        let (p,n) = poles.cells[&[0,0]];
+        assert_eq!((p.point,p.bridge,n),(car.point,true,1));
+        other.road=false;
+        poles.bind(&mut other).unwrap();
+        assert_ne!(other.pole,walk.pole);
+        poles.release(&walk);
+        poles.release(&other);
+        assert!(poles.cells.is_empty());
+    }
 }

@@ -8,7 +8,7 @@ impl Post {
     }
 
     pub fn radius(&self) -> f64 {
-        if self.is_stop() { 0.25 } else { 0.5 }
+        if self.signal_id().is_some() { 0.1 } else if self.is_stop() { 0.25 } else { 0.5 }
     }
 
     pub fn stop_reservation_bytes() -> usize {

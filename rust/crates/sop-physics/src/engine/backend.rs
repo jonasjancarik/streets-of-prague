@@ -96,20 +96,35 @@ impl Backend {
     /// PhysicsWorld here: it consumes modified-body/type/enable flags without
     /// registering those bodies in PhysicsPipeline's active islands.
     pub fn standing_contact(&self, first: Body, second: Body) -> Result<Option<Contact>, ()> {
+        self.fixing_contact(first,second,0.)
+    }
+    /// The solver can stop a car just short of an upright pole. Only a
+    /// verified closing sweep inside its prediction margin may break a
+    /// fixing before overlap. Static clearance by itself is never a hit.
+    pub fn post_contact(&self, first:Body, second:Body)->Result<Option<Contact>,()> {
+        self.fixing_contact(first,second,self.world.integration_parameters.prediction_distance())
+    }
+    fn fixing_contact(&self, first:Body,second:Body,margin:f64)->Result<Option<Contact>,()> {
+        use rapier3d_f64::parry::query::{contact,cast_shapes,ShapeCastOptions};
         let a = &self.world.colliders[first.collider];
         let b = &self.world.colliders[second.collider];
         // Compose actual current body and collider-local transforms. The
         // cached collider world pose may predate the just-set proxy snapshot.
         let at = *self.world.bodies[first.body].position() * *a.position_wrt_parent().ok_or(())?;
         let bt = *self.world.bodies[second.body].position() * *b.position_wrt_parent().ok_or(())?;
-        rapier3d_f64::parry::query::contact(&at, a.shape(), &bt, b.shape(), 0.)
-            .map(|c| {
-                c.filter(|c| c.dist <= 0.).map(|c| Contact {
-                    point: c.point1.to_array(),
-                    normal: c.normal1.to_array(),
-                })
-            })
-            .map_err(|_| ())
+        let Some(c)=contact(&at,a.shape(),&bt,b.shape(),margin).map_err(|_|())? else {return Ok(None)};
+        if c.dist<=0. {
+            return Ok(Some(Contact{point:c.point1.to_array(),normal:c.normal1.to_array()}));
+        }
+        let v=self.world.bodies[first.body].linvel();
+        if margin<=0. || v.dot(c.normal1)*DT<c.dist {return Ok(None);}
+        let options=ShapeCastOptions{max_time_of_impact:DT,..Default::default()};
+        let Some(hit)=cast_shapes(&at,v,a.shape(),&bt,Vector::ZERO,b.shape(),options).map_err(|_|())?
+            else {return Ok(None)};
+        Ok(Some(Contact{
+            point: (at.transform_point(hit.witness1)+v*hit.time_of_impact).to_array(),
+            normal: (at.rotation*hit.normal1).to_array(),
+        }))
     }
     pub fn contact(&self, first: Body, second: Body) -> Option<Contact> {
         let pair = self
@@ -165,6 +180,7 @@ impl Backend {
     pub(super) fn car_spin(&mut self,prop:&super::Prop,speed:f64)->Result<(),super::Error>{
         let scale=match prop.source{
             super::PropSource::Pole(..)|super::PropSource::Lamp(..)=>0.5*0.3,
+            super::PropSource::Sign(ref s,_) if s.upgrade().is_some_and(|p|p.signal_id().is_some())=>0.5*0.3,
             super::PropSource::Sign(..)|super::PropSource::Board(..)=>0.7*0.3,
             super::PropSource::Bench(..)|super::PropSource::Bin(_)=>0.6,
         };

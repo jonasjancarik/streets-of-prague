@@ -14,10 +14,30 @@ fn input(key: u64, walk: bool) -> Instance {
         key,
         walk,
         phase: Light::Red,
+        down: false,
         root: (glam::DMat4::from_translation(glam::dvec3(-1100., 15., -710.))
             * glam::DMat4::from_rotation_y(1.468))
         .to_cols_array_2d(),
     }
+}
+#[test]
+fn shared_fallen_pole_accepts_only_rigid_motion_and_marks_both_lenses_dark() {
+    let f = Frame::new(camera(), 1.5, false, 1., 43200.).unwrap();
+    let mut b = frame::Staging::new();
+    let mut pair = [input(1,false),input(2,true)];
+    for head in &mut pair {
+        head.root = (glam::DMat4::from_cols_array_2d(&head.root)
+            * glam::DMat4::from_rotation_x(1.3)).to_cols_array_2d();
+    }
+    assert!(b.prepare(&f,pair).is_err());
+    for head in &mut pair { head.down = true; }
+    b.prepare(&f,pair).unwrap();
+    for p in &b.poses {
+        let words = bytemuck::cast_slice::<_,u32>(std::slice::from_ref(p));
+        assert_eq!(words[22],1);
+    }
+    pair[0].root[1][0] += 0.1;
+    assert!(b.prepare(&f,pair).is_err());
 }
 #[test]
 fn actual_source_materials_geometry_and_logical_bounds() {

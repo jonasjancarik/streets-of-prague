@@ -93,9 +93,14 @@ impl Sources<'_> {
         if let Some(signals) = self.signals {
             ensure!(signals.parking_recipe_owns(&w.index),"parking actual signal source map");
             let mut result = Ok(());
-            signals.parking_posts(b, |point| {
+            signals.parking_posts(b, |point,id| {
                 if result.is_ok() {
-                    result = visit(Post { point, radius: 0.1 });
+                    #[cfg(not(feature="rapier-physics"))]
+                    {let _=id; result=visit(Post { point, radius:0.1 });}
+                    #[cfg(feature="rapier-physics")]
+                    {result = self.stream.signal_delta(u64::from(self.epoch),self.physics,id).and_then(|delta| {
+                        if delta.is_some() {Ok(())} else {visit(Post { point, radius: 0.1 })}
+                    });}
                 }
             })?;
             result?;

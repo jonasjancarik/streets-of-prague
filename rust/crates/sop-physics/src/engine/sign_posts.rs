@@ -178,7 +178,7 @@ impl Prepared<'_> {
         }
         for new in self.new.drain(..) {
             let (body, collider) = self.scene.backend.world.insert(
-                RigidBodyBuilder::fixed().translation(Vector::from_array(new.source.root())),
+                RigidBodyBuilder::fixed().translation(Vector::from_array(if new.source.signal_id().is_some(){new.source.centre()}else{new.source.root()})),
                 new.collider,
             );
             self.scene.props.push(Prop {
@@ -231,6 +231,16 @@ impl Scene {
     }
     pub fn retains_sign_post(&self, lamp: &Lamp) -> bool {
         self.props.iter().filter_map(of).any(|p| p.same_actor(lamp))
+    }
+    /// Keep the absolute pivot in f64 until the head has been moved and
+    /// made camera-relative, including on the far side of the map.
+    pub fn signal_delta(&self, epoch:u64, lamp:&Lamp) -> Result<Option<[[f64;4];4]>,Error> {
+        self.check_epoch(epoch)?;
+        let p = self.props.iter().find(|p|of(p).is_some_and(|s|s.same_actor(lamp)))
+            .ok_or(Error::ForeignSource)?;
+        if !p.detached { return Ok(None); }
+        let (c,q) = self.backend.pose(p.body);
+        lamp.pose(c,q).map(Some).map_err(|_|Error::Invalid)
     }
     pub fn sign_post_state(&self, epoch: u64, lamp: &Lamp) -> Result<Option<PostState>, Error> {
         self.check_epoch(epoch)?;
@@ -392,7 +402,7 @@ impl Scene {
                 }
                 continue;
             }
-            let origin = lamp.root();
+            let origin = if lamp.signal_id().is_some(){lamp.centre()}else{lamp.root()};
             let min = self
                 .pins
                 .at([origin[0] - 1., -origin[2] - 1.])
@@ -433,7 +443,7 @@ impl Scene {
             }
             let collider = ColliderBuilder::new(SharedShape::compound(pieces))
                 .mass(lamp.mass())
-                .user_data(if lamp.is_stop() {super::trunks::root_proxy::STOP} else {super::trunks::root_proxy::tag(origin[1])})
+                .user_data(if lamp.is_stop() || lamp.signal_id().is_some() {super::trunks::root_proxy::STOP} else {super::trunks::root_proxy::tag(origin[1])})
                 .active_hooks(
                     ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::MODIFY_SOLVER_CONTACTS,
                 )
@@ -486,11 +496,11 @@ pub(super) fn standing_contact(
 ) -> Result<Option<backend::Contact>, Error> {
     let lamp = of(prop).ok_or(Error::ForeignSource)?;
     let root = backend.world.bodies[car.body].translation();
-    if !lamp.is_stop() && (root.y - lamp.ground()).abs() > 2.5 {
+    if !lamp.is_stop() && lamp.signal_id().is_none() && (root.y - lamp.ground()).abs() > 2.5 {
         return Ok(None);
     }
     let Some(mut contact) = backend
-        .standing_contact(car, prop.body)
+        .post_contact(car, prop.body)
         .map_err(|_| Error::BackendAt("traffic sign post standing witness"))?
     else {
         return Ok(None);
@@ -547,7 +557,7 @@ pub(super) fn detach(
         collider.set_restitution(0.25);
         collider.set_mass(lamp.mass());
     }
-    {
+    if lamp.signal_id().is_none() {
         let body = &mut backend.world.bodies[prop.body.body];
         body.set_position(
             RigidTransform::from_parts(Vector::from_array(centre), Rotation::IDENTITY),
@@ -558,7 +568,7 @@ pub(super) fn detach(
     backend.world.bodies[car.body].set_linvel(slowed, true);
     // signFalls.start supplies neither keep nor by. looseFurniture.launch
     // uses its own defaults here. Lamp and wire posts explicitly set keep.
-    let impulse = sign_impulse(speed, lamp.mass());
+    let impulse = sign_impulse(speed, lamp.mass(), lamp.signal_id().is_some());
     let at = Vector::new(
         centre[0] - direction.x * half[0] * 0.5,
         lamp.ground() + 0.5,
@@ -573,8 +583,10 @@ pub(super) fn detach(
     Ok(())
 }
 
-fn sign_impulse(speed: f64, mass: f64) -> f64 {
-    1.15 * (speed * 0.7) / (1. / 1300. + 1. / mass)
+fn sign_impulse(speed: f64, mass: f64, signal: bool) -> f64 {
+    // signals.ts bends the pole before it comes free.
+    let keep = if signal { 0.5 } else { 0.7 };
+    1.15 * (speed * keep) / (1. / 1300. + 1. / mass)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -598,7 +610,7 @@ pub(super) fn contact(
         car.damage += lamp.give() * 2. * scale;
         car.knock_dent(point[0], -point[2], speed * lamp.give(), None)
             .map_err(|_| Error::Invalid)?;
-        events.emit(prop, Kind::Detachment, speed, if lamp.is_stop() {40.} else {30.}, point, by)?;
+        events.emit(prop, Kind::Detachment, speed, if lamp.signal_id().is_some() {lamp.mass()} else if lamp.is_stop() {40.} else {30.}, point, by)?;
         return Ok(Some(sop_core::driving::motion::Impact {
             speed: speed * lamp.give(),
             kind: sop_core::driving::motion::ImpactKind::Post,
@@ -685,17 +697,19 @@ pub(super) fn landing(
     let Some(hit) = super::benches::prop_landing(backend, prop, motion)? else {
         return Ok(());
     };
-    if hit.closing > 1.5
-        && prop
-            .heard_step
-            .is_none_or(|s| (sequence - s) as f64 * DT > 0.25)
+    let post=of(prop).ok_or(Error::ForeignSource)?;
+    let signal=post.signal_id().is_some();
+    let threshold=if signal {2.5} else {1.5};
+    if hit.closing > threshold
+        && prop.heard_step.is_none_or(|s| (sequence - s) as f64 * DT > 0.25)
     {
         prop.heard_step = Some(sequence);
+        let speed=if signal {hit.closing*(post.mass()/300.).sqrt().clamp(0.3,1.)} else {hit.closing};
         events.emit(
             prop,
             Kind::Landing,
-            hit.closing,
-            of(prop).ok_or(Error::ForeignSource)?.mass(),
+            speed,
+            post.mass(),
             hit.point.to_array(),
             None,
         )?;

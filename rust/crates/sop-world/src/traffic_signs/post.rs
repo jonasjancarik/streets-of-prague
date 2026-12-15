@@ -12,6 +12,7 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum Part {
     Stop(u32),
+    Signal(u32),
     Knock(u32),
     FixedGantry(u32),
 }
@@ -49,6 +50,7 @@ struct Spec<'a> {
 fn spec(receipt: &Prepared, part: Part) -> Result<Spec<'_>> {
     let worker = receipt.worker();
     let (mesh, part, legs, leg_count) = match part {
+        Part::Signal(_) => anyhow::bail!("signal post needs the Source signal catalogue"),
         Part::Stop(_) => anyhow::bail!("stop sign needs the Source StopSign template"),
         Part::Knock(i) => {
             let g = worker
@@ -124,6 +126,9 @@ fn spec(receipt: &Prepared, part: Part) -> Result<Spec<'_>> {
 }
 #[path="stop_post.rs"]
 mod stop;
+#[path = "signal_post.rs"]
+mod signal;
+pub use signal::SignalPole;
 impl Post {
     pub fn selected_legs(receipt: &Prepared, part: Part) -> Result<([[f64; 3]; 2], usize)> {
         let s = spec(receipt, part)?;
@@ -293,7 +298,7 @@ impl Post {
         if let Some(receipt) = self.receipt.upgrade() {
             receipt.occupancy.detach(match self.key.part {
                 Part::Knock(g) => g as usize,
-                Part::FixedGantry(_) | Part::Stop(_) => unreachable!(),
+                Part::FixedGantry(_) | Part::Stop(_) | Part::Signal(_) => unreachable!(),
             })?;
         }
         Ok(())
@@ -302,12 +307,12 @@ impl Post {
         matches!(self.key.part, Part::FixedGantry(_))
     }
     pub fn mass(&self) -> f64 {
-        if self.is_stop() { 50. } else if self.mesh == 0 { 25. } else { 60. }
+        if self.signal_id().is_some() { 80. } else if self.is_stop() { 50. } else if self.mesh == 0 { 25. } else { 60. }
     }
     pub fn tough(&self) -> f64 {
         if self.fixed() {
             f64::MAX
-        } else if self.is_stop() {
+        } else if self.is_stop() || self.signal_id().is_some() {
             4.
         } else if self.mesh == 0 {
             3.5
@@ -344,7 +349,7 @@ impl Post {
             + self.direction_ids.capacity() * 4
             + size_of::<World>()
             + size_of::<MapIndex>()
-            + if self.is_stop() { size_of::<[usize;4]>() } else {
+            + if self.is_stop() || self.signal_id().is_some() { size_of::<[usize;4]>() } else {
                 size_of::<Prepared>() + size_of::<Source>() + size_of::<[usize; 8]>()
             }
     }

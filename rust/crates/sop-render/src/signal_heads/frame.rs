@@ -1,10 +1,11 @@
 use super::*;
-/// One genuine standing mapped head. Root includes source heading, not lamp offsets.
+/// One mapped head (standing or carried by its detached pole). Root includes source heading, not lamp offsets.
 #[derive(Clone, Copy, Debug)]
 pub struct Instance {
     pub root: [[f64; 4]; 4],
     pub phase: sop_core::signals::Light,
     pub walk: bool,
+    pub down: bool,
     pub key: u64,
 }
 #[repr(C)]
@@ -148,20 +149,23 @@ impl Staging {
             );
             let m = glam::DMat4::from_cols_array_2d(&i.root);
             let x = m.x_axis;
+            let y = m.y_axis;
             let z = m.z_axis;
             ensure!(
-                m.y_axis == glam::DVec4::Y
-                    && x.y == 0.
+                (i.down || (y == glam::DVec4::Y && x.y == 0. && z.y == 0.))
+                    && y.w == 0.
+                    && (y.length_squared() - 1.).abs() < 1e-12
+                    && y.dot(x).abs() < 1e-12
+                    && y.dot(z).abs() < 1e-12
                     && x.w == 0.
-                    && z.y == 0.
                     && z.w == 0.
                     && m.w_axis.w == 1.
                     && (x.length_squared() - 1.).abs() < 1e-12
                     && (z.length_squared() - 1.).abs() < 1e-12
                     && x.dot(z).abs() < 1e-12
-                    && (x.truncate().cross(glam::DVec3::Y).dot(z.truncate()) - 1.).abs() < 1e-12
+                    && (x.truncate().cross(y.truncate()).dot(z.truncate()) - 1.).abs() < 1e-12
                     && m.w_axis.truncate().abs().max_element() <= 600000.,
-                "signal root must be genuine standing rigid T*Ry"
+                "signal root must be a rigid transform with upright standing heads"
             );
             let origin = m.w_axis.truncate();
             let mut relative = m;
@@ -169,7 +173,7 @@ impl Staging {
             let packed = Packed {
                 relative: relative.as_mat4().to_cols_array_2d(),
                 world: origin.as_vec3().extend(1.).to_array(),
-                flags: [u32::from(i.phase.code()), u32::from(i.walk), 0, 0],
+                flags: [u32::from(i.phase.code()), u32::from(i.walk), u32::from(i.down), 0],
             };
             self.scratch.push(Tagged {
                 pose: packed,

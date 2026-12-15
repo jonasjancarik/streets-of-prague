@@ -165,6 +165,7 @@ fn actual_source_surveyed_heads_use_offset_raw_geometry_not_ai_lane_and_forget_r
     s.update(&g, &index, &ground, view(), &mut |p| again.push(*p))
         .unwrap();
     assert_eq!(again.len(), 3);
+    assert!(again.iter().all(|p| !out.iter().any(|old|old.pole==p.pole)));
     assert!(s.gathering_ready());
     assert!(
         again

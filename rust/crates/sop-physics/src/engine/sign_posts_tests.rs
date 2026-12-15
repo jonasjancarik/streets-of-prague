@@ -62,23 +62,39 @@ fn signs_use_default_furniture_launch_parameters() {
     // src/signFalls.ts passes no override for by or keep.
     for mass in [25., 60.] {
         let expected = 1.15 * 7. / (1. / 1300. + 1. / mass);
-        assert_eq!(sign_impulse(10., mass), expected);
+        assert_eq!(sign_impulse(10., mass, false), expected);
     }
+    assert_eq!(sign_impulse(10., 80., true), 1.15 * 5. / (1. / 1300. + 1. / 80.));
 }
 
 #[test]
 #[ignore = "requires actual Praha 52_57, Zborovská placement and combined stop Canvas bank"]
 fn actual_zborovska_stop_uses_one_body_and_its_own_fixing() {
     for h in [0.14214678216889712, -1.43] {
-        strike(true,false,Some((h,0.)));
+        strike(true,None,false,Some((h,0.)));
     }
 }
 
 fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
-    strike(false,gantry,lidicka);
+    strike(false,None,gantry,lidicka);
 }
 
-fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
+#[test]
+#[ignore = "requires actual Praha 52_58 and signals.json"]
+fn actual_lidicka_signal_pole_detaches_once_with_shared_rigid_delta() {
+    // At 0.1421 rad the old overlap-only witness missed a real solver
+    // contact by 5.3 mm. Check both directions across the actual junction.
+    for h in [0.,0.14214678216889712,-1.43,1.71,3.2837] {
+        strike(false,Some(13.),false,Some((h,0.)));
+    }
+    strike(false,Some(3.),false,Some((-1.43,0.)));
+    strike(false,Some(13.),false,Some((-1.43,1.4)));
+}
+
+fn strike(stop:bool,signal_speed:Option<f64>,gantry: bool, lidicka: Option<(f64, f64)>) {
+    let signal=signal_speed.is_some();
+    let slow=signal_speed.is_some_and(|v|v<=4.);
+    let miss=signal && lidicka.is_some_and(|(_,offset)|offset!=0.);
     let area = if gantry || lidicka.is_some() { "praha_now" } else { "ujezd_now" };
     let files = Files(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -152,7 +168,9 @@ fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
         tile.world.traffic_signs_error.get()
     );
     let receipt = tile.world.traffic_signs.get().expect("actual Source signs");
-    let (group, part) = if stop {
+    let (group, part) = if signal {
+        (0,sop_world::traffic_signs::post::Part::Signal(1))
+    } else if stop {
         (0,sop_world::traffic_signs::post::Part::Stop(3264))
     } else if lidicka.is_some() {
         (20, sop_world::traffic_signs::post::Part::Knock(20))
@@ -189,10 +207,24 @@ fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
         )
     };
     let descriptor = cache
-        .reserve_temporary_cpu(if stop {Lamp::stop_reservation_bytes()} else {Lamp::reservation_bytes(receipt, part).unwrap()})
+        .reserve_temporary_cpu(if signal {Lamp::signal_reservation_bytes()} else if stop {Lamp::stop_reservation_bytes()} else {Lamp::reservation_bytes(receipt, part).unwrap()})
         .unwrap();
     let strong = Arc::strong_count(&tile.world);
-    let post = if stop {
+    let post = if signal {
+        let graph=sop_core::network::DriveGraph::default();
+        let data=ready(files.read("signals.json")).unwrap();
+        let catalogue=sop_world::signals::Source::decode(index.clone(),&data,graph.budget()).unwrap();
+        let point=catalogue.catalogue().signal("13090628775>13094018301>0").unwrap().poles[0];
+        let pole=sop_world::traffic_signs::post::SignalPole{id:1,point,bridge:false};
+        let make=|bytes|Lamp::prepare_signal(ticket,&tile.world,tile.source_digest,&catalogue,pole,bytes);
+        assert!(make(descriptor.bytes()-1).is_err());
+        let p=make(descriptor.bytes()).unwrap();
+        assert_eq!((p.mass(),p.tough(),p.give(),p.radius()),(80.,4.,0.12,0.1));
+        for (h,expected) in p.half().into_iter().zip([0.25,1.55,0.25]) {
+            assert!((h-expected).abs()<1e-10);
+        }
+        p
+    } else if stop {
         use sop_world::{asset_hash::sha256,models::{stop_bank::Bank,stop_signs::Expected},timetables::buses::{Routes,Stops}};
         use std::{io::{Read,Seek,SeekFrom},fs::File};
         let path=PathBuf::from(std::env::var_os("SOP_COMBINED_STOPS").unwrap());
@@ -326,8 +358,8 @@ fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
             -root[2] - h.sin() * 4. + h.cos() * offset,
             h,
         );
-        c.vx = 13. * h.cos();
-        c.vy = 13. * h.sin();
+        c.vx = signal_speed.unwrap_or(13.) * h.cos();
+        c.vy = signal_speed.unwrap_or(13.) * h.sin();
         c
     } else {
         let mut c = sop_core::driving::Car::new(root[0] + 3., -root[2], std::f64::consts::PI);
@@ -337,25 +369,29 @@ fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
     let mut support = sop_core::support::Support::default();
     let inputs = actors::Inputs::default();
     let mut detached = None;
-    for tick in 0..if lidicka.is_some() { 145 } else { 90 } {
+    let mut closest=f64::INFINITY;
+    let mut post_hit=false;
+    for tick in 0..if slow || miss {70} else if lidicka.is_some() { 145 } else { 90 } {
         support.track(&*tile.world, car.x, car.y);
         let m = sop_core::presentation::car_transform(&car, &support, &*tile.world)
             .unwrap()
             .render_matrix_f64()
             .to_cols_array_2d();
         scene.prepare_r2(1, &car, m, &inputs).unwrap();
-        scene
+        let step=scene
             .run_r2(
                 1,
                 &mut car,
                 Some(sop_core::driving::Controls {
-                    throttle: 1.,
+                    throttle: if slow {0.} else {1.},
                     ..Default::default()
                 }),
                 &inputs,
                 Default::default(),
             )
             .unwrap();
+        closest=closest.min((car.x-root[0]).hypot(car.y+root[2]));
+        post_hit|=step.impacts.iter().any(|i|matches!(i.kind,sop_core::driving::motion::ImpactKind::Post));
         let batch = scene.take_sign_post_knocks(1).unwrap();
         for hit in batch.records() {
             if hit.kind == Kind::Detachment {
@@ -374,11 +410,24 @@ fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
             assert!(pos[1] > root[1] - 2., "sign escaped the street at tick {tick}: {pos:?}");
         }
     }
+    if slow || miss {
+        assert!(detached.is_none());
+        assert_eq!(scene.signal_delta(1,&post).unwrap(),None);
+        assert!(closest<2.2,"did not approach pole: {closest}");
+        assert_eq!(post_hit,slow);
+        return;
+    }
     let (speed, mass) = detached.expect("actual canonical Hatch must detach actual Source sign");
     assert!(speed > post.tough());
     if lidicka.is_some() {
         assert_eq!(scene.backend.world.bodies[body.body].colliders(), &[body.collider]);
-        if stop {
+        if signal {
+            assert_eq!(mass,80.);
+            assert!(!receipt.occupancy.group_down(group));
+            let (c,q)=scene.backend.pose(body);
+            assert_eq!(scene.signal_delta(1,&post).unwrap(),Some(post.pose(c,q).unwrap()));
+            assert!(car.damage>=post.give()*2.*0.85);
+        } else if stop {
             assert_eq!(mass,40.);
             assert!(!receipt.occupancy.group_down(group));
             let (down,delta,_)=scene.sign_post_state(1,&post).unwrap().unwrap();

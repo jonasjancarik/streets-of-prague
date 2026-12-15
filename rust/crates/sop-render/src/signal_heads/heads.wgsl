@@ -24,13 +24,13 @@ fn vertex(position:vec3<f32>,normal:vec3<f32>,uv:vec2<f32>,head:u32,up:f32,c:vec
 @vertex fn vs_car_head(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@builtin(instance_index) i:u32)->Output{return vertex(p,n,uv,i,0.,materials.base[1].rgb);}
 @vertex fn vs_ped_head(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@builtin(instance_index) i:u32)->Output{return vertex(p,n,uv,view.controls.x+i,0.,materials.base[1].rgb);}
 @vertex fn vs_car_lens(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@builtin(instance_index) i:u32)->Output{
- let head=i/3u;let lamp=i%3u;let phase=poses[head].flags.x;let on=(lamp==0u&&(phase==2u||phase==3u))||(lamp==1u&&(phase==1u||phase==3u))||(lamp==2u&&phase==0u);
+ let head=i/3u;let lamp=i%3u;let phase=poses[head].flags.x;let on=poses[head].flags.z==0u&&((lamp==0u&&(phase==2u||phase==3u))||(lamp==1u&&(phase==1u||phase==3u))||(lamp==2u&&phase==0u));
  let c=select(materials.off[2u-lamp].rgb,materials.on[2u-lamp].rgb,on);
  return vertex(p,n,uv,head,2.85-.3*f32(lamp),c);
 }
 @vertex fn vs_ped_lens(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@builtin(instance_index) i:u32)->Output{
  let head=view.controls.x+i/2u;let lamp=i%2u;let go=poses[head].flags.x==0u;let color_index=select(2u,0u,lamp==1u);
- let c=select(materials.off[color_index].rgb,materials.on[color_index].rgb,go==(lamp==1u));
+ let c=select(materials.off[color_index].rgb,materials.on[color_index].rgb,poses[head].flags.z==0u&&(go==(lamp==1u)));
  // Source gl_InstanceID parity, reset for the pedestrian lens draw.
  let u=select(uv,vec2((uv.x+f32(lamp))*.5,uv.y),view.controls.z!=0u);
  return vertex(p,n,u,head,2.44-.28*f32(lamp),c);

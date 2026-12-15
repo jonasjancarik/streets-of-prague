@@ -12,6 +12,10 @@ impl State {
     pub fn sign_post_capacity(&self) -> usize {
         self.scene.as_deref().map_or(0, Scene::sign_post_capacity)
     }
+    pub fn signal_delta(&self,epoch:u64,lamp:&Lamp)->Result<Option<[[f64;4];4]>> {
+        self.scene.as_ref().map_or(Ok(None),|s|s.signal_delta(epoch,lamp)
+            .map_err(|e|anyhow::anyhow!("signal pole readback: {e:?}")))
+    }
     pub fn sign_post_state(
         &self,
         epoch: u64,
