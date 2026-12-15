@@ -25,6 +25,7 @@ pub struct State {
     map: Weak<MapIndex>,
     epoch: Option<u32>,
     chips: Chips,
+    shared_emitted: u64,
     recent: VecDeque<Receipt>,
     total: u64,
     pub error: Option<String>,
@@ -47,6 +48,7 @@ impl State {
             map: Arc::downgrade(map),
             epoch: None,
             chips,
+            shared_emitted: 0,
             recent,
             total: 0,
             error: None,
@@ -60,6 +62,7 @@ impl State {
     fn epoch(&mut self, epoch: u32) {
         if self.epoch != Some(epoch) {
             self.chips.clear();
+            self.shared_emitted = 0;
             self.recent.clear();
             self.total = 0;
             self.epoch = Some(epoch);
@@ -120,15 +123,18 @@ impl State {
             .map_err(anyhow::Error::msg)?;
         let near = (hit.point[0] - centre[0]).hypot(-hit.point[2] - centre[1]) < 160.;
         if near {
-            if let Some(particles)=particles {
-                particles.panel(hit,paint,&mut ||random.draw());
+            let point = [hit.point[0], -hit.point[2], ground];
+            if let Some(particles) = particles {
+                // Source orders the impact before the glass spill. Both compete
+                // with loose furniture and car debris in the same 900-chip FIFO.
+                particles.panel(hit, paint, &mut || random.draw());
+                particles.spill_pane(point, hit.velocity, hit.crumbs, random)?;
+                self.shared_emitted = self.shared_emitted.checked_add(u64::from(hit.crumbs))
+                    .context("shelter chip count")?;
+            } else {
+                // Standalone shelter scenes have no fire/debris owner.
+                self.chips.spill(point, hit.velocity, hit.crumbs, || random.draw())?;
             }
-            self.chips.spill(
-                [hit.point[0], -hit.point[2], ground],
-                hit.velocity,
-                hit.crumbs,
-                || random.draw(),
-            )?;
         }
         if self.recent.len() == 16 {
             self.recent.pop_front();
@@ -177,7 +183,8 @@ impl State {
         );
         renderer.update_shelter_chips(self.chips.vertices(camera), camera, aspect)
     }
-    pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"epoch":self.epoch,"capacity":900,"active":self.chips.count(),"emitted":self.chips.emitted(),"observed":self.total,"cpu_reserved_bytes":Self::allocation_bytes(),"cpu_pool_bytes":self.chips.retained_bytes(),"gpu_vertices_bytes":900*18*40,"recent":self.recent})
+    pub fn status(&self, particles: Option<&crate::native_fire_particles::Particles>) -> serde_json::Value {
+        let panes = particles.map_or(0, |p| p.pane_count());
+        serde_json::json!({"error":self.error,"epoch":self.epoch,"capacity":900,"active":self.chips.count()+panes,"shared_active":panes,"emitted":self.chips.emitted()+self.shared_emitted,"observed":self.total,"cpu_reserved_bytes":Self::allocation_bytes(),"cpu_pool_bytes":self.chips.retained_bytes(),"gpu_vertices_bytes":900*18*40,"recent":self.recent})
     }
 }

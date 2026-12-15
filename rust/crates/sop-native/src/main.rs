@@ -7624,7 +7624,7 @@ impl App {
         record["castle_horizon"]=self.castle_horizon_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
-        record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+        record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status(self.fire.particles.as_deref())).into();
         record["sheds"]=self.streaming.as_ref().map(Streaming::shed_status).into();
         record["sports_ground"]=self.streaming.as_ref().map(Streaming::sports_status).into();
         record["utility_covers"]=self.streaming.as_ref().map(Streaming::utility_status).into();
@@ -10565,7 +10565,7 @@ impl App {
             value["castle_horizon"]=self.castle_horizon_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
-            value["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+            value["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status(self.fire.particles.as_deref())).into();
             value["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
             value["sun_shadows"]=serde_json::json!({"gpu":self.gpu.as_ref().and_then(|g|g.renderer.sun_shadow_status(u64::from(self.scene_epoch))),"coverage":self.streaming.as_ref().map(|s|s.sun_shadow_status(self.scene_epoch))});
             value["landmark_pages"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.landmark_pages_status())).expect("serializable landmark page status");

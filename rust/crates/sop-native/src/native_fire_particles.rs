@@ -33,6 +33,7 @@ struct Puff {
     bounce: f64,
     flat: bool,
     glass: bool,
+    pane: bool,
     lift: f64,
 }
 impl Puff {
@@ -56,6 +57,7 @@ impl Puff {
             bounce: 0.,
             flat: false,
             glass: false,
+            pane: false,
             lift: 0.,
         }
     }

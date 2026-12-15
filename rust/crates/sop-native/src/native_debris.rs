@@ -5,6 +5,9 @@ use super::{Particles, Puff};
 use sop_core::{driving::Car, fire::Key, play::Ground};
 use std::f64::consts::TAU;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Spill { Paper, Bottles, Pane }
+
 pub(crate) struct Hit<'a> {
     pub key: Key,
     pub car: Option<&'a Car>,
@@ -273,6 +276,36 @@ impl Particles {
         world: &impl Ground,
         r: &mut dyn FnMut() -> f64,
     ) {
+        let [x, y] = point;
+        if (x - eye[0]).hypot(y - eye[1]) >= 160. {
+            return;
+        }
+        let z = sop_core::support::guess(world, x, y).1;
+        let material = if glass { Spill::Bottles } else { Spill::Paper };
+        self.spill_at([x, y, z], velocity, count.into(), material, r);
+    }
+
+    pub(crate) fn pane_count(&self) -> usize {
+        self.lists[3].iter().filter(|p| p.pane).count()
+    }
+
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn spill_pane(
+        &mut self, point: [f64; 3], velocity: [f64; 2], count: u16,
+        r: &mut sop_core::random::SessionRandom,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            point.into_iter().chain(velocity).all(f64::is_finite) && count <= 160,
+            "actual glass spill"
+        );
+        self.spill_at(point, velocity, count, Spill::Pane, &mut || r.draw());
+        Ok(())
+    }
+
+    fn spill_at(
+        &mut self, [x, y, z]: [f64; 3], velocity: [f64; 2], count: u16,
+        material: Spill, r: &mut dyn FnMut() -> f64,
+    ) {
         const PAPER: [[f64; 3]; 6] = [
             [0.86, 0.85, 0.8],
             [0.75, 0.72, 0.62],
@@ -281,11 +314,10 @@ impl Particles {
             [0.2, 0.36, 0.62],
             [0.9, 0.8, 0.3],
         ];
-        let [x, y] = point;
-        if (x - eye[0]).hypot(y - eye[1]) >= 160. {
-            return;
-        }
-        let z = sop_core::support::guess(world, x, y).1;
+        const PANE: [[f64; 3]; 3] = [
+            [0.86, 0.92, 0.92], [0.74, 0.84, 0.84], [0.93, 0.96, 0.95],
+        ];
+        let glass = material != Spill::Paper;
         for _ in 0..count {
             let t = r() * TAU;
             let v = 0.3 + r() * if glass { 2.5 } else { 1.5 };
@@ -300,7 +332,9 @@ impl Particles {
                 [0.8, 0.86, 0.85],
                 [0.45, 0.28, 0.12],
             ];
-            let rgb = if glass {
+            let rgb = if material == Spill::Pane {
+                PANE[(r() * 3.) as usize]
+            } else if glass {
                 BOTTLES[(r() * 4.) as usize]
             } else {
                 PAPER[(r() * 6.) as usize]
@@ -339,6 +373,7 @@ impl Particles {
             p.floor = Some(z + lift);
             p.bounce = if glass { 0.25 } else { 0.1 };
             p.glass = glass;
+            p.pane = material == Spill::Pane;
             self.add(3, p);
         }
     }
@@ -347,6 +382,41 @@ impl Particles {
 mod tests {
     use super::*;
     use sop_core::network::DriveGraph;
+    #[cfg(feature = "rapier-physics")]
+    #[test]
+    fn panes_share_one_fifo_and_preserve_gameplay_random_order() {
+        use sop_core::random::SessionRandom;
+        let mut p = Particles::new(&DriveGraph::default(), 1).unwrap();
+        let mut game = SessionRandom::default();
+        let mut expected = game;
+        let mut fallback = sop_world::stop_shelters::chips::Chips::new().unwrap();
+        for index in 0..6 {
+            let at = [f64::from(index), 0., 4.];
+            let velocity = [1., -2.];
+            p.spill_pane(at, velocity, 160, &mut game).unwrap();
+            fallback.spill(at, velocity, 160, || expected.draw()).unwrap();
+        }
+        assert_eq!(game.draws(), 13 * 960);
+        assert_eq!(game.draw(), expected.draw());
+        assert_eq!(p.pane_count(), 900);
+        assert!(p.lists[3].iter().all(|chip| chip.glass && chip.floor == Some(4. + chip.lift)));
+        let before = game.draws();
+        assert!(p.spill_pane([0.; 3], [0.; 2], 161, &mut game).is_err());
+        assert!(p.spill_pane([f64::NAN; 3], [0.; 2], 1, &mut game).is_err());
+        assert_eq!(game.draws(), before);
+        p.spill_at([0.; 3], [0.; 2], 100, Spill::Paper, &mut || 0.5);
+        p.spill_at([0.; 3], [0.; 2], 150, Spill::Bottles, &mut || 0.5);
+        assert_eq!(p.lists[3].len(), 900);
+        assert_eq!(p.pane_count(), 650);
+        assert_eq!(p.lists[3].iter().filter(|chip| chip.glass).count(), 800);
+        p.spill_at([0.; 3], [0.; 2], 1, Spill::Pane, &mut || 0.5);
+        let last = p.lists[3].back().unwrap();
+        assert_eq!(last.rgb, [0.74, 0.84, 0.84].map(|c| c * (0.8 + 0.5 * 0.35)));
+        assert_eq!(p.pane_count(), 650);
+        p.reset_debris();
+        assert_eq!(p.pane_count(), 0);
+    }
+
     struct Road;
     impl Ground for Road {
         fn solid(&self, _: f64, _: f64) -> bool {

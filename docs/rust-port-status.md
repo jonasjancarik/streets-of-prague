@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R561 Share the debris limit across shelter glass and street impacts (15 Dec 2026)
+
+Shelter shards in the integrated host now enter the same 900-chip FIFO after the impact burst, with the original glass palette and separate cosmetic rotation. The standalone shelter receiver remains available without a fire owner. Counters report surviving panes after mixed-material eviction. Six 160-shard spills preserved the next gameplay draw against the standalone receiver. Paper and bottles displaced the oldest 250 panes. Eight focused tests including the actual production service memory check and strict native checks passed. Live shelter damage and device appearance are pending.
+
 ## R560 Shade moving smoke, flames, sparks and broken glass (15 Dec 2026)
 
 Native fire and aircraft effects now carry Source smoke exposure and tint, moving noise, premultiplied flame cores, projected 45 ms spark trails and tumbling chips with faceted glass, sky reflections and scene lighting. The 64-byte packet retains its kind order and existing simulation and RNG ownership. The shader validator and six host checks passed, including grounded fragments, the material and projection data and the seeded hit sequence. Strict native and shared wasm checks passed. Device appearance at street and overhead scales, live impacts and fire response remain open.
