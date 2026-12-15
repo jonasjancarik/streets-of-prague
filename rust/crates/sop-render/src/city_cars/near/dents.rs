@@ -91,4 +91,7 @@ impl Dents {
         ])
     }
 }
-pub(crate) const WGSL: &str = include_str!("dents.wgsl");
+#[cfg(test)]
+#[path="impact_tests.rs"]
+mod impact_tests;
+pub(crate) const WGSL: &str = concat!(include_str!("dents.wgsl"), include_str!("impact.wgsl"));

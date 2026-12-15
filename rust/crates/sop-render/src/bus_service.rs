@@ -451,7 +451,7 @@ impl Renderer {
         ensure!(
             limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
                 && limits.max_texture_dimension_2d >= 512
-                && limits.max_inter_stage_shader_variables>=11
+                && limits.max_inter_stage_shader_variables>=12
                 && limits.max_sampled_textures_per_shader_stage>=14
                 && limits.max_samplers_per_shader_stage>=6
                 && (mode==crate::road_pose::Mode::UintTexture||limits.max_storage_buffers_per_shader_stage>=1

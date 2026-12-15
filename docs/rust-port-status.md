@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R619 Draw scraped paint and broken glazing from actual vehicle blows (15 Dec 2026)
+
+Port src/webgpu/vehicles.ts and car.ts paint displacement, impact exposure, laminated webs, frosted tempered glass and lost pieces to near and original cars, formed Coupe and Sedan, bus, heavy, medical and fire paths. Use existing eight-blow rows, local coordinates and uniform derivatives. Keep cycles, intact trim, drivers and signs separate. Account for shader text and varyings. No new damage state, draw pass or pose allocation.
+
+49 renderer checks including actual assets, portable shader generation and six DX12 FXC material cases passed. Strict native/shared web checks, 191 focused native and 4 opt-ins passed. One save admission fixture hit Windows error 5 in sandbox and passed individually outside. Live collisions, far pages, restored damage and full camera/lighting coverage remain open. Recovered 0.93 GiB from eight obsolete library test executables verified against their own arguments, retaining all game builds and records.
+
 ## R618 Make the street pause, help, fold and map labels interactive (15 Dec 2026)
 
 Mouse and touch follow the published street row offset beneath ordinary or compact job cards. Match authored English and Czech controls, exclude gaps and notices, and reject changes of scene or fold state. Follow src/main.ts fold/unfold behavior without clearing travel input. The pause label uses the existing pause action directly so a held Shift cannot select weather.

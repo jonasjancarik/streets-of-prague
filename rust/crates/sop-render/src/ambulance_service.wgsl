@@ -4,13 +4,16 @@ struct MedicalWheels { centres:array<vec4<f32>,8> };
 @group(1) @binding(1) var medical_livery:texture_2d<f32>;
 @group(1) @binding(2) var medical_sampler:sampler;
 @group(1) @binding(3) var<uniform> medical_mounts:MedicalWheels;
-struct MedicalOutput { @builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)lit:f32,@location(6)coat:f32,@location(7)@interpolate(flat)glass:u32,@location(8)@interpolate(flat)area:u32,@location(9)@interpolate(flat)service:u32 ,@location(10)wear_local:vec3<f32>,@location(11)wear_original:vec3<f32>};
+struct MedicalOutput { @builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)lit:f32,@location(6)coat:f32,@location(7)@interpolate(flat)glass:u32,@location(8)@interpolate(flat)area:u32,@location(9)@interpolate(flat)service:u32 ,@location(10)wear_local:vec3<f32>,@location(11)wear_original:vec3<f32>,@location(12)impact:vec4<f32>};
 fn medical_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x-r.y*p.y,r.y*p.x+r.x*p.y,p.z);let c=cos(steer);let s=sin(steer);return vec3(c*q.x+s*q.z,q.y,-s*q.x+c*q.z);}
 @vertex fn vs_medical(@location(0)position:vec3<f32>,@location(1)normal:vec3<f32>,@location(2)colour:vec3<f32>,@location(3)hinge:vec3<f32>,@location(4)painted:f32,@location(5)uv:vec2<f32>,@location(6)wheel:f32,@builtin(instance_index)i:u32)->MedicalOutput {
  let pose=medical_poses[i];var p=position;var n=normal;var c=colour;let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);c*=mix(vec3(1.),pose.paint.rgb,own-2.*lamp);var lit=0.;
  if lamp>.5 {let flags=u32(pose.paint.w);let tail=f32((flags/32u)%4u);lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if (flags/u32(exp2(lamp-1.)))%2u>0u {lit=-1.;c=vec3(.05,.05,.055);}}
  let brightness=dot(colour,vec3(.3,.59,.11));var coat=select(1.,mix(.035,1.,smoothstep(.035,.22,brightness)),pose.control.x>.5);
- if wheel<0. {n=dent_normal(p,n,i);p+=dent_move(p,i);}
+ var impact=vec4(0.);
+ if wheel<0. {n=dent_normal(p,n,i);p+=dent_move(p,i);
+  if (u32(pose.paint.w)&128u)==0u {impact=impact_vertex(position,normal,colour,painted,p-position,false,i);}
+ }
  if wheel>=0. {let w=u32(wheel);let mount=medical_mounts.centres[u32(pose.control.x)*4u+w].xyz;let actual=pose.wheels[w];
    var spin=pose.roll.xy;var steering=select(0.,asin(clamp(pose.roll.z-2.*floor((pose.roll.z+1.)*.5),-1.,1.)),w<2u);var travel=0.;
    if actual.w>.5 {spin=vec2(cos(actual.x),sin(actual.x));steering=actual.z;travel=actual.y;}
@@ -18,13 +21,15 @@ fn medical_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x
    if actual.w>.5 {p.y+=travel;} else {p.y+=sign(-mount.x*mount.z)*.0025*floor((pose.roll.z+1.)*.5);if pose.roll.w<0. {let pivot=vec3(0.,.44,0.);let q=p-pivot;p=pivot+q+2.*cross(pose.level.xyz,cross(pose.level.xyz,q)+pose.level.w*q)+pose.shift.xyz;n=n+2.*cross(pose.level.xyz,cross(pose.level.xyz,n)+pose.level.w*n);}}
  }
  if (u32(pose.paint.w)&128u)!=0u{let baked=colour*mix(vec3(1.),pose.paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;c=vec3(g,g,g*1.05);lit=0.;}
- let world=pose.model*vec4(p,1.);var o:MedicalOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.wear_local=position;o.wear_original=colour;o.world=world.xyz;o.depth=o.clip.w;o.uv=select(vec2(-1.),uv,pose.control.x>.5);o.lit=lit;o.coat=coat;o.glass=u32(pose.control.y);o.area=(u32(pose.paint.w)/256u)%7u;o.service=u32(pose.control.x>.5);return o;
+ let world=pose.model*vec4(p,1.);var o:MedicalOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.impact=impact;o.wear_local=position;o.wear_original=colour;o.world=world.xyz;o.depth=o.clip.w;o.uv=select(vec2(-1.),uv,pose.control.x>.5);o.lit=lit;o.coat=coat;o.glass=u32(pose.control.y);o.area=(u32(pose.paint.w)/256u)%7u;o.service=u32(pose.control.x>.5);return o;
 }
 @fragment fn fs_medical(i:MedicalOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
- let uv=vec2(i.uv.x,1.-i.uv.y);let tex=textureSample(medical_livery,medical_sampler,uv);let n=normalize(select(-i.n,i.n,front));let colour=source_car_wear(car_weather(i.c*select(vec3(1.),tex.rgb,i.glass==0u&&i.uv.x>=0.),n),i.wear_local,i.world,i.wear_original,n,1.);let v=normalize(camera.eye.xyz-i.world);let illumination=vehicle_light(colour,n,i.world,true,true);
+ let uv=vec2(i.uv.x,1.-i.uv.y);let tex=textureSample(medical_livery,medical_sampler,uv);let n=normalize(select(-i.n,i.n,front));let base=i.c*select(vec3(1.),tex.rgb,i.glass==0u&&i.uv.x>=0.);
+ let hit=impact_finish(base,i.wear_local,i.impact,true);
+ let colour=source_car_wear(car_weather(select(hit.rgb,base,i.lit< -.5),n),i.wear_local,i.world,i.wear_original,n,1.);let v=normalize(camera.eye.xyz-i.world);let illumination=vehicle_light(colour,n,i.world,true,true);
  let finish=select(i.coat,1.,i.glass==1u);let mirrored=finish*car_coat(colour,n,v,illumination.lamps,f32(i.area));
  var lighted=illumination.diffuse+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(select(.22,.07,i.service==1u&&i.glass==0u)),45.,illumination.direct)+i.c*max(i.lit,0.)*1.6+mirrored;
- return source_apply_fog(vec4(lighted,select(1.,.48,i.glass==1u)),i.depth);
+ return source_apply_fog(vec4(lighted,select(1.,impact_alpha(.48,hit.a),i.glass==1u)),i.depth);
 }
 // Actual beacons.ts ambulance recipe and original eight real LED centres.
 const MEDICAL_BARS:array<vec3<f32>,8>=array<vec3<f32>,8>(vec3(1.275,-.68,.033),vec3(1.275,-.40,.033),vec3(1.275,.40,.033),vec3(1.275,.68,.033),vec3(-2.80,-.80,.058),vec3(-2.80,.80,.058),vec3(3.035,-.29,-1.74),vec3(3.035,.29,-1.74));

@@ -4,7 +4,7 @@ use anyhow::{Context,Result,ensure};
 pub const WGSL:&str=include_str!("source_wear.wgsl");
 // Eighteen concrete Source profile/family variants, each with the actual retained
 // string plus its two cold transformed copies; adapter text is bounded below.
-pub const CPU_BYTES:usize=3*(18*WGSL.len()+16*1024);
+pub const CPU_BYTES:usize=3*(18*(WGSL.len()+include_str!("city_cars/near/impact.wgsl").len())+32*1024);
 pub(crate) const ORIGINAL_LOCATION:u32=12;
 /// A custom non-traffic vertex replaces the World vertex/helper region. Its
 /// actual pipelines use fs_main, so the inherited far-car entry must not remain

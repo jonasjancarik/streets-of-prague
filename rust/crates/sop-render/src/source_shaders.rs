@@ -592,7 +592,12 @@ mod tests {
             if family=="LandUse"{assert!(source.contains("@location(6) lay:f32"));assert!(source.contains("@location(4) wear_local:vec3<f32>"));assert!(source.contains("@location(5) wear_original:vec3<f32>"));}
             if family=="Asphalt"{assert!(source.contains("fn fs_kerb_stone("));assert!(source.contains("fn surface_kerb_height("));}
             if family=="Masonry"{assert!(source.contains("if(frame.parameters.z<1.5){wall=mix(wall,grime"));assert!(source.contains("(sample.gb-vec2(.5))*(frame.parameters.y*.41)"));}
-            if matches!(family,"NearCars"|"Coupe"|"Sedan"|"Bus"|"Heavy"|"Medical"|"Fire"){assert_eq!(source.matches("fn source_car_wear(").count(),1);assert!(source.contains("wear_local"));assert!(source.contains("light.sun.w>.5"));}
+            if matches!(family,"NearCars"|"Coupe"|"Sedan"|"Bus"|"Heavy"|"Medical"|"Fire"){assert_eq!(source.matches("fn source_car_wear(").count(),1);assert!(source.contains("wear_local"));assert!(source.contains("light.sun.w>.5"));
+                assert_eq!(source.matches("fn impact_level(").count(),1,"{family}");
+                for call in ["impact_vertex(","impact_finish(","impact_alpha("] {
+                    assert_eq!(source.matches(call).count(),2,"{family}: exactly one declaration and one live call to {call}");
+                }
+            }
             if matches!(family,"Asphalt"|"StaticTram"){assert!(source.contains("max(roughness,.045)+geometry_rough"));assert!(source.contains("let valid=det*det>dot(area,area)*9.094947e-13"));}
             match crate::shadow_quality::adapt(source.into(),true){
                 Ok(installed)=>{if let Err(error)=validate(&installed){errors.push(format!("Source Ultra {family}: {error}"));}},

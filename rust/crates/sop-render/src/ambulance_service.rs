@@ -368,7 +368,7 @@ impl Renderer {
     pub async fn prepare_ambulances(&self, source: &PreparedAmbulance) -> Result<ReadyAmbulances> {
         let environment=self.car_environment()?;
         let limits=self.device.limits();
-        ensure!(limits.max_inter_stage_shader_variables>=12&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"medical shared environment adapter limits");
+        ensure!(limits.max_inter_stage_shader_variables>=13&&limits.max_sampled_textures_per_shader_stage>=13&&limits.max_samplers_per_shader_stage>=6,"medical shared environment adapter limits");
         let scene = self
             .source_scene
             .as_ref()

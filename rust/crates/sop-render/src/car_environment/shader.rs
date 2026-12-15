@@ -53,5 +53,25 @@ pub fn hatch_family(code: &str, paint_w: &str) -> Result<String> {
     };
     s.insert_str(end, &format!("+coat*car_coat(color,n,v,{lamp},f32(in.car_area))"));
     s.push_str(&frame::wgsl());
-    crate::source_wear::hatch(&s)
+    let mut s=crate::source_wear::hatch(&s)?;
+    // Cycles share this shader family but have no blow rows.
+    if s.contains("fn impact_vertex(") {
+        output_field(&mut s,"@location(7) impact:vec4<f32>")?;
+        let instance=if s.contains("var<uniform> original_dents:") {"0u"} else {"instance"};
+        let own="let own=f32(u32(floor(painted))%16u);";
+        replace_once(&mut s,own,&format!("{own}out.impact=impact_vertex(position,normal,color,painted,p-position,false,{instance});"))?;
+        replace_once(&mut s,"vec4(lighting(in,front,plate_color,in.coat),1.)",
+            "hatch_finish(in,front,plate_color,in.coat,1.)")?;
+        replace_once(&mut s,"vec4(lighting(in,front,vec3(1.),1.),select(.7,1.,in.lit< -1.5))",
+            "hatch_finish(in,front,vec3(1.),1.,select(.7,1.,in.lit< -1.5))")?;
+        s.push_str(r#"
+fn hatch_finish(input:Output,front:bool,plate:vec3<f32>,coat:f32,alpha:f32)->vec4<f32>{
+ let hit=impact_finish(input.color*plate,input.wear_local,input.impact,alpha<1.);
+ var body=input;
+ body.color=select(hit.rgb,input.color*plate,input.lit< -.5);
+ return vec4(lighting(body,front,vec3(1.),coat),select(alpha,impact_alpha(alpha,hit.a),alpha<1.));
+}
+"#);
+    }
+    Ok(s)
 }
