@@ -248,7 +248,6 @@ impl App {
             }
             KeyCode::KeyQ => {
                 let owner = self.tram_service.owner.as_mut().unwrap();
-                owner.horn_t = 0.;
                 let v = owner
                     .service
                     .actor_mut(owner.ride.vehicle.unwrap())
@@ -259,6 +258,7 @@ impl App {
                         .checked_add(1)
                         .context("tram bell identity")?,
                 );
+                self.horn_gameplay.bell(u64::from(self.scene_epoch));
             }
             KeyCode::KeyW
             | KeyCode::KeyS

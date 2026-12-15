@@ -1997,6 +1997,20 @@ impl App {
             operation,
         }
     }
+    // Source main.ts runs scareAhead once after the complete real frame.
+    // Scaled substeps and streaming continuations never spend extra RNG.
+    fn finish_horn_frame(&mut self,dt:f64)->Result<()> {
+        if self.player_air.active(){self.horn_gameplay.release();}
+        let front=if let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.driving()) {
+            Some(owner.ride.actual(&owner.service)?.parts[0])
+        } else {None};
+        if let Some(pulse)=self.horn_gameplay.advance_frame(u64::from(self.scene_epoch),dt,&self.game,front)
+            &&let Some(crowd)=self.city_crowd.as_mut(){
+            let affected=crowd.horn_scare(pulse.point,pulse.radius,&mut||self.random.draw())?;
+            self.horn_gameplay.affected(affected);
+        }
+        Ok(())
+    }
     fn horn_input(&mut self,on:bool) {
         // Source honk(on): an accepted press in a car is also haptic('tick').
         let tick=self.horn_gameplay.input(u64::from(self.scene_epoch),on,self.game.driving&&!self.game.paused&&!self.player_air.active());
@@ -4204,14 +4218,7 @@ impl App {
         // The first complete real fixed credit has installed the normal Scene
         // support/query owners. Paused/IO-held/partial tails keep bootstrap pins.
         if dt > 0. && !self.game.paused { self.source_crowd.complete_support(self.scene_epoch); }
-        // The accepted late Source tail. Earlier held contact/Population
-        // continuations cannot reach this point or consume horn RNG twice.
-        if self.player_air.active(){self.horn_gameplay.release();}
-        if let Some(pulse)=self.horn_gameplay.advance(u64::from(self.scene_epoch),dt,&self.game)
-            &&let Some(crowd)=self.city_crowd.as_mut(){
-            let affected=crowd.horn_scare(pulse.point,pulse.radius,&mut||self.random.draw())?;
-            self.horn_gameplay.affected(affected);
-        }
+        if !self.tram_service.world_step {self.finish_horn_frame(dt)?;}
         // A resumed Population/Police/service tail completes the SAME solved frame; it does
         // not run the next prepare_r2_tick that normally clears consumer waits.
         #[cfg(feature="rapier-physics")]
@@ -8141,6 +8148,11 @@ impl App {
             state
         };
         let repeat = repeat || held_elsewhere;
+        // A dialogue or overlay can consume a key-up after a genuine press.
+        // Release before dispatch, once the last physical device lets go.
+        if key==KeyCode::KeyQ && state==ElementState::Released && self.streaming.is_some() {
+            self.horn_input(false);
+        }
         if self.exit_requested {
             return;
         }
@@ -8430,9 +8442,6 @@ impl App {
             self.keys.remove(&key);
         }
         self.key_controls();
-        if self.streaming.is_some() && key == KeyCode::KeyQ && state == ElementState::Released {
-            self.horn_input(false);
-        }
         if repeat_stop && !self.game.paused && self.tram_service.takeover.is_none() {
             let result = if self.bus_active() {
                 self.bus_key(key)
@@ -11032,6 +11041,9 @@ impl App {
                 if let Err(e) = self.pause_action(action, event_loop) {
                     error = Some(format!("{e:#}"));
                 }
+            }
+            Command::Horn { on:true } if self.tram_service.driving() && !self.game.paused => {
+                if let Err(e)=self.tram_driver_key(KeyCode::KeyQ){error=Some(format!("{e:#}"));}
             }
             Command::Horn { on } => self.horn_input(on),
             Command::Step { dt, input, count, .. } => {

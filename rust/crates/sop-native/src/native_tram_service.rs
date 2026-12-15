@@ -84,7 +84,6 @@ pub struct State {
     pub passengers:passengers::Passengers,
     pub controls:sop_core::trams::manual::Controls,
     pub takeovers:u64,
-    pub horn_t:f64,
     pub last_driver:Option<sop_core::city_identity::CityActorId>,
     audio_growth:Vec<GraphMemory>,
     #[cfg(feature="rapier-physics")]
@@ -180,7 +179,7 @@ impl State {
         })?;
         let constructor_population = service.actors().len();
         Ok(Self {
-            net,passengers,controls:Default::default(),takeovers:0,horn_t:0.,last_driver:None,audio_growth:Vec::new(),
+            net,passengers,controls:Default::default(),takeovers:0,last_driver:None,audio_growth:Vec::new(),
             #[cfg(feature="rapier-physics")]
             physics,
             epoch,

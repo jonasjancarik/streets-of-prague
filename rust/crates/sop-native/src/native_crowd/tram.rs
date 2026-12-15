@@ -46,16 +46,6 @@ impl NativeCrowd {
         self.prepared = false;
         Ok(())
     }
-    pub(crate) fn tram_scare(
-        &mut self,
-        point: [f64; 2],
-        random: &mut dyn FnMut() -> f64,
-    ) -> Result<(), NetworkError> {
-        // people.ts visits the entire logical population in insertion order.
-        self.core.source_scare(point, 10., random)?;
-        self.prepared = false;
-        Ok(())
-    }
     pub(crate) fn tram_cancel_spawn(&mut self) {
         self.tram_spawn = None;self.cancel_tram_wave();
     }
@@ -201,7 +191,7 @@ mod driving_tests {
         c.core.prepare_at(&graph,&env,spot,Wardrobe::default(),&mut ||0.4).unwrap();
         let last = c.core.admit(&pool,&mut |_|true).unwrap().unwrap();
         let mut draws = 0;
-        c.tram_scare(point,&mut || {draws+=1;0.4}).unwrap();
+        c.horn_scare(point,10.,&mut || {draws+=1;0.4}).unwrap();
         assert_eq!(draws,3);
         let p = c.core.people().last().unwrap();
         assert_eq!(p.id(),last);

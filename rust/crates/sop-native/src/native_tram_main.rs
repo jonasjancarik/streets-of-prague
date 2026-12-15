@@ -623,12 +623,12 @@ impl App {
         self.weather.borrow_mut().advance(frame.steps.real_dt)?;
         if let Some(owner) = &mut self.tram_service.owner {
             owner.finish_real_frame(frame.steps.real_dt)?;
-            if owner.driving()&&self.keys.contains(&KeyCode::KeyQ){owner.horn_t-=frame.steps.real_dt;if owner.horn_t<0.{owner.horn_t=0.5;let v=owner.ride.actual(&owner.service)?;let p=v.parts[0];if let Some(crowd)=&mut self.city_crowd{crowd.tram_scare([p.x+p.angle.cos()*14.,p.y+p.angle.sin()*14.],&mut||self.random.draw())?;}}}
         }
         self.finish_tram_frame()?;
         if self.tram_service.takeover_requested.is_some(){self.tram_takeover()?;}
         self.finish_bus_frame()?;
         self.finish_funicular_frame()?;self.finish_ferry_frame()?;
+        self.finish_horn_frame(frame.steps.real_dt)?;
         self.tram_service.completed_frames += 1;
         self.tram_service.hold = None;
         Ok(true)
@@ -740,6 +740,7 @@ impl App {
         let owner = self.tram_service.owner.as_mut().unwrap();
         if let Some(crowd)=&mut self.city_crowd{owner.passengers.close(&mut owner.service,crowd)?;}
         owner.leave()?;
+        self.horn_gameplay.release();
         owner.last_landing = Some(landing);
         self.game.walker.x = point[0];
         self.game.walker.y = point[1];
@@ -765,6 +766,7 @@ impl App {
         Ok(true)
     }
     pub(super) fn tram_interrupt(&mut self) {
+        if self.tram_service.driving(){self.horn_gameplay.release();}
         self.boats.reset_scene(self.scene_epoch);
         if self.ferries.active(){self.ferries.reset_scene(self.scene_epoch);self.game.walker.perch=0.;}
         self.cancel_tram_takeover();
@@ -840,6 +842,8 @@ impl App {
         } else {
             self.tram_key(code)?
         };
+        // A Bell command is a single ring. Held input uses Horn on/off.
+        if handled && matches!(key,TramKey::Bell) {self.horn_gameplay.release();}
         anyhow::ensure!(handled, "No tram action is available here");
         Ok(())
     }

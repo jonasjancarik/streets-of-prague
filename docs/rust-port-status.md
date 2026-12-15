@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R532 Held horns and tram bells (15 Dec 2026)
+
+Road horns and tram bells now share the Source real-frame cadence. Only an accepted driver press starts the bell, so holding Q as a passenger cannot scare pedestrians after takeover. The current front section supplies the point 14 m ahead and the 10 m radius. The road horn keeps its 8 m reach. A final key release during dialogue stops the effect even when the dialogue consumes gameplay input. Scaled substeps no longer advance the road horn timer independently.
+
+Both shared cadence cases and 21 native crowd, controller, loading and transit checks passed. Native and shared wasm strict checks passed. Integrated sound, crowd and hardware input remain open.
+
 ## R531 Tram contact at rest (15 Dec 2026)
 
 The TypeScript car and tram callers keep the requested 1.2 m/s lateral shove on stationary or separating penetration. Native lost that decision when Rapier reported zero closing speed or no normal impulse. A requested shove now consults the sealed three-part contact pair for strict overlap when the impulse record is absent. It keeps the actual measured speed and changes velocity on the same body without a second solve or crash sound.
