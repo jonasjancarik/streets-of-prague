@@ -1,7 +1,7 @@
 //! Source blinkers.ts composition (main.ts:3503): the actual controlled road
 //! body, its Scene epoch/identity and the visible Satnav driving line. Owns
 //! only the Source blink phase; Satnav, the mover, Physics and saves are
-//! untouched. The phase advances with completed game steps; each presented
+//! untouched. The phase advances with completed real frames; each presented
 //! frame rechecks the rule and uses the body pose its extraction published.
 use crate::{App, native_vehicle_lights::Key};
 use anyhow::{Context, Result, ensure};
@@ -264,7 +264,7 @@ impl App {
             speed,
         }
     }
-    /// The completed fixed-step seam, directly after the Satnav update.
+    /// Source main.ts:3503 uses the current speed before satnav.update.
     pub(super) fn step_navigation_indicators(&mut self, dt: f64) {
         let input = self.navigation_indicator_input();
         let dt = if self.game.paused { 0. } else { dt };

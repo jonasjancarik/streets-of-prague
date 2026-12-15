@@ -285,6 +285,15 @@ impl State {
             (satnav::Arrival::NearestFootpath,true) => "Jsi na nejbližší pěší cestě k cíli",
         })
     }
+    /// The native banner owns expiry after this handoff. Other consumers
+    /// retain the original elapsed-time query.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn take_arrival(&mut self, lang: sop_app::persistence::preferences::Lang, elapsed: f64)
+        -> Option<(&'static str, satnav::Arrival, f64)> {
+        let text = self.notice(lang,elapsed)?;
+        let event = self.arrival_notice.take()?;
+        Some((text,event.arrival,event.until))
+    }
     fn arrived(&mut self, arrival: satnav::Arrival, elapsed: f64) {
         self.arrivals = self.arrivals.saturating_add(1);
         self.last_arrival = Some(arrival);
@@ -596,6 +605,11 @@ mod tests {
         let result=state.core.update(0.,Mode::Other,[98.,0.],Some(goal),Contact::None,1,&mut|_|Ok::<_,Hold>(None));
         state.finish_update(result,0,[98.,0.],10.);
         assert_eq!(state.arrivals,1);assert_eq!(state.arrival_notice.unwrap().until,until,"paused/refresh cannot replay or extend the event");
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            assert_eq!(state.take_arrival(Lang::Cs,10.), Some(("Jsi v cíli",satnav::Arrival::Picked,12.6)));
+            assert_eq!(state.take_arrival(Lang::En,10.), None);
+        }
         state.core.pick(Some(Goal::new(goal,"Actual blocked picked place".into()).unwrap()));
         let mut search=WalkingSearch::new(spot(98.,0.),spot(goal[0],goal[1]),SearchLimits::default()).unwrap();
         let WalkingStep::Complete(Some(way))=search.resume(&graph,&mut|_,_|graph.edges().to_vec(),&mut|_,b,_|b[1]==0.,&mut||0.).unwrap() else {panic!("actual nearest-path output");};

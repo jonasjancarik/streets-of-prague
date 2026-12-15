@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R689 Advance directions once per completed real frame and share the arrival banner (15 Dec 2026)
+
+Source main.ts updates blinkers from the prior route and runs satnav after all scaled substeps and banner expiry. Use the original unscaled frame for those consumers and skip zero-time route refresh during retained prefixes. Movement, Rapier ticks and controls stay on their fixed clock. Publish picked and nearest-path messages exactly once. Native status retains the original deadline at issue plus actual remaining banner seconds. The web elapsed query remains available.
+
+43 checks passed including 1× and 8× frame timing, pause and arrival handoff. One opt-in public tile service test skipped. Native and wasm strict passed. Live moving turn, arrival and fast ride still open.
+
 ## R688 Keep normal controls visible after an inspector decision (15 Dec 2026)
 
 Keep the actual street payment decision and on-board controls. Publish the call or final debit immediately to the common banner in Source order. A fine following a call in the same update wins, even when nothing could be collected. The normal HUD remains usable and shows outstanding fare debt alongside pursuit until cleared by gameplay.

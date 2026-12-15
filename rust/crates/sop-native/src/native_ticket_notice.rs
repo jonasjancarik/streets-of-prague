@@ -38,10 +38,9 @@ impl TicketNotice {
     pub fn seated(&mut self, variant:Option<&sop_core::vehicle::VariantIdentity>) {
         if let Some(v)=variant{
             // Source variantName formats the three fields only for display.
-            self.text.clear();
+            self.show("");
             self.text.extend(v.name.chars().map(|c|if c=='|' {' '} else {c}));
             self.style=Banner::Card;
-            self.left=2.6;
         }
     }
     pub fn car_fire(&mut self,lang:Lang){
@@ -110,33 +109,31 @@ impl TicketNotice {
         });
     }
     pub fn graphics(&mut self, label: Option<&'static str>, lang: Lang) {
+        self.show("");
         self.text = match (label,lang) {
             (Some(value),Lang::Cs)=>format!("Grafika: {}",sop_app::settings::text(lang,value)),
             (Some(value),_)=>format!("Graphics: {value}"),
             (None,Lang::Cs)=>"Grafika beze změny".into(),
             (None,_)=>"Graphics unchanged".into(),
         };
-        self.left = 2.6;
-        self.style = Banner::Normal;
+
     }
     pub fn radio(&mut self, station: Option<&str>, lang: Lang) {
-        self.text.clear();
-        self.text.push_str(station.unwrap_or(if lang==Lang::Cs { "Rádio vypnuto" } else { "Radio off" }));
-        self.left = 2.6;
-        self.style = Banner::Normal;
+        self.show(station.unwrap_or(if lang==Lang::Cs { "Rádio vypnuto" } else { "Radio off" }));
     }
     pub fn cycle_weather(&mut self, weather: &mut sop_core::weather::Weather, lang: Lang) {
         weather.cycle();
         let name = sop_app::weather_settings::Choice::Fixed(weather.kind()).label(lang);
+        self.show("");
         self.text = if lang==Lang::Cs { format!("Počasí: {name}") } else { format!("Weather: {name}") };
-        self.left = 2.6;
-        self.style = Banner::Normal;
+
     }
     pub fn buy(&mut self, pid: &mut PidRide, progress: &mut Progress, kind: TicketKind, lang: Lang) {
         if !matches!(pid.state, Some(PidState::Grace | PidState::Dodging)) {
             return;
         }
         let price = kind.price;
+        self.show("");
         self.text = if pid.buy(&mut progress.wallet, progress.clock.t, kind) {
             progress.ticket_capture = TicketCapture::Purchased;
             let validity = if kind.minutes < 180. {
@@ -154,8 +151,7 @@ impl TicketNotice {
         } else {
             format!("Not enough money for a ticket ({price} Kč)")
         };
-        self.left = 2.6;
-        self.style = Banner::Normal;
+
     }
 
 }
@@ -163,6 +159,29 @@ impl TicketNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_ride_arrival_uses_unscaled_seconds_and_yields_to_the_next_banner() {
+        let mut banner = TicketNotice::default();
+        for scale in [1., 8.] {
+            banner.show("You have arrived");
+            banner.arrival = Some((sop_core::satnav::Arrival::Picked, 12.6));
+            let steps = sop_core::trams::WorldSteps::new(0.05, scale, false).unwrap();
+            assert!(scale == 1. || steps.count > 1);
+            for _ in 0..50 {
+                banner.advance(steps.real_dt);
+            }
+            assert!(banner.arrival.is_some());
+            assert!((banner.picture().unwrap().alpha-0.1).abs() < 1e-6);
+            banner.advance(0.11);
+            assert!(banner.arrival.is_none() && banner.message().is_none());
+        }
+        banner.show("Jsi v cíli");
+        banner.arrival = Some((sop_core::satnav::Arrival::Picked, 32.6));
+        banner.radio(None,Lang::Cs);
+        assert!(banner.arrival.is_none());
+        assert_eq!(banner.message(),Some("Rádio vypnuto"));
+    }
 
     #[test]
     fn inspector_debit_replaces_call_once_and_fades_without_replaying() {

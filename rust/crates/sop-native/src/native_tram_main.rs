@@ -683,7 +683,11 @@ impl App {
         self.finish_horn_frame(frame.steps.real_dt)?;
         // main.ts decrements bannerT after the last world event. A retained
         // frame, including a fast ride, consumes its unscaled time once.
+        // Source blinkers read the preceding directions. The satnav itself
+        // observes the final actor once, after bannerT and the whole ride.
+        self.step_navigation_indicators(frame.steps.real_dt);
         self.ticket_notice.advance(frame.steps.real_dt);
+        self.update_satnav(frame.steps.real_dt);
         self.tram_service.completed_frames += 1;
         self.tram_service.hold = None;
         Ok(true)

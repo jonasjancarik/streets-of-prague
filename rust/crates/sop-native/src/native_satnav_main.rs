@@ -220,8 +220,17 @@ impl App {
         }
         Ok(())
     }
+    pub(super) fn satnav_status(&self) -> serde_json::Value {
+        let mut status = self.satnav.status();
+        // Keep the original deadline at issue for existing receipts. Only
+        // the unscaled banner clock decides remaining visibility during rides.
+        status["arrival_notice"] = self.ticket_notice.arrival.map_or(serde_json::Value::Null,
+            |(arrival,until)| serde_json::json!({"arrival":arrival,"until":until,"remaining":self.ticket_notice.left}));
+        status
+    }
+
     pub(super) fn update_satnav(&mut self, dt: f64) {
-        if self.metro_trip.active() {
+        if self.metro_trip.active() || self.city_continuation.is_some() || self.tram_service.frame_pending() {
             return;
         }
         let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
@@ -249,6 +258,10 @@ impl App {
             job,
             contact,
         );
+        if let Some((text,arrival,until)) = self.satnav.take_arrival(self.pause_menu.status().language,self.game.elapsed) {
+            self.ticket_notice.show(text);
+            self.ticket_notice.arrival = Some((arrival,until));
+        }
     }
     pub(super) fn refresh_navigation_line(&mut self) {
         let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
