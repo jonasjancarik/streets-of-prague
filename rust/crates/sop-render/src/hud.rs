@@ -383,7 +383,11 @@ fn build(
     });
     for (row, line) in lines.iter().enumerate() {
         for (col, ch) in line.as_ref().chars().enumerate() {
-            let mut ink = marks.colour(lines.len()-1-row, col);
+            let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
+                [108. / 255., 196. / 255., 1.]
+            } else {
+                marks.colour(lines.len()-1-row, col)
+            };
             let mut left = 16. + col as f32 * 6. * scale;
             let mut top = 16. + row as f32 * 10. * scale;
             if let Some((_, n, x, y)) = action.filter(|a| a.0 == row) {
@@ -528,6 +532,15 @@ fn ascii_glyph(c: char) -> [u8; 7] {
         '·' => [0, 0, 0, 4, 0, 0, 0],
         '…' => [0, 0, 0, 0, 0, 0, 21],
         '°' => [14, 10, 14, 0, 0, 0, 0],
+        // satnav.ts ARROWS. Each instruction keeps its own one-cell icon.
+        '↰' => [4, 8, 30, 9, 5, 1, 1],
+        '↱' => [4, 2, 15, 18, 20, 16, 16],
+        '↖' => [31, 24, 20, 18, 17, 0, 0],
+        '↗' => [31, 3, 5, 9, 17, 0, 0],
+        '↶' => [0, 14, 17, 17, 21, 9, 1],
+        '↥' => [31, 0, 4, 14, 21, 4, 4],
+        '↑' => [4, 14, 21, 4, 4, 4, 4],
+        '◎' => [14, 17, 21, 21, 21, 17, 14],
         // Source Settings labels: "Full mirror (demanding)", "Auto (high)".
         '(' => [2, 4, 8, 8, 8, 4, 2],
         ')' => [8, 4, 2, 2, 2, 4, 8],
@@ -579,6 +592,22 @@ mod tests {
         assert!(state.lines().unwrap().ends_with(&lines));
         assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
         assert!(!state.vertices().iter().any(|v|v.position[1] < -0.5));
+    }
+
+    #[test]
+    fn navigation_icons_are_distinct_and_direction_pairs_mirror() {
+        let icons = ['↰','↱','↖','↗','↶','↥','↑','◎'].map(|c| glyph(c).body);
+        for (i, icon) in icons.iter().enumerate() {
+            assert_ne!(*icon, [0; 7]);
+            assert!(!icons[..i].contains(icon));
+        }
+        for left in [0, 2] {
+            assert_eq!(icons[left].map(|n| n.reverse_bits() >> 3), icons[left + 1]);
+        }
+        let mut state = State::new();
+        state.update(&["↰ Odbočte vlevo  30 m".into()], 800, 600).unwrap();
+        let blue = state.vertices().iter().filter(|v|v.color == [108. / 255.,196. / 255.,1.]).count();
+        assert_eq!(blue, plan(&["↰"],800,600).unwrap().vertices - 6);
     }
 
     #[test]

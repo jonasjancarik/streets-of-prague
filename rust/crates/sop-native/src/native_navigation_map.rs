@@ -627,12 +627,12 @@ impl State {
             &mut self.rows[1],
             if walking {
                 if cs {
-                    "Kam chcete dojít?"
+                    "Kam chceš dojít?"
                 } else {
                     "Where do you want to walk?"
                 }
             } else if cs {
-                "Kam chcete jet?"
+                "Kam chceš jet?"
             } else {
                 "Where do you want to drive?"
             },
@@ -659,7 +659,9 @@ impl State {
                 }
                 _ if pad && cs => "X VYBRAT STŘED MAPY",
                 _ if pad => "X PICK MAP CENTRE",
-                _ if cs => "Kliknutím nebo mezerníkem vyberete místo.",
+                _ if cs && walking => "Klikni na místo nebo mezerníkem vyber střed mapy.",
+                _ if walking => "Click a spot or press Space to pick the centre.",
+                _ if cs => "Klikni na ulici nebo mezerníkem vyber střed mapy.",
                 _ => "Click a street or press Space to pick the centre.",
             },
         );

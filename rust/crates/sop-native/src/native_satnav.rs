@@ -11,6 +11,20 @@ use sop_world::{
     streaming::{Coverage, TileId},
 };
 use std::sync::Arc;
+// satnav.ts far(). JS toFixed chooses the larger decimal on an exact
+// tie. Keep the low bits of the quotient at e.g. 1.15 km, just below half.
+fn far(out: &mut String, distance: f64) {
+    use std::fmt::Write;
+    if distance < 1000. {
+        write!(out, "{} m", ((distance / 10.).round() * 10.).max(10.)).unwrap();
+    } else {
+        let km = distance / 1000.;
+        let base = (km * 10.).floor();
+        let n = base as u64 + u64::from(km.mul_add(10., -base) >= 0.5);
+        write!(out, "{}.{} km", n / 10, n % 10).unwrap();
+    }
+}
+
 /// main.ts px/py and streetEyes. A passenger may look through a
 /// first-person camera without becoming a pedestrian route origin.
 pub struct Actor<'a> {
@@ -311,14 +325,14 @@ impl State {
             }
         }
         let i = base.len();
-        let w = self.core.way();
+        let w = self.core.way().filter(|_| self.hold.is_none() && (self.core.walking() || self.core.driving()));
         let next = w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.));
         let final_approach = self.hold.is_none() && self.core.walking() && next.is_none()
             && w.is_some_and(|w| w.reached() && w.line().length()-self.core.station()<4.)
             && self.pin_distance.is_some_and(|d| d>7.);
         let instruction = if !self.core.driving() && !self.core.walking() {
             if cs {
-                "Nastupte do auta pro navigaci"
+                "Nasedni do auta a ukáže se cesta"
             } else {
                 "Get in a car to see the way"
             }
@@ -331,84 +345,76 @@ impl State {
         } else if w.is_none() {
             if self.core.walking() {
                 if cs {
-                    "Jděte směrem ke značce"
+                    "Jdi směrem ke značce"
                 } else {
                     "Walk toward the marker"
                 }
             } else if cs {
-                "Vyjeďte na ulici pro navigaci"
+                "Vjeď na ulici a ukáže se cesta"
             } else {
                 "Drive onto a street to see the way"
             }
         } else if let Some(t) = next {
             match (t.kind, cs) {
                 (TurnKind::Left, false) => "Turn left",
-                (TurnKind::Left, true) => "Odbočte vlevo",
+                (TurnKind::Left, true) => "Odboč vlevo",
                 (TurnKind::Right, false) => "Turn right",
-                (TurnKind::Right, true) => "Odbočte vpravo",
+                (TurnKind::Right, true) => "Odboč vpravo",
                 (TurnKind::KeepLeft, false) => "Keep left",
-                (TurnKind::KeepLeft, true) => "Držte se vlevo",
+                (TurnKind::KeepLeft, true) => "Drž se vlevo",
                 (TurnKind::KeepRight, false) => "Keep right",
-                (TurnKind::KeepRight, true) => "Držte se vpravo",
+                (TurnKind::KeepRight, true) => "Drž se vpravo",
                 (TurnKind::Back, false) => "Turn round",
-                (TurnKind::Back, true) => "Otočte se",
+                (TurnKind::Back, true) => "Otoč se",
                 (TurnKind::Stairs, false) => "Take the stairs",
-                (TurnKind::Stairs, true) => "Použijte schody",
+                (TurnKind::Stairs, true) => "Po schodech",
             }
         } else if final_approach {
-            if cs { "Jděte směrem ke značce" } else { "Walk toward the marker" }
+            if cs { "Jdi směrem ke značce" } else { "Walk toward the marker" }
         } else if w.is_some_and(|w| w.reached()) {
             if cs {
-                "Cíl před vámi"
+                "Cíl je před tebou"
             } else {
                 "Destination ahead"
             }
         } else if cs {
-            "Pokračujte"
+            "Jeď dál"
         } else {
             "Keep going"
         };
-        self.hud[i].push_str(instruction);
-        if let Some(t) = next {
-            let d = (t.at - self.core.station()).max(0.);
-            if d < 1000. {
-                write!(self.hud[i], "  {} m", ((d / 10.).round() * 10.).max(10.)).unwrap();
-            } else {
-                write!(self.hud[i], "  {:.1} km", d / 1000.).unwrap();
-            }
+        let remaining = w.filter(|way| way.reached())
+            .map(|way| (way.line().length() - self.core.station()).max(0.));
+        let arrow = match next.map(|turn| turn.kind) {
+            Some(TurnKind::Left) => '↰',
+            Some(TurnKind::Right) => '↱',
+            Some(TurnKind::KeepLeft) => '↖',
+            Some(TurnKind::KeepRight) => '↗',
+            Some(TurnKind::Back) => '↶',
+            Some(TurnKind::Stairs) => '↥',
+            None if w.is_some() && remaining.is_none() => '↑',
+            None => '◎',
+        };
+        write!(self.hud[i], "{arrow} {instruction}").unwrap();
+        let distance = if let Some(t) = next {
             if let Some(name) = &t.onto {
-                for c in name.chars().take(64) {
-                    self.hud[i + 1].push(c);
-                }
+                self.hud[i + 1].extend(name.chars().take(64));
             }
+            if let Some(rest) = remaining {
+                if cs { self.hud[i + 3].push_str("zbývá "); }
+                far(&mut self.hud[i + 3], rest);
+                if !cs { self.hud[i + 3].push_str(" to go"); }
+            }
+            Some(t.at - self.core.station())
         } else if final_approach {
-            let d=self.pin_distance.unwrap();
-            if d<1000. {write!(self.hud[i],"  {} m",((d/10.).round()*10.).max(10.)).unwrap();}
-            else {write!(self.hud[i],"  {:.1} km",d/1000.).unwrap();}
+            self.pin_distance
+        } else {
+            remaining
+        };
+        if let Some(d) = distance {
+            self.hud[i].push_str("  ");
+            far(&mut self.hud[i], d);
         }
-        for c in target.name.chars().take(64) {
-            self.hud[i + 2].push(c);
-        }
-        if let Some(w) = w.filter(|w| w.reached() && !final_approach) {
-            let d = (w.line().length() - self.core.station()).max(0.);
-            if d < 1000. {
-                write!(
-                    self.hud[i + 3],
-                    "{} m {}",
-                    ((d / 10.).round() * 10.).max(10.),
-                    if cs { "do cíle" } else { "to go" }
-                )
-                .unwrap();
-            } else {
-                write!(
-                    self.hud[i + 3],
-                    "{:.1} km {}",
-                    d / 1000.,
-                    if cs { "do cíle" } else { "to go" }
-                )
-                .unwrap();
-            }
-        }
+        self.hud[i + 2].extend(target.name.chars().take(64));
         &self.hud[..i + 4]
     }
     #[allow(clippy::too_many_arguments)]
@@ -517,6 +523,19 @@ mod tests {
     use sop_app::persistence::preferences::Lang;
     use sop_core::{network::{RawStreetEdge,WalkGraph},routing::{SearchLimits,WalkingSearch,WalkingStep}};
     #[test]
+    fn distances_match_source_far_at_metric_boundaries_and_binary_ties() {
+        let mut line = String::with_capacity(32);
+        for (d, expected) in [(-1., "10 m"), (14.99, "10 m"), (15., "20 m"),
+            (995., "1000 m"), (999., "1000 m"), (1000., "1.0 km"), (1050., "1.1 km"),
+            (1150., "1.1 km"), (1250., "1.3 km"), (1350., "1.4 km"), (2250., "2.3 km"),
+            (9750., "9.8 km")] {
+            line.clear();
+            far(&mut line, d);
+            assert_eq!(line, expected);
+        }
+    }
+
+    #[test]
     fn aircraft_and_passenger_eyes_never_plan_a_walk_from_the_stored_walker() {
         let mut game=Game::default();
         game.view=View::Eye;
@@ -548,12 +567,21 @@ mod tests {
         for x in [0.,20.,40.,60.,80.,98.] {
             let result=state.core.update(0.,Mode::Walking(spot(x,0.)),[x,0.],Some(goal),Contact::Approach,1,&mut|_|Ok::<_,Hold>(pending.take()));
             state.finish_update(result,0,[x,0.],10.);
+            if x == 60. {
+                let rows = state.rows(&[], Lang::En);
+                assert_eq!(rows[0], "◎ Destination ahead  40 m");
+                assert!(rows[3].is_empty());
+                assert_eq!(state.rows(&[], Lang::Cs)[0], "◎ Cíl je před tebou  40 m");
+                state.hold = Some(Hold::Outside);
+                assert_eq!(state.rows(&[], Lang::En)[0], "◎ Preparing directions…");
+                state.hold = None;
+            }
         }
         assert!((state.core.station()-98.).abs()<1e-8);
         assert!(state.pin_distance.unwrap()>19.);
         let before=state.status();
-        let en=state.rows(&[],Lang::En);assert_eq!(en[0],"Walk toward the marker  20 m");assert!(en[3].is_empty());
-        let cs=state.rows(&[],Lang::Cs);assert_eq!(cs[0],"Jděte směrem ke značce  20 m");
+        let en=state.rows(&[],Lang::En);assert_eq!(en[0],"◎ Walk toward the marker  20 m");assert!(en[3].is_empty());
+        let cs=state.rows(&[],Lang::Cs);assert_eq!(cs[0],"◎ Jdi směrem ke značce  20 m");
         assert_eq!(state.status(),before,"drawing cannot advance progress or the actual handoff");
         assert!(state.core.target().unwrap().job&&!state.core.here());
         assert_eq!(state.arrivals,0,"final approach is not a fabricated arrival");

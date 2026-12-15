@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R571 Restore route symbols and Source distance readouts (15 Dec 2026)
+
+Source satnav.ts and cs.ts supply the eight direction icons, Czech instructions, remaining-distance order and walk/drive map labels. The final leg now puts distance beside the instruction and a held plan cannot show a stale street or distance. Matched twelve Source far() cases, including 1.15→1.1 and 1.25→1.3 km. Renderer 24 and host 32 checks passed, including a real walking search. The production OpenFreeMap request returned 2216 features and 29 labels from two tiles, retained the same 1650528-byte cache after panning and released all credit on close (r571-map-service.log). Strict native and portable compilation passed. Live moving navigation and visual acceptance pending.
+
 ## R570 Show the reachable bus or tram independently of the timetable (15 Dec 2026)
 
 Source main.ts polls the actual door even without a departure board and gives a boardable bus priority over a tram. The native panel previously queried only its own service. Use one read-only probe in interaction order, retaining the actual pictured tram and admitted bus caption guards. The boarding key, route and headsign now follow the live door across shared stops and between board samples. Do not select or refresh the timetable to make it agree. Keep the complete localized alternative inline on compact views. 23 renderer and 35 host tests passed, including ordered lookup, key changes and stop names with spaces. Strict native and portable compilation passed. Mixed platform, Eye/overhead and frame cost checks pending.
