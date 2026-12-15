@@ -58,6 +58,27 @@ pub struct State {
 pub(crate) struct PhaseView{pub epoch:u32,pub dt:f64,pub source:u64,pub centre:[f64;2],pub radius:f64,pub clock:f64,pub dim:f64,pub guns:sop_core::police::GunDifficulty,pub conditions:sop_core::vehicle::RoadConditions}
 pub(crate) struct PendingTake{pub choice:native_police::TakeChoice,_memory:sop_core::network::GraphMemory}
 impl PendingTake{pub fn new(budget:&sop_core::network::GraphBudget,choice:native_police::TakeChoice)->Result<Box<Self>>{let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;Ok(Box::new(Self{choice,_memory:memory}))}}
+fn own_siren(car:&sop_core::driving::Car)->Option<audio::SirenKind>{
+    use sop_core::vehicle::FourWheelClass as Class;
+    if car.burnt==Some(true) || car.beacon!=Some(sop_core::driving::Beacon::Siren){return None;}
+    Some(match car.four_wheel()?.class {
+        Class::Police=>audio::SirenKind::Police,
+        Class::Fire=>audio::SirenKind::Fire,
+        Class::Ambulance=>audio::SirenKind::Ambulance,
+        _=>return None,
+    })
+}
+
+fn offer_rotor(selected:&mut [Option<(f64,audio::RotorInput)>;2],ear:[f64;3],input:audio::RotorInput){
+    let Some(distance)=input.audible_distance(ear) else{return;};
+    if selected[0].is_none_or(|(d,_)|distance<d){
+        selected[1]=selected[0];
+        selected[0]=Some((distance,input));
+    }else if selected[1].is_none_or(|(d,_)|distance<d){
+        selected[1]=Some((distance,input));
+    }
+}
+
 struct Sirens{rows:Vec<audio::SirenInput>,_memory:sop_core::network::GraphMemory}
 impl Sirens{fn new(budget:&sop_core::network::GraphBudget)->Result<Box<Self>>{let capacity=sop_render::police_cars::MAX_INSTANCES;let memory=budget.reserve_memory(std::mem::size_of::<Self>()+capacity*std::mem::size_of::<audio::SirenInput>())?;let mut rows=Vec::new();rows.try_reserve_exact(capacity)?;anyhow::ensure!(rows.capacity()==capacity,"actual Police siren union allocation");Ok(Box::new(Self{rows,_memory:memory}))}}
 impl State {
@@ -937,55 +958,39 @@ impl App {
             }
         }
     }
-    pub(super) fn police_rotors(&mut self){
+    pub(super) fn police_rotors(&mut self,listener:audio::PassingListener){
         let Some(sound)=&mut self.sound else{return;};
-        let mut listener=traffic_listener(&self.game,self.camera,self.audio_events.car_key());
         let player=self.player_air.current();
-        if let Some((_,s))=player{listener.x=s.point[0];listener.y=s.point[1];listener.occupied=None;}
         let Some(mvp)=&self.mvp else{return;};let world=GroundView::new(&mvp.world,self.streaming.as_ref());
         let z=if let Some((_,s))=player{s.z}else if self.game.driving{self.game.car_support.view(&world).height(self.game.car.x,self.game.car.y)}else{self.game.walker.flight.as_ref().map_or_else(||self.game.walker_support.view(&world).height(self.game.walker.x,self.game.walker.y),|f|f.height)};
         let mut selected:[Option<(f64,audio::RotorInput)>;2]=[None,None];
+        let mut offer=|input|offer_rotor(&mut selected,[listener.x,listener.y,z],input);
+        // main.ts publishes civilian aircraft before the police list. Keep
+        // this order on equal distances and use the audio model's own norm.
+        if let Some(owner)=&self.player_air.owner{for entry in owner.entries(){let p=entry.aircraft.snapshot();
+            if p.spin<=0.01||p.wrecked{continue;}
+            let input=audio::RotorInput{key:(1u128<<64)|(u128::from(entry.key.epoch())<<32)|u128::from(entry.key.serial()),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:p.spin,mine:player.is_some_and(|(key,_)|key==entry.key)};
+            offer(input);
+        }}
         if let Some(air)=self.police.owner.as_ref().and_then(|p|p.air()){
             // Source selects the nearest two audible rotors from the COMPLETE
             // actual list. This does not cap or retire departing aircraft.
             for entry in air.entries(){let p=entry.aircraft.snapshot();
-                let distance=(p.point[0]-listener.x).hypot(p.point[1]-listener.y).hypot(p.z-z);
                 let input=audio::RotorInput{key:(u128::from(entry.key.epoch)<<32)|u128::from(entry.key.serial),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:1.,mine:false};
-                if selected[0].is_none_or(|(d,_)|distance<d){selected[1]=selected[0];selected[0]=Some((distance,input));}
-                else if selected[1].is_none_or(|(d,_)|distance<d){selected[1]=Some((distance,input));}
+                if !p.gone {offer(input);}
             }
         }
-        if let Some(owner)=&self.player_air.owner{for entry in owner.entries(){let p=entry.aircraft.snapshot();
-            if p.spin<=0.01||p.wrecked{continue;}
-            let distance=(p.point[0]-listener.x).hypot(p.point[1]-listener.y).hypot(p.z-z);
-            let input=audio::RotorInput{key:(1u128<<64)|(u128::from(entry.key.epoch())<<32)|u128::from(entry.key.serial()),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:p.spin,mine:player.is_some_and(|(key,_)|key==entry.key)};
-            if selected[0].is_none_or(|(d,_)|distance<d){selected[1]=selected[0];selected[0]=Some((distance,input));}
-            else if selected[1].is_none_or(|(d,_)|distance<d){selected[1]=Some((distance,input));}
-        }}
         let count=selected.iter().flatten().count();
         let input=selected.map(|s|s.map_or(audio::RotorInput{key:0,x:0.,y:0.,z:0.,vx:0.,vy:0.,spin:0.,mine:false},|(_,r)|r));
         sound.rotors(audio::RotorFrame{listener:audio::RotorListener{x:listener.x,y:listener.y,z,occupied_car_velocity:self.game.driving.then_some([self.game.car.vx,self.game.car.vy]),right:listener.right},sources:&input[..count]});
     }
-    pub(super) fn police_sirens(&mut self) {
-        if !self.options.police {
-            return;
-        }
-        let Some(sound) = self.sound.as_mut() else {
-            return;
-        };
-        let listener = traffic_listener(
-            &self.game,
-            self.camera,
-            match self.player_vehicle.controlled_key() {
-                native_motion::Key::City(id) => id.encoded(),
-                _ => (u64::from(self.scene_epoch) << 32) | 2,
-            },
-        );
+    pub(super) fn police_sirens(&mut self,listener:audio::PassingListener,aloft:f64) {
+        let Some(sound) = self.sound.as_mut() else { return; };
         let Some(bank)=&mut self.police.sirens else{return;};
         let sources=&mut bank.rows;
         sources.clear();
         if let Some(owner) = &self.police.owner {
-            for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked) {
+            for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()) {
                 let car = &c.vehicle.car;
                 sources.push(audio::SirenInput {
                     key: c.vehicle.id().encoded(),
@@ -997,15 +1002,19 @@ impl App {
                 });
             }
         }
-        if let Some(medical)=&self.medical.owner{
-            for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources.push(audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
-        }
-        if self.game.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources.push(audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
+        // Stable input order is significant when more than three sirens
+        // tie at the edge of the audible cohort.
         if let Some(fire)=&self.fire.owner{
             for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources.push(audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
         }
-        if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources.push(audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
-        if self.game.driving&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources.push(audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Police,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
+        if let Some(medical)=&self.medical.owner{
+            for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources.push(audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy});}
+        }
+        if let Some(occupied)=listener.occupied
+            && let Some(kind)=own_siren(&self.game.car)
+        {
+            sources.push(audio::SirenInput{key:occupied.key,kind,x:listener.x,y:listener.y,vx:occupied.vx,vy:occupied.vy});
+        }
         sound.sirens(audio::SirenFrame {
             sources,
             listener: audio::SirenListener {
@@ -1013,7 +1022,7 @@ impl App {
                 y: listener.y,
                 car_velocity: listener.occupied.map(|c| [c.vx, c.vy]),
                 right: listener.right,
-                aloft: 0.,
+                aloft,
             },
         });
     }
@@ -1044,7 +1053,28 @@ fn transit_target(mut me: sop_core::police::Target, tram: bool, bus: bool, taxi:
 
 #[cfg(test)]
 mod transit_tests {
-    use super::transit_target;
+    use super::{transit_target,own_siren,offer_rotor,audio};
+    #[test]
+    fn responder_audio_uses_player_mode_and_stable_rotor_ties() {
+        use sop_core::driving::Beacon;
+        for (class,want) in [(FourWheelClass::Hatch,None),
+            (FourWheelClass::Ambulance,Some(audio::SirenKind::Ambulance)),
+            (FourWheelClass::Fire,Some(audio::SirenKind::Fire)),
+            (FourWheelClass::Police,Some(audio::SirenKind::Police))] {
+            let mut car=Car::from_profile(profile(class,None).unwrap(),1.,2.,0.).unwrap();
+            assert_eq!(own_siren(&car),None);
+            car.beacon=Some(Beacon::Siren);
+            assert_eq!(own_siren(&car),want);
+            car.burnt=Some(true);
+            assert_eq!(own_siren(&car),None);
+        }
+        let mut heard=[None;2];
+        for (key,z,spin,mine) in [(1,0.,0.01,false),(2,450.,1.,false),
+            (3,10.,0.5,false),(4,10.,1.,false),(5,30.,1.,true)] {
+            offer_rotor(&mut heard,[8.,9.,0.],audio::RotorInput{key,x:8.,y:9.,z,vx:0.,vy:0.,spin,mine});
+        }
+        assert_eq!(heard.map(|v|v.map(|(d,r)|(d,r.key))),[Some((0.,5)),Some((10.,3))]);
+    }
     use sop_core::{arrest::Officer, city_identity::{CityActorId, CityIds}, driving::Car,
         network::{GraphBudget, GraphLimits, NetworkError}, player::AnimationState,
         police::{FootFrame, FootScene, FootState, OtherOfficer, Target, walk_officer},

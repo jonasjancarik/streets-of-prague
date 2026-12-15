@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R541 Emergency audio from the actual listener and Metro quiet (15 Dec 2026)
+
+Siren voices use the airborne listener point and clearance, active chase vehicles, then fire, ambulance and the actual occupied car in Source order. Rotor selection follows civilian then police order, excludes departed craft and uses the mixer distance function. Metro quiet now follows context and preference changes, stops radio streaming and clears street panning. A walker after bailout uses the Source near-car warmth query.
+
+Nine direct Source parameter checks and 27 native tests including callback graphs, retained voices and radio proximity passed, plus strict native. At 25 m the gain change across the three sirens is 0, −3.41 and −9.12 dB at 5, 25 and 45 m clearance. Cutoff is 3425, 2397.5 and 1370 Hz. These are control targets. Ordinary flight, Metro sound and live media still need qualification.
+
 ## R540 Street models and surfaces in Photo and Custom overhead (15 Dec 2026)
 
 Matched main.ts eyeStreet, fromStreet and streetCam separately. Tilted Photo above 35 degrees now uses street surface textures, river banks when enabled and eligible driving blur in live and captured frames. The 25 degree sky threshold and overhead projection and figure size are independent. Passage and ironwork drawing, full people shadows and close lanterns follow model detail including Custom above. Close lanterns use Medium through Ultra as in Source.

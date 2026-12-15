@@ -672,6 +672,22 @@ mod tests {
         );
     }
     #[test]
+    fn aircraft_listener_attenuates_sirens_and_preserves_service_order_on_ties() {
+        for (aloft,scale,cutoff) in [(0.,1.,3425.),(0.5,0.675,2397.5),(1.,0.35,1370.)] {
+            let mut model=Model::new(&mut ||0.5).unwrap();
+            let sources=[(1,Kind::Police),(2,Kind::Fire),(3,Kind::Ambulance),(4,Kind::Police)]
+                .map(|(key,kind)|Input{key,kind,x:1025.,y:500.,vx:0.,vy:0.});
+            let listener=Listener{x:1000.,y:500.,aloft,right:None,car_velocity:None};
+            let (packets,n)=model.plan(Frame{listener,sources:&sources},0,&mut ||0.5).unwrap();
+            assert_eq!(n,3);
+            for (p,(key,gain)) in packets.into_iter().zip([(1,0.1),(2,0.12),(3,0.11)]) {
+                assert_eq!(p[10],key);
+                close(f64::from_bits(p[6]),cutoff);
+                close(f64::from_bits(p[7]),gain*0.5*17./18.*scale);
+            }
+        }
+    }
+    #[test]
     fn actual_source_nearest_keys_phase_and_parameter_targets() {
         for c in fixture()["logs"].as_array().unwrap() {
             let mut initial = c["constructor_values"].as_array().unwrap().iter();

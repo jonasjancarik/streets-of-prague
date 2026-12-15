@@ -3047,7 +3047,7 @@ impl App {
                             return;
                         }
                         sound.begin_epoch(self.audio_events.epoch());
-                        sound.sync_source_state(self.audio_gate(true), false);
+                        sound.sync_source_state(self.audio_gate(true), self.metro_trip.active());
                         self.audio_clock
                             .created(f64::from(audio::CONTEXT_SAMPLE_RATE), ContextState::Running)
                             .expect("actual positive-rate new software context");
@@ -3076,7 +3076,7 @@ impl App {
                     let running = request == ContextRequest::Resume;
                     // The native software callback clock is applied synchronously;
                     // this does not claim an OS device-interruption notification.
-                    sound.sync_source_state(self.audio_gate(running), false);
+                    sound.sync_source_state(self.audio_gate(running), self.metro_trip.active());
                     assert!(self.audio_clock.observe(if running {
                         ContextState::Running
                     } else {
@@ -3163,7 +3163,7 @@ impl App {
                 // The module has already attempted the ordered master command.
                 // Apply actual software-context and producer flags without an
                 // extra master/quiet target, including after a reported Full.
-                sound.sync_source_state(self.audio_gate(running), false);
+                sound.sync_source_state(self.audio_gate(running), self.metro_trip.active());
                 if receipt.context != ContextRequest::None {
                     anyhow::ensure!(
                         self.audio_clock.observe(if running {
@@ -3512,7 +3512,8 @@ impl App {
             sound.update(&self.game, self.input);
             sound.set_state(self.audio_gate(self.audio_clock.running()), self.metro_trip.active());
         }
-        let streaming = self.audio_clock.running()
+        let streaming = !self.metro_trip.active()
+            && self.audio_clock.running()
             && self.audio_clock.on()
             && !self.options.mute
             && !self.audio_hidden
@@ -3536,7 +3537,6 @@ impl App {
     }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
-        self.police_sirens();self.police_rotors();
         let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
         let aircraft_audio=self.player_air.current().map(|(_,air)|{
             let mvp=self.mvp.as_ref()?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
@@ -3544,7 +3544,10 @@ impl App {
         });
         let aloft=match aircraft_audio{None=>Some(0.),Some(Some((_,aloft)))=>Some(aloft),Some(None)=>None};
         let key = self.car_key();
-        let listener = native_player_air_main::listener(&self.player_air,&self.game, self.camera, key);
+        let mut listener = native_player_air_main::listener(&self.player_air,&self.game, self.camera, key);
+        if self.metro_trip.active(){listener.right=None;}
+        if let Some(aloft)=aloft {self.police_sirens(listener,aloft);}
+        self.police_rotors(listener);
         if let (Some(owner),Some(sound),Some(aloft))=(&mut self.tram_service.owner,&mut self.sound,aloft){
             sound.tram_environment(aloft);
             match owner.audio(){Ok(sources)=>{sound.trams(audio::TramFrame{dt,listener:audio::TramListener{x:listener.x,y:listener.y,right:listener.right},sources});},Err(error)=>self.tram_service.error=Some(format!("tram audio owner: {error:#}"))}
@@ -3580,7 +3583,7 @@ impl App {
             self.audio_events.foreground = Some(sound.foreground(frame));
         }
         self.radio_frame_command(audio::RadioCommand::Update {
-            want: running && self.game.driving && self.game.car.two_wheel().is_none(),
+            want: running && !self.metro_trip.active() && self.game.driving && self.game.car.two_wheel().is_none(),
             owner: self.game.driving.then_some(audio::RadioCar {
                 key,
                 remembered: self
@@ -3608,7 +3611,7 @@ impl App {
                 // no car, lease or stale snapshot pose is cloned/retained.
                 let current = |key| self.current_near_car(traffic,key);
                 Some((|| -> std::result::Result<(), sop_core::network::NetworkError> {
-                    if native_audio::radio_warm::near_eligible(self.game.driving, self.game.walker.flight.is_some(), self.player_air.active(), self.tram_service.active()) {
+                    if native_audio::radio_warm::near_eligible(self.game.driving, self.player_air.active(), self.tram_service.active()) {
                         traffic.frozen_cars_near(foot, 25., &mut |key| {
                             if !near && let Some(car) = current(key) { near = native_audio::radio_warm::near(car, foot); }
                             Ok(())
@@ -3630,9 +3633,8 @@ impl App {
                 // Preserve the single-car MVP's existing actual body query.
                 let car = &self.game.car;
                 let gap = car.interaction_vehicle().gap(foot);
-                near = native_audio::radio_warm::near_eligible(self.game.driving, self.game.walker.flight.is_some(), self.player_air.active(), self.tram_service.active())
-                    && car.two_wheel().is_none()
-                    && (car.x-foot[0]).hypot(car.y-foot[1]) <= 25. && gap < 20.;
+                near = native_audio::radio_warm::near_eligible(self.game.driving, self.player_air.active(), self.tram_service.active())
+                    && (car.x-foot[0]).hypot(car.y-foot[1]) <= 25. && native_audio::radio_warm::near(car, foot);
                 near_linger = linger.is_some_and(|owner| owner == key && gap < 30.);
                 Some(Ok(()))
             } else {

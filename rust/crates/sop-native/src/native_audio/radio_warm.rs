@@ -2,11 +2,10 @@
 //! namespace, stream or timer authority is introduced here.
 use sop_core::driving::Car;
 
-// Source Warm excludes the occupied car, helicopter and tram. Native also
-// retains its existing MVP flight exclusion after a helicopter bailout.
-// Bus, ferry, boat and funicular do not add exclusions to Source's Warm gate.
-pub fn near_eligible(driving: bool, flight: bool, air: bool, tram: bool) -> bool {
-    !driving && !flight && !air && !tram
+// main.ts tests inCar, inHeli and ride.on. A walker after bailout has
+// already left the helicopter. It uses the same horizontal gap as on foot.
+pub fn near_eligible(driving: bool, air: bool, tram: bool) -> bool {
+    !driving && !air && !tram
 }
 
 pub fn near(car: &Car, foot: [f64; 2]) -> bool {
@@ -32,13 +31,9 @@ mod tests {
 
     #[test]
     fn actual_car_gap_filters_and_full_identity_survive_transfer_not_retirement() {
-        assert!(near_eligible(false, false, false, false));
-        assert!(!near_eligible(true, false, false, false));
-        assert!(!near_eligible(false, true, false, false));
-        assert!(!near_eligible(false, false, true, false));
-        assert!(!near_eligible(false, false, false, true));
-        // Bailout: no occupied helicopter/car/tram, but still in flight.
-        assert!(!near_eligible(false, true, false, false));
+        for mask in 0..8 {
+            assert_eq!(near_eligible(mask&1!=0,mask&2!=0,mask&4!=0),mask==0);
+        }
         let mut car = Car::new(0., 0., 0.);
         let half = car.interaction_vehicle().geometry.length / 2.;
         assert!(near(&car, [0., 20. + half - 0.001]));

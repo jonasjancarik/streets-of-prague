@@ -65,6 +65,13 @@ pub(super) fn distance3(x: f64, y: f64, z: f64) -> f64 {
     }
     sum.sqrt() * max
 }
+impl Input {
+    pub(crate) fn audible_distance(self,ear:[f64;3])->Option<f64> {
+        if self.spin<=0.01 {return None;}
+        let d=if self.mine {0.}else{distance3(self.x-ear[0],self.y-ear[1],self.z-ear[2])};
+        (d<450.).then_some(d)
+    }
+}
 impl Model {
     pub fn plan(&mut self, f: Frame<'_>) -> Result<Plan, Error> {
         let l = f.listener;
@@ -106,17 +113,7 @@ impl Model {
                 }
                 k = (k + 1) & (KEYS - 1);
             }
-            if r.spin <= 0.01 {
-                continue;
-            }
-            let d = if r.mine {
-                0.
-            } else {
-                distance3(r.x - l.x, r.y - l.y, r.z - l.z)
-            };
-            if d >= 450. {
-                continue;
-            }
+            let Some(d) = r.audible_distance([l.x,l.y,l.z]) else { continue; };
             let mut c = (i, d);
             for slot in &mut near {
                 if slot.is_none_or(|old| c.1 < old.1 || (c.1 == old.1 && c.0 < old.0)) {
