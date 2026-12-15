@@ -24,6 +24,62 @@ use sop_world::{
 use std::{path::Path, sync::Arc};
 
 #[test]
+fn full_city_admits_both_long_directions_and_job_streets_with_actual_worker_bounds() {
+    use native_route_interest::{Interest,Planner};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+    let coverage = Coverage::new(&index);
+    let mut nav = navigation::Navigation::full_city(&index).unwrap();
+    let from = [-4191.7086831193865, 2248.0276864637276];
+    let route = Some(Interest{epoch:1, from, goal:[3500.,2200.]});
+    let job = Some(Interest{epoch:1, from, goal:[-2904.9564909178066,4210.866940459093]});
+    let mut legacy = Planner::new().unwrap();
+    assert_eq!(legacy.reconcile(&coverage,route),Err(native_route_interest::Error::TileLimit));
+    assert!(legacy.tiles().is_empty());
+    let mut path = Planner::with_limit(nav.metadata_limit()).unwrap();
+    let mut work = Planner::with_limit(nav.metadata_limit()).unwrap();
+    path.reconcile(&coverage,route).unwrap();
+    work.reconcile(&coverage,job).unwrap();
+    let mut union = path.tiles().to_vec();
+    for &tile in work.tiles() {
+        if !union.contains(&tile) {union.push(tile);}
+    }
+    assert!(union.len()>128 && union.len()>path.tiles().len());
+    nav.reconcile_metadata(index.clone(),1,work.tiles()).unwrap();
+    let old = nav.metadata_status();
+    let bytes = nav.drive.budget().usage().bytes;
+    let guard = nav.drive.budget().reserve_memory(nav.drive.budget().limits().bytes - bytes - 1).unwrap();
+    assert!(nav.reconcile_metadata(index.clone(),1,&union).is_err());
+    assert_eq!(nav.metadata_status(),old);
+    drop(guard);
+    nav.reconcile_metadata(index.clone(),1,&union).unwrap();
+    let mut count=0;
+    while let Some(w) = nav.next_metadata_work().unwrap() {
+        let raw = std::fs::read(root.join(w.path())).unwrap();
+        let finished = w.prepare(raw);
+        let result=nav.complete_metadata(finished).unwrap();
+        assert_eq!(result,navigation::MetadataCompletion::Installed,"{:?}",nav.scripted_error());
+        count+=1;
+    }
+    eprintln!("full-city corridor {} job {} combined {} installed {} budget {:?}",path.tiles().len(),work.tiles().len(),union.len(),count,nav.drive.budget().usage());
+    assert_eq!(count,union.len());
+    assert!(nav.metadata_ready());
+    for destination in [route.unwrap().goal, job.unwrap().goal] {
+        let reply = native_mission_route::query(&nav, &coverage,
+            sop_core::routing::Driver{x:from[0],y:from[1],h:0.}, destination);
+        let native_mission_route::Reply::Ready {way,..} = reply else {panic!("{reply:?}")};
+        let actual = way.into_actual();
+        eprintln!("destination {destination:?}, distance {} m, streets {}, turns {}, reached {}",
+            actual.line().length(), actual.edges().len(), actual.turns().len(), actual.reached());
+        assert!(actual.reached());
+        assert!(!actual.turns().is_empty());
+    }
+    nav.reconcile_metadata(index.clone(),1,work.tiles()).unwrap();
+    assert!(nav.metadata_ready());
+    assert_eq!(nav.metadata_status()["ready_tiles"].as_array().unwrap().len(),work.tiles().len());
+}
+
+#[test]
 fn actual_praha_map_pending_then_named_pick_and_same_domain_load() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
     let bytes = std::fs::read(root.join("index.json")).unwrap();

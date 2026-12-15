@@ -48,7 +48,14 @@ struct TileReceipt {
     metadata: bool,
 }
 const CITY_WORLD_RECEIPTS: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
-pub(crate) const BUILT_UP_RECEIPTS:usize=metadata::MAX_TILES+CITY_WORLD_RECEIPTS+1; // One existing metadata worker/completion.
+impl Navigation {
+    pub(crate) fn metadata_limit(&self) -> usize {
+        if self.budget.limits().bytes > memory::LEGACY_BYTES {metadata::CITY_TILES} else {metadata::MAX_TILES}
+    }
+    pub(crate) fn built_up_capacity(&self) -> usize {
+        self.metadata_limit() + CITY_WORLD_RECEIPTS + 1 // One existing worker/completion.
+    }
+}
 struct CityHold {
     stamp: Option<(u64,u64)>,
     retired: Vec<TileId>,

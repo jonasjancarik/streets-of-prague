@@ -55,9 +55,10 @@ pub struct Status {
 
 pub struct Planner {
     key: Option<Key>,
-    wanted: [TileId; MAX_TILES],
+    wanted: Vec<TileId>,
     len: usize,
-    staging: [TileId; MAX_TILES],
+    staging: Vec<TileId>,
+    slots: Vec<u16>,
     nearby: NearbyTiles,
     samples: usize,
     queries: usize,
@@ -66,12 +67,34 @@ pub struct Planner {
 }
 impl Planner {
     pub fn new() -> Result<Self, Error> {
+        Self::with_limit(MAX_TILES)
+    }
+    pub const fn storage_bytes(limit: usize) -> usize {
+        2 * limit * (size_of::<TileId>() + size_of::<u16>())
+            + MAX_TILES * size_of::<(f64, TileId)>()
+    }
+    pub fn with_limit(limit: usize) -> Result<Self, Error> {
+        if !(MAX_TILES..=1024).contains(&limit) || !limit.is_power_of_two() {
+            return Err(Error::TileLimit);
+        }
+        fn rows<T: Copy>(count: usize, empty: T) -> Result<Vec<T>, Error> {
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(count).map_err(|_|Error::TileLimit)?;
+            if rows.capacity()!=count { return Err(Error::TileLimit); }
+            rows.resize(count, empty);
+            Ok(rows)
+        }
+        let nearby = NearbyTiles::new(MAX_TILES).map_err(|_| Error::CoverageQuery)?;
+        if nearby.retained_bytes() > size_of::<NearbyTiles>() + MAX_TILES * size_of::<(f64, TileId)>() {
+            return Err(Error::CoverageQuery);
+        }
         Ok(Self {
             key: None,
-            wanted: [TileId(0, 0); MAX_TILES],
+            wanted: rows(limit, TileId(0,0))?,
             len: 0,
-            staging: [TileId(0, 0); MAX_TILES],
-            nearby: NearbyTiles::new(MAX_TILES).map_err(|_| Error::CoverageQuery)?,
+            staging: rows(limit, TileId(0,0))?,
+            slots: rows(2 * limit, 0)?,
+            nearby,
             samples: 0,
             queries: 0,
             rebuilds: 0,
@@ -92,7 +115,7 @@ impl Planner {
             queries: self.queries,
             rebuilds: self.rebuilds,
             error: self.error,
-            cpu_bytes: size_of::<Self>() + self.nearby.retained_bytes() - size_of::<NearbyTiles>(),
+            cpu_bytes: size_of::<Self>() + Self::storage_bytes(self.staging.len()),
         }
     }
     /// True iff the published ordered wanted slice changed. A new accepted epoch
@@ -185,6 +208,8 @@ impl Planner {
             return Err(Error::SampleLimit);
         }
         let intervals = intervals as usize;
+        self.slots.fill(0);
+        let mask = self.slots.len() - 1;
         let mut len = 0;
         for i in 0..=intervals {
             // Endpoints retain their exact actual coordinates, not rounded lerp.
@@ -203,16 +228,24 @@ impl Planner {
                 .around(point, RADIUS, &mut self.nearby)
                 .map_err(|_| Error::CoverageQuery)?;
             // First occurrence wins: segment order, then source around order.
-            // Only 128 IDs can be compared; no map-wide scan or heap growth.
+            // Half-full at most, including negative countryside coordinates.
+            // Compare complete IDs and never iterate in hash order.
             for &(_, tile) in self.nearby.entries() {
-                if self.staging[..len].contains(&tile) {
-                    continue;
+                let mut slot = ((tile.0 as usize).wrapping_mul(0x9e37) ^ tile.1 as usize) & mask;
+                loop {
+                    let entry = self.slots[slot];
+                    if entry == 0 {
+                        if len == self.staging.len() {
+                            return Err(Error::TileLimit);
+                        }
+                        self.staging[len] = tile;
+                        len += 1;
+                        self.slots[slot] = len as u16;
+                        break;
+                    }
+                    if self.staging[usize::from(entry) - 1] == tile { break; }
+                    slot = (slot + 1) & mask;
                 }
-                if len == MAX_TILES {
-                    return Err(Error::TileLimit);
-                }
-                self.staging[len] = tile;
-                len += 1;
             }
         }
         Ok(len)

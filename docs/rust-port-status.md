@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R662 Admit cross-city directions and mission streets under real graph credit (15 Dec 2026)
+
+Full-city R2 now admits up to 1,024 distinct navigation tiles under existing graph credit. Prepaid planner, union and receipt buffers retain first-seen ordering. The graph pays for set growth before swapping tables. Sample bounds, legacy 128 limit, worker order, physical readiness and memory ceiling stay intact.
+
+The former planner refused the first path. With 222 real Prague tiles resident together, both queries reached their endpoints (9,014 m and 4,027 m, 26,572 edges, 40,929,764 charged bytes). Pressure refusal retained the prior set. Strict native, 6 interest and 35 satnav tests passed, one online check skipped. Live concurrent job, rendering and sustained memory remain open.
+
 ## R661 Synchronize minimap route progress and load exact map tap streets (15 Dec 2026)
 
 Publish actor, dots, target and path progress at the same Source look. Replay on extent change, visibility or GPU replacement. Keep the 2D route across terrain joins, rebuilding only the 3D ribbon and preserving real gaps. Pending map taps in one tile can require different street sets. Include exact tap coordinates while pending, retaining normal tile reuse for moving targets.

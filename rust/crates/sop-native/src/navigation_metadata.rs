@@ -10,6 +10,11 @@ use std::{
 };
 pub const READ_LIMIT: usize = 512 * 1024;
 pub const MAX_TILES: usize = 128;
+pub const CITY_TILES: usize = 1024;
+fn table_bytes(tiles: usize) -> usize {
+    let extra = tiles.saturating_sub(MAX_TILES);
+    TABLE_BYTES + extra * (std::mem::size_of::<TileReceipt>() + 160 + 1024 + 160)
+}
 // Bound is certified BEFORE typed DTO construction, including encoded/input/
 //fingerprint coexistence. Actual MapIndex pin remains charged separately.
 pub const WORKER_BYTES: usize = super::memory::WORKER_BYTES;
@@ -199,10 +204,13 @@ impl Navigation {
         wanted: &[TileId],
     ) -> Result<()> {
         ensure!(self.city_hold.stamp.is_none(),"navigation topology retained by actual city prefix");
-        ensure!(wanted.len() <= MAX_TILES, "metadata navigation tile limit");
+        ensure!(wanted.len() <= self.metadata_limit(), "metadata navigation tile limit");
         ensure!(index.tile_ids().count() <= 1_000_000, "metadata index work limit");
-        let tables = if self.metadata.tables.is_none() {
-            Some(self.budget.reserve_memory(TABLE_BYTES)?)
+        // Keep the old lease through validation and the atomic demand swap.
+        // Only a genuinely wider set buys additional table space.
+        let bytes = table_bytes(wanted.len().next_power_of_two());
+        let tables = if self.metadata.tables.as_ref().is_none_or(|t|t.bytes() < bytes) {
+            Some(self.budget.reserve_memory(bytes)?)
         } else {
             None
         };
@@ -239,9 +247,6 @@ impl Navigation {
             self.metadata.index.is_none() || epoch >= self.metadata.epoch,
             "stale navigation metadata epoch"
         );
-        if let Some(tables) = tables {
-            self.metadata.tables = Some(tables);
-        }
         if self.metadata.scope.is_none() {
             self.metadata.scope = Some(
                 NEXT_SCOPE
@@ -255,6 +260,7 @@ impl Navigation {
         {
             p.cancel.store(true, Ordering::Release);
         }
+        let _prior_tables = tables.and_then(|t|self.metadata.tables.replace(t));
         let old = std::mem::replace(&mut self.metadata.wanted, next);
         for tile in old {
             if !self.metadata.wanted.contains(&tile) {
@@ -457,7 +463,7 @@ impl Navigation {
         }
     }
     pub fn metadata_status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_metadata_only","epoch":self.metadata.epoch,"wanted":self.metadata.wanted,"ready":self.metadata_ready(),"ready_tiles":self.tiles.iter().filter(|(_,r)|r.metadata).map(|(t,_)|t).collect::<Vec<_>>(),"pending_jobs":self.pending_metadata_jobs(),"pending":self.metadata.pending.as_ref().map(|p|p.key),"cancelled":self.metadata.pending.as_ref().is_some_and(|p|p.cancel.load(Ordering::Acquire)),"backpressure":self.metadata.backpressure,"worker_bytes":WORKER_BYTES,"read_limit":READ_LIMIT,"errors":self.metadata.errors.iter().map(|(t,e)|serde_json::json!({"tile":t,"error":e})).collect::<Vec<_>>()})
+        serde_json::json!({"profile":"source_metadata_only","table_bytes":self.metadata.tables.as_ref().map_or(0,|t|t.bytes()),"tile_limit":self.metadata_limit(),"epoch":self.metadata.epoch,"wanted":self.metadata.wanted,"ready":self.metadata_ready(),"ready_tiles":self.tiles.iter().filter(|(_,r)|r.metadata).map(|(t,_)|t).collect::<Vec<_>>(),"pending_jobs":self.pending_metadata_jobs(),"pending":self.metadata.pending.as_ref().map(|p|p.key),"cancelled":self.metadata.pending.as_ref().is_some_and(|p|p.cancel.load(Ordering::Acquire)),"backpressure":self.metadata.backpressure,"worker_bytes":WORKER_BYTES,"read_limit":READ_LIMIT,"errors":self.metadata.errors.iter().map(|(t,e)|serde_json::json!({"tile":t,"error":e})).collect::<Vec<_>>()})
     }
 }
 impl Drop for Navigation {
