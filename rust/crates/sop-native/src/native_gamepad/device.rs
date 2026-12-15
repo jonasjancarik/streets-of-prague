@@ -3,7 +3,7 @@
 //! vibration target; see the sibling haptics module.
 use super::Raw;
 use super::haptics::{Kind, Rumble, RumbleStatus};
-use gilrs::{Axis, Button, Gilrs, GilrsBuilder, MappingSource};
+use gilrs::{Axis, Button, EventType, Gilrs, GilrsBuilder, MappingSource};
 
 pub struct Device {
     backend: Option<Gilrs>,
@@ -82,13 +82,22 @@ impl Device {
         // Bound native event drain. Backpressure releases gameplay rather than using stale axes.
         let mut drained = false;
         for _ in 0..1024 {
-            if backend.next_event().is_none() {
+            let Some(event) = backend.next_event() else {
                 drained = true;
                 break;
+            };
+            // A replug can reuse the same slot before the queue is empty.
+            // Publish one release sample and drop effects bound to the old pad.
+            if matches!(event.event, EventType::Disconnected)
+                && self.rumble.selected() == Some(event.id)
+            {
+                self.rumble.select(backend, None);
+                return None;
             }
         }
         if !drained {
             self.saturated = true;
+            self.rumble.select(backend, None);
             return None;
         }
         let selected = backend

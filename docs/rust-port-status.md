@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R539 Controller continuity across disconnects and dialogs (15 Dec 2026)
+
+Native controller gaps now release held keys, restore keyboard hints and latch the first readable button sample. The reader drops old haptic effects on queue saturation or selected-device disconnect even when a new device reuses its slot. Keyboard release alone no longer switches hints. Simultaneous confirm/back stays with the original dialog.
+
+Strict native and 35 input, fare, help and transit checks passed including reconnect with held buttons in gameplay, Metro and panels. No physical device or OS hotplug pass claimed.
+
 ## R538 Vehicle fire recovery in the active city frame (15 Dec 2026)
 
 Source main.ts takeSeat/leaveCar distinguishes inCar from a door approach. Native fire callbacks now use the seated driver, preflight real exit support, and yield synchronously after burn for health, mission interruption, actual vehicle return and shared-bike settlement before knock, inspector reset, forgiveness and crowd effects. The same vehicle's fire record becomes loose immediately. Guarded epoch/stamp continuation prevents replay on a held callback. No new movement owner.

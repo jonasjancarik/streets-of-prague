@@ -9,8 +9,8 @@ mod haptics;
 #[path = "native_gamepad/hints.rs"]
 mod hints;
 pub use device::Device;
-pub use haptics::{BlastSink, Haptics, Kind as HapticKind};
 pub use gamepad::{Context, Raw};
+pub use haptics::{BlastSink, Haptics, Kind as HapticKind};
 pub use hints::Hints;
 #[derive(Default)]
 pub struct State(gamepad::State);
@@ -34,7 +34,16 @@ impl State {
         street: bool,
         dt: f64,
     ) -> Frame {
-        Frame(self.0.poll_context(raw, focused, context, street, dt))
+        let connected = self.0.connected().is_some();
+        let frame = self.0.poll_context(raw, focused, context, street, dt);
+        if connected && self.0.connected().is_none() {
+            // Disconnection and reader backpressure both break edge continuity.
+            // Emit real releases first. Latch buttons on the next readable sample
+            // just as when returning to the window after an unsampled interval.
+            self.0.focus_lost();
+            self.0.keyboard_used();
+        }
+        Frame(frame)
     }
     pub fn key_down(&self, key: KeyCode) -> bool {
         let logical = match key {
@@ -72,27 +81,95 @@ pub struct KeyChange {
 }
 impl Frame {
     pub fn changes(&self) -> impl Iterator<Item = KeyChange> + '_ {
-        self.0.changes().map(|c| KeyChange {
-            key: match c.key {
-                SharedKey::Space => KeyCode::Space,
-                SharedKey::KeyE => KeyCode::KeyE,
-                SharedKey::KeyQ => KeyCode::KeyQ,
-                SharedKey::KeyF => KeyCode::KeyF,
-                SharedKey::KeyR => KeyCode::KeyR,
-                SharedKey::KeyX => KeyCode::KeyX,
-                SharedKey::ArrowUp => KeyCode::ArrowUp,
-                SharedKey::ArrowDown => KeyCode::ArrowDown,
-                SharedKey::ArrowLeft => KeyCode::ArrowLeft,
-                SharedKey::KeyT => KeyCode::KeyT,
-                SharedKey::ShiftLeft => KeyCode::ShiftLeft,
-                SharedKey::ArrowRight => KeyCode::ArrowRight,
-                SharedKey::Enter => KeyCode::Enter,
-                SharedKey::Escape => KeyCode::Escape,
-                SharedKey::KeyB => KeyCode::KeyB,
-                SharedKey::KeyJ => KeyCode::KeyJ,
-                SharedKey::KeyP => KeyCode::KeyP,
-            },
-            down: c.down,
+        // Source confirms and closes the same dialog. Native Enter can switch
+        // screens synchronously, so a simultaneous Back must not hit its parent.
+        let confirm = self
+            .0
+            .changes()
+            .any(|c| c.down && c.key == SharedKey::Enter);
+        self.0
+            .changes()
+            .filter(move |c| !confirm || c.key != SharedKey::Escape)
+            .map(|c| KeyChange {
+                key: match c.key {
+                    SharedKey::Space => KeyCode::Space,
+                    SharedKey::KeyE => KeyCode::KeyE,
+                    SharedKey::KeyQ => KeyCode::KeyQ,
+                    SharedKey::KeyF => KeyCode::KeyF,
+                    SharedKey::KeyR => KeyCode::KeyR,
+                    SharedKey::KeyX => KeyCode::KeyX,
+                    SharedKey::ArrowUp => KeyCode::ArrowUp,
+                    SharedKey::ArrowDown => KeyCode::ArrowDown,
+                    SharedKey::ArrowLeft => KeyCode::ArrowLeft,
+                    SharedKey::KeyT => KeyCode::KeyT,
+                    SharedKey::ShiftLeft => KeyCode::ShiftLeft,
+                    SharedKey::ArrowRight => KeyCode::ArrowRight,
+                    SharedKey::Enter => KeyCode::Enter,
+                    SharedKey::Escape => KeyCode::Escape,
+                    SharedKey::KeyB => KeyCode::KeyB,
+                    SharedKey::KeyJ => KeyCode::KeyJ,
+                    SharedKey::KeyP => KeyCode::KeyP,
+                },
+                down: c.down,
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn buttons(bits: u16) -> Option<Raw> {
+        Some(Raw {
+            id: 4,
+            buttons: bits,
+            ..Default::default()
         })
+    }
+
+    #[test]
+    fn lost_device_releases_gameplay_then_rearms_each_button_on_release() {
+        for context in [Context::Gameplay, Context::Panel, Context::Metro] {
+            let mut pad = State::default();
+            let held = (1 << 3) | (1 << 2) | 1;
+            let f = pad.poll(buttons(held), true, Context::Gameplay, false, 0.016);
+            assert_eq!(f.changes().filter(|c| c.down).count(), 3);
+            assert!(pad.using_pad());
+            let f = pad.poll(None, true, context, false, 0.016);
+            assert_eq!(f.changes().filter(|c| !c.down).count(), 3);
+            assert!(!pad.using_pad() && !pad.key_down(KeyCode::KeyQ));
+            for sample in [None, buttons(held), buttons(held), buttons(0)] {
+                let f = pad.poll(sample, true, context, false, 0.016);
+                assert_eq!(f.changes().count(), 0);
+                assert_eq!(f.panel_shortcut(), None);
+            }
+            let f = pad.poll(buttons(1), true, context, false, 0.016);
+            let expected = if context == Context::Gameplay {
+                KeyCode::Space
+            } else {
+                KeyCode::Enter
+            };
+            assert!(f.changes().any(|c| c.key == expected && c.down));
+        }
+    }
+
+    #[test]
+    fn controller_confirmation_cannot_close_a_new_screen_in_the_same_sample() {
+        let mut pad = State::default();
+        for (buttons_down, expected) in [
+            (3, KeyCode::Enter),
+            (2, KeyCode::Escape),
+            (1, KeyCode::Enter),
+        ] {
+            pad.poll(buttons(0), true, Context::Panel, false, 0.016);
+            let f = pad.poll(buttons(buttons_down), true, Context::Panel, false, 0.016);
+            let edges = f.changes().map(|c| (c.key, c.down)).collect::<Vec<_>>();
+            assert_eq!(edges, [(expected, true), (expected, false)]);
+            assert_eq!(
+                pad.poll(buttons(buttons_down), true, Context::Gameplay, false, 0.016)
+                    .changes()
+                    .count(),
+                0
+            );
+        }
     }
 }

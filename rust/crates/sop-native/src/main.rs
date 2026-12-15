@@ -8169,8 +8169,8 @@ impl App {
             }
         }
         if !from_pad {
-            self.pad.keyboard_used();
             if state == ElementState::Pressed {
+                self.pad.keyboard_used();
                 self.keyboard_keys.insert(key);
             } else {
                 self.keyboard_keys.remove(&key);

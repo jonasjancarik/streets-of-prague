@@ -148,6 +148,9 @@ impl Rumble {
         }
         self.last_error = Some(text);
     }
+    pub(super) fn selected(&self) -> Option<GamepadId> {
+        self.target
+    }
     /// Follow the input reader's selected controller. O(1) when unchanged.
     pub fn select(&mut self, gilrs: &mut Gilrs, id: Option<GamepadId>) {
         if !self.available || self.target == id {
