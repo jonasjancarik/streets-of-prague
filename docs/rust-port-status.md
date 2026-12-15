@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R626 Show the installed taxi, flight and passenger controls in bilingual help (15 Dec 2026)
+
+F1 and controller help now follow taxi firm selection, the occupied passenger seat and player helicopter. Source keyhelp.ts flight and foot bindings agree with the installed flight and taxi inputs. The panel distinguishes bus exit from a tram stop request, avoids advertising camera digits during passenger selection, suppresses horn advice outside road vehicles and shows the in-flight save restriction. Corrected Czech passenger labels.
+
+14 modes in English and Czech checked for keyboard titles and controller rows, including seat-specific choices and panel bounds. Native 177 plus 4 opt-in and strict native and shared web passed. Live panels and physical device qualification remain open.
+
 ## R625 Apply Source touch damage only to the occupied four-wheeler (15 Dec 2026)
 
 Source main.ts samples touch.active for inCar.update and car.ts takeImpactDamage applies 0.70 to the player four-wheeler, 0.85 to other four-wheelers and 1 to two-wheelers. Native now samples on a fresh fixed prefix, retains the value across readiness retries and clears it on relinquishing the seat. The transient flag stays out of saves. R2 impact and landing receivers, shore, aircraft contact and either body order use the seat state. No change to Rapier impulses, dent strength or contact ordering.

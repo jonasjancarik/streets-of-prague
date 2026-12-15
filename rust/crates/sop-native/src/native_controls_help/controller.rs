@@ -76,10 +76,30 @@ impl Panel {
                             lines[8] = t("VIEW TAXI    B TICKET / PAY FINE", "VIEW TAXI    B JÍZDENKA / ZAPLATIT POKUTU");
                         }
                     }
+                    Mode::TaxiBooking => {
+                        lines[2] = t("DPAD UP/DOWN CHOOSE A TAXI", "DPAD NAHORU/DOLŮ VYBRAT TAXI");
+                        lines[3] = t("A CONFIRM", "A POTVRDIT");
+                        lines[4] = t("VIEW CLOSE TAXI MENU", "VIEW ZAVŘÍT NABÍDKU TAXI");
+                    }
+                    Mode::Taxi => {
+                        lines[2] = t("DPAD UP/DOWN CHOOSE DESTINATION", "DPAD NAHORU/DOLŮ VOLBA CÍLE");
+                        lines[3] = t("A CONFIRM    LB SPEED UP", "A POTVRDIT    LB ZRYCHLIT");
+                        lines[4] = t("X GET OUT", "X VYSTOUPIT");
+                    }
+                    Mode::Helicopter => {
+                        lines[2] = t("LS TURN    RT/LT FORWARD / BACK", "LS ZATÁČET    RT/LT VPŘED / VZAD");
+                        lines[3] = t("A CLIMB    LB DESCEND", "A STOUPAT    LB KLESAT");
+                        lines[4] = t("X EXIT WHEN LANDED OR JUMP OUT", "X VYSTOUPIT PO PŘISTÁNÍ NEBO VYSKOČIT");
+                        lines[5] = t("EXIT BEFORE SAVING", "PŘED ULOŽENÍM VYSTOUPIT");
+                    }
                     Mode::Tram | Mode::Bus => {
                         lines[2] = t("DPAD UP/DOWN SELECT STOP", "DPAD NAHORU/DOLŮ VOLBA ZASTÁVKY");
                         lines[3] = t("LB SPEED UP    B TICKET", "LB ZRYCHLIT    B JÍZDENKA");
-                        lines[4] = t("X REQUEST STOP / GET OFF", "X POŽÁDAT O ZASTAVENÍ / VYSTOUPIT");
+                        lines[4] = if c.mode == Mode::Bus {
+                            t("X GET OFF", "X VYSTOUPIT")
+                        } else {
+                            t("X REQUEST STOP / GET OFF", "X POŽÁDAT O ZASTAVENÍ / VYSTOUPIT")
+                        };
                         lines[5] = t("RB TAKE OVER AS DRIVER", "RB PŘEVZÍT ŘÍZENÍ");
                     }
                     Mode::TramDriver => {
@@ -138,7 +158,7 @@ mod tests {
         let mut hints = crate::native_gamepad::Hints::default();
         for lang in [Lang::En, Lang::Cs] {
             for mode in [Mode::Foot, Mode::Car, Mode::Fire, Mode::Bike, Mode::Moto, Mode::Boat,
-                Mode::Tram, Mode::TramDriver, Mode::Bus, Mode::Ferry, Mode::Funicular] {
+                Mode::Tram, Mode::TramDriver, Mode::Bus, Mode::Ferry, Mode::Funicular, Mode::TaxiBooking, Mode::Taxi, Mode::Helicopter] {
                 panel.open(true, Context { mode, lang, streaming: true, jobs: mode == Mode::Foot,
                     photo: true, radio: mode == Mode::Car }, matches!(mode, Mode::Car | Mode::Fire));
                 assert_eq!(panel.pad_shortcut(2), Some(KeyCode::KeyC));
@@ -148,6 +168,21 @@ mod tests {
                 assert!(rows[1].starts_with("X ") && rows[14].starts_with("B "));
                 assert!(rows.iter().all(|l| l.chars().count() <= 64 && l.len() <= 96));
                 assert_eq!(rows[6].contains("R3 "), matches!(mode, Mode::Car | Mode::Fire));
+                let keyboard = panel.rows();
+                assert!(keyboard[0].ends_with(&mode.title(lang).to_uppercase()));
+                if mode == Mode::TaxiBooking {
+                    assert!(keyboard[2].starts_with("1-3 ") && keyboard[4].starts_with("T "));
+                    assert!(rows[4].starts_with("VIEW ") && rows[2].starts_with("DPAD "));
+                    assert!(!keyboard[6].contains('1'));
+                }
+                if matches!(mode, Mode::Taxi | Mode::Helicopter) {
+                    assert!(keyboard[4].starts_with("E ") && rows[4].starts_with("X "));
+                    assert!(!keyboard[6].contains('1') && !keyboard[10].contains("Q "));
+                    assert_eq!(keyboard[12].contains("F5"), mode == Mode::Taxi);
+                    assert_eq!(keyboard[2].starts_with("1-0 "), mode == Mode::Taxi);
+                    assert_eq!(rows[2].starts_with("DPAD "), mode == Mode::Taxi);
+                    assert!(rows[3].starts_with("A ") && rows[3].contains("LB "));
+                }
                 let ptr = rows[1].as_ptr();
                 assert_eq!(hints.controls_card(panel.pad_lines())[1].as_ptr(), ptr);
                 assert!(panel.rows()[1].starts_with("C "));

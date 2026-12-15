@@ -14,6 +14,9 @@ pub enum Mode {
     Funicular,
     Ferry,
     Boat,
+    TaxiBooking,
+    Taxi,
+    Helicopter,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Context {
@@ -38,6 +41,9 @@ impl Mode {
             (Self::Bus,false)=>"Bus passenger", (Self::Bus,true)=>"Cestující autobusu",
             (Self::Funicular,false)=>"Funicular passenger", (Self::Funicular,true)=>"Cestující lanovky",
             (Self::Ferry,false)=>"Ferry passenger", (Self::Ferry,true)=>"Cestující přívozu",
+            (Self::TaxiBooking,false)=>"Booking a taxi", (Self::TaxiBooking,true)=>"Objednání taxi",
+            (Self::Taxi,false)=>"Taxi passenger", (Self::Taxi,true)=>"Cestující taxi",
+            (Self::Helicopter,false)=>"Flying a helicopter", (Self::Helicopter,true)=>"Pilotování vrtulníku",
             (Self::Boat,false)=>"Pedal / swan boat", (Self::Boat,true)=>"Šlapadlo / labuť",
         }
     }

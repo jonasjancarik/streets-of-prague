@@ -256,6 +256,9 @@ impl State {
     pub(super) fn preparing(&self) -> bool {
         self.spawn.is_some()
     }
+    pub(super) fn choosing_firm(&self) -> bool {
+        self.phase == Phase::Menu
+    }
     pub(super) fn riding(&self) -> bool {
         self.phase == Phase::Riding
     }

@@ -46,6 +46,9 @@ impl Panel {
         }
         self.lines[1].push_str(t("C CREDITS AND SOURCE    W WEB SERVICES", "C ZDROJE A KÓD    W WEBOVÉ SLUŽBY"));
         let mode = match context.mode {
+            Mode::TaxiBooking => t("BOOKING A TAXI", "OBJEDNÁNÍ TAXI"),
+            Mode::Taxi => t("TAXI PASSENGER", "CESTUJÍCÍ TAXI"),
+            Mode::Helicopter => t("FLYING A HELICOPTER", "PILOTOVÁNÍ VRTULNÍKU"),
             Mode::Foot => t("ON FOOT", "PĚŠKY"),
             Mode::Car | Mode::Fire => t("DRIVING", "V AUTĚ"),
             Mode::Bike => t("CYCLING", "NA KOLE"),
@@ -53,17 +56,20 @@ impl Panel {
             Mode::Tram => t("TRAM PASSENGER", "CESTUJÍCÍ TRAMVAJE"),
             Mode::TramDriver => t("DRIVING THE TRAM", "ŘÍZENÍ TRAMVAJE"),
             Mode::Bus => t("BUS PASSENGER", "CESTUJÍCÍ AUTOBUSU"),
-            Mode::Funicular => t("FUNICULAR PASSENGER", "CESTUJICI LANOVKY"),
+            Mode::Funicular => t("FUNICULAR PASSENGER", "CESTUJÍCÍ LANOVKY"),
             Mode::Boat => t("PEDAL / SWAN BOAT", "ŠLAPADLO / LABUŤ"),
-            Mode::Ferry => t("FERRY PASSENGER", "CESTUJICI PRIVOZU"),
+            Mode::Ferry => t("FERRY PASSENGER", "CESTUJÍCÍ PŘÍVOZU"),
         };
         self.lines[0].push_str(t("KEYBOARD CONTROLS - ", "OVLÁDÁNÍ KLÁVESNICÍ - "));
         self.lines[0].push_str(mode);
         self.lines[2].push_str(match context.mode {
+            Mode::TaxiBooking => t("1-3 CHOOSE A TAXI", "1-3 VYBRAT TAXI"),
+            Mode::Taxi => t("1-0 DESTINATION    UP/DOWN + SPACE SELECT", "1-0 CÍL    NAHORU/DOLŮ + MEZERNÍK VYBRAT"),
+            Mode::Helicopter => t("W / S FORWARD / BACK    A / D TURN", "W / S VPŘED / VZAD    A / D ZATÁČET"),
             Mode::Boat => t("W / S PEDAL / REVERSE", "W / S ŠLAPAT / COUVAT"),
             Mode::Tram | Mode::Bus => t("W EARLIER STOP    S LATER STOP", "W DŘÍVĚJŠÍ ZASTÁVKA    S POZDĚJŠÍ ZASTÁVKA"),
             Mode::TramDriver => t("W ACCELERATE    S BRAKE", "W ZRYCHLIT    S BRZDIT"),
-            Mode::Funicular | Mode::Ferry => t("SHIFT SPEED UP THE RIDE", "SHIFT ZRYCHLIT JIZDU"),
+            Mode::Funicular | Mode::Ferry => t("SHIFT SPEED UP THE RIDE", "SHIFT ZRYCHLIT JÍZDU"),
             Mode::Foot => t(
                 "W / S WALK    A / D MOVE OR TURN",
                 "W / S CHŮZE    A / D POHYB NEBO OTOČENÍ",
@@ -81,7 +87,13 @@ impl Panel {
                 "W PLYN    S BRZDIT / COUVAT",
             ),
         });
-        self.lines[3].push_str(if matches!(context.mode, Mode::Foot) {
+        self.lines[3].push_str(if context.mode == Mode::TaxiBooking {
+            t("UP/DOWN SELECT    SPACE CONFIRM", "NAHORU/DOLŮ VYBRAT    MEZERNÍK POTVRDIT")
+        } else if context.mode == Mode::Taxi {
+            t("SHIFT SPEED UP THE RIDE", "SHIFT ZRYCHLIT JÍZDU")
+        } else if context.mode == Mode::Helicopter {
+            t("SPACE CLIMB    SHIFT DESCEND", "MEZERNÍK STOUPAT    SHIFT KLESAT")
+        } else if matches!(context.mode, Mode::Foot) {
             t(
                 "SHIFT RUN    SPACE JUMP / OPEN PARACHUTE",
                 "SHIFT BĚH    MEZERNÍK SKOK / OTEVŘÍT PADÁK",
@@ -92,10 +104,12 @@ impl Panel {
                 "A / D ŘÍZENÍ    MEZERNÍK RUČNÍ BRZDA / BRZDA",
             )
         });
-        self.lines[4].push_str(t(
-            "E ENTER / EXIT / INTERACT WHEN NEARBY",
-            "E NASTOUPIT / VYSTOUPIT / PŘEDAT ZBLÍZKA",
-        ));
+        self.lines[4].push_str(match context.mode {
+            Mode::Helicopter => t("E EXIT WHEN LANDED OR JUMP OUT", "E VYSTOUPIT PO PŘISTÁNÍ NEBO VYSKOČIT"),
+            Mode::TaxiBooking => t("T CLOSE TAXI MENU", "T ZAVŘÍT NABÍDKU TAXI"),
+            Mode::Taxi => t("E GET OUT", "E VYSTOUPIT"),
+            _ => t("E ENTER / EXIT / INTERACT WHEN NEARBY", "E NASTOUPIT / VYSTOUPIT / PŘEDAT ZBLÍZKA"),
+        });
         if matches!(context.mode, Mode::Car | Mode::Fire) && context.streaming {
             self.lines[5].push_str(t(
                 "HOLD SHIFT: LANE ASSIST; A / D PICK NEXT TURN",
@@ -112,10 +126,12 @@ impl Panel {
         if let Some(row)=emergency::row(matches!(context.mode,Mode::Car),beacon,context.streaming,context.lang==Lang::Cs){
             self.lines[5].clear();self.lines[5].push_str(row);
         }
-        self.lines[6].push_str(t(
-            "1 THIRD   2 OVERHEAD   3 FIRST   V CYCLE VIEW",
-            "1 TŘETÍ OSOBA   2 SHORA   3 PRVNÍ   V PŘEPNOUT",
-        ));
+        self.lines[6].push_str(match context.mode {
+            Mode::TaxiBooking | Mode::Taxi | Mode::Tram | Mode::Bus | Mode::Funicular | Mode::Ferry =>
+                t("V CYCLE VIEW", "V PŘEPNOUT POHLED"),
+            Mode::Helicopter => "",
+            _ => t("1 THIRD   2 OVERHEAD   3 FIRST   V CYCLE VIEW", "1 TŘETÍ OSOBA   2 SHORA   3 PRVNÍ   V PŘEPNOUT"),
+        });
         self.lines[7].push_str(t(
             "CLICK LOOK  ESC RELEASE  RIGHT DRAG  WHEEL ZOOM",
             "KLIK POHLED  ESC UVOLNIT  TAH PRAVÝM  KOLO ZOOM",
@@ -146,10 +162,11 @@ impl Panel {
                 "SHIFT ZRYCHLIT CELÝ SVĚT",
             ));
             self.lines[4].clear();
-            self.lines[4].push_str(t(
-                "E REQUEST STOP / GET OFF   B BUY A TICKET",
-                "E POŽÁDAT O ZASTAVENÍ / VYSTOUPIT   B JÍZDENKA",
-            ));
+            self.lines[4].push_str(if context.mode == Mode::Bus {
+                t("E GET OFF    B BUY A TICKET", "E VYSTOUPIT    B KOUPIT JÍZDENKU")
+            } else {
+                t("E REQUEST STOP / GET OFF   B BUY A TICKET", "E POŽÁDAT O ZASTAVENÍ / VYSTOUPIT   B JÍZDENKA")
+            });
             self.lines[5].push_str(t("F TAKE OVER AS DRIVER", "F PŘEVZÍT ŘÍZENÍ"));
         }
         if context.jobs && !matches!(context.mode, Mode::Tram | Mode::Bus) {
@@ -176,10 +193,12 @@ impl Panel {
             self.lines[4].clear();
             self.lines[4].push_str(t(
                 "B TICKET / PAY   1-4 TICKET CHOICES WHEN ASKED",
-                "B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY",
+                "B JÍZDENKA / ZAPLATIT   1-4 VOLBA JÍZDENKY",
             ));
         }
-        self.lines[10].push_str(if matches!(context.mode, Mode::Tram | Mode::Bus | Mode::TramDriver) {
+        self.lines[10].push_str(if context.mode == Mode::Foot && context.streaming {
+            t("T CALL / CANCEL TAXI    M SOUND ON / OFF", "T ZAVOLAT / ZRUŠIT TAXI    M ZAPNOUT / VYPNOUT ZVUK")
+        } else if !matches!(context.mode, Mode::Car | Mode::Fire | Mode::Bike | Mode::Moto) {
             t("M SOUND ON / OFF", "M ZAPNOUT / VYPNOUT ZVUK")
         } else if context.streaming {
             t(
@@ -195,10 +214,11 @@ impl Panel {
                 "R DALŠÍ   SHIFT R PŘEDCHOZÍ   VÝBĚR KLIKNUTÍM NA NÁZEV STANICE",
             ));
         }
-        self.lines[12].push_str(t(
-            "F5 SAVE  ESC/P PAUSE  SHIFT P WEATHER  G QUALITY",
-            "F5 ULOŽIT  ESC/P PAUZA  SHIFT P POČASÍ  G KVALITA",
-        ));
+        self.lines[12].push_str(if context.mode == Mode::Helicopter {
+            t("EXIT BEFORE SAVING    ESC/P PAUSE    G QUALITY", "PŘED ULOŽENÍM VYSTOUPIT    ESC/P PAUZA    G KVALITA")
+        } else {
+            t("F5 SAVE  ESC/P PAUSE  SHIFT P WEATHER  G QUALITY", "F5 ULOŽIT  ESC/P PAUZA  SHIFT P POČASÍ  G KVALITA")
+        });
         self.lines[13].push_str(t(
             "F10 SOUND SETTINGS    F11 FIRST-PERSON SETTINGS",
             "F10 NASTAVENÍ ZVUKU    F11 PRVNÍ OSOBA",
@@ -352,7 +372,13 @@ impl crate::App {
                     && !self.metro_trip.active(),
                 "controls help unavailable during another operation"
             );
-            let mode = if self.boats.active() {
+            let mode = if self.player_air.active() {
+                Mode::Helicopter
+            } else if self.taxi.choosing_firm() {
+                Mode::TaxiBooking
+            } else if self.taxi.riding() {
+                Mode::Taxi
+            } else if self.boats.active() {
                 Mode::Boat
             } else if self.ferries.active() {
                 Mode::Ferry
@@ -379,7 +405,7 @@ impl crate::App {
                 lang: self.pause_menu.status().language,
                 streaming: self.options.stream,
                 photo: self.photo_available(),
-                jobs: self.missions.is_some() && !matches!(mode,Mode::Tram|Mode::Bus)
+                jobs: self.missions.is_some() && !matches!(mode,Mode::Tram|Mode::Bus|Mode::Helicopter|Mode::Taxi|Mode::TaxiBooking)
                     && !(self.funicular.active() || self.ferries.active() || self.boats.active()),
                 radio: self.game.driving
                     && self.game.car.two_wheel().is_none()
