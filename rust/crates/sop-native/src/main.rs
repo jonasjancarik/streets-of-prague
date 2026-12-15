@@ -9638,6 +9638,8 @@ impl App {
         let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
         let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
+        // Choosing a firm hides the street controls but still receives HUD taps.
+        let taxi_touch=touch_hints || (self.taxi.choosing_firm() && self.street_touch.enabled() && !self.pad.using_pad());
         let stop=native_touch_timetable::Stop::current(self);
         let timetable=self.timetable.select(stop,touch_hints && touch_foot && boarding);
         let mut timetable_button=None;
@@ -10009,7 +10011,7 @@ impl App {
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad(),tap),gpu.config.width,gpu.config.height);}
-        } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,touch_hints){
+        } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
                 pointer_layout = gpu.renderer.hud_layout();

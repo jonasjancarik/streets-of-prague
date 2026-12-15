@@ -242,7 +242,17 @@ impl State {
             }
             (i, self.id?.encoded())
         } else {
-            let index = row.checked_sub(rows.checked_sub(FIRMS.len())?)?;
+            let first=rows.checked_sub(FIRMS.len())?;
+            if row.checked_add(1)==Some(first) {
+                // Source's Close taxi menu remains available even when the
+                // firm panel owns touch and hides the street controls.
+                let label=if cs {"Zavřít"}else{"Close"};
+                let before=self.rows[0].strip_suffix(label)?;
+                let start=before.chars().count();
+                return (start..start+label.chars().count()).contains(&col)
+                    .then_some((KeyCode::KeyT,0));
+            }
+            let index = row.checked_sub(first)?;
             if index >= FIRMS.len() {
                 return None;
             }
@@ -832,15 +842,17 @@ impl App {
 }
 
 impl State {
-    fn menu_rows(&mut self, pad:bool, cs:bool) {
+    fn menu_rows(&mut self, pad:bool, cs:bool, touch:bool) {
         self.cursor_visible |= pad;
         use std::fmt::Write;
-        let (choose,cancel)=if pad {("D-PAD   A","VIEW")}else{("UP/DOWN   SPACE","T")};
-        let _ = write!(
-            self.rows[0],
-            "    {choose}    {cancel} {}",
-            if cs { "Zavřít" } else { "Close" }
-        );
+        let close=if cs { "Zavřít" } else { "Close" };
+        if touch {
+            let choose=if cs {"Vyber taxi"}else{"Pick a taxi"};
+            let _=write!(self.rows[0],"    {choose}    {close}");
+        } else {
+            let (choose,cancel)=if pad {("D-PAD   A","VIEW")}else{("UP/DOWN   SPACE","T")};
+            let _=write!(self.rows[0],"    {choose}    {cancel} {close}");
+        }
         for (i, name) in [
             if cs { "Pouliční taxi" } else { "Street taxi" },
             "Zipp",
@@ -853,7 +865,7 @@ impl State {
                 self.rows[i + 1],
                 "{} {}  {name}   {} Kč + {} Kč/km{}",
                 if self.cursor_visible && self.selected == i { ">" } else { " " },
-                if pad {' '} else {char::from(b'1'+i as u8)},
+                if pad || touch {' '} else {char::from(b'1'+i as u8)},
                 FIRMS[i].start(),
                 [36, 24, 26][i],
                 match (FIRMS[i].app(),cs) {
@@ -925,7 +937,7 @@ impl State {
                 return Some(&self.rows[..2]);
             }
             Phase::Menu => {
-                self.menu_rows(pad,cs);
+                self.menu_rows(pad,cs,touch);
                 return Some(&self.rows[..4]);
             }
             _ => {}
@@ -1002,6 +1014,35 @@ impl State {
 mod tests {
     use super::*;
     #[test]
+    fn firm_panel_can_close_without_street_controls_and_only_on_its_label() {
+        for cs in [false,true] {
+            for (touch,pad) in [(true,false),(false,true),(false,false)] {
+                let mut s=State{phase:Phase::Menu,..Default::default()};
+                s.rows[0].push_str("TAXI   10 000 Kč");
+                s.menu_rows(pad,cs,touch);
+                let label=if cs {"Zavřít"}else{"Close"};
+                let end=s.rows[0].chars().count();
+                let start=end-label.chars().count();
+                assert!(s.rows[0].ends_with(label));
+                for heading in 0..=1 {
+                    for col in 0..=end {
+                        assert_eq!(s.pointer_choice(heading+4,heading,col,cs),
+                            (start..end).contains(&col).then_some((KeyCode::KeyT,0)));
+                    }
+                    for (i,key) in DIGITS[..3].iter().enumerate() {
+                        assert_eq!(s.pointer_choice(heading+4,heading+1+i,5,cs),Some((*key,0)));
+                    }
+                }
+                if touch {
+                    assert!(!s.rows[0].contains("SPACE")&&!s.rows[0].contains("VIEW"));
+                    for row in &s.rows[1..4] {assert!(!row.chars().nth(2).unwrap().is_ascii_digit());}
+                }
+                s.phase=Phase::Riding;
+                assert_eq!(s.pointer_choice(7,0,start,cs),None);
+            }
+        }
+    }
+    #[test]
     fn both_languages_and_devices_keep_all_taxi_choices_at_their_published_cells() {
         let budget=sop_core::network::GraphBudget::new(Default::default());
         let pool=sop_core::city_identity::CityIds::new(&budget,7).unwrap();
@@ -1009,7 +1050,7 @@ mod tests {
         for cs in [false,true] {
             for pad in [false,true] {
                 let mut s=State{phase:Phase::Menu,scale:1.,..Default::default()};
-                s.menu_rows(pad,cs);
+                s.menu_rows(pad,cs,false);
                 assert_eq!(s.rows[1].starts_with('>'),pad);
                 assert!(s.rows[0].contains(if pad {"VIEW"} else {" T "}));
                 for (i,key) in DIGITS[..3].iter().enumerate() {

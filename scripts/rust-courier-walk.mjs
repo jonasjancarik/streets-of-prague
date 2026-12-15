@@ -37,6 +37,24 @@ export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
   assert(Math.abs(actualGap-w.gap)<1e-6,'walking endpoint summary names another gap');
   return w;
 }
+// The contact ledger is city-wide. A pedestrian continuously pressed
+// against a distant parked car was costing one status round trip per tick.
+// Keep single-tick observation for every other mutation, incomplete ledger
+// or push within the walker's reach plus the feedback margin. This changes
+// only how long the runner holds the same controls on a straight segment.
+function needsContactSample(s,speed) {
+  const c=s.crowd?.person_contacts;
+  if(!c||c.mutations===0)return false;
+  const rows=c.mutation_records;
+  if(c.fault||c.mutation_records_truncated!==false||!Array.isArray(rows)||rows.length!==c.mutations)return true;
+  return rows.some(row=>{
+    const push=row?.CivilianPush;
+    if(!push?.car?.City||Object.keys(row).length!==1)return true;
+    const {from,to}=push;
+    if(![from,to].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))return true;
+    return distance(s,from)<=speed+2+Math.hypot(to[0]-from[0],to[1]-from[1]);
+  });
+}
 // The final goal can lie beside a long genuine Source detour. Batch only on
 // the current straight segment, including its slow approach to the unchanged
 // arrival radius. Turns, contact, interrupted control and holds stay one tick.
@@ -47,7 +65,7 @@ export function walkingCruiseSteps(s,point,{goal=point,stalled=0,waypointRadius=
   const physics=s.physics,speed=Math.max(7.5,Math.hypot(p.vx,p.vy));
   if(!Number.isFinite(speed)||stalled||interrupted||physics?.ready!==true||physics.error||physics.scene?.fault
     ||physics.held_source_prefix||physics.r2_consumer_wait||!(physics.r2_requested===false||physics.r2_ready===true)
-    ||s.game.driving||s.game.paused||s.game.boarding?.play||s.blocked||p.flight||p.down>0||s.crowd?.person_contacts?.mutations>0)return 1;
+    ||s.game.driving||s.game.paused||s.game.boarding?.play||s.blocked||p.flight||p.down>0||needsContactSample(s,speed))return 1;
   // Source admits at most7.5m/s; actual overspeed remains a larger bound.
   // Long straight batches retain the existing two-metre feedback margin.
   // Near a node, pay attention again BEFORE its actual radius, rather than
@@ -171,6 +189,15 @@ export async function selfTest(){
   assert.equal(walkingCruiseSteps(ready,[2,0],{goal:[100,0]}),14);assert.equal(walkingCruiseSteps(ready,[2,0],{goal:[100,0],waypointRadius:1}),8);assert.equal(walkingCruiseSteps(ready,[2,0]),6);
   for(const edit of [s=>s.game.walker.h=.02,s=>s.game.paused=true,s=>s.game.driving=true,s=>s.game.boarding={play:{}},s=>s.blocked=true,s=>s.game.walker.flight={},s=>s.game.walker.down=1,s=>s.game.walker.vx=NaN,s=>s.crowd={person_contacts:{mutations:1}}]){const bad=structuredClone(ready);edit(bad);assert.equal(walkingCruiseSteps(bad,[2,0],{goal:[100,0]}),1);}
   assert.equal(walkingCruiseSteps(ready,[2,0],{goal:[100,0],interrupted:true}),1);assert.throws(()=>walkingCruiseSteps(ready,[2,0],{waypointRadius:.1}));
+  const remote={CivilianPush:{car:{City:{slot:3517,generation:1}},from:[-40,33],to:[-40.01,32.99]}};
+  const sample=(row,extra={})=>walkingCruiseSteps({...ready,crowd:{person_contacts:{
+    mutations:1,mutation_records:[row],mutation_records_truncated:false,...extra}}},[25,0],{goal:[100,0]});
+  assert.equal(sample(remote),60);
+  for(const extra of [{mutation_records_truncated:true},{mutations:2},{fault:'contact fault'}])assert.equal(sample(remote,extra),1);
+  for(const row of [{PlayerPush:remote.CivilianPush},{PlayerKnock:{}},{...remote,PlayerPush:{}},
+      ...[{to:[0,0]},{from:[9,0]},{from:[NaN,0]},{car:'Foreground'}].map(edit=>({CivilianPush:{...remote.CivilianPush,...edit}}))]){
+    assert.equal(sample(row),1);
+  }
   const fast={...ready,game:{...ready.game,walker:{...ready.game.walker,vx:20}}};assert.equal(walkingCruiseSteps(fast,[3,0],{goal:[100,0]}),3,'actual overspeed also bounds the same input');
   const authored=structuredClone(s);authored.walk_route.goal.level=-1;assert.equal(usableWalk(authored,[50,0],10,-1),authored.walk_route);
   assert.throws(()=>usableWalk(authored,[50,0]));

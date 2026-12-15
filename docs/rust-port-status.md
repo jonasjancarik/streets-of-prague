@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R669 Close the taxi menu by touch and distinguish distant pedestrian contacts (15 Dec 2026)
+
+The Source touch close action was inaccessible while the native firm menu hid the street controls. Route only the displayed Close or Zavřít glyphs through the normal T path. Keep the three firm actions aligned and hide keyboard prompts on touch. Strict native and 28 taxi, touch and pointer checks passed. Live device checks remain.
+
+R666 summer needed 1,743 commands for 1,743 steps. The walking runner treated every city-wide CivilianPush as a player contact. In a straight-input fixture using two recorded ledgers (7 and 8 pushes, nearest 64 and 71 m), it can now issue the existing 60-tick batch. Paused and obstructed readbacks still require single ticks. Only complete remote City civilian pushes outside maximum travel plus margin qualify. No change to native ticks or the 240-tick stall check. Runner self-test passed. Compare actual inputs, ticks, events and timing on the next matched walk before claiming speedup.
+
 ## R668 Constrain map views to Prague and schedule live parking before optional tiles (15 Dec 2026)
 
 Source startmap.ts pads first-ring extrema by 0.25°/0.15°. Keyboard, wheel, drag and pinch now constrain the viewport in Web Mercator and preserve zoom across latitude and DPI. Destination picks still require the city and indexed coverage. Updated the far-street check to measure world distance from Lidická after recentring, and exercised panning at a scale where the map can reach beyond the index. 36 satnav checks and five interest checks passed, two opt-ins skipped. All 9,770 segments retained at 17,925 m half-height.
