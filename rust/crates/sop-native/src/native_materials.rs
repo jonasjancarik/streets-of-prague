@@ -7,7 +7,8 @@ use anyhow::Result;
 use sop_render::{
     facade_atlas, mapped_water, native_asphalt, native_passages, native_setts, pavement_assets,
 };
-use sop_world::streaming::TemporaryCpu;
+use sop_render::{mapped_fences, standing_trees};
+use sop_world::{models::standing_trees::PreparedTrees, streaming::TemporaryCpu};
 use std::{sync::Arc, time::Instant};
 
 type Loan = Option<Arc<TemporaryCpu>>;
@@ -120,6 +121,76 @@ impl Batch {
     }
 }
 
+// The facade and road temporaries have gone away. Reuse the tail of their
+// existing reservation for the bounded fence atlases (16 MiB of chains),
+// tree models and photos, including WebP scratch. No new cache admission.
+const STREET_WORK: usize = 64 * 1024 * 1024;
+#[derive(Default)]
+pub struct Streets {
+    pub fences: Pending<mapped_fences::assets::Prepared>,
+    pub trees: Pending<PreparedTrees>,
+    pub pixels: Pending<standing_trees::assets::Prepared>,
+    _loan: Loan,
+}
+pub async fn fences(a: &Assets, loan: Loan) -> Result<Arc<mapped_fences::assets::Prepared>> {
+    use mapped_fences::assets::*;
+    let mut files = Vec::new();
+    for (name, bytes, _, _) in FILES {
+        files.push(a.read_bounded(name, bytes).await?);
+    }
+    decode(loan, move || {
+        Prepared::decode([&files[0], &files[1], &files[2]])
+    })
+    .await
+}
+pub async fn pixels(a: &Assets, loan: Loan) -> Result<Arc<standing_trees::assets::Prepared>> {
+    let leaves = a.read_bounded("street-trees.webp", 370190).await?;
+    let bark = a.read_bounded("bark.webp", 113642).await?;
+    decode(loan, move || {
+        standing_trees::assets::Prepared::decode(&leaves, &bark)
+    })
+    .await
+}
+
+impl Batch {
+    fn street_loan(&self) -> Loan {
+        let loan = self._loan.as_ref()?;
+        let mut left = loan.bytes();
+        macro_rules! bill {
+            ($field:ident,$method:ident) => {
+                if let Some(Ok(asset)) = &self.$field {
+                    left = left.checked_sub(asset.$method())?;
+                }
+            };
+        }
+        bill!(windows, retained_cpu_bytes);
+        bill!(asphalt, retained_bytes);
+        bill!(pavement, retained_bytes);
+        bill!(passages, retained_bytes);
+        bill!(setts, retained_bytes);
+        bill!(water, retained_bytes);
+        (left >= STREET_WORK).then(|| loan.clone())
+    }
+    pub fn streets(
+        &self,
+        a: Assets,
+        trace: Arc<Trace>,
+    ) -> Option<tokio::task::JoinHandle<Streets>> {
+        let loan = Some(self.street_loan()?);
+        Some(tokio::spawn(async move {
+            let start = Instant::now();
+            let result = Streets {
+                fences: Some(fences(&a, loan.clone()).await),
+                trees: Some(decode(loan.clone(), PreparedTrees::prepare).await),
+                pixels: Some(pixels(&a, loan.clone()).await),
+                _loan: loan,
+            };
+            trace.span("cpu_street_banks", start, None);
+            result
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,11 +209,16 @@ mod tests {
             .enable_all()
             .build()?;
         let mut batch = runtime.block_on(Batch::cold(
-            Assets::Local(root),
+            Assets::Local(root.clone()),
             loan,
             Arc::new(Trace::new(false)),
         ));
         assert!(cache.reserve_temporary_cpu(1).is_none());
+        let work = runtime.block_on(async {
+            batch
+                .streets(Assets::Local(root), Arc::new(Trace::new(false)))
+                .unwrap()
+        });
         assert!(batch.windows.take().unwrap()?.retained_cpu_bytes() >= facade_atlas::BASE_BYTES);
         batch.asphalt.take().unwrap()?;
         batch.pavement.take().unwrap()?;
@@ -150,6 +226,13 @@ mod tests {
         batch.setts.take().unwrap()?;
         batch.water.take().unwrap()?;
         drop(batch);
+        assert!(cache.reserve_temporary_cpu(1).is_none());
+        let mut streets = runtime.block_on(work)?;
+        let bytes = streets.fences.take().unwrap()?.retained_bytes()
+            + streets.trees.take().unwrap()?.retained_bytes()
+            + streets.pixels.take().unwrap()?.retained_bytes();
+        assert!(bytes < STREET_WORK / 2);
+        drop(streets);
         assert!(cache.reserve_temporary_cpu(OVERLAP).is_some());
         Ok(())
     }

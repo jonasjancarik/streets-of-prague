@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R530 Street startup and material mips (15 Dec 2026)
+
+The native device now shares its linear and sRGB mip programs across material uploads. Each upload keeps its own buffers and the device rebuild creates fresh programs. Local cold startup decodes fence atlases and standing trees alongside GPU work when the measured remainder of the existing materials reservation covers their 64 MiB envelope. Wood uses its prepaid worker. Retained and serial paths remain available.
+
+DX12 readback matched every level across 24 odd-sized chains (528384 bytes). Private programs took 34.36 ms initially and 12.55 ms repeated. Shared setup took 1.16 ms and uploads 4.43 ms. Production bank lifetime, loading card and texture policy checks passed, as did native and shared wasm checks. Cold player timings and recovery still need the next integrated build. R520 remains delivered.
+
 ## R529 Platform timing and passenger controls (15 Dec 2026)
 
 Source StopBoard samples immediately, including at a bus sign, and passes exactly 0.25 s per visible bus sample. Corrected the accumulating native timer and retained the last bus sign across temporary tram priority. Tram platform lettering now survives an empty departure list. The TypeScript update and due functions yielded send opportunities at frames 0/192/384 at 60 Hz and 0/96/192 at 30 Hz. Tests also cover slower rates and opposite-side arrivals.

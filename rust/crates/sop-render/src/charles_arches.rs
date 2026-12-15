@@ -328,8 +328,7 @@ impl Renderer {
                 wgpu::BufferUsages::UNIFORM,
             )?;
             let texture = crate::native_asphalt::image::prepare_image(
-                &self.device,
-                &self.queue,
+                self,
                 &pixels,
                 size.0,
                 size.1,

@@ -642,8 +642,7 @@ impl Renderer {
         )?;
         let image = |data: &[u8], w, h| {
             crate::native_asphalt::image::prepare_image(
-                &self.device,
-                &self.queue,
+                self,
                 data,
                 w,
                 h,

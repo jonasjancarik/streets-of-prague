@@ -213,8 +213,7 @@ impl Renderer {
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let textures = [
             crate::native_asphalt::image::prepare_image(
-                &self.device,
-                &self.queue,
+                self,
                 source.pixels(0),
                 2048,
                 1024,

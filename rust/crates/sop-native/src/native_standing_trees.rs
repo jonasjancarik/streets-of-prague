@@ -8,47 +8,46 @@ mod wood;
 pub use wood::{Wood, COLD_BYTES, NATIVE_HEADERS};
 pub(super) use wood::CacheHandoff;
 pub(super) use wood::adopt;
+pub async fn cold_wood(credit:sop_world::streaming::TemporaryCpu)->Result<Wood>{
+    ensure!(credit.bytes()>=COLD_BYTES,"Source treeWood complete cold CPU invoice");
+    // The worker, including a detached/cancelled task, owns its loan until
+    // its actual raw/decode buffers and unaccepted result have dropped.
+    let (data,mut credit)=tokio::task::spawn_blocking(move||{
+        let data=sop_world::models::standing_trees::wood::PreparedWood::prepare()?;
+        Ok::<_,anyhow::Error>((data,credit))
+    }).await??;
+    let bytes=wood::retained_bytes(&data);
+    ensure!(bytes<=credit.bytes(),"Source treeWood retained CPU invoice");
+    // The decoder, raw JSON/payload and temporary metadata are gone here.
+    credit.shrink_to(bytes)?;
+    Ok(Arc::new(wood::PaidWood{data:Arc::new(data),credit}))
+}
+
 pub async fn prepare(
     renderer: &mut sop_render::Renderer,
     source: &mut Option<Arc<PreparedTrees>>,
     pixels: &mut Option<Arc<Prepared>>,
-    wood: &mut Option<Wood>,
-    cold: Option<sop_world::streaming::TemporaryCpu>,
+    wood: &Wood,
+    streets: &mut crate::native_materials::Streets,
     location: &str,
     samples: u32,
 ) -> Result<()> {
-    if wood.is_none() {
-        let credit=cold.context("Source treeWood cold CPU credit")?;
-        ensure!(credit.bytes()>=COLD_BYTES,"Source treeWood complete cold CPU invoice");
-        // The worker, including a detached/cancelled task, owns its loan until
-        // its actual raw/decode buffers and unaccepted result have dropped.
-        let (data,mut credit)=tokio::task::spawn_blocking(move||{
-            let data=sop_world::models::standing_trees::wood::PreparedWood::prepare()?;
-            Ok::<_,anyhow::Error>((data,credit))
-        }).await??;
-        let bytes=wood::retained_bytes(&data);
-        ensure!(bytes<=credit.bytes(),"Source treeWood retained CPU invoice");
-        // The decoder, raw JSON/payload and temporary metadata are gone here.
-        credit.shrink_to(bytes)?;
-        *wood=Some(Arc::new(wood::PaidWood{data:Arc::new(data),credit}));
-    }
     if source.is_none() {
-        *source =
-            Some(tokio::task::spawn_blocking(|| PreparedTrees::prepare().map(Arc::new)).await??);
+        *source = Some(match streets.trees.take() {
+            Some(result) => result?,
+            None => tokio::task::spawn_blocking(|| PreparedTrees::prepare().map(Arc::new)).await??,
+        });
     }
     if pixels.is_none() {
-        let assets = Assets::new(location)?;
-        let leaves = assets.read_bounded("street-trees.webp", 370190).await?;
-        let bark = assets.read_bounded("bark.webp", 113642).await?;
-        *pixels = Some(
-            tokio::task::spawn_blocking(move || Prepared::decode(&leaves, &bark).map(Arc::new))
-                .await??,
-        );
+        *pixels = Some(match streets.pixels.take() {
+            Some(result) => result?,
+            None => crate::native_materials::pixels(&Assets::new(location)?, None).await?,
+        });
     }
     renderer
         .prepare_standing_trees(
             source.as_ref().unwrap().clone(),
-            wood.as_ref().unwrap().data.clone(),
+            wood.data.clone(),
             pixels.as_ref().unwrap(),
             samples,
         )

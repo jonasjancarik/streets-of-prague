@@ -170,8 +170,7 @@ impl crate::Renderer {
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let scan = scan_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let far = crate::native_asphalt::image::prepare_image(
-            &self.device,
-            &self.queue,
+            self,
             source.far(),
             1024,
             1024,

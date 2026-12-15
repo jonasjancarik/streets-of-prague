@@ -190,8 +190,7 @@ impl crate::Renderer {
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let scan = scan_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
         let grit = image::prepare_image(
-            &self.device,
-            &self.queue,
+            self,
             source.grit(),
             assets::WIDTH,
             assets::WIDTH,

@@ -6376,6 +6376,7 @@ impl App {
             self.streaming.as_ref().and_then(|stream| stream.cache.reserve_temporary_cpu(native_materials::OVERLAP))
                 .map(|credit| self.runtime.spawn(native_materials::Batch::cold(local,credit,startup.clone())))
         } else { None };
+        let wood_cold=wood_cold.map(|credit| self.runtime.spawn(native_standing_trees::cold_wood(credit)));
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
                 let mut began = Instant::now();
@@ -6429,6 +6430,9 @@ impl App {
                 renderer.configure_shadow_quality(shadow_quality)?;
                 renderer.configure_texture_filtering(texture_filtering)?;
                 renderer.configure_image_quality(image_quality,picture_rows)?;
+                if prepare_asphalt {
+                    renderer.prepare_material_mips().await?;
+                }
                 if streamed {
                     renderer.prepare_streaming().await?;
                     let uniform = initial_lighting
@@ -6607,6 +6611,10 @@ impl App {
                             }
                             None => native_materials::Batch::default(),
                         };
+                        let street_work = if mapped_fences_source.is_none() && standing_source.is_none() && standing_pixels.is_none()
+                            && let Ok(local @ assets::Assets::Local(_))=assets::Assets::new(&material_assets) {
+                            materials.streets(local,startup.clone())
+                        } else { None };
                     if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),render_samples).await?;}
                         if prepare_stone {
                             let stone = async {
@@ -6727,10 +6735,18 @@ impl App {
                         drop(materials);
                         if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(render_samples).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
                         if prepare_asphalt{renderer.prepare_precipitation(render_samples).await.context("required precipitation picture bank")?;renderer.prepare_umbrellas(umbrella_capacity.unwrap_or(1),render_samples).await.context("required Source umbrella picture bank")?;native_birds::prepare(&mut renderer,&material_assets).await?;}
-                        if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,render_samples).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
+                        let mut streets=match street_work {
+                            Some(task)=>task.await.context("local street banks worker")?,
+                            None=>native_materials::Streets::default(),
+                        };
+                        if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,render_samples,streets.fences.take()).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
                         if prepare_asphalt&&let Some(credit)=vegetation_credit.as_ref(){native_street_vegetation::prepare(&mut renderer,&mut street_vegetation_source,&material_assets,render_samples,credit).await.context("required Source street vegetation")?;}
                         drop(vegetation_credit);
-                        if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&mut standing_wood,wood_cold,&material_assets,render_samples).await.context("required standing tree picture bank")?;}
+                        if prepare_asphalt {
+                            if let Some(task)=wood_cold {standing_wood=Some(task.await.context("Source treeWood worker")??);}
+                            let wood=standing_wood.as_ref().context("Source treeWood cold CPU credit")?;
+                            native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,wood,&mut streets,&material_assets,render_samples).await.context("required standing tree picture bank")?;
+                        }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost

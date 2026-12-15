@@ -80,6 +80,7 @@ pub const POLICY_CPU_BYTES: usize =
     2 * std::mem::size_of::<ImageState>() + 8 + 4 * std::mem::size_of::<Picture<'static>>();
 #[derive(Default)]
 pub(crate) struct ImageState {
+    pub(super) mips: Option<crate::native_asphalt::image::Programs>,
     pub(super) quality: ImageQuality,
     pub(super) rows: Option<Rows>,
     pub(super) configured: bool,
@@ -244,8 +245,7 @@ impl Picture<'_> {
     pub(crate) fn prepare_mips(self, format: wgpu::TextureFormat) -> wgpu::Texture {
         let [w, h] = self.quote.size;
         crate::native_asphalt::image::prepare_with_upload(
-            &self.renderer.device,
-            &self.renderer.queue,
+            self.renderer,
             w,
             h,
             format,
@@ -265,6 +265,7 @@ impl Renderer {
     pub fn picture_status(&self) -> PictureStatus {
         PictureStatus {
             active: self.image_state.quality,
+            shared_mip_uploads: self.image_state.mips.as_ref().map_or(0, |p| p.uses()),
             paid_row_bytes: self.image_state.rows.as_ref().map_or(0, |_| ROW_BYTES),
             cloud_size: self
                 .shared_atmosphere
@@ -384,6 +385,7 @@ impl Renderer {
 }
 #[derive(Debug, serde::Serialize)]
 pub struct PictureStatus {
+    pub shared_mip_uploads: usize,
     pub active: ImageQuality,
     pub paid_row_bytes: usize,
     pub cloud_size: Option<[u32; 2]>,

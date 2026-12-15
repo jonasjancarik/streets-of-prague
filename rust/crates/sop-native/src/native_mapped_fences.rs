@@ -1,26 +1,20 @@
 //! Source fence pictures and resident section updates.
 use crate::{App, assets::Assets};
 use anyhow::Result;
-use sop_render::mapped_fences::assets::{FILES, Prepared};
+use sop_render::mapped_fences::assets::Prepared;
 use std::sync::Arc;
 pub async fn prepare(
     renderer: &mut sop_render::Renderer,
     source: &mut Option<Arc<Prepared>>,
     location: &str,
     samples: u32,
+    pending: Option<Result<Arc<Prepared>>>,
 ) -> Result<()> {
     if source.is_none() {
-        let assets = Assets::new(location)?;
-        let mut files = Vec::new();
-        for (name, bytes, _, _) in FILES {
-            files.push(assets.read_bounded(name, bytes).await?);
-        }
-        *source = Some(
-            tokio::task::spawn_blocking(move || {
-                Prepared::decode([&files[0], &files[1], &files[2]]).map(Arc::new)
-            })
-            .await??,
-        );
+        *source = Some(match pending {
+            Some(result) => result?,
+            None => crate::native_materials::fences(&Assets::new(location)?, None).await?,
+        });
     }
     renderer
         .prepare_mapped_fences(source.as_ref().unwrap(), samples)

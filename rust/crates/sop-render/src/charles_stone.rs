@@ -209,8 +209,7 @@ impl Renderer {
                 None => self.charles_compiler()?.stone(code, setts_code)?,
             };
             let texture = crate::native_asphalt::image::prepare_image(
-                &self.device,
-                &self.queue,
+                self,
                 &pixels,
                 1024,
                 512,

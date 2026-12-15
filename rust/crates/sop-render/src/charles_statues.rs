@@ -362,8 +362,7 @@ impl Renderer {
             ];
             let textures = std::array::from_fn(|i| {
                 crate::native_asphalt::image::prepare_image(
-                    &self.device,
-                    &self.queue,
+                    self,
                     &pixels[i],
                     sizes[i][0],
                     sizes[i][1],

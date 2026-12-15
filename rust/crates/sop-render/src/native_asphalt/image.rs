@@ -1,15 +1,17 @@
 //! Same raw linear-filter mip construction for authenticated RG/RGBA and opaque RGB8.
+#[cfg(all(test, windows))]
+#[path = "mip_tests.rs"]
+mod tests;
 pub(crate) fn prepare_image(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    renderer: &crate::Renderer,
     rgba: &[u8],
     width: u32,
     height: u32,
     format: wgpu::TextureFormat,
     channels: u32,
 ) -> wgpu::Texture {
-    prepare_with_upload(device, queue, width, height, format, |texture| {
-        queue.write_texture(
+    prepare_with_upload(renderer, width, height, format, |texture| {
+        renderer.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
@@ -97,13 +99,14 @@ pub(crate) fn upload_rgb_rows(
 }
 
 pub(crate) fn prepare_with_upload(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    renderer: &crate::Renderer,
     width: u32,
     height: u32,
     format: wgpu::TextureFormat,
     upload: impl FnOnce(&wgpu::Texture),
 ) -> wgpu::Texture {
+    let device = &renderer.device;
+    let queue = &renderer.queue;
     let levels = 32 - width.max(height).leading_zeros();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Source raw RED/GREEN mask mip chain"),
@@ -120,7 +123,15 @@ pub(crate) fn prepare_with_upload(
         view_formats: &[],
     });
     upload(&texture);
-    let mips = Mips::new(device, format);
+    let mips = renderer
+        .image_state
+        .mips
+        .as_ref()
+        .and_then(|programs| programs.for_format(format))
+        .map_or_else(
+            || Mips::new(device, format),
+            |program| Mips::with_program(device, program.clone()),
+        );
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("source ordered raw mask mip passes"),
     });
@@ -132,14 +143,79 @@ pub(crate) fn prepare_with_upload(
     texture
 }
 
-pub(crate) struct Mips {
+// Immutable device-local handles only. Texture uploads, views, bind groups
+// and zero uniforms remain charged to their individual preparation scopes.
+#[derive(Clone)]
+struct Program {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    no_flip: wgpu::Buffer,
 }
-impl Mips {
-    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+
+pub(crate) struct Programs {
+    linear: Program,
+    srgb: Program,
+    uses: std::sync::atomic::AtomicUsize,
+}
+impl Programs {
+    fn new(device: &wgpu::Device) -> Self {
+        Self {
+            linear: Program::new(device, wgpu::TextureFormat::Rgba8Unorm),
+            srgb: Program::new(device, wgpu::TextureFormat::Rgba8UnormSrgb),
+            uses: Default::default(),
+        }
+    }
+
+    fn for_format(&self, format: wgpu::TextureFormat) -> Option<&Program> {
+        let program = match format {
+            wgpu::TextureFormat::Rgba8Unorm => &self.linear,
+            wgpu::TextureFormat::Rgba8UnormSrgb => &self.srgb,
+            _ => return None,
+        };
+        self.uses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some(program)
+    }
+
+    pub(crate) fn uses(&self) -> usize {
+        self.uses.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl crate::Renderer {
+    /// Install only after both formats validate on this renderer. Failed
+    /// preparation leaves the previous owner untouched on device recovery.
+    pub async fn prepare_material_mips(&mut self) -> anyhow::Result<()> {
+        if self.image_state.mips.is_some() {
+            return self.poll_device_loss();
+        }
+        self.poll_device_loss()?;
+        for format in [
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        ] {
+            crate::building_plaster_mips::validate_format(
+                self.adapter.get_texture_format_features(format),
+                self.adapter.get_downlevel_capabilities().flags,
+            )?;
+        }
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let programs = Programs::new(&self.device);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let (validation, oom) = (validation.await, oom.await);
+        self.poll_device_loss()?;
+        anyhow::ensure!(
+            validation.is_none() && oom.is_none(),
+            "material mip programs {validation:?} {oom:?}"
+        );
+        self.image_state.mips = Some(programs);
+        Ok(())
+    }
+}
+
+impl Program {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Source raw mask mip preparation"),
             entries: &crate::building_plaster_mips::layout_entries(),
@@ -179,18 +255,31 @@ impl Mips {
             cache: None,
         });
         let sampler = device.create_sampler(&crate::building_plaster_mips::mip_sampler());
+        Self {
+            layout,
+            pipeline,
+            sampler,
+        }
+    }
+}
+
+pub(crate) struct Mips {
+    program: Program,
+    no_flip: wgpu::Buffer,
+}
+impl Mips {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::with_program(device, Program::new(device, format))
+    }
+
+    fn with_program(device: &wgpu::Device, program: Program) -> Self {
         let no_flip = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("source zero noFlip16"),
             size: crate::building_plaster_mips::NO_FLIP_BYTES,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });
-        Self {
-            layout,
-            pipeline,
-            sampler,
-            no_flip,
-        }
+        Self { program, no_flip }
     }
     pub(crate) fn uniform_bytes(&self) -> u64 {
         self.no_flip.size()
@@ -220,11 +309,11 @@ impl Mips {
         });
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source previous raw mask mip"),
-            layout: &self.layout,
+            layout: &self.program.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.program.sampler),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -257,7 +346,7 @@ impl Mips {
             multiview_mask: None,
         });
         pass.set_scissor_rect(0, row, size[0], rows);
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.program.pipeline);
         pass.set_bind_group(0, &binding, &[]);
         pass.draw(0..3, 0..1);
     }
