@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R688 Keep normal controls visible after an inspector decision (15 Dec 2026)
+
+Keep the actual street payment decision and on-board controls. Publish the call or final debit immediately to the common banner in Source order. A fine following a call in the same update wins, even when nothing could be collected. The normal HUD remains usable and shows outstanding fare debt alongside pursuit until cleared by gameplay.
+
+42 native checks and native strict passed, including 2.6 s call, 3.5 s fine, both languages, actual zero, partial and full amounts. Encounter, collection and live layout verification pending.
+
 ## R687 Show shared bike charges and returns on the unscaled city banner (15 Dec 2026)
 
 Use the same banner for unaffordable rentals, returns and off-station alerts as tickets, weather and radio. Format immediately from the real debit or completed rental in the active language, without another gameplay timer or retained record lookup. Finish each common transit frame’s notice after world events with its original unscaled dt, including across held prefixes. Wallet and billing order unchanged.

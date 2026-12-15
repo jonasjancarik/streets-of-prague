@@ -194,12 +194,13 @@ impl State {
         line.clear();
         pursuit(line, language == sop_app::persistence::preferences::Lang::Cs, stars,
             Some(self.owner.as_ref().is_some_and(|p| p.wanted.seen())));
-        &self.ordinary_rows[..rows.len().max(index + 1)]
-    }
-    pub fn advance_inspector_notice(&mut self, real_dt: f64) {
-        if let Some(i) = &mut self.inspector {
-            i.notice.advance(real_dt);
+        if let Some(owed) = self.inspector.as_ref().map(|i|i.core.owed).filter(|v|*v>0.) {
+            let cs = language == sop_app::persistence::preferences::Lang::Cs;
+            line.push_str(if cs { "  Dlužná pokuta " } else { "  Fine owed " });
+            use std::fmt::Write;
+            write!(line,"{}",sop_core::money::kc(owed,cs)).unwrap();
         }
+        &self.ordinary_rows[..rows.len().max(index + 1)]
     }
     pub fn inspector_rows(
         &mut self,

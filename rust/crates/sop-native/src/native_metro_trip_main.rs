@@ -284,7 +284,6 @@ impl App {
                 self.ticket_notice.metro_station(station);
             }
             self.ticket_notice.advance(dt);
-            self.police.advance_inspector_notice(dt);
             if self.metro_trip.phase() != Some(Phase::Arriving) {
                 return Ok(false);
             }

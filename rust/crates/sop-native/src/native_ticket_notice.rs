@@ -6,6 +6,28 @@ use sop_core::money::{PidRide, PidState, TicketKind};
 
 pub(crate) use crate::native_banner::TicketNotice;
 impl TicketNotice {
+    pub fn inspection(&mut self, pending: &mut crate::native_police::inspector::notice::Notice, lang: Lang) {
+        use crate::native_police::inspector::notice::Notice;
+        let cs = lang == Lang::Cs;
+        match std::mem::take(pending) {
+            Notice::None => {}
+            Notice::Called => self.show(if cs { "Revizor zavolal policii" } else { "The inspector called the police" }),
+            Notice::Fined(paid) => {
+                let partial = paid < sop_core::money::FINE;
+                self.show(match (cs, partial) {
+                    (true, true) => "Revize bez jízdenky: revizor si vzal všechno, co ti zbylo (",
+                    (true, false) => "Revize! Pokuta za jízdu bez jízdenky: ",
+                    (false, true) => "Ticket inspection! You had no ticket, so they took all your money (",
+                    (false, false) => "Ticket inspection! Fine for riding without a ticket: ",
+                });
+                use std::fmt::Write;
+                write!(self.text,"{}",sop_core::money::kc(paid,cs)).unwrap();
+                if partial { self.text.push(')'); }
+                self.style = Banner::Alert;
+                self.left = 3.5;
+            }
+        }
+    }
     pub fn aircraft_save(&mut self, lang: Lang) {
         self.show(if lang == Lang::Cs { "Před uložením vystup z vrtulníku" }
             else { "Get out of the helicopter before saving" });
@@ -141,6 +163,36 @@ impl TicketNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspector_debit_replaces_call_once_and_fades_without_replaying() {
+        use crate::native_police::inspector::notice::Notice;
+        let mut pending = Notice::default();
+        let mut banner = TicketNotice::default();
+        pending.called();
+        banner.inspection(&mut pending, Lang::En);
+        assert_eq!(banner.message(), Some("The inspector called the police"));
+        banner.advance(2.59);
+        assert!(banner.picture().is_some());
+        banner.advance(0.02);
+        assert!(banner.message().is_none());
+        pending.called();
+        pending.fined(0.);
+        banner.inspection(&mut pending, Lang::En);
+        assert_eq!(banner.message(), Some("Ticket inspection! You had no ticket, so they took all your money (0 Kč)"));
+        assert_eq!(banner.style, Banner::Alert);
+        banner.advance(3.1);
+        banner.inspection(&mut pending, Lang::Cs);
+        assert!(banner.message().unwrap().ends_with("(0 Kč)"));
+        banner.advance(0.41);
+        assert!(banner.message().is_none());
+        pending.fined(sop_core::money::FINE);
+        banner.inspection(&mut pending, Lang::Cs);
+        assert_eq!(banner.message(),Some("Revize! Pokuta za jízdu bez jízdenky: 1 200 Kč"));
+        pending.fined(19.);
+        banner.inspection(&mut pending, Lang::Cs);
+        assert_eq!(banner.message(),Some("Revize bez jízdenky: revizor si vzal všechno, co ti zbylo (19 Kč)"));
+    }
 
     #[test]
     fn first_save_after_each_pid_purchase_reopens_with_exact_wallet_and_expiry() {
