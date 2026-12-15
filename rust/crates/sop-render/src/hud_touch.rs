@@ -35,6 +35,9 @@ pub enum Target {
 pub enum Action {
     Enter,
     Exit,
+    GetOff,
+    GetOffHere,
+    TakeParcel,
     Ride,
     Metro,
     TakeBag,
@@ -67,7 +70,10 @@ impl Action {
             Self::Metro => ("METRO", "METRO"),
             Self::TakeBag => ("PICK UP BAG", "ZVEDNOUT TAŠKU"),
             Self::PutBag => ("PUT DOWN BAG", "POLOŽIT TAŠKU"),
-            Self::Deliver => ("HAND OVER", "PŘEDAT"),
+            Self::TakeParcel => ("TAKE PARCEL", "PŘEVZÍT ZÁSILKU"),
+            Self::Deliver => ("HAND OVER PARCEL", "PŘEDAT ZÁSILKU"),
+            Self::GetOff => ("GET OFF", "VYSTOUPIT"),
+            Self::GetOffHere => ("GET OFF HERE", "VYSTOUPIT TADY"),
             Self::Jump => ("JUMP", "SKOK"),
             Self::Taxi => ("TAXI", "TAXI"),
             Self::CancelTaxi => ("CANCEL TAXI", "ZRUŠIT TAXI"),
@@ -80,8 +86,8 @@ impl Action {
             Self::Ticket => ("BUY A TICKET", "KOUPIT JÍZDENKU"),
             Self::Fine => ("PAY THE FINE", "ZAPLATIT POKUTU"),
             Self::Doors => ("DOORS", "DVEŘE"),
-            Self::Request => ("REQUEST STOP", "PŘÍŠTÍ ZASTÁVKA"),
-            Self::Requested => ("STOP REQUESTED", "ZASTAVÍME"),
+            Self::Request => ("REQUEST STOP", "ZASTAVIT NA ZNAMENÍ"),
+            Self::Requested => ("STOP REQUESTED", "ZASTAVENÍ OBJEDNÁNO"),
             Self::BailOut => ("JUMP OUT", "VYSKOČIT"),
             Self::Beacon => ("BLUE LIGHTS", "MAJÁKY"),
             Self::Water => ("WATER CANNON", "VODNÍ DĚLO"),
@@ -496,6 +502,20 @@ mod tests {
         assert_eq!(assist_label(true, Some(30.), &mut b), "ASISTENT PRUHU - 30");
         for absent in [None, Some(f64::NAN), Some(0.), Some(f64::MAX)] {
             assert_eq!(assist_label(false, absent, &mut b), "LANE ASSIST");
+        }
+    }
+    #[test]
+    fn localized_passenger_and_parcel_actions() {
+        for (action, en, cs) in [
+            (Action::TakeParcel, "TAKE PARCEL", "PŘEVZÍT ZÁSILKU"),
+            (Action::Deliver, "HAND OVER PARCEL", "PŘEDAT ZÁSILKU"),
+            (Action::GetOff, "GET OFF", "VYSTOUPIT"),
+            (Action::GetOffHere, "GET OFF HERE", "VYSTOUPIT TADY"),
+            (Action::Request, "REQUEST STOP", "ZASTAVIT NA ZNAMENÍ"),
+            (Action::Requested, "STOP REQUESTED", "ZASTAVENÍ OBJEDNÁNO"),
+        ] {
+            assert_eq!(action.text(false), en);
+            assert_eq!(action.text(true), cs);
         }
     }
     #[test]

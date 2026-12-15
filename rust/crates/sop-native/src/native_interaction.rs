@@ -55,6 +55,24 @@ fn on_foot<E>(
 }
 
 impl App {
+    // A published parcel action addresses only Exchange. If proximity changed
+    // since the picture, the live mission owner refuses it without trying a car.
+    pub(super) fn parcel_button(&mut self, step: crate::native_mission_hud::Handoff) -> Result<()> {
+        if self.transit_on_foot() && !self.game.boarding.active()
+            && !self.taxi.interaction_held() && !self.player_air.pending()
+            && !self.game.paused && !self.police.active() && !self.metro_trip.active()
+            && self.recovery.state.frozen <= 0. && self.recovery.pending.is_none()
+            && self.city_continuation.is_none() && self.tram_service.takeover.is_none()
+            && self.mission_ready()
+            && self.missions.as_ref().is_some_and(|m| {
+                m.pointer_card().is_some() && m.handoff_prompt() == Some(step)
+            })
+        {
+            self.mission_request(MissionRequest::Exchange)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn interact_passenger_or_foot(&mut self) -> Result<Option<bool>> {
         if self.taxi.interaction_held() || self.player_air.pending() {
             return Ok(Some(false));

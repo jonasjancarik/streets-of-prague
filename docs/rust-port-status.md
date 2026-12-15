@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R622 Bind courier clicks to the live exchange and distinguish passenger exits (15 Dec 2026)
+
+Native combined the Source job and handoff on one card, letting a parcel click reach J. The penultimate action now owns its glyph span in full and compact cards. Both edges require the same job and pickup or delivery. Release calls the real Exchange owner with fresh availability and cannot fall through to a vehicle. Touch distinguishes pickup from delivery even by a boardable door. Tram dwell, stuck, requested and request actions follow ride.ts and main.ts, with separate dismount labels on bus, tram, cycle, ferry and funicular. Passenger taps recheck the published action against current service state.
+
+94 renderer, 177 Native and four production opt-ins passed, including Czech and English, E/X, stale releases, changing jobs and boarding priority. Strict Native and shared Web checks passed. Live exchanges, transport transitions, camera readability and hardware checks remain open. No qualification change.
+
 ## R621 Keep real impact geometry across near and distant traffic pages (15 Dec 2026)
 
 Ordinary cars now carry their actual blow rows through distance, overhead, reflection, sun and lamp page selection. Preserve the 80-byte instance and stable scatter. Charred bodies keep deformation while losing the original paint and glass response as in Car.burn and charBody. The paid integer texture grows with the car census, keeps the accepted picture through replacement and only uploads dirty lines. At 2,590 rows the buffer plus texture and queue overlap total 1,741,504 bytes. Shared admission includes the mirror and texture.

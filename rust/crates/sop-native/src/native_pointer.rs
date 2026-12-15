@@ -2,6 +2,7 @@
 //! Panels keep their own row/selection ownership. Clicks use native_key, hence
 //! the same commands, validation, confirmations and storage/restore ownership.
 use crate::*;
+use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -29,6 +30,15 @@ struct Target {
     item: Option<usize>,
     key: KeyCode,
     witness: u64,
+}
+impl Target {
+    fn parcel(self) -> Option<Handoff> {
+        match (self.panel, self.key, self.item) {
+            (Panel::None, KeyCode::KeyE, Some(3)) => Some(Handoff::TakeParcel),
+            (Panel::None, KeyCode::KeyE, Some(4)) => Some(Handoff::HandOverParcel),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct JobCard {
@@ -66,6 +76,14 @@ impl JobCard {
             let start=job_suffix(line)?;
             return (column>=start && column<line.chars().count()).then_some(Target{
                 panel:Panel::None,item:Some(2),key:KeyCode::KeyJ,witness:self.id.0
+            });
+        }
+        // Native stages Source's separate #action immediately above the
+        // give-up footer. The compact card strips empty rows before it.
+        if i+2==self.count && let Some(step)=Handoff::from_action(line) {
+            return (column<line.chars().count()).then_some(Target{
+                panel:Panel::None,item:Some(if step==Handoff::TakeParcel {3} else {4}),
+                key:KeyCode::KeyE,witness:self.id.0
             });
         }
         // main.ts routes the whole card to J except the explicit job-no
@@ -489,7 +507,11 @@ impl App {
                 }
             }
             if let Some(card)=state.job && layout.revision==card.revision && self.missions.as_ref()?.pointer_card()==Some(card.id){
-                return card.hit(row,col,gpu.renderer.hud_lines()?.get(row)?);
+                let target=card.hit(row,col,gpu.renderer.hud_lines()?.get(row)?)?;
+                if let Some(step)=target.parcel() && self.missions.as_ref()?.handoff_prompt()!=Some(step) {
+                    return None;
+                }
+                return Some(target);
             }
             return None;
         }
@@ -841,6 +863,8 @@ impl App {
                         // Only the matching release can spend. Never synthesize
                         // a movement release or route a stale fare to a camera.
                         self.seat_fare(card.seat,target.key)?;
+                    } else if let Some(step)=target.parcel() {
+                        self.parcel_button(step)?;
                     } else if panel==Panel::None && target.key==KeyCode::KeyP {
                         // A held sprint must not convert a pause tap to Shift+P weather.
                         self.game_hud.show_stations(None);
@@ -1136,6 +1160,32 @@ mod tests {
         assert_eq!(s.radio_hit(4,1,52,Some(0),choices,Some(list)).unwrap().item,Some(RADIO_ACTIONS+4));
         assert_eq!(s.radio_hit(4,24,52,Some(0),choices,Some(list)).unwrap().item,Some(RADIO_ACTIONS+5));
         assert!(s.radio_hit(4,24,52,Some(0),choices,None).is_none());
+    }
+    #[test]
+    fn parcel_action_never_gives_up_or_changes_exchange_on_release() {
+        use sop_app::persistence::preferences::Lang;
+        for count in [3,5,8] {
+            let card=JobCard{id:(14,false),first:3,count,revision:6};
+            let row=card.first+count-2;
+            for step in [Handoff::TakeParcel,Handoff::HandOverParcel] {
+                for (lang,pad) in [(Lang::Cs,true),(Lang::En,false),(Lang::En,true),(Lang::Cs,false)] {
+                    let mut line=String::new();
+                    step.write_action(&mut line,lang,pad);
+                    let pressed=card.hit(row,0,&line);
+                    assert_eq!(pressed.unwrap().parcel(),Some(step));
+                    let end=line.chars().count();
+                    assert!(card.hit(row,end,&line).is_none());
+                    let mut state=State {pressed,..Default::default()};
+                    assert_eq!(state.release(card.hit(row,end-1,&line)),pressed);
+                    for changed in [card.hit(row+1,0,"J Give up"),
+                        JobCard{id:(16,false),..card}.hit(row,0,&line),
+                        card.hit(row,0,if step==Handoff::TakeParcel {"E  Hand over parcel"} else {"X  Take parcel"})] {
+                        state.pressed=pressed;
+                        assert!(state.release(changed).is_none());
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn localized_job_targets_do_not_consume_adjacent_controls() {

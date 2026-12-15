@@ -17,10 +17,18 @@ pub enum Handoff {
 impl Handoff {
     pub fn write_action(self, row: &mut String, lang: Lang, pad: bool) {
         row.push_str(if pad { "X  " } else { "E  " });
-        row.push_str(match self {
+        row.push_str(self.label(lang));
+    }
+    fn label(self, lang: Lang) -> &'static str {
+        match self {
             Self::TakeParcel => text(lang, "Take parcel", "Převzít zásilku"),
             Self::HandOverParcel => text(lang, "Hand over parcel", "Předat zásilku"),
-        });
+        }
+    }
+    pub fn from_action(line: &str) -> Option<Self> {
+        let label = line.strip_prefix("E  ").or_else(|| line.strip_prefix("X  "))?;
+        [Self::TakeParcel, Self::HandOverParcel].into_iter()
+            .find(|a| label == a.label(Lang::En) || label == a.label(Lang::Cs))
     }
 }
 #[test]

@@ -9834,7 +9834,7 @@ impl App {
                     Some((&line.reference, line.headsign(owner.service.front(actor))))
                 })
         } else { None };
-        let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,handoff,touch_bus||touch_tram,touch_foot,touch_taxi);
+        let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
             && !air.wrecked && sop_core::helicopter::surface(&world,air.point,air.z)
