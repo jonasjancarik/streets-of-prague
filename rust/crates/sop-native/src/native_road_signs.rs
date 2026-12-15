@@ -426,7 +426,7 @@ impl State {
                 let [x,_,z]=k.post.root();
                 // StopSign.lift retires a hidden sign. Preserve live contacts
                 // until the same swept-body retirement check permits release.
-                if (state.0 && (stops.is_none_or(|s|s.shown([x,-z])) || !state.2))
+                if (state.0 && (stops.is_none_or(|s|s.platforms.shown([x,-z])) || !state.2))
                     || (!state.0 && query([x,0.,z],false))
                     || !physics.can_retire_sign_post(epoch,&k.post,walker)? {
                     wanted.push(k.post.clone());
@@ -510,7 +510,7 @@ impl State {
             }
         }
         if let Some(stops)=stops {
-            stops.visit(|key,[x,y],angle| {
+            stops.platforms.visit(|key,[x,y],angle| {
                 let previous=wanted.iter().position(|p|p.key().part==Part::Stop(key));
                 if previous.is_none() && !query([x,0.,-y],false) {return Ok(());}
                 for ticket in physics.bench_tickets(){

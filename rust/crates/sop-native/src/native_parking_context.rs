@@ -1,6 +1,6 @@
 //! One current Native Source post snapshot for cold tile-car construction.
 //! Every point comes from its actual existing owner; no new mover/post/raster.
-use crate::{native_departures,native_signal_placement,native_street_lamps};
+use crate::{native_stop_bank::Platforms,native_signal_placement,native_street_lamps};
 #[cfg(feature="rapier-physics")]
 use crate::{native_physics_main,native_wire_poles};
 use anyhow::{Context,Result,ensure};
@@ -24,7 +24,19 @@ pub struct Sources<'a> {
     pub physics: &'a native_physics_main::State,
     pub wire_receipt: &'a std::sync::Arc<sop_world::native_wires::Receipt>,
     pub signals: Option<&'a native_signal_placement::State>,
-    pub stops: Option<&'a native_departures::Prepared>,
+    pub stops: Option<Platforms<'a>>,
+    #[cfg(feature="rapier-physics")]
+    pub stream: &'a crate::streaming::Streaming,
+}
+/// Parking considers standing fixings only. Detached obstacles retain
+/// their own physical contacts, never a second upright proxy.
+pub(crate) fn platform_posts(platforms:Platforms<'_>, b:[f64;4],
+    mut down:impl FnMut(u32)->Result<bool>, mut visit:impl FnMut(Post)->Result<()>)->Result<()>{
+    platforms.visit(|key,point,_|{
+        let [x,y]=point;
+        if x<b[0] || x>b[2] || y<b[1] || y>b[3] || down(key)? {return Ok(());}
+        visit(Post{point,radius:0.25})
+    })
 }
 fn hash(posts: &[Post]) -> u64 {
     let mut value = 0xcbf29ce484222325u64;
@@ -91,19 +103,12 @@ impl Sources<'_> {
         // Initial Source World/parkCars completes before BusStops is created
         // (main.ts 546/555 then852). Only later live births see placed stop posts.
         if self.page.candidate_epoch().is_none()&&let Some(stops) = self.stops {
-            for stop in &stops.stops.stops {
-                if stop.placed
-                    && stop.x >= b[0]
-                    && stop.x <= b[2]
-                    && stop.y >= b[1]
-                    && stop.y <= b[3]
-                {
-                    visit(Post {
-                        point: [stop.x, stop.y],
-                        radius: 0.25,
-                    })?;
-                }
-            }
+            platform_posts(stops,b,|key|{
+                #[cfg(feature="rapier-physics")]
+                {Ok(self.stream.stop_post_pose(u64::from(self.epoch),self.physics,key)?.is_some())}
+                #[cfg(not(feature="rapier-physics"))]
+                {let _=key; Ok(false)}
+            },visit)?;
         }
         Ok(())
     }
@@ -181,7 +186,7 @@ impl Sources<'_> {
 pub enum Clearance { Pending, Blocked(&'static str), Clear }
 /// Borrowed current live furniture/ground owners for the rare Source pavement
 /// departure check. No render visibility, copied raster or second World owner.
-pub struct DepartureContext<'a>{pub loose_original:Option<&'a sop_core::driving::Car>,pub epoch:u32,pub stream:&'a crate::streaming::Streaming,pub ground:&'a crate::streaming::GroundView<'a>,pub lamps:&'a native_street_lamps::State,pub signals:Option<&'a native_signal_placement::State>,pub physics:&'a crate::native_physics_main::State,pub stops:Option<&'a native_departures::Prepared>}
+pub struct DepartureContext<'a>{pub loose_original:Option<&'a sop_core::driving::Car>,pub epoch:u32,pub stream:&'a crate::streaming::Streaming,pub ground:&'a crate::streaming::GroundView<'a>,pub lamps:&'a native_street_lamps::State,pub signals:Option<&'a native_signal_placement::State>,pub physics:&'a crate::native_physics_main::State,pub stops:Option<Platforms<'a>>}
 impl DepartureContext<'_>{
     pub fn clear(&self,source:&native_street_lamps::Placement,p:[f64;2],n:[f64;2],half:f64)->Result<Clearance>{
         use sop_core::play::Ground;
@@ -196,7 +201,7 @@ impl DepartureContext<'_>{
             let page=Page::from_prepared(self.stream.index(),resident.ticket,prepared)?;let Some(wire)=self.stream.parking_wire_receipt(resident.ticket)else{return Ok(Clearance::Pending);};
             if p[0]>=bounds[0]&&p[0]<bounds[2]&&p[1]>=bounds[1]&&p[1]<bounds[3]{covered=true;}
             if prepared.world.pavement_fences_blocked(p[0],p[1],radius){return Ok(Clearance::Blocked("Source pavement fence"));}
-            let context=Sources{epoch:self.epoch,page,lamps:self.lamps,lamp_source:source,#[cfg(feature="rapier-physics")]wires:&self.stream.wire_poles,#[cfg(feature="rapier-physics")]physics:self.physics,wire_receipt:wire,signals:self.signals,stops:self.stops};let mut blocked=false;context.visit(|post|{blocked|=(p[0]-post.point[0]).hypot(p[1]-post.point[1])<radius+post.radius;Ok(())})?;if blocked{return Ok(Clearance::Blocked("Source standing post"));}
+            let context=Sources{epoch:self.epoch,page,lamps:self.lamps,lamp_source:source,#[cfg(feature="rapier-physics")]wires:&self.stream.wire_poles,#[cfg(feature="rapier-physics")]physics:self.physics,#[cfg(feature="rapier-physics")]stream:self.stream,wire_receipt:wire,signals:self.signals,stops:self.stops};let mut blocked=false;context.visit(|post|{blocked|=(p[0]-post.point[0]).hypot(p[1]-post.point[1])<radius+post.radius;Ok(())})?;if blocked{return Ok(Clearance::Blocked("Source standing post"));}
         }
         if covered{Ok(Clearance::Clear)}else{Ok(Clearance::Pending)}
     }

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R551 Live parking checks for standing transit posts (15 Dec 2026)
+
+Source parking and pavement departures now query the same placed bus and tram positions as physical admission. The last displayed square excludes off-view stops. A detached post no longer contributes a second upright obstacle to parking. Its contacts stay with Rapier. Live jobs prepay the actual platform count and revalidate the point/radius snapshot before publishing. Initial parking still precedes stop creation. The real Zborovská catalogue case covers page edges, ordered membership, detachment and a refused physical owner. Live parking turnover and clearance await integration.
+
 ## R550 Camera-centred platforms, passenger holds and close route plates (15 Dec 2026)
 
 Bus placement, tram placement, waiting, physical stop posts and sign art now use Source camPos and viewRadius + 60 with open square boundaries. Bus queue creation follows catalogue order. Automatic tram observations use the middle section at +100 before the driven tram. Plate detail uses map distance without disturbing lens projection. The mixed bank funds 128 name strips (39,888,800 total texture bytes), preserving the original 32-label bus profile and 16 full plate slots. Probing all 3,722 unplaced stop centres at aspect 1.5 and 38° found peak counts 11/11/17/36/63 at heights 50/100/400/800/1200. This sample is not a universal bound. Overflow is reported.

@@ -1232,14 +1232,14 @@ mod tests{
         let lines=sop_world::tram_service::PreparedService::prepare_all(index,&document,&raw,
             &sop_core::network::GraphBudget::new(Default::default()),&||false)?;
         assert_eq!(lines.source_sha256,stop_bank::TRAM_CATALOG);
-        let sites=State::tram_catalogue(&lines.lines)?;
+        let mut sites=State::tram_catalogue(&lines.lines)?;
         let source:serde_json::Value=serde_json::from_slice(&read(path("SOP_TRAM_DESCRIPTORS"))?)?;
         let rows=source["signs"].as_array().unwrap();
         assert_eq!(sites.len(),stop_bank::TRAM_SIGNS);
         assert_eq!(sites.len(),rows.len());
         let raw=read(data.join("buses.json"))?;
         let routes=Routes::decode(&raw)?;
-        let stops=Stops::prepare(&routes);
+        let mut stops=Stops::prepare(&routes);
         // Use the entire unplaced source catalogue as a density probe. The
         // padded prefetch cohort must not consume the visible slot budget.
         let points:Vec<_>=stops.stops.iter().map(|s|[s.x,s.y])
@@ -1285,6 +1285,32 @@ mod tests{
             assert_eq!(decode(sign.print)?.texture.rgba.len(),320*1024*4);
             assert_eq!(decode(sign.label)?.texture.rgba.len(),256*48*4);
         }
+        // At a real stop, both page bounds and current sign membership
+        // matter. The fixing must disappear exactly once on detachment.
+        let centre=sites[162].stop.point;
+        for sign in &mut sites {sign.placed=true;}
+        for stop in &mut stops.stops {stop.placed=true;}
+        let view=StopView::from_city((centre,250.));
+        let platforms=crate::native_stop_bank::Platforms{buses:&stops,trams:&sites,view};
+        let [x,y]=centre;
+        let bounds=[x-300.,y-280.,x+280.,y+300.];
+        let mut all=Vec::new();
+        platforms.visit(|key,p,_|{all.push((key,p));Ok(())})?;
+        assert!(all.windows(2).all(|pair|pair[0].0<pair[1].0));
+        assert!(all.contains(&(3264,centre)));
+        for detached in [None,Some(3264)] {
+            let mut observed=Vec::new();
+            crate::native_parking_context::platform_posts(platforms,bounds,|k|Ok(detached==Some(k)),|p|{
+                assert_eq!(p.radius,0.25);
+                observed.push(p.point);
+                Ok(())
+            })?;
+            let expected=all.iter().filter(|(k,[a,b])|Some(*k)!=detached&&*a>=bounds[0]&&*b>=bounds[1]&&*a<=bounds[2]&&*b<=bounds[3]);
+            assert!(observed.iter().copied().eq(expected.map(|v|v.1)));
+            assert_eq!(observed.contains(&centre),detached.is_none());
+        }
+        assert!(crate::native_parking_context::platform_posts(platforms,bounds,
+            |_|anyhow::bail!("retired physical owner"),|_|panic!("unvalidated post")).is_err());
         eprintln!("{} signs, {} GPU texture bytes",bank.signs.len(),plan.retained_textures);
         Ok(())
     }

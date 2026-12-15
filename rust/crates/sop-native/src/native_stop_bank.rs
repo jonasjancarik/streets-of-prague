@@ -34,24 +34,29 @@ struct Site { x:f64, y:f64, angle:f64, placed:bool }
 pub(crate) struct StopPosts<'a> {
     pub bank: &'a Bank,
     pub template: &'a sop_world::models::stop_signs::PreparedStopSigns,
-    pub buses: &'a Prepared,
+    pub platforms: Platforms<'a>,
+}
+/// Only positions and Source catalogue ordinals. Parking and collision
+/// admission consult the same placed signs without borrowing texture leases.
+#[cfg(not(target_arch="wasm32"))]
+#[derive(Clone,Copy)]
+pub(crate) struct Platforms<'a> {
+    pub buses: &'a sop_world::timetables::buses::Stops,
     pub trams: &'a [crate::native_stop_waiting::TramSign],
     pub view: StopView,
 }
-#[cfg(all(not(target_arch="wasm32"),feature="rapier-physics"))]
-impl StopPosts<'_> {
+#[cfg(not(target_arch="wasm32"))]
+impl Platforms<'_> {
     pub fn shown(&self,point:[f64;2])->bool{
         self.view.shows(point[0],point[1])
     }
-    // Collision membership follows placed Source signs, independent of
-    // individual image jobs and GPU slot ownership.
     pub fn visit(self,mut f:impl FnMut(u32,[f64;2],f64)->Result<()>)->Result<()> {
-        for (i,s) in self.buses.stops.in_view(self.view) {
+        for (i,s) in self.buses.in_view(self.view) {
             if s.placed {f(i as u32,[s.x,s.y],s.angle)?;}
         }
         for (i,s) in self.trams.iter().enumerate(){
             let (point,angle,placed)=s.site();
-            if placed && self.shown(point){f((self.bank.bus_count()+i) as u32,point,angle)?;}
+            if placed && self.shown(point){f((self.buses.stops.len()+i) as u32,point,angle)?;}
         }
         Ok(())
     }

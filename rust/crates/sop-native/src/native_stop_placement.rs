@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub struct Placement {
     nearby: NearbyTiles,
     edges: Vec<Arc<DriveEdge>>,
+    view: Option<buses::StopView>,
     timer: f64,
     cursor: usize,
     pub attempts: u64,
@@ -22,6 +23,7 @@ impl Default for Placement {
         Self {
             nearby: NearbyTiles::new(4096).expect("bounded stop tile query"),
             edges: Vec::with_capacity(4096),
+            view: None,
             timer: 0.,
             cursor: 0,
             attempts: 0,
@@ -44,6 +46,18 @@ impl buses::Ground for World<'_> {
     }
 }
 impl Placement {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn reset_scene(&mut self){
+        self.view=None;
+        self.timer=0.;
+        self.cursor=0;
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn platforms<'a>(&self,buses:Option<&'a Prepared>,waiting:&'a crate::native_stop_waiting::State,
+        trams:Option<&crate::native_tram_service::State>)->Result<Option<crate::native_stop_bank::Platforms<'a>>>{
+        let (Some(buses),Some(view))=(buses,self.view) else {return Ok(None)};
+        Ok(Some(crate::native_stop_bank::Platforms{buses:&buses.stops,trams:waiting.tram_sites(trams)?,view}))
+    }
     #[cfg(target_arch="wasm32")]
     pub fn preparation_bytes()->usize{std::mem::size_of::<Self>()+4096*(std::mem::size_of::<(f64,sop_world::streaming::TileId)>()+std::mem::size_of::<Arc<DriveEdge>>())}
 
@@ -67,6 +81,7 @@ impl Placement {
             dt.is_finite() && dt >= 0. && view.centre.into_iter().all(f64::is_finite) && view.reach.is_finite() && view.reach>0.,
             "invalid stop placement frame"
         );
+        self.view=Some(view);
         self.timer -= dt;
         if self.timer > 0. {
             return Ok(());

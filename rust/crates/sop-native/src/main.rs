@@ -2858,6 +2858,7 @@ impl App {
         self.cycle_error = None;
         self.departures.reset_scene();
         self.stop_bank.reset_scene();
+        self.stop_placement.reset_scene();
         self.funicular.reset_scene(epoch);self.ferries.reset_scene(epoch);self.boats.reset_scene(epoch);
         self.stop_waiting.reset_scene(epoch);
         if let Some(metro) = &mut self.metro
@@ -5573,9 +5574,10 @@ impl App {
                 if let Some(sources)=sources.as_deref_mut(){let driven=sources.driven(key);sources.retire_source(vehicle,fires.as_deref_mut(),referenced,driven)}
                 else{if referenced{return Err(sop_core::network::NetworkError::Invalid("Source semantic retirement owner absent"));}drop(vehicle);Ok(())}
             };
+            let platforms=self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?;
             let mut pavement=|life:&native_traffic::CityLife,rng:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut sop_core::traffic::Traffic,available:usize|{
                 let physics=life_physics.borrow();
-                let context=native_parking_context::DepartureContext{loose_original:bodies.body(native_motion::Key::Foreground).filter(|_|!(bodies.game().driving&&bodies.controlled_key()==native_motion::Key::Foreground)).map(|b|b.car),epoch:self.scene_epoch,stream,ground:&world,lamps:&self.street_lamps,signals:self.signal_head_placement.as_ref(),physics:&physics,stops:self.departures.prepared.as_ref()};
+                let context=native_parking_context::DepartureContext{loose_original:bodies.body(native_motion::Key::Foreground).filter(|_|!(bodies.game().driving&&bodies.controlled_key()==native_motion::Key::Foreground)).map(|b|b.car),epoch:self.scene_epoch,stream,ground:&world,lamps:&self.street_lamps,signals:self.signal_head_placement.as_ref(),physics:&physics,stops:platforms};
                 life_parking.borrow_mut().on_pavement_life(life,actual,motion,graph,&world,at,available,rng,&mut|x,y|(x-centre[0]).hypot(y-centre[1])<=radius,&context)
                     .map_err(|error|{tracing::error!(%error,"actual pavement departure");sop_core::network::NetworkError::Invalid("actual pavement departure")})
             };

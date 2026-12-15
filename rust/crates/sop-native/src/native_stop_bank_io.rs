@@ -96,7 +96,7 @@ impl State {
         let (Some(p),Some(buses),Some(catalog))=(&self.prepared,buses,catalog) else{return Ok(None)};
         anyhow::ensure!(p.bank.catalog==catalog && p.bank.bus_count()==buses.stops.stops.len(),"stop post catalog mismatch");
         let trams=if p.bank.tram_shared.is_some(){waiting.tram_sites(trams)?}else{&[]};
-        Ok(Some(native_stop_bank::StopPosts{bank:&p.bank,template:&p.template,buses,trams,view}))
+        Ok(Some(native_stop_bank::StopPosts{bank:&p.bank,template:&p.template,platforms:native_stop_bank::Platforms{buses:&buses.stops,trams,view}}))
     }
     pub fn image_complete(&mut self, c: native_stop_bank::Completed) {
         if let Some(o) = &mut self.owner

@@ -358,7 +358,7 @@ impl App {
         if stream.parking_should_yield(){cohort.yield_required_world();stream.clear_parking_source_claims();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
         if let Some(replacement) = stream.crowd_constructor_replacement().filter(|r|stream.cache.replacement_published(r)) { cohort.follow_published(&stream.cache, replacement)?; }
         if let Some(done) = cohort.waiting_publication() {
-            let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?;
+            let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?, done)?;
             cohort.retry_publication(stream.index(), &stream.cache, current)?;
         }
         if cohort.ready() {
@@ -412,8 +412,13 @@ impl App {
         self.parking.needed=None;
         if !self.street_lamps.parking_recipe_ready(source, &prepared.world) { self.parking.wait = Some("actual parking original post recipes"); return Ok(false); }
         let Some(wires) = stream.parking_wire_receipt(ticket).cloned() else { self.parking.wait = Some("actual parking wire recipe"); return Ok(false); };
+        let stops=if live{self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?}else{None};
+        let mut platforms=0usize;
+        if let Some(s)=stops {
+            s.visit(|_,_,_|{platforms=platforms.checked_add(1).context("parking platform count")?;Ok(())})?;
+        }
         let posts = self.street_lamps.parking_recipe_count_bound(source) + wires.geometry.standing.len() + self.signal_head_placement.as_ref().map_or(0, |s|s.parking_recipe_count_bound());
-        let post_bytes = posts.checked_mul(std::mem::size_of::<sop_world::parking_inputs::producer::Post>()).and_then(|n|n.checked_add(std::mem::size_of::<native_parking_context::Snapshot>())).context("parking original post bound")?;
+        let post_bytes = posts.checked_add(platforms).and_then(|n|n.checked_mul(std::mem::size_of::<sop_world::parking_inputs::producer::Post>())).and_then(|n|n.checked_add(std::mem::size_of::<native_parking_context::Snapshot>())).context("parking original post bound")?;
         let home_bytes = if live{Home::pin_bytes(prepared)?}else{Home::pristine_pin_bytes(prepared)?};
         let mut bytes = Work::initial_credit(home_bytes, post_bytes)?;
         let assets = stream.parking_source();
@@ -424,7 +429,8 @@ impl App {
         let context = native_parking_context::Sources { epoch, page: home.page(), lamps: &self.street_lamps, lamp_source: source,
             #[cfg(feature="rapier-physics")] wires: &stream.wire_poles,
             #[cfg(feature="rapier-physics")] physics: &self.physics,
-            wire_receipt: &wires, signals: self.signal_head_placement.as_ref(), stops: if live{self.departures.prepared.as_ref()}else{None} };
+            #[cfg(feature="rapier-physics")] stream,
+            wire_receipt: &wires, signals: self.signal_head_placement.as_ref(), stops };
         let snapshot = context.snapshot(post_bytes)?;
         let work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
@@ -453,7 +459,7 @@ impl App {
         // constructor. Reject it before consulting CURRENT placement/Worlds.
         if !cohort.owns_pending(result.key(),stream.index()){return Ok(());}
         let current = if let ResultKind::Complete(done) = &result {
-            parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?
+            parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?, done)?
         } else { None };
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
         // A measured loan increase need not wait for the next redraw/input.
@@ -474,12 +480,13 @@ impl App {
 fn parking_credit_refusal(error:&anyhow::Error)->bool{error.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))}
 fn missing_source(error:&anyhow::Error)->bool { error.chain().any(|e|e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||e.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND))) }
 #[allow(clippy::too_many_arguments,reason="Revalidates the same borrowed live owners against one paid parking job; no duplicate snapshot or owner")]
-fn parking_posts_current(lamps:&native_street_lamps::State,source:&native_street_lamps::Placement,signals:Option<&native_signal_placement::State>,#[cfg(feature="rapier-physics")]wires:&native_wire_poles::State,physics:&native_physics_main::State,stream:&Streaming,stops:Option<&native_departures::Prepared>,done:&native_parking_job::Completed)->Result<Option<bool>> {
+fn parking_posts_current(lamps:&native_street_lamps::State,source:&native_street_lamps::Placement,signals:Option<&native_signal_placement::State>,#[cfg(feature="rapier-physics")]wires:&native_wire_poles::State,physics:&native_physics_main::State,stream:&Streaming,stops:Option<native_stop_bank::Platforms<'_>>,done:&native_parking_job::Completed)->Result<Option<bool>> {
     #[cfg(not(feature="rapier-physics"))]let _=physics;
     if !lamps.parking_recipe_ready(source,done.home.page().world()){return Ok(None);}
     let Some(receipt)=stream.parking_wire_receipt(done.home.page().ticket())else{return Ok(None);};
     native_parking_context::Sources{epoch:done.key.epoch,page:done.home.page(),lamps,lamp_source:source,
         #[cfg(feature="rapier-physics")]wires,
         #[cfg(feature="rapier-physics")]physics,
+        #[cfg(feature="rapier-physics")]stream,
         wire_receipt:receipt,signals,stops:if done.home.page().candidate_epoch().is_none(){stops}else{None}}.matches(&done.posts).map(Some)
 }
