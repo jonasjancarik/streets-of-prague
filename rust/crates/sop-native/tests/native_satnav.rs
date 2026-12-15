@@ -74,6 +74,25 @@ fn full_city_admits_both_long_directions_and_job_streets_with_actual_worker_boun
         assert!(actual.reached());
         assert!(!actual.turns().is_empty());
     }
+    let mut map = native_navigation_map::State::default();
+    let lang = sop_app::persistence::preferences::Lang::En;
+    map.open(&index,&nav,from,None,false).unwrap();
+    for level in 0..=11 {
+        if level>0 { map.action(native_navigation_map::Action::ZoomOut).unwrap(); }
+        map.update(1,&nav,&coverage,from,0.,960,640,1.,lang).unwrap();
+        let picture=map.picture().unwrap();
+        eprintln!("offline overview {level}: {} m, {} segments",picture.frame.half_height,picture.roads.segments.len());
+        assert!(!picture.roads.segments.is_empty());
+        if level == 11 {
+            assert!(picture.roads.segments.iter().any(|s|s.a[0]>7500.));
+            assert_eq!(map.status()["roads"]["known_tiles"],union.len());
+            assert!(map.status()["roads"]["missing_tiles"].as_u64().unwrap()>0);
+        }
+    }
+    let pixel=map.picture().unwrap().frame.pixel([-4119.27,2219.78]).unwrap();
+    assert!(map.pointer(pixel,&coverage,&nav,lang).unwrap());
+    assert!(map.action(native_navigation_map::Action::Confirm).unwrap().goal.is_some());
+    map.reset();
     nav.reconcile_metadata(index.clone(),1,work.tiles()).unwrap();
     assert!(nav.metadata_ready());
     assert_eq!(nav.metadata_status()["ready_tiles"].as_array().unwrap().len(),work.tiles().len());

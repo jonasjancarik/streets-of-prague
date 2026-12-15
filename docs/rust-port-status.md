@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R666 Keep both ends of learned cross-city streets on the offline map (15 Dec 2026)
+
+Offline map fallback used 1.5 times half-height up to 5 km, cutting off learned streets at the sides and far end of long trips. Fit the viewport diagonal and line margin. For the wide view use prepaid learned receipt order, counting absent indexed tiles without activating them or building a city-sized scratch grid. Existing graph, minimap, renderer and hit limits stay in force.
+
+At the 9 km route origin across 12 zoom levels, the full overview went from 7,433 to 9,770 segments. All 222 known tiles are represented with street geometry past 7,500 m east and missing coverage explicitly reported. Pointer pick and confirm passed. Strict native, 35 satnav and 5 interest passed. Live network and GPU checks open.
+
 ## R665 Choose one street plaque without excluding competing wall detail (15 Dec 2026)
 
 Previously two matching corner keys excluded every competing close wall before admission. Now separately partition the exact street paint suffixes. Keep walls, door numbers, steps and boards in ordinary selection. Select one caption by Source distance, x and z, with stable identity for exact ties. Track old page ownership through GPU retirement. Count and upload the same visible chunks. The smoke observer now requires the selected plate in every view.

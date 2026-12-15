@@ -200,6 +200,37 @@ impl Navigation {
         }
         Ok(result)
     }
+    /// Offline overview spans more cells than a gameplay neighbourhood.
+    /// Order only learned receipts, retaining the same source distance and
+    /// i/j ties. Count missing indexed tiles without materializing the grid.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn overview_edges(
+        &self, index: &sop_world::MapIndex, centre: [f64;2], half: [f64;2],
+        scratch: &mut Vec<TileId>,
+        mut add: impl FnMut(&sop_core::network::DriveEdge) -> anyhow::Result<()>,
+    ) -> anyhow::Result<KnownRoads> {
+        anyhow::ensure!(centre.into_iter().all(f64::is_finite)
+            && half.into_iter().all(|n| n.is_finite() && n>0.)
+            && index.tiles.len() <= 65536 && self.tiles.len() <= scratch.capacity(),
+            "bounded learned map overview");
+        let inside = |tile:TileId| {
+            let at = [tile.0,tile.1];
+            (0..2).all(|i| ((f64::from(at[i])+0.5)*index.tile-index.origin[i]-centre[i]).abs()
+                <= half[i]+index.tile*0.5)
+        };
+        scratch.clear();
+        scratch.extend(self.tiles.keys().copied().filter(|&t|inside(t)));
+        scratch.sort_unstable_by(|&a,&b|index.source_tile_order(centre,a,b));
+        let mut missing_tiles=0;
+        for row in &index.tiles {
+            let t=TileId(row[0] as i32,row[1] as i32);
+            if inside(t) && !self.tiles.contains_key(&t) {missing_tiles+=1;}
+        }
+        for &t in scratch.iter() {
+            for edge in self.tiles[&t].batches.0.edges() {add(edge)?;}
+        }
+        Ok(KnownRoads{known_tiles:scratch.len(),missing_tiles})
+    }
     /// Sync-only actual learned receipts, in Coverage/Source tile and edge order.
     /// No missing tile becomes empty and no Arc or graph owner is fabricated.
     pub fn learned_drive_shared(

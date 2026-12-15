@@ -73,6 +73,7 @@ struct Prepared {
     outside: Vec<[f32; 2]>,
     roads: native_minimap::State,
     nearby: NearbyTiles,
+    overview: Vec<sop_world::streaming::TileId>,
     _memory: GraphMemory,
     search: crate::native_map_search::State,
 }
@@ -107,7 +108,10 @@ impl Prepared {
                 });
             }
         }
+        let mut overview=Vec::new();
+        overview.try_reserve_exact(nav.built_up_capacity())?;
         let p = Self {
+            overview,
             index: index.clone(),
             outside: sop_world::geo::poster::exterior(&projection, &city.rings)?,
             projection,
@@ -128,6 +132,7 @@ impl Prepared {
         size_of::<Self>()
             + self.roads.retained_bytes()
             + self.nearby.retained_bytes()
+            + self.overview.capacity()*size_of::<sop_world::streaming::TileId>()
             + self.outside.capacity() * size_of::<[f32; 2]>()
             + self.outline.capacity() * size_of::<Segment>()
             + self.city.rings.capacity() * size_of::<Vec<f64>>()
@@ -495,7 +500,12 @@ impl State {
             self.half_height=self.half_height.clamp(self.zoom_range[0],self.zoom_range[1]);
             self.previous_view=Some((self.centre,self.half_height/base));
             p.roads.reset_scene();
-            let radius = (self.half_height * 1.5).min(5000.);
+            // The fallback picture must cover the whole viewport, including
+            // wide windows and the far end of an already learned route.
+            let metres = 2.*self.half_height/f64::from(rect.height);
+            let margin = 16.*f64::from(scale)*metres;
+            let half = [0.5*f64::from(rect.width)*metres+margin,self.half_height+margin];
+            let radius = half[0].hypot(half[1]);
             p.roads.update(
                 1. / 12.,
                 true,
@@ -507,9 +517,11 @@ impl State {
                 nav.drive.count(),
                 dpr,
                 |centre, _, builder| {
-                    nav.minimap_edges(coverage, centre, radius, &mut p.nearby, |edge| {
-                        builder.add_poster(edge)
-                    })
+                    if radius > 5000. {
+                        nav.overview_edges(&p.index,centre,half,&mut p.overview,|edge|builder.add_poster(edge))
+                    } else {
+                        nav.minimap_edges(coverage,centre,radius,&mut p.nearby,|edge|builder.add_poster(edge))
+                    }
                 },
             )?;
             self.revision = Some(nav.revision());
