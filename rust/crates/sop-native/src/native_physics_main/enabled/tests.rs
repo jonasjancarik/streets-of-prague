@@ -204,7 +204,7 @@ fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     let actual=old.scene.as_ref().unwrap().status();
     assert_eq!(actual.memory_profile,crate::native_physics::SceneMemoryProfile::NativeFullCityCache49);
     assert_eq!(actual.chunk_limit,49);
-    assert_eq!((actual.shape_limit_bytes,actual.static_collider_limit),(192*1024*1024,128));
+    assert_eq!((actual.shape_limit_bytes,actual.static_collider_limit),(192*1024*1024,457));
     old.reset();
     drop(scope);assert_eq!(cache.counts().cpu_bytes,before);
 }

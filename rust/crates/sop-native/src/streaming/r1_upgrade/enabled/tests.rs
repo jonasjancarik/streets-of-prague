@@ -107,6 +107,8 @@ fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
     let mut home_shapes = 0;
     let mut shapes = 0;
     let mut layers = 0;
+    let mut furniture = 0;
+    let mut fences = 0;
     for tile in [TileId(52,61), TileId(51,61), TileId(51,60), TileId(52,62), TileId(52,60), TileId(51,62)] {
         let captured = joined_tile(&files, &index, &sources, &catalogue, tile, 256_826_749, true);
         let source = captured.physics.as_ref().unwrap().as_ref().unwrap();
@@ -123,12 +125,22 @@ fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
         }
         shapes += stats.shape_reservation_bytes;
         layers += stats.layers;
+        use sop_world::physics_source::Provenance;
+        for layer in source.layers() {
+            match layer.provenance() {
+                Provenance::FixedFurniture => furniture += 1,
+                Provenance::MappedFence => fences += 1,
+                _ => {}
+            }
+        }
         let ticket = sop_world::streaming::Ticket { tile, generation: 1 };
         scene.expect(3, ticket).unwrap();
         scene.install(3, ticket, cooked).unwrap();
         assert!(scene.status().shape_reservation_bytes >= shapes);
     }
-    assert_eq!(layers, 59);
+    // Sectioned fences now have a separate layer from ordinary barriers.
+    // Count the actual furniture and fence sources as well as the total.
+    assert_eq!((layers, furniture, fences), (68, 4, 6));
     assert!(shapes > r2::R2_SHAPE_BYTES);
     assert_eq!(scene.status().chunks, 6);
     assert_eq!(scene.status().shape_limit_bytes, r2::NATIVE_R2_SHAPE_BYTES);

@@ -71,7 +71,13 @@ export function checkLocalR2(s,{ready=false}={}){
   const cache49=cache49Profile(p.memory_profile);
   const native=cache49||p.memory_profile==='native_full_city_192_19_cache2048';
   const supplementary=p.supplementary_shape_credit_bytes??0;assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual Native supplementary shape credit');
-  if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.static_collider_limit,128);assert(p.scene.chunks<=(cache49?49:9),'Native profile changed Scene counts');}}
+  if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.static_collider_limit,p.memory_profile===furnitureProfile?457:128);
+    if(p.memory_profile===furnitureProfile){
+      const live=p.scene.static_colliders;
+      assert(Number.isSafeInteger(live)&&live>=0&&live<=p.scene.static_collider_limit,'live static Scene colliders');
+      assert.equal(p.scene.static_collider_limit+3476+160+3,4096,'prepaid Rapier collider arena');
+    }
+    assert(p.scene.chunks<=(cache49?49:9),'Native profile changed Scene counts');}}
   if(s.brief_owned_drive)assert.equal(s.validation_scope,'praha_parked_owned_drive_v1','unknown partial owner transport');
   if(p.scene)scenePropCounts(p,{partial:s.brief_owned_drive===true});
   const sixTile=full&&p.shape_reservation_limit_bytes===125*1024*1024;

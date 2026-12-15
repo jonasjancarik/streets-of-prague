@@ -1,5 +1,87 @@
-use super::*;
 use super::super::super::{npc_prop_impacts, prop_impacts};
+use super::*;
+
+/// Line 9 at Národní divadlo, R566 tick 15239. Rebuild the recorded installed
+/// set with real Prague data. Count the cooked colliders, not raw source layers.
+#[test]
+#[ignore = "requires full Praha street furniture and tile data"]
+fn t15_narodni_static_overlap() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        sop_world::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let installed = [
+        (51, 61),
+        (51, 60),
+        (52, 60),
+        (52, 61),
+        (52, 62),
+        (51, 62),
+        (51, 59),
+        (54, 61),
+        (54, 60),
+        (54, 62),
+        (54, 63),
+        (55, 61),
+        (55, 62),
+        (56, 62),
+        (56, 61),
+        (55, 60),
+        (55, 63),
+    ];
+    let mut city = 0;
+    for (x, y) in installed {
+        let tile = TileId(x, y);
+        let mut bytes = ready(TileBytes::fetch(&files, &index, tile))
+            .unwrap()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+            .with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_ground_spacing(sop_world::ground_quality::Spacing { fine: 4., flat: 8. })
+            .unwrap()
+            .with_worker_budget(
+                sop_world::tile_job::physics_budget::WorkerBudget::generated_within(
+                    sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes(),
+                )
+                .unwrap(),
+            );
+        ready(bytes.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+        ready(bytes.fetch_traffic_signs(&files, &index, &context, Default::default(), &|| false))
+            .unwrap();
+        let tile = bytes
+            .build_r1(
+                index.clone(),
+                Some(context.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let cooked = Cooked::prepare_with_conversion(
+            source,
+            CookLimits::for_source(source),
+            Cooked::conversion_bytes(source).unwrap(),
+            || false,
+        )
+        .unwrap();
+        city += cooked.colliders.len();
+    }
+    // Real incumbent bank, doorstep flights and tree. The replacement can
+    // require one new mesh per installed tile before old handles are freed.
+    let live = city + 17 + 11 + 1;
+    let peak = live + installed.len();
+    eprintln!("Narodni city={city} live={live} full bench overlap={peak}");
+    assert!(peak > super::super::super::r2::STATIC_COLLIDERS);
+    assert!(peak <= super::super::super::r2::CACHE_STATIC_COLLIDERS);
+}
 
 /// R498 stopped at scene step 14645 on the tram across the river. Use actual
 /// tiles from that frame, including both long bollard rows and genuine bins.

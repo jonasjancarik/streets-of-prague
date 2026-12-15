@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R567 Use paid static collider capacity for dense tram districts (15 Dec 2026)
+
+R566 opt3 03f8152b (a9a25f000) stays frozen. R520 remains delivered. Full Praha 18/8 summer 1797315648520-37960 passed the guide walk, reset and fresh restore. Wet 1797315848801-36500 passed driving, braking, map, Photo, F5, menu and fresh restore. Reviewed both at eye height and overhead. Line 9 tram 304 in 1797315268201-22384 took the passenger, ticket and manual shift. The 620-sign bank reported three visible platforms. At Národní divadlo the open doors held at tick 15239 for 15 s with zero missing tiles and “complete bench transaction refused: Limit”. Different route from R541. No shift, payout, platform or promotion pass.
+
+Rebuilding the 17 recorded tiles with native ground, shells and sectioned fences gives 96 cooked colliders, 125 with the observed static furniture, tree and stairs, 142 for full bench replacement. Exact failed overlap unknown. The native 160-prop profile reserves all 3639 possible dynamic slots and uses the remaining 457 of its already charged 4096 slots for static transactions. No change to tree counts, shape funding, shared or R1 limits. Live counts and exact arena checked. The six-tile test still expected 59 layers before furniture and fence changes. It now pins 68 including four fixed furniture and six mapped fence layers.
+
+Matched rainy Lidická DX12 Immediate 960×640 R541→566 High 109.60→110.30 FPS, frame p95 12.63→12.60 ms, 59.06→59.44 ticks/s, simulation 5.74→5.58 ms/tick, process CPU 17.72→17.73 ms/tick. Auto 101.67→88.90 FPS, p95 13.41→14.35 ms, 59.38→59.17 ticks/s, simulation 6.04→5.96 ms, CPU 32.83→17.86 ms/tick. Reflection work began 38.44→9.37 s after first tick, so Auto spent more of this sample at Ultra. High/Auto physical start/peak/end 30/56/49 and 30/56/53, sampled parking handle changes 3/445 and 2/457, wakes 27/31, holds 8/16. One solve per completed tick. First play 31.36→35.08 and 20.48→22.19 s. R566 build 326 s, High/Auto 78/66, tram 218, summer 196 and wet 109 s, 994 s union with no inter-run overlap. High initial responder and transport extraction took 2.28 and 2.17 s.
+
 ## R566 Keep booking controls separate from job actions (15 Dec 2026)
 
 Source holds J and K while the firm picker is open. The native keyboard and controller now do the same, including D-pad right. T or View can still close the picker but cannot cancel a waiting cab from a different vehicle. Keyboard lists show the selection arrow only after navigation, while a controller starts on the first entry. The numbered and pointer targets are unchanged. Strict native checks and 29 host checks passed. Integrated pickup, arrival and fare acceptance remain open.

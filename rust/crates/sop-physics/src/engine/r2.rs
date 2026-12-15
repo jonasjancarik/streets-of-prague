@@ -70,8 +70,14 @@ const _: () = {
 };
 /// Logical static-source envelope inside the already prepaid collider arena.
 /// R33's five required tiles need 44 cooked layers,16 real stairs and5 bench banks.
-/// R1 retains64; R2's body+static union still rounds to the same2048 slots.
+/// R1 retains64; R2's body+static union still rounds to the same4096 slots.
 pub(super) const STATIC_COLLIDERS: usize = 128;
+// Cache49 already invoices 4096 Rapier collider slots. Keep every possible
+// proxy, prop, hatch and both auxiliary bodies before lending the remainder
+// to concurrent static banks. Tree storage is separately bounded at 128.
+pub(super) const CACHE_STATIC_COLLIDERS: usize =
+    4096 - (NATIVE_R2_PROP_CAPACITY + 1 + actors::PROXY_CAPACITY + 2);
+const _: () = assert!(CACHE_STATIC_COLLIDERS == 457);
 pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     use rapier3d_f64::{
         control::Wheel,
@@ -269,7 +275,12 @@ impl Scene {
             return Ok(());
         }
         let limits = Limits {
-            colliders: STATIC_COLLIDERS,
+            colliders: if self.memory_profile == SceneMemoryProfile::NativeFullCityCache49
+                && self.limits.props == NATIVE_R2_PROP_CAPACITY {
+                CACHE_STATIC_COLLIDERS
+            } else {
+                STATIC_COLLIDERS
+            },
             shape_bytes: self.limits.shape_bytes.min(self.memory_profile.shape_limit()+self.supplementary_shape_bytes()),
             ..self.limits
         };
@@ -455,7 +466,8 @@ impl Scene {
         eq!("scene.shape_limit",s.shape_limit_bytes,NATIVE_R2_SHAPE_BYTES+extra);
         le!("scene.shape_credit",s.shape_reservation_bytes,s.shape_limit_bytes);
         eq!("scene.chunk_limit",s.chunk_limit,NATIVE_R2_SOURCE_CHUNKS);le!("scene.chunks",s.chunks,s.chunk_limit);
-        eq!("scene.static_collider_limit",s.static_collider_limit,128);
+        eq!("scene.static_collider_limit",s.static_collider_limit,CACHE_STATIC_COLLIDERS);
+        le!("scene.static_colliders",s.static_colliders,s.static_collider_limit);
         if s.owned_bytes>=R2_OWNER_RECORD_BYTES{return Err(("scene.owner_record_credit",s.owned_bytes,R2_OWNER_RECORD_BYTES-1));}
         if let Some(original_present)=original_present{
             let r=self.r2.as_ref().ok_or(("r2.active",0,1))?;
@@ -1432,6 +1444,10 @@ mod tests {
         let limits=Limits{chunks:NATIVE_R2_SOURCE_CHUNKS,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Limits::default()};
         let mut scene=Scene::new_with_memory_profile(1,map,assets,limits,SceneMemoryProfile::NativeFullCityCache49).unwrap();
         scene.configure_r2_budget().unwrap();
+        assert_eq!(scene.limits.colliders,457);
+        let billed = |colliders| records_capacity_bytes(Limits { colliders, ..limits });
+        assert_eq!(billed(128), billed(457));
+        assert!(billed(458) > billed(457));
         assert_eq!(scene.scripted_foot_invariants(false,false).unwrap_err().0,"r2.active");
         assert_eq!(scene.scripted_initial_foot_invariants(),Ok(()));
         scene.fault=true;

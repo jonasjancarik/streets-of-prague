@@ -661,10 +661,7 @@ impl Scene {
                 }
             }
         }
-        let count = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
-            + self.trunks.as_ref().map_or(0, |t| t.count())
-            + self.doorsteps.as_ref().map_or(0, |s| s.count())
-            + self.benches.as_ref().map_or(0, |b| b.count());
+        let count = self.static_colliders();
         let target=self.status().shape_reservation_bytes.checked_add(new_bytes).ok_or(Error::Limit)?;
         let shape_credit=self.pending_shape_credit(work.cache,work._scope,target)?;
         if count + new_count > self.limits.colliders

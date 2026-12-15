@@ -96,6 +96,7 @@ pub fn validation(value: &mut Value) -> Value {
             "solve_timing_enabled", "solve_count", "solve_ms",
             "memory_profile",
             "shape_limit_bytes",
+            "static_colliders",
             "static_collider_limit",
             "chunk_limit",
             "prop_limit",

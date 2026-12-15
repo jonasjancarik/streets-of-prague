@@ -227,6 +227,7 @@ pub struct Status {
     pub prop_limit: usize,
     pub furniture_pool: usize,
     pub props: usize,
+    pub static_colliders: usize,
     pub static_collider_limit: usize,
     pub detached: usize,
     pub sleeping: usize,
@@ -1102,6 +1103,12 @@ impl Scene {
     pub fn supplementary_shape_bytes(&self)->usize{self.shape_credit.as_ref().map_or(0,|p|p.bytes())}
     /// Diagnostic only; ordinary play and every new Scene start with timing off.
     pub fn set_solve_timing(&mut self,enabled:bool){self.backend.set_solve_timing(enabled);}
+    fn static_colliders(&self) -> usize {
+        self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
+            + self.trunks.as_ref().map_or(0, |t| t.count())
+            + self.doorsteps.as_ref().map_or(0, |s| s.count())
+            + self.benches.as_ref().map_or(0, |b| b.count())
+    }
     pub fn status(&self) -> Status {
         let owned_bytes = if self.r2.is_some() {
             r2::records_capacity_bytes(self.limits)
@@ -1142,6 +1149,7 @@ impl Scene {
             prop_limit:self.limits.props,
             furniture_pool:self.limits.props,
             props: self.props.len(),
+            static_colliders: self.static_colliders(),
             static_collider_limit: self.limits.colliders,
             detached: self.props.iter().filter(|p| p.detached).count(),
             sleeping: self

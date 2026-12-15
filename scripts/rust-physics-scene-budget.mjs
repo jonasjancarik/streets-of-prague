@@ -52,6 +52,12 @@ export function selfTest(){
       furniture.owner_record_reservation_bytes=20*M;
       furniture.aggregate_owner_record_reservation_bytes=20*M;
       furniture.reservation_bytes=212*M;
+      furniture.scene.static_collider_limit=457;
+      furniture.scene.static_colliders=457;
+      for(const mutate of [s=>s.static_colliders++,s=>s.static_collider_limit++,s=>delete s.static_colliders]){
+        const bad=structuredClone(furniture);mutate(bad.scene);
+        assert.throws(()=>checkLocalR2({physics:bad}));
+      }
       assert.equal(sceneBudget(furniture),192*M);checkLocalR2({physics:furniture});
       for(const change of [b=>b.memory_profile=adaptiveProfile,b=>b.owner_record_reservation_bytes-=M,
         b=>b.reservation_bytes-=M,b=>b.aggregate_owner_record_reservation_bytes++]){
