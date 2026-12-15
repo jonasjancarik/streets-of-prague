@@ -88,6 +88,7 @@ fn job_suffix(line:&str)->Option<usize>{
 pub(super) struct Street {
     revision:u64,
     nav:u32,
+    hints:Option<(u8,bool)>,
     radio:Option<(usize,u64,Option<i32>)>,
 }
 // Four controls plus Off and all station indices, bound to the exact
@@ -95,13 +96,49 @@ pub(super) struct Street {
 const RADIO_ACTIONS:usize=5+sop_app::sound::radio::STATIONS.len();
 impl Street {
     pub fn radio_visible(self)->bool{self.radio.is_some()}
-    pub fn published(renderer:&sop_render::Renderer,rows:&[String],nav:u32,radio:Option<(usize,u64,Option<i32>)>)->Option<Self>{
-        if nav==0 && radio.is_none(){return None;}
+    pub fn published(renderer:&sop_render::Renderer,rows:&[String],nav:u32,folded:Option<bool>,radio:Option<(usize,u64,Option<i32>)>)->Option<Self>{
+        if folded.is_none() && nav==0 && radio.is_none(){return None;}
         let visible=renderer.hud_lines()?;
         if !visible.ends_with(rows){return None;}
         let shift=visible.len()-rows.len();
         Some(Self {revision:renderer.hud_layout()?.revision,nav:nav.checked_shl(shift as u32)?,
+            hints:folded.zip(u8::try_from(shift).ok()).map(|(flag,row)|(row,flag)),
             radio:radio.map(|(i,id,station)|(i+shift,id,station))})
+    }
+    // Only the two authored keyboard rows are controls. A notice, place
+    // name or station with the same words must never become a command.
+    fn shortcut(self,row:usize,col:usize,line:&str,epoch:u32,folded:bool)->Option<Target>{
+        let (first,shown_folded)=self.hints?;
+        if folded!=shown_folded {return None;}
+        let key=match row.checked_sub(usize::from(first))? {
+            1=>{
+                let mark=if folded {"   H "} else {"   P "};
+                let (prefix,tail)=line.split_at(line.rfind(mark)?+3);
+                let mut offset=prefix.chars().count();
+                tail.split("   ").find_map(|part|{
+                    let start=offset;
+                    let len=part.chars().count();
+                    offset+=len+3;
+                    if !(start..start+len).contains(&col){return None;}
+                    match part {
+                        "P PAUSE"|"P PAUZA" if !folded=>Some(KeyCode::KeyP),
+                        "F1 HELP"|"F1 NÁPOVĚDA" if !folded=>Some(KeyCode::F1),
+                        "H HIDE"|"H SKRÝT" if !folded=>Some(KeyCode::KeyH),
+                        "H CONTROLS"|"H OVLÁDÁNÍ" if folded=>Some(KeyCode::KeyH),
+                        _=>None,
+                    }
+                })?
+            }
+            2 if !folded=>{
+                let (prefix,suffix)=line.split_once("   N ")?;
+                let width=match suffix.split("   ").next()? {"MAP"=>5,"MAPA"=>6,_=>return None};
+                let start=prefix.chars().count()+3;
+                if !(start..start+width).contains(&col){return None;}
+                KeyCode::KeyN
+            }
+            _=>return None,
+        };
+        Some(Target{panel:Panel::None,item:Some(row),key,witness:(u64::from(epoch)<<1)|u64::from(folded)})
     }
     fn radio_hit(self,row:usize,col:usize,id:u64,station:Option<i32>,line:&str,list:Option<native_game_hud::StationList>)->Option<Target>{
         let (first,car,playing)=self.radio?;
@@ -438,6 +475,11 @@ impl App {
                 if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
                     return Some(Target{panel,item:Some(row),key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
                 }
+                if let Some(target)=street.shortcut(row,col,gpu.renderer.hud_lines()?.get(row)?,
+                    self.scene_epoch,self.audio_preferences.help_folded())
+                    && (target.key!=KeyCode::KeyN || self.map_available()) {
+                    return Some(target);
+                }
                 if street.radio.is_some() && self.game.driving && self.game.car.two_wheel().is_none()
                     && let Some(live)=self.radio.as_ref(){
                     let list=self.game_hud.stations().filter(|s|s.policy==live.station_policy());
@@ -622,7 +664,7 @@ impl App {
     fn pointer_key(&mut self, key: KeyCode, event_loop: &ActiveEventLoop) {
         self.native_key(event_loop, key, ElementState::Pressed, false, false);
         self.native_key(event_loop, key, ElementState::Released, false, false);
-        if !matches!(key,KeyCode::KeyJ|KeyCode::KeyK){self.clear_play_input();}
+        if !matches!(key,KeyCode::KeyJ|KeyCode::KeyK|KeyCode::KeyH){self.clear_play_input();}
     }
     /// Raw touch is not guaranteed to be translated to a mouse by the OS.
     /// Map pan/pinch, camera, pedals and dialogue keep their own contacts.
@@ -799,6 +841,10 @@ impl App {
                         // Only the matching release can spend. Never synthesize
                         // a movement release or route a stale fare to a camera.
                         self.seat_fare(card.seat,target.key)?;
+                    } else if panel==Panel::None && target.key==KeyCode::KeyP {
+                        // A held sprint must not convert a pause tap to Shift+P weather.
+                        self.game_hud.show_stations(None);
+                        self.pause_action(PauseMenuAction::Toggle,event_loop)?;
                     } else if panel==Panel::None && target.key==KeyCode::KeyR && let Some(item)=target.item {
                         let was_open=self.game_hud.stations().is_some();
                         self.game_hud.show_stations(None);
@@ -1041,10 +1087,42 @@ mod tests {
         assert_eq!(map_footer(5,line,10),None);
     }
     #[test]
+    fn street_shortcuts_follow_actual_glyphs_under_job_cards() {
+        for first in [0u8,3,8] {
+            let street=Street{revision:2,nav:0,hints:Some((first,false)),radio:None};
+            let row=usize::from(first)+1;
+            for (labels,save,map,show) in [
+                (["P PAUSE","F1 HELP","H HIDE"],"F5 SAVE","N MAP","H CONTROLS"),
+                (["P PAUZA","F1 NÁPOVĚDA","H SKRÝT"],"F5 ULOŽIT","N MAPA","H OVLÁDÁNÍ")
+            ]{
+                let line=format!("E METRO ÚJEZD   {}",labels.join("   "));
+                for (part,key) in labels.into_iter().zip([KeyCode::KeyP,KeyCode::F1,KeyCode::KeyH]){
+                    let start=line.split_once(part).unwrap().0.chars().count();
+                    for col in start..start+part.chars().count(){
+                        assert_eq!(street.shortcut(row,col,&line,17,false).unwrap().key,key);
+                    }
+                    assert!(street.shortcut(row,start-1,&line,17,false).is_none());
+                    assert!(street.shortcut(row,start,&line,17,true).is_none());
+                    assert!(street.shortcut(row+2,start,&line,17,false).is_none());
+                }
+                let line=format!("{save}   {map}   J JOBS");
+                let col=save.chars().count()+3;
+                let pressed=street.shortcut(row+1,col,&line,17,false);
+                assert_eq!(pressed.unwrap().key,KeyCode::KeyN);
+                assert!(street.shortcut(row+1,col+map.len(),&line,17,false).is_none());
+                let mut state=State{pressed,..Default::default()};
+                assert!(state.release(street.shortcut(row+1,col,&line,18,false)).is_none());
+                let folded=Street{hints:Some((first,true)),..street};
+                assert!(folded.shortcut(row+1,col,&line,17,true).is_none());
+                assert_eq!(folded.shortcut(row,4,&format!("E   {show}"),17,true).unwrap().key,KeyCode::KeyH);
+            }
+        }
+    }
+    #[test]
     fn street_clicks_ignore_other_notices_and_car_or_station_changes(){
         let lines=["base","turn","","next","distance","weather"].map(String::from);
         assert_eq!(nav_rows(1,&lines),0b11010);
-        let s=Street {revision:1,nav:0,radio:Some((3,52,Some(0)))};
+        let s=Street {revision:1,nav:0,hints:None,radio:Some((3,52,Some(0)))};
         let line="[<][>][RADIO] [Kiss]   SHIFT R PREV";
         for (col,button) in [(0,0),(2,0),(3,1),(5,1),(6,2),(12,2),(14,3),(19,3)] {
             let press=s.radio_hit(3,col,52,Some(0),line,None).unwrap();

@@ -10168,7 +10168,9 @@ impl App {
                 && phase==Phase::Active && self.recovery.state.frozen<=0. {
                 job_card=native_pointer::JobCard::shortcut(&gpu.renderer,rows,card_id);
             }
-            street=native_pointer::Street::published(&gpu.renderer,rows,nav,buttons);
+            let hints=(!self.pad.using_pad() && phase==Phase::Active && self.recovery.state.frozen<=0.)
+                .then(||self.audio_preferences.help_folded());
+            street=native_pointer::Street::published(&gpu.renderer,rows,nav,hints,buttons);
         }
         gpu.renderer.job_offer_meter(job_card.and_then(|card| {
             card.offer_meter(self.missions.as_ref()?.snapshot().offer_left)

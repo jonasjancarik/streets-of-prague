@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R618 Make the street pause, help, fold and map labels interactive (15 Dec 2026)
+
+Mouse and touch follow the published street row offset beneath ordinary or compact job cards. Match authored English and Czech controls, exclude gaps and notices, and reject changes of scene or fold state. Follow src/main.ts fold/unfold behavior without clearing travel input. The pause label uses the existing pause action directly so a held Shift cannot select weather.
+
+Strict native check and 173 focused plus 3 opt-in tests passed. Ordinary window, touch device and visual checks remain open.
+
 ## R617 Route localized touch job cards through the live mission owner (15 Dec 2026)
 
 Follow src/main.ts job and job-no clicks and src/missions.ts touch prompts. Idle work, accept, decline, abandon and confirmation use current English or Czech rows, preserving the folded reminder and save feedback. Only the reminder suffix is actionable on the shared street row. Reject stale idle, offer and confirmation changes. A missed car radio control previously swallowed all job clicks behind it. Keep matching radio targets and allow misses to reach the job card.
