@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R584 Balance HDR scene pipelines across existing DX12 workers (15 Dec 2026)
+
+The R566 High HDR scene stage took 1.844 s. Schedule the sixteen independent color recipes through the bounded shared compiler instead of assigning geometry and materials to two fixed groups. Preserve serial fallback order, depth and blend state, optional actor families, thread-local errors and owner-thread buffer creation. Seven renderer and six Source scene checks passed, including Send and 1x/4x requirements, with native and wasm strict checks. Actual adapter timings, images and recovery pending.
+
 ## R583 Reuse contact validation and sweep for immutable parked owners (15 Dec 2026)
 
 ParkedCar retains only its pure validation result and the exact shared swept radius, paid by the host entry size. Mutable access, stopped scene import and every transfer invalidate it. Live issuer, epoch, sequence, support, pair and wake checks stay per scan. Two Core, six road-return, three App, nine physics and 39 native tests passed with strict native/wasm checks. Isolated optimized repeated scans of 2,157 constructed Hatch/Sedan owners gave 14.97 to 1.78 µs median for these two calculations, equal sums. This excludes real registry traversal and does not establish a frame improvement. Matched production timing, handle turnover and contact checks remain.

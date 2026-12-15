@@ -1082,161 +1082,158 @@ impl Renderer {
         let shadow_traffic=self.city_cars.as_ref().map(|_|shadow(0,&empty_layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),Some(wgpu::Face::Back),None));
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let le = wgpu::CompareFunction::LessEqual;
-        // Immutable shader modules and layouts are shared. No staging, queue
-        // writes or draw ownership crosses the compiler boundary.
-        let geometry = || {
-            let world = [false, true].map(|double| {
-                build(
-                    0,
-                    &empty_layout,
-                    &empty_layout,
-                    "vs_main",
-                    if double { "fs_double_sided" } else { "fs_main" },
-                    &[Some(mesh_buffer())],
-                    if double { None } else { Some(wgpu::Face::Back) },
-                    (true, wgpu::CompareFunction::Less),
-                    None,
-                    triangles,
-                )
-            });
-            // Native forward adaptation for zero-lift, disjoint authored ground
-            // layers: preserve base depth for later genuine contact shade/actors.
-            let area_world=[false,true].map(|double|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None}));
-            let chip_module=crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())},self.shadow_quality());
-            let chip_pipeline=pipeline(&self.device,&chip_module,&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:"fs_double_sided",buffers:&[Some(wgpu::VertexBufferLayout{array_stride:40,step_mode:wgpu::VertexStepMode::Vertex,attributes:&CHIP_ATTR})],format:SCENE_FORMAT,topology:triangles,cull:None,depth:Some((true,wgpu::CompareFunction::Less)),bias:Default::default(),blend:Some(wgpu::BlendState::ALPHA_BLENDING)});
-            let chip_vertices=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source900 cosmetic chip vertices"),size:crate::shelter_chips::BUFFER_BYTES,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-            let actor = build(
-                1,
-                actor_layout,
+        // Independent, immutable scene recipes share the bounded street compiler.
+        // Create the shader and the dynamic buffer on the owner thread. No queue
+        // writes or staging resources cross the worker boundary.
+        let chip_module=crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())},self.shadow_quality());
+        let chip_vertices=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source900 cosmetic chip vertices"),size:crate::shelter_chips::BUFFER_BYTES,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let world = |double: bool| {
+            build(
+                0,
+                &empty_layout,
                 &empty_layout,
                 "vs_main",
-                "fs_main",
-                &[Some(Actor::layout())],
-                Some(wgpu::Face::Back),
+                if double { "fs_double_sided" } else { "fs_main" },
+                &[Some(mesh_buffer())],
+                if double { None } else { Some(wgpu::Face::Back) },
                 (true, wgpu::CompareFunction::Less),
                 None,
                 triangles,
-            );
-            let traffic = self.city_cars.as_ref().map(|_| {
-                build(
-                    0,
-                    &empty_layout,
-                    &empty_layout,
-                    "vs_traffic",
-                    "fs_traffic",
-                    &crate::city_cars::vertex_layouts().map(Some),
-                    Some(wgpu::Face::Back),
-                    (true, le),
-                    None,
-                    triangles,
-                )
-            });
-            (world, area_world, chip_pipeline, chip_vertices, actor, traffic)
+            )
         };
-        let materials = || {
-            let canopy_p = [false, true].map(|cord| {
-                build(
-                    2,
-                    &canopy.layout,
-                    &empty_layout,
-                    "vs_main",
-                    if cord { "fs_cords" } else { "fs_wing" },
-                    &[Some(mesh_buffer())],
-                    None,
-                    (true, wgpu::CompareFunction::Less),
-                    None,
-                    if cord {
-                        wgpu::PrimitiveTopology::LineList
-                    } else {
-                        triangles
-                    },
-                )
-            });
-            let tunnel_p = [false, true].map(|double| {
-                build(
-                    3,
-                    &tunnel.layout,
-                    &empty_layout,
-                    "vs_main",
-                    "fs_main",
-                    &[Some(mesh_buffer())],
-                    if double { None } else { Some(wgpu::Face::Back) },
-                    (true, wgpu::CompareFunction::Less),
-                    None,
-                    triangles,
-                )
-            });
-            let hatch_p = hatch.map(|hatch|[false, true].map(|glass| {
-                build(
-                    4,
-                    &hatch.layout,
-                    &environment.layout,
-                    "vs_main",
-                    if glass { "fs_glazing" } else { "fs_opaque" },
-                    &crate::hatch::vertex_layouts().map(Some),
-                    None,
-                    (!glass, le),
-                    glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                    triangles,
-                )
-            }));
-            let avatar_p = avatar.map(|avatar|[false, true].map(|phone| {
-                build(
-                    5,
-                    &avatar.pose_layout,
-                    &avatar.material_layout,
-                    if phone { "vs_phone" } else { "vs_body" },
-                    if phone { "fs_phone" } else { "fs_body" },
-                    &crate::avatar::vertex_layouts().map(Some),
-                    phone.then_some(wgpu::Face::Back),
-                    (true, le),
-                    None,
-                    triangles,
-                )
-            }));
-            let dome = atmosphere.map(|_| {
-                build(
-                    8,
-                    &empty_layout,
-                    &empty_layout,
-                    "vs_main",
-                    "fs_main",
-                    &[],
-                    None,
-                    (false, wgpu::CompareFunction::Always),
-                    None,
-                    triangles,
-                )
-            });
-            (canopy_p, tunnel_p, hatch_p, avatar_p, dome)
-        };
-        #[cfg(target_arch="wasm32")]
-        let cooked = (geometry(), materials());
-        #[cfg(not(target_arch="wasm32"))]
-        let (cooked, worker_errors) = std::thread::scope(|scope| {
-            let device = &self.device;
-            let concurrent = matches!(self.adapter.get_info().backend, wgpu::Backend::Dx12)
-                && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4);
-            let worker = if concurrent {
-                let compile = &materials;
-                std::thread::Builder::new().name("sop-materials".into()).spawn_scoped(scope, move || {
-                    // wgpu validation and allocation error scopes are thread-local.
-                    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-                    let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
-                    let ready = compile();
-                    (ready, (check.pop(), memory.pop()))
-                }).ok()
-            } else { None };
-            let base = geometry();
-            if let Some(worker) = worker {
-                let (ready, errors) = worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-                ((base, ready), Some(errors))
-            } else {
-                ((base, materials()), None)
-            }
+        // Native forward adaptation for zero-lift, disjoint authored ground
+        // layers: preserve base depth for later genuine contact shade/actors.
+        let area_world=|double: bool|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None});
+        let chip_pipeline=||pipeline(&self.device,&chip_module,&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:"fs_double_sided",buffers:&[Some(wgpu::VertexBufferLayout{array_stride:40,step_mode:wgpu::VertexStepMode::Vertex,attributes:&CHIP_ATTR})],format:SCENE_FORMAT,topology:triangles,cull:None,depth:Some((true,wgpu::CompareFunction::Less)),bias:Default::default(),blend:Some(wgpu::BlendState::ALPHA_BLENDING)});
+        let actor = || build(
+            1,
+            actor_layout,
+            &empty_layout,
+            "vs_main",
+            "fs_main",
+            &[Some(Actor::layout())],
+            Some(wgpu::Face::Back),
+            (true, wgpu::CompareFunction::Less),
+            None,
+            triangles,
+        );
+        let traffic = || self.city_cars.as_ref().map(|_| {
+            build(
+                0,
+                &empty_layout,
+                &empty_layout,
+                "vs_traffic",
+                "fs_traffic",
+                &crate::city_cars::vertex_layouts().map(Some),
+                Some(wgpu::Face::Back),
+                (true, le),
+                None,
+                triangles,
+            )
         });
-        let ((world, area_world, chip_pipeline, chip_vertices, actor, traffic),
-            (canopy_p, tunnel_p, hatch_p, avatar_p, dome)) = cooked;
+        let canopy_p = |cord: bool| {
+            build(
+                2,
+                &canopy.layout,
+                &empty_layout,
+                "vs_main",
+                if cord { "fs_cords" } else { "fs_wing" },
+                &[Some(mesh_buffer())],
+                None,
+                (true, wgpu::CompareFunction::Less),
+                None,
+                if cord {
+                    wgpu::PrimitiveTopology::LineList
+                } else {
+                    triangles
+                },
+            )
+        };
+        let tunnel_p = |double: bool| {
+            build(
+                3,
+                &tunnel.layout,
+                &empty_layout,
+                "vs_main",
+                "fs_main",
+                &[Some(mesh_buffer())],
+                if double { None } else { Some(wgpu::Face::Back) },
+                (true, wgpu::CompareFunction::Less),
+                None,
+                triangles,
+            )
+        };
+        let hatch_p = |glass: bool| hatch.map(|hatch| {
+            build(
+                4,
+                &hatch.layout,
+                &environment.layout,
+                "vs_main",
+                if glass { "fs_glazing" } else { "fs_opaque" },
+                &crate::hatch::vertex_layouts().map(Some),
+                None,
+                (!glass, le),
+                glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                triangles,
+            )
+        });
+        let avatar_p = |phone: bool| avatar.map(|avatar| {
+            build(
+                5,
+                &avatar.pose_layout,
+                &avatar.material_layout,
+                if phone { "vs_phone" } else { "vs_body" },
+                if phone { "fs_phone" } else { "fs_body" },
+                &crate::avatar::vertex_layouts().map(Some),
+                phone.then_some(wgpu::Face::Back),
+                (true, le),
+                None,
+                triangles,
+            )
+        });
+        let dome = || atmosphere.map(|_| {
+            build(
+                8,
+                &empty_layout,
+                &empty_layout,
+                "vs_main",
+                "fs_main",
+                &[],
+                None,
+                (false, wgpu::CompareFunction::Always),
+                None,
+                triangles,
+            )
+        });
+        use crate::antialiasing::street_variants;
+        // Slots are in serial constructor order. Optional kit absence creates
+        // no stand-in pipeline, and a pair is installed only as a unit.
+        #[cfg(not(target_arch = "wasm32"))]
+        type Recipe<'a> = dyn Fn() -> Option<crate::antialiasing::Pipeline> + Sync + 'a;
+        #[cfg(target_arch = "wasm32")]
+        type Recipe<'a> = dyn Fn() -> Option<crate::antialiasing::Pipeline> + 'a;
+        let tasks: [&Recipe<'_>; 16] = [
+            &|| Some(world(false)), &|| Some(world(true)),
+            &|| Some(area_world(false)), &|| Some(area_world(true)),
+            &|| Some(chip_pipeline()), &|| Some(actor()), &traffic,
+            &|| Some(canopy_p(false)), &|| Some(canopy_p(true)),
+            &|| Some(tunnel_p(false)), &|| Some(tunnel_p(true)),
+            &|| hatch_p(false), &|| hatch_p(true),
+            &|| avatar_p(false), &|| avatar_p(true), &dome,
+        ];
+        let (recipes, worker_errors) = street_variants::prepare::<16, _, _>(
+            self, |slot| tasks[slot](), street_variants::pop,
+        );
+        let [Some(front), Some(double), Some(area), Some(area_double), Some(chip_pipeline),
+            Some(actor), traffic, Some(wing), Some(cords), Some(tunnel_front),
+            Some(tunnel_double), opaque, glass, body, phone, dome] = recipes
+        else { unreachable!("required scene recipe missing") };
+        let world = [front, double];
+        let area_world = [area, area_double];
+        let canopy_p = [wing, cords];
+        let tunnel_p = [tunnel_front, tunnel_double];
+        let hatch_p = opaque.zip(glass).map(|(a, b)| [a, b]);
+        let avatar_p = body.zip(phone).map(|(a, b)| [a, b]);
         let output_layout =
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1336,12 +1333,7 @@ impl Renderer {
         let oom = oom.pop();
         let validation = validation.await;
         let oom = oom.await;
-        #[cfg(not(target_arch="wasm32"))]
-        if let Some((check, memory)) = worker_errors {
-            let (validation, oom) = (check.await, memory.await);
-            ensure!(validation.is_none() && oom.is_none(),
-                "source material preparation failed: {validation:?} {oom:?}");
-        }
+        for check in worker_errors { check.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "source family preparation failed: {validation:?} {oom:?}"
