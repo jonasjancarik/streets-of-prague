@@ -237,12 +237,15 @@ impl Scene {
     pub fn sign_queries(&self) -> impl Fn([f64; 3],bool) -> bool + Copy + '_ {
         type Bounds = [([f64; 4], f64); 256];
         // Non-overlapping with driver selection. Include construction copies.
-        const _: () = assert!(3 * size_of::<Bounds>() <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        type Sweep = super::furniture_sweep::Sweep<4>;
+        const _: () = assert!(3 * (size_of::<Bounds>() + size_of::<Sweep>()) <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        let mut sweep = Sweep::new();
         let mut rows: Bounds = [([0.; 4], 0.); 256];
         let mut count = 0;
         self.visit_post_bounds(&mut |bounds, h| {
             if let Some(row) = rows.get_mut(count) {
                 *row = (bounds, h);
+                sweep.add(count, bounds);
             }
             count += 1;
         });
@@ -250,7 +253,7 @@ impl Scene {
             let Some(rows) = rows.get(..count) else {
                 return self.post_body_interest([x,-z,x,-z],check_level.then_some(y));
             };
-            rows.iter().any(|&([x0, y0, x1, y1], h)| {
+            sweep.any(x, -z, rows, |&([x0, y0, x1, y1], h)| {
                 if check_level && (h - y).abs() > 2.5 { return false; }
                 x >= x0 && x <= x1 && -z >= y0 && -z <= y1
             })

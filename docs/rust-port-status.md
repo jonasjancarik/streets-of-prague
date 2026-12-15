@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R672 Index swept Rapier bounds for signs, wire poles and benches (15 Dec 2026)
+
+R666 fixed High sampled 597 ms in sign extraction and 546 ms for benches over 29 s, inclusive. Use intersected X/Z cell masks in the current paid batch scratch. Preserve body order, final scalar distances and deck checks, strict/inclusive edges, stop posts without a level filter, and the complete scalar fallback beyond 256/384 rows.
+
+Strict native and wasm plus six physics tests passed including scalar equivalence, signed coordinates, aliasing, 158 concurrent bench rows and return. Synthetic opt3 query batch, 57 rows × 1,200 points including index construction, median 45.62 → 5.64 µs over 15 rounds. Eight rows × 64 points 0.305 → 0.358 µs. No live frame gain claimed.
+
 ## R671 Construct native physics directly on the heap and publish only active support bounds (15 Dec 2026)
 
 The unoptimized Line 9 test reserved 667,464 bytes plus a nested 434,696-byte Scene constructor on a 1 MiB thread. Use the existing prepaid heap initializer for both native memory profiles, tram fixtures and the aircraft fixture. The two measured frames now reserve 16,600 and 25,912 bytes. All three fixtures passed on unchanged 1 MiB threads. Both native profiles match their prior owned bytes and reject excess chunks.

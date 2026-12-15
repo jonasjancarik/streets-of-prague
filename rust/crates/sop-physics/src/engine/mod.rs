@@ -6,6 +6,7 @@ mod backend;
 mod bridge_opening;
 mod heap;
 mod footprint_bank;
+mod furniture_sweep;
 mod cook;
 pub mod hatch;
 mod bike;

@@ -409,7 +409,9 @@ impl Scene {
     /// static, kinematic and sleeping bodies. Never truncate a large scene.
     pub fn bench_queries(&self) -> impl Fn([f64; 3]) -> bool + Copy + '_ {
         type Bounds = [(DVec3, f64); 384];
-        const _: () = assert!(3 * size_of::<Bounds>() <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        type Sweep = super::furniture_sweep::Sweep<6>;
+        const _: () = assert!(3 * (size_of::<Bounds>() + size_of::<Sweep>()) <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        let mut sweep = Sweep::new();
         let mut rows: Bounds = [(DVec3::ZERO, 0.); 384];
         let mut count = 0;
         for (h, b) in self.backend.world.bodies.iter() {
@@ -419,13 +421,17 @@ impl Scene {
             count += 1;
             let Some(row) = rows.get_mut(count - 1) else { break };
             *row = (DVec3::from_array(b.translation().to_array()), 5. + b.linvel().length() * 2. * DT);
+            // Widen only the index envelope for floating-point roundoff.
+            let (at, radius) = *row;
+            let pad = radius * 1.000001;
+            sweep.add(count - 1, [at.x - pad, at.z - pad, at.x + pad, at.z + pad]);
         }
         move |point| {
             let Some(rows) = rows.get(..count) else {
                 return self.bench_interested(point);
             };
             let c = DVec3::from_array(point);
-            rows.iter().any(|(at, radius)| (*at - c).length() < *radius)
+            sweep.any(c.x, c.z, rows, |(at, radius)| (*at - c).length() < *radius)
         }
     }
 
