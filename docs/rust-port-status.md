@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R535 Walking and passenger lenses (15 Dec 2026)
+
+Boarding now leaves the walking lens immediately. Seat and tram cab views use 55 degrees. Pitch clamps to ±60 outside walking Eye even without a new look input. Choosing a Metro station keeps the walking lens until the trip begins. Source main.ts returned the expected limits at both extremes for seven transport modes and walking. All 31 focused native checks passed including real Praha Metro fares and tram publication, plus strict native checks. Live boarding and disembarkation with a custom lens remain pending.
+
 ## R534 Scene and reflection depth (15 Dec 2026)
 
 The main camera and street and river reflections now share Source's 6000 m far plane. Pinned Three WebGPU and mirror projections matched at overhead and street lenses. Two projection and sun shadow regressions and strict native and wasm checks passed. Live depth effects, wet views, sky, shadows and device recovery remain pending.

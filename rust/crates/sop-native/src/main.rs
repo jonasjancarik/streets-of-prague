@@ -8987,6 +8987,8 @@ impl App {
             dt
         };
         self.follow_error = None;
+        let walking_eye = self.walking_eye();
+        native_desktop::constrain_pitch(self.game.view, walking_eye, &mut self.game.orbit_pitch);
         let previous_cockpit = self.cockpit.take();
         self.cockpit_refusal = None;
         match self.prepare_cockpit(&world) {
@@ -9201,8 +9203,7 @@ impl App {
                 let ferry_eye_height=self.eye_camera.height();
                 // Source: gait motion is also gated by Walking camera
                 // (gentle / steady / device reduce-motion request).
-                let eye_motion = !self.tram_service.active() && !self.bus_service.active() && !self.taxi.riding() && !(self.funicular.active()||self.ferries.active()||self.boats.active())
-                    && self.audio_preferences.first_person().motion.walking_motion(self.reduced_motion == Some(true));
+                let eye_motion = walking_eye && self.walking_motion();
                 self.eye_motion = Some(eye_motion);
                 let result = self.eye_camera.frame_with_clearance(
                     sop_core::camera::EyeInput {
@@ -9213,10 +9214,10 @@ impl App {
                         pitch: g.orbit_pitch,
                         dt: camera_dt,
                         aspect,
-                        wall_probe: ferry_view.is_some() || boat_view.is_some() || !self.tram_service.active() && !self.bus_service.active() && !self.taxi.riding() && !(self.funicular.active()||self.ferries.active()||self.boats.active()) && w.flight.is_none()
+                        wall_probe: ferry_view.is_some() || boat_view.is_some() || walking_eye && w.flight.is_none()
                             && g.walker_support.level != Some(sop_core::support::ROOFTOP)
                             && w.perch < 0.4,
-                        gait_active: !self.tram_service.active() && !self.bus_service.active() && !self.taxi.riding() && !(self.funicular.active()||self.ferries.active()||self.boats.active()) && self.audio_events.gait_active(),
+                        gait_active: walking_eye && self.audio_events.gait_active(),
                         motion: eye_motion,
                         rise: motion[0],
                         sway: motion[1],
@@ -9238,7 +9239,9 @@ impl App {
                 );
                 match result {
                     Ok(Some(mut frame)) => {
-                        frame.camera.fov = self.audio_preferences.first_person().fov;
+                        frame.camera.fov = native_desktop::seat_or_walking_fov(
+                            walking_eye, self.audio_preferences.first_person().fov,
+                        );
                         self.camera = Some(frame.camera);
                     }
                     Ok(None) => self.eye_error = Some("invalid first-person camera inputs"),

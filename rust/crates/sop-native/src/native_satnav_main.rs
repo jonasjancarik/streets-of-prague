@@ -32,9 +32,11 @@ impl App {
         self.player_air.current().map(|(_,a)|(a.point,a.heading))
     }
     pub(super) fn navigation_passenger(&self)->bool {
+        self.surface_ride() || self.metro_trip.active()
+    }
+    pub(super) fn surface_ride(&self)->bool {
         self.tram_service.active() || self.bus_service.active() || self.taxi.riding()
                 || self.boats.active() || self.funicular.active() || self.ferries.active()
-                || self.metro_trip.active()
     }
     pub(super) fn map_available(&self) -> bool {
         self.overhead_input_available() && !self.game.paused && self.map_activity_ready()

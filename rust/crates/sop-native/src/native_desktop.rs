@@ -7,6 +7,19 @@ use winit::{
     window::{CursorGrabMode, Fullscreen},
 };
 
+// main.ts assigns eyes.onFoot and clamps pitch every frame. Boarding
+// doesn't require a new mouse or controller input to leave the walking lens.
+pub(super) fn constrain_pitch(view: View, walking_eye: bool, pitch: &mut f64) {
+    if view != View::Overhead && !walking_eye {
+        let limit = 60_f64.to_radians();
+        *pitch = pitch.clamp(-limit, limit);
+    }
+}
+
+pub(super) fn seat_or_walking_fov(walking_eye: bool, preference: f64) -> f64 {
+    if walking_eye { preference } else { 55. }
+}
+
 #[derive(Default)]
 pub(super) struct Desktop {
     pub grabbed: bool,
@@ -95,14 +108,19 @@ impl App {
         self.navigation_map.cancel_touch();
         self.desktop.modifiers = ModifiersState::empty();
     }
+    pub(super) fn walking_eye(&self) -> bool {
+        self.game.view == View::Eye
+            && !self.game.driving
+            && !self.player_air.active()
+            && !self.surface_ride()
+            // metro.view() is absent while choosing a station.
+            && self.metro_trip.trip.is_none()
+    }
     pub(super) fn street_look(&mut self, right: f64, down: f64) {
         if self.game.view == View::Overhead {
             return;
         }
-        let foot = self.game.view == View::Eye
-            && !self.game.driving
-            && !self.player_air.active()
-            && !self.navigation_passenger();
+        let foot = self.walking_eye();
         if self.game.look_around(
             right,
             down,
@@ -286,6 +304,29 @@ mod tests {
         assert!(idle.wake(None));
         assert_eq!(idle.poll(at(20000), false), None);
     }
+    #[test]
+    fn boarding_without_look_leaves_walking_lens_and_disembarking_restores_it() {
+        for sign in [-1., 1.] {
+            let mut pitch = sign * 82_f64.to_radians();
+            for (view, walking, expected) in [
+                (View::Eye, true, 82_f64),
+                (View::Overhead, false, 82.),
+                (View::Eye, false, 60.),
+                (View::Eye, true, 60.),
+            ] {
+                constrain_pitch(view, walking, &mut pitch);
+                assert_eq!(pitch, sign * expected.to_radians());
+                assert_eq!(seat_or_walking_fov(walking, 80.), if walking { 80. } else { 55. });
+            }
+            pitch = sign * 81_f64.to_radians();
+            constrain_pitch(View::Third, false, &mut pitch);
+            assert_eq!(pitch, sign * 60_f64.to_radians());
+            pitch = sign * 0.525;
+            constrain_pitch(View::Eye, false, &mut pitch);
+            assert_eq!(pitch, sign * 0.525);
+        }
+    }
+
     #[test]
     fn source_drag_and_lock_have_distinct_units() {
         assert_eq!(degrees([100., -40.], None), [12., -4.]);
