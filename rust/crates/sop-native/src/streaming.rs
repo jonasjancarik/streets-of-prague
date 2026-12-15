@@ -247,7 +247,7 @@ impl Streaming {
     pub fn with_dynamic_country(mut self,base:&str,archive:&str,elevation:Option<&str>)->Result<Self>{
         let extent=self.index.countryside.as_ref().ok_or_else(||anyhow::anyhow!("dynamic country seed receipt absent"))?.clone();
         let credit=self.cache.reserve_temporary_cpu(Assets::country_source_bytes_dynamic()).ok_or_else(||anyhow::anyhow!("dynamic country transport owner exceeds actual Cache"))?;
-        let credit=Arc::new(credit);let source=Assets::from_dynamic_country(base,archive,elevation,extent,credit.clone())?;
+        let credit=Arc::new(credit);let source=Assets::from_dynamic_country(base,archive,elevation,extent,credit.clone(),&self.cache)?;
         self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-dynamic"});self.country_charge=Some(credit);
         Ok(self)
     }

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R579 Share paid Terrarium pages across countryside jobs (15 Dec 2026)
+
+A live dynamic map now shares four independently locked elevation pages across generators. Coordinates and zoom must match, every caller retains its worker budget, and failed or cancelled loads cannot publish. Reserve the 1 MiB sample storage plus headers from the map cache only when a maximum worker still fits. Bootstrap and tighter budgets retain generator-local behavior. Actual west page 12/2211/1387 measured 750.675 ms fetch/decode then 69.1 µs identical read in the focused host. Concurrent sharing, replacement, cancellation, refusal and release checks pass. No whole-journey speed claim.
+
 ## R578 Restore population density to dynamic countryside navigation (15 Dec 2026)
 
 Porting regression from R577's live westward Újezd test. Both generated and partial-join metadata omitted the buildings consumed by TileWorld.builtUp. Borrow the real ordered rows for the same bounded decoder with unchanged worker, output and cancellation limits. West tile (-1,2) now agrees with its prepared world. Partial (4,2) and generated (5,2) match full tiles for owned outer-ring fractions 0.379011 and 0.584304 and drive/walk counts 43/160 and 42/108. Encoded headers 74,162 and 72,804 bytes. All six metro and country tests pass against real archive and elevation inputs. Wider traversal and long-run memory still open.

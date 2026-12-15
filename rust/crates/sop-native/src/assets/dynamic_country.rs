@@ -1,6 +1,8 @@
 //! Scoped Native transport for the actual country producer. Default reads cannot
 //! start generation. A job keeps its existing worker/Graph owner across every await.
 use super::*;
+#[path = "elevation_pages.rs"]
+mod elevation_pages;
 use sop_world::countryside::archive::Source as ArchiveSource;
 use sop_world::{
     MapIndex,
@@ -23,6 +25,7 @@ pub struct Dynamic {
     archive: Assets,
     name: String,
     elevation: Option<Assets>,
+    pages: Option<Arc<elevation_pages::Pages>>,
     fallback: Assets,
     pub(super) extent: Arc<Extent>,
     _transport: Option<Arc<TemporaryCpu>>,
@@ -191,6 +194,15 @@ impl Inputs for Source {
             "country Terrarium phase before allocation"
         );
         ensure!(!self.cancelled(), "country elevation cancelled");
+        let load = self.load_elevation(z,x,y);
+        match &self.owner.pages {
+            Some(pages) => pages.read((z,x,y), &self.cancel, load).await,
+            None => load.await,
+        }
+    }
+}
+impl Source {
+    async fn load_elevation(&self,z:u8,x:u32,y:u32)->Result<Option<Vec<f32>>> {
         let local = if let Some(source) = &self.owner.elevation {
             let path = match source {
                 Assets::Local(_) => format!("{z}_{x}_{y}.png"),
@@ -297,6 +309,7 @@ impl Assets {
             elevation: elevation.map(Assets::new).transpose()?,
             fallback: Assets::new("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/")?,
             extent,
+            pages: None,
             _transport: None,
         })))
     }
@@ -306,6 +319,7 @@ impl Assets {
         elevation: Option<&str>,
         extent: Arc<Extent>,
         transport: Arc<TemporaryCpu>,
+        cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
     ) -> Result<Self> {
         ensure!(
             base.len() <= 4096
@@ -329,6 +343,7 @@ impl Assets {
             elevation: elevation.map(Assets::new).transpose()?,
             fallback: Assets::new("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/")?,
             extent,
+            pages: elevation_pages::Pages::reserve(cache),
             _transport: Some(transport),
         })))
     }
@@ -716,6 +731,22 @@ mod tests {
             },
         )?;
         let before = cache.cpu_headroom();
+        let transport = cache.reserve_temporary_cpu(Assets::country_source_bytes_dynamic()).unwrap();
+        let source = Assets::from_dynamic_country(&data,&archive,elevation.to_str(),
+            source.dynamic_country().unwrap().extent.clone(), Arc::new(transport), &cache)?;
+        let owner = source.dynamic_country().unwrap();
+        assert!(owner.pages.is_some());
+        let probe = Source {owner:owner.clone(), index:index.clone(),cancel:Arc::new(AtomicBool::new(false))};
+        let now = std::time::Instant::now();
+        let cold = probe.elevation(12,2211,1387,6*1024*1024).await?.unwrap();
+        let first = now.elapsed();
+        let now = std::time::Instant::now();
+        let warm = probe.elevation(12,2211,1387,6*1024*1024).await?.unwrap();
+        let repeat = now.elapsed();
+        assert_eq!(cold,warm);
+        assert!(probe.elevation(12,2211,1387,0).await.is_err());
+        println!("west elevation: first {first:?}, repeated {repeat:?}");
+        drop((probe,cold,warm));
         let recipe = sop_world::tile_job::physics_budget::WorkerBudget::Maximum;
         let permit = cache
             .reserve_temporary_cpu(recipe.bytes())
@@ -817,6 +848,7 @@ mod tests {
             println!("{tile:?} routes {counts:?}, header {} B, built-up {}",header.len(),expected.fraction());
         }
         drop(permit);
+        drop(source);
         assert_eq!(cache.cpu_headroom(), before);
         Ok(())
     }
