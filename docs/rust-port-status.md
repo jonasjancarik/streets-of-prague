@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R536 Ticket and inspection controls (15 Dec 2026)
+
+Tram, bus, ferry and funicular fares now share Source B and 1–4 dispatch. During an inspection the tram no longer leaks fare digits to camera shortcuts. Native pointers can buy via visible fares or pay via the B label, including the Metro street notice. A matching release, live owner, current layout and full price are required. The first implementation exceeded the 256-byte pointer budget, so mutually exclusive street and fare controls now share storage. Strict native and 34 focused checks passed including real Praha Metro and tram publication. Integrated pointer spending, expiry and genuine inspector encounters remain open.
+
 ## R535 Walking and passenger lenses (15 Dec 2026)
 
 Boarding now leaves the walking lens immediately. Seat and tram cab views use 55 degrees. Pitch clamps to ±60 outside walking Eye even without a new look input. Choosing a Metro station keeps the walking lens until the trip begins. Source main.ts returned the expected limits at both extremes for seven transport modes and walking. All 31 focused native checks passed including real Praha Metro fares and tram publication, plus strict native checks. Live boarding and disembarkation with a custom lens remain pending.

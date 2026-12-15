@@ -344,6 +344,7 @@ mod native_tram_environment;
 mod native_tram_assets;
 mod native_tram_main;
 mod native_transit_input;
+mod native_fares;
 mod native_ticket_notice;
 mod native_interaction;
 mod native_passenger_hud;
@@ -9481,6 +9482,7 @@ impl App {
         let mut job_card=None;
         let mut street=None;
         let mut transit_card=None;
+        let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
         let card_id=self.missions.as_ref().and_then(|m|m.pointer_card());
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
@@ -9783,6 +9785,7 @@ impl App {
             if let Some(rows)=self.police.rows(self.pause_menu.status().language){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet){
             gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Street,passenger_hud.decision.is_some());
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
             if let Some(stream)=&self.streaming{
                 let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
@@ -9798,8 +9801,10 @@ impl App {
             }
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.boats.active()||(!g.driving&&native_interaction::street_level(g)&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.ferries.active()||(!g.driving&&native_interaction::street_level(g)&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.funicular.active()||(!g.driving&&native_interaction::street_level(g)&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.ferries.active()||(!g.driving&&native_interaction::street_level(g)&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Ferry,passenger_hud.decision.is_some());}
+        } else if self.funicular.active()||(!g.driving&&native_interaction::street_level(g)&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Funicular,passenger_hud.decision.is_some());}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
             let driven=self.player_vehicle.city_id().filter(|_|g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car)).map(|id|(id,g.car.forward().abs(),self.stop_waiting.driven_doors_open(id)));
             let mission=if driven.is_some() {
@@ -9824,6 +9829,7 @@ impl App {
             },passenger_hud,self.progress.wallet.balance,driven,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding);
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 if driven.is_some() && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
@@ -9842,6 +9848,7 @@ impl App {
             if let Some(rows)=self.tram_service.rows(g,passenger_hud,self.progress.wallet.balance,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 if driving && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);
@@ -9976,7 +9983,8 @@ impl App {
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);
         self.pointer.job=job_card;
-        self.pointer.street=street;
+        self.pointer.controls=street.map(native_pointer::Controls::Street)
+            .or_else(||fare_card.map(native_pointer::Controls::Fare));
         self.transit_card=transit_card;
         if !street.is_some_and(native_pointer::Street::radio_visible){self.game_hud.show_stations(None);}
         if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}

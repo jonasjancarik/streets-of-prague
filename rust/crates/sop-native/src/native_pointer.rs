@@ -103,9 +103,15 @@ pub fn nav_rows(first:usize,rows:&[String])->u32{
     rows.iter().enumerate().skip(first).take(4).filter(|(_,r)|!r.is_empty())
         .fold(0,|mask,(i,_)|mask|1u32.checked_shl(i as u32).unwrap_or_default())
 }
+// The road controls and passenger prices occupy mutually exclusive HUDs.
+#[derive(Clone, Copy)]
+pub(super) enum Controls {
+    Street(Street),
+    Fare(native_fares::Card),
+}
 #[derive(Default)]
 pub(super) struct State {
-    pub street:Option<Street>,
+    pub controls:Option<Controls>,
     pub job:Option<JobCard>,
     panel: Panel,
     layout: Option<sop_render::HudLayout>,
@@ -122,7 +128,7 @@ impl State {
     pub fn invalidate(&mut self) {
         self.layout = None;
         self.job = None;
-        self.street=None;
+        self.controls=None;
         self.pressed = None;
         self.map_drag = None;
     }
@@ -139,7 +145,7 @@ impl State {
         }
         self.panel = panel;
         self.job=None;
-        self.street=None;
+        self.controls=None;
         self.layout = layout;
     }
 }
@@ -353,7 +359,7 @@ impl App {
         }
         if panel==Panel::None && state.panel==panel && !self.game.paused && !self.photo.active()
             && self.desktop.drag.is_none() && !self.occluded && !self.suspended
-            && (state.job.is_some() || state.street.is_some())
+            && (state.job.is_some() || state.controls.is_some())
         {
             let gpu=self.gpu.as_ref()?;
             let layout=gpu.renderer.hud_layout()?;
@@ -361,7 +367,17 @@ impl App {
             if (layout.width,layout.height)!=(size.width,size.height)
                 || (gpu.config.width,gpu.config.height)!=(size.width,size.height){return None;}
             let (row,col)=layout.cell_at(x,y)?;
-            if let Some(street)=state.street.filter(|v|v.revision==layout.revision){
+            if let Some(Controls::Fare(card))=state.controls && card.revision==layout.revision
+                && self.fare_visible(card.seat,card.fine)
+                && !self.missions.as_ref().is_some_and(|m|m.dialog_active())
+                && layout.height >= 32 + 20*row as u32
+            {
+                let width = (layout.width.saturating_sub(16)/12) as usize;
+                let key=card.hit(row,col,gpu.renderer.hud_lines()?.get(row)?,width)?;
+                return Some(Target{panel,item:Some(card.seat as usize),key,
+                    witness:(u64::from(self.scene_epoch)<<1)|u64::from(card.fine)});
+            }
+            if let Some(Controls::Street(street))=state.controls && street.revision==layout.revision {
                 if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
                     return Some(Target{panel,item:Some(row),key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
                 }
@@ -656,6 +672,13 @@ impl App {
                         if let Some([x, y]) = self.pointer.position {
                             self.map_pointer(x, y)?;
                         }
+                    } else if panel==Panel::None && let Some(Controls::Fare(card))=self.pointer.controls
+                        && target.item==Some(card.seat as usize)
+                        && matches!(target.key,KeyCode::KeyB|KeyCode::Digit1|KeyCode::Digit2|KeyCode::Digit3|KeyCode::Digit4)
+                    {
+                        // Only the matching release can spend. Never synthesize
+                        // a movement release or route a stale fare to a camera.
+                        self.seat_fare(card.seat,target.key)?;
                     } else if panel==Panel::None && target.key==KeyCode::KeyR && let Some(item)=target.item {
                         let was_open=self.game_hud.stations().is_some();
                         self.game_hud.show_stations(None);

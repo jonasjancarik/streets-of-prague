@@ -680,6 +680,7 @@ impl App {
         }
         self.tram_service.permit = Some(permit);
         self.tram_service.ride_at = None;
+        self.pointer.invalidate();
         self.tram_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         if held_ticket && self.progress.wallet.held().is_none() {
             self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
@@ -869,38 +870,8 @@ impl App {
             KeyCode::KeyE => {
                 self.tram_interact()?;
             }
-            KeyCode::KeyB => {
-                if !self.inspector_pay()? {
-                    let owner = self.tram_service.owner.as_mut().unwrap();
-                    self.ticket_notice.buy(
-                        &mut owner.pid,
-                        &mut self.progress,
-                        sop_core::money::TICKET,
-                        self.pause_menu.status().language,
-                    );
-                }
-            }
-            KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
-                if self.tram_service.owner.as_ref().is_some_and(|o| o.pid.on())
-                    && !self
-                        .police
-                        .inspector
-                        .as_ref()
-                        .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide) =>
-            {
-                let n = match key {
-                    KeyCode::Digit1 => 0,
-                    KeyCode::Digit2 => 1,
-                    KeyCode::Digit3 => 2,
-                    _ => 3,
-                };
-                self.ticket_notice.buy(
-                    &mut self.tram_service.owner.as_mut().unwrap().pid,
-                    &mut self.progress,
-                    sop_core::money::TICKETS[n],
-                    self.pause_menu.status().language,
-                );
-            }
+            KeyCode::KeyB | KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 =>
+                return self.seat_fare(crate::native_fares::Seat::Tram, key),
             KeyCode::Space | KeyCode::KeyR => {}
             _ => return Ok(false),
         }

@@ -506,6 +506,7 @@ impl App {
                 .pid
                 .board(&mut self.progress.wallet, self.progress.clock.t);
         }
+        self.pointer.invalidate();
         self.funicular.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         self.input.jump = false;
         self.game.walker.vx = 0.;
@@ -604,42 +605,8 @@ impl App {
             KeyCode::KeyE => {
                 self.funicular_interact()?;
             }
-            KeyCode::KeyB
-            | KeyCode::Digit1
-            | KeyCode::Digit2
-            | KeyCode::Digit3
-            | KeyCode::Digit4 => {
-                if key == KeyCode::KeyB && self.inspector_pay()? {
-                    return Ok(true);
-                }
-                if self
-                    .police
-                    .inspector
-                    .as_ref()
-                    .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
-                {
-                    return Ok(true);
-                }
-                let id = self.funicular.owner.rider.unwrap();
-                if !self.funicular.pid.on() {
-                    return Ok(false);
-                }
-                let p = self.funicular.prepared.as_ref().unwrap();
-                if p.metadata.lines[p.cars[id].line].spec.ticket || self.funicular.pid.on() {
-                    let n = match key {
-                        KeyCode::Digit1 => 0,
-                        KeyCode::Digit3 => 2,
-                        KeyCode::Digit4 => 3,
-                        _ => 1,
-                    };
-                    self.ticket_notice.buy(
-                        &mut self.funicular.pid,
-                        &mut self.progress,
-                        sop_core::money::TICKETS[n],
-                        self.pause_menu.status().language,
-                    );
-                }
-            }
+            KeyCode::KeyB | KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 =>
+                return self.seat_fare(crate::native_fares::Seat::Funicular, key),
             KeyCode::KeyR | KeyCode::Space => {}
             _ => return Ok(false),
         }

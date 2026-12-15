@@ -535,6 +535,7 @@ impl App {
             return Err(e);
         }
         crate::native_bus_passenger::board_ticket(&mut self.bus_service.pid,&mut self.progress);
+        self.pointer.invalidate();
         self.bus_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         self.bus_service.permit = Some(permit);
         self.bus_service.ride_at = None;
@@ -670,35 +671,8 @@ impl App {
             KeyCode::KeyE => {
                 self.bus_interact()?;
             }
-            KeyCode::KeyB
-            | KeyCode::Digit1
-            | KeyCode::Digit2
-            | KeyCode::Digit3
-            | KeyCode::Digit4 => {
-                if key == KeyCode::KeyB && self.inspector_pay()? {
-                    return Ok(true);
-                }
-                if self
-                    .police
-                    .inspector
-                    .as_ref()
-                    .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
-                {
-                    return Ok(true);
-                }
-                let n = match key {
-                    KeyCode::Digit1 => 0,
-                    KeyCode::Digit3 => 2,
-                    KeyCode::Digit4 => 3,
-                    _ => 1,
-                };
-                self.ticket_notice.buy(
-                    &mut self.bus_service.pid,
-                    &mut self.progress,
-                    sop_core::money::TICKETS[n],
-                    self.pause_menu.status().language,
-                );
-            }
+            KeyCode::KeyB | KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 =>
+                return self.seat_fare(crate::native_fares::Seat::Bus, key),
             KeyCode::Space | KeyCode::KeyR => {}
             _ => return Ok(false),
         }
