@@ -4,7 +4,68 @@
 mod camera;
 use crate::{App, native_pointer::Panel};
 use sop_app::{mvp::TouchPhase as Phase, touch::Raw};
-use sop_render::street_touch::{Layout, Picture, Point, Target};
+use sop_render::street_touch::{Action, Buttons, Layout, Picture, Point, Target};
+use winit::keyboard::KeyCode;
+pub(super) fn buttons(
+    surface: Option<Surface>,
+    prompt: Option<crate::native_game_hud::FootPrompt>,
+    handoff: bool,
+    board: Option<&str>,
+    foot: bool,
+    taxi: Option<bool>,
+) -> Buttons {
+    use crate::native_game_hud::FootPrompt;
+    match surface.map(|s| s.seat) {
+        Some(Seat::Street) if foot => {
+            let door = board.is_some_and(|s| {
+                [
+                    "E GET ON THE ",
+                    "X GET ON THE ",
+                    "E NASTOUPIT DO LINKY ",
+                    "X NASTOUPIT DO LINKY ",
+                ]
+                .iter()
+                .any(|prefix| s.starts_with(prefix))
+            });
+            let action = if handoff {
+                Some(Action::Deliver)
+            } else if door {
+                Some(Action::Ride)
+            } else {
+                match prompt {
+                    Some(FootPrompt::Car | FootPrompt::Helicopter) => Some(Action::Enter),
+                    Some(FootPrompt::Cycle) => Some(Action::Ride),
+                    Some(FootPrompt::TakeBag) => Some(Action::TakeBag),
+                    Some(FootPrompt::PutBag) => Some(Action::PutBag),
+                    Some(FootPrompt::Metro(_)) => Some(Action::Metro),
+                    _ => None,
+                }
+            };
+            Buttons {
+                action,
+                jump: true,
+                taxi: taxi.map(|cancel| {
+                    if cancel {
+                        Action::CancelTaxi
+                    } else {
+                        Action::Taxi
+                    }
+                }),
+                horn: None,
+            }
+        }
+        Some(seat @ (Seat::Car(_) | Seat::Tram | Seat::Aircraft)) => Buttons {
+            action: Some(Action::Exit),
+            horn: match seat {
+                Seat::Car(_) => Some(Action::Horn),
+                Seat::Tram => Some(Action::Bell),
+                _ => None,
+            },
+            ..Default::default()
+        },
+        _ => Buttons::default(),
+    }
+}
 use winit::event::{TouchPhase, WindowEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +90,8 @@ struct Finger {
 #[derive(Default)]
 pub(super) struct State {
     enabled: bool,
+    buttons: Buttons,
+    horn_sent: bool,
     camera: camera::Gesture,
     assist: bool,
     published: Option<Surface>,
@@ -43,6 +106,7 @@ impl State {
     pub(super) fn cancel(&mut self) {
         self.camera.sync(None);
         self.published = None;
+        self.buttons = Buttons::default();
         self.assist = false;
         self.fingers.fill(None);
         self.origin = None;
@@ -77,7 +141,7 @@ impl State {
             if !matches!(phase, Phase::Start) {
                 return false;
             }
-            let Some(target) = l.target(p) else {
+            let Some(target) = l.hit(p, self.buttons) else {
                 return false;
             };
             let Some(i) = self.fingers.iter().position(Option::is_none) else {
@@ -121,7 +185,7 @@ impl State {
                         -1 => down[1] = true,
                         _ => {}
                     },
-                    Target::Stick | Target::Toggle => {}
+                    Target::Stick | Target::Toggle | Target::Button(_) => {}
                 }
             }
         }
@@ -160,10 +224,23 @@ impl State {
         merged.run |= self.assist;
         merged
     }
+    fn pressed(&self, id: u64) -> Option<Action> {
+        self.fingers.iter().flatten().find_map(|f| match f.target {
+            Target::Button(a) if f.id == id => Some(a),
+            _ => None,
+        })
+    }
+    pub(super) fn horn(&self) -> bool {
+        self.fingers
+            .iter()
+            .flatten()
+            .any(|f| f.target == Target::Button(Action::Horn))
+    }
     pub(super) fn draw(
         &mut self,
         r: &mut sop_render::Renderer,
         surface: Option<Surface>,
+        buttons: Buttons,
         cs: bool,
     ) {
         self.sync(surface);
@@ -178,10 +255,13 @@ impl State {
             hand,
             assist: self.assist,
             aircraft: s.seat == Seat::Aircraft,
+            buttons,
+            horn: self.horn(),
             cs,
         };
         if r.street_touch(p) {
             self.published = Some(s);
+            self.buttons = buttons;
         } else {
             self.cancel();
         }
@@ -190,6 +270,7 @@ impl State {
         let raw = self.raw();
         serde_json::json!({"visible":self.published.is_some(),"contacts":self.fingers.iter().flatten().count(),
             "stick":self.push,"pedal":raw.pedal,"handbrake":raw.brake,
+            "horn":self.horn(),"action":self.buttons.action.map(|a|format!("{a:?}")),
             "stick_only":raw.stick_only,"assist":self.assist,
             "scale":self.published.map(|s|s.layout.scale),"hardware_qualified":false})
     }
@@ -261,6 +342,42 @@ impl App {
             self.input = self.street_touch.merge(self.input, car.h, forward);
         }
     }
+    pub(super) fn sync_touch_horn(&mut self) {
+        if !self.street_touch.horn_sent && !self.street_touch.horn() {
+            return;
+        }
+        let down = self.street_touch.horn() && self.street_touch.published == self.touch_surface();
+        if self.street_touch.horn_sent != down {
+            self.street_touch.horn_sent = down;
+            if !self.keyboard_keys.contains(&KeyCode::KeyQ) && !self.pad.key_down(KeyCode::KeyQ) {
+                self.horn_input(down);
+            }
+        }
+    }
+    fn street_button(&mut self, a: Action) -> anyhow::Result<()> {
+        match a {
+            Action::Jump => {
+                if self.transit_on_foot()
+                    && !self.missions.as_ref().is_some_and(|m| m.dialog_active())
+                {
+                    self.input.jump = true;
+                }
+            }
+            Action::Taxi | Action::CancelTaxi => {
+                if self.taxi.busy() == (a == Action::CancelTaxi) {
+                    self.taxi_key(KeyCode::KeyT);
+                }
+            }
+            Action::Horn => {}
+            Action::Bell => {
+                self.tram_driver_key(KeyCode::KeyQ)?;
+            }
+            _ => {
+                self.interact_native()?;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn street_touch_event(&mut self, id: u64, phase: Phase, at: Point) -> bool {
         if matches!(phase, Phase::Start) {
             self.settings_panel
@@ -274,7 +391,16 @@ impl App {
             // Publish the actual viewport before assigning any finger to a control.
             self.refresh(0.);
         }
+        let fresh = matches!(phase, Phase::Start) && self.street_touch.pressed(id).is_none();
         let mut consumed = self.street_touch.update(id, phase, at);
+        if consumed
+            && fresh
+            && let Some(a) = self.street_touch.pressed(id)
+            && let Err(error) = self.street_button(a)
+        {
+            tracing::warn!(%error,?a,"touch action unavailable");
+        }
+        self.sync_touch_horn();
         if !consumed {
             self.street_touch.camera.sync(self.touch_camera_frame());
             if (!matches!(phase, Phase::Start) || self.street_touch_background(at))
@@ -321,6 +447,7 @@ impl App {
             | WindowEvent::Occluded(true) => {
                 let held = self.street_touch.held();
                 self.street_touch.cancel();
+                self.sync_touch_horn();
                 if held {
                     self.key_controls();
                 }
@@ -385,6 +512,58 @@ mod tests {
         assert!(!s.held());
         s.sync(ready(Seat::Car(56), 1.).published);
         assert!(!s.assist);
+    }
+    #[test]
+    fn only_a_boardable_door_replaces_the_actual_foot_action() {
+        use crate::native_game_hud::FootPrompt;
+        let s = ready(Seat::Street, 1.).published;
+        let actions = buttons(
+            s,
+            Some(FootPrompt::Car),
+            false,
+            Some("HOLD SPACE TO WAIT FOR A BUS"),
+            true,
+            Some(false),
+        );
+        assert_eq!(actions.taxi, Some(Action::Taxi));
+        assert!(actions.jump);
+        assert_eq!(actions.action, Some(Action::Enter));
+        for label in ["E GET ON THE B TO X", "X NASTOUPIT DO LINKY 12 SMĚR E"] {
+            let board = buttons(
+                s,
+                Some(FootPrompt::Car),
+                false,
+                Some(label),
+                true,
+                Some(true),
+            );
+            assert_eq!(board.action, Some(Action::Ride));
+            assert_eq!(board.taxi, Some(Action::CancelTaxi));
+            assert_eq!(
+                buttons(s, None, true, Some(label), true, None).action,
+                Some(Action::Deliver)
+            );
+        }
+        assert!(!buttons(s, None, false, None, false, None).jump);
+    }
+    #[test]
+    fn captured_horn_contacts_release_independently_and_cannot_slide_into_exit() {
+        let mut s = ready(Seat::Car(15), 1.);
+        s.buttons = buttons(s.published, None, false, None, false, None);
+        for id in [5, 6] {
+            s.update(id, Phase::Start, [780., 460.]);
+        }
+        assert!(s.horn());
+        s.update(5, Phase::Move, [890., 410.]);
+        assert_eq!(s.pressed(5), Some(Action::Horn));
+        s.update(6, Phase::Cancel, [0.; 2]);
+        assert!(s.horn());
+        s.update(5, Phase::End, [0.; 2]);
+        assert!(!s.horn());
+        s.update(7, Phase::Start, [890., 410.]);
+        assert_eq!(s.pressed(7), Some(Action::Exit));
+        s.cancel();
+        assert_eq!(s.pressed(7), None);
     }
     #[test]
     fn floating_origin_source_dead_zone_saturation_and_cancel() {

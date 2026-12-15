@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R607 Route published touch actions through native interaction and sound (15 Dec 2026)
+
+Street controls expose the live vehicle, Metro, parcel and bag prompt, taxi toggle, jump, driver exit, horn and tram bell through existing production handlers. A real boarding door takes precedence over a platform wait. A horn contact stays captured until release without cancelling a keyboard or pad hold. The HUD uses the same button bounds and contact targets. Strict native checks, 29 HUD and 80 focused native checks passed. Device, live views, passenger controls and further touch actions are pending.
+
 ## R606 Wire touch look and two-finger street zoom (15 Dec 2026)
 
 Unclaimed street contacts now rotate the Eye and third-person cameras with Source sensitivity and logical pixel scaling. Two overhead contacts apply the same span ratio as touch.ts through bounded overhead zoom. Stick, pedal, HUD and transit targets retain precedence. Scene/view changes and lost focus discard gestures. Strict native and 37 focused checks passed including competing fingers, zero spread and third-finger release. Physical touch, mixed input and visual review remain.

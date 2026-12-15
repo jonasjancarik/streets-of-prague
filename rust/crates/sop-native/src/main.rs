@@ -8224,7 +8224,7 @@ impl App {
         let repeat = repeat || held_elsewhere;
         // A dialogue or overlay can consume a key-up after a genuine press.
         // Release before dispatch, once the last physical device lets go.
-        if key==KeyCode::KeyQ && state==ElementState::Released && self.streaming.is_some() {
+        if key==KeyCode::KeyQ && state==ElementState::Released && self.streaming.is_some() && !self.street_touch.horn() {
             self.horn_input(false);
         }
         if self.exit_requested {
@@ -9018,6 +9018,7 @@ impl App {
         let pause_snapshot = self.pause_snapshot();
         let saved_snapshot = self.saved_snapshot();
         self.sync_audio_state();
+        self.sync_touch_horn();
         if self.audio_events.horn_held() && !self.game.driving {
             self.horn_input(false);
         }
@@ -9545,6 +9546,10 @@ impl App {
         }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
         let touch_overlay=self.touch_overlay();
+        let touch_foot=touch_overlay.is_some() && self.transit_on_foot();
+        let touch_taxi=(touch_foot && self.options.rapier_r2 && self.city_traffic.is_some()
+            && (self.options.buses||self.options.trams||self.options.funiculars||self.options.ferries))
+            .then(||self.taxi.busy());
         let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
         let walker_ring = if let Some(depth_test)=self.picture_detail().ring_depth(self.game.view)
@@ -9813,6 +9818,7 @@ impl App {
                     Some((&line.reference, line.headsign(owner.service.front(actor))))
                 })
         } else { None };
+        let touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,handoff,door,touch_foot,touch_taxi);
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
@@ -10133,7 +10139,7 @@ impl App {
         gpu.renderer.job_offer_meter(job_card.and_then(|card| {
             card.offer_meter(self.missions.as_ref()?.snapshot().offer_left)
         }));
-        self.street_touch.draw(&mut gpu.renderer,touch_overlay,
+        self.street_touch.draw(&mut gpu.renderer,touch_overlay,touch_buttons,
             self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);

@@ -28,8 +28,92 @@ pub enum Target {
     Pedals,
     Hand,
     Toggle,
+    Button(Action),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Enter,
+    Exit,
+    Ride,
+    Metro,
+    TakeBag,
+    PutBag,
+    Deliver,
+    Jump,
+    Taxi,
+    CancelTaxi,
+    Horn,
+    Bell,
+}
+impl Action {
+    fn text(self, cs: bool) -> &'static str {
+        let (en, cz) = match self {
+            Self::Enter => ("GET IN", "NASTOUPIT"),
+            Self::Exit => ("GET OUT", "VYSTOUPIT"),
+            Self::Ride => ("GET ON", "NASEDNOUT"),
+            Self::Metro => ("METRO", "METRO"),
+            Self::TakeBag => ("PICK UP BAG", "ZVEDNOUT TAŠKU"),
+            Self::PutBag => ("PUT DOWN BAG", "POLOŽIT TAŠKU"),
+            Self::Deliver => ("HAND OVER", "PŘEDAT"),
+            Self::Jump => ("JUMP", "SKOK"),
+            Self::Taxi => ("TAXI", "TAXI"),
+            Self::CancelTaxi => ("CANCEL TAXI", "ZRUŠIT TAXI"),
+            Self::Horn => ("HORN", "KLAKSON"),
+            Self::Bell => ("BELL", "ZVONEK"),
+        };
+        if cs { cz } else { en }
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Buttons {
+    pub action: Option<Action>,
+    pub jump: bool,
+    pub taxi: Option<Action>,
+    pub horn: Option<Action>,
 }
 impl Layout {
+    fn buttons(self, b: Buttons) -> impl Iterator<Item = (Action, Rect)> {
+        let right = self.hand.2;
+        let bottom = if self.pedals {
+            self.hand.1 - 10.
+        } else {
+            self.gas.3
+        };
+        let height = if self.size[1] as f64 / self.scale <= 460. {
+            44.
+        } else {
+            52.
+        };
+        let above = bottom - height - 10.;
+        [
+            b.action
+                .map(|a| (a, Rect(right - 150., bottom - height, right, bottom))),
+            b.jump
+                .then_some((Action::Jump, Rect(right - 96., above - 52., right, above))),
+            b.taxi
+                .map(|a| (a, Rect(right - 144., above - 114., right, above - 62.))),
+            b.horn.map(|a| {
+                (
+                    a,
+                    Rect(
+                        self.hand.0 - 82.,
+                        self.hand.1,
+                        self.hand.0 - 10.,
+                        self.hand.3,
+                    ),
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|(_, r)| r.1 >= 0.)
+    }
+    pub fn hit(self, p: Point, b: Buttons) -> Option<Target> {
+        self.buttons(b)
+            .find(|(_, r)| r.contains(p))
+            .map(|(a, _)| Target::Button(a))
+            .or_else(|| self.target(p))
+    }
     pub fn new(size: [u32; 2], dpr: f64, pedals: bool) -> Option<Self> {
         let [w, h] = size.map(f64::from);
         if !dpr.is_finite() || dpr <= 0. || w < 240. || h < 180. {
@@ -112,6 +196,8 @@ pub struct Picture {
     pub hand: bool,
     pub assist: bool,
     pub aircraft: bool,
+    pub buttons: Buttons,
+    pub horn: bool,
     pub cs: bool,
 }
 const PAPER: [f32; 3] = [0.925, 0.894, 0.839];
@@ -176,9 +262,9 @@ impl Paint<'_> {
 impl State {
     fn append_touch(&mut self, p: Picture) -> bool {
         let l = p.layout;
-        // Three rings, four two-quad buttons and at most 36 nine-row
+        // Three rings, eight two-quad buttons and at most 72 nine-row
         // glyphs. Refuse the whole picture before touching the paid Vec.
-        let room = 3 * 40 * 6 + 48 + 36 * 9 * 5 * 6;
+        let room = 3 * 40 * 6 + 96 + 72 * 9 * 5 * 6;
         if !self.valid
             || self.placement.is_some()
             || self.extent != (l.size[0], l.size[1])
@@ -241,6 +327,15 @@ impl State {
                 },
             );
         }
+        for (button, rect) in l.buttons(p.buttons) {
+            let horn = matches!(button, Action::Horn | Action::Bell);
+            paint.button(
+                rect,
+                horn && p.horn,
+                p.buttons.action == Some(button),
+                button.text(p.cs),
+            );
+        }
         true
     }
 }
@@ -295,6 +390,34 @@ mod tests {
         }
     }
     #[test]
+    fn published_actions_keep_touch_and_text_geometry_together() {
+        for size in [[360, 300], [960, 640], [1920, 1280]] {
+            for pedals in [true, false] {
+                let l = Layout::new(size, 1., pedals).unwrap();
+                let buttons = if pedals {
+                    Buttons {
+                        action: Some(Action::Exit),
+                        horn: Some(Action::Bell),
+                        ..Default::default()
+                    }
+                } else {
+                    Buttons {
+                        action: Some(Action::Metro),
+                        jump: true,
+                        taxi: Some(Action::CancelTaxi),
+                        ..Default::default()
+                    }
+                };
+                assert_eq!(l.buttons(buttons).count(), if pedals { 2 } else { 3 });
+                for (a, Rect(x, y, r, b)) in l.buttons(buttons) {
+                    let p = [(x + r) / 2., (y + b) / 2.];
+                    assert_eq!(l.hit(p, buttons), Some(Target::Button(a)));
+                    assert_ne!(l.hit(p, Buttons::default()), Some(Target::Button(a)));
+                }
+            }
+        }
+    }
+    #[test]
     fn thumb_tail_fits_without_changing_text_offer_or_capacity() {
         let mut s = State::new();
         for size in [[360, 300], [960, 640], [1920, 1280]] {
@@ -313,6 +436,12 @@ mod tests {
                     hand: true,
                     assist: true,
                     aircraft: false,
+                    buttons: Buttons {
+                        action: Some(Action::Exit),
+                        horn: Some(Action::Horn),
+                        ..Default::default()
+                    },
+                    horn: false,
                     cs,
                 };
                 assert!(s.append_touch(p));
