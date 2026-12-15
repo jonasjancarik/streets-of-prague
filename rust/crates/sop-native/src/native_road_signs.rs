@@ -70,11 +70,11 @@ impl State {
         // Page/GPU/metadata and submitted Queue loans keep their real owners.
         Ok(())
     }
-    pub(super) fn stop_pose(&self,epoch:u64,physics:&crate::native_physics_main::State,key:u32)->Result<Option<[[f32;4];4]>> {
+    pub(super) fn stop_pose(&self,epoch:u64,physics:&crate::native_physics_main::State,key:u32)->Result<Option<crate::native_stop_bank::Mount>> {
         #[cfg(feature="rapier-physics")]
         if self.epoch==epoch && let Some(k)=self.kept.iter().find(|k|k.post.key().part==Part::Stop(key)){
             return Ok(physics.sign_post_state(epoch,&k.post)?
-                .and_then(|(down,delta,_)|down.then_some(delta)));
+                .map(|(down,delta,_)|crate::native_stop_bank::Mount{root:k.post.root(),delta:down.then_some(delta)}));
         }
         #[cfg(not(feature="rapier-physics"))]
         let _=(epoch,physics,key);

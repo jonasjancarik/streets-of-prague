@@ -105,7 +105,7 @@ impl Sources<'_> {
         if self.page.candidate_epoch().is_none()&&let Some(stops) = self.stops {
             platform_posts(stops,b,|key|{
                 #[cfg(feature="rapier-physics")]
-                {Ok(self.stream.stop_post_pose(u64::from(self.epoch),self.physics,key)?.is_some())}
+                {Ok(self.stream.stop_post_pose(u64::from(self.epoch),self.physics,key)?.is_some_and(|m|m.delta.is_some()))}
                 #[cfg(not(feature="rapier-physics"))]
                 {let _=key; Ok(false)}
             },visit)?;

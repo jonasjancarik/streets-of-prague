@@ -37,7 +37,7 @@ pub fn update(
             {
                 continue;
             }
-            let height = world.height(stop.x, stop.y);
+            let height = sop_core::support::guess(world,stop.x,stop.y).1;
             ensure!(height.is_finite(), "nonfinite actual stop height");
             poses[count] = Instance {
                 key: sign.key,

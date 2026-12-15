@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R553 Place transit signs on the Source street surface (15 Dec 2026)
+
+Metro entrance, bus and tram sign placement now follows untracked heightAt. A reachable low bridge or blocked base selects the lowest bridge, while an open street beneath a high deck keeps its own terrain. The physical case and its rendering share the original rest point through detachment. Tests cover multiple levels, the exact 1.5 m boundary, changed ground, displaced keys and two actual stop impacts. This vertical correction makes no claim about the separate horizontal Metro entrance overlaps.
+
 ## R552 Stream the actual fast passenger route (15 Dec 2026)
 
 Taxi, tram and bus fast travel now contribute their existing 60 m readiness probes to optional CPU tile demand. At 20 m/s the check reaches 480 m around bends, beyond the former 240 m taxi and 180 m tram hints. The bus host previously contributed only a spawn point here. The first blocked tile gets an immediate demand refresh. Repeated probes coalesce, preserving required actor, GPU and support roles. Speculative retention is bounded independently of readiness and never suppresses a probe. No change to world speed, RNG, contacts or readiness decisions. Live long rides and streaming cost remain open.

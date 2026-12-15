@@ -475,7 +475,7 @@ impl Streaming {
         self.road_signs.retire_for_held_start(epoch)?;
         Ok(())
     }
-    pub fn stop_post_pose(&self,epoch:u64,physics:&crate::native_physics_main::State,key:u32)->Result<Option<[[f32;4];4]>>{
+    pub fn stop_post_pose(&self,epoch:u64,physics:&crate::native_physics_main::State,key:u32)->Result<Option<crate::native_stop_bank::Mount>>{
         self.road_signs.stop_pose(epoch,physics,key)
     }
     pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{let mut status=self.road_signs.status(&self.cache,renderer);status["recurring_overlap_bytes"]=serde_json::json!(self.sign_gpu_overlap);status["actor_gpu_wait_bytes"]=serde_json::json!(self.required_sign_gpu_wait);status["reserved_actor_gpu_bytes"]=serde_json::json!(self.reserved_sign_gpu.as_ref().map(sop_world::streaming::TemporaryGpu::bytes));status}

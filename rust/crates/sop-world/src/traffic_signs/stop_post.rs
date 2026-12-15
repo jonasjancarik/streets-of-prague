@@ -58,8 +58,10 @@ impl Post {
                 && angle.is_finite(),
             "stop post owner bounds"
         );
-        let z = world.ground(x, y);
-        ensure!(z.is_finite(), "stop sign real terrain");
+        // Source sync passes untracked ground(x,y), i.e. heightAt,
+        // which may select the lowest reachable deck above terrain.
+        let z = sop_core::support::guess(world.as_ref(), x, y).1;
+        ensure!(z.is_finite(), "stop sign real surface");
         let root = [x, z, -y];
         let bounds = street_bounds(template, root, angle);
         let source = if (key as usize) < bank.bus_count() {

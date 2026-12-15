@@ -21,12 +21,29 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+/// The retained mounting point outlives the source tile while a case
+/// falls. Its rigid delta is relative to that original rest transform.
+#[derive(Clone, Copy)]
+pub(crate) struct Mount {
+    pub root:[f64;3],
+    pub delta:Option<[[f32;4];4]>,
+}
+fn case_matrix(world:&impl Ground,point:[f64;2],mount:Option<Mount>)->Result<[[f64;4];4]> {
+    let [x,y]=point;
+    let [east,h,south]=mount.map_or_else(||[x,sop_core::support::guess(world,x,y).1,-y],|m|m.root);
+    ensure!(east==x && south== -y && h.is_finite(),"actual stop mounting point");
+    let mut root=glam::DMat4::from_translation(glam::dvec3(x,h,-y));
+    if let Some(delta)=mount.and_then(|m|m.delta) {
+        root=glam::Mat4::from_cols_array_2d(&delta).as_dmat4()*root;
+    }
+    Ok(root.to_cols_array_2d())
+}
 #[derive(Clone,Copy)]
 pub(crate) struct Sites<'a> {
     view: StopView,
     pub(crate) buses: &'a Prepared,
     pub(crate) trams: &'a [crate::native_stop_waiting::TramSign],
-    delta: &'a dyn Fn(u32)->Result<Option<[[f32;4];4]>>,
+    delta: &'a dyn Fn(u32)->Result<Option<Mount>>,
 }
 struct Site { x:f64, y:f64, angle:f64, placed:bool }
 #[cfg(not(target_arch="wasm32"))]
@@ -584,7 +601,7 @@ impl Runtime {
         dt: f64,
         view: StopView,
         trams: &[crate::native_stop_waiting::TramSign],
-        delta: &dyn Fn(u32)->Result<Option<[[f32;4];4]>>,
+        delta: &dyn Fn(u32)->Result<Option<Mount>>,
     ) -> Result<()> {
         ensure!(
             self.bank.catalog == catalog && self.bank.bus_count() == p.stops.stops.len(),
@@ -679,19 +696,14 @@ impl Runtime {
             {
                 self.status.missing_prints += 1;
             }
-            let height = world.height(s.x, s.y);
-            ensure!(height.is_finite(), "actual stop support height");
+            let root=case_matrix(world,[s.x,s.y],(p.delta)(rec.key)?)?;
             self.bindings.push(Binding {
                 key: rec.key,
                 label,
                 printed,
             });
             if rec.key as usize >= p.buses.stops.stops.len() {self.status.tram_visible+=1;}
-            let mut root=glam::DMat4::from_translation(glam::dvec3(s.x,height,-s.y));
-            if let Some(delta)=(p.delta)(rec.key)? {
-                root=glam::Mat4::from_cols_array_2d(&delta).as_dmat4()*root;
-            }
-            self.instances.push(Instance {key:rec.key,root:root.to_cols_array_2d(),angle:s.angle});
+            self.instances.push(Instance {key:rec.key,root,angle:s.angle});
         }
         r.update_stop_bank(
             &self.bank,
@@ -725,6 +737,28 @@ impl Drop for Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stop_mount_uses_source_height_at_and_keeps_the_rest_frame_after_impact() {
+        struct Deck(bool,f64);
+        impl Ground for Deck {
+            fn height(&self,_:f64,_:f64)->f64{10.}
+            fn solid(&self,_:f64,_:f64)->bool{self.0}
+            fn each_level(&self,_:f64,_:f64,visit:&mut dyn FnMut(i32,f64)){
+                visit(-1,5.);
+                visit(2,20.);
+                visit(1,self.1);
+            }
+        }
+        let point=[15.,7.];
+        for (blocked,level,expected) in [(true,14.,14.),(false,14.,10.),(false,11.49,11.49),(false,11.5,10.)] {
+            let pose=case_matrix(&Deck(blocked,level),point,None).unwrap();
+            assert_eq!(pose[3],[15.,expected,-7.,1.]);
+        }
+        let mount=Mount{root:[15.,14.,-7.],delta:Some(glam::Mat4::from_translation(glam::vec3(2.,-1.,3.)).to_cols_array_2d())};
+        let world=Deck(false,20.);
+        assert_eq!(case_matrix(&world,point,Some(mount)).unwrap()[3],[17.,13.,-4.,1.]);
+        assert!(case_matrix(&world,[15.,8.],Some(mount)).is_err());
+    }
     #[test]
     fn retired_work_pins_slot_until_ack_and_releases_cancelled_credit() {
         let cache = Cache::<PreparedTile>::new(Default::default()).unwrap();

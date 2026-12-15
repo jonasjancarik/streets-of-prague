@@ -240,7 +240,7 @@ impl State {
                     sop_core::support::untracked_cell(world, x, y)
                 }
             },
-            |x, y| world.ready(x, y).then(|| world.height(x, y)),
+            |x, y| world.ready(x, y).then(|| sop_core::support::guess(world,x,y).1),
         )?;
         for (i, row) in self.placement.rows().iter().enumerate() {
             if !row.shown {
