@@ -566,12 +566,19 @@ impl Renderer {
                 label: Some("actual standing signal materials"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let (pipelines, workers) = crate::antialiasing::street_variants::prepare(self, |lod| {
-            std::array::from_fn(|role| {
-                pipeline(self, &module, &layout, lod == 1, role, scene.sample_count())
-            })
-        }, crate::antialiasing::street_variants::pop);
-        let cues=std::array::from_fn(|role|cue_pipeline(self,&module,&layout,role,scene.sample_count()));
+        // Keep the probe's two groups of five followed by both cues, but
+        // schedule individual materials so a slow role cannot pin a group.
+        use crate::antialiasing::street_variants;
+        let ([a, b, c, d, e, f, g, h, i, j, k, l], workers) =
+            street_variants::prepare(self, |slot| {
+                if slot < 10 {
+                    pipeline(self, &module, &layout, slot >= 5, slot % 5, scene.sample_count())
+                } else {
+                    cue_pipeline(self, &module, &layout, slot - 10, scene.sample_count())
+                }
+            }, street_variants::pop);
+        let pipelines = [[a, b, c, d, e], [f, g, h, i, j]];
+        let cues = [k, l];
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let submission = self.queue.submit([encoder.finish()]);

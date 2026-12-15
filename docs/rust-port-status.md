@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R632 Batch stop, metro, signal and police lighting pipeline preparation (15 Dec 2026)
+
+R626 fixed High Lidická CPU trace measured 484 ms preparing stop signs and 764 ms preparing police cars inclusive of beacon work. Signal materials now schedule 12 individual slots instead of two serial groups and two serial cues. Stop signs, metro markers, tunnel/train/earth and police LED/halo use the existing bounded DX12 workers. Other backends and wasm retain serial preparation. Both legacy and Source banks, probe ordering, queue acknowledgements and device checks stay in place.
+
+16 focused renderer tests and strict native and shared wasm checks passed. Matched startup timing, actual device publication, profile change and recovery remain pending. No measured improvement or gate credit yet.
+
 ## R631 Follow trimmed route legs through Anděl in ordinary physical traffic (15 Dec 2026)
 
 In R626 Anděl (1797345905459-13684), SUV 10:g1 was already stopped at full lock before boarding. The cab subsequently queued. Source traffic.ts advances by speed and places the car directly. The shared segment projection alone does not establish a Source stall. The physical adapter now compares the trimmed head and adjacent leg for ordinary traffic as it already did for hired cabs. Rear reference, route choice, RNG ownership, controls and Rapier movement stay in place.

@@ -332,38 +332,29 @@ async fn prepare(context:crate::metro_prepare::Preparation,source:&PreparedMetro
                 label: Some("Source underground earth/tunnel/train"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             },context.shadows);
-        let tunnel = pipeline(
-            &context.device,
-            &module,
-            &layout,
-            "vs_tunnel",
-            "fs_tunnel",
-            scene.samples,
-            false,
-        );
-        let train = pipeline(
-            &context.device,
-            &module,
-            &layout,
-            "vs_train",
-            "fs_tunnel",
-            scene.samples,
-            false,
-        );
-        let earth_pipeline = pipeline(
-            &context.device,
-            &module,
-            &layout,
-            "vs_earth",
-            "fs_earth",
-            scene.samples,
-            true,
+        use crate::antialiasing::street_variants;
+        let ([tunnel, train, earth_pipeline], workers) = street_variants::prepare_on(
+            &context.adapter, &context.device,
+            |slot| {
+                let (vs, fs, earth) = [
+                    ("vs_tunnel", "fs_tunnel", false),
+                    ("vs_train", "fs_tunnel", false),
+                    ("vs_earth", "fs_earth", true),
+                ][slot];
+                pipeline(&context.device, &module, &layout, vs, fs, scene.samples, earth)
+            },
+            street_variants::pop,
         );
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = context.queue.submit([]);
         context.acknowledged(submission,"Metro GPU preparation").await?;
-        if let Some(e) = validation.await.or(oom.await) {
+        let validation = validation.await;
+        let oom = oom.await;
+        for check in workers {
+            check.await?;
+        }
+        if let Some(e) = validation.or(oom) {
             anyhow::bail!("Metro GPU preparation: {e}");
         }
         context.loss

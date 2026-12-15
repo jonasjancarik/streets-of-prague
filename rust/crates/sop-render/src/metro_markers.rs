@@ -657,12 +657,19 @@ impl MetroMarkersRequest {
                     label: Some("actual MetroMarker material families"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
                 },context.shadows);
-            std::array::from_fn(|role| {
-                pipeline(&context.device,context.format,&module,&layout,role,shared.is_some(),samples)
-            })
+            use crate::antialiasing::street_variants;
+            street_variants::prepare_on(
+                &context.adapter, &context.device,
+                |role| pipeline(&context.device,context.format,&module,&layout,role,shared.is_some(),samples),
+                street_variants::pop,
+            )
         };
-        let legacy = make(legacy_code, None, 1);
-        let pipelines = source_code.map(|code| make(code, shared, scene.as_ref().unwrap().samples));
+        let (legacy, mut workers) = make(legacy_code, None, 1);
+        let pipelines = source_code.map(|code| {
+            let (bank, checks) = make(code, shared, scene.as_ref().unwrap().samples);
+            workers.extend(checks);
+            bank
+        });
         context.loss
             .poll_and_check(&context.device, &context.lighting)?;
         let submission = context.queue.submit([encoder.finish()]);
@@ -671,6 +678,9 @@ impl MetroMarkersRequest {
         context.acknowledged(submission,"complete MetroMarker GPU preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for check in workers {
+            check.await?;
+        }
         context.loss
             .poll_and_check(&context.device, &context.lighting)?;
         if let Some(e) = validation.or(oom) {

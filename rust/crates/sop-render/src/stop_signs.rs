@@ -728,12 +728,19 @@ impl Preparation{
                     label: Some("actual StopSign material families"),
                     source: wgpu::ShaderSource::Wgsl(code.into()),
                 },self.shadows);
-            std::array::from_fn(|role| {
-                pipeline(self, &module, &layout, role, shared.is_some(), samples)
-            })
+            use crate::antialiasing::street_variants;
+            street_variants::prepare_on(
+                &self.adapter, &self.device,
+                |role| pipeline(self, &module, &layout, role, shared.is_some(), samples),
+                street_variants::pop,
+            )
         };
-        let legacy = make(legacy_code, None, 1);
-        let pipelines = source_code.map(|code| make(code, shared, scene.as_ref().unwrap().samples));
+        let (legacy, mut workers) = make(legacy_code, None, 1);
+        let pipelines = source_code.map(|code| {
+            let (bank, checks) = make(code, shared, scene.as_ref().unwrap().samples);
+            workers.extend(checks);
+            bank
+        });
         self.loss
             .poll_and_check(&self.device, &self.lighting)?;
         let submission = self.queue.submit([encoder.finish()]);
@@ -742,6 +749,9 @@ impl Preparation{
         self.acknowledged(submission,"complete StopSign GPU acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for check in workers {
+            check.await?;
+        }
         self.loss
             .poll_and_check(&self.device, &self.lighting)?;
         if let Some(e) = validation.or(oom) {

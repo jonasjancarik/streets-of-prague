@@ -12,6 +12,7 @@ pub(crate) struct Scene {
     pub samples:u32,
 }
 pub(crate) struct Preparation {
+    pub adapter:wgpu::Adapter,
     pub device:wgpu::Device,
     pub queue:wgpu::Queue,
     pub loss:crate::device_loss::DeviceLossState,
@@ -39,7 +40,7 @@ impl Preparation {
                 r.shared_lighting.as_ref().context("Metro actual lighting layout")?.layout().clone()
             })
         }).transpose()?;
-        Ok(Self{device:r.device.clone(),queue:r.queue.clone(),loss:r.device_loss.clone(),lighting:r.lighting_owner.clone(),renderer:r.hatch_owner.clone(),generation:r.source_generation,scene,shared,camera:r.camera_layout.clone(),format:r.format,filtering:r.texture_filtering,shadows:r.shadow_quality()})
+        Ok(Self{adapter:r.adapter.clone(),device:r.device.clone(),queue:r.queue.clone(),loss:r.device_loss.clone(),lighting:r.lighting_owner.clone(),renderer:r.hatch_owner.clone(),generation:r.source_generation,scene,shared,camera:r.camera_layout.clone(),format:r.format,filtering:r.texture_filtering,shadows:r.shadow_quality()})
     }
     pub async fn acknowledged(&self,submission:wgpu::SubmissionIndex,label:&str)->Result<()>{
         crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.loss,&self.lighting,std::time::Duration::from_secs(30),label).await
