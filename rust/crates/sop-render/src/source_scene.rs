@@ -2204,6 +2204,7 @@ impl Renderer {
                     pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
                 }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
+                let mut first_instance = 0u32;
                 for page in self.pages.values().filter(|p|p.renderable()) {
                     for chunk in &page.chunks {
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
@@ -2229,12 +2230,13 @@ impl Renderer {
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                         let state = (chunk.material, double);
                         if state != material_state {
+                            first_instance = 0;
                             if let sop_world::MaterialFamily::Passage(finish)=chunk.material{passages.context("passage material frame unavailable")?.bind(&mut pass,finish);}
                             else if chunk.material==sop_world::MaterialFamily::CharlesStone&&packet.charles_stone.is_some_and(|i|i.street){self.charles_stone.as_ref().unwrap().bind(&mut pass,double,source.samples,ground_bind.context("Charles actual ground hook")?);}
                             else if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,double,chunk.material==sop_world::MaterialFamily::AreaSetts);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint) && let Some((kit,_))=asphalt{
-                                kit.bind_for(&mut pass,double,chunk.material);
+                                first_instance = kit.bind_for(&mut pass,double,chunk.material);
                             } else if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit) {
                                 pass.set_pipeline(if matches!(chunk.material,sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::AreaFlatLit){&source.area_world[usize::from(double)]}else{&source.world[usize::from(double)]});
                                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2254,7 +2256,7 @@ impl Renderer {
                         }
                         pass.set_vertex_buffer(0, chunk.vertices());
                         pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..chunk.count, 0, 0..1);
+                        pass.draw_indexed(0..chunk.count, 0, first_instance..first_instance+1);
                         stats.world_draws += 1;
                         if chunk.material==sop_world::MaterialFamily::KerbStone{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.kerb_stone_draws+=1;stats.kerb_stone_triangles+=u64::from(chunk.count)/3;}else{stats.kerb_stone_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::GraniteTread{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.granite_tread_draws+=1;stats.granite_tread_triangles+=u64::from(chunk.count)/3;}else{stats.granite_tread_fallback_draws+=1;}}

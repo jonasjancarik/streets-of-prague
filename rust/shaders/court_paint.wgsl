@@ -8,6 +8,11 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
  let p=position+vec3(offset.x,0.,offset.y)*(max(1.,1.6*pixel/width)-1.);
  o.world=p;o.normal=normal;o.color=colour;o.clip=camera.view_projection*vec4(p,1.);o.view_depth=o.clip.w;return o;
 }
+// Direct indexed draws retain their order and original 44-byte vertices.
+@vertex fn vs_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>,@builtin(instance_index) kind:u32)->Output{
+ let width=array<f32,5>(.12,.5,.13,.15,1.)[kind];
+ return paint_vertex(p,n,c,select(offset,vec2(0.),kind==4u),width);
+}
 @vertex fn vs_court(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.12);}
 @vertex fn vs_zebra(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.5);}
 @vertex fn vs_lane_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.13);}

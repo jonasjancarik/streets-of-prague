@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R704 Share native road paint pipelines across five Source widths (16 Dec 2026)
+
+R694 fixed High and Auto spent 1391/871 ms in gpu_asphalt including ground relief. Court, crossing, lane, parking and arrow markings now select their Source expansion with the first instance of the same single indexed draw. The native asphalt bank falls from 24 to 16 pipelines, preserving both cull modes, bias, MSAA recipes, fragment shading, geometry and draw order. Browser retains specialized entries.
+
+DX12 FXC rendered all five specialized and combined vertex paths with the actual 44-byte layout. The five nonempty, distinct reference rasters each matched exactly. Seven other renderer and four land-use cases passed. The separate mip test was not rerun. Strict native and wasm passed. Startup savings, street and overhead views, weather and live sample changes await integrated verification.
+
 ## R703 Centre crossing glows and upload only changed signal poses (16 Dec 2026)
 
 signals.ts places the overhead crossing glow at the lamp instance translation. The forward 0.21 m belongs only to lens geometry. Correct the cue, retain physical pole transforms and upload one contiguous range of changed 96-byte poses. Identical stationary packets skip that write. Camera changes, cohort order, retirement and reappearance compare packed bytes. The profiler counts uniform and pose writes independently.

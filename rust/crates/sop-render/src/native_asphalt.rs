@@ -1,6 +1,8 @@
 //! Retained Source asphalt kit. No geometry, support, physics or simulation owner.
 crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod paint_tests;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
@@ -82,11 +84,34 @@ pub fn shader() -> Result<String> {
 }
 pub const GPU_BYTES: u64 = assets::GPU_BYTES + 48;
 pub const PREPARATION_BYTES: u64 = 16 * 1024 * 1024;
+// The native paint families share fragment, depth bias and vertex layout.
+// Select width with first_instance on the original single indexed draw.
+// Retain the browser's original zero-based draws and specialized entries.
+const COMBINED: bool = !cfg!(target_arch = "wasm32");
+const PIPELINES: usize = if COMBINED { 16 } else { 24 };
+fn material_slot(family: sop_world::MaterialFamily) -> (usize,u32) {
+    use sop_world::MaterialFamily::*;
+    let paint = |original, instance| if COMBINED { (6,instance) } else { (original,0) };
+    match family {
+        AreaAsphalt => (2,0),
+        ShelteredAsphalt => (4,0),
+        CourtPaint => paint(6,0),
+        ZebraPaint => paint(8,1),
+        TactileStuds => (if COMBINED {8} else {10},0),
+        TactileRibs => (if COMBINED {10} else {12},0),
+        LanePaint => paint(14,2),
+        ParkingPaint => paint(16,3),
+        ArrowPaint => paint(18,4),
+        GraniteTread => (if COMBINED {12} else {20},0),
+        KerbStone => (if COMBINED {14} else {22},0),
+        _ => (0,0),
+    }
+}
 pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: [crate::antialiasing::Pipeline; 24],
+    pipeline: [crate::antialiasing::Pipeline; PIPELINES],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
@@ -118,25 +143,11 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'a>,
         double: bool,
         family: sop_world::MaterialFamily,
-    ) {
-        pass.set_pipeline(
-            &self.pipeline[usize::from(double)
-                + match family {
-                    sop_world::MaterialFamily::KerbStone=>22,
-                    sop_world::MaterialFamily::GraniteTread=>20,
-                    sop_world::MaterialFamily::LanePaint=>14,
-                    sop_world::MaterialFamily::ParkingPaint=>16,
-                    sop_world::MaterialFamily::ArrowPaint=>18,
-                    sop_world::MaterialFamily::ZebraPaint => 8,
-                    sop_world::MaterialFamily::TactileStuds => 10,
-                    sop_world::MaterialFamily::TactileRibs => 12,
-                    sop_world::MaterialFamily::CourtPaint => 6,
-                    sop_world::MaterialFamily::AreaAsphalt => 2,
-                    sop_world::MaterialFamily::ShelteredAsphalt => 4,
-                    _ => 0,
-                }],
-        );
+    ) -> u32 {
+        let (slot, instance) = material_slot(family);
+        pass.set_pipeline(&self.pipeline[slot + usize::from(double)]);
         pass.set_bind_group(1, &self.bind, &[]);
+        instance
     }
 }
 impl crate::Renderer {
@@ -321,7 +332,10 @@ impl crate::Renderer {
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let court_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
         use crate::antialiasing::street_variants;
-        let (pipeline, worker) = street_variants::prepare(self, |i| {
+        let (pipeline, worker) = street_variants::prepare(self, |slot| {
+            let i = if COMBINED {
+                match slot { 0..=7 => slot, 8..=11 => slot+2, _ => slot+8 }
+            } else { slot };
             let double = i % 2 == 1;
             let kerb=i>=22;let tread=i>=20;let court=i>=6&&!tread;
             let area = i == 2 || i == 3 || court;
@@ -331,7 +345,7 @@ impl crate::Renderer {
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(if tread{"vs_granite_tread"}else if i>=18{"vs_arrow"}else if i>=16{"vs_parking_paint"}else if i>=14{"vs_lane_paint"}else if i>=10{"vs_tactile"}else if i>=8{"vs_zebra"}else if court{"vs_court"}else{"vs_main"}),
+                        entry_point: Some(if COMBINED && matches!(i,6|7){"vs_paint"}else if tread{"vs_granite_tread"}else if i>=18{"vs_arrow"}else if i>=16{"vs_parking_paint"}else if i>=14{"vs_lane_paint"}else if i>=10{"vs_tactile"}else if i>=8{"vs_zebra"}else if court{"vs_court"}else{"vs_main"}),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: 44,
