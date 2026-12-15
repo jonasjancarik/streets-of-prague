@@ -637,7 +637,7 @@ pub(super) fn contact(
 ) -> Result<Option<sop_core::driving::motion::Impact>, Error> {
     let pole = of(prop).ok_or(Error::ForeignSource)?;
     let scale = super::r2::impact_scale(car);
-    if let Some(speed) = prop.pending_fixing.filter(|_| prop.pending_fixing_by == by) {
+    if let Some((speed, _)) = prop.pending_fixing.filter(|_| prop.pending_fixing_by == by) {
         let point = pole.ground_origin();
         prop.pending_fixing = None;
         prop.heard_step = Some(sequence);

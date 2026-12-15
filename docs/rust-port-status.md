@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R640 Keep furniture damage and sound on the tick a fixing breaks (15 Dec 2026)
+
+Source looseFurniture.ts calls loosen at the qualifying touch and posts.ts charges damage when a fixing gives. Native boards, bins and benches could instead leave a broken fixing pending for a later collision when Rapier resolved a simultaneous obstacle with zero impulse on the furniture. Retain the real standing witness for its winning body only. Prefer solved data when present, otherwise report the actual point, normal, closing speed and zero impulse. No added shove, spin draw or second knock.
+
+A bumper meeting a barrier and a bin in one solve reverses with zero impulse on the bin pair. The genuine Újezd bin now charges damage, sound and seven pieces once on that tick, rejects an unrelated owner and cannot replay. Sixteen physical checks and eight native checks passed, including real Prague 52_61 configuration in both modes. Current Prague host aggregate uses 19,905,340 of 20,971,520 bytes. Strict native and shared wasm passed. Full-player destruction and recovery remain open.
+
 ## R639 Filter disjoint street objects and reuse Rapier’s solved contact graph (15 Dec 2026)
 
 Before the solve, bound each rotated collider at its current parent transform and keep the prediction margin on both sides. Only disjoint horizontal bounds skip the original fixing witness. Afterward each chassis reads Rapier’s actual contact neighbours into a 64-bit filter. Slot aliases fall through to the exact handle query. Pending fixing notices still run without a solver pair. No body, simulation step, or event ordering change. The additional 35,968 bytes are prepaid. Prague’s production union uses 19,660,172 of 19,922,944 record bytes.

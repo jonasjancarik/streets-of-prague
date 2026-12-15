@@ -1116,7 +1116,7 @@ impl Scene {
                     if matches!(prop.source,PropSource::Sign(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::sign_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Lamp(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::lamp_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Pole(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::wire_poles::detach(&mut self.backend,prop,body,speed,normal)?;}else{self.backend.detach(prop.body);prop.detached=true;}
                     self.backend.car_spin(prop,speed)?;
                     prop.heard_step=Some(self.steps+1);
-                    prop.pending_fixing = Some(speed);
+                    prop.pending_fixing = Some((speed,backend::Contact{point,normal}));
                     prop.pending_fixing_by = by;
                     if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
                 }

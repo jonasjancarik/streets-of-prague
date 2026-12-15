@@ -437,12 +437,14 @@ pub(super) fn contact(
     b: super::prop_impacts::Motion,
     sequence: u64,
 ) -> Result<Option<sop_core::driving::motion::Impact>, Error> {
-    let Some(hit) = super::prop_impacts::solved(backend, chassis, prop.body, a, b)? else {
+    let pair = super::prop_impacts::solved(backend, chassis, prop.body, a, b)?;
+    let Some(hit) = super::prop_impacts::furniture_hit(pair, prop, by) else {
         return Ok(None);
     };
     let fixing = prop
         .pending_fixing
         .filter(|_| prop.pending_fixing_by == by)
+        .map(|p| p.0)
         .or_else(|| (!prop.detached && hit.closing > TOUGH).then_some(hit.closing));
     if let Some(speed) = fixing {
         // A pre-solve release already owns its handle, identity and spin.

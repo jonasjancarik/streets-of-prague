@@ -1,4 +1,4 @@
-//! Source bin rules on genuine solved pairs in the one Scene. No response solver.
+//! Source furniture rules on Rapier fixing witnesses and solved pairs. No response solver.
 use super::{
     Error, Prop,
     backend::{Backend, Body},
@@ -198,6 +198,33 @@ pub(super) fn solved(
     }
     Ok(Some(out))
 }
+/// Source loosen() and post hits charge the broken fixing at contact.
+/// A simultaneous impact can leave this pair with no positive impulse.
+/// Keep the real pre-step witness in that case, never infer momentum.
+pub(super) struct FurnitureHit {
+    pub point: Vector,
+    pub normal: Vector,
+    pub impulse: Vector,
+    pub closing: f64,
+}
+pub(super) fn furniture_hit(
+    solved: Option<Solved>,
+    prop: &Prop,
+    by: Option<sop_core::city_identity::CityActorId>,
+) -> Option<FurnitureHit> {
+    if let Some(hit) = solved {
+        return Some(FurnitureHit {
+            point: hit.point, normal: hit.normal, impulse: hit.impulse, closing: hit.closing,
+        });
+    }
+    let (closing, witness) = prop.pending_fixing.filter(|_| prop.pending_fixing_by == by)?;
+    Some(FurnitureHit {
+        point: Vector::from_array(witness.point),
+        normal: Vector::from_array(witness.normal),
+        impulse: Vector::ZERO,
+        closing,
+    })
+}
 pub(super) struct Effects {
     records: Box<[Option<Receipt>]>,
     len: usize,
@@ -371,11 +398,11 @@ pub(super) struct Applied { pub receipt:Receipt, pub wall:Option<sop_core::drivi
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core::city_identity::CityActorId>,car:&mut Car,chassis:Body,am:Motion,bm:Motion,sequence:u64)->Result<Option<Applied>,Error>{
         let row=prop.row.ok_or(Error::ForeignSource)?;
-        let Some(hit) = solved(b, chassis, prop.body, am, bm)? else {
+        let Some(hit) = furniture_hit(solved(b, chassis, prop.body, am, bm)?, prop, source) else {
             return Ok(None);
         };
         let fallback = !prop.detached && hit.closing>prop.tough();
-        let fixing = prop.pending_fixing.filter(|_|prop.pending_fixing_by==source)
+        let fixing = prop.pending_fixing.filter(|_|prop.pending_fixing_by==source).map(|p|p.0)
             .or_else(|| fallback.then_some(hit.closing));
         let (rule, damage, dent_force, heard, notice) = if let Some(speed) = fixing {
             if fallback {
@@ -659,4 +686,49 @@ pub(super) fn exercise_pair_fixture(
         car.damage, initial_damage,
         "detached Source against does not invent scalar damage"
     );
+
+    // A broad barrier catches one side of the bumper as the other
+    // releases a bin. Rapier resolves the barrier first on this fixture.
+    let mut b = Backend::new();
+    b.world.gravity = Vector::ZERO;
+    let mut car = Car::new(0., 0., 0.);
+    let front = d.length / 2.;
+    let (body, collider) = b.world.insert(
+        RigidBodyBuilder::dynamic().linvel(Vector::new(6., 0., 0.)),
+        ColliderBuilder::cuboid(front, d.height / 2., d.width / 2.).mass(car.mass()),
+    );
+    let chassis = Body { body, collider };
+    let _barrier = b.world.insert(
+        RigidBodyBuilder::fixed().translation(Vector::new(front + 0.499, 0., -0.75)),
+        ColliderBuilder::cuboid(0.5, 1., 1.).restitution(0.8),
+    );
+    let bin = b.insert_bin(half, [front + half[0] - 0.001, 0., 0.3 + half[2]], [0., 0., 0., 1.]);
+    let witness = b.standing_contact(chassis, bin).unwrap().unwrap();
+    let am = Motion::sample(&b, chassis).unwrap();
+    let speed = am.velocity.dot(Vector::from_array(witness.normal));
+    assert!(speed > prop.tough());
+    let mut prop = Prop {
+        body: bin, detached: true, spills: 0, spill_level: None,
+        heard_step: Some(1), pending_fixing: Some((speed, witness)),
+        ..prop
+    };
+    b.detach(bin);
+    b.car_spin(&prop, speed).unwrap();
+    let bm = Motion::sample(&b, bin).unwrap();
+    b.step();
+    assert!(b.world.bodies[body].linvel().x < 0.);
+    assert!(solved(&b, chassis, bin, am, bm).unwrap().is_none());
+    let budget = sop_core::network::GraphBudget::new(Default::default());
+    let ids = sop_core::city_identity::CityIds::new(&budget, 1).unwrap();
+    let other = ids.allocate().unwrap();
+    assert!(furniture_hit(None, &prop, Some(other.id())).is_none());
+    let effect = apply_contact(&mut b, &mut prop, None, &mut car, chassis, am, bm, 1)
+        .unwrap().expect("broken fixing belongs to this tick");
+    let r = effect.receipt;
+    assert!(r.rule.detachment() && r.notice.is_some() && !r.first_fixed_response);
+    assert_eq!((r.point, r.normal), (witness.point, witness.normal));
+    assert_eq!(r.impulse_to_prop, [0.; 3]);
+    assert_eq!(r.spill, 7);
+    assert!(r.damage > 0. && prop.pending_fixing.is_none());
+    assert!(apply_contact(&mut b, &mut prop, None, &mut car, chassis, am, bm, 1).unwrap().is_none());
 }

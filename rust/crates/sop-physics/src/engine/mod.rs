@@ -180,7 +180,7 @@ struct Prop {
     // Source looseFurniture stores the level of the person or car that
     // dislodged the piece, including for a later spill on landing.
     spill_level: Option<i32>,
-    pending_fixing: Option<f64>,
+    pending_fixing: Option<(f64, backend::Contact)>,
     pending_fixing_by:Option<sop_core::city_identity::CityActorId>,
     source: PropSource,
 }
