@@ -10133,6 +10133,7 @@ impl App {
                 flight: g.walker.flight.map(|f| f.open),
                 speed_kmh: native_game_hud::road_speed(c),
                 lane_assist: self.lane_assist.hint(),
+                fire_engine:g.driving && self.options.fire_brigade && sop_core::traffic::CityVehicle::supported_fire_body(&g.car),
                 beacon:(g.driving&&(sop_core::traffic::CityVehicle::supported_police_body(&g.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&g.car)||sop_core::traffic::CityVehicle::supported_fire_body(&g.car))).then(||g.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)),
                 enter_vehicle: self.options.cycles,
                 offer: if g.driving && c.overturned() {

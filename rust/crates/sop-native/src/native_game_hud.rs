@@ -193,7 +193,7 @@ impl FootPrompt {
         let cs = lang == Lang::Cs;
         let t = |en, cz| if cs { cz } else { en };
         match self {
-            Self::Overturned(true) => t("OVERTURNED", "PŘEVRÁCENO"),
+            Self::Overturned(true) => "",
             Self::Overturned(false) => t("E GET OUT - OVERTURNED", "E VYSTOUPIT - PŘEVRÁCENO"),
             Self::Car => t("E GET IN", "E NASTOUPIT"),
             Self::Cycle => t("E GET ON", "E NASEDNOUT"),
@@ -232,6 +232,7 @@ pub struct Input<'a> {
     /// Actual last controller output: source speed limit and latched turn.
     pub lane_assist: Option<(f64, i8)>,
     pub beacon:Option<sop_core::driving::Beacon>,
+    pub fire_engine: bool,
     pub enter_vehicle: bool,
     pub offer: Option<FootPrompt>,
     /// Actual host readiness for ordinary J jobs. False preserves the base HUD.
@@ -324,6 +325,7 @@ struct Key {
     speed: Number,
     lane_assist: Option<(Number, i8)>,
     beacon:Option<sop_core::driving::Beacon>,
+    fire_engine: bool,
     enter_vehicle: bool,
     offer: Option<FootPrompt>,
     jobs_available: bool,
@@ -435,7 +437,7 @@ impl State {
             // live status and the independently clickable shortcut spans.
             match (k.flight,k.offer) {
                 (Some(false),_)=>self.picture[1].push_str(t("TAP JUMP TO OPEN YOUR PARACHUTE","KLEPNUTÍM NA SKOK OTEVŘEŠ PADÁK")),
-                (_,Some(FootPrompt::Overturned(_)))=>self.picture[1].push_str(t("OVERTURNED","PŘEVRÁCENO")),
+                (_,Some(FootPrompt::Overturned(false)))=>self.picture[1].push_str(t("OVERTURNED","PŘEVRÁCENO")),
                 (_,Some(FootPrompt::Metro(station)))=>write!(self.picture[1],"METRO {station}").unwrap(),
                 _=>{}
             }
@@ -470,7 +472,12 @@ impl State {
         });
         if !touch && let Some(beacon)=k.beacon && !matches!(k.offer,Some(FootPrompt::Overturned(_))) {
             self.picture[1].clear();
-            self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
+            self.picture[1].push_str(t("E EXIT","E VYSTOUPIT"));
+            if k.fire_engine && k.lane_assist.is_none() && k.phase==Phase::Active {
+                self.picture[1].push_str(if pad { "  RB " } else { "  F " });
+                self.picture[1].push_str(t("WATER CANNON","VODNÍ DĚLO"));
+            }
+            self.picture[1].push_str(t("  X BLUE LIGHTS: ","  X MAJÁKY: "));
             self.picture[1].push_str(match beacon{sop_core::driving::Beacon::Lights=>t("LIGHTS","SVĚTLA"),sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),sop_core::driving::Beacon::Off=>t("OFF","VYPNUTO")});
         }
         if suggest_assist && k.beacon.is_some(){self.picture[1].push_str(assist_prompt);}
@@ -614,6 +621,7 @@ impl State {
                 .lane_assist
                 .map(|(limit, intent)| (Number::new(limit), intent)),
             beacon:input.beacon,
+            fire_engine:input.actor == Actor::Car && input.fire_engine,
             enter_vehicle: input.enter_vehicle,
             offer: input.offer.filter(|offer| input.phase==Phase::Active && input.flight.is_none()
                 && match offer {
@@ -986,7 +994,7 @@ mod tests {
         let mut state = State::default();
         let mut input = Input {
             lang: Lang::En, area: "Praha", phase: Phase::Active, actor: Actor::Foot,
-            flight: None, speed_kmh: 0., lane_assist: None, beacon: None,
+            flight: None, speed_kmh: 0., lane_assist: None, beacon: None, fire_engine: false,
             enter_vehicle: true, offer: Some(FootPrompt::Cycle), jobs_available: true,
             map_available: true, streaming: true, view: View::Third, audio: Audio::Ready,
             day: 1, hour: 10, minute: 3, rounded_money: 123., hp: None, save: Save::Ready,
@@ -1065,8 +1073,30 @@ mod tests {
         input.actor=Actor::Car;
         input.beacon=Some(sop_core::driving::Beacon::Siren);
         assert!(state.picture_rows(input,true,false)[1].contains("LB ASISTENT"));
+        for lang in [Lang::En, Lang::Cs] {
+            for mode in [sop_core::driving::Beacon::Off,sop_core::driving::Beacon::Lights,sop_core::driving::Beacon::Siren] {
+                let fire = Input{fire_engine:true,beacon:Some(mode),lang,..input};
+                for pad in [false,true] {
+                    let line = &state.picture_rows(fire,pad,false)[1];
+                    assert!(line.contains(if pad {"  RB "} else {"  F "}));
+                    assert!(line.contains(if pad {"  R3 "} else {"  X "}));
+                    assert!(line.ends_with(if lang==Lang::Cs {"ASISTENT"} else {"ASSIST"}),"{line}");
+                    assert!(line.chars().count()<=WIDTH);
+                    let other = Input{fire_engine:false,..fire};
+                    assert!(!state.picture_rows(other,pad,false)[1].contains(if pad {"  RB "} else {"  F "}));
+                }
+                state.touch_hints(true,false);
+                assert!(!state.picture_rows(fire,false,false)[1].contains("  F "));
+                for moving in [true,false] {
+                    let car = Input{offer:Some(FootPrompt::Overturned(moving)),..fire};
+                    let line=&state.picture_rows(car,false,false)[1];
+                    assert_eq!(line.contains(if lang==Lang::Cs {"PŘEVRÁCENO"} else {"OVERTURNED"}),!moving);
+                }
+                state.touch_hints(false,false);
+            }
+        }
         input.offer=Some(FootPrompt::Overturned(true));
-        assert!(state.picture_rows(input,false,false)[1].starts_with("PŘEVRÁCENO"));
+        assert!(!state.picture_rows(input,false,false)[1].contains("PŘEVRÁCENO"));
         input.offer=Some(FootPrompt::Overturned(false));
         assert!(state.picture_rows(input,true,false)[1].starts_with("X VYSTOUPIT - PŘEVRÁCENO"));
     }

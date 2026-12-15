@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R646 Show fire engine controls and wait for rollover settlement (15 Dec 2026)
+
+Source main.ts identifies the fire engine separately from other beacon cars. Restore the on-road water control in both languages and both keyboard and controller layouts. Retain the dedicated touch button and active assistance status. A tumbling vehicle no longer offers the settled rollover message. The exit prompt waits for the physical state.
+
+15 native HUD tests passed with all three beacon settings, cache transitions, two languages, touch, pad and keyboard. Strict compilation passed. Actual service drive and rollover views remain open.
+
 ## R645 Separate overhead facade quality, street reflections and room controls (15 Dec 2026)
 
 Source buildings.ts streetGlassLight follows STRIPS_ON for four glass kinds. Lowest now skips strip sampling. Custom models from above use the street car environment. The R642 overhead bit also suppressed grime on infill and masonry. Use separate flags for grime, rooms and layout, and retain Source stone slope .41 independently of non-stone relief as streetWallNormal does.

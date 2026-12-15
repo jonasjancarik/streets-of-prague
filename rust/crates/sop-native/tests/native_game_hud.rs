@@ -63,7 +63,7 @@ fn input() -> Input<'static> {
         flight: None,
         speed_kmh: 0.,
         lane_assist: None,
-        beacon:None,
+        beacon:None, fire_engine:false,
         enter_vehicle: true,
         offer: None,
         jobs_available: false,
