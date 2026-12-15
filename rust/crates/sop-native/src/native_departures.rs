@@ -297,16 +297,20 @@ impl State {
     }
 
     pub fn turn_page<'a>(&mut self, sign: usize, live: impl Into<LiveRows<'a>>, forward: bool) -> bool {
+        self.page_input(sign, live, if forward { Page::Next } else { Page::Previous })
+    }
+
+    pub fn page_input<'a>(&mut self, sign: usize, live: impl Into<LiveRows<'a>>, action: Page) -> bool {
         let live = live.into();
         let pages = self.calls(sign).iter().filter(|c| !live.shown(c)).count().div_ceil(9 - live.count.min(6));
         if pages < 2 {
             return false;
         }
         let current = self.page.min(pages - 1);
-        self.page = if forward {
-            (current + 1).min(pages - 1)
-        } else {
-            current.saturating_sub(1)
+        self.page = match action {
+            Page::Next => (current + 1).min(pages - 1),
+            Page::Previous => current.saturating_sub(1),
+            Page::Cycle => (current + 1) % pages,
         };
         true
     }
@@ -324,15 +328,15 @@ impl State {
         let size = rows.len() - start;
         let pages = calls.clone().count().div_ceil(size);
         let page = self.page.min(pages.saturating_sub(1));
+        if pages > 1 {
+            let _ = write!(rows[2], "PGUP/PGDN {}/{pages}  ", page + 1);
+        }
         rows[2].push_str(if cs {
             "AUTOBUSY ZE ZASTÁVKY "
         } else {
             "BUSES FROM "
         });
         rows[2].extend(stop.name.chars().take(40));
-        if pages > 1 {
-            let _ = write!(rows[2], "  PGUP/PGDN {}/{pages}", page + 1);
-        }
         if pages == 0 && live.count == 0 {
             rows[3].push_str(if cs {
                 "ZATÍM NEJEDE ŽÁDNÝ AUTOBUS"
@@ -371,6 +375,9 @@ impl State {
         self.revision
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page { Previous, Next, Cycle }
 
 #[cfg(test)]
 mod tests {
@@ -430,15 +437,15 @@ mod tests {
         live.mine[1] = Some(("run-175", at));
         let mut rows: [String; 12] = std::array::from_fn(|_| String::new());
         state.fill_board(0, live, false, &mut rows);
-        assert!(rows[9].starts_with("176 ") && rows[2].ends_with("1/3"));
+        assert!(rows[9].starts_with("176 ") && rows[2].starts_with("PGUP/PGDN 1/3  BUSES FROM "));
         for row in &mut rows { row.clear(); }
         live.mine[5] = Some(("run-176", at));
         state.fill_board(0, live, false, &mut rows);
-        assert!(rows[9].starts_with("177 ") && rows[2].ends_with("1/2"));
+        assert!(rows[9].starts_with("177 ") && rows[2].starts_with("PGUP/PGDN 1/2  BUSES FROM "));
         assert!(state.turn_page(0, live, true));
         for row in &mut rows { row.clear(); }
         state.fill_board(0, live, false, &mut rows);
-        assert!(rows[11].starts_with("182 ") && rows[2].ends_with("2/2"));
+        assert!(rows[11].starts_with("182 ") && rows[2].starts_with("PGUP/PGDN 2/2  BUSES FROM "));
         live.count = 5;
         assert!(!live.shown(&state.rows[0]));
     }
@@ -459,7 +466,7 @@ mod tests {
             }
             rows[2].clear();
             state.fill_board(0, 8, true, &mut rows);
-            assert!(rows[2].ends_with(&format!("PGUP/PGDN {page}/3")));
+            assert!(rows[2].starts_with(&format!("PGUP/PGDN {page}/3  ")));
             assert!(rows[3..9].iter().all(|r| r == "176 NOW"));
             assert_eq!(
                 rows[9],
@@ -473,6 +480,10 @@ mod tests {
         assert!(rows[10].is_empty() && rows[11].is_empty());
         assert!(state.turn_page(0, 8, false));
         assert_eq!(state.page, 1);
+        for expected in [2,0,1] {
+            assert!(state.page_input(0,8,Page::Cycle));
+            assert_eq!(state.page,expected);
+        }
         sample(&mut state, 0, 0.);
         assert_eq!(state.page, 0);
         for r in &mut rows {

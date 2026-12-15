@@ -8518,6 +8518,9 @@ impl App {
             match self.funicular_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"funicular input unavailable");return},Ok(false)=>{}}
             if (self.city_continuation.is_some()||self.tram_service.takeover.is_some())&&matches!(key,KeyCode::KeyE|KeyCode::KeyF|KeyCode::KeyR){return;}
             if self.police_key(key)||self.medical_key(key)||self.fire_key(key){return;}
+            // R3 opens vehicle doors only in a cab. At a platform it can
+            // cycle calls without taking the D-pad away from walking.
+            if from_pad && key==KeyCode::KeyX && self.page_board(native_departures::Page::Cycle){return;}
             match self.bus_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"bus input unavailable");return},Ok(false)=>{}}
             match self.tram_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"tram input unavailable");return},Ok(false)=>{}}
             match key {
@@ -8623,6 +8626,7 @@ impl App {
             self.photo.wheel(self.scene_epoch,delta_y).map_err(|_|native_overhead_zoom::Error::Input)?;
             self.refresh(0.);return Ok(true);
         }
+        if delta_y!=0. && self.scroll_board(delta_y>0.) {return Ok(true);}
         self.overhead_zoom.wheel(delta_y)
     }
 
@@ -9532,6 +9536,7 @@ impl App {
         let mut pointer_layout=None;
         let mut job_card=None;
         let mut street=None;
+        let page_sign=self.page_sign();
         let mut transit_card=None;
         let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
@@ -9887,6 +9892,7 @@ impl App {
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding);
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
+                let choices=choices.or_else(||native_transit_input::Choices::board(page_sign,rows));
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 if driven.is_some() && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,rows,offset,card_id);

@@ -314,11 +314,25 @@ impl App {
         self.metro_trip.hit(gpu.renderer.hud_lines()?,row,col)
     }
     fn current_transit_pick(&self,x:f64,y:f64)->Option<native_transit_input::Choice>{
+        self.transit_target(x,y,None)
+    }
+    pub(super) fn scroll_board(&mut self,forward:bool)->bool{
+        use crate::native_departures::Page;
+        let Some([x,y])=self.pointer.position else{return false;};
+        let page=if forward { Page::Next } else { Page::Previous };
+        if let Some(native_transit_input::Choice::Page(action))=self.transit_target(x,y,Some(page)) {
+            self.page_board(action);
+            if let Some(w)=&self.window{w.request_redraw();}
+            return true;
+        }
+        false
+    }
+    fn transit_target(&self,x:f64,y:f64,wheel:Option<crate::native_departures::Page>)->Option<native_transit_input::Choice>{
         if self.pointer_panel()!=Panel::None || self.pointer.panel!=Panel::None
             || self.desktop.drag.is_some() || self.game.paused || self.navigation_map.active()
             || self.metro_trip.active() || self.occluded || self.suspended || self.photo.active()
             || self.missions.as_ref().is_some_and(|m|m.dialog_active()){return None;}
-        self.transit_pick(x,y)
+        self.transit_pick(x,y,wheel)
     }
     pub(super) fn cursor_over_game(&self)->bool {
         self.pointer.pressed.is_none() && self.pointer.position.is_some_and(|[x,y]|

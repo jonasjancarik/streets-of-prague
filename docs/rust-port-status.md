@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R555 Cycle and scroll the full departure board (15 Dec 2026)
+
+At a paginated bus stop R3 cycles all scheduled calls without taking over Source D-pad walking or cab doors. The published PGUP/PGDN header supports pointer presses and scrolling over the board, preserving zoom elsewhere. Sign identity, actual panel dimensions, current layout and modal state guard pointer input. Six live slots and exact departure suppression stay intact.
+
+Native strict and 23 host checks passed after updating three header-position assertions to keep page controls ahead of long stop names. Physical device and integrated display checks remain open.
+
 ## R554 Follow live arrivals from the platform (15 Dec 2026)
 
 The opt-in --watch-transit switch exposes Source's developer setting (off by default). Hold Space while stationary overhead to follow the first live tram or bus due on your side of the stop. The camera pans nearby and cuts over 250 m, using real terrain before publishing the new view. Already loaded platform tiles within the Source 160 m query retain their CPU, drawing and parking roles through the return to within 5 m. No actor, boarding or clock changes. Real arrival, device appearance and cost remain open.

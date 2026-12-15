@@ -1,5 +1,6 @@
 //! Source uses held Space to wait, independently of vehicle brakes and jump edges.
 use winit::keyboard::KeyCode;
+use crate::native_departures::Page;
 
 pub fn wait_held(brake: bool, space: bool, flight: bool) -> bool {
     brake || (space && !flight)
@@ -55,12 +56,13 @@ pub fn distance(metres:f64)->f64{
 use sop_core::{city_identity::CityActorId,trams::TramId};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Choices {
+    Pages(usize, bool),
     Bus(CityActorId,usize,usize),
     Tram(TramId,[usize;6],usize),
     Turn(TramId,[Option<usize>;3]),
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Choice { Bus(usize), Tram(usize), Turn(i8) }
+pub enum Choice { Page(Page), Bus(usize), Tram(usize), Turn(i8) }
 impl Choices {
     pub fn bus(owner:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic)->Option<Self>{
         let range=owner.ride.upcoming(traffic.core_traffic()).ok()?;
@@ -78,8 +80,28 @@ impl Choices {
         let (stops,count)=owner.ride.upcoming(&owner.service).ok()?;
         Some(Self::Tram(vehicle,stops,count))
     }
+    pub fn board(sign:Option<usize>,rows:&[String])->Option<Self>{
+        let header=rows.get(2)?;
+        let pad=header.starts_with("R3 ");
+        (pad || header.starts_with("PGUP/PGDN ")).then_some(Self::Pages(sign?,pad))
+    }
+    fn at(self,row:usize,col:usize,wheel:Option<Page>)->Option<Choice>{
+        if let Self::Pages(_,pad)=self {
+            if let Some(page)=wheel {return (2..12).contains(&row).then_some(Choice::Page(page));}
+            if row!=2 {return None;}
+            return match (pad,col) {
+                (true,0..=1)=>Some(Choice::Page(Page::Cycle)),
+                (false,0..=3)=>Some(Choice::Page(Page::Previous)),
+                (false,5..=8)=>Some(Choice::Page(Page::Next)),
+                _=>None,
+            };
+        }
+        if wheel.is_some(){return None;}
+        self.pick(row)
+    }
     fn pick(self,row:usize)->Option<Choice>{
         match self {
+            Self::Pages(..)=>None,
             Self::Bus(_,first,end)=>{
                 let stop=first.checked_add(row.checked_sub(3)?)?;
                 (stop<end).then_some(Choice::Bus(stop))
@@ -111,16 +133,29 @@ impl Card {
     }
 }
 impl crate::App {
-    pub(super) fn transit_pick(&self,x:f64,y:f64)->Option<Choice>{
+    pub(super) fn page_sign(&self)->Option<usize>{
+        if !self.platform_eligible() || self.game.paused || self.taxi.busy()
+            || self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some()) {
+            return None;
+        }
+        self.bus_service.owner.as_ref()?.board.selected
+    }
+    pub(super) fn page_board(&mut self,action:Page)->bool{
+        let Some(sign)=self.page_sign() else{return false;};
+        let owner=self.bus_service.owner.as_ref().unwrap();
+        self.departures.page_input(sign,owner.shown(),action)
+    }
+    pub(super) fn transit_pick(&self,x:f64,y:f64,wheel:Option<Page>)->Option<Choice>{
         let card=self.transit_card?;
         let gpu=self.gpu.as_ref()?;
         let layout=gpu.renderer.hud_layout()?;
         let size=self.window.as_ref()?.inner_size();
         if card.revision!=layout.revision || (size.width,size.height)!=(layout.width,layout.height)
             || (gpu.config.width,gpu.config.height)!=(layout.width,layout.height){return None;}
-        let (row,_)=layout.cell_at(x,y)?;
-        let choice=card.choices.pick(row.checked_sub(card.offset)?)?;
+        let (row,col)=layout.cell_at(x,y)?;
+        let choice=card.choices.at(row.checked_sub(card.offset)?,col,wheel)?;
         let live=match choice {
+            Choice::Page(_)=>Choices::board(self.page_sign(),gpu.renderer.hud_lines()?.get(card.offset..)?),
             Choice::Bus(_)=>Choices::bus(self.bus_service.owner.as_ref()?,self.city_traffic.as_ref()?),
             _=>Choices::tram(&self.tram_service),
         };
@@ -130,6 +165,7 @@ impl crate::App {
     pub(super) fn transit_press(&mut self,choice:Choice)->anyhow::Result<()>{
         use anyhow::Context;
         match choice {
+            Choice::Page(page)=>{self.page_board(page);}
             Choice::Bus(stop)=>{
                 let traffic=self.city_traffic.as_ref().context("missing bus population")?;
                 self.bus_service.owner.as_mut().context("missing bus seat")?.ride.select(traffic.core_traffic(),stop)?;
@@ -155,6 +191,24 @@ impl crate::App {
 #[cfg(test)]
 mod strip_tests{
     use super::*;
+    #[test]
+    fn pages_accept_only_the_visible_controls_and_wheel_inside_the_board(){
+        let mut rows=[String::new(),String::new(),"PGUP/PGDN 2/4  BUSES FROM R3".into()];
+        let board=Choices::board(Some(42),&rows).unwrap();
+        for col in 0..28 {
+            let want=match col {0..=3=>Some(Page::Previous),5..=8=>Some(Page::Next),_=>None};
+            assert_eq!(board.at(2,col,None),want.map(Choice::Page));
+            assert_eq!(board.at(3,col,None),None);
+        }
+        for row in 0..14 {
+            assert_eq!(board.at(row,0,Some(Page::Next)),(2..12).contains(&row).then_some(Choice::Page(Page::Next)));
+        }
+        assert_ne!(Some(board),Choices::board(Some(43),&rows));
+        rows[2]="R3 2/4  BUSES FROM R3".into();
+        assert_eq!(Choices::board(Some(42),&rows).unwrap().at(2,1,None),Some(Choice::Page(Page::Cycle)));
+        rows[2]="BUSES FROM PGUP/PGDN".into();
+        assert_eq!(Choices::board(Some(42),&rows),None);
+    }
     #[test]
     fn looped_stops_and_signed_turns_never_select_a_blank_or_fare_row(){
         let id=TramId(7);

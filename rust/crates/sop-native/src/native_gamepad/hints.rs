@@ -24,6 +24,12 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
             return mission_hint(Context::Job,i-start,s,out);
         }
     }
+    if !tram && !driving && !riding && i==2 && let Some(rest)=s.strip_prefix("PGUP/PGDN ") {
+        out.clear();
+        out.push_str("R3 ");
+        out.push_str(rest);
+        return;
+    }
     if !driving && !riding && i == (if tram { 2 } else { 1 })
         && (s.starts_with("E GET ON THE ") || s.starts_with("E NASTOUPIT DO LINKY ")) {
         out.clear();
@@ -322,6 +328,12 @@ mod tests {
         }
     }
 
+    #[test]
+    fn platform_pages_leave_the_actual_stop_name_intact() {
+        let mut out=String::new();
+        transit_hint(false,false,false,2,"PGUP/PGDN 1/3  BUSES FROM PGUP/PGDN",&mut out);
+        assert_eq!(out,"R3 1/3  BUSES FROM PGUP/PGDN");
+    }
     #[test]
     fn transit_controls_follow_the_current_seat_and_preserve_destination_text() {
         let mut h=Hints::default();
