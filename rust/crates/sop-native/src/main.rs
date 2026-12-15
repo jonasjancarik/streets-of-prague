@@ -6770,7 +6770,10 @@ impl App {
                             masonry_error = Some(format!("{error:#}"));
                             tracing::warn!(%error, "native masonry unavailable; retaining FlatLit source geometry");
                         }
-                        if renderer.native_windows_ready()
+                        if renderer.native_windows_ready() && let Err(error)=renderer.prepare_facade_materials().await {
+                            tracing::warn!(%error,"combined facade preparation failed, retrying individual materials");
+                        }
+                        if renderer.native_windows_ready() && !renderer.native_metals_ready()
                             && let Err(error) = renderer.prepare_native_metals().await
                         {
                             metals_error = Some(format!("{error:#}"));
@@ -6781,7 +6784,7 @@ impl App {
                             foot_shade_error=Some(format!("{error:#}"));
                             tracing::warn!(%error,"native contact shade unavailable; preserving actual ground");
                         }
-                        if renderer.native_windows_ready()
+                        if renderer.native_windows_ready() && !renderer.native_finish_ready()
                             && let Err(error) = renderer.prepare_native_finish().await
                         {
                             finish_error = Some(format!("{error:#}"));
@@ -6795,7 +6798,7 @@ impl App {
                             shop_signs_error = Some(format!("{error:#}"));
                             tracing::warn!(%error, "native shop signs unavailable; retaining FlatLit source geometry");
                         }
-                        if renderer.native_windows_ready()
+                        if renderer.native_windows_ready() && !renderer.native_paint_ready()
                             && let Err(error) = renderer.prepare_native_paint().await
                         {
                             paint_error = Some(format!("{error:#}"));

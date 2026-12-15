@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R638 Compile metal, finish and paint together on the window layout (15 Dec 2026)
+
+R626 fixed High spent 3243 ms in the inclusive lamps and facades stage. Three identical preparation paths now share window shader input, module, layout and one bounded submission. Retain all three original entry points, individually typed owners, generation increments, AA and probe recipes. The existing DX12 worker budget compiles individual pipelines. Each material can still prepare separately if the combined bank fails.
+
+In separate DX12 FXC processes, first 1x compilation in combined / individual / individual / combined order took 373 / 471 / 482 / 250 ms. The initial uncontrolled individual run was 815 ms. Warm 1x and 4x do not measure cold startup. Check actual player startup and device recovery separately.
+
+The first new prefix test mistakenly included the metals-only comment. The old finish integration compared against bare window WGSL without production sun inputs. It now checks the exact six additional group 3 slots 12–17 and equality with the live window module. Five renderer tests, all three material integrations, both device orders, roof device checks and strict native and wasm passed. No final gate credit.
+
 ## R637 Keep job objectives and fare controls together during travel (15 Dec 2026)
 
 Source keeps missions.card() independent of ride.render(). Native passenger and stop panels could hide a running job until dismount. Bus, tram, ferry, funicular, boat and aircraft panels now compose the live compact card above their existing rows where height permits. Small windows retain transport controls first. Fare misses fall through to the separate job range. Suffix checks, live ownership, controller mapping, countdown, confirmation and both parcel actions remain active. Touch uses keyless parcel labels and shows the default 46 Kč price alongside all four selectable tickets.

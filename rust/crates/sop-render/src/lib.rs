@@ -137,6 +137,7 @@ pub mod masonry_mask;
 pub mod shop_signs;
 pub mod native_display;
 pub mod native_masonry;
+mod facade_materials;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;

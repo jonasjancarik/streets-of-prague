@@ -15,15 +15,21 @@ fn actual_finish_shader_uses_existing_windows_resources_and_source_materials() {
     let code = native_finish::shader();
     let m = parse(&code);
     let old = parse(native_windows::WGSL);
+    let windows = parse(&native_windows::sun_shader());
     let bindings = |m: &wgpu::naga::Module| {
         m.global_variables
             .iter()
             .filter_map(|(_, v)| v.binding.as_ref().map(|b| (b.group, b.binding)))
             .collect::<std::collections::BTreeSet<_>>()
     };
+    // The production window shader adds the six sun resources to the
+    // raw WGSL. No facade-only resource may enter either comparison.
+    let mut expected = bindings(&old);
+    expected.extend((12..18).map(|binding| (3, binding)));
+    assert_eq!(bindings(&windows),expected);
     assert_eq!(
         bindings(&m),
-        bindings(&old),
+        bindings(&windows),
         "no additional material resources"
     );
     assert!(m.entry_points.iter().any(|e| e.name == "fs_finish"));
