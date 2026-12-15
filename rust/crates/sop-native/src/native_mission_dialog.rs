@@ -152,7 +152,7 @@ impl Prepared {
                     ],
                 ),
                 (Family::Fire,Lang::En)=>("foreman","Fire control",plan.briefing().iter().map(|line|line.replace("{at}",from)).collect()),
-                (Family::Fire,Lang::Cs)=>("foreman","Hasičský dispečink",vec!["Máš naši stříkačku a všechny ostatní jsou venku. Takže jedeš ty.".into(),format!("Poblíž místa {from} hoří auto. Dojeď tam a uhas ho vodním dělem, než vybuchne.")]),
+                (Family::Fire,Lang::Cs)=>("foreman","Operační středisko hasičů",vec!["Máš naši cisternu a všechny ostatní jsou na výjezdu. Takže je to na tobě.".into(),format!("Hoří auto, nejblíž je to sem: {from}. Dojeď tam a uhas ho vodním dělem, než bouchne.")]),
                 (Family::Ambulance,Lang::En)=>("paramedic-f","Ambulance control",vec![plan.briefing()[0].into(),format!("Pick them up at {from} and get them to {to}. Gently, if you can.")]),
                 (Family::Ambulance,Lang::Cs)=>("paramedic-f","Dispečink záchranky",vec!["Nebudu se ptát, kde se u tebe ta sanitka vzala. Mám pacienta a žádnou posádku.".into(),format!("Pacient čeká tady: {from}. Odvez ho sem: {to}. Šetrně, jestli to půjde.")]),
                 (Family::Courier, Lang::En) => (
@@ -176,10 +176,10 @@ impl Prepared {
                         ),
                     ],
                 ),
-                (Family::Getaway, Lang::En)=>("bouncer","Venca from the Regulars",plan.briefing().iter().map(|line|line.replace("{from}",from).replace("{to}",to)).collect()),
-                (Family::Getaway, Lang::Cs)=>("bouncer","Venca od Štamgastů",vec!["Menší nedorozumění v hospodě. Policajti to jako vtip nebrali.".into(),format!("Naber mě tady: {from}. Hned nám budou v patách. Setřes je a pak mě dovez sem: {to}. Ne dřív.")]),
+                (Family::Getaway, Lang::En)=>("bouncer","Venca from the Regulars",vec![plan.briefing()[0].into(),format!("Pick me up at {from}. They’ll be on us straight away: lose them, then drop me at {to}. Not before.")]),
+                (Family::Getaway, Lang::Cs)=>("bouncer","Venca od štamgastů",vec!["Menší nedorozumění u baru. Policii to vtipný nepřišlo.".into(),format!("Vyzvedni mě tady: {from}. Hned se na nás pověsí: setřes je a pak mě vysaď tady: {to}. Ne dřív.")]),
                 (Family::Wreck, Lang::En) => ("barmaid", "Jarka", plan.briefing().iter().map(|line| line.replace("{at}", from)).collect()),
-                (Family::Wreck, Lang::Cs) => ("barmaid", "Jarka", vec!["Dluží mi za útratu už od jara. Domluvy nepomohly.".into(), format!("Jeho auto stojí poblíž: {from}. Nabourej ho, ať začne hořet. A nikomu neubliž, rozumíš?")]),
+                (Family::Wreck, Lang::Cs) => ("barmaid", "Jarka", vec!["Útratu mi dluží od jara. Domlouvání nepomohlo.".into(), format!("Jeho auto stojí poblíž: {from}. Narážej do něj, dokud nechytne, ať to stojí, co to stojí: chci slyšet, že hoří. A nikomu se nic nestane, jasný?")]),
                 (Family::Fetch,Lang::En)=>("mechanic","Jarka’s cousin Láďa",vec![plan.briefing()[0].into(),format!("It’s parked near {from}. Bring it to my yard at {to}. Every dent comes off your pay.")]),
                 (Family::Fetch,Lang::Cs)=>("mechanic","Jarčin bratranec Láďa",vec!["Jarka říká, že umíš řídit. Fajn. Potřebuju auto a majitel to zatím vědět nemusí.".into(),format!("Stojí u místa {from}. Přivez mi ho na dvůr: {to}. Každá promáčklina jde z tvý odměny.")]),
                 (Family::Tour, lang) => {

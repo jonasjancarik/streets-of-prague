@@ -237,8 +237,8 @@ impl State {
                 self.scratch[0].push_str(match family {
                     Family::Tram=>text(k.lang,"Tram control - job offer","Dispečink tramvají - nabídka práce"),
                     Family::Ambulance=>text(k.lang,"Ambulance control - job offer","Dispečink záchranky - nabídka práce"),
-                    Family::Fire=>text(k.lang,"Fire control - job offer","Hasičský dispečink - nabídka práce"),
-                    Family::Getaway=>text(k.lang,"Venca from the Regulars - job offer","Venca od Štamgastů - nabídka práce"),
+                    Family::Fire=>text(k.lang,"Fire control - job offer","Operační středisko hasičů - nabídka práce"),
+                    Family::Getaway=>text(k.lang,"Venca from the Regulars - job offer","Venca od štamgastů - nabídka práce"),
                     Family::Wreck => text(k.lang, "Jarka - job offer", "Jarka - nabídka práce"),
                     Family::Fetch => text(
                         k.lang,
@@ -293,13 +293,13 @@ impl State {
                         )
                     }
                 } else if family==Family::Fire {
-                    if cs{write!(self.text,"Poblíž místa {} hoří auto. Dojeď tam a uhas ho, než vybuchne.",k.from)}else{write!(self.text,"A car is on fire near {}. Get there and put it out before it blows up.",k.from)}
+                    if cs{write!(self.text,"Hoří auto, nejblíž je to sem: {}. Jeď tam a uhas ho, než vybuchne.",k.from)}else{write!(self.text,"A car is on fire near {}. Get there and put it out before it blows up.",k.from)}
                 } else if family==Family::Ambulance {
                     if cs{write!(self.text,"Pacient čeká tady: {}. Potřebuje se dostat sem: {}.",k.from,k.to)}else{write!(self.text,"A patient is waiting at {} and has to get to {}.",k.from,k.to)}
                 } else if family==Family::Getaway {
-                    if cs{write!(self.text,"Venca potřebuje vyzvednout tady: {}. Policie mu je v patách. Setřes je a pak ho odvez sem: {}.",k.from,k.to)}else{write!(self.text,"Venca needs picking up at {}, with the police right behind him. Lose them, then drop him at {}.",k.from,k.to)}
+                    if cs{write!(self.text,"Vencu je potřeba vyzvednout tady: {}, policie mu je v patách. Setřes ji a pak ho vysaď tady: {}.",k.from,k.to)}else{write!(self.text,"Venca needs picking up at {}, with the police right behind him. Lose them, then drop him at {}.",k.from,k.to)}
                 } else if family==Family::Wreck {
-                    if cs { write!(self.text,"Někdo dluží Jarce a parkuje poblíž: {}. Chce vidět hořet auto. Ne majitele: auto.",k.from) } else { write!(self.text,"Someone who owes Jarka parks near {}. She wants the car on fire. Not the owner: the car.",k.from) }
+                    if cs { write!(self.text,"Jeden, kdo dluží Jarce, parkuje poblíž: {}. Chce, aby to auto hořelo. Ne majitel, jen auto.",k.from) } else { write!(self.text,"Someone who owes Jarka parks near {}. She wants the car on fire. Not the owner: the car.",k.from) }
                 } else if family==Family::Fetch {
                     if cs{write!(self.text,"U místa {} stojí auto, které Láďa chce mít u sebe na dvoře: {}. Pokud možno vcelku.",k.from,k.to)}else{write!(self.text,"There’s a car near {} that Láďa wants in his yard at {}. In one piece, if possible.",k.from,k.to)}
                 } else if family==Family::Tour {
@@ -345,7 +345,7 @@ impl State {
                     Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
                     Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
                     Family::Fetch => text(k.lang, "Bring a car", "Přivez auto"),
-                    Family::Wreck => text(k.lang, "Settle a debt", "Vyřiď dluh"),
+                    Family::Wreck => text(k.lang, "Settle a debt", "Vyrovnat dluh"),
                     Family::Getaway=>text(k.lang,"Getaway","Útěk"),
                 };
                 self.scratch[0].push_str(title);
@@ -391,15 +391,15 @@ impl State {
                 } else if family==Family::Getaway {
                     let phase=step-usize::from(k.steps==4);
                     match phase {
-                        0=>write!(self.text,"{}{}",text(k.lang,"Pick up Venca at ","Naber Vencu: "),k.from).expect("String write"),
+                        0=>write!(self.text,"{}{}",text(k.lang,"Pick up Venca at ","Vyzvedni Vencu: "),k.from).expect("String write"),
                         1=>self.text.push_str(text(k.lang,"Lose the police","Setřes policii")),
-                        2=>write!(self.text,"{}{}",text(k.lang,"Drop Venca at ","Vysadit Vencu: "),k.to).expect("String write"),
+                        2=>write!(self.text,"{}{}",text(k.lang,"Drop Venca at ","Vysaď Vencu: "),k.to).expect("String write"),
                         _=>return Err(Error::Invalid),
                     }
                 } else if family==Family::Fire {
-                    if k.fetch_marked{self.text.push_str(text(k.lang,"Put the fire out with the water cannon","Uhas požár vodním dělem"));}else{write!(self.text,"{}{}",text(k.lang,"Drive to the fire near ","Dojeď k požáru poblíž: "),k.from).expect("String write");}
+                    if k.fetch_marked{self.text.push_str(text(k.lang,"Put the fire out with the water cannon","Uhas požár vodním dělem"));}else{write!(self.text,"{}{}",text(k.lang,"Drive to the fire near ","Jeď k požáru, hoří poblíž: "),k.from).expect("String write");}
                 } else if family == Family::Wreck {
-                    if k.fetch_marked { self.text.push_str(text(k.lang,"Set the marked car on fire", "Zapálit označené auto")); } else { write!(self.text,"{}{}",text(k.lang,"Find the car near ", "Najdi auto poblíž: "),k.from).expect("String write"); }
+                    if k.fetch_marked { self.text.push_str(text(k.lang,"Wreck the marked car: ram it until it catches fire", "Znič označené auto: narážej do něj, dokud nezačne hořet")); } else { write!(self.text,"{}{}",text(k.lang,"Find the debtor’s car near ", "Najdi dlužníkovo auto, stojí poblíž: "),k.from).expect("String write"); }
                 } else if family == Family::Fetch {
                     if step == k.steps - 2 {
                         if k.fetch_marked {
@@ -728,7 +728,7 @@ fn failure(lang: Lang, f: Failure) -> &'static str {
             "Your passenger was knocked over",
             "Někdo ti srazil pasažéra",
         ),
-        Failure::FireExploded=>text(lang,"The car blew up before the fire was out","Auto vybuchlo dřív, než požár zhasl"),
+        Failure::FireExploded=>text(lang,"The car blew up before the fire was out","Auto vybuchlo dřív, než se ho podařilo uhasit"),
         Failure::CarWreck => text(lang, "The car is a wreck", "Z auta je vrak"),
         Failure::Away => text(
             lang,
@@ -748,11 +748,9 @@ fn failure(lang: Lang, f: Failure) -> &'static str {
 mod tests {
     use super::*;
 
-    #[test]
-    fn czech_shift_offer_and_each_door_phase_fit_the_retained_card() {
+    fn offer_key() -> Cache {
         let empty = Name::new("").unwrap();
-        let mut card = State::default();
-        let mut key = Cache {
+        Cache {
             lang: Lang::Cs,
             state: MissionState::Offer,
             family: Some(Family::Tram),
@@ -776,7 +774,50 @@ mod tests {
             handoff: None,
             pedestrian: false,
             fetch_marked: false,
-        };
+        }
+    }
+
+    #[test]
+    fn dispatch_and_marked_objectives_follow_the_current_job_in_both_languages() {
+        let mut card = State::default();
+        for (family, steps, sender, offer) in [
+            (Family::Fire, 1, "Operační středisko hasičů", "Hoří auto, nejblíž je to sem: Újezd."),
+            (Family::Wreck, 1, "Jarka", "Jeden, kdo dluží Jarce, parkuje poblíž: Újezd."),
+            (Family::Getaway, 3, "Venca od štamgastů", "Vencu je potřeba vyzvednout tady: Újezd,"),
+        ] {
+            let key = Cache { family: Some(family), steps, tram: None,
+                from: Name::new("Újezd").unwrap(), to: Name::new("Anděl").unwrap(), ..offer_key() };
+            card.render(key).unwrap();
+            assert_eq!(card.scratch[0],format!("{sender} - nabídka práce"));
+            assert!(card.scratch[1].starts_with(offer));
+            let running = Cache {state:MissionState::On, step:Some(0), offer:None, ..key};
+            card.render(running).unwrap();
+            match family {
+                Family::Getaway => {
+                    assert_eq!(card.scratch[1],"Vyzvedni Vencu: Újezd");
+                    card.render(Cache{step:Some(2),..running}).unwrap();
+                    assert_eq!(card.scratch[1],"Vysaď Vencu: Anděl");
+                }
+                Family::Wreck => {
+                    assert_eq!(card.scratch[0],"Vyrovnat dluh");
+                    assert_eq!(card.scratch[1],"Najdi dlužníkovo auto, stojí poblíž: Újezd");
+                    card.render(Cache{fetch_marked:true,..running}).unwrap();
+                    assert_eq!(card.scratch[1],"Znič označené auto: narážej do něj, dokud nezačne hořet");
+                    card.render(Cache{lang:Lang::En,..running}).unwrap();
+                    assert_eq!(card.scratch[1],"Find the debtor's car near Újezd");
+                    card.render(Cache{lang:Lang::En, fetch_marked:true,..running}).unwrap();
+                    assert_eq!(card.scratch[1],"Wreck the marked car: ram it until it catches fire");
+                }
+                Family::Fire => assert_eq!(card.scratch[1],"Jeď k požáru, hoří poblíž: Újezd"),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn czech_shift_offer_and_each_door_phase_fit_the_retained_card() {
+        let mut card = State::default();
+        let mut key = offer_key();
         let body = |s: &State| s.scratch[1..4].join(" ").trim().to_owned();
         card.render(key).unwrap();
         assert!(card.scratch[0].starts_with("Dispečink tramvají"));

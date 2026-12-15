@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R659 Restore Source briefing and objective text for three job families (15 Dec 2026)
+
+Use jobs.ts and cs.ts for Czech Fire, Getaway and Wreck sender, briefing, offer, objective and failure strings. Both languages now distinguish the debtor's car from the collection job before the mark and show the actual objective after it. English Getaway places interpolate once, keeping placeholder-like street names intact.
+
+Strict native and 17 focused UI tests passed, including card transitions, pointer labels, briefing lifetime, failures and retained rows. Production line wrapping and normal-speed journeys remain open.
+
 ## R658 Reuse current cycle poses and traverse body groups once per rider pass (15 Dec 2026)
 
 Thread current two-wheeler rows through the retained CarPool group order. Seed offers, detailed avatar selection and simple fallbacks visit each row once per pass in the original order. On a frame without a rider claim, reuse the poses just extracted after the clock update. Keep both owner visits and require new poses and matching seeds after any claim. No cross-frame transform reuse. Group storage is charged through the existing picture invoices.
