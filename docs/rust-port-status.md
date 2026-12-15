@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R635 Address remote ground relief and sky view by exact tile coordinates (15 Dec 2026)
+
+The old directory refused coexisting tiles 32 cells apart and stored only ten bits per coordinate. The shared shader and page owner now use exact signed coordinates and bounded linear probing within the same 4096-byte directory. Retirement closes only affected gaps. Digest, generation and texture admission remain mandatory. A directory write is now 16 bytes instead of four.
+
+CPU tests cover a full atlas, mixed buckets, wrap, replacement and every retirement. Hardware DX12/FXC read back all 64 colliding tiles and one miss before and after removing the first slot. Complete asphalt, setts, court, tactile, land, lane and water shaders passed along with strict native and wasm checks. Live remote travel, Eye, TPV, overhead and performance remain open. R309 dotted paving is a separate issue.
+
 ## R634 Keep touch lane assist with the car and align platform and inspection controls (15 Dec 2026)
 
 Source touch.ts activates on the first touch, including menus. A menu tap now enables the street overlay without capturing that tap. The lane-assist switch survives a same-car interruption, while fingers, pedals, horn, camera and flight descent release. An unpublished surface supplies no touch input. A seat or vehicle replacement clears the switch.

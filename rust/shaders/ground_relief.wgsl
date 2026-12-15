@@ -1,16 +1,20 @@
 // Source ground relief + sky view (sop-render ground_relief.rs): group 2
 // bindings 20..22 of every Source ground material. Needs road_fbm.
 struct GroundReliefTile{relief:vec4<f32>,sky:vec4<f32>,size:vec4<f32>};
-struct GroundRelief{grid:vec4<f32>,atlas:vec4<f32>,directory:array<vec4<u32>,256>,tiles:array<GroundReliefTile,64>};
+struct GroundRelief{grid:vec4<f32>,atlas:vec4<f32>,directory:array<vec4<i32>,256>,tiles:array<GroundReliefTile,64>};
 @group(2) @binding(20) var<uniform> ground_relief:GroundRelief;
 @group(2) @binding(21) var ground_relief_maps:texture_2d_array<f32>;
 @group(2) @binding(22) var ground_relief_sampler:sampler;
 fn source_relief_tile(p:vec2<f32>)->i32{
  if(ground_relief.grid.w<.5){return -1;}
  let t=vec2<i32>(floor((p-ground_relief.grid.xy)/ground_relief.grid.z));
- let k=u32(t.x&31)|(u32(t.y&31)<<5u);let e=ground_relief.directory[k>>2u][k&3u];
- if(e<2147483648u||(e&1023u)!=u32(t.x&1023)||((e>>10u)&1023u)!=u32(t.y&1023)){return -1;}
- return i32((e>>20u)&2047u);
+ let home=(u32(t.x)&15u)|((u32(t.y)&15u)<<4u);
+ for(var i=0u;i<64u;i++){
+  let e=ground_relief.directory[(home+i)&255u];
+  if(e.w==0){return -1;}
+  if(all(e.xy==t)){return e.z;}
+ }
+ return -1;
 }
 // A DataTexture's LinearFilter/ClampToEdge read inside this slot's used texels.
 fn source_relief_read(b:vec4<f32>,size:vec2<f32>,p:vec2<f32>,layer:i32)->f32{

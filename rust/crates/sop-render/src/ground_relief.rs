@@ -6,7 +6,7 @@
 //! skyAmbient(sky view): the hemisphere (ambient) light only, never sun/lamps.
 //!
 //! Ownership: the renderer owns ONE atlas (one R16Float 2D array texture, two
-//! layers per tile slot: relief, sky; one uniform with a 32 x 32 toroidal tile
+//! layers per tile slot: relief, sky; one uniform with a bounded exact-coordinate
 //! directory and per-slot boxes; one linear clamp sampler), prepared before any
 //! ground material at the host's page capacity. Every Source ground group 2
 //! (the ground hook, mapped water, tram bed) appends bindings 20..22. A tile's
@@ -22,15 +22,15 @@ use std::{collections::BTreeMap, sync::Arc};
 
 /// Uniform array length; the host capacity may be lower, never higher.
 pub const MAX_TILES: u32 = 64;
-const DIRECTORY: u32 = 32;
-const ENTRIES: usize = (DIRECTORY * DIRECTORY) as usize;
+const ENTRIES: u32 = 256;
+const ENTRY_BYTES: u64 = 16;
+const _: () = assert!(MAX_TILES < ENTRIES);
 const HEAD_BYTES: u64 = 32;
 const TILE_BYTES: u64 = 48;
-pub const UNIFORM_BYTES: u64 = HEAD_BYTES + ENTRIES as u64 * 4 + MAX_TILES as u64 * TILE_BYTES;
+pub const UNIFORM_BYTES: u64 = HEAD_BYTES + ENTRIES as u64 * ENTRY_BYTES + MAX_TILES as u64 * TILE_BYTES;
 pub const BINDING_UNIFORM: u32 = 20;
 pub const BINDING_MAPS: u32 = 21;
 pub const BINDING_SAMPLER: u32 = 22;
-const VALID: u32 = 1 << 31;
 /// Renderer-side bookkeeping at MAX_TILES: slots, expectations, directory map
 /// (BTreeMap node allowance per entry). Hosts charge it once.
 pub const CPU_ALLOWANCE_BYTES: usize = 64 * 1024;
@@ -137,15 +137,49 @@ pub(crate) struct Atlas {
     /// Requested receipts by page ticket: the commit gate.
     expected: BTreeMap<Ticket, [u8; 32]>,
     /// Directory key -> (tile, slot) currently visible.
-    published: BTreeMap<u32, (TileId, u32)>,
+    published: Directory,
     counters: Counters,
 }
+type Directory = BTreeMap<u32, (TileId, u32)>;
+
 fn key(tile: TileId) -> u32 {
-    (tile.0 as u32 & (DIRECTORY - 1)) | ((tile.1 as u32 & (DIRECTORY - 1)) << 5)
+    (tile.0 as u32 & 15) | ((tile.1 as u32 & 15) << 4)
 }
-fn entry(tile: TileId, slot: u32) -> u32 {
-    VALID | (slot << 20) | ((tile.1 as u32 & 1023) << 10) | (tile.0 as u32 & 1023)
+fn entry(tile: TileId, slot: u32) -> [i32; 4] {
+    [tile.0, tile.1, slot as i32, 1]
 }
+
+// The directory has four times as many buckets as the atlas has layers
+// of either kind. An uploaded slot can always publish, even across a
+// remote map jump, and a newer generation replaces the original key.
+fn bucket(rows: &Directory, tile: TileId) -> u32 {
+    let mut at = key(tile);
+    for _ in 0..=MAX_TILES {
+        if rows.get(&at).is_none_or(|(t, _)| *t == tile) {
+            return at;
+        }
+        at = (at + 1) % ENTRIES;
+    }
+    unreachable!("more ground directory entries than texture slots")
+}
+
+// Close a gap only for records whose search would otherwise end there.
+// No tombstones or rebuilds on an ordinary retirement.
+fn remove_bucket(rows: &mut Directory, mut hole: u32, mut write: impl FnMut(u32, [i32; 4])) {
+    let mut scan = (hole + 1) % ENTRIES;
+    while let Some(&(tile, slot)) = rows.get(&scan) {
+        let home = key(tile);
+        if (hole + ENTRIES - home) % ENTRIES < (scan + ENTRIES - home) % ENTRIES {
+            rows.insert(hole, (tile, slot));
+            write(hole, entry(tile, slot));
+            hole = scan;
+        }
+        scan = (scan + 1) % ENTRIES;
+    }
+    rows.remove(&hole);
+    write(hole, [0; 4]);
+}
+
 impl Atlas {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, capacity: u32, grid: Option<[f64; 3]>) -> Result<Self> {
         let enabled = grid.is_some();
@@ -204,21 +238,17 @@ impl Atlas {
     fn slot_of(&self, ticket: Ticket) -> Option<u32> {
         self.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.ticket == ticket)).map(|i| i as u32)
     }
-    /// Commit gate: a requested receipt must be in its slot, and its directory
-    /// key free or held by the same tile (an older generation).
+    /// Commit gate: a requested receipt must be in its own authenticated slot.
     pub(crate) fn ready_for(&self, ticket: Ticket) -> Result<()> {
         let Some(digest) = self.expected.get(&ticket) else { return Ok(()) };
         let slot = self.slot_of(ticket).context("requested Source ground relief not uploaded before page commit")?;
         let s = self.slots[slot as usize].as_ref().unwrap();
         ensure!(&s.digest == digest, "ground relief slot holds another receipt");
-        if let Some((tile, _)) = self.published.get(&key(ticket.tile)) {
-            ensure!(*tile == ticket.tile, "ground relief directory key held by tile {tile:?} (resident span exceeds the 32-tile window)");
-        }
         Ok(())
     }
-    fn write_entry(&mut self, queue: &wgpu::Queue, k: u32, value: u32) {
-        queue.write_buffer(&self.uniform, HEAD_BYTES + u64::from(k) * 4, bytemuck::bytes_of(&value));
-        self.counters.directory_writes += 1;
+    fn write_entry(uniform: &wgpu::Buffer, counters: &mut Counters, queue: &wgpu::Queue, k: u32, value: [i32; 4]) {
+        queue.write_buffer(uniform, HEAD_BYTES + u64::from(k) * ENTRY_BYTES, bytemuck::bytes_of(&value));
+        counters.directory_writes += 1;
     }
     /// The page became visible: point its tile's directory entry at its slot.
     pub(crate) fn publish(&mut self, ticket: Ticket, queue: &wgpu::Queue) {
@@ -226,15 +256,12 @@ impl Atlas {
             self.counters.unrelieved += u64::from(self.enabled);
             return;
         };
-        let k = key(ticket.tile);
-        if self.published.get(&k).is_some_and(|(t, _)| *t != ticket.tile) {
-            return; // ready_for refused this commit; never overwrite another tile
-        }
+        let k = bucket(&self.published, ticket.tile);
         self.slots[slot as usize].as_mut().unwrap().committed = true;
         if self.published.insert(k, (ticket.tile, slot)).is_some() {
             self.counters.republished += 1;
         }
-        self.write_entry(queue, k, entry(ticket.tile, slot));
+        Self::write_entry(&self.uniform, &mut self.counters, queue, k, entry(ticket.tile, slot));
         self.counters.published += 1;
     }
     pub(crate) fn retire(&mut self, ticket: Ticket, queue: &wgpu::Queue) {
@@ -242,19 +269,20 @@ impl Atlas {
         let Some(slot) = self.slot_of(ticket) else { return };
         self.slots[slot as usize] = None;
         self.counters.retired += 1;
-        let k = key(ticket.tile);
+        let k = bucket(&self.published, ticket.tile);
         if self.published.get(&k).is_some_and(|&(_, s)| s == slot) {
             // Another visible generation of the same tile keeps its relief.
             let other = self.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.committed && s.ticket.tile == ticket.tile));
             match other {
                 Some(o) => {
                     self.published.insert(k, (ticket.tile, o as u32));
-                    self.write_entry(queue, k, entry(ticket.tile, o as u32));
+                    Self::write_entry(&self.uniform, &mut self.counters, queue, k, entry(ticket.tile, o as u32));
                     self.counters.republished += 1;
                 }
                 None => {
-                    self.published.remove(&k);
-                    self.write_entry(queue, k, 0);
+                    remove_bucket(&mut self.published, k, |index, value| {
+                        Self::write_entry(&self.uniform, &mut self.counters, queue, index, value);
+                    });
                 }
             }
         }
@@ -265,7 +293,7 @@ impl Atlas {
         }
         self.expected.clear();
         for k in std::mem::take(&mut self.published).into_keys() {
-            self.write_entry(queue, k, 0);
+            Self::write_entry(&self.uniform, &mut self.counters, queue, k, [0; 4]);
         }
     }
     fn upload(&mut self, queue: &wgpu::Queue, ticket: Ticket, p: &Prepared) -> Result<()> {
@@ -310,7 +338,7 @@ impl Atlas {
             p.sky.box_[0] as f32, p.sky.box_[1] as f32, p.sky.box_[2] as f32, p.sky.box_[3] as f32,
             p.relief.extent[0] as f32, p.relief.extent[1] as f32, p.sky.extent[0] as f32, p.sky.extent[1] as f32,
         ];
-        queue.write_buffer(&self.uniform, HEAD_BYTES + ENTRIES as u64 * 4 + u64::from(slot) * TILE_BYTES, bytemuck::cast_slice(&record));
+        queue.write_buffer(&self.uniform, HEAD_BYTES + ENTRIES as u64 * ENTRY_BYTES + u64::from(slot) * TILE_BYTES, bytemuck::cast_slice(&record));
         self.slots[slot as usize] = Some(Slot { ticket, digest: p.source_digest, committed: false, kind: p.kind, stats: p.stats });
         self.counters.uploads += 1;
         self.counters.upload_bytes += p.upload_bytes() as u64 + TILE_BYTES;
@@ -429,19 +457,54 @@ impl crate::Renderer {
         }
     }
 }
+#[cfg(all(test, target_os = "windows"))]
+#[path = "ground_relief_device.rs"]
+mod device;
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn directory_entries_pack_tile_and_slot() {
-        let t = sop_world::streaming::TileId(61, 62);
-        let e = super::entry(t, 17);
-        assert_eq!(e >> 31, 1);
-        assert_eq!((e >> 20) & 2047, 17);
-        assert_eq!(e & 1023, 61);
-        assert_eq!((e >> 10) & 1023, 62);
-        assert_eq!(super::key(t), (61 & 31) | ((62 & 31) << 5));
-        let negative = sop_world::streaming::TileId(-3, -40);
-        assert_eq!(super::entry(negative, 0) & 1023, (-3i32 as u32) & 1023);
-        assert_eq!(super::UNIFORM_BYTES, 32 + 4096 + 64 * 48);
+    fn exact_directory_survives_remote_tiles_wrap_and_generation_changes() {
+        let mut rows = Directory::new();
+        let mut gpu = [[0; 4]; ENTRIES as usize];
+        let verify = |rows: &Directory, gpu: &[[i32; 4]; ENTRIES as usize]| {
+            assert_eq!(gpu.iter().filter(|e| e[3] != 0).count(), rows.len());
+            for (&k, &(t, slot)) in rows {
+                assert_eq!(bucket(rows, t), k);
+                assert_eq!(gpu[k as usize], [t.0, t.1, slot as i32, 1]);
+            }
+        };
+        // Same old hash, including negative and >1024 offsets. Interleave
+        // another home bucket so the wrong backward shift loses a live tile.
+        for mixed in [false, true] {
+            let tiles: [_; MAX_TILES as usize] = std::array::from_fn(|i| {
+                let x = if mixed && i % 3 == 1 { 0 } else { -1 };
+                TileId(x + (i as i32 - 24) * 32, -1)
+            });
+            for (slot, &tile) in tiles.iter().enumerate() {
+                let at = bucket(&rows, tile);
+                assert!(rows.insert(at, (tile, slot as u32)).is_none());
+                gpu[at as usize] = entry(tile, slot as u32);
+            }
+            verify(&rows, &gpu);
+            let missing = TileId(4095, -1);
+            assert!(!rows.contains_key(&bucket(&rows, missing)));
+            for n in 0..MAX_TILES as usize {
+                let tile = tiles[n * 17 % tiles.len()];
+                let at = bucket(&rows, tile);
+                remove_bucket(&mut rows, at, |k, v| gpu[k as usize] = v);
+                verify(&rows, &gpu);
+                assert!(!rows.contains_key(&bucket(&rows, tile)));
+            }
+        }
+        let tile = TileId(61, 62);
+        let at = bucket(&rows, tile);
+        rows.insert(at, (tile, 17));
+        let next = bucket(&rows, tile);
+        assert_eq!(rows.insert(next, (tile, 0)), Some((tile, 17)));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(UNIFORM_BYTES, 32 + 4096 + 64 * 48);
     }
 }
