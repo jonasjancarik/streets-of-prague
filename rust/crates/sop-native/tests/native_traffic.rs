@@ -447,7 +447,7 @@ fn destination_release_cancels_only_unadopted_staging_and_keeps_real_body_leases
     assert_eq!(after["initial_complete"], false);
     assert_eq!(
         after["arrival_population_cancelled"],
-        serde_json::json!({"initial":true,"remaining":1,"pending":true})
+        serde_json::json!({"initial":true,"remaining":1,"pending":true,"bus_refill":false})
     );
     for k in [
         "steps",
@@ -681,7 +681,9 @@ fn actual_source_initial_spawn_and_motion_feed_current_owned_render_poses() {
     let car = &t.agents()[0].vehicle().car;
     assert_eq!([p.x, p.y, p.h], [car.x, car.y, car.h]);
     assert!(p.x > c["initial"]["car"][0].as_f64().unwrap());
-    assert!(t.status()["scratch_bytes"].as_u64().unwrap() < 2 * 1024 * 1024);
+    let bytes = t.status()["scratch_bytes"].as_u64().unwrap();
+    eprintln!("one-car live scratch={bytes}");
+    assert!(bytes < 2 * 1024 * 1024, "scratch={bytes} wrapper={} movers={}", t.wrapper_retained_bytes(), NativeTraffic::r2_mover_reservation_bytes());
     drop(t);
     assert_eq!(ids.available(), 1023);
     assert!(ids.is_live(future.id()));
@@ -1033,6 +1035,33 @@ fn missing_selected_ground_retains_exact_candidate_until_real_readiness() {
     assert_eq!(n, c["spawnDraws"].as_u64().unwrap() as usize);
     assert_eq!(t.poses()[0].x, 73.);
     assert!(t.status()["pending"].is_null());
+}
+
+#[test]
+fn one_source_sampler_serves_success_and_exhaustion_in_the_same_batch() {
+    let (g, _receipt, ids) = setup();
+    let mut t = NativeTraffic::new(&g, ids, Limits::default()).unwrap();
+    let game = Game::default();
+    let mut offscreen = |_, _| false;
+    let mut input = frame(&game, &[], &mut offscreen);
+    let mut queries = 0;
+    let mut query = || {
+        queries += 1;
+        Ok(vec![g.edges()[0].clone()])
+    };
+    input.edges = Candidates::Query(&mut query);
+    input.density.graphics *= 4.;
+    let mut draws = 0;
+    let receipt = t.initialize(&g, &Flat { ready: true }, &mut input, &mut || {
+        draws += 1;
+        0.5
+    }, &mut |_| true).unwrap();
+    assert_eq!(queries, 1);
+    assert_eq!(receipt.spawned, 1);
+    // Each further attempt exhausts forty occupied stations, with at
+    // least the edge, vehicle type and station draws for every probe.
+    assert!(draws > 3 * 40 * 3);
+    assert!(t.initial_complete());
 }
 
 #[test]

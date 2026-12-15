@@ -15,6 +15,87 @@ use std::{fs, path::PathBuf, sync::Arc};
 
 #[test]
 #[ignore = "requires complete PID edition and actual Praha roads"]
+fn initial_bus_attempts_match_source_traffic_before_ordinary_cars() {
+    // src/traffic.ts Traffic.buses, same 330 m ordered edges and distance
+    // filter. No synthetic stops, departure injection or body placement.
+    // Source addBus puts car.xy at the sampled lane. Its first update
+    // uses the centre 0.42 wheelbases ahead. Native must publish the
+    // latter to physics from birth. Check both Source coordinates.
+    let andel = [-4497.938343394872, 1318.0359846704682];
+    let lidicka = [-4067.087063042185, 1440.1374726324439];
+    for (point, lanes, skip, cursor, expected) in [
+        (lidicka, 330, 30416, [30452,30488,30524], [None,None,None]),
+        (andel, 359, 0, [25,61,95], [
+            Some(("167",6833.645920295313,-4778.707899429823,1349.5757806160914,-4776.261982450603,1348.969241144363)),
+            None,
+            Some(("232",3897.323348922127,-4375.25187377456,1055.643503374,-4372.780698754724,1056.137157120402)),
+        ]),
+        (andel, 359, 30416, [30420,30443,30469], [
+            Some(("191",15165.05875542895,-4462.1148006263065,1091.575364381532,-4461.711368450163,1089.087867149523)),
+            Some(("191",235.2324958765676,-4468.941417899608,1157.9811845686831,-4469.37575875721,1160.4634714214496)),
+            Some(("167",206.29784562210952,-4463.959520094068,1129.4803089528837,-4464.393432132705,1131.962670800545)),
+        ]),
+    ] {
+        let source = PathBuf::from(std::env::var_os("SOP_TEST_PID").unwrap());
+        let root = PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap());
+        let index = Arc::new(MapIndex::decode(&fs::read(root.join("index.json")).unwrap()).unwrap());
+        let mut graph = DriveGraph::default();
+        let service = Prepared::prepare(
+            index.clone(), &graph, &fs::read(source.join("buses.json")).unwrap(), &|| false,
+        ).unwrap();
+        let mut nearby = NearbyTiles::new(128).unwrap();
+        Coverage::new(&index).around(point, 330., &mut nearby).unwrap();
+        let mut roads = Vec::new();
+        let mut edges = Vec::new();
+        for &(_, tile) in nearby.entries() {
+            let bytes = fs::read(root.join(format!("tiles/{}_{}.json", tile.0, tile.1))).unwrap();
+            let data = Input::prepare_metadata(&index, tile, &bytes, &|| false).unwrap();
+            let batch = graph.add_batch(data.drive).unwrap();
+            edges.extend(batch.edges().iter().cloned());
+            roads.push(batch);
+        }
+        assert_eq!(edges.len(), lanes);
+        let ambient: Vec<_> = service.lines.iter().filter(|l| l.reference != "227").cloned().collect();
+        let starts = Starts::prepare(&graph, &ambient, &edges).unwrap();
+        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+        let mut traffic = Traffic::new(&graph, ids.clone(), Default::default()).unwrap();
+        traffic.prepare_controller(&graph, Default::default()).unwrap();
+        traffic.prepare_buses(&graph).unwrap();
+        let mut rng = sop_core::random::SessionRandom::default();
+        for _ in 0..skip { rng.draw(); }
+        for (want, draws) in expected.into_iter().zip(cursor) {
+            let start = starts.random(&graph, &mut || rng.draw(), &mut |x,y| {
+                let d = (x-point[0]).hypot(y-point[1]);
+                d > 25. && d < 330. && !traffic.agents().iter().any(|a| {
+                    let [cx,cy] = a.spawn_spacing_point(true);
+                    (cx-x).hypot(cy-y) < 20.
+                })
+            }, &mut |line, along| traffic.agents().iter().filter_map(|a|a.bus()).any(|r| {
+                r.line.reference == line.reference && r.line.destination == line.destination && (r.along - along).abs() < 400.
+            })).unwrap();
+            assert_eq!(start.is_some(), want.is_some());
+            if let Some((reference, along, x, y, cx, cy)) = want {
+                let selected = start.as_ref().unwrap();
+                let p = selected.edge.path().at(selected.station);
+                assert!((p.x-x).hypot(p.y-y) < 1e-8);
+                let id = traffic.add_bus(&graph, start.unwrap(), &mut ||rng.draw()).unwrap();
+                let a = traffic.bus_agent(id).unwrap();
+                let run = a.bus().unwrap();
+                let [sx,sy] = a.spawn_spacing_point(true);
+                assert!((sx-x).hypot(sy-y) < 1e-8);
+                assert_eq!(a.spawn_spacing_point(false), [a.vehicle().car.x, a.vehicle().car.y]);
+                assert_eq!(run.line.reference, reference);
+                assert!((run.along-along).abs() < 1e-8);
+                assert!((a.vehicle().car.x-cx).hypot(a.vehicle().car.y-cy) < 1e-8);
+            }
+            assert_eq!(rng.draws(), draws);
+        }
+        assert_eq!(ids.available()+traffic.agents().len(),1024);
+    }
+}
+
+#[test]
+#[ignore = "requires complete PID edition and actual Praha roads"]
 fn andel_waiting_search_matches_source_bus_at_in_both_directions() {
     let source = PathBuf::from(std::env::var_os("SOP_TEST_PID").unwrap());
     let root = PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap());

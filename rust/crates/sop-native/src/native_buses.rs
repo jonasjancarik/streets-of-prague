@@ -87,6 +87,14 @@ impl State {
     pub fn new(assets: Arc<Prepared>, epoch: u32, graph: &DriveGraph) -> Result<Self> {
         Self::with_rows(assets,epoch,graph,None,None)
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn for_population(assets: Arc<Prepared>, epoch: u32, graph: &DriveGraph, previous: Option<&Self>) -> Result<Self> {
+        let pool = if let Some(old) = previous {
+            ensure!(old.pool.owns(&assets.models, graph.budget()), "bus candidate caption model/Graph owner");
+            Some(old.pool.clone())
+        } else { None };
+        Self::with_rows(assets, epoch, graph, None, pool)
+    }
     pub fn picture_bytes()->usize{sop_render::bus_service::MAX_INSTANCES*size_of::<Instance>()}
     /// Only actual escaping render rows use this same-Cache owner; semantic
     /// State/Board/claims and every Source Line remain in the SAME Graph.
@@ -244,6 +252,48 @@ impl State {
         self.hold = Some("caption_preparing");
         Ok(())
     }
+    // Source main.ts constructs three bus attempts before ordinary traffic.
+    // Failed searches use one attempt. A hit owns its sampled route until
+    // captions, the actual ground footprint and road receipts are ready.
+    #[cfg(not(target_arch="wasm32"))]
+    #[allow(clippy::too_many_arguments, reason="Existing candidate Traffic, road receipts, renderer and Source draws")]
+    pub fn initial_population(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        nav: &Navigation,
+        coverage: &Coverage,
+        world: &impl Ground,
+        renderer: &Renderer,
+        edges: &[Arc<DriveEdge>],
+        at: [f64; 2],
+        random: &mut dyn FnMut() -> f64,
+        support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+    ) -> Result<bool> {
+        if self.initial_left == 0 { return Ok(true); }
+        ensure!(!traffic.initialized(), "initial buses follow an already populated city");
+        traffic.prepare_buses(&nav.drive)?;
+        while self.initial_left > 0 {
+            if self.pending.is_none() {
+                if !self.can_select(renderer) { return Ok(false); }
+                let mut avoid = |x, y| sop_core::buses::life_spot(world, at, [x, y], 25.);
+                if !self.select_random(traffic.core_traffic(), &nav.drive, edges, random, &mut avoid, Origin::Initial)? {
+                    self.initial_left -= 1;
+                    continue;
+                }
+            }
+            ensure!(self.pending_origin() == Some(Origin::Initial), "foreign pending bus in startup");
+            if !support(self.pending_region().context("startup bus footprint")?) {
+                self.hold = Some("spawn_world_preparing");
+                return Ok(false);
+            }
+            self.missing.clear();
+            self.metadata_tiles.clear();
+            if self.publish_pending(traffic, nav, coverage, world, renderer, random)?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     pub fn select_random(
         &mut self,
         t: &sop_core::traffic::Traffic,
@@ -266,7 +316,10 @@ impl State {
                 && !t
                     .agents()
                     .iter()
-                    .any(|a| (a.vehicle().car.x - x).hypot(a.vehicle().car.y - y) < 20.)
+                    .any(|a| {
+                        let [cx, cy] = a.spawn_spacing_point(origin == Origin::Initial);
+                        (cx - x).hypot(cy - y) < 20.
+                    })
         };
         let mut running = |line: &sop_core::buses::Line, along: f64| {
             t.agents().iter().filter_map(|a| a.bus()).any(|r| {
@@ -354,7 +407,6 @@ impl State {
         self.records
             .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some() || owned==Some(r.id));
     }
-    #[cfg(target_arch="wasm32")]
     pub fn pending_region(&self)->Option<[[f64;2];2]>{
         let p=self.pending.as_ref()?;let at=p.start.edge.path().at(p.start.station);
         let spec=&self.assets.models.metadata.bodies[usize::from(p.start.line.small())].spec;

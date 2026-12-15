@@ -245,10 +245,23 @@ pub struct SpawnCursor {
     owner: crate::network::DriveGraphIdentity,
     sampler: std::sync::Arc<()>,
     attempts:u8,
+    before_first_update:bool,
     pending:Option<(Arc<DriveEdge>,f64,&'static str,bool)>,
     finished:bool,
 }
-impl SpawnCursor {pub fn new(g:&DriveGraph,sampler:&SpawnSampler)->Self{Self{owner:g.identity(),sampler:sampler.identity.clone(),attempts:0,pending:None,finished:false}}}
+impl SpawnCursor {
+    /// A sampled ground query, before courier and constructor draws. This
+    /// read-only receipt cannot be used to admit or resample the candidate.
+    pub fn ground_probe(&self) -> Option<(&DriveEdge, f64, &'static str)> {
+        self.pending.as_ref().map(|(edge, station, kind, _)| (edge.as_ref(), *station, *kind))
+    }
+    pub fn new(g:&DriveGraph,sampler:&SpawnSampler)->Self {
+        Self{owner:g.identity(),sampler:sampler.identity.clone(),attempts:0,pending:None,finished:false,before_first_update:false}
+    }
+    pub fn initial(g:&DriveGraph, sampler:&SpawnSampler)->Self {
+        Self { before_first_update:true, ..Self::new(g,sampler) }
+    }
+}
 pub enum SpawnProgress {Ready(SpawnCandidate),Waiting(Point),Empty}
 #[derive(Debug)]
 pub struct SpawnCandidate {
@@ -580,6 +593,17 @@ pub struct Agent {
     police_birth_step:bool,
 }
 impl Agent {
+    /// Source addBus queries the selected lane point until the first traffic
+    /// update. This point is for constructor spacing only. The physical body
+    /// always starts at its true centre, 0.42 wheelbases ahead.
+    pub fn spawn_spacing_point(&self, before_first_update: bool) -> [f64; 2] {
+        if before_first_update && self.bus.is_some() {
+            let p = self.route.head().path().at(self.route.station());
+            [p.x, p.y]
+        } else {
+            [self.vehicle.car.x, self.vehicle.car.y]
+        }
+    }
     pub fn bus(&self)->Option<&crate::buses::Run>{self.bus.as_ref()}
     pub fn hired(&self)->bool{self.hired}
     pub fn on_pavement(&self)->bool{self.kerb.is_some()}
@@ -739,7 +763,8 @@ impl Traffic {
                 continue;
             }
             if self.agents.iter().any(|a| {
-                crate::interaction::distance(a.vehicle.car.x - p.x, a.vehicle.car.y - p.y)
+                let [x, y] = a.spawn_spacing_point(cursor.before_first_update);
+                crate::interaction::distance(x - p.x, y - p.y)
                     < if bus {
                         20.
                     } else if lorry {

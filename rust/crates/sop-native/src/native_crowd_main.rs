@@ -21,7 +21,8 @@ pub(super) struct State {
     parking_epoch:Option<u32>,
 }
 pub(super) struct Cold {
-    epoch: u32,
+    pub epoch: u32,
+    pub buses: Option<Box<native_buses::State>>,
     target: [f64; 2],
     kind: native_startup_stock::Kind,
     map: Weak<sop_world::MapIndex>,
@@ -162,6 +163,9 @@ impl App {
     }
 }
 impl Cold {
+    pub(super) fn stages_buses(&self) -> bool {
+        self.kind == native_startup_stock::Kind::FreshFoot
+    }
     pub(super) fn support_region(&self)->Option<[[f64;2];2]>{self.fresh.as_ref().and_then(|f|f.traffic.population_support_region()).or_else(||self.crowd.source_support_region())}
     fn matches(&self, stream: &Streaming, epoch: u32, target: [f64; 2], kind: native_startup_stock::Kind) -> bool {
         self.epoch == epoch && self.target == target && self.kind == kind
@@ -222,7 +226,7 @@ impl App {
             crowd.set_source_coverage(&stream.coverage,stream.index())?;
             crowd.set_source_constructor_topology(sop_core::crowd::PopulationTopology::prepare(&stream.navigation.walk, &edges)?)?;
             self.source_crowd.support = Some(support);
-            self.source_crowd.cold = Some(Box::new(Cold { epoch, target, kind, map: Arc::downgrade(stream.index()),
+            self.source_crowd.cold = Some(Box::new(Cold { epoch, buses: None, target, kind, map: Arc::downgrade(stream.index()),
                 graph: stream.navigation.walk.identity(), ids, random, before, progress, trams, crowd, people:Some(people), traffic:Some(traffic), fresh:None, _memory: memory }));
         }
         let cold = self.source_crowd.cold.as_mut().unwrap();
@@ -301,12 +305,13 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
 }
 #[allow(clippy::too_many_arguments)]
 fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::NativeTraffic,
-    motion:&native_motion::NativeMotion,trams:Option<&mut native_tram_main::Candidate>,game:&Game,progress:&sop_app::progress::Progress,
+    motion:&native_motion::NativeMotion,trams:Option<&mut native_tram_main::Candidate>,bus:Option<&mut native_buses::State>,at:[f64;2],game:&Game,progress:&sop_app::progress::Progress,
     random:&mut sop_core::random::SessionRandom,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,signals:&Arc<sop_world::signals::Source>,renderer:&sop_render::Renderer,
     cycle_ready:bool,traffic_requested:bool,traffic_factor:f64,stop_waiting:bool,buses:bool,centre:[f64;2],radius:f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let graph=&stream.navigation.drive;let world=GroundView::new(&mvp.world,Some(stream));
-    let at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+    // Source builds both populations around standAtStart before resume.
+    // The prepared save may already refer to a distant point or a car.
     let season=sop_core::season::Season::at(progress.season_day).context("Source initial Crowd season")?;
     let wardrobe=sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]};
     if !traffic.initial_complete(){
@@ -319,8 +324,18 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         let mut nearby=sop_world::streaming::NearbyTiles::new(128)?;
         let _edges=graph.budget().reserve_memory(graph.budget().limits().candidates*std::mem::size_of::<Arc<sop_core::network::DriveEdge>>()+64)?;
         let edges=match stream.navigation.traffic_edges(&stream.coverage,at,&mut nearby){Ok(e)=>e,Err(sop_core::network::NetworkError::Invalid("traffic graph receipts unavailable"))=>return Ok(false),Err(e)=>return Err(e.into())};
+        if buses {
+            let Some(bus) = bus else { return Ok(false); };
+            let mut error = None;
+            let mut support = |bounds| accepted_region(stream, &world, &mut pins, &mut error, bounds);
+            let complete = bus.initial_population(traffic, &stream.navigation, &stream.coverage, &world, renderer, &edges, at, &mut || random.draw(), &mut support)?;
+            if let Some(error) = error { return Err(error); }
+            if !complete {
+                return Ok(false);
+            }
+        }
         let mut offscreen=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius;
-        let frame=&mut native_traffic::Frame{game,dt:0.,clock:progress.clock.t,density:native_traffic::Density{graphics:if traffic_requested{traffic_factor}else{0.},country:1.,quiet:false},edges:native_traffic::Candidates::Ready(&edges),offscreen:&mut offscreen,profile:native_traffic::Profile::NativeKnownActors};
+        let frame=&mut native_traffic::Frame{game,dt:0.,clock:progress.clock.t,density:native_traffic::Density{graphics:if traffic_requested{traffic_factor}else{0.},country:1.,quiet:false},edges:native_traffic::Candidates::Constructor(&edges, at),offscreen:&mut offscreen,profile:native_traffic::Profile::NativeKnownActors};
         let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:crowd.shared_rider_admission(stop_waiting,buses,traffic.mounted_riders()+motion.mounted_riders())};
         let mut ready=|need:sop_core::traffic::VehicleNeed|match need.kind{sop_core::driving::VehicleKind::FourWheel(c)=>mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(c).is_some()),sop_core::driving::VehicleKind::TwoWheel(_)=>cycle_ready};
         let mut rng=||random.draw();
@@ -349,16 +364,19 @@ impl App {
         let Some(c)=self.menu_candidate.as_mut()else{return Ok(true);};
         let Some((crowd,_,_))=c.startup_contacts.as_mut()else{return Ok(true);};
         if !crowd.source_population_enabled(){return Ok(true);}
+        if self.options.buses { self.bus_service.check_population(self.gpu.as_deref())?; }
         let (Some(stream),Some(mvp),Some(gpu),Some(camera),Some(window),Some(field),Some(signals))=
             (&self.streaming,&self.mvp,&self.gpu,self.camera,&self.window,&self.source_crowd.field,self.traffic_signals.source())else{return Ok(false);};
         let size=window.inner_size();let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?);
         let traffic=c.traffic.as_mut().context("Source candidate actual Traffic absent")?;
         let motion=&c.motion.as_ref().context("Source candidate actual Motion absent")?.0;
         let random=&mut c.startup_random.as_mut().context("Source candidate RNG absent")?.1;
-        bootstrap(crowd,traffic,motion,c.trams.as_mut(),c.prepared.game(),c.prepared.progress(),random,stream,mvp,field,signals,&gpu.renderer,
+        bootstrap(crowd,traffic,motion,c.trams.as_mut(),c.buses.as_deref_mut(),
+            self.startup_stock.as_ref().and_then(|stock|stock.foot()).context("initial population pavement")?,c.prepared.game(),c.prepared.progress(),random,stream,mvp,field,signals,&gpu.renderer,
             self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())
     }
     pub(super) fn maybe_commit_source_cold_startup(&mut self,target:[f64;2])->Result<()> {
+        if self.options.buses && self.source_crowd.cold.is_some() { self.bus_service.check_population(self.gpu.as_deref())?; }
         let Some(mut cold)=self.source_crowd.cold.take()else{return Ok(());};
         let result=(||->Result<bool>{
             let (Some(stream),Some(mvp),Some(gpu),Some(camera),Some(window),Some(field),Some(signals))=
@@ -387,7 +405,7 @@ impl App {
             }
             let f=cold.fresh.as_mut().unwrap();let size=window.inner_size();
             let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?);
-            if !bootstrap(&mut cold.crowd,&mut f.traffic,&f.motion.0,cold.trams.as_mut(),&f.game,&cold.progress,&mut cold.random,stream,mvp,field,signals,&gpu.renderer,
+            if !bootstrap(&mut cold.crowd,&mut f.traffic,&f.motion.0,cold.trams.as_mut(),cold.buses.as_deref_mut(),[f.game.walker.x,f.game.walker.y],&f.game,&cold.progress,&mut cold.random,stream,mvp,field,signals,&gpu.renderer,
                 self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())?{return Ok(false);}
             let f=cold.fresh.as_mut().unwrap();
             f.motion.1.refresh_poses_owned_with_cycles(&f.motion.0,&mut f.traffic,&mut f.player.bodies(&mut f.game),&world,&mut f.contacts).map_err(|e|anyhow::anyhow!("Source initial poses: {e:?}"))?;
@@ -402,6 +420,7 @@ impl App {
                 if let Some(book)=self.shared_bikes.as_mut(){book.bind_unstarted_city(cold.ids.clone())?;}
                 self.game=f.game;self.player_vehicle=f.player;self.city_ids=Some(cold.ids);self.city_traffic=Some(f.traffic);self.city_motion=Some(f.motion);
                 self.city_crowd=Some(cold.crowd);self.cycle_contacts=Some(f.contacts);self.person_contacts=Some(f.people);self.random=cold.random;self.progress=cold.progress;
+                if let Some(owner) = cold.buses { self.bus_service.owner = Some(*owner); }
                 self.tram_service.publish_candidate(cold.trams);self.poses=Some(poses);self.startup_stock.as_mut().unwrap().commit();self.cold_startup=None;self.source_crowd.wait=None;
                 self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap(),self.streaming.as_mut())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
                 self.source_crowd.publish_support(self.scene_epoch)?;Ok(())

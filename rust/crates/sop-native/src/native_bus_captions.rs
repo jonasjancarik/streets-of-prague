@@ -255,7 +255,6 @@ impl Pool{
         let mut inner=Inner::new(models);inner._memory=Some(memory);inner.budget=Some(budget.clone());Ok(Self{inner:Arc::new(std::sync::Mutex::new(inner))})
     }
     #[cfg(test)]pub fn new(models:&PreparedBuses)->Self{Self{inner:Arc::new(std::sync::Mutex::new(Inner::new(models)))}}
-    #[cfg(target_arch="wasm32")]
     pub fn owns(&self,models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->bool{let inner=self.inner.lock().expect("bus pool");inner.check(models).is_ok()&&inner.budget.as_ref().is_some_and(|b|b.same_owner(budget))}
     pub fn spare(&self)->usize{self.inner.lock().expect("bus pool").spare()}
     pub fn reserve(&mut self,models:&PreparedBuses,route:usize)->Result<Lease>{self.inner.lock().expect("bus pool").reserve(models,route,self.clone())}

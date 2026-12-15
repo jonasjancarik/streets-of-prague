@@ -125,6 +125,17 @@ impl Default for State {
     }
 }
 impl State {
+    pub(super) fn check_population(&self, gpu: Option<&crate::Gpu>) -> Result<()> {
+        if let Some(error) = &self.error {
+            anyhow::bail!("initial bus service: {error}");
+        }
+        if let (Some(error), Some(attempt), Some(gpu)) = (&self.gpu_error, &self.gpu_attempt, gpu)
+            && attempt.current(&gpu.renderer)
+        {
+            anyhow::bail!("initial bus models: {error}");
+        }
+        Ok(())
+    }
     pub(crate) fn restore_bank(&self)->Option<&Arc<native_bus_assets::Prepared>>{self.prepared.as_ref()}
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.active())
@@ -333,42 +344,66 @@ impl App {
             });
             self.bus_service.gpu_error = result.err().map(|e| format!("{e:#}"));
         }
-        if startup_pending || self.menu_loading || !gpu.renderer.buses_ready(&prepared.models) {
+        if !gpu.renderer.buses_ready(&prepared.models) {
             return Ok(());
         }
-        if self.city_traffic.is_none() {
-            let ids = match &self.city_ids {
-                Some(ids) => ids.clone(),
-                None => {
-                    sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(), 1024)?
-                }
-            };
-            self.city_traffic = Some(native_traffic::NativeTraffic::new(
-                &stream.navigation.drive,
-                ids.clone(),
-                Default::default(),
-            )?);
-            self.city_ids = Some(ids);
-        }
-        if self.city_motion.is_none() {
-            self.city_motion = Some((
-                native_motion::NativeMotion::with_storage(Default::default(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)
-                    .map_err(|e| anyhow::anyhow!("bus actual motion owner: {e:?}"))?,
-                native_motion_bridge::NativeMotionBridge::new(stream.navigation.drive.budget())
-                    .map_err(|e| anyhow::anyhow!("bus actual bridge owner: {e:?}"))?,
-            ));
-        }
-        let traffic = self.city_traffic.as_mut().unwrap();
-        traffic.prepare_buses(&stream.navigation.drive)?;
-        if self.bus_service.owner.is_none() {
-            self.bus_service.owner = Some(native_buses::State::new(
-                prepared.clone(),
-                self.scene_epoch,
-                &stream.navigation.drive,
-            )?);
-        }
-        let owner = self.bus_service.owner.as_mut().unwrap();
-        owner.restored=self.bus_service.restored_bus;
+        // No retained caption may alias a slot still visible in the old city.
+        // Candidate and live owners share only this map's paid caption pool.
+        let staging = if let Some(c) = self.menu_candidate.as_mut().filter(|c| {
+            c.startup_contacts.as_ref().is_some_and(|v| v.0.source_population_enabled())
+        }) {
+            Some((c.epoch, &mut c.buses))
+        } else {
+            self.source_crowd.cold.as_mut().filter(|c| c.stages_buses()).map(|c| (c.epoch, &mut c.buses))
+        };
+        let candidate = staging.is_some();
+        let owner = if let Some((epoch, slot)) = staging {
+            if slot.is_none() {
+                let owner = native_buses::State::for_population(
+                    prepared.clone(), epoch, &stream.navigation.drive, self.bus_service.owner.as_ref(),
+                )?;
+                *slot = Some(Box::new(owner));
+            }
+            let owner = slot.as_deref_mut().unwrap();
+            owner.pool.upload_turn(&mut gpu.renderer, &prepared.models)?;
+            owner
+        } else {
+            if startup_pending || self.menu_loading { return Ok(()); }
+            if self.city_traffic.is_none() {
+                let ids = match &self.city_ids {
+                    Some(ids) => ids.clone(),
+                    None => {
+                        sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(), 1024)?
+                    }
+                };
+                self.city_traffic = Some(native_traffic::NativeTraffic::new(
+                    &stream.navigation.drive,
+                    ids.clone(),
+                    Default::default(),
+                )?);
+                self.city_ids = Some(ids);
+            }
+            if self.city_motion.is_none() {
+                self.city_motion = Some((
+                    native_motion::NativeMotion::with_storage(Default::default(), native_motion::MotionStorage::cache(&stream.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)
+                        .map_err(|e| anyhow::anyhow!("bus actual motion owner: {e:?}"))?,
+                    native_motion_bridge::NativeMotionBridge::new(stream.navigation.drive.budget())
+                        .map_err(|e| anyhow::anyhow!("bus actual bridge owner: {e:?}"))?,
+                ));
+            }
+            let traffic = self.city_traffic.as_mut().unwrap();
+            traffic.prepare_buses(&stream.navigation.drive)?;
+            if self.bus_service.owner.is_none() {
+                self.bus_service.owner = Some(native_buses::State::new(
+                    prepared.clone(),
+                    self.scene_epoch,
+                    &stream.navigation.drive,
+                )?);
+            }
+            let owner = self.bus_service.owner.as_mut().unwrap();
+            owner.restored=self.bus_service.restored_bus;
+            owner
+        };
         self.bus_service
             .caption_jobs
             .retain(|c| Arc::strong_count(c) > 1);
@@ -383,6 +418,7 @@ impl App {
                 let _ = proxy.send_event(Event::BusCaptionPrepared(Box::new(work.run())));
             });
         }
+        if candidate { return Ok(()); }
         // Cold reservation covers decode and initial publication. Compact only
         // after reserving the retained bank plus the bounded decoded-caption pool.
         let retained = prepared.retained_bytes()?

@@ -90,6 +90,9 @@ pub struct Density {
 /// before returning. Candidate duplicates and receipt order must be preserved.
 pub enum Candidates<'a> {
     Ready(&'a [Arc<DriveEdge>]),
+    /// Ordered streets and the original pavement query centre, before resume.
+    #[allow(dead_code, reason="Native streamed startup supplies the pre-resume centre")]
+    Constructor(&'a [Arc<DriveEdge>], [f64; 2]),
     Query(&'a mut dyn FnMut() -> Result<Vec<Arc<DriveEdge>>, NetworkError>),
     /// The life demand query is distinct from the ordered spawn sampler.
     #[cfg(not(target_arch="wasm32"))]
@@ -99,7 +102,7 @@ pub enum Candidates<'a> {
 impl Candidates<'_> {
     fn load(&mut self, cap: usize) -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
         let values = match self {
-            Self::Ready(values) => {
+            Self::Ready(values) | Self::Constructor(values, _) => {
                 if values.len() > cap {
                     return Err(NetworkError::Limit("native traffic candidate references"));
                 }
@@ -466,14 +469,18 @@ struct Circle {
 }
 struct Snapshot {
     circles: Vec<Circle>,
+    // Immutable parking banks are sized from an exact census. Only live
+    // snapshots can grow, within the original prepaid wrapper capacity.
+    live_budget: Option<sop_core::network::GraphBudget>,
     cap: usize,
     query_cap: usize,
 }
 impl Snapshot {
     fn car_circle_count(length:f64,width:f64)->Result<usize,NetworkError>{let radius=width/2.+0.02;if !length.is_finite()||length<=0.||!radius.is_finite()||radius<=0.{return Err(NetworkError::Invalid("native car query dimensions"));}let pieces=((length-2.*radius)/(2.*radius)).ceil();if !pieces.is_finite()||pieces>31.{return Err(NetworkError::Invalid("native car query dimensions"));}Ok(3_usize.max(pieces.max(0.) as usize+1))}
-    fn new(limits: Limits) -> Self {
+    fn new(limits: Limits, graph: &DriveGraph) -> Self {
         Self {
-            circles: Vec::with_capacity(limits.circles),
+            circles: Vec::with_capacity(limits.circles.min(512)),
+            live_budget: Some(graph.budget().clone()),
             cap: limits.circles,
             query_cap: limits.query_cells,
         }
@@ -491,6 +498,22 @@ impl Snapshot {
             return Err(NetworkError::Limit("native traffic circles"));
         }
         let cell = cell(value.x, value.y)?;
+        if self.circles.len() == self.circles.capacity() {
+            let old = self.circles.len();
+            let next = self.cap.min(old * 2);
+            // During a moving reallocation the two banks can coexist.
+            // Most growth fits entirely inside the original wrapper quote.
+            let extra = (old + next).saturating_sub(self.cap);
+            let budget = self.live_budget.as_ref().ok_or(NetworkError::Limit("parked circle census"))?;
+            let _overlap = if extra == 0 { None } else {
+                Some(budget.reserve_memory(extra * std::mem::size_of::<Circle>())?)
+            };
+            self.circles.try_reserve_exact(next - old)
+                .map_err(|_| NetworkError::Limit("live circle allocation"))?;
+            if self.circles.capacity() > self.cap {
+                return Err(NetworkError::Limit("live circle capacity"));
+            }
+        }
         self.circles.push(Circle {
             cell,
             order: u32::try_from(self.circles.len()).map_err(|_| NetworkError::Limit("native traffic circle order"))?,
@@ -894,7 +917,7 @@ impl NativeTraffic {
             signals: signals::State::new(graph),
             ids,
             limits,
-            snapshot: Snapshot::new(limits),
+            snapshot: Snapshot::new(limits, graph),
             tram_obstacles:Vec::new(),
             tram_memory:None,
             tram_passenger:false,
@@ -909,9 +932,9 @@ impl NativeTraffic {
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
             cycle_honk_origins: Vec::with_capacity(limits.agents),
-            poses: Vec::with_capacity(limits.agents),
+            poses: Vec::with_capacity(limits.agents.min(128)),
             paint_cache: vec![None; 1024],paint_slots,_paint_slot_memory:paint_slot_memory,
-            next_poses: Vec::with_capacity(limits.agents),
+            next_poses: Vec::with_capacity(limits.agents.min(128)),
             external_bodies: Vec::with_capacity(1025),
             // Crowd remains capped at eight. Additional actual officer/crew
             // people share the SAME host-wide 1024 actor identity capacity.
@@ -2063,7 +2086,15 @@ impl NativeTraffic {
         let Some(mut batch) = self.batch.take() else {
             return Ok(());
         };
-        let [x, y] = actor(frame.game);
+        let [x, y] = match (&frame.edges, &batch.kind) {
+            (Candidates::Constructor(_, at), BatchKind::Initial) => *at,
+            _ => actor(frame.game),
+        };
+        // main.ts builds one weighted sampler per uninterrupted initial or
+        // refill loop. Never carry a spent sampler into another live frame:
+        // the next query may have a different ordered road cohort.
+        let mut reusable: Option<Box<Selection>> = None;
+        let constructor = matches!(batch.kind, BatchKind::Initial) && matches!(frame.edges, Candidates::Constructor(..));
         while batch.remaining > 0 {
             if matches!(batch.kind, BatchKind::Refill)
                 && self.agents().len() >= self.wanted
@@ -2074,13 +2105,25 @@ impl NativeTraffic {
             let candidate = if let Some(pending) = self.pending.take() {
                 pending.candidate
             } else {
-                if batch.selection.is_none() {
+                let resumed_probe = batch.selection.is_some();
+                if let Some(mut selection) = reusable.take() {
+                    selection.cursor = if constructor {
+                        traffic::SpawnCursor::initial(graph, &selection.sampler)
+                    } else {
+                        traffic::SpawnCursor::new(graph, &selection.sampler)
+                    };
+                    batch.selection = Some(selection);
+                } else if !resumed_probe {
                     let sampler=SpawnSampler::new(
                         graph,
                         frame.edges.load(graph.budget().limits().candidates)?,
                         SpawnKind::Ordinary,
                     )?;
-                    let cursor=traffic::SpawnCursor::new(graph,&sampler);
+                    let cursor = if constructor {
+                        traffic::SpawnCursor::initial(graph, &sampler)
+                    } else {
+                        traffic::SpawnCursor::new(graph, &sampler)
+                    };
                     batch.selection=Some(Box::new(Selection{sampler,cursor,point:None}));
                 }
                 let mut avoid = |p: [f64; 2], _: &DriveEdge, _| {
@@ -2101,10 +2144,13 @@ impl NativeTraffic {
                 };
                 let selection=batch.selection.as_mut().unwrap();
                 match self.traffic.advance_candidate(graph,&selection.sampler,&mut selection.cursor,random,&mut avoid)? {
-                    traffic::SpawnProgress::Ready(candidate)=>{batch.selection=None;candidate},
+                    traffic::SpawnProgress::Ready(candidate)=>{
+                        reusable = batch.selection.take().filter(|_| !resumed_probe);
+                        candidate
+                    },
                     traffic::SpawnProgress::Waiting(point)=>{selection.point=Some(point);self.batch=Some(batch);return Ok(());},
                     traffic::SpawnProgress::Empty=>{
-                        batch.selection=None;
+                        reusable = batch.selection.take().filter(|_| !resumed_probe);
                         batch.remaining -= 1;
                         if matches!(batch.kind, BatchKind::Refill) {break;}
                         continue;
@@ -2194,9 +2240,27 @@ impl NativeTraffic {
     fn extract(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
         self.extract_picture(world,false)
     }
+    fn begin_picture(&mut self, count: usize) -> Result<(), NetworkError> {
+        if count > self.limits.agents {
+            return Err(NetworkError::Limit("native traffic picture actors"));
+        }
+        // Only the spare is disposable. Release it before growing, so the
+        // live and staged pictures always fit the original two-bank quote.
+        self.next_poses.clear();
+        if self.next_poses.capacity() < count {
+            self.next_poses = Vec::new();
+            let target = count.next_power_of_two().min(self.limits.agents);
+            self.next_poses.try_reserve_exact(target)
+                .map_err(|_| NetworkError::Limit("native traffic picture allocation"))?;
+            if self.next_poses.capacity() > self.limits.agents {
+                return Err(NetworkError::Limit("native traffic picture capacity"));
+            }
+        }
+        Ok(())
+    }
     fn extract_picture(&mut self, world: &impl Ground, staged:bool) -> Result<(), NetworkError> {
         let mut cursor=0;
-        if !staged { self.next_poses.clear(); }
+        if !staged { self.begin_picture(self.traffic.agents().len())?; }
         for a in self.traffic.agents() {
             let v = a.vehicle();
             let c = &v.car;
@@ -2268,7 +2332,7 @@ impl NativeTraffic {
             // The spare picture buffer is exclusively borrowed until the
             // bridge either cancels or publishes this frame. Keep scanning
             // after missing support to expose failures on later actors.
-            self.next_poses.clear();
+            self.begin_picture(self.traffic.agents().len())?;
             let mut ready = true;
             for a in self.traffic.agents() {
                 let v = a.vehicle();
@@ -2344,7 +2408,10 @@ impl NativeTraffic {
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.initial_cancelled && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
             "initial_cancelled":self.initial_cancelled,"arrival_population_cancelled":self.arrival_population_cancelled,
-            "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"courier":p.candidate.courier(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})),
+            "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"courier":p.candidate.courier(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})).or_else(|| {
+                let (edge, station, kind) = self.batch.as_ref()?.selection.as_ref()?.cursor.ground_probe()?;
+                Some(serde_json::json!({"kind":kind,"gate":"Ground","station":station,"edge":edge.serial(),"phase":"probe"}))
+            }),
             "country_share":self.country_share,"life_t":self.life_t,"spawn_t":self.spawn_t,"steps":self.steps,"life_rounds":self.life_rounds,"refill_rounds":self.refill_rounds,
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
@@ -2507,6 +2574,56 @@ mod r2_mover_tests {
 }
 
 impl AsRef<[sop_core::traffic::Agent]> for NativeTraffic {fn as_ref(&self)->&[sop_core::traffic::Agent]{self.agents()}}
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn spare_pictures_grow_without_replacing_the_live_bank() {
+        let graph = DriveGraph::default();
+        for cap in [129, 513, 1024] {
+            let limits = Limits { agents: cap, ..Default::default() };
+            let ids = CityIds::new(graph.budget(), 1024).unwrap();
+            let mut t = NativeTraffic::new(&graph, ids, limits).unwrap();
+            for n in [1, 128, 129, cap, 1, cap] {
+                let live = t.poses.as_ptr();
+                t.begin_picture(n).unwrap();
+                assert_eq!(t.poses.as_ptr(), live);
+                assert!((n..=cap).contains(&t.next_poses.capacity()));
+                assert!(t.wrapper_retained_bytes() <= NativeTraffic::wrapper_preparation_bytes(limits).unwrap());
+                std::mem::swap(&mut t.poses, &mut t.next_poses);
+            }
+            assert!(t.begin_picture(cap + 1).is_err());
+        }
+    }
+
+    #[test]
+    fn live_snapshot_grows_to_the_full_circle_limit_in_source_order() {
+        let graph = DriveGraph::default();
+        for cap in [4, 513, 4000, 8192] {
+            let limits = Limits { circles: cap, ..Default::default() };
+            let mut snapshot = Snapshot::new(limits, &graph);
+            let before = graph.budget().usage().bytes;
+            let make = |i: usize| Obstacle {
+                x: i as f64, y: 1., z: Some(0.), r: 0.4,
+                vx: 0., vy: 0., kind: ObstacleKind::Person,
+                car_key: None, piece_key: None,
+            };
+            for i in 0..cap { snapshot.push(make(i)).unwrap(); }
+            assert_eq!(snapshot.circles.capacity(), cap);
+            assert_eq!(graph.budget().usage().bytes, before);
+            assert_eq!(snapshot.push(make(cap)), Err(NetworkError::Limit("native traffic circles")));
+            assert!(snapshot.circles.iter().enumerate().all(|(i, c)|
+                c.order as usize == i && c.value.x == i as f64 && c.parked_row == u32::MAX
+            ));
+            let base = snapshot.circles.as_ptr();
+            snapshot.circles.clear();
+            for i in 0..cap { snapshot.push(make(i)).unwrap(); }
+            assert_eq!(snapshot.circles.as_ptr(), base);
+        }
+    }
+}
+
 #[cfg(test)]
 mod source_retirement_tests {
  use super::*;

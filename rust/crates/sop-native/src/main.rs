@@ -2375,7 +2375,7 @@ impl App {
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
             let mut c=native_bus_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&bank.models, native_motion::MotionStorage::cache(&self.streaming.as_ref().context("Motion actual Cache absent")?.cache,Default::default()).map_err(|e|anyhow::anyhow!("Motion CPU credit: {e:?}"))?)?;
             c.traffic.prepare_buses(graph)?;
-            let mut owner=Box::new(native_buses::State::new(bank.clone(),epoch,graph)?);owner.restored=c.player.city_id();bus_candidate=Some(owner);
+            let mut owner=Box::new(native_buses::State::for_population(bank.clone(),epoch,graph,self.bus_service.owner.as_ref())?);owner.restored=c.player.city_id();bus_candidate=Some(owner);
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class().is_some_and(|c|c.heavy_road()){
             anyhow::ensure!(self.options.rapier_r2&&self.options.near_traffic_cache.is_some(),"heavy road saves require actual kit and Rapier R2");
@@ -11748,7 +11748,16 @@ impl ApplicationHandler<Event> for App {
             Event::FerriesPrepared(done)=>{if let Err(error)=self.finish_ferry_preparation(*done){self.ferries.error=Some(format!("{error:#}"));}}
             Event::BoatsPrepared(done)=>{if let Err(error)=self.finish_boat_preparation(*done){self.boats.error=Some(format!("{error:#}"));}}
             Event::FunicularPrepared(done)=>{self.funicular.complete(*done,self.streaming.as_ref().map(|s|s.index()));}
-            Event::BusCaptionPrepared(done)=>{if let Some(o)=&mut self.bus_service.owner&&let Err(error)=o.caption_complete(*done){self.bus_service.error=Some(format!("{error:#}"));}}
+            Event::BusCaptionPrepared(done)=>{
+                // Live and staged scenes share the same caption atlas. The
+                // pool checks its own scope and exact lease before accepting.
+                let owner = self.menu_candidate.as_mut().and_then(|c| c.buses.as_deref_mut())
+                    .or_else(|| self.source_crowd.cold.as_mut().and_then(|c| c.buses.as_deref_mut()))
+                    .or(self.bus_service.owner.as_mut());
+                if let Some(owner) = owner && let Err(error) = owner.caption_complete(*done) {
+                    self.bus_service.error = Some(format!("{error:#}"));
+                }
+            }
             Event::TramServicePrepared(done)=>{self.tram_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}
             Event::TramReady(result) => {
                 self.tram_audio.loaded(result);
@@ -12591,7 +12600,10 @@ impl ApplicationHandler<Event> for App {
                                 tiles[len]=tile;len+=1;
                             }
                         }
-                        for &tile in self.bus_service.owner.iter().flat_map(|o|o.metadata_tiles()){
+                        for &tile in self.bus_service.owner.iter()
+                            .chain(self.menu_candidate.iter().filter_map(|c|c.buses.as_deref()))
+                            .chain(self.source_crowd.cold.iter().filter_map(|c|c.buses.as_deref()))
+                            .flat_map(|o|o.metadata_tiles()){
                             if tiles[..len].contains(&tile){continue;}
                             anyhow::ensure!(len<tiles.len(),"bus metadata tile union limit");tiles[len]=tile;len+=1;
                         }
@@ -12647,7 +12659,10 @@ impl ApplicationHandler<Event> for App {
                     let prefix_support=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support);
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||prefix_support.filter(|p|!p.cpu_only()).map(|p|p.region)).or(tram_region);
-                    let population_region=self.parking.support_region().or_else(||self.source_crowd.cold.as_ref().and_then(|c|c.support_region()))
+                    let population_region=self.parking.support_region()
+                        .or_else(||self.menu_candidate.as_ref()?.buses.as_ref()?.pending_region())
+                        .or_else(||self.source_crowd.cold.as_ref()?.buses.as_ref()?.pending_region())
+                        .or_else(||self.source_crowd.cold.as_ref().and_then(|c|c.support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.traffic.as_ref()).and_then(|t|t.population_support_region()))
                         .or_else(||self.city_traffic.as_ref().and_then(|t|t.population_support_region()))
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))

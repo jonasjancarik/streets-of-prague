@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R592 Construct PID buses before traffic and reuse ordered road samplers (15 Dec 2026)
+
+R592 moves the three main.ts bus searches ahead of ordinary Traffic and Crowd scatter in streamed fresh and restore candidates. Initial queries use standAtStart. Source addBus checks lane spacing before its first update. Physical centres stay ahead of the rear axle, with no repositioning. Candidate captions share paid slots with the active scene. One weighted sampler serves each uninterrupted spawn loop. A held road query now exposes the exact pending probe before constructor draws.
+
+Real PID graph and distance-only TypeScript comparison matched all nine attempts including five line, lane and physical centre pairs. Lidická after draw 30416 missed three times ending at 30524. Anděl selected 167/miss/232 ending at 95 and 191/191/167 ending at 30469 after the same startup prefix. Live grid, caption uploads, restore and density still need integrated checks. Native and shared strict passed, PID 5, traffic 34 and focused host 23 passed with overlap. Traffic initially failed the missing probe receipt, stale cancellation schema and 2 MiB scratch test. The cancellation check now includes bus_refill=false. Demand-sized buffers reduced measured one-car scratch from 3,116,760 to 900,824 bytes with the original limit, 8192-circle ordering and 1024-actor double buffering tested. No player promotion or closure.
+
 ## R591 Return to the main menu during flight without overwriting the last save (15 Dec 2026)
 
 Source settings.exit only blocks on a failed autosave. The in-flight path does no write and can return. Native now confirms that outcome in Czech and English, preserves the existing auto slot and does not report a write. The paused scene and generation checks remain mandatory. A confirmed New Game has its separate auto-clear transaction. Grounded Return still requires the exact successful write receipt. Native strict and 33 targeted menu, storage and support tests passed. Live aircraft restart and platform qualification remain open.

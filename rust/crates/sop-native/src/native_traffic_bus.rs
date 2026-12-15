@@ -217,17 +217,12 @@ mod tests {
             false
         }
     }
-    #[test]
-    fn bus_native_owner_keeps_lease_render_pause_and_inspector_stop_without_new_body() {
-        let mut graph = DriveGraph::default();
+    fn bus_fixture(graph: &mut DriveGraph) -> (sop_core::network::DriveBatch, sop_core::buses::Start) {
         let raw = serde_json::json!([{"id":"native-bus-road","u":"a","v":"b","pts":[[0.,0.],[300.,0.]],"hw":"residential","width":8.,"oneway":true}]);
         let batch = graph
             .add_batch(serde_json::from_value(raw).unwrap())
             .unwrap();
         let edge = graph.get("native-bus-road").unwrap().clone();
-        let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024).unwrap();
-        let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
-        traffic.prepare_buses(&graph).unwrap();
         let line = sop_core::buses::Line::prepare(
             "176".into(),
             "Owned CPU lifecycle".into(),
@@ -253,6 +248,46 @@ mod tests {
             station: 6.,
             along: 6.,
         };
+        (batch, start)
+    }
+    #[test]
+    fn initial_bus_precedes_ordinary_traffic_and_does_not_spend_its_attempt() {
+        let mut graph = DriveGraph::default();
+        let (_batch, start) = bus_fixture(&mut graph);
+        let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+        traffic.prepare_buses(&graph).unwrap();
+        let before = ids.available();
+        traffic.preflight_bus_start(&graph, &start, &mut |_| Ok(())).unwrap();
+        let bus = traffic.admit_bus(&graph, start, &Flat, &mut || 0.5).unwrap();
+        let edges = [graph.edges()[0].clone()];
+        let mut frame = Frame {
+            game: &Game::default(), dt: 0., clock: 0.,
+            density: Density {
+                graphics: 1. / f64::from(sop_core::traffic::traffic_wanted(0.).unwrap()),
+                country: 1., quiet: false,
+            },
+            edges: Candidates::Constructor(&edges, [0., 0.]),
+            offscreen: &mut |_, _| false,
+            profile: Profile::NativeKnownActors,
+        };
+        let mut draws = 0;
+        traffic.initialize(&graph, &Flat, &mut frame, &mut || { draws += 1; 0.5 }, &mut |_| true).unwrap();
+        assert!(traffic.initial_complete());
+        assert_eq!(traffic.initial_requested, 1);
+        assert!(draws > 0);
+        assert_eq!(traffic.agents().len(), 2);
+        assert_eq!(traffic.agents()[0].vehicle().id(), bus);
+        assert!(traffic.agents()[0].bus().is_some() && traffic.agents()[1].bus().is_none());
+        assert_eq!(ids.available(), before - 2);
+    }
+    #[test]
+    fn bus_native_owner_keeps_lease_render_pause_and_inspector_stop_without_new_body() {
+        let mut graph = DriveGraph::default();
+        let (batch, start) = bus_fixture(&mut graph);
+        let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+        traffic.prepare_buses(&graph).unwrap();
         let before = ids.available();
         traffic
             .preflight_bus_start(&graph, &start, &mut |_| Ok(()))

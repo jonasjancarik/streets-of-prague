@@ -16,7 +16,7 @@ impl Builder{
         let bytes=size_of::<Self>()+size_of::<Bank>()+2*size_of::<usize>()+count*(size_of::<Row>()+size_of::<(u64,usize)>()+size_of::<AtomicU64>())+circles*size_of::<Circle>();
         let memory=cache.reserve_temporary_cpu(bytes).ok_or(NetworkError::Limit("parked query DTO credit"))?;
         fn vector<T>(n:usize)->Result<Vec<T>,NetworkError>{let mut v=Vec::new();v.try_reserve_exact(n).map_err(|_|NetworkError::Limit("parked query DTO reserve"))?;Ok(v)}
-        Ok(Self{rows:vector(count)?,lookup:vector(count)?,retired:vector(count)?,snapshot:Snapshot{circles:vector(circles)?,cap:circles,query_cap:4096},count,_memory:memory})
+        Ok(Self{rows:vector(count)?,lookup:vector(count)?,retired:vector(count)?,snapshot:Snapshot{circles:vector(circles)?,live_budget:None,cap:circles,query_cap:4096},count,_memory:memory})
     }
     pub fn push(&mut self,id:CityActorId,car:&Car,support:&Support)->Result<(),NetworkError>{
         self.push_at(self.rows.len(),id,car,support)
@@ -262,7 +262,7 @@ mod tests {
             frames.push(if i%2==0{frozen}else{bank.frame()});
             leases.push(lease);
         }
-        let mut live=Snapshot::new(super::super::Limits::default());
+        let mut live=Snapshot::new(super::super::Limits::default(), &graph);
         let primary=ids.allocate().unwrap();
         live.car(&Car::new(0.,0.,0.),BodyKey::Foreground,Some(0.),true,false).unwrap();
         live.car(&Car::new(10.,10.,0.),BodyKey::City(primary.id()),Some(0.),false,true).unwrap();
