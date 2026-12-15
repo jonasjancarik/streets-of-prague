@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R522 Hidden-window save (15 Dec 2026)
+
+The native host now requests the Source visibility autosave on hide, minimize or suspend, once per hidden period. A manual write or unfinished frame keeps priority. A replacement scene or ineligible player cancels the queued request. Simple focus loss leaves the save alone. Periodic saves also avoid partially solved frames. The first focused run exposed a stale assertion that 40.001 heat was invalid on input. Source save.ts accepts finite heat and main.ts clamps it on resume, as the core already does. New checks cover both signs, exact unchanged source documents, police opt-in and rejection of invalid new captures. All 42 focused tests and strict native checks pass. Real minimize, suspend and platform coverage remain open.
+
 ## R521 R520 preview and ticket layout (15 Dec 2026)
 
 R520 opt3 e8c2c001 from 2997bc414 replaces R483 in the preview launcher. Prior manifest, saves and executables retained. Both full-production journeys passed GPU recovery, menu reload and fresh-process restore. Wet 1797295670711-38820 failed acceleration with actual line 10 tram 145 contact. In 1797295911214-27684 the driver waited on the handbrake for the lane to clear for 660 ticks before the same turn and bounds. Acceleration took 95 ticks and braking 107, 10.56 m driven and 0.066 m/s at stop. Identical images with and without hiding 427 chunks and 168,598 triangles. Summer 1797295718445-28840 reached the guide at 3.53 m, then observed departure toward Můstek. Eye and normal overhead review confirmed the umbrella, tour group and gold walker marker including under trees. Wet and summer took 96 and 168 s. Ordinary Windows Continue, F5, H twice, map click, Back and exit 0 passed. The two distinct Source-valid saves advanced to 127068.58 and 127082.27 s.

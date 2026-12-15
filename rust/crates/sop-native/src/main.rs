@@ -25,6 +25,7 @@ mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
 mod native_web_services;
+mod native_visibility;
 mod native_build_identity;
 mod native_update;
 mod native_update_main;
@@ -999,6 +1000,7 @@ struct App {
     exit_requested: bool,
     exit_after_source: Option<u32>,
     manual_after_source: Option<u32>,
+    visibility: native_visibility::Visibility,
     exit_write_started: bool,
     exit_previous_pause: bool,
     pending_restore: Option<saves::restore::Resume>,
@@ -5722,7 +5724,9 @@ impl App {
         }
     }
     fn maybe_autosave(&mut self) {
+        self.flush_hidden_save();
         if self.saves.enabled()
+            && !self.retained_r2_frame()
             && !self.menu_loading
             && self.saved_io.is_none()
             && !self.saves.busy()
@@ -11173,6 +11177,7 @@ impl Drop for App {
 impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
+        self.observe_visibility();
         self.sync_audio_state();
         if self.window.is_none() {
             match event_loop.create_window(
@@ -11195,6 +11200,7 @@ impl ApplicationHandler<Event> for App {
         self.retire_auto_quality_device();
         self.pad.focus_lost();
         self.suspended = true;
+        self.observe_visibility();
         self.generation += 1;
         self.initializing = false;
         if let Some(gpu) = self.gpu.take() { self.retire_car_picture(gpu); }
@@ -12065,6 +12071,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::Resized(size) => {
+                self.observe_visibility();
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if size.width==0||size.height==0{native_auto_metrics::Blocked::Minimized}else{native_auto_metrics::Blocked::Loading});}
                 if self.cancel_auto_quality_for_resize_or_manual(){return;}
                 let begin = Instant::now();
@@ -12087,6 +12094,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Occluded(value) => {
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if value{native_auto_metrics::Blocked::Hidden}else{native_auto_metrics::Blocked::Loading});}
                 self.occluded = value;
+                self.observe_visibility();
                 if value {self.pad.focus_lost();}
                 self.sync_audio_state();
                 if value {
@@ -12103,11 +12111,13 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Focused(true) => {
                 self.input_focused = true;
+                self.observe_visibility();
                 // An OS animation change made while away applies on return.
                 self.reduced_motion = native_reduced_motion::read();
             }
             WindowEvent::Focused(false) => {
                 self.input_focused = false;
+                self.observe_visibility();
                 self.sync_haptics();
                 self.pad.focus_lost();
                 self.profiler.marker("focus_lost", serde_json::Value::Null);
@@ -12916,6 +12926,7 @@ impl ApplicationHandler<Event> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.check_look();
         self.idle_cursor();
+        self.flush_hidden_save();
         self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
         if (!self.startup_pending()||self.exit_requested||self.suspended||self.menu_loading)
@@ -13501,6 +13512,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         exit_requested: false,
         exit_after_source: None,
         manual_after_source: None,
+        visibility: native_visibility::Visibility::default(),
         exit_write_started: false,
         exit_previous_pause: false,
         pending_restore: None,
