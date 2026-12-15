@@ -1255,13 +1255,16 @@ fn post_and_bench_batches_match_live_scalar_sweeps_and_overflow() {
             n += 1;
         }
         let posts = scene.post_queries();
+        let signs = scene.sign_queries();
         let benches = scene.bench_queries();
         let x = (n as f64 - 1.) * 32.;
-        for dx in [-5.5, -4., 0., 4., 4.01, 5.4999, 5.5, 6.] {
+        for dx in [-5.5, -4., 0., 4., 4.01, 4.06, 4.12, 5.4999, 5.5, 6.] {
             for y in [0., 2.5, 2.500001] {
                 for z in [0., -3.4, 3.4] {
                     let p = [x + dx, y, z];
                     assert_eq!(posts(p), scene.wire_pole_interested(p));
+                    assert_eq!(signs(p,true),posts(p));
+                    assert_eq!(signs(p,false),scene.wire_pole_source_interest([p[0],-z,p[0],-z]));
                     assert_eq!(benches(p), scene.bench_interested(p));
                 }
             }

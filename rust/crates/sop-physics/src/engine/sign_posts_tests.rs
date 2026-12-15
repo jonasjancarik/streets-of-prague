@@ -66,7 +66,19 @@ fn signs_use_default_furniture_launch_parameters() {
     }
 }
 
+#[test]
+#[ignore = "requires actual Praha 52_57, Zborovská placement and combined stop Canvas bank"]
+fn actual_zborovska_stop_uses_one_body_and_its_own_fixing() {
+    for h in [0.14214678216889712, -1.43] {
+        strike(true,false,Some((h,0.)));
+    }
+}
+
 fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
+    strike(false,gantry,lidicka);
+}
+
+fn strike(stop:bool,gantry: bool, lidicka: Option<(f64, f64)>) {
     let area = if gantry || lidicka.is_some() { "praha_now" } else { "ujezd_now" };
     let files = Files(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -107,7 +119,7 @@ fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
         .reconcile([Demand {
             cpu_required: false,
             gpu_requested: true,
-            tile: if lidicka.is_some() { TileId(52, 58) } else if gantry { TileId(49, 57) } else { TileId(2, 1) },
+            tile: if stop { TileId(52,57) } else if lidicka.is_some() { TileId(52, 58) } else if gantry { TileId(49, 57) } else { TileId(2, 1) },
             priority: 0,
             required: true,
         }])
@@ -140,7 +152,9 @@ fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
         tile.world.traffic_signs_error.get()
     );
     let receipt = tile.world.traffic_signs.get().expect("actual Source signs");
-    let (group, part) = if lidicka.is_some() {
+    let (group, part) = if stop {
+        (0,sop_world::traffic_signs::post::Part::Stop(3264))
+    } else if lidicka.is_some() {
         (20, sop_world::traffic_signs::post::Part::Knock(20))
     } else if gantry {
         let i = receipt
@@ -175,10 +189,36 @@ fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
         )
     };
     let descriptor = cache
-        .reserve_temporary_cpu(Lamp::reservation_bytes(receipt, part).unwrap())
+        .reserve_temporary_cpu(if stop {Lamp::stop_reservation_bytes()} else {Lamp::reservation_bytes(receipt, part).unwrap()})
         .unwrap();
     let strong = Arc::strong_count(&tile.world);
-    let post = Lamp::prepare(
+    let post = if stop {
+        use sop_world::{asset_hash::sha256,models::{stop_bank::Bank,stop_signs::Expected},timetables::buses::{Routes,Stops}};
+        use std::{io::{Read,Seek,SeekFrom},fs::File};
+        let path=PathBuf::from(std::env::var_os("SOP_COMBINED_STOPS").unwrap());
+        let buses=ready(files.read("buses.json")).unwrap();
+        let routes=Routes::decode(&buses).unwrap();
+        let stops=Stops::prepare(&routes);
+        let bank=Bank::decode(&std::fs::read(path.join("stop-bank-v2.json")).unwrap(),
+            Expected{catalog_sha256:sha256(&buses),routes:&routes,stops:&stops}).unwrap();
+        let decode=|i:usize|{
+            let image=&bank.images[i];
+            let mut f=File::open(path.join("stop-images-v2.bin")).unwrap();
+            f.seek(SeekFrom::Start(image.offset)).unwrap();
+            let mut data=vec![0;image.bytes];
+            f.read_exact(&mut data).unwrap();
+            bank.decode_image(i,&data,&||false).unwrap()
+        };
+        let template=bank.template_with_trams(decode(bank.distant),decode(bank.icon),Some(bank.tram_shared.unwrap().map(decode))).unwrap();
+        // Queue 8198 from the R541 rain journey. Original TramStops key 162.
+        let make=|bytes|Lamp::prepare_stop(ticket,&tile.world,tile.source_digest,&bank,&template,3264,
+            [-4112.579866071771,1420.5868486072834],0.14214678216889712,bytes);
+        assert!(make(descriptor.bytes()-1).is_err());
+        let p=make(descriptor.bytes()).unwrap();
+        assert_eq!((p.mass(),p.tough(),p.give(),p.radius()),(50.,4.,0.1,0.25));
+        assert!(p.half().iter().all(|v|*v>=0.1));
+        p
+    } else { Lamp::prepare(
         ticket,
         &tile.world,
         receipt,
@@ -186,7 +226,7 @@ fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
         part,
         descriptor.bytes(),
     )
-    .unwrap();
+    .unwrap() };
     assert_eq!(strong, Arc::strong_count(&tile.world));
     if !gantry && lidicka.is_none() {
         assert_eq!((post.mass(), post.tough(), post.give()), (25., 3.5, 0.06));
@@ -338,7 +378,14 @@ fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
     assert!(speed > post.tough());
     if lidicka.is_some() {
         assert_eq!(scene.backend.world.bodies[body.body].colliders(), &[body.collider]);
-        assert!(receipt.occupancy.group_down(group));
+        if stop {
+            assert_eq!(mass,40.);
+            assert!(!receipt.occupancy.group_down(group));
+            let (down,delta,_)=scene.sign_post_state(1,&post).unwrap().unwrap();
+            assert!(down && delta!=post.rest());
+        } else {
+            assert!(receipt.occupancy.group_down(group));
+        }
         return;
     }
     assert_eq!(

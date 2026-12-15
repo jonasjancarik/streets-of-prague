@@ -21,11 +21,43 @@ use std::{
     },
 };
 #[derive(Clone,Copy)]
-struct Sites<'a> {
-    buses: &'a Prepared,
-    trams: &'a [crate::native_stop_waiting::TramSign],
+pub(crate) struct Sites<'a> {
+    pub(crate) buses: &'a Prepared,
+    pub(crate) trams: &'a [crate::native_stop_waiting::TramSign],
+    delta: &'a dyn Fn(u32)->Result<Option<[[f32;4];4]>>,
 }
 struct Site { x:f64, y:f64, angle:f64, placed:bool }
+#[cfg(not(target_arch="wasm32"))]
+#[derive(Clone,Copy)]
+pub(crate) struct StopPosts<'a> {
+    pub bank: &'a Bank,
+    pub template: &'a sop_world::models::stop_signs::PreparedStopSigns,
+    pub buses: &'a Prepared,
+    pub trams: &'a [crate::native_stop_waiting::TramSign],
+    pub centre: [f64;2],
+}
+#[cfg(all(not(target_arch="wasm32"),feature="rapier-physics"))]
+impl StopPosts<'_> {
+    pub fn shown(&self,point:[f64;2])->bool{
+        (point[0]-self.centre[0]).abs()<150. && (point[1]-self.centre[1]).abs()<150.
+    }
+    // Collision membership follows placed Source signs, independent of
+    // individual image jobs and GPU slot ownership.
+    pub fn visit(self,mut f:impl FnMut(u32,[f64;2],f64)->Result<()>)->Result<()> {
+        let mut result=Ok(());
+        self.buses.stops.near(self.centre[0],self.centre[1],330.,|i,s|{
+            if result.is_ok() && s.placed && self.shown([s.x,s.y]){
+                result=f(i as u32,[s.x,s.y],s.angle);
+            }
+        });
+        result?;
+        for (i,s) in self.trams.iter().enumerate(){
+            let (point,angle,placed)=s.site();
+            if placed && self.shown(point){f((self.bank.bus_count()+i) as u32,point,angle)?;}
+        }
+        Ok(())
+    }
+}
 impl Sites<'_> {
     fn get(self,key:u32)->Result<Site> {
         let n=key as usize;
@@ -523,7 +555,7 @@ impl Runtime {
     ) -> Result<()> {
         // Legacy shared hosts published the exact wear uniform1.0. Keep that
         // appearance and every refresh phase; Native opts in explicitly below.
-        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt, &[])
+        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt, &[], &|_|Ok(None))
     }
     #[allow(
         clippy::too_many_arguments,
@@ -541,6 +573,7 @@ impl Runtime {
         look: bool,
         dt: f64,
         trams: &[crate::native_stop_waiting::TramSign],
+        delta: &dyn Fn(u32)->Result<Option<[[f32;4];4]>>,
     ) -> Result<()> {
         ensure!(
             self.bank.catalog == catalog && self.bank.bus_count() == p.stops.stops.len(),
@@ -550,7 +583,7 @@ impl Runtime {
         let pending=self.bank.tram_shared.is_some() && trams.is_empty();
         if self.status.tram_catalogue_pending!=pending {self.cell=None;}
         self.status.tram_catalogue_pending=pending;
-        let p=Sites{buses:p,trams};
+        let p=Sites{buses:p,trams,delta};
         self.reconcile(p, [camera.eye[0], -camera.eye[2]], dt)?;
         self.pool.cancel_retired();
         self.publish(p, world, r, camera, aspect, street, look)?;
@@ -643,16 +676,11 @@ impl Runtime {
                 printed,
             });
             if rec.key as usize >= p.buses.stops.stops.len() {self.status.tram_visible+=1;}
-            self.instances.push(Instance {
-                key: rec.key,
-                root: [
-                    [1., 0., 0., 0.],
-                    [0., 1., 0., 0.],
-                    [0., 0., 1., 0.],
-                    [s.x, height, -s.y, 1.],
-                ],
-                angle: s.angle,
-            });
+            let mut root=glam::DMat4::from_translation(glam::dvec3(s.x,height,-s.y));
+            if let Some(delta)=(p.delta)(rec.key)? {
+                root=glam::Mat4::from_cols_array_2d(&delta).as_dmat4()*root;
+            }
+            self.instances.push(Instance {key:rec.key,root:root.to_cols_array_2d(),angle:s.angle});
         }
         r.update_stop_bank(
             &self.bank,

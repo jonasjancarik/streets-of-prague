@@ -229,6 +229,12 @@ impl Scene {
     /// One immutable Scene view per source traversal. Never retain a query
     /// across publication or a solve. Larger scenes use the original scan.
     pub fn post_queries(&self) -> impl Fn([f64; 3]) -> bool + Copy + '_ {
+        let query = self.sign_queries();
+        move |point| query(point, true)
+    }
+    /// StopSign.stand supplies no level filter. Use the same pre-solve sweep
+    /// for transit signs and ordinary posts without rebuilding it per sign.
+    pub fn sign_queries(&self) -> impl Fn([f64; 3],bool) -> bool + Copy + '_ {
         type Bounds = [([f64; 4], f64); 256];
         // Non-overlapping with driver selection. Include construction copies.
         const _: () = assert!(3 * size_of::<Bounds>() <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
@@ -240,13 +246,12 @@ impl Scene {
             }
             count += 1;
         });
-        move |point| {
+        move |[x,y,z]:[f64;3],check_level:bool| {
             let Some(rows) = rows.get(..count) else {
-                return self.wire_pole_interested(point);
+                return self.post_body_interest([x,-z,x,-z],check_level.then_some(y));
             };
-            let [x, y, z] = point;
             rows.iter().any(|&([x0, y0, x1, y1], h)| {
-                if (h - y).abs() > 2.5 { return false; }
+                if check_level && (h - y).abs() > 2.5 { return false; }
                 x >= x0 && x <= x1 && -z >= y0 && -z <= y1
             })
         }

@@ -16,17 +16,25 @@ struct Output {
  @location(5) local_y:f32,@location(6) depth:f32,
 };
 fn turn(p:vec3<f32>,cs:vec2<f32>)->vec3<f32>{return vec3(cs.x*p.x+cs.y*p.z,p.y,-cs.y*p.x+cs.x*p.z);}
+fn rotate_case(v:vec3<f32>,q:vec4<f32>)->vec3<f32>{
+ let twice=2.*cross(q.xyz,v);return v+q.w*twice+cross(q.xyz,twice);
+}
 @vertex fn vs_stop(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) role:u32,@builtin(instance_index) index:u32)->Output{
  let pose=draw_data.poses[index];var cs=pose.rotation;
  // The common case and pole use the original StopSign geometry. Only
  // the overhead tram symbol is north-up. Labels still follow the track.
- let tram=pose.relative.w>0.5;
+ let tram=(u32(pose.relative.w)&1u)!=0u;
  var vertex=position;
  if(tram && role==3u){cs=vec2(1.,0.);vertex=vec3(position.x*(2.2/1.9),position.y,position.z*(2.2/1.9));}
  if(tram && role==4u){vertex=vec3(position.x*(1.8/1.6),2.35+(position.y-2.35)*(.34/.30),position.z);}
  if(role<2u){cs=vec2(-cs.y,cs.x);}else if(role==2u){cs=vec2(1.,0.);}
- let local=turn(vertex,cs);var out:Output;out.clip=draw_data.projection*vec4(local+pose.relative.xyz,1.);
- out.normal=turn(normal,cs);out.color=color;out.world=local+pose.world.xyz;out.uv=uv;
+ var local=turn(vertex,cs);var n=turn(normal,cs);var origin=pose.world.xyz;
+ if(pose.relative.w>=2.){
+  local=rotate_case(local,pose.world);n=rotate_case(n,pose.world);
+  origin=camera.eye.xyz+pose.relative.xyz;
+ }
+ var out:Output;out.clip=draw_data.projection*vec4(local+pose.relative.xyz,1.);
+ out.normal=n;out.color=color;out.world=local+origin;out.uv=uv;
  out.layers=vec2(select(pose.printed,u32(tram),role==3u),pose.label);out.local_y=position.y;out.depth=out.clip.w;return out;
 }
 // Current Native Standard closure, shared arithmetic with the admitted avatar.

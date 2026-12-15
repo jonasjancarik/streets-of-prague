@@ -472,11 +472,14 @@ impl Streaming {
         self.road_signs.retire_for_held_start(epoch)?;
         Ok(())
     }
+    pub fn stop_post_pose(&self,epoch:u64,physics:&crate::native_physics_main::State,key:u32)->Result<Option<[[f32;4];4]>>{
+        self.road_signs.stop_pose(epoch,physics,key)
+    }
     pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{let mut status=self.road_signs.status(&self.cache,renderer);status["recurring_overlap_bytes"]=serde_json::json!(self.sign_gpu_overlap);status["actor_gpu_wait_bytes"]=serde_json::json!(self.required_sign_gpu_wait);status["reserved_actor_gpu_bytes"]=serde_json::json!(self.reserved_sign_gpu.as_ref().map(sop_world::streaming::TemporaryGpu::bytes));status}
     #[allow(clippy::too_many_arguments,reason="Same Source epoch/Cache/Scene and exact unpublished picture scope")]
-    pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool,preview:bool)->Result<()>{
+    pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool,preview:bool,stops:Option<crate::native_stop_bank::StopPosts<'_>>)->Result<()>{
         let before=self.required_sign_gpu_wait;
-        let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street,preview,&mut|bytes,future|reserve_sign_gpu_for(&self.cache,&mut self.required_sign_gpu_wait,&mut self.reserved_sign_gpu,&mut self.sign_gpu_overlap,bytes,future));
+        let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street,preview,stops,&mut|bytes,future|reserve_sign_gpu_for(&self.cache,&mut self.required_sign_gpu_wait,&mut self.reserved_sign_gpu,&mut self.sign_gpu_overlap,bytes,future));
         if before!=self.required_sign_gpu_wait{self.last_demand=None;}
         #[cfg(feature="rapier-physics")] if !preview {physics.hold_sign_posts(!self.road_signs.props_ready()||!physics.post_sources_initialized(epoch)?);}
         self.road_signs.error=result.as_ref().err().map(|e|format!("{e:#}"));

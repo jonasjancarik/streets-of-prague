@@ -428,12 +428,12 @@ impl Scene {
                         leg[1] - origin[1] + height / 2.,
                         leg[2] - origin[2],
                     )),
-                    SharedShape::cylinder(height / 2., 0.5),
+                    SharedShape::cylinder(height / 2., lamp.radius()),
                 ));
             }
             let collider = ColliderBuilder::new(SharedShape::compound(pieces))
                 .mass(lamp.mass())
-                .user_data(super::trunks::root_proxy::tag(origin[1]))
+                .user_data(if lamp.is_stop() {super::trunks::root_proxy::STOP} else {super::trunks::root_proxy::tag(origin[1])})
                 .active_hooks(
                     ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::MODIFY_SOLVER_CONTACTS,
                 )
@@ -486,7 +486,7 @@ pub(super) fn standing_contact(
 ) -> Result<Option<backend::Contact>, Error> {
     let lamp = of(prop).ok_or(Error::ForeignSource)?;
     let root = backend.world.bodies[car.body].translation();
-    if (root.y - lamp.ground()).abs() > 2.5 {
+    if !lamp.is_stop() && (root.y - lamp.ground()).abs() > 2.5 {
         return Ok(None);
     }
     let Some(mut contact) = backend
@@ -598,7 +598,7 @@ pub(super) fn contact(
         car.damage += lamp.give() * 2. * scale;
         car.knock_dent(point[0], -point[2], speed * lamp.give(), None)
             .map_err(|_| Error::Invalid)?;
-        events.emit(prop, Kind::Detachment, speed, 30., point, by)?;
+        events.emit(prop, Kind::Detachment, speed, if lamp.is_stop() {40.} else {30.}, point, by)?;
         return Ok(Some(sop_core::driving::motion::Impact {
             speed: speed * lamp.give(),
             kind: sop_core::driving::motion::ImpactKind::Post,

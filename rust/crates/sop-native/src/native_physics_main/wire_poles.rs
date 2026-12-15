@@ -15,6 +15,10 @@ impl State {
         let queries = self.scene.as_deref().map(Scene::post_queries);
         move |point| queries.as_ref().is_some_and(|q| q(point))
     }
+    pub fn sign_queries(&self) -> impl Fn([f64;3],bool)->bool + Copy + '_ {
+        let queries=self.scene.as_deref().map(Scene::sign_queries);
+        move |point,check_level| queries.as_ref().is_some_and(|q|q(point,check_level))
+    }
     pub fn wire_pole_source_interest(&self, bounds: [f64; 4]) -> bool {
         self.scene
             .as_ref()

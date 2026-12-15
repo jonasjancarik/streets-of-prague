@@ -11,6 +11,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Part {
+    Stop(u32),
     Knock(u32),
     FixedGantry(u32),
 }
@@ -48,6 +49,7 @@ struct Spec<'a> {
 fn spec(receipt: &Prepared, part: Part) -> Result<Spec<'_>> {
     let worker = receipt.worker();
     let (mesh, part, legs, leg_count) = match part {
+        Part::Stop(_) => anyhow::bail!("stop sign needs the Source StopSign template"),
         Part::Knock(i) => {
             let g = worker
                 .groups
@@ -120,6 +122,8 @@ fn spec(receipt: &Prepared, part: Part) -> Result<Spec<'_>> {
         leg_count,
     })
 }
+#[path="stop_post.rs"]
+mod stop;
 impl Post {
     pub fn selected_legs(receipt: &Prepared, part: Part) -> Result<([[f64; 3]; 2], usize)> {
         let s = spec(receipt, part)?;
@@ -289,7 +293,7 @@ impl Post {
         if let Some(receipt) = self.receipt.upgrade() {
             receipt.occupancy.detach(match self.key.part {
                 Part::Knock(g) => g as usize,
-                Part::FixedGantry(_) => unreachable!(),
+                Part::FixedGantry(_) | Part::Stop(_) => unreachable!(),
             })?;
         }
         Ok(())
@@ -298,11 +302,13 @@ impl Post {
         matches!(self.key.part, Part::FixedGantry(_))
     }
     pub fn mass(&self) -> f64 {
-        if self.mesh == 0 { 25. } else { 60. }
+        if self.is_stop() { 50. } else if self.mesh == 0 { 25. } else { 60. }
     }
     pub fn tough(&self) -> f64 {
         if self.fixed() {
             f64::MAX
+        } else if self.is_stop() {
+            4.
         } else if self.mesh == 0 {
             3.5
         } else {
@@ -312,6 +318,8 @@ impl Post {
     pub fn give(&self) -> f64 {
         if self.fixed() {
             0.
+        } else if self.is_stop() {
+            0.1
         } else if self.mesh == 0 {
             0.06
         } else {
@@ -322,7 +330,8 @@ impl Post {
         std::array::from_fn(|i| (self.bounds[0][i] + self.bounds[1][i]) / 2.)
     }
     pub fn half(&self) -> [f64; 3] {
-        std::array::from_fn(|i| ((self.bounds[1][i] - self.bounds[0][i]) / 2.).max(0.05))
+        let min=if self.is_stop(){0.1}else{0.05};
+        std::array::from_fn(|i| ((self.bounds[1][i] - self.bounds[0][i]) / 2.).max(min))
     }
     pub fn bounds(&self) -> [[f64; 3]; 2] {
         self.bounds
@@ -335,9 +344,9 @@ impl Post {
             + self.direction_ids.capacity() * 4
             + size_of::<World>()
             + size_of::<MapIndex>()
-            + size_of::<Prepared>()
-            + size_of::<Source>()
-            + size_of::<[usize; 8]>()
+            + if self.is_stop() { size_of::<[usize;4]>() } else {
+                size_of::<Prepared>() + size_of::<Source>() + size_of::<[usize; 8]>()
+            }
     }
     pub fn same_actor(&self, other: &Self) -> bool {
         self.map.ptr_eq(&other.map)

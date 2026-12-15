@@ -175,13 +175,14 @@ impl Frame {
                 s.angle.is_finite() && s.root.iter().flatten().all(|v| v.is_finite()),
                 "nonfinite source stop-sign pose"
             );
-            let mut expected = glam::DMat4::IDENTITY.to_cols_array_2d();
-            expected[3] = s.root[3];
+            let r = glam::DMat3::from_mat4(glam::DMat4::from_cols_array_2d(&s.root));
             ensure!(
-                s.root == expected
+                s.root[..3].iter().all(|v| v[3] == 0.)
                     && s.root[3][3] == 1.
-                    && s.root[3][..3].iter().all(|v| v.abs() <= 600000.),
-                "standing stop-sign root must be actual unrotated T(x,height,-y)"
+                    && s.root[3][..3].iter().all(|v| v.abs() <= 600000.)
+                    && r.determinant().is_sign_positive()
+                    && (r.transpose()*r).abs_diff_eq(glam::DMat3::IDENTITY, 1e-6),
+                "stop sign requires an actual rigid root without scale or reflection"
             );
         }
         let mut printed = [false; MAX_VISIBLE];
@@ -207,14 +208,19 @@ impl Frame {
             if i < LEGACY_VISIBLE {
                 status.keys[i] = s.key;
             }
+            // The camera-relative translation is already in the packet. A
+            // falling case uses the absolute position lane for its quaternion.
+            let r = glam::DMat3::from_mat4(glam::DMat4::from_cols_array_2d(&s.root));
+            let turned = r != glam::DMat3::IDENTITY;
             self.scratch.push(Tagged {
                 pose: Packed {
-                    world: [p.x as f32, p.y as f32, p.z as f32, 1.],
+                    world: if turned { glam::DQuat::from_mat3(&r).normalize().as_quat().to_array() }
+                        else { [p.x as f32, p.y as f32, p.z as f32, 1.] },
                     relative: [
                         (p.x - eye.x) as f32,
                         (p.y - eye.y) as f32,
                         (p.z - eye.z) as f32,
-                        f32::from(key.tram),
+                        f32::from(key.tram) + 2.*f32::from(turned),
                     ],
                     rotation: [s.angle.cos() as f32, s.angle.sin() as f32],
                     printed: if near && key.printed != 0 { key.printed }
@@ -918,6 +924,28 @@ mod tests {
             root: glam::DMat4::from_translation(glam::dvec3(x, 15.259, 0.)).to_cols_array_2d(),
             angle: 1.468526094444659,
         }
+    }
+    #[test]
+    fn falling_case_uses_rigid_delta_for_both_camera_modes_and_refuses_shear() {
+        let mut f=Frame::new();
+        let mut keys=key();
+        let mut s=instance(70, 5.);
+        let q=glam::DQuat::from_rotation_x(1.3);
+        s.root=glam::DMat4::from_rotation_translation(q,glam::dvec3(5.,15.,-3.)).to_cols_array_2d();
+        for tram in [false,true] {
+            keys[0].tram=tram;
+            for street in [false,true] {
+                f.prepare(&keys,camera(),1.5,street,1.,&[s]).unwrap();
+                let p=f.data.poses[0];
+                assert_eq!(p.relative[3],2.+f32::from(tram));
+                assert!(glam::Quat::from_array(p.world).abs_diff_eq(q.as_quat(),1e-6));
+            }
+        }
+        let mut mirror=s;
+        mirror.root[0][0]= -1.;
+        assert!(f.prepare(&keys,camera(),1.5,true,1.,&[mirror]).is_err());
+        s.root[0][1]=0.1;
+        assert!(f.prepare(&keys,camera(),1.5,true,1.,&[s]).is_err());
     }
     #[test]
     fn tram_fallback_cannot_alias_a_live_bus_print_or_label_slot() {

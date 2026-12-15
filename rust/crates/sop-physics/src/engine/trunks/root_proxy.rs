@@ -9,6 +9,10 @@ pub(super) const SHAPE_BYTES: usize = 128;
 pub(crate) fn tag(ground: f64) -> u128 {
     TAG | u128::from(ground.to_bits())
 }
+// A transit stop is attached to the street even if the terrain sampler
+// differs from its deck (stopSign.ts stand). Keep the actual cylinder
+// overlap and side-normal tests, without the tree height filter.
+pub(crate) const STOP: u128 = TAG | 0x7ff8_0000_0000_5354;
 fn ground(c: &Collider) -> Option<f64> {
     ((c.user_data >> 64) == (TAG >> 64)).then(|| f64::from_bits(c.user_data as u64))
 }
@@ -58,9 +62,8 @@ impl PhysicsHooks for Hooks {
             return Some(SolverFlags::COMPUTE_RIGID_IMPULSES);
         };
         let body = c.bodies.get(body?)?;
-        (level.is_finite()
-            && body.is_dynamic()
-            && (body.position().translation.y - level).abs() <= 2.5)
+        (body.is_dynamic() && (a.user_data == STOP || b.user_data == STOP
+            || (level.is_finite() && (body.position().translation.y - level).abs() <= 2.5)))
             .then_some(SolverFlags::COMPUTE_RIGID_IMPULSES)
     }
     fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {

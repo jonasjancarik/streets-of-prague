@@ -7943,7 +7943,9 @@ impl App {
         if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
             let runtime=&self.runtime;
             let _sign_phase = native_cpu_phase("extract_road_signs");
-            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street,held_start_preview).err();
+            let stops=self.stop_bank.post_sources(self.departures.prepared.as_ref(),self.departures_catalog,
+                &self.stop_waiting,self.tram_service.owner.as_ref(),[camera.eye[0],-camera.eye[2]])?;
+            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street,held_start_preview,stops).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
             return source_error.map_or(Ok(()),Err);
@@ -9708,7 +9710,11 @@ impl App {
             let sites = if owner.bank.tram_shared.is_some() {
                 self.stop_waiting.tram_sites(self.tram_service.owner.as_ref())
             } else {Ok(&[][..])};
-            let result=sites.and_then(|trams|owner.refresh_with_look(prepared,catalog,&world,&mut gpu.renderer,self.camera.expect("actual refreshed camera"),gpu.config.width as f32/gpu.config.height as f32,render_detail,self.graphics_settings.inputs().look,camera_dt,trams));
+            let delta=|key| match self.streaming.as_ref(){
+                Some(s)=>s.stop_post_pose(u64::from(self.scene_epoch),&self.physics,key),
+                None=>Ok(None),
+            };
+            let result=sites.and_then(|trams|owner.refresh_with_look(prepared,catalog,&world,&mut gpu.renderer,self.camera.expect("actual refreshed camera"),gpu.config.width as f32/gpu.config.height as f32,render_detail,self.graphics_settings.inputs().look,camera_dt,trams,&delta));
             if let Err(error)=result{self.stop_bank.error=Some(format!("stop bank presentation: {error:#}"));}
             if let Some(stream)=&self.streaming{for _ in 0..2{match owner.work(&stream.cache){Ok(Some(work))=>{let proxy=self.proxy.clone();self.runtime.spawn_blocking(move||{let done=work.run();let _=proxy.send_event(Event::StopImagePrepared(Box::new(done)));});},Ok(None)=>break,Err(e)=>{self.stop_bank.error=Some(format!("stop image reservation: {e:#}"));break;}}}}
         }

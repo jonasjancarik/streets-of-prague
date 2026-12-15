@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R549 Single body handoff for bus and tram stop cases (15 Dec 2026)
+
+Bus and tram signs now share the physical street sign transaction. The original model bounds, 50 kg case, fixing and impact sound follow Source. Standing cases use the cached Rapier sweep without the road sign level filter. Detached cases publish the same body's rotation and translation to the renderer. The first Zborovská fixture named the adjacent tile and failed ownership. With owner 52/57, both impact directions retained body and collider through detachment. Cached and scalar sweeps agree including overflow. Live appearance, camera range, coverage and integrated journeys remain open. R520 remains delivered.
+
 ## R548 Original tram stop cases, route plates and overhead markers (15 Dec 2026)
 
 Run the original TS Loop, prepare and TramStops constructors and StopSign Canvas exporter. The new combined stop bank retains every bus key and adds 620 tram platforms across 37 lines. Borrow the live stop queue's kerb placements, keep label and print leases shared, and render the north-up tram symbol, larger label and separate fallback without taking a bus print slot. All 620 names, platforms and route reference orders matched. Checked both package identities and all 5,564 compressed ranges, plus every tram RGBA hash. The combined renderer plan charges 33,597,728 texture bytes. 18 native and five renderer tests passed, including shader validation, plus strict native/wasm. New local bank .codex-attachments/r548-stops, metadata 951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888. R520 and legacy inputs untouched. Integrated normal overhead, close Eye and third-person, view coverage, post physics and release still open.

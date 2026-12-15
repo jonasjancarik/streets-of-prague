@@ -90,6 +90,14 @@ impl State {
             Err(e) => self.error = Some(e),
         }
     }
+    pub(super) fn post_sources<'a>(&'a self, buses:Option<&'a crate::native_departures::Prepared>,
+        catalog:Option<[u8;32]>, waiting:&'a crate::native_stop_waiting::State,
+        trams:Option<&crate::native_tram_service::State>, centre:[f64;2])->Result<Option<native_stop_bank::StopPosts<'a>>>{
+        let (Some(p),Some(buses),Some(catalog))=(&self.prepared,buses,catalog) else{return Ok(None)};
+        anyhow::ensure!(p.bank.catalog==catalog && p.bank.bus_count()==buses.stops.stops.len(),"stop post catalog mismatch");
+        let trams=if p.bank.tram_shared.is_some(){waiting.tram_sites(trams)?}else{&[]};
+        Ok(Some(native_stop_bank::StopPosts{bank:&p.bank,template:&p.template,buses,trams,centre}))
+    }
     pub fn image_complete(&mut self, c: native_stop_bank::Completed) {
         if let Some(o) = &mut self.owner
             && let Err(e) = o.complete(c)

@@ -70,6 +70,16 @@ impl State {
         // Page/GPU/metadata and submitted Queue loans keep their real owners.
         Ok(())
     }
+    pub(super) fn stop_pose(&self,epoch:u64,physics:&crate::native_physics_main::State,key:u32)->Result<Option<[[f32;4];4]>> {
+        #[cfg(feature="rapier-physics")]
+        if self.epoch==epoch && let Some(k)=self.kept.iter().find(|k|k.post.key().part==Part::Stop(key)){
+            return Ok(physics.sign_post_state(epoch,&k.post)?
+                .and_then(|(down,delta,_)|down.then_some(delta)));
+        }
+        #[cfg(not(feature="rapier-physics"))]
+        let _=(epoch,physics,key);
+        Ok(None)
+    }
     pub fn props_ready(&self) -> bool { self.props_ready }
     fn cpu(cache: &Cache<PreparedTile>, bytes: usize) -> Result<TemporaryCpu> {
         cache
@@ -145,8 +155,11 @@ impl State {
         walker: Option<[f64; 2]>,
         street: bool,
         preview: bool,
+        stops: Option<crate::native_stop_bank::StopPosts<'_>>,
         actor_gpu: &mut impl FnMut(usize, Option<usize>)->Option<TemporaryGpu>,
     ) -> Result<bool> {
+        #[cfg(not(feature="rapier-physics"))]
+        let _=stops;
         if preview {
             ensure!(!physics.has_scene(),"standing sign preview cannot replace a live Scene");
             #[cfg(feature="rapier-physics")] ensure!(self.kept.is_empty(),"standing sign preview retains actual physical owners");
@@ -234,7 +247,7 @@ impl State {
         #[cfg(feature = "rapier-physics")]
         if !preview && physics.sign_posts_requested() {
             self.props_ready = physics.post_sources_initialized(epoch)?
-                && self.update_props(epoch, cache, renderer, runtime, physics, walker, street, actor_gpu)?;
+                && self.update_props(epoch, cache, renderer, runtime, physics, walker, street, stops, actor_gpu)?;
         }
         #[cfg(feature = "rapier-physics")]
         if !preview && !physics.sign_posts_requested() { self.props_ready = true; }
@@ -393,12 +406,14 @@ impl State {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
         street: bool,
+        stops: Option<crate::native_stop_bank::StopPosts<'_>>,
         actor_gpu: &mut impl FnMut(usize, Option<usize>)->Option<TemporaryGpu>,
     ) -> Result<bool> {
         use crate::native_physics::sign_posts::LiveSource;
         if !physics.post_sources_initialized(epoch)? { return Ok(true); }
         physics.plan_lamp_post_sources(epoch)?;
-        let interested = physics.post_queries();
+        let query = physics.sign_queries();
+        let interested = |p| query(p,true);
         let mut wanted = Vec::new();
         wanted.try_reserve_exact(CAP)?;
         let mut additions = Vec::new();
@@ -407,7 +422,16 @@ impl State {
             let state = physics
                 .sign_post_state(epoch, &k.post)?
                 .context("sign retained same body authority absent")?;
-            if state.0
+            if k.post.is_stop() {
+                let [x,_,z]=k.post.root();
+                // StopSign.lift retires a hidden sign. Preserve live contacts
+                // until the same swept-body retirement check permits release.
+                if (state.0 && (stops.is_none_or(|s|s.shown([x,-z])) || !state.2))
+                    || (!state.0 && query([x,0.,z],false))
+                    || !physics.can_retire_sign_post(epoch,&k.post,walker)? {
+                    wanted.push(k.post.clone());
+                }
+            } else if state.0
                 || k.post
                     .legs()
                     .iter()
@@ -485,6 +509,42 @@ impl State {
                 additions.push(Kept { post, _cpu: charge });
             }
         }
+        if let Some(stops)=stops {
+            stops.visit(|key,[x,y],angle| {
+                let previous=wanted.iter().position(|p|p.key().part==Part::Stop(key));
+                if previous.is_none() && !query([x,0.,-y],false) {return Ok(());}
+                for ticket in physics.bench_tickets(){
+                    let tile=cache.resident(ticket.tile).filter(|r|r.ticket==ticket)
+                        .and_then(|r|r.payload.as_ref()).context("stop post installed World retired")?;
+                    let b=tile.world.bounds;
+                    if x<b[0] || y<b[1] || x>=b[2] || y>=b[3] {continue;}
+                    if let Some(i)=previous {
+                        let old=&wanted[i];
+                        if (old.key().ticket==ticket && old.owns_world(&tile.world))
+                            || physics.sign_post_state(epoch,old)?.is_some_and(|s|s.0) {
+                            return Ok(());
+                        }
+                    }
+                    ensure!(previous.is_some()||wanted.len()<physics.sign_post_capacity(),
+                        "stop and road sign union exceeds funded body capacity");
+                    let charge=Self::cpu(cache,Post::stop_reservation_bytes()+size_of::<Kept>())?;
+                    let post=Post::prepare_stop(ticket,&tile.world,tile.source_digest,stops.bank,
+                        stops.template,key,[x,y],angle,charge.bytes()-size_of::<Kept>())?;
+                    if let Some(i)=previous {
+                        ensure!(wanted[i].same_actor(&post),"stop post replacement changed live placement");
+                        wanted[i]=post.clone();
+                    } else {wanted.push(post.clone());}
+                    additions.push(Kept{post,_cpu:charge});
+                    break;
+                }
+                Ok(())
+            })?;
+        }
+        // Both picture families publish through the same Scene transaction.
+        // Stop cases already own their meshes in the StopSign bank.
+        let mut road=Vec::new();
+        road.try_reserve_exact(wanted.len())?;
+        road.extend(wanted.iter().filter(|p|!p.is_stop()).cloned());
         ensure!(
             wanted.len() <= physics.sign_post_capacity(),
             "complete sign Source retained/selected union exceeds the paid sign body pool"
@@ -492,10 +552,10 @@ impl State {
         // Prepay the genuine configured pool, including larger unselected Source
         // groups already encountered by this same scan, before any
         // optional page/detail uploads. Current actors keep their own retained loan.
-        let future = renderer.road_sign_actor_replacement_bytes(&wanted, physics.sign_post_capacity(), source_vertices)?;
+        let future = renderer.road_sign_actor_replacement_bytes(&road, physics.sign_post_capacity(), source_vertices)?;
         self.overlap_ready=actor_gpu(0, Some(future)).is_some();
         // Retained rigid parts keep only their exact art recipe, never a birth World.
-        for post in &wanted {
+        for post in &road {
             let ids = if post.mesh() == 0 {
                 &[][..]
             } else {
@@ -549,8 +609,8 @@ impl State {
         } else {
             None
         };
-        let picture_changed = !renderer.road_signs_actors_current(&wanted);
-        let bytes=if picture_changed{renderer.road_sign_actor_upload_bytes(&wanted)?}else{0};
+        let picture_changed = !renderer.road_signs_actors_current(&road);
+        let bytes=if picture_changed{renderer.road_sign_actor_upload_bytes(&road)?}else{0};
         // Current meshes/art remain paid by self.gpu through the producer's
         // Queue ACK. Retained exact Post/atlas buffers need no new allocation.
         let Some(mut candidate) = actor_gpu(bytes, None) else {return Ok(false);};
@@ -578,7 +638,7 @@ impl State {
             let overlap = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES)
                 .and_then(|cpu| cache.reserve_temporary_gpu(bytes).map(|upload| (cpu, upload)));
             let result = (|| -> Result<bool> {
-                let frame = runtime.block_on(renderer.prepare_road_sign_actor_frame(&wanted, overlap.as_ref().map(|(_, loan)| loan)))?;
+                let frame = runtime.block_on(renderer.prepare_road_sign_actor_frame(&road, overlap.as_ref().map(|(_, loan)| loan)))?;
                 physics.publish_sign_posts(
                     epoch, &sources, &wanted, walker, cache, scratch.as_ref(), || frame.publish(),
                 )
@@ -613,6 +673,7 @@ impl State {
         poses.try_reserve_exact(CAP)?;
         for kept in &self.kept {
             let p = &kept.post;
+            if p.is_stop(){continue;}
             let (down, matrix, _) = physics
                 .sign_post_state(epoch, p)?
                 .context("sign actual published authority absent")?;
