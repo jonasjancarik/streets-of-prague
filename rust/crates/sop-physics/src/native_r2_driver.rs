@@ -12,8 +12,8 @@ pub const CAPACITY: usize = super::actors::contact_capacity::CARS;
 // existing complete R2 record quote before actual host admission begins.
 pub(super) const CONTACT_MEMBERSHIP_SCRATCH_BYTES:usize=2*std::mem::size_of::<membership::Membership>() + roster::SCRATCH;
 #[derive(Clone, Copy, Debug)]
-pub enum Intent {
-    Traffic(MotionIntent),
+pub enum Intent<T = MotionIntent> {
+    Traffic(T),
     Police(Option<Controls>),
     Medical(Option<Controls>),
     Fire(Option<Controls>),
@@ -70,7 +70,7 @@ impl Plan {
 }
 
 #[derive(Clone,Copy)]
-pub struct ContactCandidate<'a>{pub vehicle:&'a CityVehicle,pub intent:Option<Intent>,pub loose:bool}
+pub struct ContactCandidate<'a,T=MotionIntent>{pub vehicle:&'a CityVehicle,pub intent:Option<Intent<T>>,pub loose:bool}
 
 /// Whole body plus its suspension rays, swept for the same fixed-step closure.
 /// Source dimensions enclose wheel hardpoints/ray span; rotation is spherical.
@@ -202,7 +202,7 @@ pub fn proxy_relevant<'a>(
 impl Plan {
     /// Complete contact-connected finite leases before any body is proxied.
     /// Source provider order is stable, no movement/RNG/query runs here.
-    pub fn admit_contacts<'a,I:Iterator<Item=ContactCandidate<'a>>,E:From<&'static str>>(&mut self,sources:impl Fn()->I,owned:Option<CityActorId>,primaries:[Option<(&Car,f64)>;2],mut select:impl FnMut(&mut Self,ContactCandidate<'a>)->Result<(),E>)->Result<(),E>{
+    pub fn admit_contacts<'a,T,I:Iterator<Item=ContactCandidate<'a,T>>,E:From<&'static str>>(&mut self,sources:impl Fn()->I,owned:Option<CityActorId>,primaries:[Option<(&Car,f64)>;2],mut select:impl FnMut(&mut Self,ContactCandidate<'a,T>)->Result<(),E>)->Result<(),E>{
         let mut membership=membership::Membership::ZERO;
         membership.rebuild(self);
         for candidate in sources(){

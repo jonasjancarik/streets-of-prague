@@ -8,11 +8,11 @@ use super::{
 };
 
 const ROWS: usize = 512;
-struct Snapshot<'a> {
+struct Snapshot<'a, T = super::MotionIntent> {
     // The pair scan needs only owners and radii. Keep bulky controls
     // out of that scan and recover the original candidate on a hit.
     vehicles: [Option<&'a CityVehicle>; ROWS],
-    intents: [Option<Intent>; ROWS],
+    intents: [Option<Intent<T>>; ROWS],
     loose: [bool; ROWS],
     pending: [u16; ROWS],
     radii: [f64; ROWS],
@@ -23,7 +23,7 @@ struct Snapshot<'a> {
 pub(super) const SCRATCH: usize = 2 * std::mem::size_of::<Snapshot<'static>>();
 const _: () = assert!(SCRATCH <= 96 * 1024 && ROWS < u16::MAX as usize);
 
-impl Snapshot<'_> {
+impl<T> Snapshot<'_, T> {
     fn refresh(
         &mut self,
         plan: &Plan,
@@ -49,15 +49,18 @@ impl Plan {
     /// the plan, so rebuild membership and resume AFTER the triggering row.
     pub fn admit_resident_contacts<
         'a,
-        I: Iterator<Item = ContactCandidate<'a>>,
+        T: Copy,
+        I: Iterator<Item = ContactCandidate<'a, T>>,
         E: From<&'static str>,
     >(
         &mut self,
         sources: impl Fn() -> I,
         owned: Option<CityActorId>,
         primaries: [Option<(&Car, f64)>; 2],
-        mut select: impl FnMut(&mut Self, ContactCandidate<'a>) -> Result<(), E>,
+        mut select: impl FnMut(&mut Self, ContactCandidate<'a, T>) -> Result<(), E>,
     ) -> Result<(), E> {
+        // Deferred controls may shrink the snapshot, never exceed its charge.
+        const { assert!(2 * std::mem::size_of::<Snapshot<'static, T>>() <= SCRATCH) };
         let mut roster = Snapshot {
             vehicles: [None; ROWS],
             intents: [None; ROWS],

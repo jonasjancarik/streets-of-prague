@@ -153,7 +153,11 @@ fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
         let foot_sweep=5_120;
         let loose_cues=11_520;
         let inline_and_contact_growth=8_712;
-        let added=crowd_revisions+foot_sweep+loose_cues+inline_and_contact_growth;
+        // R639 added a world-space fixing bound to each dynamic pair row.
+        let fixing_bounds = (super::super::actors::CAPACITY + 2)
+            * size_of::<super::super::backend::FixingBounds>();
+        assert_eq!(fixing_bounds, 35_968);
+        let added=crowd_revisions+foot_sweep+loose_cues+inline_and_contact_growth+fixing_bounds;
         // Exact boxed drains replace the growing wall/intrinsic vectors.
         // On 64-bit, shared saves 350144 bytes. Every additional paid prop
         // has live + drained space for three chassis/landing and two NPC rows.

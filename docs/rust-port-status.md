@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R685 Resolve traffic route targets only for admitted physical vehicles (15 Dec 2026)
+
+Borrow the unchanged traffic controller through primary admission and the full contact closure, including streaming overflow. Only successful selections read motion intent. Taxi road sampling stays after closure. The shared default remains a resolved intent and the compact snapshot must fit its existing charge.
+
+21 native and 17 physics checks passed including real parked departure controls, ownership exclusion, closure order, overflow and 1 MiB stack. The first driver run failed its old byte equation by 35,968 bytes. R639 already charges 1,124 fixing bounds of 32 bytes. Assert that exact delta separately and retain the original ceiling. Native and wasm strict passed. Live costs and journeys pending.
+
 ## R684 Support controller cancellation while shutdown awaits a Source frame (15 Dec 2026)
 
 Before the final write, the retained-frame exit wait now accepts a fresh B edge on the same focused pad. Preserve held gameplay controls until cancellation, then rearm on release. No cancellation once the final writer owns the save. The street HUD localizes Back and hides unavailable map and job shortcuts on the save line. Expose a manual save rectangle only when the ordinary pointer resolver accepts it.

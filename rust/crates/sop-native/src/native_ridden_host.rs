@@ -18,15 +18,28 @@ const _:()=assert!(std::mem::size_of::<Plan>()==std::mem::size_of::<crate::nativ
     &&std::mem::align_of::<Plan>()==std::mem::align_of::<crate::native_physics::driver::Plan>());
 impl std::ops::Deref for Plan {type Target=crate::native_physics::driver::Plan;fn deref(&self)->&Self::Target{&self.0}}
 impl std::ops::DerefMut for Plan {fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
-use crate::native_physics::driver::{ContactCandidate as Candidate,AdmissionSupport};
+use crate::native_physics::driver::{ContactCandidate,AdmissionSupport};
 fn support_error(v:&CityVehicle,support:&mut Option<AdmissionSupport>)->&'static str{*support=AdmissionSupport::new(v).ok();"actual_ridden_vehicle_support"}
 pub fn consumer_support(v:&CityVehicle,reason:&str,support:&mut Option<AdmissionSupport>)->anyhow::Result<()>{
     if matches!(reason,"actual_legacy_consumer_support"|"actual_legacy_consumer_swept_support"){
         *support=Some(AdmissionSupport::legacy_consumer(v).map_err(|e|anyhow::anyhow!("actual consumer support envelope: {e:?}"))?);
     }Ok(())
 }
+// Borrow the immutable controller through both scans (including the large
+// roster fallback). Only a selected lease needs an actual route lookahead.
+type Candidate<'a> = ContactCandidate<'a, &'a sop_core::traffic::Agent>;
+fn resolve(intent: Intent<&sop_core::traffic::Agent>) -> Intent {
+    match intent {
+        Intent::Traffic(agent) => Intent::Traffic(agent.motion_intent()),
+        Intent::Police(c) => Intent::Police(c),
+        Intent::Medical(c) => Intent::Medical(c),
+        Intent::Fire(c) => Intent::Fire(c),
+        Intent::Parked => Intent::Parked,
+        Intent::SourceLoose => Intent::SourceLoose,
+    }
+}
 fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>,police:Option<&'a crate::native_police::State>,medical:Option<&'a crate::native_medical::State>,fire:Option<&'a crate::native_fire::State>)->impl Iterator<Item=Candidate<'a>>{
-    traffic.into_iter().flat_map(|t|t.agents().iter().map(|a|Candidate{vehicle:a.vehicle(),intent:Some(Intent::Traffic(a.motion_intent())),loose:false}))
+    traffic.into_iter().flat_map(|t|t.agents().iter().map(|a|Candidate{vehicle:a.vehicle(),intent:Some(Intent::Traffic(a)),loose:false}))
         .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|v|Candidate{vehicle:v.vehicle(),intent:if v.vehicle().source_parked_origin(){Some(Intent::Parked)}else{None},loose:true})))
         .chain(police.into_iter().flat_map(|p|p.cars().iter().map(|c|Candidate{vehicle:&c.vehicle,intent:Some(Intent::Police(c.r2_controls)),loose:false})))
         .chain(medical.into_iter().flat_map(|m|m.rigs().iter().map(|r|Candidate{vehicle:&r.vehicle,intent:Some(Intent::Medical(r.controls)),loose:false})))
@@ -73,7 +86,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity");}
     if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
-    out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent}});Ok(())
+    out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent.map(resolve)}});Ok(())
 }
 fn retired_source(id:CityActorId,traffic:Option<&NativeTraffic>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool {
     fire.is_some_and(|p|p.retired_before_contacts(id))||traffic.is_some_and(|t|t.retired_before_contacts(id))||police.is_some_and(|p|p.retired_before_contacts(id))||medical.is_some_and(|p|p.retired_before_contacts(id))
@@ -255,6 +268,34 @@ pub fn prepared<'a>(
 mod source_retirement_tests {
     use super::*;
     use sop_core::{city_identity::CityIds,network::DriveGraph,support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn pavement_controller_is_deferred_until_selected_and_keeps_source_target() {
+        struct Flat;
+        impl Ground for Flat {
+            fn ready(&self,_:f64,_:f64)->bool{true}
+            fn height(&self,_:f64,_:f64)->f64{0.}
+            fn solid(&self,_:f64,_:f64)->bool{false}
+        }
+        crate::native_traffic::pavement_cache_tests::parked_arrival(|traffic,_,_,id| {
+            let agent = &traffic.agents()[0];
+            let expected = agent.motion_intent();
+            let candidate = sources(Some(traffic),None,None,None,None).next().unwrap();
+            assert!(matches!(candidate.intent,Some(Intent::Traffic(a)) if std::ptr::eq(a,agent)));
+            for owned in [None, Some(id)] {
+                let plan = Plan::prepare(Some(traffic),None,None,None,None,
+                    std::iter::empty(),owned,[],[None;2],&Flat,&mut None).unwrap();
+                if owned.is_some() {
+                    assert!(plan.is_empty());
+                } else {
+                    let row = plan.values[0].unwrap();
+                    assert_eq!(row.id,id);
+                    let Some(Intent::Traffic(actual)) = row.intent else { panic!("missing controls") };
+                    assert_eq!(serde_json::to_value(actual).unwrap(),serde_json::to_value(expected).unwrap());
+                }
+            }
+            assert_eq!(traffic.release_agents_for_arrival().unwrap(),1);
+        });
+    }
     #[test]
     fn pre_admission_retirement_requires_exact_source_fullid_witness(){
         let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();
