@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R656 Keep job offers and foot exchanges distinct through transit and recovery (15 Dec 2026)
+
+main.ts MissionWorld.busy and onFootForHandoff differ. Align the fallback update and normal city callbacks. Bus passengers, ferry riders and an inspector decision block foot exchanges without stopping automatic offer time. A tram passenger, active recovery and the final frozen interval still block offers. This does not grant physical exchanges or alter timers, payment, eligibility or random draws outside the corrected branch. Strict native compilation and 30 focused checks passed including 256 access combinations. One opt-in hospital fixture unrun. Production offer cadence and the five-stop shift remain unverified.
+
 ## R655 Repeat street and river names along visible map lines (15 Dec 2026)
 
 Native postermap.ts line labels now use clipped tile runs, measured text, 250 CSS px spacing, wider gaps for long labels, curvature checks, half-spacing repeat exclusion and a centre fallback on short local lines. No midpoint-only viewport rejection. Keep the original street geometry for nameAt, share uncut paths and account clipped paths, trials and collision work within existing worker limits. Exact MapLibre overscale, shaping and multi-tile equivalence remain open.

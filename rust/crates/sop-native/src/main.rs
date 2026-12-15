@@ -5109,6 +5109,19 @@ impl App {
         let subphase = crate::native_cpu_phase("city_contacts");
         if !fires_resume&&!population_resume&&initialized {
             let mission_tram=self.tram_service.mission(self.scene_epoch)?;
+            let job_access = native_mission_host::Access {
+                other_busy: self.taxi.busy() || self.funicular.active() || self.boats.active()
+                    || self.metro_trip.active() || self.menu_loading || startup_pending
+                    || self.recovery.pending.is_some() || self.progress.health.dead()
+                    || self.audio_settings.is_open() || self.first_person_settings.is_open()
+                    || self.pause_menu.is_open() || self.transfer.is_open(),
+                frozen: self.recovery.state.frozen,
+                wasted: self.recovery.state.wasted_t,
+                tram_passenger: self.tram_service.active() && !self.tram_service.driving(),
+                bus: self.bus_service.active(),
+                ferry: self.ferries.active(),
+                deciding: self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
+            };
             anyhow::ensure!(self.parking.live.as_deref().is_none_or(|r|r.owns(stream.index(),self.scene_epoch)),"contact parked actual map/epoch");
             let contact_physics=std::cell::RefCell::new(&mut self.physics);
             #[cfg(feature="rapier-physics")]
@@ -5134,11 +5147,8 @@ impl App {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    handoff_blocked:self.bus_service.active() || self.ferries.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
-                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.taxi.busy() || self.funicular.active() || self.boats.active() || self.metro_trip.active() || mission_body_busy || self.menu_loading || startup_pending
-                        || self.recovery.pending.is_some() || self.progress.health.dead()
-                        || self.audio_settings.is_open() || self.first_person_settings.is_open()
-                        || self.pause_menu.is_open() || self.transfer.is_open(),
+                    handoff_blocked:job_access.handoff_blocked(),
+                    busy:job_access.busy(mission_body_busy),
                     // JOBS.taxi has no minimum-standing requirement.
                     allowed:true,
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
@@ -5195,11 +5205,8 @@ impl App {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    handoff_blocked:self.bus_service.active() || self.ferries.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
-                                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.taxi.busy() || self.funicular.active() || self.boats.active() || self.metro_trip.active() || mission_body_busy || self.menu_loading || startup_pending
-                                        || self.recovery.pending.is_some() || self.progress.health.dead()
-                                        || self.audio_settings.is_open() || self.first_person_settings.is_open()
-                                        || self.pause_menu.is_open() || self.transfer.is_open(),
+                                    handoff_blocked:job_access.handoff_blocked(),
+                                    busy:job_access.busy(mission_body_busy),
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
@@ -8180,9 +8187,20 @@ impl App {
             .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))
             .context("all passenger appearances are preparing")?;
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
-        let busy = self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || self.taxi.busy() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || self.game.paused || startup_pending || self.menu_loading
-            || self.recovery.pending.is_some() || self.progress.health.dead() || self.police.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide)
-            || self.transfer.is_open() || self.audio_settings.is_open() || self.first_person_settings.is_open() || self.pause_menu.is_open();
+        let job_access = native_mission_host::Access {
+            other_busy: self.taxi.busy() || self.funicular.active() || self.boats.active()
+                || self.metro_trip.active() || self.menu_loading || startup_pending
+                || self.recovery.pending.is_some() || self.progress.health.dead()
+                || self.audio_settings.is_open() || self.first_person_settings.is_open()
+                || self.pause_menu.is_open() || self.transfer.is_open(),
+            frozen: self.recovery.state.frozen,
+            wasted: self.recovery.state.wasted_t,
+            tram_passenger: self.tram_service.active() && !self.tram_service.driving(),
+            bus: self.bus_service.active(),
+            ferry: self.ferries.active(),
+            deciding: self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
+        };
+        let busy=job_access.busy(self.game.paused || self.police.active());
         let ground = GroundView::new(&mvp.world,Some(stream));
         let courier_mode = native_mission_carry::mode(&self.game);
         let mut carry_ready = native_mission_carry::Ready::from_owners(
@@ -8200,7 +8218,8 @@ impl App {
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
             crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
-            random:&mut ||self.random.draw(), busy, handoff_blocked:false, allowed:true,
+            random:&mut ||self.random.draw(), busy,
+            handoff_blocked:job_access.handoff_blocked(), allowed:true,
         };
         let resources = native_mission_host::CourierResources {
             carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,

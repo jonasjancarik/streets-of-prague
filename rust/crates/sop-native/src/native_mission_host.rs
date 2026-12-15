@@ -22,6 +22,44 @@ use sop_render::Renderer;
 use sop_world::models::{Model, figure_parts::PreparedFigureParts};
 use std::{fmt, sync::Arc};
 
+// main.ts MissionWorld.busy and onFootForHandoff intentionally differ.
+// Snapshot before borrowing the host bodies for either city callback.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Access {
+    pub other_busy: bool,
+    pub frozen: f64,
+    pub wasted: f64,
+    pub tram_passenger: bool,
+    pub bus: bool,
+    pub ferry: bool,
+    pub deciding: bool,
+}
+impl Access {
+    pub fn busy(self, body_busy: bool) -> bool {
+        body_busy || self.other_busy || self.tram_passenger || self.frozen > 0. || self.wasted > 0.
+    }
+    pub fn handoff_blocked(self) -> bool {
+        self.bus || self.ferry || self.deciding
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn offer_time_and_pedestrian_access_differ_on_transit_and_recovery() {
+    for bits in 0..256 {
+        let has = |mask| bits & mask != 0;
+        let access = Access {
+            bus: has(1), ferry: has(2), deciding: has(4), tram_passenger: has(8),
+            frozen: if has(16) {0.3} else {0.},
+            wasted: if has(32) {3.} else {0.},
+            other_busy: has(64),
+        };
+        let busy = access.busy(has(128));
+        assert_eq!(busy, bits & 248 != 0);
+        assert_eq!(busy || access.handoff_blocked(), bits != 0);
+    }
+}
+
 pub enum Action {
     Update(f64),
     Key(mission::Key),
