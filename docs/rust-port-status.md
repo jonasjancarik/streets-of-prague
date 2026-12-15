@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R633 Keep late collision sources eligible for idle preparation (15 Dec 2026)
+
+Auto R626 tick 1092 spans 98 ms between solves with 13 held frames, 11 waiting for a cook. The old generation cursor permanently skipped earlier residents that gained physics or picture eligibility later. One bounded set of attempted generations now follows the 49 resident slots, releases on retirement and fits the existing directory allowance. Same idle dispatch, single paid worker, cancellation, mandatory admission and preflight checks.
+
+Real Újezd regression retains the older tile for CPU use, cancels the later optional job, requests the older picture and verifies preparation, no early publication, paid reuse, no tick and full credit return. Strict native passed, 202 focused and four opt-in tests passed. The original trace does not identify which ticket missed. Matched Auto and High checks remain open.
+
 ## R632 Batch stop, metro, signal and police lighting pipeline preparation (15 Dec 2026)
 
 R626 fixed High Lidická CPU trace measured 484 ms preparing stop signs and 764 ms preparing police cars inclusive of beacon work. Signal materials now schedule 12 individual slots instead of two serial groups and two serial cues. Stop signs, metro markers, tunnel/train/earth and police LED/halo use the existing bounded DX12 workers. Other backends and wasm retain serial preparation. Both legacy and Source banks, probe ordering, queue acknowledgements and device checks stay in place.

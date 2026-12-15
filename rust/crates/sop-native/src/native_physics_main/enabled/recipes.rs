@@ -4,10 +4,11 @@ use super::*;
 use sop_world::{ground_work::Profile, tile_job::physics_budget::WORKER_BYTES};
 
 pub(super) const SLOTS: usize = 24;
+pub(super) const ATTEMPTS: usize = crate::native_physics::NATIVE_R2_SOURCE_CHUNKS;
 // The directory and counters fit inside the old three inline records.
 // Charge each new heap header separately, including Box bookkeeping.
 const _: () = assert!(
-    size_of::<[Option<Box<Reusable>>; SLOTS]>() + 4 * size_of::<u64>()
+    size_of::<[Option<Box<Reusable>>; SLOTS]>() + (3 + ATTEMPTS) * size_of::<u64>()
         <= size_of::<[Option<Reusable>; 3]>()
 );
 
@@ -125,7 +126,9 @@ impl State {
     }
 
     // One idle worker, same queue and cancellation owner as a required cook.
-    // Generation order bounds work even if recipes are repeatedly evicted.
+    // Resident tickets can gain a physics source or GPU interest out of order.
+    // Remember each attempted generation until retirement, including cancelled
+    // jobs. A full table skips optional work only. Generation zero is unused.
     // A skipped or failed ticket is still cooked normally on demand.
     pub fn plan_lookahead(&mut self, cache: &Cache<PreparedTile>) -> Option<Work> {
         if !self.native_full_city_cache49_selected()
@@ -137,11 +140,12 @@ impl State {
         {
             return None;
         }
+        let slot = self.warm_attempts.iter().position(|g| *g == 0)?;
         let scene = self.scene.as_ref()?;
         let (ticket, tile, source) = cache
             .residents()
             .filter_map(|r| {
-                if r.ticket.generation <= self.warm_generation
+                if self.warm_attempts.contains(&r.ticket.generation)
                     || !r.gpu_requested()
                     || self.required.iter().any(|d| d.tile == r.ticket.tile)
                     || self.reusable.iter().flatten().any(|v| v.ticket == r.ticket)
@@ -171,7 +175,7 @@ impl State {
             sequence: self.sequence,
             ticket,
         };
-        self.warm_generation = ticket.generation;
+        self.warm_attempts[slot] = ticket.generation;
         self.pending = Some(Pending {
             lookahead: true,
             finished: None,

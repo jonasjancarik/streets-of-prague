@@ -1134,7 +1134,16 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     }
     cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
     state.trim_recipes(&cache, cache.cpu_limit());
+    // Keep the older source resident for CPU use before requesting its picture.
+    let older = cache.residents().filter(|r| r.ticket.tile != HOME)
+        .map(|r| r.ticket).min_by_key(|t| t.generation).unwrap();
+    let interest = |show: bool| [HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
+        tile, priority: 0, cpu_required: tile == older.tile, required: tile == HOME,
+        gpu_requested: show || tile != older.tile,
+    });
+    assert!(cache.reconcile(interest(false)).unwrap().is_empty());
     let idle = state.plan_lookahead(&cache).expect("spare worker and complete native source");
+    assert!(idle.key.ticket.generation > older.generation);
     assert!(cache.counts().cpu_bytes > before);
     assert!(!state.needs_cpu_preparation(&cache));
     assert!(state.plan_lookahead(&cache).is_none());
@@ -1144,10 +1153,12 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(cache.counts().cpu_bytes, before);
     assert_eq!(state.warmed, 0);
+    assert!(cache.reconcile(interest(true)).unwrap().is_empty());
     state.trim_recipes(&cache, cache.cpu_limit());
     let idle = state.plan_lookahead(&cache).unwrap();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
+    assert_eq!(ticket, older);
     let charged = cache.counts().cpu_bytes;
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(state.warmed, 1);

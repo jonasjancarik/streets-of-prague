@@ -212,7 +212,7 @@ pub struct State {
     nearby: Option<NearbyTiles>,
     reusable: [Option<Box<Reusable>>; recipes::SLOTS],
     recipe_target: usize,
-    warm_generation: u64,
+    warm_attempts: [u64; recipes::ATTEMPTS],
     warmed: u64,
     reused: u64,
     pending: Option<Pending>,
@@ -680,7 +680,7 @@ impl State {
             nearby: None,
             reusable: Default::default(),
             recipe_target: 0,
-            warm_generation: 0,
+            warm_attempts: [0; recipes::ATTEMPTS],
             warmed: 0,
             reused: 0,
             pending: None,
@@ -1258,7 +1258,7 @@ impl State {
         }
         if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
         self.reusable.fill_with(|| None);
-        self.warm_generation = 0;
+        self.warm_attempts.fill(0);
         self.warmed = 0;
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
@@ -1632,6 +1632,9 @@ impl State {
         }
     }
     pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
+        if let Some(slot) = self.warm_attempts.iter_mut().find(|g| **g == ticket.generation) {
+            *slot = 0;
+        }
         for entry in &mut self.reusable {
             if entry.as_ref().is_some_and(|c| c.ticket == ticket) {
                 *entry = None;
