@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R595 Check finite terrain coverage and current Rapier installation pressure (15 Dec 2026)
+
+The three R590 failures were stale byte expectations. Both clipping paths on six production tiles agreed on layer identities, degenerates, area, oriented area and first moments, with identical nonpartitioned meshes. Test-only historical accounting reproduces the 68,137,456 B northern and 33,548,608 + 3,724,704 B western figures. Current home + north construction is 64,654,208 B. North + northwest still crosses 63 MiB. Western conversion now fits, while northern conversion requires its separate reservation at that boundary. The original six tiles now retain 110,780,000 B plus 4,224 B scene base, below the former 109 MiB threshold. A live 51_60 replacement peaks at 124,075,812 B under the unchanged 125 MiB cap. This exercises replacement pressure, not six steady residents above 109 MiB. No runtime geometry or limit changes. Paired world test passed, native selection 30 passed and one ignored, strict release Clippy passed. No player gate closed.
+
 ## R594 Clear redundant HUD backing after moving boarding and street prompts (15 Dec 2026)
 
 R594 measures the remaining top rows after a real street action moves to the bottom. The old Metro or boarding label no longer leaves a full-width opaque panel behind it. The inline fallback, logical rows, controls and upload limit remain. Native and shared strict passed. All 26 filtered HUD tests passed including English and Czech station names, gamepad and folded hints. Verify the actual signs in Eye and normal overhead on a production build. The scripted GPU startup log now retains completed phases and probe entry even when a process aborts before profile export. The R589 Ultra heap failure is unresolved.

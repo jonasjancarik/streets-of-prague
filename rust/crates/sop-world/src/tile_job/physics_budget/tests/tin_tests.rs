@@ -4,6 +4,82 @@ use std::{
     path::PathBuf,
     task::{Context as TaskContext, Poll, Waker},
 };
+#[test]
+fn actual_praha_collision_partitions() {
+    use crate::physics_source::{Layer, Provenance::*};
+    fn moments(layer: &Layer) -> [f64; 7] {
+        let mut sum = [0.; 7];
+        for tri in layer.triangles() {
+            let [p,q,r] = tri.map(|k| layer.positions()[k as usize]);
+            let a = [0,1,2].map(|i| q[i]-p[i]);
+            let b = [0,1,2].map(|i| r[i]-p[i]);
+            let normal = [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+            let area = 0.5 * normal.iter().map(|x| x*x).sum::<f64>().sqrt();
+            sum[0] += area;
+            for i in 0..3 {
+                sum[1+i] += normal[i] * 0.5;
+                sum[4+i] += area * (p[i]+q[i]+r[i]) / 3.;
+            }
+        }
+        sum
+    }
+
+    // Only the historical byte calculation predates OSM and the split of
+    // bridge parapets from StepWall. Compare both complete meshes below.
+    fn historical_bytes(layers: &[Layer]) -> (usize,usize) {
+        let mut walls = std::collections::HashSet::new();
+        let (mut vertices, mut triangles, mut count) = (0,0,0);
+        let mut frame = None;
+        for layer in layers {
+            if layer.provenance() == OsmBuilding { continue; }
+            triangles += layer.triangles().len();
+            if matches!(layer.provenance(), StepWall | BridgeGroundParapet) {
+                let key = (layer.level(),layer.origin());
+                assert_eq!(*frame.get_or_insert(key),key);
+                walls.extend(layer.positions().iter().map(|p| p.map(f64::to_bits)));
+            } else {
+                vertices += layer.positions().len();
+                count += 1;
+            }
+        }
+        vertices += walls.len();
+        count += usize::from(frame.is_some());
+        (48*vertices + 256*triangles + 4096*count, 24*vertices + 12*triangles)
+    }
+
+    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let mut charges = Vec::new();
+    for id in [TileId(52,61),TileId(52,62),TileId(51,61),TileId(51,60),TileId(52,60),TileId(51,62)] {
+        let build = || ready(TileBytes::fetch(&files,&index,id)).unwrap()
+            .build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        let current = build();
+        let old = crate::stair_ground::with_unbounded_planes(build);
+        let a = current.physics.as_ref().unwrap().as_ref().unwrap().layers();
+        let b = old.physics.as_ref().unwrap().as_ref().unwrap().layers();
+        assert_eq!(a.len(),b.len());
+        charges.push(historical_bytes(b));
+        for (x,y) in a.iter().zip(b) {
+            let identity = |l: &Layer| (l.kind(),l.provenance(),l.role(),l.level(),l.origin(),l.degenerate_triangles());
+            assert_eq!(identity(x),identity(y));
+            if matches!(x.provenance(),TerrainTin | RoadDrape) {
+                let expected = moments(y);
+                for (i,(v,w)) in moments(x).into_iter().zip(expected).enumerate() {
+                    let tolerance = if i < 4 {1e-10} else {1e-8};
+                    assert!((v-w).abs() <= tolerance * expected[0].max(1.),
+                        "{id:?} {:?} moment {i}: {v} vs {w}",x.provenance());
+                }
+            } else {
+                assert!(x.positions()==y.positions() && x.triangles()==y.triangles(),"{id:?} {:?}",x.provenance());
+            }
+        }
+    }
+    assert_eq!(charges[0].0, 32_441_888);
+    assert_eq!(charges[0].0 + charges[1].0, 68_137_456);
+    assert!(charges[0].0 + charges[1].0 > 63*1024*1024);
+    assert_eq!(charges[2], (33_548_608,3_724_704));
+}
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {

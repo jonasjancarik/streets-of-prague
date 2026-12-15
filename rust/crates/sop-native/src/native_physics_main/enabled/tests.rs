@@ -573,7 +573,7 @@ fn actual_northern_rider_boundary_install_budget() {
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let mut cooked = Vec::new();
-    for id in [TileId(52, 61), TileId(52, 62)] {
+    for id in [TileId(52, 61), TileId(52, 62), TileId(51, 62)] {
         let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
             .build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
         let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
@@ -583,10 +583,12 @@ fn actual_northern_rider_boundary_install_budget() {
     }
     let assets = Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(PreparedBins::prepare().unwrap())).unwrap());
     let shape_sum = cooked.iter().map(|(_, c)| c.stats().shape_reservation_bytes).sum::<usize>();
-    let historical = cooked.iter().map(|(_, c)| c.stats().construction_reservation_bytes).sum::<usize>();
-    assert_eq!(historical, 68_137_456);
-    assert!(historical > 63 * 1024 * 1024);
-    assert!(shape_sum < historical);
+    // Finite clipping changed the home pair. Exercise the original pressure
+    // on the next adjacent pair while keeping Home installed throughout.
+    let construction = |i: usize| cooked[i].1.stats().construction_reservation_bytes;
+    assert_eq!(construction(0) + construction(1), 64_654_208);
+    assert!(construction(1) + construction(2) > 63 * 1024 * 1024);
+    assert!(shape_sum < construction(0) + construction(1) + construction(2));
     assert!(shape_sum <= shape_budget(false));
     let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: shape_budget(false), ..Default::default() }).unwrap();
     for (tile, cooked) in cooked {
@@ -607,6 +609,7 @@ fn actual_six_tile_tram_support_cooks_and_installs_complete_source_geometry() {
     let mut scene = Scene::new(2, index.clone(), assets,
         crate::native_physics::Limits { shape_bytes: crate::native_physics::R2_SHAPE_BYTES, ..Default::default() }).unwrap();
     scene.configure_r2_budget().unwrap();
+    let base = scene.status().shape_reservation_bytes;
     let mut shapes = 0;
     let mut layers = 0;
     for tile in [TileId(52,61), TileId(51,61), TileId(51,60), TileId(52,62), TileId(52,60), TileId(51,62)] {
@@ -621,7 +624,20 @@ fn actual_six_tile_tram_support_cooks_and_installs_complete_source_geometry() {
         scene.expect(2, ticket).unwrap();
         scene.install(2, ticket, cooked).unwrap();
     }
-    assert!(shapes > 109*1024*1024, "captured route genuinely exceeds the previous R2 allowance");
+    assert_eq!((shapes, layers), (110_780_000, 59));
+    assert_eq!(scene.status().shape_reservation_bytes, base + shapes);
+    assert_eq!(scene.status().chunks, 6);
+    // Rebuild a live tile. Both generations must fit before publication.
+    let ticket = Ticket { tile: TileId(51,60), generation: 2 };
+    let tile = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap()
+        .build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let next = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    let peak = base + shapes + next.stats().shape_reservation_bytes;
+    assert!(peak > 109*1024*1024 && peak <= crate::native_physics::R2_SHAPE_BYTES);
+    scene.expect(2, ticket).unwrap();
+    scene.install(2, ticket, next).unwrap();
+    assert_eq!(scene.status().shape_reservation_bytes, base + shapes);
     assert_eq!(scene.status().chunks, 6);
     assert!(scene.status().shape_reservation_bytes <= crate::native_physics::R2_SHAPE_BYTES);
     assert_eq!(scene.status().shape_limit_bytes,125*1024*1024,"historical six-tile proof remains at its original explicit budget");
@@ -662,29 +678,27 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     let west_cook = Cooked::prepare(west_ir, CookLimits::default(), || false).unwrap();
     let h = home_cook.stats();
     let w = west_cook.stats();
-    assert_eq!(h.construction_reservation_bytes, 32_441_888);
-    assert_eq!(w.construction_reservation_bytes, 33_548_608);
-    assert_eq!(w.converted_input_bytes, 3_724_704);
+    assert_eq!(h.construction_reservation_bytes, 31_872_496);
+    assert_eq!(w.construction_reservation_bytes, 28_955_568);
+    assert_eq!(w.converted_input_bytes, 3_317_904);
     assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= shape_budget(false));
-    // Preserve the original 64 MiB Scene diagnostic explicitly; the current
-    // native partition is larger, while conversion still has its own charge.
-    let historical_shapes = 63 * 1024 * 1024;
-    let remaining = historical_shapes - h.construction_reservation_bytes;
-    assert!(matches!(
-        Cooked::prepare(
-            west_ir,
-            CookLimits {
-                reservation_bytes: remaining,
-                ..CookLimits::default()
-            },
-            || false
-        ),
-        Err(crate::native_physics::CookError::Limit)
-    ));
-    eprintln!(
-        "Actual western pair: Home={h:?} Western={w:?} shape_sum={} historical_shape_limit={historical_shapes} remaining={remaining}; historical combined conversion preflight REFUSES",
-        h.shape_reservation_bytes + w.shape_reservation_bytes
-    );
+    // At the original 63 MiB boundary the smaller western partition
+    // now fits. The northern neighbour still requires separate conversion.
+    let remaining = 63 * 1024 * 1024 - h.construction_reservation_bytes;
+    let limit = |reservation_bytes| CookLimits { reservation_bytes, ..CookLimits::default() };
+    assert!(w.construction_live_peak_bytes <= remaining);
+    assert!(matches!(Cooked::prepare(west_ir, limit(w.construction_live_peak_bytes - 1), || false),
+        Err(crate::native_physics::CookError::Limit)));
+    {
+        let north = prepare(TileId(52, 62));
+        let ir = north.physics.as_ref().unwrap().as_ref().unwrap();
+        let stats = Cooked::prepare(ir, CookLimits::default(), || false).unwrap().stats();
+        assert!(stats.construction_reservation_bytes <= remaining);
+        assert!(stats.construction_live_peak_bytes > remaining);
+        assert!(matches!(Cooked::prepare(ir, limit(remaining), || false),
+            Err(crate::native_physics::CookError::Limit)));
+        Cooked::prepare_with_conversion(ir, limit(remaining), stats.converted_input_bytes, || false).unwrap();
+    }
     drop(home_cook);
     drop(west_cook);
     let home_id = TileId(52, 61);
@@ -733,6 +747,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
         )
         .unwrap();
     state.refresh_demands(pose(&game, &home_world)).unwrap();
+    let base = state.scene.as_ref().unwrap().status().shape_reservation_bytes;
     let first = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, first.prepare()).unwrap());
     state.add_demand(west_id).unwrap();
@@ -757,7 +772,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
             .unwrap()
             .status()
             .shape_reservation_bytes,
-        h.shape_reservation_bytes + w.shape_reservation_bytes
+        base + h.shape_reservation_bytes + w.shape_reservation_bytes
     );
     // Actual Home pose/pins release the unneeded western source, not a forced
     // sleep/pose change. Retained sealed resident is then recooked normally.
@@ -770,7 +785,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
             .unwrap()
             .status()
             .shape_reservation_bytes,
-        h.shape_reservation_bytes
+        base + h.shape_reservation_bytes
     );
     state.add_demand(west_id).unwrap();
     let recook = state.plan(&cache, 0).unwrap().unwrap();

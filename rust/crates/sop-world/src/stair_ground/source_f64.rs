@@ -317,7 +317,7 @@ impl Mask {
             // to regions with actual positive-area footprint overlap.
             checked(self.budget.take(1))?;
             let finite=if planes.len()<=3{false}else{checked(self.budget.take(8))?;finite::needed(planes.len(),&self.budget)};
-            #[cfg(test)] let finite=finite||self.finite_source_reference;
+            #[cfg(test)] let finite=(finite && !super::FULL_PLANES.get())||self.finite_source_reference;
             if finite{
                 finite::select(original,&candidates,inside,&mut self.budget,cancel,&mut output)
                     .with_context(||format!("finite source coverage ordinal={ordinal} candidates={} planes={}",candidates.len(),planes.len()))?;

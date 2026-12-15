@@ -14,6 +14,20 @@ use std::{
 };
 mod index;
 mod source_f64;
+
+// Compare the original infinite-plane arrangement under the same work limits.
+#[cfg(test)]
+std::thread_local!(static FULL_PLANES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+pub(crate) fn with_unbounded_planes<T>(build: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) { FULL_PLANES.set(self.0); }
+    }
+    let _reset = Reset(FULL_PLANES.replace(true));
+    build()
+}
+
 /// Measured whole Source-ground cold phase; ordinary Mask defaults stay100M.
 /// Actual60_63 requires128,293,969 operations without changing its8MiB mask.
 pub(crate) const SOURCE_GROUND_WORK:u64=crate::ground_work::Profile::Shared.limit();
