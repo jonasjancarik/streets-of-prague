@@ -32,6 +32,7 @@ struct Puff {
     floor: Option<f64>,
     bounce: f64,
     flat: bool,
+    glass: bool,
     lift: f64,
 }
 impl Puff {
@@ -54,6 +55,7 @@ impl Puff {
             floor: None,
             bounce: 0.,
             flat: false,
+            glass: false,
             lift: 0.,
         }
     }
@@ -377,6 +379,7 @@ impl Particles {
             p.floor = Some(ground + lift);
             p.lift = lift;
             p.bounce = 0.25;
+            p.glass = glass;
             self.add(3, p);
         }
         let mut p = Puff::new(key, [cx, cy, ground + 0.05], 3.4, 60., [0.03; 3], 0.7);
@@ -489,8 +492,8 @@ impl Particles {
             }
         }
     }
-    pub fn packets(&mut self, tint: [f64; 3], pixels:u32) -> Result<&[Packet], NetworkError> {
-        if pixels==0 || !tint.into_iter().all(|v| v.is_finite() && v >= 0.) {
+    pub fn packets(&mut self, tint: [f64; 3], exposure: f64, pixels:u32) -> Result<&[Packet], NetworkError> {
+        if pixels==0 || !exposure.is_finite() || !tint.into_iter().all(|v| v.is_finite() && v >= 0.) {
             return Err(NetworkError::Invalid("actual Source sprite tint"));
         }
         self.rows.clear();
@@ -520,9 +523,9 @@ impl Particles {
                             (p.age / (0.12_f64.min(p.life * 0.2))).min(1.)
                         };
                 }
-                if kind == 0 || kind == 3 {
+                if kind == 0 {
                     for a in 0..3 {
-                        rgb[a] *= tint[a];
+                        rgb[a] *= (tint[a] * 1.5).clamp(0.12, 1.15);
                     }
                 } else if kind == 4 {
                     rgb =
@@ -536,11 +539,18 @@ impl Particles {
                         if p.flat { -radius } else { radius },
                     ],
                     [rgb[0], rgb[1], rgb[2], alpha],
-                    [p.rotation.cos(), p.rotation.sin(), p.seed, kind as f64],
-                    // Spark width clamps to 0.8 physical pixels. Shader uses
-                    // the active camera's own projection, also in reflections.
-                    [p.velocity[0], p.velocity[2], -p.velocity[1],
-                        if kind==2 {1.6/f64::from(pixels)} else {k}],
+                    // Keep the draw-kind tag in column two. Only flakes use a
+                    // three-dimensional turn and a material discriminator.
+                    match kind {
+                        3 => [p.rotation, p.seed, f64::from(p.glass), 3.],
+                        2 => [0., 0., 0., 2.],
+                        _ => [p.rotation.cos(), p.rotation.sin(), p.seed, kind as f64],
+                    },
+                    match kind {
+                        2 => [p.velocity[0], p.velocity[2], -p.velocity[1], f64::from(pixels)],
+                        3 => [0.55 + 0.45 * (p.seed * 7.31).fract(), f64::from(pixels), 0., k],
+                        _ => [exposure, 0., 0., k],
+                    },
                 ]
                 .map(|r| r.map(|v| v as f32));
                 if !row.iter().flatten().all(|v| v.is_finite()) {
@@ -560,6 +570,41 @@ impl Particles {
                 .sum::<usize>()
             + self.rows.capacity() * std::mem::size_of::<Packet>()
     }
+}
+
+#[test]
+fn packet_projection_material_and_weather_preserve_the_sprite_stream() {
+    let mut sprites = Particles::new(&DriveGraph::default(), 1).unwrap();
+    for kind in 0..5 {
+        let mut p = Puff::new(None, [1., 2., 3.], 0.1, 4., [1.; 3], 1.);
+        p.age = 1.;
+        p.glass = kind == 3;
+        p.flat = kind == 3;
+        p.velocity = [4., 5., 6.];
+        sprites.add(kind, p);
+    }
+    sprites.lists[3][0].rotation = 13.;
+    let seed = sprites.cosmetic;
+    let bytes = sprites.actual_bytes();
+    let rows = sprites.packets([0., 0.5, 1.], -0.75, 640).unwrap();
+    assert_eq!(rows.len(), 5);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row[2][3], i as f32);
+        assert_eq!(&row[0][..3], &[1., 3., -2.]);
+    }
+    assert_eq!(rows[0][1], [0.12, 0.75, 1.15, 1.]);
+    assert_eq!(rows[0][3], [-0.75, 0., 0., 0.25]);
+    assert_eq!(rows[1][1], [1., 1., 1., 0.75]);
+    assert_eq!(rows[2][3], [4., 6., -5., 640.]);
+    assert_eq!(rows[3][0][3], -0.1);
+    assert_eq!(rows[3][1], [1.; 4]);
+    assert_eq!(rows[3][2][0], 13.);
+    assert_eq!(rows[3][2][2], 1.);
+    assert_eq!(rows[3][3][1], 640.);
+    assert_eq!(sprites.cosmetic, seed);
+    assert_eq!(sprites.actual_bytes(), bytes);
+    assert!(sprites.packets([1.; 3], f64::NAN, 640).is_err());
+    assert!(sprites.packets([1.; 3], 1., 0).is_err());
 }
 
 #[test]

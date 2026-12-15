@@ -5,7 +5,7 @@ use crate::{
     Renderer,
     diagnostics::DrawStats,
     source_scene::{SCENE_FORMAT, SourceProfile},
-    source_shaders::{self, Family},
+    source_shaders,
 };
 use anyhow::{Context, Result, ensure};
 use sop_world::models::fire_service::PreparedFire;
@@ -33,16 +33,17 @@ pub struct Status {
     pub sequence: u64,
 }
 pub fn shader() -> Result<String> {
-    let s = source_shaders::atmosphere_shader(Family::World)?;
-    let at = s
-        .find("@vertex fn vs_main")
-        .context("Source puff shader seam")?;
-    Ok(format!(
-        "{}\n{}",
-        &s[..at],
-        include_str!("fire_particles.wgsl")
-    ))
+    source_shaders::weather_billboard(include_str!("fire_particles.wgsl"))
 }
+#[test]
+fn spark_width_and_chip_world_projection_validate() {
+    use wgpu::naga::{front::wgsl, valid};
+    let text = shader().unwrap();
+    let module = wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty())
+        .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+}
+
 impl ReadyParticles {
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
@@ -194,7 +195,9 @@ impl Renderer {
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: SCENE_FORMAT,
-                            blend: Some(if kind == 1 || kind == 2 {
+                            blend: Some(if kind == 1 {
+                                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                            } else if kind == 2 {
                                 additive
                             } else {
                                 wgpu::BlendState::ALPHA_BLENDING
@@ -313,13 +316,4 @@ impl Renderer {
             p.ranges.fill(0..0);
         }
     }
-}
-
-#[test]
-fn spark_width_and_chip_world_projection_validate() {
-    let code = shader().unwrap();
-    let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
-    use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&module).unwrap();
 }

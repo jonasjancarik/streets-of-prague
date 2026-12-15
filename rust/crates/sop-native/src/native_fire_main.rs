@@ -439,14 +439,12 @@ impl App {
             &mvp.avatar,claims.as_ref(),&mvp.world.index,self.scene_epoch,
         )?;
         if let Some(particles) = &mut self.fire.particles {
-            let tint = self
+            let sky = self
                 .sky_state
                 .as_ref()
-                .context("same-frame Source sprite atmosphere")?
-                .atmosphere
-                .tint;
+                .context("same-frame Source sprite atmosphere")?;
             gpu.renderer
-                .update_fire_particles(&owner.assets().body, particles.packets(tint,gpu.config.height)?)?;
+                .update_fire_particles(&owner.assets().body, particles.packets(sky.atmosphere.tint,sky.lighting.exposure,gpu.config.height)?)?;
         }
         Ok(())
     }

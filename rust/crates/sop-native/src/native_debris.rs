@@ -230,6 +230,7 @@ impl Particles {
             p.lift = lift;
             p.floor = Some(ground + lift);
             p.bounce = if shard { 0.25 } else { 0.3 };
+            p.glass = shard;
             self.add(3, p);
         }
         let grey = if metal { 0.42 } else { 0.35 };
@@ -337,6 +338,7 @@ impl Particles {
             p.lift = lift;
             p.floor = Some(z + lift);
             p.bounce = if glass { 0.25 } else { 0.1 };
+            p.glass = glass;
             self.add(3, p);
         }
     }
@@ -497,7 +499,7 @@ mod tests {
             assert!(effects.lists[3].iter().all(|p| p.flat));
             assert!(
                 effects
-                    .packets([1.; 3], 800)
+                    .packets([1.; 3], 1., 800)
                     .unwrap()
                     .iter()
                     .flatten()

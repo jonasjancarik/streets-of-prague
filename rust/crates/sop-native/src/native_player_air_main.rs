@@ -573,7 +573,7 @@ impl App {
             && gpu.renderer.source_particles_ready()
         {
             gpu.renderer
-                .update_source_particles(particles.packets(sky.atmosphere.tint,gpu.config.height)?)?;
+                .update_source_particles(particles.packets(sky.atmosphere.tint,sky.lighting.exposure,gpu.config.height)?)?;
         }
 
         let detail = self.render_models();

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R560 Shade moving smoke, flames, sparks and broken glass (15 Dec 2026)
+
+Native fire and aircraft effects now carry Source smoke exposure and tint, moving noise, premultiplied flame cores, projected 45 ms spark trails and tumbling chips with faceted glass, sky reflections and scene lighting. The 64-byte packet retains its kind order and existing simulation and RNG ownership. The shader validator and six host checks passed, including grounded fragments, the material and projection data and the seeded hit sequence. Strict native and shared wasm checks passed. Device appearance at street and overhead scales, live impacts and fire response remain open.
+
 ## R559 Read the fare and taxi controls on either device (15 Dec 2026)
 
 Taxi now uses the same View control as Source and the help screen. Pad lists hide keyboard numbers without moving the pointer targets. The speedometer appears after boarding. The meter, destination, selected row, street loading, traffic jam and accelerated time use distinct feedback. Normal speed shows the actual LB or Shift shortcut.
