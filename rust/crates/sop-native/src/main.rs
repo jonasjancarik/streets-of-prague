@@ -804,6 +804,7 @@ struct Cockpit {
     frame: native_vehicle_eye::Frame,
 }
 struct CityView<'a> {
+    peers: native_vehicle_lights::PeerView,
     held:bool,
     entry: Option<&'a mut native_traffic_take::Pending>,
     /// Source CarPool.areaOf (reflections.ts kindAt) and the ground it reads.
@@ -7097,7 +7098,7 @@ impl App {
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t))
             {
-                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) {
+                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !view.peers.pose(p) {
                     continue;
                 }
                 anyhow::ensure!(scratch.len() < scratch.capacity(), "near traffic actual paid host instance budget");
@@ -7129,7 +7130,7 @@ impl App {
                     wheel_picture: p.wheel_picture.map(Into::into),
                 });
             }
-            for p in parking.into_iter().flat_map(|r| r.parked_instances()) {
+            for p in parking.into_iter().flat_map(|r| r.parked_instances(view.peers)) {
                 if source_id == Some(p.id) || !p.class.ordinary()
                     || view.player.is_some_and(|player| player.id() == p.id)
                 {
@@ -7174,7 +7175,7 @@ impl App {
             if gpu.renderer.near_city_drivers_ready() {
                 if !view.held{driver_roles.clear();
                 for p in traffic.into_iter().flat_map(|t| t.poses()) {
-                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) {
+                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) || !view.peers.pose(p) {
                         continue;
                     }
                     anyhow::ensure!(driver_roles.len() < 1024, "traffic driver host role budget");
@@ -7240,6 +7241,7 @@ impl App {
             .context("GPU not ready")?;
         let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
         let city_held=self.population_picture_held()?;
+        let peers=self.street_lamps.peer_view(self.scene_epoch,self.source_cutaway_picture().cut_option());
         Self::update_city_view(
             self.gpu.as_deref_mut(),
             self.city_traffic.as_ref(),
@@ -7248,7 +7250,7 @@ impl App {
             &mut self.near_instances,
             &mut self.traffic_driver_roles,
             CityView {
-                held:city_held,
+                held:city_held, peers,
                 entry:self.traffic_take.pending.as_deref_mut().filter(|_| self.game.boarding.entry_driver && !self.game.driving),
                 areas: &mut self.car_areas,
                 ground: ground.as_ref(),
@@ -12617,6 +12619,7 @@ impl ApplicationHandler<Event> for App {
                 let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
                 let _paint_city=stream_phase("paint_city");
                 let city_held=match self.population_picture_held(){Ok(held)=>held,Err(error)=>{self.fail(event_loop,format!("city accepted picture: {error:#}"));return;}};
+                let peers=self.street_lamps.peer_view(self.scene_epoch,self.source_cutaway_picture().cut_option());
                 if let Err(error) = Self::update_city_view(
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
@@ -12625,7 +12628,7 @@ impl ApplicationHandler<Event> for App {
                     &mut self.near_instances,
                     &mut self.traffic_driver_roles,
                     CityView {
-                        held:city_held,
+                        held:city_held, peers,
                         entry:self.traffic_take.pending.as_deref_mut().filter(|_| self.game.boarding.entry_driver && !self.game.driving),
                         areas: &mut self.car_areas,
                         ground: ground.as_ref(),

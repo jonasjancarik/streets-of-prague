@@ -391,6 +391,7 @@ impl App {
             return Ok(());
         }
         let street = self.render_models();
+        let peers=self.street_lamps.peer_view(self.scene_epoch,self.source_cutaway_picture().cut_option());
         let Some(source) = self.street_lamp_source.as_ref() else {
             return Ok(());
         };
@@ -540,7 +541,8 @@ impl App {
         }
         if let (Some(traffic), Some((motion, bridge))) = (&self.city_traffic, &self.city_motion) {
             for p in bridge.merged_poses(traffic) {
-                if self.player_vehicle.city_id() == Some(p.id) {
+                if self.player_vehicle.city_id() == Some(p.id)
+                    || p.class.ordinary() && gpu.renderer.source_hatch_id()!=Some(p.id) && !peers.pose(p) {
                     continue;
                 }
                 let vehicle = motion

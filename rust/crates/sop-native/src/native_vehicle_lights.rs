@@ -156,6 +156,24 @@ pub struct State {
     shade_view:Option<(sop_render::source_viewpoint::View,Option<[f32;4]>,Option<Key>)>,
     logical_memory:Option<sop_world::streaming::TemporaryCpu>,
 }
+// Source main.ts see(c) feeds both CarPool and the corresponding driver
+// roles. View.radius already includes +10 for lamps. Keep the extra two
+// metres on each axis, including box corners outside the inscribed circle.
+// No query, population or physics membership is derived from this value.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PeerView {
+    pub view: Option<sop_render::source_viewpoint::View>,
+    pub cut: Option<[f32;4]>,
+}
+impl PeerView {
+    pub fn includes(self, point: [f64;2], height:f64) -> bool {
+        self.view.is_none_or(|v| drawn(v,self.cut,false,point,height))
+    }
+    pub fn pose(self,p:&crate::native_traffic::Pose)->bool {
+        self.includes([p.x,p.y],p.height)
+    }
+}
+
 /// src/main.ts appends inCar before see(). Only peers are tested against
 /// the cutaway and view box. The lamp radius is Source viewRadius + 10 m.
 pub(super) fn drawn(

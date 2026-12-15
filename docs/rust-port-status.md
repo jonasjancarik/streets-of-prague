@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R524 Source vehicle picture boundaries (15 Dec 2026)
+
+The R520 fixed High first completed frame prepared 2,840 ordinary vehicles. City picture work averaged 0.732 ms across 4,466 nonzero samples with p95 0.836 ms. Native now applies main.ts see(c) to ordinary traffic, loose cars, canonical parking, their driver roles and lamps using the published camera and tunnel cutaway. Controlled and dedicated hatch paths stay separate. No change to world readiness, population, parking transfers or physical admission. Nine focused tests and strict native checks pass. Matched timing and integrated camera, lighting and recovery checks remain open.
+
 ## R523 Start screen loading progress (15 Dec 2026)
 
 During the ordinary R520 launch Windows showed a blank window while the GPU prepared the city. Source loadProgress.ts now supplies the shared pace, overrun, work count, smoothing and time labels. Native start uses actual stage changes, estimates time in the title every 200 ms and lends the prepared HUD and surface to the event thread for four loading pages before play. The existing preference store remembers completed stage durations. No game ticks, new GPU kit or scripted presentation changes. The shared estimator matched the TypeScript clock replay through overruns. Passed two shared tests, 19 renderer checks, 33 native tests including stored timing failures, and strict native and wasm checks. Ordinary launch, resize and device-loss checks remain on the next integrated player.

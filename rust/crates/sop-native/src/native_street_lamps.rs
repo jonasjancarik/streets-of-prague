@@ -256,6 +256,12 @@ impl State {
             ([camera.eye[0],-camera.eye[2]],fallback)
         }
     }
+    pub(super) fn peer_view(&self,epoch:u32,cut:Option<[f32;4]>)->crate::native_vehicle_lights::PeerView{
+        crate::native_vehicle_lights::PeerView{
+            view:self.view.filter(|_|self.origin.epoch()==Some(epoch) && self.input.is_some() && self.error.is_none()),
+            cut,
+        }
+    }
     pub(crate) fn models_above(&self,epoch:u32)->Option<View>{
         self.view.filter(|v|self.origin.epoch()==Some(epoch) && v.height<=180.)
     }
