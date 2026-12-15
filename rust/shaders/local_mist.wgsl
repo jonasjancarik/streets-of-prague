@@ -25,8 +25,6 @@ fn display_to_scene(d:vec3<f32>)->vec3<f32>{
  let distance=f.projection.y/(depth+f.projection.x)/view_ray;
  let leave=min(min(hi.x,min(hi.y,hi.z)),distance);
  if(leave<=enter){return vec4(0.);}
- let mid=camera.eye.xyz+ray*((enter+leave)*.5);
- let colour=display_to_scene(f.fog.rgb+(1.-exp(source_lamp_particle(mid)*(-.5)))*.6);
  let stride=(leave-enter)/f.control.y;var optical=0.;let drift=f.control.w*f.shape.w*vec3(1.,0.,.4);
  for(var j=0u;j<16u;j++){if(f32(j)>=f.control.y){break;}
   let p=camera.eye.xyz+ray*(enter+(f32(j)+.5)*stride);let local=p-i.centre;
@@ -36,5 +34,8 @@ fn display_to_scene(d:vec3<f32>)->vec3<f32>{
   let edge=smoothstep(0.,f.shape.y,1.-abs(local.x)/i.half.x)*smoothstep(0.,f.shape.y,1.-abs(local.z)/i.half.z)*smoothstep(-1.,-.7,h)*(1.-smoothstep(-.2,1.,h));
   optical+=smoothstep(.3,.7,n)*edge*stride;
  }
+ if optical==0. {return vec4(0.);}
+ let mid=camera.eye.xyz+ray*((enter+leave)*.5);
+ let colour=display_to_scene(f.fog.rgb+(1.-exp(source_lamp_particle(mid)*(-.5)))*.6);
  return vec4(colour,1.-exp(-optical*f.shape.x*f.control.x*(1.+i.water*2.)));
 }

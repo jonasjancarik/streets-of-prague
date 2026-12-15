@@ -4,7 +4,11 @@ crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 pub const UNIFORM_BYTES: u64 = 48;
-pub const WGSL: &str = include_str!("../../../shaders/mist_sheets.wgsl");
+pub const WGSL: &str = concat!(
+    include_str!("street_lamps/lookup.wgsl"),
+    "\n",
+    include_str!("../../../shaders/mist_sheets.wgsl"),
+);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Input {
     values: [[f32; 4]; 3],

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R701 Skip lighting work for transparent rain, snow and mist (16 Dec 2026)
+
+Source webgpu/weather.ts uses step(seed.w, amount). Reject only whole streaks or flakes strictly above that amount before drift, shelter and lamp reads. At amount 0.25 the existing street bank avoids those calculations on 5212/7000 rain vertices or 11406/15000 snow vertices. No seed, count, order or visible threshold change. Default mist shares the lamp lookup with volumes. Both skip lamp work at exactly zero optical contribution.
+
+Strict native and wasm passed. 10 renderer tests and 2 precipitation cases passed including portable shader emission and both depth variants. The separate DX12 shadow filter test stayed ignored. No measured GPU or FPS gain claimed. Moving night transitions, both mist paths and visual recovery still need the integrated player.
+
 ## R700 Follow desktop reduced motion in the first-person walking camera (16 Dec 2026)
 
 Source main.ts consults prefers-reduced-motion for Device gait. Native now queries AppKit NSWorkspace on macOS and GNOME enable-animations on Linux at startup, focus and camera panel entry. One bounded background read coalesces overlapping requests. Unknown stays distinct from a preference. Windows keeps its immediate system query.

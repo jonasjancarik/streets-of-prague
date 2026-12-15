@@ -18,7 +18,16 @@ fn weather_display_to_scene(d:vec3<f32>)->vec3<f32>{
  return(-b+sqrt(b*b+4.*a*.14*y))/(2.*a)/max(exposure,.001);
 }
 
-@vertex fn rain_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[i];let tail=f32(v);let length=mix(.9+seed.w*.6,.15+seed.w*.14,f.extent.w);let p=drop_at(seed,9.,0.)-normalize(vec3(f.wind_time.y,-9.,f.wind_time.z))*tail*length;var o:Out;o.position=camera.view_projection*vec4(p,1.);let lit=1.-exp(source_lamp_particle(vec3(p.x,f.centre.y,p.z))*(-2.5));o.colour=vec4(weather_display_to_scene(f.reserved[0].rgb+lit),step(seed.w,f.rain.w)*(1.-tail*.7)*exposure(p)*(.35+max(lit.r,lit.g)*.6));o.corner=vec2(0.);return o;}
+// Both ends of a streak and all six flake vertices share the same seed.
+// Only reject a whole primitive when Source step(seed.w, amount) is zero.
+fn dry_particle()->Out {
+ return Out(vec4(0.,0.,-1.,1.),vec4(0.),vec2(0.));
+}
+@vertex fn rain_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[i];
+ if seed.w>f.rain.w {return dry_particle();}
+ let tail=f32(v);let length=mix(.9+seed.w*.6,.15+seed.w*.14,f.extent.w);let p=drop_at(seed,9.,0.)-normalize(vec3(f.wind_time.y,-9.,f.wind_time.z))*tail*length;var o:Out;o.position=camera.view_projection*vec4(p,1.);let lit=1.-exp(source_lamp_particle(vec3(p.x,f.centre.y,p.z))*(-2.5));o.colour=vec4(weather_display_to_scene(f.reserved[0].rgb+lit),(1.-tail*.7)*exposure(p)*(.35+max(lit.r,lit.g)*.6));o.corner=vec2(0.);return o;}
 @fragment fn rain_fragment(i:Out)->@location(0) vec4<f32>{return i.colour;}
-@vertex fn snow_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[13000u+i];let p=drop_at(seed,1.1*(.7+seed.w*.6),.8);let mv=f.view*vec4(p,1.);let scale=f.extent.z;let size=select(max(1.5,scale*(.12+.1*seed.w)/max(.1,-mv.z)),clamp(scale*(.017+.024*seed.w)/max(.1,-mv.z),1.,scale*.007),f.extent.w>.5);let corners=array<vec2<f32>,6>(vec2(-1.,-1.),vec2(1.,-1.),vec2(-1.,1.),vec2(-1.,1.),vec2(1.,-1.),vec2(1.,1.));let corner=corners[v];var o:Out;let clip=camera.view_projection*vec4(p,1.);o.position=vec4(clip.xy+corner*size/f.extent.xy*clip.w,clip.zw);let lit=1.-exp(source_lamp_particle(vec3(p.x,f.centre.y,p.z))*(-1.5));let colour=min(max(f.reserved[0].rgb*1.3,vec3(.32,.34,.38))+lit,vec3(1.));o.colour=vec4(weather_display_to_scene(colour),step(seed.w,f.snow.w)*exposure(p)*.9);o.corner=corner;return o;}
+@vertex fn snow_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[13000u+i];
+ if seed.w>f.snow.w {return dry_particle();}
+ let p=drop_at(seed,1.1*(.7+seed.w*.6),.8);let mv=f.view*vec4(p,1.);let scale=f.extent.z;let size=select(max(1.5,scale*(.12+.1*seed.w)/max(.1,-mv.z)),clamp(scale*(.017+.024*seed.w)/max(.1,-mv.z),1.,scale*.007),f.extent.w>.5);let corners=array<vec2<f32>,6>(vec2(-1.,-1.),vec2(1.,-1.),vec2(-1.,1.),vec2(-1.,1.),vec2(1.,-1.),vec2(1.,1.));let corner=corners[v];var o:Out;let clip=camera.view_projection*vec4(p,1.);o.position=vec4(clip.xy+corner*size/f.extent.xy*clip.w,clip.zw);let lit=1.-exp(source_lamp_particle(vec3(p.x,f.centre.y,p.z))*(-1.5));let colour=min(max(f.reserved[0].rgb*1.3,vec3(.32,.34,.38))+lit,vec3(1.));o.colour=vec4(weather_display_to_scene(colour),exposure(p)*.9);o.corner=corner;return o;}
 @fragment fn snow_fragment(i:Out)->@location(0) vec4<f32>{return vec4(i.colour.rgb,i.colour.a*(1.-smoothstep(.3,1.,length(i.corner))));}
