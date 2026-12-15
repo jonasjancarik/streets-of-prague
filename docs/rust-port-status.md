@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R577 Place metro signs as soon as the required pavement is ready (15 Dec 2026)
+
+Use the actual ordered nearestWalkable(30) prefix instead of requiring an unrelated 32 m halo. The first unavailable sample holds the entrance without allocating an error. Retain the five-cell test, full blocked fallback, exact merge order and work cap. Refreshed the old camera-based harness. Praha production tile tests found east 2 m at Malostranská and west 1 m, unchanged, east 1 m at Staroměstská, with same-floor marker fade and a separate upper floor. Live overlay and arrival verification remain open. The separate network carrier passed Metro but exposed a missing buildings field in dynamic-country navigation metadata after providing the corridor and live DEM. Country test remains failed.
+
 ## R576 Keep Photo weather and fog on the accepted zoom spring (15 Dec 2026)
 
 Source main.ts keeps height separate from free.height. A low Photo lens used to shrink the native precipitation box and push fog right up to the lens. Feed the player zoom to sky and rain/snow, preserving the actual free projection and the dedicated street cover and box. Regression exercises storm fog, layer counts, camera and box at 5, 35 and 200 metres. Live Photo captures, movement and GPU recovery pending.

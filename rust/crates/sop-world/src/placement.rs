@@ -38,13 +38,24 @@ pub fn fresh_start(
     ensure!(x.is_finite() && y.is_finite(), "invalid fresh start point");
     search(&mut cell, x, y, 60., accept)
 }
-fn search(
-    cell: &mut impl FnMut(f64, f64) -> Result<u8>,
+/// Stop at the first missing grid sample, without treating it as a wall.
+/// A fully sampled but blocked search returns the original Source point.
+pub(crate) fn metro_entrance(
+    mut cell: impl FnMut(f64, f64) -> Option<u8>,
+    [x, y]: [f64; 2],
+) -> Option<[f64; 2]> {
+    search(&mut |x,y| cell(x,y).ok_or(()), x, y, 30., |_, _| Ok(true))
+        .ok()
+        .map(|point| point.unwrap_or([x,y]))
+}
+
+fn search<E>(
+    cell: &mut impl FnMut(f64, f64) -> Result<u8, E>,
     x: f64,
     y: f64,
     max_r: f64,
-    mut accept: impl FnMut(f64, f64) -> Result<bool>,
-) -> Result<Option<[f64; 2]>> {
+    mut accept: impl FnMut(f64, f64) -> Result<bool, E>,
+) -> Result<Option<[f64; 2]>, E> {
     let mut r = 0.;
     while r <= max_r {
         let n = (r * 6.).round().max(8.) as usize;
@@ -82,6 +93,26 @@ mod tests {
     struct Golden {
         cases: Vec<Case>,
     }
+    #[test]
+    fn metro_waits_for_exact_prefix_and_never_skips_an_unknown_candidate() {
+        let start = [-758.8, 1035.1];
+        let mut probes = Vec::new();
+        let p = metro_entrance(|x,y| {
+            probes.push([x,y]);
+            ((x-start[0]).abs() <= 1. && (y-start[1]).abs() <= 1.).then_some(0)
+        }, start);
+        assert_eq!(p, Some(start));
+        assert_eq!(probes.len(), 5);
+        for missing in probes {
+            assert_eq!(metro_entrance(|x,y| ([x,y] != missing).then_some(0),start),None);
+        }
+        let edge = |x: f64, y: f64| if [x,y] == start {255} else {0};
+        let placed = nearest_walkable(|x,y| Ok(edge(x,y)),start[0],start[1],30.).unwrap();
+        assert_ne!(placed, start);
+        assert_eq!(metro_entrance(|x,y| Some(edge(x,y)),start),Some(placed));
+        assert_eq!(metro_entrance(|_,_|Some(255),start),Some(start));
+    }
+
     #[test]
     fn ring_order_short_circuit_and_blocked_fallback_match_actual_source() {
         let source: Golden =

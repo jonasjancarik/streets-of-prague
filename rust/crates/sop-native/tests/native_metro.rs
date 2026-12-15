@@ -2,7 +2,7 @@
 #[allow(dead_code)]
 mod native_metro;
 use native_metro::{Prepared, State};
-use sop_core::{Camera, play::Ground};
+use sop_core::play::Ground;
 use std::sync::Arc;
 struct FixtureGround(bool);
 impl Ground for FixtureGround {
@@ -24,15 +24,7 @@ fn prepared(area: &str) -> Arc<Prepared> {
     );
     Arc::new(Prepared::decode(index, &std::fs::read(root.join("metro.json")).unwrap()).unwrap())
 }
-fn camera() -> Camera {
-    Camera {
-        eye: [-14., 5., 32.],
-        target: [0., 3., 28.],
-        up: [0., 1., 0.],
-        fov: 55.,
-        near: 0.2,
-    }
-}
+fn focus() -> [f64;2] { [-14., -32.] }
 #[test]
 fn metro_deck_waits_for_support_then_uses_original_entrance() {
     struct Deck(f64);
@@ -46,9 +38,9 @@ fn metro_deck_waits_for_support_then_uses_original_entrance() {
     }
     let mut state = State::new(prepared("centrum"));
     let points: Vec<_> = state.placements().rows().iter().map(|r| r.point).collect();
-    state.refresh(&Deck(f64::NAN), camera(), 100., true, 1.25).unwrap();
+    state.refresh(&Deck(f64::NAN), focus(), 100., true, 1.25).unwrap();
     assert!(state.placements().rows().iter().all(|r| !r.placed));
-    state.refresh(&Deck(8.), camera(), 100., true, 1.25).unwrap();
+    state.refresh(&Deck(8.), focus(), 100., true, 1.25).unwrap();
     assert!(!state.instances().is_empty());
     for inst in state.instances() {
         let i = inst.key as usize;
@@ -63,12 +55,12 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     let p = prepared("centrum");
     let mut state = State::new(p.clone());
     state
-        .refresh(&FixtureGround(false), camera(), 100., true,1.25)
+        .refresh(&FixtureGround(false), focus(), 100., true,1.25)
         .unwrap();
     assert_eq!(state.status().instances, 0);
     assert!(state.decode_request().unwrap().is_none());
     state
-        .refresh(&FixtureGround(true), camera(), 100., true,1.25)
+        .refresh(&FixtureGround(true), focus(), 100., true,1.25)
         .unwrap();
     assert!(state.status().instances > 0);
     let job = state.decode_request().unwrap().unwrap();
@@ -77,7 +69,7 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     assert!(!state.complete(job.run()).unwrap());
     assert!(!state.status().decode_pending);
     state
-        .refresh(&FixtureGround(true), camera(), 100., true,1.25)
+        .refresh(&FixtureGround(true), focus(), 100., true,1.25)
         .unwrap();
     let job = state.decode_request().unwrap().unwrap();
     let completion = job.run();
@@ -87,7 +79,7 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     assert!(state.status().decode_pending);
     let mut state = State::new(prepared("centrum"));
     state
-        .refresh(&FixtureGround(true), camera(), 100., true,1.25)
+        .refresh(&FixtureGround(true), focus(), 100., true,1.25)
         .unwrap();
     let job = state.decode_request().unwrap().unwrap();
     assert!(state.complete(job.run()).unwrap());
@@ -96,7 +88,7 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
     assert_eq!(state.status().detail_ready, 1);
     let positions=state.instances().iter().map(|i|(i.key,i.station,i.root,i.angle)).collect::<Vec<_>>();
     for few in [1.,1.25,1.6,2.4]{
-        state.refresh(&FixtureGround(true),camera(),100.,true,few).unwrap();
+        state.refresh(&FixtureGround(true),focus(),100.,true,few).unwrap();
         assert_eq!(state.status().few_reach,Some(few));
         assert_eq!(state.status().detail_enter_m,Some(55.*few));assert_eq!(state.status().detail_keep_m,Some(55.*few*1.15));
         assert_eq!(state.instances().iter().map(|i|(i.key,i.station,i.root,i.angle)).collect::<Vec<_>>(),positions,"quality cannot re-place or replace an entrance");
@@ -106,25 +98,97 @@ fn source_data_missing_height_worker_ownership_and_page_reset() {
 
 }
 
+use sop_world::AssetSource;
+struct Local(std::path::PathBuf);
+impl AssetSource for Local {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        sop_world::validate_path(p)?;
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        sop_world::validate_path(p)?;
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+#[test]
+#[ignore = "Production Prague tile preparation for the two transfer sites"]
+fn prague_metro_multilevel_entrance_support() {
+    use sop_world::{streaming::Coverage,tile_job::{TileBytes,physics_budget::WorkerBudget}};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let files = Local(root);
+    let metro = prepared("praha");
+    let index = metro.catalogue.index().clone();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let context = Arc::new(rt.block_on(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),
+        &rt.block_on(files.read("street-furniture.json")).unwrap(),
+        &rt.block_on(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let coverage = Coverage::new(&index);
+    let mut checked = 0;
+    for name in ["Malostranská","Staroměstská"] {
+        let station = metro.catalogue.stations().iter().find(|s|s.name==name).unwrap();
+        let focus = metro.catalogue.entrances()[station.entrances.start].point;
+        let tile = coverage.at(focus).unwrap();
+        let mut bytes = rt.block_on(TileBytes::fetch(&files, &index, tile)).unwrap()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+            .with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_ground_spacing(sop_world::ground_quality::Spacing { fine:4., flat:8. }).unwrap()
+            .with_worker_budget(WorkerBudget::generated_within(WorkerBudget::Generated.bytes()).unwrap());
+        rt.block_on(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+        rt.block_on(bytes.fetch_traffic_signs(&files,&index,&context,Default::default(),&||false)).unwrap();
+        let prepared = bytes.build_r1(index.clone(), Some(context.clone()), Some(catalogue.clone()), ||false).unwrap();
+        let world = prepared.world;
+        struct Page<'a>(&'a sop_world::bounded::World, &'a Coverage, sop_world::streaming::TileId);
+        impl Ground for Page<'_> {
+            fn ready(&self,x:f64,y:f64)->bool { self.1.at([x,y]) == Some(self.2) }
+            fn solid(&self,x:f64,y:f64)->bool { self.0.blocked(x,y) }
+            fn height(&self,x:f64,y:f64)->f64 { self.0.height(x,y) }
+            fn each_level(&self,x:f64,y:f64,visit:&mut dyn FnMut(i32,f64)){self.0.each_level(x,y,visit);}
+        }
+        let page = Page(&world,&coverage,tile);
+        let mut state = State::new(metro.clone());
+        state.refresh(&page,focus,35.,true,1.25).unwrap();
+        for key in station.entrances.clone() {
+            let from = metro.catalogue.entrances()[key].point;
+            let row = state.placements().rows()[key];
+            assert!(row.placed && row.shown && !row.gone,"{name} {key} {row:?}");
+            // Fixed production tiles. Keep the four independent first
+            // walkable footprints, including the on-site east exit.
+            let expected = match key {
+                55 => [-3537.7,3222.4],
+                56 => [-3496.6,3194.6],
+                57 => [-3541.8,3208.7],
+                58 => [-4020.,3466.9],
+                _ => panic!("unexpected station entrance {key}"),
+            };
+            assert_eq!(row.point, expected);
+            let [x,y] = row.point;
+            for (dx,dy) in [(0.,0.),(1.,0.),(-1.,0.),(0.,1.),(0.,-1.)] {
+                assert_eq!(sop_core::support::untracked_cell(&page,x+dx,y+dy),Some(0));
+            }
+            assert_eq!(row.height,Some(sop_core::support::guess(&page,x,y).1));
+            println!("{name} {key} {tile:?} {from:?} -> {:?} {:?}",row.point,row.height);
+            state.clear_walker_silhouette([x,y,row.height.unwrap()],true);
+            let marker = state.instances().iter().find(|i|i.key as usize == key).unwrap();
+            assert!(marker.shaft_fade > 0.9);
+            state.clear_walker_silhouette([x,y,row.height.unwrap()+4.],true);
+            let marker = state.instances().iter().find(|i|i.key as usize == key).unwrap();
+            assert_eq!(marker.shaft_fade,0.);
+            checked += 1;
+        }
+    }
+    assert_eq!(checked,4);
+}
+
 #[test]
 #[ignore = "CPU-only real Centrum tile preparation, run explicitly for entrance qualification"]
 fn actual_centrum_entrance_support_probe() {
-    use sop_world::AssetSource;
-    struct Local(std::path::PathBuf);
-    impl AssetSource for Local {
-        async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
-            sop_world::validate_path(p)?;
-            Ok(std::fs::read(self.0.join(p))?)
-        }
-        async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
-            sop_world::validate_path(p)?;
-            match std::fs::read(self.0.join(p)) {
-                Ok(v) => Ok(Some(v)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e.into()),
-            }
-        }
-    }
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/centrum_now");
     let source = Local(root.clone());
@@ -209,12 +273,7 @@ fn actual_centrum_entrance_support_probe() {
     }
     let mut state = State::new(prepared);
     let eye = [-758.3, 1030.1];
-    let camera = Camera {
-        eye: [eye[0], world.height(eye[0], eye[1]) + 1.75, -eye[1]],
-        target: [-758.8, world.height(-758.8, 1035.1) + 2., -1035.1],
-        ..camera()
-    };
-    state.refresh(&world, camera, 35., true,1.25).unwrap();
+    state.refresh(&world, eye, 35., true,1.25).unwrap();
     let station = state
         .prepared()
         .catalogue

@@ -319,60 +319,39 @@ impl Placements {
             let near = (old[0] - view.eye[0]).abs() < view.radius
                 && (old[1] - view.eye[1]).abs() < view.radius;
             if near && !self.rows[i].placed {
-                // A 32m bounding footprint contains Source's 30m search and all
-                // +/-1m foot samples. This avoids allocating an error/retrying a
-                // broad search every redraw while any needed tile is missing.
-                let mut ready = true;
-                for x in [-32., 0., 32.] {
-                    for y in [-32., 0., 32.] {
-                        status.work += 1;
-                        ready &= cell(old[0] + x, old[1] + y).is_some();
-                    }
-                }
-                if ready {
-                    let mut unavailable = false;
-                    let point = crate::placement::nearest_walkable(
-                        |x, y| {
-                            status.work += 1;
-                            ensure!(status.work <= 1_000_000, "metro placement work");
-                            match cell(x, y) {
-                                Some(v) => Ok(v),
-                                None => {
-                                    unavailable = true;
-                                    anyhow::bail!("metro placement unavailable")
-                                }
-                            }
-                        },
-                        old[0],
-                        old[1],
-                        30.,
-                    );
-                    if !unavailable {
-                        let point = point?;
-                        let st = &self.source.stations[self.source.entrances[i].station];
-                        let first = st.routes[0];
-                        let centre = self.source.lines[first.line].stops[first.stop].at;
-                        let moved =
-                            sop_core::interaction::distance(point[0] - old[0], point[1] - old[1])
-                                > 0.3;
-                        let from = if moved { old } else { centre };
-                        status.work += st.entrances.len();
-                        ensure!(status.work <= 1_000_000, "metro merge work");
-                        let gone = st.entrances.clone().any(|j| {
-                            let o = &self.rows[j];
-                            j != i
-                                && o.placed
-                                && !o.gone
-                                && sop_core::interaction::distance(
-                                    o.point[0] - point[0],
-                                    o.point[1] - point[1],
-                                ) < 6.
-                        });
-                        self.rows[i].point = point;
-                        self.rows[i].facing = (point[0] - from[0]).atan2(from[1] - point[1]);
-                        self.rows[i].placed = true;
-                        self.rows[i].gone = gone;
-                    }
+                // metro.ts place() uses the first clear five-point footprint.
+                // An unloaded neighbour matters only if that exact ordered
+                // search reads it. Never skip forward past an unknown sample.
+                let point = crate::placement::metro_entrance(|x, y| {
+                    status.work += 1;
+                    if status.work > 1_000_000 { return None; }
+                    cell(x, y)
+                }, old);
+                ensure!(status.work <= 1_000_000, "metro placement work");
+                if let Some(point) = point {
+                    let st = &self.source.stations[self.source.entrances[i].station];
+                    let first = st.routes[0];
+                    let centre = self.source.lines[first.line].stops[first.stop].at;
+                    let moved =
+                        sop_core::interaction::distance(point[0] - old[0], point[1] - old[1])
+                            > 0.3;
+                    let from = if moved { old } else { centre };
+                    status.work += st.entrances.len();
+                    ensure!(status.work <= 1_000_000, "metro merge work");
+                    let gone = st.entrances.clone().any(|j| {
+                        let o = &self.rows[j];
+                        j != i
+                            && o.placed
+                            && !o.gone
+                            && sop_core::interaction::distance(
+                                o.point[0] - point[0],
+                                o.point[1] - point[1],
+                            ) < 6.
+                    });
+                    self.rows[i].point = point;
+                    self.rows[i].facing = (point[0] - from[0]).atan2(from[1] - point[1]);
+                    self.rows[i].placed = true;
+                    self.rows[i].gone = gone;
                 }
             }
             let row = &mut self.rows[i];
