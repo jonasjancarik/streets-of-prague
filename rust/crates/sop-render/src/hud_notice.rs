@@ -246,6 +246,26 @@ mod tests {
             .update_gameplay("Praha", &rows, 320, 80, false)
             .unwrap();
         assert_eq!(state.lines().unwrap(), ["Újezd", "E", "F"]);
+        let fare = super::super::Feedback {
+            paid: 46., ticket: Some((90, false)), czech: true, ..Default::default()
+        };
+        assert_eq!((fare.rows(320), fare.rows(960)), (1, 2));
+        state.feedback(fare);
+        let banner = Title::notice("TRAMVAJ JE TVOJE", Banner::Normal, 2.6).unwrap();
+        state.title(Some(banner));
+        let cab = ["X"; 18];
+        state.update_gameplay("Praha", &cab, 960, 640, false).unwrap();
+        let top = layout(&banner, 960, 640, 21).unwrap().top;
+        assert!(top > 18. + 19. * 20. + 24.);
+        let mut expected = Vec::new();
+        append(&mut expected, banner, 960, 640, 21);
+        assert!(!expected.is_empty());
+        let actual = &state.vertices[state.vertices.len() - expected.len()..];
+        assert!(actual.iter().zip(expected).all(|(a, b)| a.position == b.position));
+        assert!(fits(&banner, 320, 140, 3));
+        assert!(!fits(&banner, 320, 140, 4));
+        state.update_gameplay("Praha", &rows, 320, 140, false).unwrap();
+        assert_eq!(state.lines().unwrap()[0], banner.text());
         assert!(Title::notice("A", Banner::Alert, 0.).is_none());
         assert!(Title::notice(&"Č".repeat(81), Banner::Normal, 1.).is_none());
     }

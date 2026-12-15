@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R521 R520 preview and ticket layout (15 Dec 2026)
+
+R520 opt3 e8c2c001 from 2997bc414 replaces R483 in the preview launcher. Prior manifest, saves and executables retained. Both full-production journeys passed GPU recovery, menu reload and fresh-process restore. Wet 1797295670711-38820 failed acceleration with actual line 10 tram 145 contact. In 1797295911214-27684 the driver waited on the handbrake for the lane to clear for 660 ticks before the same turn and bounds. Acceleration took 95 ticks and braking 107, 10.56 m driven and 0.066 m/s at stop. Identical images with and without hiding 427 chunks and 168,598 triangles. Summer 1797295718445-28840 reached the guide at 3.53 m, then observed departure toward Můstek. Eye and normal overhead review confirmed the umbrella, tour group and gold walker marker including under trees. Wet and summer took 96 and 168 s. Ordinary Windows Continue, F5, H twice, map click, Back and exit 0 passed. The two distinct Source-valid saves advanced to 127068.58 and 127082.27 s.
+
+Rainy Lidická 960×640 DX12 Immediate High/Auto replay matched all 16 initial homes, 2,157 parked and draws 30414/30416. First play 20.04/20.92 s with 8 donor hits each, GPU ready 12.22/13.05 s. R483 took 34.52/23.16 s including 20.30/14.19 s GPU, so the difference cannot all be credited to tile reuse. Completed 59.37/59.47 ticks/s, simulation 5.64/5.58 ms and process CPU 17.73/17.70 ms per tick, GPU encoder 1.36/1.36 ms, 97.03/97.47 FPS, frame p95 13.51/13.47 ms and seven holds each. Physical min/max/end 30/56/48 and 30/53/48. Matched parking handle changes 2/459 and 0/434, wakes 24/26 versus 14/17 previously. No throughput gain or formal performance claim.
+
+T15 358 line 12 (1797295241154-21836) took the 46 Kč fare, retained the seated camera across GPU recovery and completed Újezd. The job timed out behind stationary line 21 tram 445 with a loose bicycle on its push list and a pedestrian getting up near its nose. The final state does not establish a single cause for the delay. Five stops, award and restore remain open.
+
+Ultra Zborovská 1797296093048-34292 passed both night device resets with the observer’s private 22:00 clock, genuine 3,500 rain and 2,500 snow instances, six mapped-water draws and a river mirror in each street view. Five and six reflection cubes completed by the respective recovery polls. The white vehicle and window striping remains visible. The upward snow view does not prove a distinct chimney plume. No new full capability accepted.
+
+The T15 takeover title covered the active fare and ticket in R520. Banner layout, its narrow-screen fallback and district titles now reserve space for the actual wanted stars, health, tank, tally and fare plate. The 18 HUD tests passed including 960×640 tram takeover geometry and 320×140 fallback. Live review pending.
+
 ## R520 Mission and driving HUD together (15 Dec 2026)
 
 Mission offers and active cards no longer replace ordinary driver and walker status. Show speed, controls, notices, radio, lane assistance and directions alongside compact nonempty mission rows. Preserve semantic controller mapping before compaction and route clicks only within the actual displayed card. Handoffs outrank competing foot offers and the water cannon prompt follows the active controller. Passed 23 renderer and 29 native checks including the real combined R2 reservation, plus native and shared wasm strict checks. Live viewing and interaction pending.

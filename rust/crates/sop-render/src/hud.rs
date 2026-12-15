@@ -210,7 +210,7 @@ impl State {
             return self.update_text(lines, width, height, None, transit);
         }
         let mut rows = [""; MAX_ROWS];
-        let fallback=self.title.filter(|t|t.banner.is_some() && !notice::fits(t,width,height,lines.len()+1));
+        let fallback=self.title.filter(|t|t.banner.is_some() && !notice::fits(t,width,height,lines.len()+1+self.feedback.rows(width)));
         rows[0] = fallback.as_ref().map_or(heading,Title::text);
         for (row, line) in rows[1..].iter_mut().zip(lines) {
             *row = line.as_ref();
@@ -245,8 +245,9 @@ impl State {
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}
         if placement.is_none()&&let Some(title)=self.title{
-            if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,lines.len());}
-            else{district::append(&mut self.vertices,title,width,height,lines.len());}
+            let rows = lines.len() + self.feedback.rows(width);
+            if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,rows);}
+            else{district::append(&mut self.vertices,title,width,height,rows);}
         }
         self.transit = transit;
         self.status.panel=placement.map(|p|{

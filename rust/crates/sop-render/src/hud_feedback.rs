@@ -18,6 +18,24 @@ pub struct Feedback {
     /// Wrecked, busted and wasted, omitted in the street-foot layout.
     pub tally: [u64; 3],
 }
+fn scale(width: u32) -> usize {
+    if width < 600 { 1 } else { 2 }
+}
+impl Feedback {
+    fn plate(self) -> bool {
+        self.earned != 0. || self.paid != 0. || self.ticket.is_some()
+    }
+    // Reserve the same stack for both banner fallback and final placement.
+    // The full-screen hit flash has no row of its own.
+    pub(super) fn rows(self, width: u32) -> usize {
+        let pixels = 23 * usize::from(self.stars > 0)
+            + 16 * usize::from(self.hp.is_some())
+            + 16 * usize::from(self.tank.is_some())
+            + 14 * usize::from(self.tally != [0; 3])
+            + (10 * scale(width) + 4) * usize::from(self.plate());
+        pixels.div_ceil(20)
+    }
+}
 const GREEN: [f32; 3] = [0.212, 0.694, 0.254];
 const RED: [f32; 3] = [0.807, 0.051, 0.042];
 const BLUE: [f32; 3] = [0.159, 0.456, 0.807];
@@ -180,7 +198,7 @@ impl Canvas<'_> {
             self.tally(y, f)?;
             y += 14.;
         }
-        if f.earned == 0. && f.paid == 0. && f.ticket.is_none() {
+        if !f.plate() {
             return Ok(());
         }
         // Reserve the plate first, then fit it to the exact localized width.
@@ -242,7 +260,7 @@ pub(super) fn append(out: &mut Vec<Vertex>, f: Feedback, width: u32, height: u32
         extent: [width as f32, height as f32],
         cursor: [16., 18. + rows as f32 * 20.],
         colour: INK,
-        scale: if width < 600 { 1. } else { 2. },
+        scale: scale(width) as f32,
     };
     if canvas.draw(f).is_err() {
         canvas.out.truncate(before);
