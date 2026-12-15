@@ -39,6 +39,22 @@ fn actual_driver(){
     for (a,b) in before.into_iter().zip(after.parts){assert!((a.x-b.x).hypot(a.y-b.y)<1e-8);assert!((a.angle-b.angle).sin().abs()<1e-8);}
     let eye=owner.driver_eye(&Flat).unwrap().unwrap();assert!(eye.into_iter().all(f64::is_finite));
     let initial=after.station;let fixed=1./60.;let mut switches=0;
+    // At a platform a prior wait remains visible to the other tram until
+    // gapToTram actually runs again. Use real IDs and unmodified track poses.
+    let other=owner.service.actors().iter().find(|v|v.id!=id).unwrap().id;
+    let cab=owner.service.actor_mut(id).unwrap();
+    cab.wait_for=Some(other);
+    cab.manual.as_mut().unwrap().locked=true;
+    for _ in 0..3 {
+        owner.service.reserve_manual_steps().unwrap();
+        owner.service.drive_steps(fixed,Some(id),sop_core::trams::manual::Controls{movement:1.,..Default::default()},&owner.net).unwrap();
+        let cab=owner.service.actor(id).unwrap();
+        assert_eq!((cab.wait_for,cab.station,cab.speed),(Some(other),initial,0.));
+    }
+    owner.service.actor_mut(id).unwrap().manual.as_mut().unwrap().locked=false;
+    owner.service.reserve_manual_steps().unwrap();
+    owner.service.drive_steps(fixed,Some(id),Default::default(),&owner.net).unwrap();
+    assert_eq!(owner.service.actor(id).unwrap().wait_for,None);
     for _ in 0..900{
         owner.service.reserve_manual_steps().unwrap();
         if let Some(d)=owner.service.actor_mut(id).unwrap().manual.as_mut()&&d.options.len()>1{d.choose(0);switches+=1;}

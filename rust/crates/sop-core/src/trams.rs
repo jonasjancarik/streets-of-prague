@@ -620,7 +620,7 @@ impl Service {
             .manual
             .as_mut()
             .ok_or(NetworkError::Invalid("actual private tram track"))?;
-        v.wait_for = drive.update(
+        let gap_wait = drive.update(
             (&mut v.station, &mut v.speed),
             v.parts[0].angle,
             dt,
@@ -655,6 +655,11 @@ impl Service {
                 None
             },
         )?;
+        // TramDrive.update returns before gapToTram while the doors lock
+        // motion. Only that query replaces the mutual junction wait.
+        if !drive.locked {
+            v.wait_for = gap_wait;
+        }
         Ok(())
     }
     pub fn leave_manual(&mut self, id: TramId) -> Result<(), NetworkError> {

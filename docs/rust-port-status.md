@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R663 Preserve tram junction waits through locked door ticks (15 Dec 2026)
+
+Source TramDrive.update skips gapToTram while locked. Native now retains the prior mutual wait until that query runs again. No change to track, contact, movement or dispatch rules. The two-stop T15 deadline remains unattributed.
+
+Strict native and wasm plus two core shift tests passed. Unoptimized native scratch overflowed the 1 MiB driver thread. Opt-level 1 with unchanged stack passed all 13 focused tests including the Line 9 T15 locked wait and unlocked resample, 900 throttle ticks, three Rapier parts and coasting exit. No switch opportunity on this stretch.
+
 ## R662 Admit cross-city directions and mission streets under real graph credit (15 Dec 2026)
 
 Full-city R2 now admits up to 1,024 distinct navigation tiles under existing graph credit. Prepaid planner, union and receipt buffers retain first-seen ordering. The graph pays for set growth before swapping tables. Sample bounds, legacy 128 limit, worker order, physical readiness and memory ceiling stay intact.
