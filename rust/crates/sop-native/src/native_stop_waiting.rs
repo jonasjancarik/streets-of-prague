@@ -61,10 +61,15 @@ struct Stop {
     many: f64,
     open: bool,
 }
-struct TramSign {
+pub(crate) struct TramSign {
     stop: Stop,
     track: [f64; 2],
     placed: bool,
+}
+impl TramSign {
+    pub(crate) fn site(&self) -> ([f64;2],f64,bool) {
+        (self.stop.point,self.stop.angle,self.placed)
+    }
 }
 #[derive(Clone, Copy)]
 struct Spot {
@@ -423,11 +428,20 @@ impl State {
         let owner=std::sync::Arc::downgrade(&t.prepared);
         if self.tram_owner.ptr_eq(&owner){return Ok(());}
         let memory=budget.reserve_memory(bytes)?;
-        let count=t.service.lines().iter().map(|l|l.halts.len()).sum::<usize>();
-        ensure!(count<=4096&&bytes<=1024*1024,"bounded complete tram stop catalogue");
+        ensure!(bytes<=1024*1024,"bounded complete tram stop catalogue");
+        let signs=Self::tram_catalogue(t.service.lines())?;
+        // Current rows/credit survive any refusal. Publish complete same-order
+        // candidate, destroy old rows, THEN release their still-live credit.
+        let old=std::mem::replace(&mut self.tram_signs,signs);drop(old);
+        let old=self.tram_memory.replace(memory);drop(old);self.tram_owner=owner;Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn tram_catalogue(lines:&[std::sync::Arc<sop_core::trams::Line>])->Result<Vec<TramSign>>{
+        let count=lines.iter().map(|l|l.halts.len()).sum::<usize>();
+        ensure!(count<=4096,"bounded complete tram stop catalogue");
         let mut signs:Vec<TramSign>=Vec::new();signs.try_reserve_exact(count)?;
         ensure!(signs.capacity()==count,"actual tram catalogue row allocation");
-        for (li,l) in t.service.lines().iter().enumerate(){for(hi,h)in l.halts.iter().enumerate(){
+        for (li,l) in lines.iter().enumerate(){for(hi,h)in l.halts.iter().enumerate(){
             let p=l.at(h.station);let point=[p.x+p.angle.sin()*2.9,p.y-p.angle.cos()*2.9];
             if let Some(s)=signs.iter_mut().map(|s|&mut s.stop).find(|s|s.name==h.name&&(s.platform.is_none()||h.platform.is_none()||s.platform==h.platform)&&(s.point[0]-point[0]).hypot(s.point[1]-point[1])<14.&&(s.angle-p.angle).cos()>0.){
                 if s.platform.is_none(){s.platform=h.platform.clone();}
@@ -435,10 +449,15 @@ impl State {
             }
             signs.push(TramSign{track:[p.x,p.y],placed:false,stop:Stop{key:Key{kind:Kind::Tram,id:li*2048+hi},point,angle:p.angle,name:h.name.clone(),platform:h.platform.clone(),refs:vec![l.reference.clone()],along:[-22.,3.],out:[0.4,2.6],both:false,many:1.,open:true}});
         }}
-        // Current rows/credit survive any refusal. Publish complete same-order
-        // candidate, destroy old rows, THEN release their still-live credit.
-        let old=std::mem::replace(&mut self.tram_signs,signs);drop(old);
-        let old=self.tram_memory.replace(memory);drop(old);self.tram_owner=owner;Ok(())
+        Ok(signs)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn tram_sites(&self, owner: Option<&native_tram_service::State>)->Result<&[TramSign]>{
+        let Some(t)=owner else {return Ok(&[])};
+        if !self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared)){return Ok(&[]);}
+        ensure!(t.prepared.source_sha256 == sop_world::models::stop_bank::TRAM_CATALOG
+            && self.tram_signs.len()==sop_world::models::stop_bank::TRAM_SIGNS, "tram sign catalogue identity");
+        Ok(&self.tram_signs)
     }
     #[cfg(not(target_arch="wasm32"))]
     fn discover_trams(
@@ -1169,6 +1188,60 @@ const _:()=assert!(State::LAYOUT.covered_by(budget::Layout::UPPER));
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    #[ignore="requires Praha, the original TramStops input and combined Canvas bank"]
+    fn all_tram_platforms_match_source_and_both_picture_families_fit() -> Result<()> {
+        use sop_world::{asset_hash::sha256,models::{stop_bank,stop_signs::Expected},timetables::buses::{Routes,Stops}};
+        use std::{fs::read,path::PathBuf,sync::{Arc,atomic::AtomicBool}};
+        let path=|key|PathBuf::from(std::env::var_os(key).unwrap());
+        let data=path("SOP_NATIVE_DATA");
+        let index=Arc::new(sop_world::MapIndex::decode(&read(data.join("index.json"))?)?);
+        let raw=read(data.join("lines.json"))?;
+        let document=sop_world::timetables::parse_trams(&raw,Default::default())?;
+        let lines=sop_world::tram_service::PreparedService::prepare_all(index,&document,&raw,
+            &sop_core::network::GraphBudget::new(Default::default()),&||false)?;
+        assert_eq!(lines.source_sha256,stop_bank::TRAM_CATALOG);
+        let sites=State::tram_catalogue(&lines.lines)?;
+        let source:serde_json::Value=serde_json::from_slice(&read(path("SOP_TRAM_DESCRIPTORS"))?)?;
+        let rows=source["signs"].as_array().unwrap();
+        assert_eq!(sites.len(),stop_bank::TRAM_SIGNS);
+        assert_eq!(sites.len(),rows.len());
+        let raw=read(data.join("buses.json"))?;
+        let routes=Routes::decode(&raw)?;
+        let stops=Stops::prepare(&routes);
+        let dir=path("SOP_COMBINED_STOPS");
+        let manifest=read(dir.join("stop-bank-v2.json"))?;
+        let bank=stop_bank::Bank::decode(&manifest,Expected{catalog_sha256:sha256(&raw),routes:&routes,stops:&stops})?;
+        assert_eq!(bank.bus_count(),3102);
+        for (i,(s,row)) in sites.iter().zip(rows).enumerate(){
+            let d=&row["descriptor"];
+            assert_eq!(d["name"],s.stop.name,"platform {i}");
+            assert_eq!(d["platform"].as_str(),s.stop.platform.as_deref(),"platform {i}");
+            let mut refs=Vec::new();
+            for r in d["routes"].as_array().unwrap(){
+                let name=r["ref"].as_str().unwrap();
+                if !refs.contains(&name){refs.push(name);}
+            }
+            assert_eq!(refs,s.stop.refs,"platform {i}");
+            assert_eq!(bank.signs[bank.bus_count()+i].descriptor_sha256,row["descriptor_sha256"]);
+        }
+        let cancel=AtomicBool::new(false);
+        let decode=|i|crate::native_stop_bank::read_image(&bank,&dir.join("stop-images-v2.bin"),i,&cancel);
+        let [far,icon]=bank.tram_shared.unwrap();
+        assert!(bank.template(decode(bank.distant)?,decode(bank.icon)?).is_err());
+        let template=bank.template_with_trams(decode(bank.distant)?,decode(bank.icon)?,Some([decode(far)?,decode(icon)?]))?;
+        assert_eq!(template.array_capacities(),Some([18,32,2]));
+        let plan=sop_render::stop_signs::plan(&template,&wgpu::Limits::default())?;
+        assert!(plan.retained_textures>stop_bank::gpu_texture_bytes());
+        for i in [0,3101,3102,3333,3721] {
+            let sign=&bank.signs[i];
+            assert_eq!(decode(sign.print)?.texture.rgba.len(),320*1024*4);
+            assert_eq!(decode(sign.label)?.texture.rgba.len(),256*48*4);
+        }
+        eprintln!("{} signs, {} GPU texture bytes",bank.signs.len(),plan.retained_textures);
+        Ok(())
+    }
+
     #[test]
     fn exchange_times_out_even_with_passengers_still_approaching() {
         for (boarding, leaving) in [(true, 0), (true, 2), (false, 1)] {

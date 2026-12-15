@@ -180,7 +180,12 @@ test('actual complete stop bank authenticates immutable metadata and every compr
   const fd=openSync(images,'r');
   try{
     const identity=stopBankIdentity(raw,(offset,n)=>{const bytes=Buffer.alloc(n);assert.equal(readSync(fd,bytes,0,n,offset),n);return bytes;},readFileSync(join(stopData,'buses.json')),JSON.parse(readFileSync(join(stopData,'index.json'))));
-    assert.equal(identity.signs,3102);assert.equal(identity.imagesBytes,fileIdentity(images).bytes);
+    if(JSON.parse(raw).tram){
+      assert.equal(identity.signs,3722);
+      assert.equal(identity.tramSigns,620);
+      assert.equal(identity.tramCatalogSha256,'7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4');
+    }else assert.equal(identity.signs,3102);
+    assert.equal(identity.imagesBytes,fileIdentity(images).bytes);
     assert.throws(()=>stopBankIdentity(Buffer.concat([raw,Buffer.from(' ')]),()=>{throw Error('must refuse before range read');},null,null),/metadata identity/);
   }finally{closeSync(fd);}
 });

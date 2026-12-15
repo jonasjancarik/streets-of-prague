@@ -160,7 +160,14 @@ async fn prepare(
     let images = cache.join("stop-images-v2.bin");
     let distant = native_stop_bank::read_image(&bank, &images, bank.distant, cancel)?;
     let icon = native_stop_bank::read_image(&bank, &images, bank.icon, cancel)?;
-    let template = Arc::new(bank.template(distant, icon)?);
+    let tram = if let Some([far,top]) = bank.tram_shared {
+        let raw = assets.read_bounded("lines.json", sop_world::tram_service::READ_LIMIT).await?;
+        anyhow::ensure!(sop_world::asset_hash::sha256(&raw) == sop_world::models::stop_bank::TRAM_CATALOG,
+            "tram stop bank and actual track catalogue differ");
+        Some([native_stop_bank::read_image(&bank,&images,far,cancel)?,
+            native_stop_bank::read_image(&bank,&images,top,cancel)?])
+    } else { None };
+    let template = Arc::new(bank.template_with_trams(distant, icon, tram)?);
     anyhow::ensure!(
         bank.retained_bytes() + template.retained_bytes() + native_stop_bank::Runtime::retained_bytes_bound(&images) <= PREPARE_CREDIT,
         "stop bank fixed CPU residency credit"

@@ -152,7 +152,9 @@ impl Renderer {
         let template = {
             let b = self.stop_signs.as_mut().unwrap();
             b.keys.clear();
+            let buses = source.bus_count();
             b.keys.extend(bindings.iter().map(|b| Key {
+                tram: b.key as usize >= buses,
                 key: b.key,
                 label: b.label as u32,
                 printed: b.printed.map_or(0, |p| p as u32 + 1),

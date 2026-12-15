@@ -43,6 +43,15 @@ struct Source {
     path: String,
     sha256: String,
 }
+pub const TRAM_SIGNS: usize = 620;
+pub const TRAM_CATALOG: [u8;32] = [122,3,205,72,42,15,32,244,55,61,178,4,203,41,113,76,176,146,215,74,77,31,29,52,250,181,72,180,232,114,39,244];
+#[derive(Deserialize)]
+struct Tram {
+    first: usize,
+    catalog_sha256: String,
+    icon: usize,
+    distant: usize,
+}
 #[derive(Deserialize)]
 struct Metadata {
     version: u32,
@@ -58,6 +67,7 @@ struct Metadata {
     signs: Vec<Sign>,
     icon: usize,
     distant: usize,
+    tram: Option<Tram>,
 }
 pub struct Bank {
     identity: ModelIdentity,
@@ -68,6 +78,7 @@ pub struct Bank {
     pub images_bytes: u64,
     pub icon: usize,
     pub distant: usize,
+    pub tram_shared: Option<[usize;2]>,
     metadata_bytes: usize,
 }
 pub struct Decoded {
@@ -84,14 +95,17 @@ fn valid_hash(s: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 pub fn gpu_texture_bytes() -> u64 {
+    texture_bytes(1)
+}
+pub(super) fn texture_bytes(modes: usize) -> u64 {
     let bytes = |w: u32, h: u32| -> u64 {
         (0..(w.max(h).ilog2() + 1))
             .map(|l| u64::from((w >> l).max(1) * (h >> l).max(1)) * 4)
             .sum()
     };
-    bytes(320, 1024) * (PRINT_SLOTS + 1) as u64
+    bytes(320, 1024) * (PRINT_SLOTS + modes) as u64
         + bytes(256, 48) * LABEL_SLOTS as u64
-        + bytes(64, 64)
+        + bytes(64, 64) * modes as u64
 }
 impl Bank {
     pub fn decode(bytes: &[u8], expected: Expected<'_>) -> Result<Arc<Self>> {
@@ -109,7 +123,7 @@ impl Bank {
                 && m.images_bytes > 0,
             "stop bank version/map/range file"
         );
-        let current = m.generator_sha256 == "9bcca9d1f49982930acf70636f50646a9cf864700c73c0a9efc63e51b5a5b0b0";
+        let current = m.generator_sha256 == "16d06cbd4b7d1a10641e0985d865826ec467e1989ca4caa8e7f0a4556a480b00" || m.generator_sha256 == "9bcca9d1f49982930acf70636f50646a9cf864700c73c0a9efc63e51b5a5b0b0";
         let count = match m.catalog_sha256.as_str() {
             crate::bus_service::SOURCE_SHA if current || m.generator_sha256 == hex(descriptor::GENERATOR_HASH) => 3102,
             crate::bus_service::PID_SHA if current => 3099,
@@ -130,9 +144,18 @@ impl Bank {
                     .all(|(i, s)| s.path == names[i] && s.sha256 == hex(hashes[i])),
             "stop bank actual Source code"
         );
+        // The extra suffix comes from the real TS TramStops constructor
+        // (including directional route lists), never a synthetic bus route.
+        if let Some(t) = &m.tram {
+            ensure!(hex(sha256(bytes)) == "951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888"
+                && t.first == count && t.catalog_sha256 == hex(TRAM_CATALOG)
+                && m.images.get(t.icon).is_some_and(|i|i.role == TextureRole::BusIcon)
+                && m.images.get(t.distant).is_some_and(|i|i.role == TextureRole::BusDistant),
+                "complete Source tram sign manifest and shared images");
+        }
         ensure!(
-            m.signs.len() == expected.stops.stops.len()
-                && m.signs.len() == count
+            count == expected.stops.stops.len()
+                && m.signs.len() == count + if m.tram.is_some() {TRAM_SIGNS} else {0}
                 && m.images.len() <= 6220
                 && m.images.len() >= 4,
             "stop bank complete actual sign/image count"
@@ -165,6 +188,13 @@ impl Bank {
         ensure!(offset == m.images_bytes, "stop bank exact file coverage");
         for (key, s) in m.signs.iter().enumerate() {
             ensure!(s.key as usize == key, "stop bank exact ordered Source keys");
+            if key >= count {
+                ensure!(valid_hash(&s.descriptor_sha256)
+                    && m.images.get(s.print).is_some_and(|i|i.role == TextureRole::Print)
+                    && m.images.get(s.label).is_some_and(|i|i.role == TextureRole::Label),
+                    "tram stop ordered descriptor and image association");
+                continue;
+            }
             let d = expected
                 .routes
                 .sign_descriptor(&expected.stops.stops[key])?;
@@ -208,6 +238,7 @@ impl Bank {
             images_bytes: m.images_bytes,
             icon: m.icon,
             distant: m.distant,
+            tram_shared: m.tram.map(|t| [t.distant,t.icon]),
             metadata_bytes: bytes.len(),
         }))
     }
@@ -261,7 +292,15 @@ impl Bank {
             owner: self.identity(),
         })
     }
+    pub fn bus_count(&self) -> usize {
+        self.signs.len() - if self.tram_shared.is_some() { TRAM_SIGNS } else { 0 }
+    }
     pub fn template(&self, distant: Decoded, icon: Decoded) -> Result<PreparedStopSigns> {
+        self.template_with_trams(distant,icon,None)
+    }
+    pub fn template_with_trams(&self, distant: Decoded, icon: Decoded, tram: Option<[Decoded;2]>) -> Result<PreparedStopSigns> {
+        ensure!(tram.as_ref().map(|pair|[pair[0].id,pair[1].id]) == self.tram_shared
+            && tram.iter().flatten().all(|d|self.owns_decoded(d)), "tram shared decoded owner");
         ensure!(
             self.owns_decoded(&distant)
                 && self.owns_decoded(&icon)
@@ -273,7 +312,7 @@ impl Bank {
             self.identity(),
             self.map.clone(),
             self.catalog,
-            vec![distant.texture, icon.texture],
+            [distant.texture,icon.texture].into_iter().chain(tram.into_iter().flatten().map(|d| d.texture)).collect(),
         )
     }
     pub fn retained_bytes(&self) -> usize {

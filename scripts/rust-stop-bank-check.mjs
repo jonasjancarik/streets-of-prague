@@ -6,7 +6,13 @@ const KEY=1627,LIMIT=64*1024*1024;
 export function stopBankSnapshot(s){
  const b=s.departures?.bank;assert(b?.profile==='native_known_complete_source_stop_bank');assert(!b.error&&!b.gpu_error,JSON.stringify(b));
  assert(b.decode_jobs>=0&&b.decode_jobs<=2);if(!b.runtime||!b.gpu)return null;const r=b.runtime,g=b.gpu,q=r.status;
- assert.equal(b.map_signs,3102);assert.equal(r.all_map_signs,3102);
+ if(r.tram_signs){
+  assert.equal(r.tram_signs,620);assert.equal(r.bus_signs,3102);
+  assert.equal(b.map_signs,3722);assert.equal(r.all_map_signs,3722);
+  assert.equal(r.visible_keys.filter(k=>k>=3102).length,q.tram_visible);
+  assert(r.visible_keys.every(k=>Number.isSafeInteger(k)&&k>=0&&k<3722));
+  if(r.ready)assert.equal(q.tram_catalogue_pending,false);
+ }else{assert.equal(b.map_signs,3102);assert.equal(r.all_map_signs,3102);}
  assert(g.label_capacity===32&&g.print_capacity===16&&g.visible_capacity===32);
  assert(g.total_reserved_gpu_bytes<=LIMIT&&g.total_reserved_gpu_bytes===g.buffers+g.textures+g.upload_credit&&g.upload_credit===2*1024*1024);
  assert(r.records.length<=32&&new Set(r.records.map(p=>p.key)).size===r.records.length);
@@ -37,5 +43,11 @@ export async function observeStopBank(context,{onObstruction=null}={}){
 // replay or invented far-camera move is required merely to test retirement.
 export function assertStopBankRetired(s,receipt){const b=stopBankSnapshot(s);assert(b?.runtime.ready);assert(!b.runtime.records.some(p=>p.key===receipt.key));assert(!b.runtime.visible_keys.includes(receipt.key));assert(b.runtime.status.uploads>=receipt.uploads);return b;}
 export function selfTest(){const s={departures:{bank:{profile:'native_known_complete_source_stop_bank',decode_jobs:2,map_signs:3102,runtime:{all_map_signs:3102,records:[{key:KEY,label_slot:0,print_slot:0}],visible_keys:[KEY],status:{preparing:2,decoded_bytes:0,visible:1,printed:1}},gpu:{label_capacity:32,print_capacity:16,visible_capacity:32,buffers:20000,textures:32000000,upload_credit:2097152,total_reserved_gpu_bytes:34117152,labels:[KEY],prints:[KEY]}}}};
- assert(stopBankSnapshot(s));const wrong=structuredClone(s);wrong.departures.bank.gpu.labels[0]=42;assert.throws(()=>stopBankSnapshot(wrong));const huge=structuredClone(s);huge.departures.bank.gpu.total_reserved_gpu_bytes=LIMIT+1;assert.throws(()=>stopBankSnapshot(huge));}
+ assert(stopBankSnapshot(s));
+ const mixed=structuredClone(s),bank=mixed.departures.bank,live=bank.runtime;
+ bank.map_signs=live.all_map_signs=3722;live.bus_signs=3102;live.tram_signs=620;
+ live.visible_keys[0]=live.records[0].key=bank.gpu.labels[0]=bank.gpu.prints[0]=3102;
+ live.status.tram_visible=1;assert(stopBankSnapshot(mixed));
+ live.status.tram_visible=0;assert.throws(()=>stopBankSnapshot(mixed));
+ const wrong=structuredClone(s);wrong.departures.bank.gpu.labels[0]=42;assert.throws(()=>stopBankSnapshot(wrong));const huge=structuredClone(s);huge.departures.bank.gpu.total_reserved_gpu_bytes=LIMIT+1;assert.throws(()=>stopBankSnapshot(huge));}
 if(process.argv[1]?.endsWith('rust-stop-bank-check.mjs')&&process.argv.includes('--self-test')){selfTest();console.log('Complete stop bank bounded same-key observer contracts passed; no device.');}

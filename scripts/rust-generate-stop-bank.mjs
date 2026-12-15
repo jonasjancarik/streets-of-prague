@@ -14,7 +14,12 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 const codeHash=p=>hash(Buffer.from(readFileSync(p,'utf8').replace(/\r\n/g,'\n')));
 const inputBytes=readFileSync(inputPath);assert(inputBytes.length<=8*1024*1024);
 const input=JSON.parse(inputBytes);assert(input.version===2&&input.map==='praha_now');
-const profiles=new Map([
+const tram=input.mode==='tram';
+if(tram){
+ assert(process.argv[3],'provide a fresh tram bank output directory');
+ assert.equal(hash(inputBytes),'aa00dd45bdd66dc0a4059eb8d22d173ac3c202b58edbd39fa06945ca93049ad4');
+}else assert(input.mode===undefined || input.mode==='bus');
+const profiles=tram?new Map([['7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4',620]]):new Map([
  ['9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9',3102],
  ['bbe39c8eb813340cff831931e6bec3de3b76f88f9f1d6408133640680f9ea8c4',3099],
 ]);
@@ -37,7 +42,7 @@ globalThis.exportStops=async(inputs)=>{
  const encoded=bytes=>{let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);};
  const textures=[],seen=new Map(),signs=[];
  const record=(t,role)=>{if(seen.has(t))return seen.get(t);const c=t.image,a=c.getContext('2d').getImageData(0,0,c.width,c.height).data,id=textures.length;seen.set(t,id);textures.push({role,width:c.width,height:c.height,rgba:encoded(a),source:{color_space:t.colorSpace,anisotropy:t.anisotropy,flip_y:t.flipY,premultiply_alpha:t.premultiplyAlpha,wrap_s:t.wrapS,wrap_t:t.wrapT,min_filter:t.minFilter,mag_filter:t.magFilter,generate_mipmaps:t.generateMipmaps}});return id;};
- for(const item of inputs){const d=item.descriptor,routes=d.routes.map(r=>({...r,preceding:[...r.preceding],following:[...r.following]})),s=new StopSign('bus',d.name,0,routes);const [pole,top,label]=s.mapView.children,[frame,inserts]=s.streetView.children;const icon=record(top.material.map,'bus_icon'),distant=record(inserts.material.map,'bus_distant'),name=record(label.material.map,'label');s.view(true,0,0);const printed=record(inserts.material.map,'print');signs.push({key:item.key,descriptor_sha256:item.descriptor_sha256,print:printed,label:name,icon,distant});s.printed.map.dispose();s.printed.dispose();}
+ for(const item of inputs){const d=item.descriptor,routes=d.routes.map(r=>({...r,preceding:[...r.preceding],following:[...r.following]})),s=new StopSign('${tram?'tram':'bus'}',d.name,0,routes,d.platform??undefined);const [pole,top,label]=s.mapView.children,[frame,inserts]=s.streetView.children;const icon=record(top.material.map,'bus_icon'),distant=record(inserts.material.map,'bus_distant'),name=record(label.material.map,'label');s.view(true,0,0);const printed=record(inserts.material.map,'print');signs.push({key:item.key,descriptor_sha256:item.descriptor_sha256,print:printed,label:name,icon,distant});s.printed.map.dispose();s.printed.dispose();}
  for(const m of names.values()){m.map.dispose();m.dispose();}names.clear();
  return{textures,signs,three:THREE.REVISION};
 };`;
@@ -67,7 +72,7 @@ try{
  }
  closeSync(fd);renameSync(imagesPath+'.pending',imagesPath);
  const sources=['src/stopSign.ts','src/wear.ts','src/webgpu/wear.ts'].map(path=>({path,sha256:codeHash(join(root,path))}));
- const metadata={version:2,map:input.map,catalog_sha256:input.catalog_sha256,geometry_sha256:hash(readFileSync(join(root,'rust/assets/stop-signs-geometry-v1.bin'))),generator_sha256:codeHash(import.meta.filename),sources,three:'187',images_file:'stop-images-v2.bin',images_bytes:offset,images,signs,icon,distant,browser:{version:browser.version()},raw_unique_bytes:rawBytes,qualification:'Complete actual Source StopSign Canvas/geometry, GPU-disabled CPU batches; standing pictures, no post/physics or GPU acceptance.'};
+ const metadata={version:2,...(tram?{mode:'tram',input_sha256:hash(inputBytes)}:{}),map:input.map,catalog_sha256:input.catalog_sha256,geometry_sha256:hash(readFileSync(join(root,'rust/assets/stop-signs-geometry-v1.bin'))),generator_sha256:codeHash(import.meta.filename),sources,three:'187',images_file:'stop-images-v2.bin',images_bytes:offset,images,signs,icon,distant,browser:{version:browser.version()},raw_unique_bytes:rawBytes,qualification:'Complete actual Source StopSign Canvas/geometry, GPU-disabled CPU batches; standing pictures, no post/physics or GPU acceptance.'};
  const bytes=Buffer.from(JSON.stringify(metadata));assert(bytes.length<=8*1024*1024);writeFileSync(join(out,'stop-bank-v2.json'),bytes,{flag:'wx'});
  const arr=s=>'['+[...Buffer.from(s,'hex')].join(',')+']';writeFileSync(join(out,'stop_bank_descriptor.rs'),'// Complete actual Source StopSign bank exporter identity.\n'+`pub const GENERATOR_HASH:[u8;32]=${arr(metadata.generator_sha256)};\n`);
  writeFileSync(join(out,'receipt.json'),JSON.stringify({passed:true,signs:signs.length,images:images.length,compressed_bytes:offset,metadata_bytes:bytes.length,raw_unique_bytes:rawBytes,metadata_sha256:hash(bytes),gpu:false},null,2));console.log(JSON.stringify({passed:true,output:out,signs:signs.length,compressed_bytes:offset,metadata_bytes:bytes.length,raw_unique_bytes:rawBytes,gpu:false}));

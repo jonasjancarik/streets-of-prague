@@ -74,6 +74,7 @@ impl GpuData {
 #[derive(Clone, Copy)]
 struct Key {
     key: u32,
+    tram: bool,
     printed: u32,
     label: u32,
 }
@@ -213,10 +214,12 @@ impl Frame {
                         (p.x - eye.x) as f32,
                         (p.y - eye.y) as f32,
                         (p.z - eye.z) as f32,
-                        0.,
+                        f32::from(key.tram),
                     ],
                     rotation: [s.angle.cos() as f32, s.angle.sin() as f32],
-                    printed: if near { key.printed } else { 0 },
+                    printed: if near && key.printed != 0 { key.printed }
+                        else if key.tram { sop_world::models::stop_bank::PRINT_SLOTS as u32 + 1 }
+                        else { 0 },
                     label: key.label,
                 },
                 depth: (p - eye).dot(forward),
@@ -624,7 +627,7 @@ impl Preparation{
                     entries: &[
                         texture_entry(0, wgpu::TextureViewDimension::D2Array),
                         texture_entry(1, wgpu::TextureViewDimension::D2Array),
-                        texture_entry(2, wgpu::TextureViewDimension::D2),
+                        texture_entry(2, wgpu::TextureViewDimension::D2Array),
                         wgpu::BindGroupLayoutEntry {
                             binding: 3,
                             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -728,6 +731,7 @@ impl Preparation{
             .signs()
             .iter()
             .map(|s| Key {
+                tram: false,
                 key: s.key,
                 printed: textures.layers[s.print_texture],
                 label: textures.layers[s.label_texture],
@@ -902,6 +906,7 @@ mod tests {
     }
     fn key() -> [Key; 1] {
         [Key {
+            tram: false,
             key: 70,
             printed: 1,
             label: 0,
@@ -914,6 +919,24 @@ mod tests {
             angle: 1.468526094444659,
         }
     }
+    #[test]
+    fn tram_fallback_cannot_alias_a_live_bus_print_or_label_slot() {
+        let mut f = Frame::new();
+        let mut k = key();
+        k[0].tram = true;
+        let fallback = sop_world::models::stop_bank::PRINT_SLOTS as u32 + 1;
+        for (street, x, print, expected) in [(true,12.,0,fallback),(true,12.,1,1),
+            (true,57.,1,fallback),(false,12.,1,fallback)] {
+            k[0].printed = print;
+            let (s,_,_) = f.prepare(&k,camera(),1.5,street,1.,&[instance(70,x)]).unwrap();
+            let pose = f.data.poses[0];
+            assert_eq!(pose.relative[3], 1.);
+            assert_eq!(pose.label, 0);
+            assert_eq!(pose.printed, expected);
+            assert_eq!(s.printed, usize::from(expected==1));
+        }
+    }
+
     #[test]
     fn source_print_hysteresis_resets_on_overhead_and_omission_without_resource_work() {
         let mut f = Frame::new();
@@ -951,6 +974,7 @@ mod tests {
     fn bounded_packets_sort_transparent_symbols_and_preserve_last_data_on_rejection() {
         let keys: Vec<_> = (0..MAX_VISIBLE)
             .map(|i| Key {
+                tram: false,
                 key: i as u32,
                 printed: i as u32 + 1,
                 label: i as u32,

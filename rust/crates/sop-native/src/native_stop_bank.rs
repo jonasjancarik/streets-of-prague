@@ -20,6 +20,23 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+#[derive(Clone,Copy)]
+struct Sites<'a> {
+    buses: &'a Prepared,
+    trams: &'a [crate::native_stop_waiting::TramSign],
+}
+struct Site { x:f64, y:f64, angle:f64, placed:bool }
+impl Sites<'_> {
+    fn get(self,key:u32)->Result<Site> {
+        let n=key as usize;
+        if let Some(s)=self.buses.stops.stops.get(n){
+            return Ok(Site{x:s.x,y:s.y,angle:s.angle,placed:s.placed});
+        }
+        let ([x,y],angle,placed)=self.trams.get(n-self.buses.stops.stops.len())
+            .context("live tram placement owner")?.site();
+        Ok(Site{x,y,angle,placed})
+    }
+}
 struct Key {
     scope: Arc<()>,
     serial: u64,
@@ -308,6 +325,8 @@ struct Record {
 #[derive(Default, serde::Serialize)]
 pub struct Status {
     pub requested: usize,
+    pub tram_visible: usize,
+    pub tram_catalogue_pending: bool,
     pub expected_visible: usize,
     pub visible: usize,
     pub printed: usize,
@@ -381,7 +400,7 @@ impl Runtime {
     pub fn complete(&mut self, c: Completed) -> Result<bool> {
         self.pool.complete(c)
     }
-    fn reconcile(&mut self, p: &Prepared, at: [f64; 2], dt: f64) -> Result<()> {
+    fn reconcile(&mut self, p: Sites<'_>, at: [f64; 2], dt: f64) -> Result<()> {
         self.until -= dt;
         let cell = [(at[0] / 20.).floor() as i64, (at[1] / 20.).floor() as i64];
         if self.cell == Some(cell) && self.until > 0. {
@@ -397,8 +416,8 @@ impl Runtime {
         self.wanted.clear();
         self.status.overflow = false;
         let mut requested = 0;
-        p.stops.near(at[0], at[1], 330., |key, s| {
-            if (s.x - at[0]).abs() < 200. && (s.y - at[1]).abs() < 200. {
+        let mut request = |key:usize,x:f64,y:f64| {
+            if (x - at[0]).abs() < 200. && (y - at[1]).abs() < 200. {
                 requested += 1;
                 if self.wanted.len() < LABEL_SLOTS {
                     self.wanted.push(key as u32);
@@ -406,7 +425,12 @@ impl Runtime {
                     self.status.overflow = true;
                 }
             }
-        });
+        };
+        p.buses.stops.near(at[0],at[1],330.,|key,s|request(key,s.x,s.y));
+        for (i,t) in p.trams.iter().enumerate(){
+            let ([x,y],_,_)=t.site();
+            request(p.buses.stops.stops.len()+i,x,y);
+        }
         self.wanted.sort_unstable();
         self.status.requested = requested;
         self.records.retain(|r| self.wanted.contains(&r.key));
@@ -427,7 +451,7 @@ impl Runtime {
             }
         }
         for r in &mut self.records {
-            let s = &p.stops.stops[r.key as usize];
+            let s = p.get(r.key)?;
             let d = (s.x - at[0]).hypot(s.y - at[1]);
             let want = d < if r.print.is_some() { 100. } else { 80. };
             if !want {
@@ -436,7 +460,7 @@ impl Runtime {
         }
         self.pool.cancel_retired();
         for r in &mut self.records {
-            let s = &p.stops.stops[r.key as usize];
+            let s = p.get(r.key)?;
             if r.print.is_none() && (s.x - at[0]).hypot(s.y - at[1]) < 80. {
                 r.print = self.pool.reserve(r.key, true)?;
                 if r.print.is_none() {
@@ -499,7 +523,7 @@ impl Runtime {
     ) -> Result<()> {
         // Legacy shared hosts published the exact wear uniform1.0. Keep that
         // appearance and every refresh phase; Native opts in explicitly below.
-        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt)
+        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt, &[])
     }
     #[allow(
         clippy::too_many_arguments,
@@ -516,11 +540,17 @@ impl Runtime {
         street: bool,
         look: bool,
         dt: f64,
+        trams: &[crate::native_stop_waiting::TramSign],
     ) -> Result<()> {
         ensure!(
-            self.bank.catalog == catalog && self.bank.signs.len() == p.stops.stops.len(),
+            self.bank.catalog == catalog && self.bank.bus_count() == p.stops.stops.len(),
             "same complete source stop catalog"
         );
+        let trams=if self.bank.tram_shared.is_some(){trams}else{&[]};
+        let pending=self.bank.tram_shared.is_some() && trams.is_empty();
+        if self.status.tram_catalogue_pending!=pending {self.cell=None;}
+        self.status.tram_catalogue_pending=pending;
+        let p=Sites{buses:p,trams};
         self.reconcile(p, [camera.eye[0], -camera.eye[2]], dt)?;
         self.pool.cancel_retired();
         self.publish(p, world, r, camera, aspect, street, look)?;
@@ -556,7 +586,7 @@ impl Runtime {
     )]
     fn publish(
         &mut self,
-        p: &Prepared,
+        p: Sites<'_>,
         world: &impl Ground,
         r: &mut Renderer,
         camera: Camera,
@@ -567,12 +597,13 @@ impl Runtime {
         self.bindings.clear();
         self.instances.clear();
         self.status.expected_visible = 0;
+        self.status.tram_visible = 0;
         self.status.missing_labels = 0;
         self.status.missing_prints = 0;
         self.status.pending_placement = 0;
         self.status.pending_support = 0;
         for rec in &self.records {
-            let s = &p.stops.stops[rec.key as usize];
+            let s = p.get(rec.key)?;
             if (s.x - camera.eye[0]).abs() >= 150. || (s.y + camera.eye[2]).abs() >= 150. {
                 continue;
             }
@@ -611,6 +642,7 @@ impl Runtime {
                 label,
                 printed,
             });
+            if rec.key as usize >= p.buses.stops.stops.len() {self.status.tram_visible+=1;}
             self.instances.push(Instance {
                 key: rec.key,
                 root: [
@@ -636,7 +668,7 @@ impl Runtime {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"all_map_signs":self.bank.signs.len(),"status":self.status,"ready":self.cell.is_some()&&!self.status.overflow&&self.status.capacity_hold==0&&self.status.expected_visible==self.status.visible&&self.status.missing_prints==0,"records":self.records.iter().map(|r|serde_json::json!({"key":r.key,"label_slot":match r.label.0.slot{Slot::Label(n)=>n,_=>unreachable!()},"print_slot":r.print.as_ref().map(|l|match l.0.slot{Slot::Print(n)=>n,_=>unreachable!()}),"lease":r.label.0.serial})).collect::<Vec<_>>(),"visible_keys":self.instances.iter().map(|r|r.key).collect::<Vec<_>>(),"placements":self.instances.iter().map(|r|serde_json::json!({"key":r.key,"point":[r.root[3][0],-r.root[3][2]],"height":r.root[3][1],"angle":r.angle})).collect::<Vec<_>>()})
+        serde_json::json!({"all_map_signs":self.bank.signs.len(),"bus_signs":self.bank.bus_count(),"tram_signs":self.bank.signs.len()-self.bank.bus_count(),"status":self.status,"ready":!self.status.tram_catalogue_pending&&self.cell.is_some()&&!self.status.overflow&&self.status.capacity_hold==0&&self.status.expected_visible==self.status.visible&&self.status.missing_prints==0,"records":self.records.iter().map(|r|serde_json::json!({"key":r.key,"label_slot":match r.label.0.slot{Slot::Label(n)=>n,_=>unreachable!()},"print_slot":r.print.as_ref().map(|l|match l.0.slot{Slot::Print(n)=>n,_=>unreachable!()}),"lease":r.label.0.serial})).collect::<Vec<_>>(),"visible_keys":self.instances.iter().map(|r|r.key).collect::<Vec<_>>(),"placements":self.instances.iter().map(|r|serde_json::json!({"key":r.key,"point":[r.root[3][0],-r.root[3][2]],"height":r.root[3][1],"angle":r.angle})).collect::<Vec<_>>()})
     }
 }
 

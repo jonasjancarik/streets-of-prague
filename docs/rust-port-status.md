@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R548 Original tram stop cases, route plates and overhead markers (15 Dec 2026)
+
+Run the original TS Loop, prepare and TramStops constructors and StopSign Canvas exporter. The new combined stop bank retains every bus key and adds 620 tram platforms across 37 lines. Borrow the live stop queue's kerb placements, keep label and print leases shared, and render the north-up tram symbol, larger label and separate fallback without taking a bus print slot. All 620 names, platforms and route reference orders matched. Checked both package identities and all 5,564 compressed ranges, plus every tram RGBA hash. The combined renderer plan charges 33,597,728 texture bytes. 18 native and five renderer tests passed, including shader validation, plus strict native/wasm. New local bank .codex-attachments/r548-stops, metadata 951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888. R520 and legacy inputs untouched. Integrated normal overhead, close Eye and third-person, view coverage, post physics and release still open.
+
 ## R547 Stop exchanges and indexed passengers (15 Dec 2026)
 
 Restore stopWaiting.ts's shared 25-second busy limit for driven bus doors. Slow passengers could keep a player's bus locked after the automatic hold ended. Restore forty failed hidden recruitment draws with an empty crowd, empty-reference demand and safe unnamed line matching. Use the existing full identity index for held pedestrians and manual tram boarding instead of rescanning the crowd. TypeScript class checks covered 20 exchanges and three recruitment cases. Initial catalogue test lacked the funicular path. With the production bank all 14 checks passed including real 602 routes, 3,102 bus stops, 2,552 tram halts and three cabins. Native and shared strict passed. Integrated doors, passengers and throughput pending.

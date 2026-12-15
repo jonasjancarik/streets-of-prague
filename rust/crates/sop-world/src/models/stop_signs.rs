@@ -430,7 +430,7 @@ impl PreparedStopSigns {
     pub fn vertices(&self) -> &[Vertex] {
         &self.0.vertices
     }
-    /// Complete-map v2 keeps only the two genuine shared images here. Per-sign
+    /// Complete-map v2 keeps two genuine shared images per mode here. Per-sign
     /// pictures enter fixed GPU slots separately; no blank all-map RGBA bank.
     pub(crate) fn residency_template(
         identity: ModelIdentity,
@@ -439,9 +439,8 @@ impl PreparedStopSigns {
         textures: Vec<Texture>,
     ) -> Result<Self> {
         ensure!(
-            textures.len() == 2
-                && textures[0].role == TextureRole::BusDistant
-                && textures[1].role == TextureRole::BusIcon,
+            matches!(textures.len(),2|4) && textures.as_chunks::<2>().0.iter().all(|pair|
+                pair[0].role == TextureRole::BusDistant && pair[1].role == TextureRole::BusIcon),
             "stop residency shared images"
         );
         let (vertices, indices, ranges) = geometry()?;
@@ -470,9 +469,9 @@ impl PreparedStopSigns {
     }
     pub fn array_capacities(&self) -> Option<[usize; 3]> {
         self.residency().then_some([
-            super::stop_bank::PRINT_SLOTS + 1,
+            super::stop_bank::PRINT_SLOTS + self.textures().len()/2,
             super::stop_bank::LABEL_SLOTS,
-            1,
+            self.textures().len()/2,
         ])
     }
     pub(crate) fn source_hashes() -> [[u8; 32]; 3] {
@@ -514,7 +513,7 @@ impl PreparedStopSigns {
     }
     pub fn gpu_texture_bytes(&self) -> u64 {
         if self.residency() {
-            return super::stop_bank::gpu_texture_bytes();
+            return super::stop_bank::texture_bytes(self.textures().len()/2);
         }
         self.0.textures.iter().map(Texture::gpu_bytes).sum()
     }

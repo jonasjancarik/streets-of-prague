@@ -203,7 +203,7 @@ pub fn prepare(
     }
     ensure!(
         if source.residency() {
-            groups[0].len() == 1 && groups[1].is_empty() && groups[2].len() == 1
+            matches!(groups[0].len(),1|2) && groups[1].is_empty() && groups[2].len() == groups[0].len()
         } else {
             groups[0].len() == source.signs().len() + 1
                 && !groups[1].is_empty()
@@ -237,6 +237,9 @@ pub fn prepare(
     let mut layers = vec![0; source.textures().len()];
     for (g, ids) in groups.iter().enumerate() {
         for (layer, &id) in ids.iter().enumerate() {
+            // Layer zero is the bus fallback. Keep all paid print slots at
+            // 1..=PRINT_SLOTS and put the tram fallback in the final layer.
+            let layer = if source.residency() && g == 0 && layer == 1 { capacities[0]-1 } else { layer };
             layers[id] = layer as u32;
             updater.upload(
                 device,queue,
@@ -249,11 +252,7 @@ pub fn prepare(
     }
     let views = std::array::from_fn(|i| {
         textures[i].create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(if i == 2 {
-                wgpu::TextureViewDimension::D2
-            } else {
-                wgpu::TextureViewDimension::D2Array
-            }),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         })
     });

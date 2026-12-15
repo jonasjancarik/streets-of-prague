@@ -6,7 +6,7 @@ struct DrawData {projection:mat4x4<f32>,poses:array<Pose,8>};
 @group(1) @binding(0) var<storage,read> draw_data:DrawData;
 @group(2) @binding(0) var prints:texture_2d_array<f32>;
 @group(2) @binding(1) var names:texture_2d_array<f32>;
-@group(2) @binding(2) var icon:texture_2d<f32>;
+@group(2) @binding(2) var icon:texture_2d_array<f32>;
 @group(2) @binding(3) var canvas_sampler:sampler;
 struct Material {control:vec4<f32>,padding:vec4<f32>};
 @group(2) @binding(4) var<uniform> material:Material;
@@ -18,11 +18,16 @@ struct Output {
 fn turn(p:vec3<f32>,cs:vec2<f32>)->vec3<f32>{return vec3(cs.x*p.x+cs.y*p.z,p.y,-cs.y*p.x+cs.x*p.z);}
 @vertex fn vs_stop(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) role:u32,@builtin(instance_index) index:u32)->Output{
  let pose=draw_data.poses[index];var cs=pose.rotation;
- // Source streetView angle+PI/2; map pole is not rotated; top/name use angle.
+ // The common case and pole use the original StopSign geometry. Only
+ // the overhead tram symbol is north-up. Labels still follow the track.
+ let tram=pose.relative.w>0.5;
+ var vertex=position;
+ if(tram && role==3u){cs=vec2(1.,0.);vertex=vec3(position.x*(2.2/1.9),position.y,position.z*(2.2/1.9));}
+ if(tram && role==4u){vertex=vec3(position.x*(1.8/1.6),2.35+(position.y-2.35)*(.34/.30),position.z);}
  if(role<2u){cs=vec2(-cs.y,cs.x);}else if(role==2u){cs=vec2(1.,0.);}
- let local=turn(position,cs);var out:Output;out.clip=draw_data.projection*vec4(local+pose.relative.xyz,1.);
+ let local=turn(vertex,cs);var out:Output;out.clip=draw_data.projection*vec4(local+pose.relative.xyz,1.);
  out.normal=turn(normal,cs);out.color=color;out.world=local+pose.world.xyz;out.uv=uv;
- out.layers=vec2(pose.printed,pose.label);out.local_y=position.y;out.depth=out.clip.w;return out;
+ out.layers=vec2(select(pose.printed,u32(tram),role==3u),pose.label);out.local_y=position.y;out.depth=out.clip.w;return out;
 }
 // Current Native Standard closure, shared arithmetic with the admitted avatar.
 // Frame is authored BoxGeometry: every face has constant geometry normal, so
@@ -55,4 +60,4 @@ fn pole_wear(c0:vec3<f32>,p:vec3<f32>,h:f32)->vec3<f32>{
 @fragment fn fs_print(in:Output)->@location(0) vec4<f32>{let c=textureSample(prints,canvas_sampler,in.uv,in.layers.x).rgb;return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
 @fragment fn fs_pole(in:Output)->@location(0) vec4<f32>{let c=pole_wear(in.color,in.world,in.local_y);return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
 @fragment fn fs_name(in:Output)->@location(0) vec4<f32>{return stop_fog(textureSample(names,canvas_sampler,in.uv,in.layers.y),in.depth);}
-@fragment fn fs_icon(in:Output)->@location(0) vec4<f32>{return stop_fog(textureSample(icon,canvas_sampler,in.uv),in.depth);}
+@fragment fn fs_icon(in:Output)->@location(0) vec4<f32>{return stop_fog(textureSample(icon,canvas_sampler,in.uv,in.layers.x),in.depth);}

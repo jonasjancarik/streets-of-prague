@@ -158,7 +158,8 @@ function countryInputs(opts, repo, out, selectedProfile) {
  * Native additionally rederives each descriptor from Routes and decodes RGBA. */
 export function stopBankIdentity(raw, readRange, catalog, index) {
   if(raw.length>8<<20)fail('stop bank metadata byte limit');
-  if(sha256(raw)!=='7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf')fail('stop bank canonical complete Source metadata identity');
+  const identity=sha256(raw), combined=identity==='951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888';
+  if(!combined&&identity!=='7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf')fail('stop bank canonical complete Source metadata identity');
   const m=JSON.parse(raw);
   const geometry='11f8ce1735645d99313f35874e02e614b1c9ec514b2607bb0f0ac72973c06c82';
   const generator='ef111eee5a8ad9f4e069346f31177230732e598f1212429eb9c8cc1fe08aafc0';
@@ -166,7 +167,7 @@ export function stopBankIdentity(raw, readRange, catalog, index) {
   if(index?.area!=='praha'||m.version!==2||m.map!=='praha_now'||m.three!=='187'||m.images_file!=='stop-images-v2.bin'||m.geometry_sha256!==geometry||m.generator_sha256!==generator)fail('stop bank actual map/Source version');
   if(!Buffer.isBuffer(catalog)||sha256(catalog)!=='9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9'||m.catalog_sha256!==sha256(catalog))fail('stop bank original Praha catalogue');
   if(!Array.isArray(m.sources)||m.sources.length!==3||m.sources.some((s,i)=>s.path!==['src/stopSign.ts','src/wear.ts','src/webgpu/wear.ts'][i]||s.sha256!==sources[i]))fail('stop bank Source provenance');
-  if(!Array.isArray(m.signs)||m.signs.length!==3102||!Array.isArray(m.images)||m.images.length<4||m.images.length>6220||!Number.isSafeInteger(m.images_bytes)||m.images_bytes<1||m.images_bytes>256<<20)fail('stop bank complete range count');
+  if(!Array.isArray(m.signs)||m.signs.length!==(combined?3722:3102)||!Array.isArray(m.images)||m.images.length<4||m.images.length>6220||!Number.isSafeInteger(m.images_bytes)||m.images_bytes<1||m.images_bytes>256<<20)fail('stop bank complete range count');
   let at=0;
   for(const image of m.images){
     const dims={bus_icon:[64,64],bus_distant:[320,1024],label:[256,48],print:[320,1024]}[image.role];
@@ -178,7 +179,10 @@ export function stopBankIdentity(raw, readRange, catalog, index) {
   if(at!==m.images_bytes)fail('stop bank exact image coverage');
   for(const [key,s]of m.signs.entries())if(s.key!==key||!hex64(s.descriptor_sha256)||m.images[s.print]?.role!=='print'||m.images[s.label]?.role!=='label')fail('stop bank ordered descriptor/image association');
   if(m.images[m.icon]?.role!=='bus_icon'||m.images[m.distant]?.role!=='bus_distant')fail('stop bank shared images');
-  return {metadata:{bytes:raw.length,sha256:sha256(raw)},imagesBytes:m.images_bytes,signs:m.signs.length,images:m.images.length,catalogSha256:m.catalog_sha256,
+  if(combined&&(m.tram?.first!==3102||m.tram.catalog_sha256!=='7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4'||
+    m.tram.generator_sha256!=='16d06cbd4b7d1a10641e0985d865826ec467e1989ca4caa8e7f0a4556a480b00'||
+    m.images[m.tram.icon]?.role!=='bus_icon'||m.images[m.tram.distant]?.role!=='bus_distant'))fail('stop bank tram Source identity');
+  return {...(combined?{tramSigns:620,tramCatalogSha256:m.tram.catalog_sha256}:{}),metadata:{bytes:raw.length,sha256:identity},imagesBytes:m.images_bytes,signs:m.signs.length,images:m.images.length,catalogSha256:m.catalog_sha256,
     semantics:'Native still rederives Source descriptors and decodes/authenticates admitted RGBA; packaging checks ordered complete records and every compressed range.'};
 }
 
