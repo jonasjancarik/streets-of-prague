@@ -89,11 +89,19 @@ fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
         let loose_cues=11_520;
         let inline_and_contact_growth=8_712;
         let added=crowd_revisions+foot_sweep+loose_cues+inline_and_contact_growth;
-        assert_eq!(shared, 19_216_401 + roster::SCRATCH + header + events + added);
-        assert_eq!(native, 19_227_153 + roster::SCRATCH + header + native_extra + added);
+        // Exact boxed drains replace the growing wall/intrinsic vectors.
+        // On 64-bit, shared saves 350144 bytes. Every additional paid prop
+        // has live + drained space for three chassis/landing and two NPC rows.
+        let exact_drains = 350_144;
+        let per_prop = 2 * (3 * size_of::<Option<super::super::prop_impacts::Receipt>>()
+            + 2 * size_of::<Option<super::super::npc_prop_impacts::Event>>());
+        assert_eq!(per_prop, 2144);
+        let native_rows = (NATIVE_R2_PROP_CAPACITY - super::super::BASE_PROP_CAPACITY) * per_prop;
+        assert_eq!(shared, 19_216_401 + roster::SCRATCH + header + events + added - exact_drains);
+        assert_eq!(native, 19_227_153 + roster::SCRATCH + header + native_extra + added - exact_drains + native_rows);
         // Keep the entire previously measured auxiliary owner allocation.
         let aggregate = 19_738_124 - 19_231_625 + native;
-        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH + header + native_extra + added);
+        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH + header + native_extra + added - exact_drains + native_rows);
         assert!(aggregate < R2_OWNER_RECORD_BYTES);
     }
     let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();

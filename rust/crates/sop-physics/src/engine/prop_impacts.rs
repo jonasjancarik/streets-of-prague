@@ -7,8 +7,14 @@ use super::{
 use super::bins;
 use rapier3d_f64::math::Vector;
 use sop_core::driving::Car;
-pub const PROP_CAPACITY:usize=32;
-pub const CAPACITY: usize = 2*PROP_CAPACITY;
+// Each admitted bin or bench can meet both keyed chassis and land in one solve.
+// A landing has its own receipt even if both chassis contacts were silent.
+pub const PROP_CAPACITY: usize = super::NATIVE_R2_PROP_CAPACITY;
+pub const CAPACITY: usize = 3 * PROP_CAPACITY;
+pub(super) fn records_bytes(props: usize) -> usize {
+    // Live receipts and one independently owned exact-length drain.
+    2 * 3 * props * std::mem::size_of::<Option<Receipt>>()
+}
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
@@ -57,7 +63,7 @@ pub struct Receipt {
 pub struct Batch {
     epoch: u64,
     sequence: u64,
-    records: [Option<Receipt>; CAPACITY],
+    records: Box<[Option<Receipt>]>,
     len: usize,
     owned:Option<sop_core::city_identity::CityActorId>,
 }
@@ -193,7 +199,7 @@ pub(super) fn solved(
     Ok(Some(out))
 }
 pub(super) struct Effects {
-    records: [Option<Receipt>; CAPACITY],
+    records: Box<[Option<Receipt>]>,
     len: usize,
     pending: bool,
     total: u64,
@@ -202,8 +208,14 @@ pub(super) struct Effects {
 }
 impl Default for Effects {
     fn default() -> Self {
+        Self::new(super::BASE_PROP_CAPACITY)
+    }
+}
+impl Effects {
+    pub(super) fn new(props: usize) -> Self {
+        assert!(props <= PROP_CAPACITY);
         Self {
-            records: [None; CAPACITY],
+            records: vec![None; 3 * props].into_boxed_slice(),
             len: 0,
             pending: false,
             total: 0,
@@ -265,17 +277,16 @@ impl Effects {
         let mass=prop.mass();
         let heard=hit.closing*(mass/300.).sqrt().clamp(0.3,1.);
         let receipt=Receipt{furniture:prop.furniture_family(),body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:if prop.is_bench(){Rule::BenchLanding}else{Rule::BinLanding},spill:bin_spill(prop,hit.closing,true),first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass})};
-        // Same64-slot table. A row just heard against a car cannot emit here.
-        // At saturation fold only an unheard, no-damage/no-dent diagnostic of
-        // THIS row into its actual landing. No observable event is discarded.
-        let slot=if self.len<CAPACITY{let i=self.len;self.len+=1;i}else{self.records.iter().position(|r|r.is_some_and(|r|r.row==receipt.row&&r.home==receipt.home&&r.source_digest==receipt.source_digest&&r.notice.is_none()&&r.spill==0&&r.damage==0.&&r.dent_force==0.)).ok_or(Error::Limit)?};
+        let slot=self.len;
+        if slot>=self.records.len(){return Err(Error::Limit);}
+        self.len+=1;
         self.records[slot]=Some(receipt);self.total=self.total.checked_add(1).ok_or(Error::Limit)?;self.notices=self.notices.checked_add(u64::from(receipt.notice.is_some())).ok_or(Error::Limit)?;Ok(())
     }
     pub fn preflight(&self, car: &Car, count: usize, max_speed: f64) -> Result<(), Error> {
         if self.pending {
             return Err(Error::ForeignSource);
         }
-        if count > CAPACITY
+        if count > self.records.len() / 3 * 2
             || self.total.checked_add(CAPACITY as u64).is_none()
             || self.notices.checked_add(CAPACITY as u64).is_none()
             || (car.four_wheel().is_some() && car
@@ -291,7 +302,6 @@ impl Effects {
         Ok(())
     }
     pub fn begin(&mut self) {
-        self.records.fill(None);
         self.len = 0;
     }
     pub fn finish(&mut self) {
@@ -312,7 +322,7 @@ impl Effects {
         Ok(Batch {
             epoch,
             sequence,
-            records: self.records,
+            records: self.records[..self.len].into(),
             len: self.len,
             owned,
         })
@@ -351,7 +361,7 @@ impl Effects {
     )->Result<(Option<sop_core::driving::motion::Impact>,Option<super::Knock>),Error>{
         let Some(applied)=apply_contact(b,prop,source,car,chassis,am,bm,sequence)? else {return Ok((None,None));};
         let r=applied.receipt;
-        self.records[self.len]=Some(r);self.len+=1;self.total+=1;
+        *self.records.get_mut(self.len).ok_or(Error::Limit)?=Some(r);self.len+=1;self.total+=1;
         self.notices+=u64::from(r.notice.is_some());self.damage+=r.damage;
         Ok((applied.wall,applied.knock))
     }
@@ -473,7 +483,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
 #[cfg(test)]
 #[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
-    let mut records = [None; CAPACITY];
+    let mut records = vec![None; 1].into_boxed_slice();
     records[0] = Some(Receipt {
         furniture: None,
         body:None,

@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R542 Production journeys and dense street furniture impacts (15 Dec 2026)
+
+R541 opt3 d793df7c (0cc1e6ad0, 328 s production) stays frozen. R520 remains delivered. Wet 1797306074930-21900 passed the full Praha drive, 38° overhead, GPU recovery, map, Photo, F5, menu and fresh restore, both exits zero. Reviewed Eye and normal overhead. Summer 1797305954398-27576 stopped on a real player push by hatch 38. The observer checked static support but its rejoin was inside that car. T15 1797305812855-33520 boarded 358, bought the 46 Kč ticket by pointer, verified seated 55°, recovered the GPU and served Újezd. The ticket no longer overlapped the takeover heading. A dark partition obstructed the forward passenger view. Step 6288 refused R2 and final autosave was unavailable.
+
+Matched Lidická DX12 Immediate 960×640 rain, same third-person pose, clock per preset and 2,157 parked constructors. R520→R541 High 97.03→109.60 FPS, p95 13.51→12.63 ms, 59.37→59.06 ticks/s, simulation 5.64→5.74 ms/tick, process CPU 17.73→17.72 ms/tick. City picture 0.732→0.184 ms. Auto 97.47→101.67 FPS, p95 13.47→13.41 ms, 59.47→59.38 ticks/s, simulation 5.58→6.04 ms/tick, CPU 17.70→32.83 ms/tick with Ultra accepted at 58.87 s. R541 High/Auto physical start/peak/end 30/56/51 and 30/56/48, parking changes 2/455 and 4/464, wakes 32/27, holds 8/7. One solve per completed tick. First play 20.04→31.36 and 20.92→20.48 s. GPU ready 12.22→19.47 and 13.05→12.61 s. Startup variability and adaptive rebuild cost remain open.
+
+R541 admitted 30 rigid rows plus four bins but NPC impact preflight still capped their combined count at 32. R542 funds impacts by actual scene slots, including separate original, owned and landing records. Exact boxed drains preserve event order within the unchanged 19 MiB ceiling. The old size assertion caught the layout change. Updated its byte equation and retained the aggregate limit. Native records fell 75,712 bytes. Thirteen physics checks passed including real bin and timber contacts, 158 rigid rows plus two bins, cancellation and overflow. Forty-two host checks and native and wasm strict checks passed. Integrated T15 completion remains open.
+
 ## R541 Emergency audio from the actual listener and Metro quiet (15 Dec 2026)
 
 Siren voices use the airborne listener point and clearance, active chase vehicles, then fire, ambulance and the actual occupied car in Source order. Rotor selection follows civilian then police order, excludes departed craft and uses the mixer distance function. Metro quiet now follows context and preference changes, stops radio streaming and clears street panning. A walker after bailout uses the Source near-car warmth query.

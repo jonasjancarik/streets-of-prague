@@ -484,7 +484,7 @@ impl Events {
     }
     #[cfg(feature="rapier-physics")]
     pub fn r2_prop_preflight(&self,epoch:u64)->Result<(),&'static str>{
-        if epoch!=self.epoch()||self.sequence.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none()||self.crash_total.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
+        if epoch!=self.epoch()||self.sequence.checked_add(2+crate::native_physics::prop_impacts::CAPACITY as u64+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none()||self.crash_total.checked_add(2+crate::native_physics::prop_impacts::CAPACITY as u64+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
     }
     /// Actual dynamic owner's landing -> its furniture -> wall, then the other
     /// parked body's furniture. Legacy hosted City intrinsic order is unchanged.

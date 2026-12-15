@@ -1,4 +1,5 @@
 use super::*;
+use super::super::super::{npc_prop_impacts, prop_impacts};
 
 /// R498 stopped at scene step 14645 on the tram across the river. Use actual
 /// tiles from that frame, including both long bollard rows and genuine bins.
@@ -167,7 +168,14 @@ fn t15_standing_and_rigid_rows_share_paid_slots() {
             Err(Error::Limit)
         );
     }
-    for n in [25, high, 31, 0] {
+    // R541 had 30 rigid rows plus four bins at the first refused tick.
+    // Exercise both sides of 32 with the two actual bins in this fixture.
+    let car = sop_core::driving::Car::new(0., 0., 0.);
+    let original = prop_impacts::Effects::new(limits.props);
+    let npc = npc_prop_impacts::Effects::new(limits.props);
+    assert_eq!(npc.preflight(&car, limits.props + 1, 4.), Err(Error::Limit));
+    assert_eq!(original.preflight(&car, 2 * limits.props + 1, 4.), Err(Error::Limit));
+    for n in [25, 30, 31, 32, high, 31, 0] {
         let wanted = &all[..n];
         let bytes = scene
             .bench_preparation_bytes(2, &sources, wanted, &model)
@@ -198,6 +206,10 @@ fn t15_standing_and_rigid_rows_share_paid_slots() {
             .publish();
         assert_eq!(scene.status().props, 2 + n);
         assert_eq!(scene.base_prop_count(), 2);
+        let rows = scene.props.iter().filter(|p| matches!(p.source, PropSource::Bin(_) | PropSource::Bench(..))).count();
+        assert_eq!(rows, 2 + n);
+        original.preflight(&car, 2 * rows, 4.).unwrap();
+        npc.preflight(&car, rows, 4.).unwrap();
         assert_eq!(scene.bench_capacity(), capacity);
         assert_eq!(scene.benches.as_ref().unwrap().excluded.len(), n);
         assert!(scene.bench_plan_current(&sources, wanted));

@@ -112,7 +112,8 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + (16+8*actors::CAPACITY) * size_of::<Vector>()
         + 2 * actors::contact_capacity::HOST_CAR_PAIRS * actors::contact_capacity::HOST_CONTACT_RECORD_BYTES
         + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
-        + super::npc_prop_impacts::drained_capacity_bytes()
+        + super::prop_impacts::records_bytes(limits.props)
+        + super::npc_prop_impacts::drained_capacity_bytes(limits.props)
         + NATIVE_R2_PROP_CAPACITY * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
         + (super::ridden::CAPACITY+3)*(std::mem::size_of::<rapier3d_f64::prelude::MassProperties>()+2*std::mem::size_of::<usize>()) // actual custom collider mass boxes + one sequential sealed-transition overlap
@@ -758,10 +759,10 @@ impl Scene {
                 pending: false,
                 last: None,
                 last_step: None,
-                prop_effects: Default::default(),
+                prop_effects: super::prop_impacts::Effects::new(self.limits.props),
                 loose:Default::default(),
                 sweep:Default::default(),
-                npc_prop_effects: Default::default(),
+                npc_prop_effects: super::npc_prop_impacts::Effects::new(self.limits.props),
             }));
             if let Some((proxy, _)) = self.proxy {
                 self.backend.disable_proxy(proxy);
@@ -1022,8 +1023,8 @@ impl Scene {
                 bound = bound.max(props[i].bound(8.));
             }
             for p in ridden.iter().flatten(){let body=r.riders.bodies().find(|(id,_)|*id==p.vehicle.id()).ok_or(Error::ForeignSource)?.1;bound=bound.max(super::prop_impacts::Motion::sample(&self.backend,body)?.bound(8.));}
-            // Posts/boards have separate receipts; bins/benches consume the
-            // original32-base semantic bank, independently of standing posts.
+            // Native benches borrow paid rigid slots beyond the shared base.
+            // Posts and boards use independent receipts.
             let semantic_props=self.props.iter().filter(|p|matches!(p.source,PropSource::Bin(_)|PropSource::Bench(..))).count();
             if let Some((car,_))=original.as_ref(){r.prop_effects.preflight(car,semantic_props*if owned.is_some(){2}else{1},bound*2.)?;}
             if let Some((_, c, _)) = owned.as_ref() {

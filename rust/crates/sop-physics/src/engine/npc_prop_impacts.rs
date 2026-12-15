@@ -27,13 +27,13 @@ pub struct Event {
 pub struct Batch {
     epoch: u64,
     sequence: u64,
-    outcomes: [Option<Event>; SEMANTIC],
+    outcomes: Box<[Option<Event>]>,
     len: usize,
-    walls: Vec<Event>,
-    intrinsic: Vec<Intrinsic>,
+    walls: Box<[Option<Event>]>,
+    intrinsic: Box<[Option<Intrinsic>]>,
 }
 impl Batch {
-    pub fn intrinsic(&self)->impl Iterator<Item=&Intrinsic>{self.intrinsic.iter()}
+    pub fn intrinsic(&self)->impl Iterator<Item=&Intrinsic>{self.intrinsic.iter().flatten()}
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -43,14 +43,14 @@ impl Batch {
     pub fn events(&self) -> impl Iterator<Item = &Event> {
         self.outcomes[..self.len]
             .iter()
-            .flatten().chain(self.walls.iter())
+            .flatten().chain(self.walls.iter().flatten())
     }
     pub fn prop_key(&self, row: u32) -> u64 {
         (self.epoch << 32) | 0x8000_0000 | u64::from(row)
     }
 }
 pub(super) struct Effects {
-    outcomes: [Option<Event>; SEMANTIC],
+    outcomes: Box<[Option<Event>]>,
     len: usize,
     walls: Box<[Option<Event>; ACTORS]>,
     intrinsic: Box<[Option<Intrinsic>; ACTORS]>,
@@ -65,8 +65,14 @@ pub(super) struct Effects {
 }
 impl Default for Effects {
     fn default() -> Self {
+        Self::new(super::BASE_PROP_CAPACITY)
+    }
+}
+impl Effects {
+    pub(super) fn new(props: usize) -> Self {
+        assert!(props <= PROP_CAPACITY);
         Self {
-            outcomes: [None; SEMANTIC],
+            outcomes: vec![None; 2 * props].into_boxed_slice(),
             len: 0,
             walls: vec![None; ACTORS].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source owner length")),
             intrinsic: vec![None; ACTORS].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source owner length")),
@@ -87,7 +93,7 @@ impl Effects {
         if self.pending {
             return Err(Error::ForeignSource);
         }
-        if count > PROP_CAPACITY
+        if count > self.outcomes.len() / 2
             || !speed.is_finite()
             || speed < 0.
             || !car.damage.is_finite()
@@ -111,7 +117,6 @@ impl Effects {
     }
     pub fn begin(&mut self, epoch: u64, sequence: u64) {
         self.current = (epoch, sequence);
-        self.outcomes.fill(None);
         self.walls.fill(None);
         self.intrinsic.fill(None);
         self.len = 0;
@@ -137,10 +142,10 @@ impl Effects {
         Ok(Batch {
             epoch,
             sequence,
-            outcomes: self.outcomes,
+            outcomes: self.outcomes[..self.len].into(),
             len: self.len,
-            walls: self.walls.iter().flatten().copied().collect(),
-            intrinsic: self.intrinsic.iter().flatten().copied().collect(),
+            walls: drain_rows(&self.walls[..]),
+            intrinsic: drain_rows(&self.intrinsic[..]),
         })
     }
     pub fn intrinsic(&mut self,slot:usize,body:CityActorId,records:[Option<sop_core::driving::motion::Impact>;2],damage_before:f64,damage_after:f64)->Result<(),Error>{
@@ -179,7 +184,7 @@ impl Effects {
         self.last = Some(event);
         if event.contact.rule.detachment() || event.contact.notice.is_some() {
             // One fixing owner and one global cooldown-controlled against notice per prop.
-            if self.len == SEMANTIC {
+            if self.len == self.outcomes.len() {
                 return Err(Error::Limit);
             }
             self.outcomes[self.len] = Some(event);
@@ -237,15 +242,24 @@ impl Effects {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_npc_bin_rules_same_scene","pending":self.pending,"contacts":self.contacts,"notices":self.notices,"quiet":self.quiet,"damage":self.damage,"last":self.last,"last_semantic":self.last_semantic.map(|(epoch,sequence,event)|serde_json::json!({"epoch":epoch,"sequence":sequence,"event":event})),"semantic":self.outcomes[..self.len].iter().chain(self.walls.iter()).flatten().collect::<Vec<_>>(),"intrinsic":self.intrinsic.iter().flatten().map(|e|serde_json::json!({"body":e.body,"damage_before":e.damage_before,"damage_after":e.damage_after,"records":e.records.iter().flatten().map(|r|serde_json::json!({"kind":format!("{:?}",r.kind),"speed":r.speed,"point":[r.x,r.y],"mass":r.mass})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"intrinsic_capacity":ACTORS,"semantic_capacity":AUDIO_CAPACITY,"source_bike_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().toughness,"source_moto_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Moto).spec().toughness,"quiet_policy":"applied_to_real_car_counted_and_last_only"})
+        serde_json::json!({"profile":"source_npc_bin_rules_same_scene","pending":self.pending,"contacts":self.contacts,"notices":self.notices,"quiet":self.quiet,"damage":self.damage,"last":self.last,"last_semantic":self.last_semantic.map(|(epoch,sequence,event)|serde_json::json!({"epoch":epoch,"sequence":sequence,"event":event})),"semantic":self.outcomes[..self.len].iter().chain(self.walls.iter()).flatten().collect::<Vec<_>>(),"intrinsic":self.intrinsic.iter().flatten().map(|e|serde_json::json!({"body":e.body,"damage_before":e.damage_before,"damage_after":e.damage_after,"records":e.records.iter().flatten().map(|r|serde_json::json!({"kind":format!("{:?}",r.kind),"speed":r.speed,"point":[r.x,r.y],"mass":r.mass})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"intrinsic_capacity":ACTORS,"semantic_capacity":self.outcomes.len()+3*ACTORS,"source_bike_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().toughness,"source_moto_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Moto).spec().toughness,"quiet_policy":"applied_to_real_car_counted_and_last_only"})
     }
 }
 #[cfg(test)]
 pub(super) fn capacity_bytes() -> usize {
-    std::mem::size_of::<Effects>() + drained_capacity_bytes()
+    std::mem::size_of::<Effects>() + drained_capacity_bytes(super::BASE_PROP_CAPACITY)
 }
-pub(super) fn drained_capacity_bytes() -> usize {
-    2 * (std::mem::size_of::<Batch>() + ACTORS*(std::mem::size_of::<Event>()+std::mem::size_of::<Intrinsic>())) + std::mem::size_of::<Event>() + std::mem::size_of::<Intrinsic>()
+// Preserve slot order. Copy a bounded slice once, without geometric Vec
+// growth, an extra allocation on resize, or copying empty trailing slots.
+fn drain_rows<T: Copy>(rows: &[Option<T>]) -> Box<[Option<T>]> {
+    let n = rows.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    rows[..n].into()
+}
+pub(super) fn drained_capacity_bytes(props: usize) -> usize {
+    // Two semantic arrays (live and drained), one drained wall/intrinsic
+    // pair. Effects::heap_capacity_bytes already charges the live pair.
+    2 * std::mem::size_of::<Batch>() + 4 * props * std::mem::size_of::<Option<Event>>()
+        + Effects::heap_capacity_bytes() + std::mem::size_of::<Event>() + std::mem::size_of::<Intrinsic>()
 }
 /// Existing actual Home/cooker case calls this with the SAME complete Source
 /// receipt. Initial velocity/placement are explicit CPU fixture inputs, not an
@@ -480,6 +494,22 @@ pub(crate) fn intrinsic_audio_fixture(epoch:u64,sequence:u64,id:CityActorId)->Ba
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_drain_keeps_slot_order_holes_and_live_rows_independent() {
+        let mut rows = [None; ACTORS];
+        assert!(drain_rows(&rows).is_empty());
+        rows[87] = Some(2);
+        rows[0] = Some(1);
+        let first = drain_rows(&rows);
+        assert_eq!(first.len(), 88);
+        rows[0] = None;
+        rows[ACTORS - 1] = Some(3);
+        let next = drain_rows(&rows);
+        assert_eq!(next.len(), ACTORS);
+        assert_eq!(first.iter().flatten().copied().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(next.iter().flatten().copied().collect::<Vec<_>>(), [2, 3]);
+    }
+
     #[test]
     fn npc_prop_record_preflight_measures_production_types() {
         let prior = 1_030_290usize;
