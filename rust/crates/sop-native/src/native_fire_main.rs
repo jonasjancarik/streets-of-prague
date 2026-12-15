@@ -620,6 +620,7 @@ impl App {
                 }
                 self.fire.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
+                    let _phase = crate::native_cpu_phase("prepare_fire_gpu");
                     let body = gpu.renderer.prepare_fire_engines(&assets.body).await?;
                     gpu.renderer.install_fire_engines(body, &assets.body)?;
                     let gear = gpu.renderer.prepare_fire_gear(&assets.body).await?;

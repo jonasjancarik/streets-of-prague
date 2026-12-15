@@ -354,6 +354,7 @@ impl App {
                 }
                 self.refuse.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
+                    let _phase = crate::native_cpu_phase("prepare_refuse_gpu");
                     let bins = gpu.renderer.prepare_refuse_bins(&assets.bins).await?;
                     gpu.renderer.install_refuse_bins(bins, &assets.bins)?;
                     for (member, role) in assets.workers.iter().enumerate() {

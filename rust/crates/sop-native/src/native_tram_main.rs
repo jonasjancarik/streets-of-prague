@@ -975,6 +975,7 @@ impl App {
             gpu.service_candidate_credit[3].as_mut().expect("actual funded Tram candidate").begin(&gpu.renderer.device);
             self.tram_service.gpu_attempt = Some(gpu.renderer.owner_stamp());
             let result = self.runtime.block_on(async {
+                let _phase = crate::native_cpu_phase("prepare_tram_gpu");
                 let bank = gpu.renderer.prepare_trams(&prepared.models).await?;
                 gpu.renderer.install_trams(bank, &prepared.models)
             });

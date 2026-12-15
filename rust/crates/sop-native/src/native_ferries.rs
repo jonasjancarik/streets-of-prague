@@ -438,6 +438,7 @@ impl App {
         {
             self.ferries.gpu_attempt = Some(gpu.renderer.owner_stamp());
             let result = self.runtime.block_on(async {
+                let _phase = crate::native_cpu_phase("prepare_ferry_service_gpu");
                 let ready = gpu.renderer.prepare_ferry_service(prepared).await?;
                 gpu.renderer.install_ferry_service(ready, prepared)
             });

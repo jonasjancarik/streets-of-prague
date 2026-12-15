@@ -387,6 +387,7 @@ impl App {
         {
             self.funicular.gpu_attempt = Some(gpu.renderer.owner_stamp());
             let result = self.runtime.block_on(async {
+                let _phase = crate::native_cpu_phase("prepare_funicular_gpu");
                 let ready = gpu.renderer.prepare_funicular(p).await?;
                 gpu.renderer.install_funicular(ready, p)
             });

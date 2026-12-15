@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R602 Share avatar programs across service and civilian pose capacities (15 Dec 2026)
+
+R589 High and Auto spent 5.19 s and 3.28 s in the combined responder and transport extraction spans during startup. These inclusive times cover more than shaders. Police and rescue (1024), refuse (16) and civilians (48) duplicated programs for different runtime array lengths. Share detailed and FigureKit programs for matching live renderer, scene and transport, keep separate materials and require exact funded pose bytes before binding. Added cold CPU spans for service preparation. No additional workers. Strict native and shared checks passed, 17 render tests passed (one separate catalogue invoice ignored), 18 native checks including actual tram publication passed. Live device validation, startup delta, reset and Ultra failure remain open.
+
 ## R601 Cull hidden tree crowns and grass cells in the main street view (15 Dec 2026)
 
 Test the actual transformed base crowns against the main frustum and the existing conservative street visibility window. Bound outline, seasonal shrink, trunk fit and fallen matrices. Keep source order, short gaps, all uncertain cases, complete detailed sprays, shadows, mirrors and probes. Grass cells retain a swept box from the uploaded cards including maximum gust, widening and snow shrink within existing metadata credit.

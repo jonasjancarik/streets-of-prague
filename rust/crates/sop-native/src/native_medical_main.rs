@@ -516,6 +516,7 @@ impl App {
                 }
                 self.medical.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
+                    let _phase = crate::native_cpu_phase("prepare_medical_gpu");
                     let body = gpu.renderer.prepare_ambulances(&assets.body).await?;
                     gpu.renderer.install_ambulances(body, &assets.body)?;
                     for (member, role) in assets.medics.iter().enumerate() {

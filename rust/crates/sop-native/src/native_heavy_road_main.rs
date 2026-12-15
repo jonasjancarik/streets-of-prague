@@ -204,6 +204,7 @@ impl App {
             };
             self.heavy_roads.gpu_attempt = Some(gpu.renderer.owner_stamp());
             let result = self.runtime.block_on(async {
+                let _phase = crate::native_cpu_phase("prepare_heavy_road_gpu");
                 let prepared = gpu.renderer.prepare_heavy_roads(&source).await?;
                 gpu.renderer.install_heavy_roads(prepared, &source)
             });

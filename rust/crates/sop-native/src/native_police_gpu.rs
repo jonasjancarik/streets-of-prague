@@ -35,6 +35,7 @@ impl Credit{
     if !r.police_cars_ready(&assets.bodies){
         let bytes=usize::try_from(r.police_cars_gpu_bytes(&assets.bodies)?)?;
         let Some(upload)=funding.reserve(bytes)else{return Ok(false);};self.failed_upload=Some(upload);
+        let _phase = crate::native_cpu_phase("prepare_police_cars_gpu");
         let prepared=r.prepare_police_cars(&assets.bodies).await;
         r.wait_source_preparation().await?;
         let ready=prepared?;r.install_police_cars(ready,&assets.bodies)?;self.failed_upload=None;
@@ -42,6 +43,7 @@ impl Credit{
     for role in assets.roles(){if !r.source_police_people_ready_for(&role.source,PRIMARY){
         let bytes=usize::try_from(r.source_police_people_gpu_bytes(role,PRIMARY)?.total())?.checked_add(std::mem::size_of::<sop_world::models::avatar::AvatarUniform>()).context("Native Police actual uniform upload")?;
         let Some(upload)=funding.reserve(bytes)else{return Ok(false);};self.failed_upload=Some(upload);
+        let _phase = crate::native_cpu_phase("prepare_source_police_people_gpu");
         let prepared=r.prepare_source_police_people(role,PRIMARY).await;
         r.wait_source_preparation().await?;
         let ready=prepared?;ensure!(ready.retained_cpu_bytes()<=sop_render::city_avatars::source_police_people_cpu_capacity_bytes(role,PRIMARY)?,"Native actual full officer coordinator");

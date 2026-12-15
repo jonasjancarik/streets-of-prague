@@ -658,6 +658,16 @@ impl ReadyCityAvatars {
         stats.city_avatar_instances += u64::from(n);
     }
 }
+fn check_pose_room(mode: crate::road_pose::Mode, capacity: usize, buffer: u64, texture: u64) -> Result<()> {
+    ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity), "invalid pose room");
+    let expected = match mode {
+        crate::road_pose::Mode::Storage => ((capacity * PACKED_POSE_BYTES) as u64, 0),
+        crate::road_pose::Mode::UintTexture => (0, crate::road_pose::avatar::bytes(capacity) as u64),
+    };
+    ensure!((buffer, texture) == expected, "incomplete city pose allocation");
+    Ok(())
+}
+
 fn pipelines(
     renderer: &Renderer,
     code: String,
@@ -791,11 +801,6 @@ impl Renderer {
         if let Some(scene) = &self.source_scene {
             self.check_source_owner(scene)?;
         }
-        let legacy_code = crate::road_pose::avatar::shader(shader(None)?,mode)?;
-        let source_code = scene
-            .as_ref()
-            .map(|s| crate::road_pose::avatar::shader(shader(Some(s.profile))?,mode))
-            .transpose()?;
         let shared_layout = if let Some(scene) = &scene {
             let light = self
                 .shared_lighting
@@ -828,7 +833,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("shared civilian pose storage"),
-                entries: &[{let mut entry=mode.entry(0,(capacity*PACKED_POSE_BYTES)as u64);entry.visibility=wgpu::ShaderStages::VERTEX_FRAGMENT;entry}],
+                entries: &[{let mut entry=mode.entry(0,PACKED_POSE_BYTES as u64);entry.visibility=wgpu::ShaderStages::VERTEX_FRAGMENT;entry}],
             });
         let pose = if mode==crate::road_pose::Mode::UintTexture{crate::road_pose::Bank::new(&self.device,"retained Source M013 Uint poses",crate::road_pose::avatar::bytes(capacity)as u64,mode)?}else{
         crate::road_pose::Bank::from_storage(self
@@ -839,6 +844,7 @@ impl Renderer {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             }))
         };
+        check_pose_room(mode, capacity, pose.buffer_bytes(), pose.texture_bytes())?;
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one retained civilian pose bind"),
             layout: &pose_layout,
@@ -847,21 +853,28 @@ impl Renderer {
                 resource: pose.binding(),
             }],
         });
-        // Installed service banks use identical explicit layouts for the same pose
-        // transport and capacity (the storage minimum is capacity-dependent).
-        // Share only immutable programs. Each actor keeps its own pose and materials.
+        // The shader uses a runtime array. Its minimum is one CityPose, independent
+        // of the funded room. Keep every model's actual pose and materials separate.
         #[cfg(not(target_arch="wasm32"))]
-        let sibling = self.police_people.iter().chain(&self.medical_people)
-            .chain(&self.fire_people).chain(&self.refuse_people).flatten().find(|role| {
-                role.owns_pose() && role.frame.status.capacity == capacity
+        let siblings = || self.police_people.iter().chain(&self.medical_people)
+            .chain(&self.fire_people).chain(&self.refuse_people).flatten()
+            .chain(self.city_avatars.iter()).filter(|role| {
+                role.owns_pose()
                     && (role.pose.buffer_bytes() != 0) == (mode == crate::road_pose::Mode::Storage)
                     && role.check(self).is_ok()
             });
+        #[cfg(not(target_arch="wasm32"))]
+        let sibling = siblings().next();
         #[cfg(target_arch="wasm32")]
         let sibling: Option<&ReadyCityAvatars> = None;
         let (legacy, source_pipelines, legacy_worker, source_worker) = if let Some(role) = sibling {
             (role.legacy.clone(), role.source.clone(), Vec::new(), Vec::new())
         } else {
+            let legacy_code = crate::road_pose::avatar::shader(shader(None)?,mode)?;
+            let source_code = scene
+                .as_ref()
+                .map(|s| crate::road_pose::avatar::shader(shader(Some(s.profile))?,mode))
+                .transpose()?;
             let (legacy, legacy_worker) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
             let (source_pipelines, source_worker) = if let (Some(code), Some(scene)) = (source_code, scene.as_ref()) {
                 let (bank, worker) = pipelines(self, code, &pose_layout, &material_layout, shared_layout, scene.samples);
@@ -873,7 +886,7 @@ impl Renderer {
         };
         #[cfg(not(target_arch="wasm32"))]
         let coarse = if role_fallback && source.source.choice.index() != 9 {
-            match sibling.and_then(|role| role.coarse.as_ref()) {
+            match siblings().find_map(|role| role.coarse.as_ref()) {
                 Some(role) => Some(role.for_pose(self, &pose)),
                 None => crate::simple_people::role::Role::new(self, &pose, mode)?,
             }
@@ -1379,6 +1392,21 @@ mod tests {
         network::{GraphBudget, GraphLimits},
     };
     use sop_world::models::avatar::{AvatarAppearance, AvatarChoice};
+    #[test]
+    fn shared_program_still_requires_each_complete_pose_room() {
+        use crate::road_pose::Mode::{Storage, UintTexture};
+        for n in [1, 8, sop_core::refuse::FIGURES, 48, 1024, MAX_ROLE_INSTANCES] {
+            let buffer = (n * PACKED_POSE_BYTES) as u64;
+            let texture = crate::road_pose::avatar::bytes(n) as u64;
+            check_pose_room(Storage, n, buffer, 0).unwrap();
+            check_pose_room(UintTexture, n, 0, texture).unwrap();
+            assert!(check_pose_room(Storage, n, buffer - 1, 0).is_err());
+            assert!(check_pose_room(UintTexture, n, 0, texture - 1).is_err());
+            assert!(check_pose_room(Storage, n, 0, texture).is_err());
+            assert!(check_pose_room(UintTexture, n, buffer, 0).is_err());
+        }
+    }
+
     fn prepared() -> PreparedAvatar {
         let root =
             std::env::var_os("SOP_TEST_ASSETS").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("rocketbox");

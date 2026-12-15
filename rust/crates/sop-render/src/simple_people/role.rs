@@ -122,7 +122,9 @@ impl Role {
             return Ok(None);
         };
         p.check(r)?;
-        let bytes = pose.buffer_bytes() + pose.texture_bytes();
+        // Role draws use a runtime array of SimplePerson in the checked CityPose bank.
+        // A bank from a smaller service must also fit this shared program's layout.
+        let bytes = super::INSTANCE_BYTES as u64;
         let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX,

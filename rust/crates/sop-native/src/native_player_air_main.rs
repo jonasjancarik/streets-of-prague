@@ -792,6 +792,7 @@ impl App {
                 };
                 self.player_air.fx_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
+                    let _phase = crate::native_cpu_phase("prepare_player_air_gpu");
                     let ready = gpu.renderer.prepare_source_particles().await?;
                     gpu.renderer.install_source_particles(ready)
                 });
