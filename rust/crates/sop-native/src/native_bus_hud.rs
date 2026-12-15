@@ -2,7 +2,7 @@
 #[path = "native_departure.rs"]
 pub(crate) mod departure;
 
-pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic,lang:sop_app::persistence::preferences::Lang,balance:f64,driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,pid:&sop_core::money::PidRide,rows:&'a mut[String;12])->Option<&'a[String]>{
+pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic,(lang,touch):(sop_app::persistence::preferences::Lang,bool),balance:f64,driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,pid:&sop_core::money::PidRide,rows:&'a mut[String;12])->Option<&'a[String]>{
         use std::fmt::Write;
         if driven.is_none() && !o.active() && o.board.selected.is_none() {
             return None;
@@ -47,7 +47,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 can_leave:o.ride.can_leave(traffic.core_traffic()).ok()?,
                 requested:o.ride.off,next:first.is_some() && o.ride.destination==first,
                 destination:o.ride.destination.and_then(|i|run.line.stops.get(i)).map(|s|s.name.as_str()),
-            }.draw(rows,cs);
+            }.draw(rows,cs,touch);
             rows[10].push_str(if pid.on() {
                 "1 30MIN 36 KČ  2/B 90MIN 46 KČ  3 24H 140 KČ"
             } else {
@@ -61,7 +61,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 );
             }
         } else {
-            departure::platform(&mut rows[1], cs, false, 1., None);
+            if !touch {departure::platform(&mut rows[1], cs, false, 1., None);}
             for (i, d) in o.board.due.iter().take(6).enumerate() {
                 let l = &o.assets.service.lines[d.route];
                 let _ = write!(

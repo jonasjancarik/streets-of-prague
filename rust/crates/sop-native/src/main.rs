@@ -9594,8 +9594,8 @@ impl App {
         let mut transit_card=None;
         let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
-        let touch_jobs=touch_overlay.is_some() && !self.pad.using_pad();
-        if let Some(m)=&mut self.missions {m.touch_card(touch_jobs);}
+        let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
+        if let Some(m)=&mut self.missions {m.touch_card(touch_hints);}
         let card_id=self.missions.as_ref().and_then(|m|m.pointer_card());
         let idle_work=jobs_available && card_id.is_some() && self.missions.as_ref()
             .is_some_and(|m|m.snapshot().state==sop_core::taxi_mission::State::Idle);
@@ -9814,6 +9814,7 @@ impl App {
         let passenger_hud = native_passenger_hud::PassengerHud {
             lang: self.pause_menu.status().language,
             pad: self.pad.using_pad(),
+            touch: touch_hints,
             decision: self.police.inspector.as_ref()
                 .filter(|i| i.core.phase == sop_core::inspector::Phase::Decide)
                 .map(|i| i.core.left),
@@ -9959,7 +9960,7 @@ impl App {
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad(),tap),gpu.config.width,gpu.config.height);}
-        } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs){
+        } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,touch_hints){
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
                 pointer_layout = gpu.renderer.hud_layout();
@@ -10090,7 +10091,7 @@ impl App {
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
                 self.game_hud.show_stations(None);
             }
-            self.game_hud.touch_jobs(touch_jobs && idle_work);
+            self.game_hud.touch_hints(touch_hints,idle_work);
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
                 area:self.streaming.as_ref().and_then(|s|s.country_place(place_point)).unwrap_or(&mvp.world.index.area),
@@ -10177,7 +10178,7 @@ impl App {
                     gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
                 }
             }
-            if idle_work && (touch_jobs || self.pad.using_pad() || !self.audio_preferences.help_folded())
+            if idle_work && (touch_hints || self.pad.using_pad() || !self.audio_preferences.help_folded())
                 && phase==Phase::Active && self.recovery.state.frozen<=0. {
                 job_card=native_pointer::JobCard::shortcut(&gpu.renderer,rows,card_id);
             }

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R629 Match touch hints to live street, passenger and flight controls (15 Dec 2026)
+
+Source main.ts hides keyboard duplicates where the active touch overlay already owns the control. Preserve live passenger names, delays, lane-assist limits and turns, door state, damage, hazards, boarding, ticket and clickable shortcut spans. Taxi destinations use tap labels and keep column geometry. Jump now names the actual parachute control during freefall. Keyboard and controller prompts return on device change. Shared bus rows keep non-touch behavior in the deferred host. Strict native and Wasm passed, 192 focused native and four opt-in checks passed. Touch timetable expansion and production device checks remain open.
+
 ## R628 Share physical signal poles across car and pedestrian heads (15 Dec 2026)
 
 Source signals.ts now owns one native pole per 0.4 m rounded cell until the final graph head retires. Unresolved pavement holds nearby physical admission. The existing sign transaction installs one 80 kg Rapier body. Both kinds of head follow its double precision displacement, with dark lamps and no overview cues. Policy phases stay live. Parking excludes fallen posts from standing obstacles. The launch uses keep 0.5 for impulse and spin, no second sign-fall sound, and mass-scaled landing audio.

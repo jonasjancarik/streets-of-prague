@@ -864,11 +864,11 @@ impl State {
         }
     }
 
-    fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64) -> &[String] {
+    fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64, touch:bool) -> &[String] {
         self.cursor_visible |= pad;
         use std::fmt::Write;
         let dest = self.dest.map_or(if cs {"Kam?"}else{"Where to?"}, |i|place_name(i,cs));
-        let choose=if pad {"D-PAD  A"}else{"1-0  UP/DOWN  SPACE"};
+        let choose=if pad {"D-PAD  A"}else if touch {if cs {"Klepni na cíl"}else{"Tap a destination"}}else{"1-0  UP/DOWN  SPACE"};
         let _=write!(self.rows[1],"{dest}   {choose}");
         if self.loading {
             self.rows[1].push_str(if cs {"   Načítání ulic"}else{"   Loading streets"});
@@ -876,7 +876,7 @@ impl State {
             self.rows[1].push_str(if cs {"   Kolona"}else{"   Stuck in traffic"});
         }else if self.scale>1.5 {
             let _=write!(self.rows[1],"   {:.0}× {}",self.scale.round(),if cs {"rychlost"}else{"speed"});
-        }else{
+        }else if !touch {
             let _=write!(self.rows[1],"   {} {}",if pad {"LB"}else{"SHIFT"},if cs {"Zrychlit"}else{"Speed up"});
         }
         // Keep the whole list selectable without hiding the street ahead.
@@ -893,7 +893,7 @@ impl State {
                 let _ = write!(
                     self.rows[2 + row],
                     "{cursor} {}{chosen} {name:<PLACE_WIDTH$}",
-                    if pad {' '}else{char::from(b'0'+((i+1)%10) as u8)}
+                    if pad || touch {' '}else{char::from(b'0'+((i+1)%10) as u8)}
                 );
             }
         }
@@ -907,6 +907,7 @@ impl State {
         balance: f64,
         pad: bool,
         cs: bool,
+        touch: bool,
     ) -> Option<&[String]> {
         use std::fmt::Write;
         if !self.busy() && self.note_t <= 0. {
@@ -940,13 +941,13 @@ impl State {
         if self.riding() {
             let _ = write!(
                 self.rows[0],
-                "   {:.0} KM/H   {} {}   {enter} {}",
+                "   {:.0} KM/H   {} {}",
                 (a.speed() * 3.6).round(),
                 if cs {"Taxametr"} else {"Meter"},
                 sop_core::money::kc(f64::from(order.firm.fare(self.metres).ok()?),cs),
-                if cs { "Vystoupit" } else { "Get out" }
             );
-            Some(self.destination_rows(pad,cs,a.source_state().jam))
+            if !touch {let _=write!(self.rows[0],"   {enter} {}",if cs {"Vystoupit"}else{"Get out"});}
+            Some(self.destination_rows(pad,cs,a.source_state().jam,touch))
         } else {
             let dx = c.x - game.walker.x;
             let dy = c.y - game.walker.y;
@@ -960,9 +961,9 @@ impl State {
             }[bearing];
             let _ = write!(
                 self.rows[0],
-                "   {distance:.0} m {direction}    {cancel} {}",
-                if cs { "Zrušit" } else { "Cancel" }
+                "   {distance:.0} m {direction}"
             );
+            if !touch {let _=write!(self.rows[0],"    {cancel} {}",if cs {"Zrušit"}else{"Cancel"});}
             if self.coming() {
                 let left = order.stop.left(a.route());
                 let far = if order.final_stop && left.is_finite() {
@@ -976,18 +977,15 @@ impl State {
                     * 10.;
                 let _ = write!(
                     self.rows[1],
-                    "{}  {eta:.0} s   {} {}",
-                    if cs { "Na cestě" } else { "On the way" },
-                    if pad { "A" } else { "Space" },
-                    if cs { "Čekat" } else { "Wait" }
+                    "{}  {eta:.0} s",if cs { "Na cestě" } else { "On the way" }
                 );
+                if !touch {let _=write!(self.rows[1],"   {} {}",if pad {"A"}else{"Space"},if cs {"Čekat"}else{"Wait"});}
             } else if distance < 7. {
                 let _ = write!(
                     self.rows[1],
-                    "{}   {enter} {}",
-                    if cs { "Taxi čeká u chodníku" } else { "Waiting at the kerb" },
-                    if cs { "Nastoupit" } else { "Get in" }
+                    "{}",if cs { "Taxi čeká u chodníku" } else { "Waiting at the kerb" }
                 );
+                if !touch {let _=write!(self.rows[1],"   {enter} {}",if cs {"Nastoupit"}else{"Get in"});}
             } else {
                 self.rows[1].push_str(if cs {
                     "Taxi čeká u chodníku. Dojdi ke žluté značce"
@@ -1033,9 +1031,15 @@ mod tests {
                     s.loading=loading;
                     s.scale=scale;
                     for row in &mut s.rows {row.clear();}
-                    let rows=s.destination_rows(pad,cs,jam);
+                    let rows=s.destination_rows(pad,cs,jam,false);
                     assert_eq!(rows.len(),7);
                     assert!(rows[1].contains(expected));
+                    let mut touch=State{phase:Phase::Menu,scale,loading,..Default::default()};
+                    let tapped=touch.destination_rows(false,cs,jam,true);
+                    assert!(tapped[1].contains(if cs {"Klepni"}else{"Tap"}));
+                    assert!(!tapped[1].contains("SHIFT") && !tapped[1].contains("SPACE"));
+                    if loading || jam>15. || scale>1.5 {assert!(tapped[1].contains(expected));}
+                    assert_eq!(tapped[2].chars().count(),rows[2].chars().count());
                     assert_eq!(rows[1].contains('×'),expected=="6×");
                     assert!(rows[1].chars().count()<=64);
                     for (i,key) in DIGITS.iter().enumerate() {

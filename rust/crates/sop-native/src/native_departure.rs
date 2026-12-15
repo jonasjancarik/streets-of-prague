@@ -71,7 +71,7 @@ pub(crate) struct Journey<'a> {
 }
 
 impl Journey<'_> {
-    pub fn draw(&self, rows: &mut [String], cs: bool) {
+    pub fn draw(&self, rows: &mut [String], cs: bool, touch:bool) {
         let t = |en, cz| if cs { cz } else { en };
         if self.waiting {
             rows[0].push_str(t("   STREETS AHEAD LOADING", "   ULICE PŘED VÁMI SE NAČÍTAJÍ"));
@@ -81,33 +81,36 @@ impl Journey<'_> {
         }
         let action = &mut rows[2];
         if let Some(name) = self.at {
-            action.push_str(t("E GET OFF   AT ", "E VYSTOUPIT   ZASTÁVKA "));
+            action.push_str(if touch { t("AT ","ZASTÁVKA ") } else { t("E GET OFF   AT ", "E VYSTOUPIT   ZASTÁVKA ") });
             action.extend(name.chars().take(40));
         } else if self.can_leave {
-            action.push_str(t("E GET OFF HERE   ", "E VYSTOUPIT TADY   "));
+            if !touch {action.push_str(t("E GET OFF HERE   ", "E VYSTOUPIT TADY   "));}
             action.push_str(if self.tram {
                 t("SOMETHING IS BLOCKING THE TRACK", "ZDRŽENÍ NA KOLEJÍCH")
             } else {
                 t("HELD UP IN TRAFFIC", "STOJÍ V ZÁCPĚ")
             });
-        } else if !self.next && !self.requested {
+        } else if !touch && !self.next && !self.requested {
             action.push_str(t("E REQUEST NEXT STOP", "E PŘÍŠTÍ ZASTÁVKA"));
         }
         let controls = &mut rows[if self.tram {1} else {9}];
-        if self.destination.is_some() {
+        if touch {
+            controls.clear();
+        } else if self.destination.is_some() {
             controls.clear();
             controls.push_str(t("F TAKE OVER", "F PŘEVZÍT ŘÍZENÍ"));
         }
         if self.requested {
             // A bus request is independent of the selected destination.
             let line=if self.destination.is_none(){&mut rows[1]}else{controls};
-            if self.destination.is_none(){line.clear();}else{line.push_str("   ");}
+            if self.destination.is_none(){line.clear();}else if !touch {line.push_str("   ");}
             line.push_str(t("GETTING OFF AT THE NEXT STOP", "VYSTUPUJEŠ NA PŘÍŠTÍ ZASTÁVCE"));
         } else if let Some(name) = self.destination {
+            if !touch {controls.push_str("   ");}
             controls.push_str(if self.next {
-                t("   GETTING OFF AT ", "   VYSTUPUJEŠ NA ZASTÁVCE ")
+                t("GETTING OFF AT ", "VYSTUPUJEŠ NA ZASTÁVCE ")
             } else {
-                t("   RIDING TO ", "   JEDEŠ NA ZASTÁVKU ")
+                t("RIDING TO ", "JEDEŠ NA ZASTÁVKU ")
             });
             controls.extend(name.chars().take(64usize.saturating_sub(controls.chars().count())));
         }
@@ -131,13 +134,22 @@ mod passenger_tests {
                     journey.can_leave=phase>=2;
                     journey.at=(phase==3).then_some("Lazarská");
                     journey.requested=phase==4 && !tram;
-                    journey.draw(&mut rows,cs);
+                    journey.draw(&mut rows,cs,false);
                     assert_eq!(rows[0].contains("3×"),phase!=1);
                     assert_eq!(rows[2].starts_with("E "),phase!=1);
                     assert_eq!(rows[2].contains("Lazarská"),phase==3);
                     assert_eq!(rows[if tram{1}else{9}].contains("Národní divadlo"),!journey.requested);
                     assert_eq!(rows[if tram{1}else{9}].contains(if cs{"PŘÍŠTÍ ZASTÁVCE"}else{"THE NEXT STOP"}),journey.requested);
                     assert!(rows.iter().all(|r|r.chars().count()<=64 && r.capacity()==256));
+                    for row in &mut rows {row.clear();}
+                    journey.draw(&mut rows,cs,true);
+                    assert_eq!(rows[0].contains("3×"),phase!=1);
+                    assert!(!rows[2].starts_with("E "));
+                    assert_eq!(rows[2].contains("Lazarská"),phase==3);
+                    let status=&rows[if tram{1}else{9}];
+                    assert!(!status.starts_with("F "));
+                    assert_eq!(status.contains("Národní divadlo"),!journey.requested);
+                    assert_eq!(status.contains(if cs{"PŘÍŠTÍ ZASTÁVCE"}else{"THE NEXT STOP"}),journey.requested);
                 }
             }
         }

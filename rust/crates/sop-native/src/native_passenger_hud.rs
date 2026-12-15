@@ -12,6 +12,7 @@ use std::fmt::Write;
 pub struct PassengerHud {
     pub lang: Lang,
     pub pad: bool,
+    pub touch: bool,
     pub decision: Option<f64>,
 }
 
@@ -98,6 +99,9 @@ impl PassengerHud {
                 self.text("speed", "rychleji")
             );
         }
+        // The touch layer already presents the actual get-off and fast
+        // controls. Keep the current ride speed, stop and ticket text.
+        if self.touch {return;}
         if stopped {
             let _ = write!(
                 row,
@@ -124,6 +128,7 @@ impl PassengerHud {
     // controls are localized, never text in the map's station or route names.
     pub(crate) fn tram_controls(self, line: &mut String, junction: bool, at_stop: bool, open: bool) {
         line.clear();
+        if self.touch {return;}
         if junction {
             line.push_str(if self.pad { self.text("LS TURN   ", "LS SMĚR   ") }
                 else { self.text("A/D TURN   ", "A/D SMĚR   ") });
@@ -154,6 +159,7 @@ impl PassengerHud {
                 line.push_str(self.text("LANE ASSIST", "ASISTENT"));
             }
         }
+        if self.touch {line.clear();}
         let status=&mut rows[2];
         if let Some(name)=stop {
             status.push_str(if open { self.text("DOORS OPEN AT ", "DVEŘE OTEVŘENY: ") }
@@ -195,16 +201,21 @@ impl PassengerHud {
         };
         rows[0].push_str(name);
         if aboard {
-            rows[1].push_str(if self.pad {
+            if !self.touch {rows[1].push_str(if self.pad {
                 self.text("RT/LT PEDAL   LS TURN", "RT/LT ŠLAPAT   LS ZATÁČET")
             } else {
                 self.text("W/S PEDAL   A/D TURN", "W/S ŠLAPAT   A/D ZATÁČET")
             });
-            if can_land {
+            }
+            if can_land && self.touch {
+                rows[2].push_str(self.text("AT THE BANK", "U BŘEHU"));
+            } else if can_land {
                 let _ = write!(rows[2], "{} {}", self.interact(), self.text("GET OUT BY THE BANK", "VYSTOUPIT U BŘEHU"));
             } else {
                 rows[2].push_str(self.text("RETURN TO A REACHABLE BANK", "VRAŤ SE K PŘÍSTUPNÉMU BŘEHU"));
             }
+        } else if self.touch {
+            rows[1].push_str(board);
         } else {
             let _ = write!(rows[1], "{} {board}", self.interact());
         }
@@ -226,14 +237,14 @@ impl PassengerHud {
         rows[3].clear();
         if failed {
             rows[1].push_str(self.text("ENGINE FAILED", "SELHÁNÍ MOTORU"));
-        } else if landed {
+        } else if landed && !self.touch {
             let _ = write!(rows[1], "{climb} {}   {exit} {}", self.text("TAKE OFF", "VZLÉTNOUT"), self.text("GET OUT", "VYSTOUPIT"));
-        } else if low_roof {
+        } else if !landed && low_roof {
             rows[1].push_str(self.text("FIND A FLATTER SPOT TO LAND", "NAJDI ROVNĚJŠÍ MÍSTO K PŘISTÁNÍ"));
-        } else {
+        } else if !self.touch {
             let _ = write!(rows[1], "{climb} {}   {descend} {}", self.text("CLIMB", "STOUPAT"), self.text("DESCEND", "KLESAT"));
         }
-        if can_jump {
+        if can_jump && !self.touch {
             let _ = write!(rows[3], "{exit} {}   ", self.text("JUMP OUT", "VYSKOČIT"));
         }
         rows[3].push_str(if landed {
@@ -270,9 +281,8 @@ impl PassengerHud {
         } else if pose.open {
             let _ = write!(
                 rows[1],
-                "{} {} {name}",
-                self.interact(),
-                self.text("take ferry to", "jet přívozem do zastávky")
+                "{} {name}",
+                if self.touch {self.text("Ferry to", "Přívoz do zastávky")} else if self.pad {self.text("X take ferry to","X jet přívozem do zastávky")} else {self.text("E take ferry to","E jet přívozem do zastávky")}
             );
         } else if !line.all_year && !(91. ..=304.).contains(&day) {
             rows[1].push_str(self.text("Sails from April to October", "Jezdí od dubna do října"));
@@ -354,9 +364,8 @@ impl PassengerHud {
             };
             let _ = write!(
                 row,
-                "{} {} {direction}",
-                self.interact(),
-                self.text("ride the funicular", "jet lanovkou")
+                "{} {direction}",
+                if self.touch {self.text("Funicular","Lanovka")} else if self.pad {self.text("X ride the funicular","X jet lanovkou")} else {self.text("E ride the funicular","E jet lanovkou")}
             );
             if let Some(stop) = end.filter(|s| !s.name.is_empty()) {
                 let _ = write!(row, " {} {}", self.text("to", "na"), stop.name);
@@ -382,6 +391,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn touch_preserves_live_status_without_duplicate_keyboard_actions() {
+        for lang in [Lang::Cs,Lang::En] {
+            let hud=PassengerHud{lang,pad:false,touch:true,decision:None};
+            let mut rows=rows();
+            hud.bus_controls(&mut rows,Some("E X Muzeum"),true,None);
+            assert!(rows[1].is_empty());
+            assert!(rows[2].ends_with("E X Muzeum"));
+            hud.tram_controls(&mut rows[2],true,true,false);
+            assert!(rows[2].is_empty());
+            hud.controls(&mut rows[2],false,4.);
+            assert!(rows[2].starts_with("4×") && !rows[2].contains("Shift"));
+            let mut flight=std::array::from_fn(|_|String::with_capacity(256));
+            hud.flight_prompts(&mut flight,false,true,false,true);
+            assert!(flight[1].contains(hud.text("FLATTER","ROVNĚJŠÍ")));
+            assert!(!flight[3].starts_with("E "));
+            hud.flight_prompts(&mut flight,false,true,true,true);
+            assert_eq!(flight[1],hud.text("ENGINE FAILED","SELHÁNÍ MOTORU"));
+            hud.flight_prompts(&mut flight,true,true,false,false);
+            assert!(flight[1].is_empty());
+            hud.boat(&mut flight,sop_core::boats::Kind::Swan,true,false).unwrap();
+            assert!(flight[1].is_empty());
+            assert!(flight[2].contains(hud.text("BANK","BŘEHU")));
+        }
+    }
+
+    #[test]
     fn driver_controls_follow_stop_doors_and_live_junction_in_both_languages() {
         let name="E X Muzeum ".repeat(9);
         let mut rows:[String;12]=std::array::from_fn(|_|String::with_capacity(256));
@@ -389,7 +424,7 @@ mod tests {
         rows[4].push_str("J JOB");
         for lang in [Lang::Cs,Lang::En] {
             for pad in [false,true] {
-                let h=PassengerHud{lang,pad,decision:None};
+                let h=PassengerHud{lang,pad,touch:false,decision:None};
                 let door=if pad {"R3 "} else {"X "};
                 for junction in [false,true] {
                     for (at,open) in [(true,true),(true,false),(false,false)] {
@@ -423,11 +458,13 @@ mod tests {
     const PAD: PassengerHud = PassengerHud {
         lang: Lang::Cs,
         pad: true,
+        touch: false,
         decision: None,
     };
     const KEYS: PassengerHud = PassengerHud {
         lang: Lang::En,
         pad: false,
+        touch: false,
         decision: None,
     };
 

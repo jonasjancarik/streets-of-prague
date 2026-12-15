@@ -102,7 +102,7 @@ impl WebGame{
   let state=detailed.then(||bus.status(&city.runtime.traffic));
   let active=bus.active();let can_leave=active&&bus.owner.ride.can_leave(city.runtime.traffic.core_traffic())?;
   let boardable=self.gpu.as_ref().map(|g|bus.owner.boardable(&self.game,&city.runtime.traffic,&g.renderer)).transpose()?.flatten();
-  let rows=crate::native_bus_hud::rows(&bus.owner,&city.runtime.traffic,lang,self.session.progress.wallet.balance,driven.map(|id|(id,self.game.car.speed(),bus.waiting.driven_doors_open(id))),&bus.pid,&mut bus.rows);
+  let rows=crate::native_bus_hud::rows(&bus.owner,&city.runtime.traffic,(lang,false),self.session.progress.wallet.balance,driven.map(|id|(id,self.game.car.speed(),bus.waiting.driven_doors_open(id))),&bus.pid,&mut bus.rows);
   Ok(serde_json::to_string(&serde_json::json!({"active":active,"driven":driven,"can_leave":can_leave,"boardable":boardable,"rows":rows,"runtime":state}))?)
  }
 }

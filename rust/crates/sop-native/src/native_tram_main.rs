@@ -323,7 +323,7 @@ impl State {
             let v = o.ride.actual(&o.service).ok()?;
             let _ = write!(self.rows[0], "   {:.0} KM/H", (v.speed * 3.6).round());
             if o.driving(){
-                self.rows[1].push_str(if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
+                self.rows[1].push_str(if hud.touch {hud.text("DRIVING","ŘÍZENÍ")} else if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
                 let d=v.manual.as_ref()?;
                 let junction=crate::native_transit_input::junction(d.junction,d.options.len());
                 hud.tram_controls(&mut self.rows[2],junction,o.passengers.at.is_some(),
@@ -375,7 +375,7 @@ impl State {
                 can_leave:o.can_leave().ok()?,requested:false,
                 next:n>0 && o.ride.destination==Some(next[0]),
                 destination:o.ride.destination.and_then(|i|line.halts.get(i)).map(|s|s.name.as_str()),
-            }.draw(&mut self.rows,cs);
+            }.draw(&mut self.rows,cs,hud.touch);
             self.rows[11].push_str(if cs{"SMĚR "}else{"TO "});
             self.rows[11].extend(line.headsign(o.service.front(v)).chars().take(56));
             for (i, h) in next[..n].iter().enumerate() {
@@ -406,7 +406,7 @@ impl State {
             }
             if let Some(action) = door {
                 self.rows[2].push_str(action);
-            } else {
+            } else if !hud.touch || self.wait_scale>1.5 {
                 departure::platform(&mut self.rows[2], cs, true, self.wait_scale, None);
             }
             if o.board.rows().is_empty() {

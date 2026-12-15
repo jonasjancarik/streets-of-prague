@@ -350,6 +350,7 @@ pub struct State {
     picture_revision: u64,
     picture_pad: bool,
     picture_folded: bool,
+    touch: bool,
     touch_jobs: bool,
     picture_count: usize,
     search_started: Option<std::time::Duration>,
@@ -365,6 +366,7 @@ impl Default for State {
             stations:None,
             picture_pad: false,
             picture_folded: false,
+            touch: false,
             touch_jobs: false,
             picture_count: 0,
             search_started: None,
@@ -378,8 +380,13 @@ fn replace_hint(line: &mut String, key: &str, button: &str) {
 }
 impl State {
     pub fn stations(&self)->Option<StationList>{self.stations}
-    pub fn touch_jobs(&mut self, touch:bool) {
-        if self.touch_jobs!=touch {self.touch_jobs=touch;self.picture_revision=u64::MAX;}
+    pub fn touch_hints(&mut self, touch:bool, idle_work:bool) {
+        let jobs=touch && idle_work;
+        if (self.touch,self.touch_jobs)!=(touch,jobs) {
+            self.touch=touch;
+            self.touch_jobs=jobs;
+            self.picture_revision=u64::MAX;
+        }
     }
     pub fn show_stations(&mut self,stations:Option<StationList>){
         if self.stations!=stations {
@@ -422,7 +429,17 @@ impl State {
         if k.actor != Actor::Foot {
             write!(self.picture[0], "   {} KM/H", k.speed).unwrap();
         }
-        if k.flight.is_some() {
+        let touch=self.touch && !pad;
+        if touch {
+            // The street controls own actions. Keep the station, hazards,
+            // live status and the independently clickable shortcut spans.
+            match (k.flight,k.offer) {
+                (Some(false),_)=>self.picture[1].push_str(t("TAP JUMP TO OPEN YOUR PARACHUTE","KLEPNUTÍM NA SKOK OTEVŘEŠ PADÁK")),
+                (_,Some(FootPrompt::Overturned(_)))=>self.picture[1].push_str(t("OVERTURNED","PŘEVRÁCENO")),
+                (_,Some(FootPrompt::Metro(station)))=>write!(self.picture[1],"METRO {station}").unwrap(),
+                _=>{}
+            }
+        } else if k.flight.is_some() {
             self.picture[1].push_str(&self.lines[1]);
         } else if let Some(offer)=k.offer {
             offer.write(&mut self.picture[1], k.lang);
@@ -434,9 +451,16 @@ impl State {
             });
         }
         let assist_prompt=if pad {t("   LB ASSIST","   LB ASISTENT")}else{t("   SHIFT ASSIST","   SHIFT ASISTENT")};
-        let suggest_assist=k.streaming && k.actor!=Actor::Foot && k.offer.is_none() && k.lane_assist.is_none()
+        let suggest_assist=!touch && k.streaming && k.actor!=Actor::Foot && k.offer.is_none() && k.lane_assist.is_none()
             && !folded && k.phase==Phase::Active;
         if suggest_assist && k.beacon.is_none(){self.picture[1].push_str(assist_prompt);}
+        if touch && let Some(beacon)=k.beacon && k.offer.is_none() {
+            self.picture[1].push_str(match beacon {
+                sop_core::driving::Beacon::Lights=>t("BLUE LIGHTS","MAJÁKY"),
+                sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),
+                sop_core::driving::Beacon::Off=>t("BLUE LIGHTS OFF","MAJÁKY VYPNUTY"),
+            });
+        }
         self.picture[1].push_str(match (pad,cs) {
             (false,_) if folded=>t("   H CONTROLS","   H OVLÁDÁNÍ"),
             (false,false)=>"   P PAUSE   F1 HELP   H HIDE",
@@ -444,7 +468,7 @@ impl State {
             (true,false)=>"   MENU PAUSE   THEN X HELP",
             (true,true)=>"   MENU PAUZA   PAK X NÁPOVĚDA",
         });
-        if let Some(beacon)=k.beacon && !matches!(k.offer,Some(FootPrompt::Overturned(_))) {
+        if !touch && let Some(beacon)=k.beacon && !matches!(k.offer,Some(FootPrompt::Overturned(_))) {
             self.picture[1].clear();
             self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
             self.picture[1].push_str(match beacon{sop_core::driving::Beacon::Lights=>t("LIGHTS","SVĚTLA"),sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),sop_core::driving::Beacon::Off=>t("OFF","VYPNUTO")});
@@ -510,7 +534,16 @@ impl State {
             count += 1;
         }
         if k.lane_assist.is_some() && k.actor != Actor::Foot && k.streaming {
-            self.picture[count].push_str(&self.lines[1]);
+            if touch && let Some((limit,intent))=k.lane_assist {
+                let turn=match intent.cmp(&0) {
+                    std::cmp::Ordering::Greater=>t("   LEFT","   VLEVO"),
+                    std::cmp::Ordering::Less=>t("   RIGHT","   VPRAVO"),
+                    std::cmp::Ordering::Equal=>"",
+                };
+                write!(self.picture[count],"{} {limit} KM/H{turn}",t("LANE ASSIST","ASISTENT")).unwrap();
+            } else {
+                self.picture[count].push_str(&self.lines[1]);
+            }
             if pad {
                 replace_hint(&mut self.picture[count], "  W/S ", "  RT/LT ");
                 replace_hint(&mut self.picture[count], "  A/D ", "  LS ");
@@ -959,7 +992,7 @@ mod tests {
             day: 1, hour: 10, minute: 3, rounded_money: 123., hp: None, save: Save::Ready,
             radio: Radio::Off, rental: None, notice: Some("TRANSFER"),
         };
-        state.touch_jobs(true);
+        state.touch_hints(true,true);
         let touch=state.picture_rows(input,false,true);
         assert_eq!(touch[2],"Tap here: look for work");
         assert_eq!(touch[3],"TRANSFER");
@@ -968,7 +1001,19 @@ mod tests {
         let failed=&state.picture_rows(Input{save:Save::Failed,..cs},false,false)[2];
         assert!(failed.contains("F5") && failed.ends_with("Klepni: práce") && failed.chars().count()<=WIDTH,"{failed}");
         assert!(state.picture_rows(input,true,false)[2].contains("DPAD>"));
-        state.touch_jobs(false);
+        state.touch_hints(true,false);
+        let car=Input{actor:Actor::Car,offer:None,..input};
+        assert_eq!(state.picture_rows(car,false,false)[1],"   P PAUSE   F1 HELP   H HIDE");
+        let assist=Input{lane_assist:Some((50.,1)),..car};
+        assert!(state.picture_rows(assist,false,false).iter().any(|r|r=="LANE ASSIST 50 KM/H   LEFT"));
+        for lang in [Lang::En, Lang::Cs] {
+            let falling=Input{lang,flight:Some(false),offer:None,..input};
+            assert!(state.picture_rows(falling,false,false)[1].contains(if lang==Lang::En{"TAP JUMP"}else{"NA SKOK"}));
+            assert!(!state.picture_rows(Input{flight:Some(true),..falling},false,false)[1].contains("W/S"));
+        }
+        assert!(state.picture_rows(car,true,false)[1].contains("LB ASSIST"));
+        state.touch_hints(false,false);
+        assert!(state.picture_rows(car,false,false)[1].contains("SHIFT ASSIST"));
         let expanded = state.picture_rows(input, false, false).to_vec();
         assert!(expanded[1].contains("H HIDE"));
         let folded = state.picture_rows(input, false, true);

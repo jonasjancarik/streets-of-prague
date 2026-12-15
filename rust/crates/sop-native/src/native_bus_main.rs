@@ -208,7 +208,7 @@ impl State {
         mission:Option<&[String;crate::native_mission_hud::ROWS]>,
     ) -> Option<&[String]> {
         let owner = self.owner.as_ref()?;
-        crate::native_bus_hud::rows(owner,traffic,hud.lang,balance,driven,&self.pid,&mut self.rows)?;
+        crate::native_bus_hud::rows(owner,traffic,(hud.lang,hud.touch),balance,driven,&self.pid,&mut self.rows)?;
         if let Some((_,_,open))=driven {
             hud.bus_controls(&mut self.rows,platform.driven_stop,open,platform.assist);
         }

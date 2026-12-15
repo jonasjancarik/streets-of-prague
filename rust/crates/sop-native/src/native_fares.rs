@@ -226,6 +226,7 @@ mod tests {
                 let mut hud = PassengerHud {
                     lang,
                     pad: false,
+                    touch: false,
                     decision: None,
                 };
                 hud.fare(&mut rows, &pid, true);
