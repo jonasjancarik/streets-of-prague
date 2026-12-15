@@ -25,10 +25,10 @@ pub fn step(
 }
 #[allow(clippy::too_many_arguments)]
 pub fn step_with_reset(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic) -> Result<usize>)->Result<bool>{
-    step_with_services(state,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,_|release_and_reset(traffic))
+    step_with_services(state,game,nav,coverage,ground,None,crowd,traffic,random,&mut |traffic,_|release_and_reset(traffic))
 }
 #[allow(clippy::too_many_arguments)]
-pub fn step_with_services(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic, &mut Game) -> Result<usize>)->Result<bool>{
+pub fn step_with_services(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,district:Option<&dyn native_onfoot_arrival::District>,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic, &mut Game) -> Result<usize>)->Result<bool>{
     if state.phase() != Some(Phase::Arriving) {
         return Ok(false);
     }
@@ -44,6 +44,7 @@ pub fn step_with_services(state:&mut State,game:&mut Game,nav:&Navigation,covera
         at,
         &mut state.hold,
         &p.footfall,
+        district,
         p.catalogue.index(),
         game,
         nav,

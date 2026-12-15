@@ -235,7 +235,7 @@ impl<F:Density> Scene<F> {
         random: &mut dyn FnMut() -> f64,
         release:&mut dyn FnMut(&mut NativeTraffic,&State)->anyhow::Result<usize>,
     ) -> anyhow::Result<bool> {
-        self.arrive_with_services(police,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,police,_|{
+        self.arrive_with_services(police,game,nav,coverage,ground,crowd,traffic,random,None,&mut |traffic,police,_|{
             let n=release(traffic,police)?;
             police.reset_for_arrival()?;
             Ok(n)
@@ -252,6 +252,7 @@ impl<F:Density> Scene<F> {
         crowd: &mut NativeCrowd,
         traffic: &mut NativeTraffic,
         random: &mut dyn FnMut() -> f64,
+        district: Option<&dyn crate::native_onfoot_arrival::District>,
         release:&mut dyn FnMut(&mut NativeTraffic,&mut State,&mut sop_core::play::Game)->anyhow::Result<usize>,
     ) -> anyhow::Result<bool> {
         let Some(at) = &mut self.arrival else {
@@ -261,6 +262,7 @@ impl<F:Density> Scene<F> {
             at,
             &mut self.hold,
             &self.footfall,
+            district,
             &self.index,
             game,
             nav,

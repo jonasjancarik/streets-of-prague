@@ -15,23 +15,108 @@ use sop_world::{
 use std::{mem::size_of, sync::Arc};
 #[cfg(not(target_arch="wasm32"))]
 use crate::native_footfall;
+/// The same live built-up receipts used by peopleWanted and Footfall.
+pub trait District {
+    fn ready(&self, index: &Arc<MapIndex>, graph: &sop_core::network::WalkGraph) -> Result<bool>;
+    fn few(&self, point: [f64; 2], tiles: &NearbyTiles) -> Option<f64>;
+    fn busy(&self, x: f64, y: f64) -> Result<f64, sop_core::network::NetworkError>;
+}
 /// A read-only view of the existing authenticated density owner. Arrival
 /// retains the real graph/map scope; this does not own pixels or another job.
 pub trait Density {
+    fn raster(&self, index: &Arc<MapIndex>, graph: &sop_core::network::WalkGraph) -> Option<&sop_core::footfall::Footfall> { let _ = (index, graph); None }
     fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool;
     fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&WalkEdge)->Result<f64,sop_core::network::NetworkError>;
 }
 impl<T:Density+?Sized> Density for Arc<T>{
+    fn raster(&self, index: &Arc<MapIndex>, graph: &sop_core::network::WalkGraph) -> Option<&sop_core::footfall::Footfall> { (**self).raster(index, graph) }
     fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool{(**self).owns(index,graph)}
     fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&WalkEdge)->Result<f64,sop_core::network::NetworkError>{(**self).pull(index,graph,edge)}
 }
 #[cfg(not(target_arch="wasm32"))]
 impl Density for native_footfall::Prepared {
+    fn raster(&self, index: &Arc<MapIndex>, graph: &sop_core::network::WalkGraph) -> Option<&sop_core::footfall::Footfall> { self.field(index, graph).ok() }
     fn owns(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph)->bool{self.owns(index,graph)}
     fn pull(&self,index:&Arc<MapIndex>,graph:&sop_core::network::WalkGraph,edge:&WalkEdge)->Result<f64,sop_core::network::NetworkError>{
         self.field(index,graph).map_err(|_|sop_core::network::NetworkError::Invalid("actual arrival density map/graph"))?.pull(edge)
     }
 }
+/// Source main.ts scatterPeople. First collect the actual walkNear
+/// neighbourhood. Only a nonempty sampler needs peopleWanted's wider ring.
+pub(crate) enum Scatter {
+    Waiting(&'static str),
+    Empty,
+    Ready(sop_core::crowd::population::Sampler, usize),
+}
+
+pub(crate) struct Neighbourhood<'a> {
+    pub nav: &'a Navigation,
+    pub coverage: &'a Coverage,
+    pub index: &'a Arc<MapIndex>,
+    pub district: Option<&'a dyn District>,
+}
+
+impl Neighbourhood<'_> {
+    pub fn scatter(
+        &self, footfall: &(impl Density + ?Sized), centre: [f64; 2], radius: f64,
+        settings: sop_core::crowd::population::Settings,
+    ) -> Result<Scatter> {
+        use sop_core::crowd::population::{FEW, LIFE_RADIUS, Sampler};
+        use sop_core::network::NetworkError;
+
+        let graph = &self.nav.walk;
+        ensure!(footfall.owns(self.index, graph), "foreign scatter Footfall owner");
+        let mut tiles = NearbyTiles::new(128)?;
+        self.coverage.around(centre, radius, &mut tiles)?;
+        let Ok(near) = self.nav.near(&tiles) else {
+            return Ok(Scatter::Waiting("Source scatter graph preparing"));
+        };
+        let count = near.walk_shared().count();
+        if count == 0 { return Ok(Scatter::Empty); }
+        let field = if let Some(area) = self.district {
+            if !area.ready(self.index, graph)? {
+                return Ok(Scatter::Waiting("Source built-up receipts preparing"));
+            }
+            Some((area, footfall.raster(self.index, graph).context("scatter raster owner absent")?))
+        } else { None };
+        let weight = |edge: &WalkEdge| {
+            let pull = match field {
+                Some((area, raster)) => raster.pull_with_beyond(edge, |x,y| area.busy(x,y)),
+                None => footfall.pull(self.index, graph, edge),
+            }?;
+            Ok(edge.path().length() * pull)
+        };
+        let waiting = Scatter::Waiting("Source neighbourhood preparing");
+        let sampler = match Sampler::from_ordered(graph, count, near.walk_shared(), weight) {
+            Err(NetworkError::Limit("built-up publication readiness")) => return Ok(waiting),
+            result => result?,
+        };
+        self.coverage.around(centre, LIFE_RADIUS, &mut tiles)?;
+        let Ok(demand) = self.nav.near(&tiles) else {
+            return Ok(Scatter::Waiting("Source density graph preparing"));
+        };
+        let mut draw = 0.;
+        for edge in demand.walk_shared() {
+            let pts = &edge.raw().pts;
+            let p = pts[pts.len()/2];
+            if (p[0]-centre[0]).hypot(p[1]-centre[1]) < LIFE_RADIUS {
+                draw += match weight(edge) {
+                    Err(NetworkError::Limit("built-up publication readiness")) => return Ok(waiting),
+                    result => result?,
+                };
+            }
+        }
+        let few = match self.district {
+            Some(area) => match area.few(centre, &tiles) {
+                Some(few) => few,
+                None => return Ok(waiting),
+            },
+            None => FEW,
+        };
+        Ok(Scatter::Ready(sampler, settings.wanted(draw, few)?))
+    }
+}
+
 pub struct Arrival {
     pub target: [f64; 2],
     pub began: bool,
@@ -39,6 +124,7 @@ pub struct Arrival {
     pub crowd: Option<crate::native_crowd::arrival::Receipt>,
     pub traffic_released: usize,
     source_scatter:bool,
+    search: sop_world::placement::ArrivalSearch,
 }
 impl Arrival {
     /// Source teleportTo changes the streaming location before loadNow.
@@ -63,6 +149,7 @@ impl Arrival {
             crowd: None,
             traffic_released: 0,
             source_scatter:false,
+            search: sop_world::placement::ArrivalSearch::new(target),
         }
     }
 }
@@ -71,31 +158,10 @@ impl Arrival {
 pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,ground:&impl Ground)->Result<bool>{
     at.begin(game)?;
     if !at.placed {
-        // All broad reads are real existing NativeKnown collision cells. Refuse on
-        // first unready query; no missing cell becomes empty or a guessed height.
-        let mut work = 0usize;
-        let mut preparing = false;
-        let point = sop_world::placement::nearest_walkable(
-            |x, y| {
-                work += 1;
-                ensure!(work <= 100_000, "Metro arrival placement work cap");
-                // Before track(), Source uses the global grid, where a positive
-                // bridge mask opens blocked ground. Never guess a missing deck.
-                let cell = sop_core::support::untracked_cell(ground, x, y);
-                preparing = cell.is_none();
-                cell.context("Metro arrival collision is preparing")
-            },
-            game.walker.x,
-            game.walker.y,
-            150.,
-        );
-        let point = match point {
-            Ok(p) => p,
-            Err(_) if preparing => {
-                *hold = Some("The arrival pavement is preparing");
-                return Ok(false);
-            }
-            Err(e) => return Err(e),
+        let Some(point) = at.search.advance(|x, y| sop_core::support::untracked_cell(ground, x, y))?
+            .filter(|p| ground.ready(p[0], p[1])) else {
+            *hold = Some("The arrival pavement is preparing");
+            return Ok(false);
         };
         [game.walker.x, game.walker.y] = point;
         game.walker_support.track(ground, point[0], point[1]);
@@ -110,6 +176,57 @@ pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,groun
 #[cfg(test)]
 mod placement_tests {
     use super::*;
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn destination_scatter_waits_for_receipts_then_uses_live_country_weights() {
+        use sop_core::{crowd::population::Settings, footfall::{Footfall, pull_at}, network::{NetworkError, WalkGraph}};
+        use std::cell::Cell;
+
+        struct Field(Footfall);
+        impl Density for Field {
+            fn raster(&self, _: &Arc<MapIndex>, _: &WalkGraph) -> Option<&Footfall> { Some(&self.0) }
+            fn owns(&self, _: &Arc<MapIndex>, graph: &WalkGraph) -> bool { self.0.same_budget(graph.budget()) }
+            fn pull(&self, _: &Arc<MapIndex>, _: &WalkGraph, _: &WalkEdge) -> Result<f64, NetworkError> {
+                panic!("an accepted live district must supply beyond-raster density")
+            }
+        }
+        struct Area(Cell<u8>);
+        impl District for Area {
+            fn ready(&self, _: &Arc<MapIndex>, _: &WalkGraph) -> Result<bool> { Ok(self.0.get() != 0) }
+            fn few(&self, _: [f64;2], _: &NearbyTiles) -> Option<f64> { (self.0.get() > 2).then_some(4.) }
+            fn busy(&self, x: f64, y: f64) -> Result<f64, NetworkError> {
+                assert_eq!([x,y], [200.,0.]);
+                if self.0.get() == 1 { return Err(NetworkError::Limit("built-up publication readiness")); }
+                Ok(0.002)
+            }
+        }
+        let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"arrival","size":[2000,2000],"origin":[1000,1000],"tile":2000,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":2000}}"#).unwrap());
+        let coverage = Coverage::new(&index);
+        let mut nav = Navigation::default();
+        nav.reconcile_metadata(index.clone(), 1, &[sop_world::streaming::TileId(0,0)]).unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        let raw = serde_json::to_vec(&serde_json::json!({"i":0,"j":0,"box":[-1000,-1000,1000,1000],
+            "drive":[], "buildings":[],
+            "walk":[{"id":"walk","u":"a","v":"b","hw":"footway","width":2,"pts":[[150,0],[250,0]]}]})).unwrap();
+        assert_eq!(nav.complete_metadata(work.prepare(raw)).unwrap(), crate::navigation::MetadataCompletion::Installed);
+        let field = Field(Footfall::prepare_red8(nav.walk.budget(), [2,2], [0.,0.,2.,2.], 1., &[0;4], 1).unwrap());
+        let area = Area(Cell::new(0));
+        let scope = Neighbourhood { nav:&nav, coverage:&coverage, index:&index, district:Some(&area) };
+        let settings = Settings::new(1., None).unwrap();
+        let before = nav.walk.budget().usage().bytes;
+        for phase in 0..3 {
+            area.0.set(phase);
+            assert!(matches!(scope.scatter(&field, [200.,0.], 198., settings).unwrap(), Scatter::Waiting(_)));
+            assert_eq!(nav.walk.budget().usage().bytes, before);
+        }
+        area.0.set(3);
+        let Scatter::Ready(sampler, want) = scope.scatter(&field, [200.,0.], 198., settings).unwrap() else { panic!("ready scatter") };
+        let weight = 100. * pull_at(0.002).unwrap();
+        assert_eq!(sampler.total(), weight);
+        assert_eq!(want, settings.wanted(weight, 4.).unwrap());
+        assert_ne!(want, settings.wanted(weight, 40.).unwrap());
+    }
+
     struct Deck(f64);
     impl Ground for Deck {
         fn ready(&self, _: f64, _: f64) -> bool { true }
@@ -207,11 +324,11 @@ pub fn step_with_reset(
     random: &mut dyn FnMut() -> f64,
     before_scatter: &mut dyn FnMut() -> Result<()>,
 ) -> Result<bool> {
-    step_with_density(at,hold,footfall,index,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,_|{let n=traffic.release_agents_for_arrival()?;before_scatter()?;Ok(n)})
+    step_with_density(at,hold,footfall,None,index,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,_|{let n=traffic.release_agents_for_arrival()?;before_scatter()?;Ok(n)})
 }
 #[allow(clippy::too_many_arguments,reason="Same Source arrival owners; only the borrowed authenticated density provider varies")]
 pub fn step_with_density<F:Density+?Sized>(
-    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic, &mut Game) -> Result<usize>,
+    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,district:Option<&dyn District>,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic, &mut Game) -> Result<usize>,
 )->Result<bool>{
     ensure!(
         footfall.owns(index, &nav.walk),
@@ -230,16 +347,19 @@ pub fn step_with_density<F:Density+?Sized>(
     if crowd.source_population_enabled(){
         if !at.source_scatter {
             let centre=[game.walker.x,game.walker.y];
-            let mut nearby=NearbyTiles::new(128)?;coverage.around(centre,330.,&mut nearby)?;
-            let Ok(demand)=nav.near(&nearby)else{*hold=Some("Source destination density graph preparing");return Ok(false);};
-            let mut draw=0.;
-            for edge in demand.walk_shared(){let pts=&edge.raw().pts;let p=pts[pts.len()/2];if (p[0]-centre[0]).hypot(p[1]-centre[1])<330.{draw+=edge.path().length()*footfall.pull(index,&nav.walk,edge)?;}}
-            let want=crowd.source_population_settings().unwrap().wanted(draw,40.)?;
-            coverage.around(centre,330.*0.6,&mut nearby)?;
-            let Ok(near)=nav.near(&nearby)else{*hold=Some("Source destination scatter graph preparing");return Ok(false);};
-            let n=near.walk_shared().count();let _stage=nav.walk.budget().reserve_memory(n*size_of::<Arc<WalkEdge>>()+64)?;
-            let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
-            let sampler=sop_core::crowd::population::Sampler::new(&nav.walk,&edges,|edge|Ok(edge.path().length()*footfall.pull(index,&nav.walk,edge)?))?;
+            let scope = Neighbourhood { nav, index, coverage, district };
+            let settings = crowd.source_population_settings().context("arrival population settings")?;
+            let (sampler, want) = match scope.scatter(footfall, centre, 330.*0.6, settings)? {
+                Scatter::Waiting(reason) => { *hold = Some(reason); return Ok(false); }
+                Scatter::Empty => {
+                    at.traffic_released = release_and_reset(traffic, game)?;
+                    crowd.source_empty_scatter(ground)?;
+                    *hold = None;
+                    game.camera.fresh = true;
+                    return Ok(true);
+                }
+                Scatter::Ready(sampler, want) => (sampler, want),
+            };
             at.traffic_released=release_and_reset(traffic, game)?;
             crowd.make_source_pass(&nav.walk,sampler,want,false,centre)?;at.source_scatter=true;
         }

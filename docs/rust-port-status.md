@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R593 Share destination crowd density and bound pavement searches across arrivals (15 Dec 2026)
+
+R593 replaces the native 100,000-read failure in teleportTo with a retained 150 m search. Each poll checks at most 2,048 five-cell footprints in people.ts order. Missing support retries the current point. Dense and enclosed searches matched the synchronous Source port beyond 100,000 reads, including the original blocked fallback. Initial, live, Metro, hospital and custody populations now share the ordered walk sampler, Footfall beyond the raster and the village floor. Empty streets skip the larger demand query. A direct sampler removes a temporary copy of every edge reference and rejects receipt count drift before publication.
+
+Native and shared strict passed. World filter 13 including placement, Core 5, native 14 plus the actual Praha Metro fares and station-window test passed. Missing district, late weight, missing neighbourhood, budget return and exact weighted demand exercised. Live arrival, services, guide, sign overlap and integrated production checks remain open.
+
 ## R592 Construct PID buses before traffic and reuse ordered road samplers (15 Dec 2026)
 
 R592 moves the three main.ts bus searches ahead of ordinary Traffic and Crowd scatter in streamed fresh and restore candidates. Initial queries use standAtStart. Source addBus checks lane spacing before its first update. Physical centres stay ahead of the rear axle, with no repositioning. Candidate captions share paid slots with the active scene. One weighted sampler serves each uninterrupted spawn loop. A held road query now exposes the exact pending probe before constructor draws.

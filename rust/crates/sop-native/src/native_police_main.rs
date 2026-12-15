@@ -610,6 +610,7 @@ impl App {
                 crowd,
                 traffic,
                 &mut || self.random.draw(),
+                Some(stream),
                 &mut |traffic,police,game| {
                     let mut base = self.player_vehicle.bodies(game);
                     crate::native_loose_life::release_arrival(traffic,&mut self.fire,Some(police),

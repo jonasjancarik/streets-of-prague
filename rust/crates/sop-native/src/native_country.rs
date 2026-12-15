@@ -8,6 +8,19 @@ use sop_core::{
 use sop_world::{ambience_spatial::Beyond, streaming::NearbyTiles};
 use std::collections::HashSet;
 
+impl crate::native_onfoot_arrival::District for Streaming {
+    fn ready(&self, index: &std::sync::Arc<sop_world::MapIndex>, graph: &sop_core::network::WalkGraph) -> anyhow::Result<bool> {
+        anyhow::ensure!(std::sync::Arc::ptr_eq(index, self.index()) && std::ptr::eq(graph, &self.navigation.walk), "foreign destination district");
+        Ok(self.built_up_ready())
+    }
+    fn few(&self, point: [f64; 2], tiles: &NearbyTiles) -> Option<f64> {
+        people(self, point, tiles)
+    }
+    fn busy(&self, x: f64, y: f64) -> Result<f64, NetworkError> {
+        self.built_up_busy(x, y)
+    }
+}
+
 fn outside(origin: [f64; 2], size: [f64; 2], at: [f64; 2]) -> bool {
     (0..2).any(|axis| at[axis] < -origin[axis] || at[axis] > size[axis] - origin[axis])
 }

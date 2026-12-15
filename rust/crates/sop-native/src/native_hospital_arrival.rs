@@ -56,6 +56,7 @@ impl App {
             at,
             &mut self.hospital.hold,
             field,
+            Some(stream),
             stream.index(),
             &mut self.game,
             &stream.navigation,

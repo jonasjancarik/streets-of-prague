@@ -295,6 +295,7 @@ impl App {
                 &stream.navigation,
                 &stream.coverage,
                 &world,
+                Some(stream),
                 self.city_crowd
                     .as_mut()
                     .context("Metro Crowd owner absent")?,

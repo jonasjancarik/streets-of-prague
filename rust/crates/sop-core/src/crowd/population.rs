@@ -188,10 +188,20 @@ impl Sampler {
     pub fn new(
         graph: &WalkGraph,
         edges: &[Arc<WalkEdge>],
+        weight: impl FnMut(&WalkEdge) -> Result<f64, Error>,
+    ) -> Result<Self, Error> {
+        Self::from_ordered(graph, edges.len(), edges.iter(), weight)
+    }
+
+    /// Borrow the ordered tile receipts directly. Each occurrence, including
+    /// duplicates, owns exactly one retained edge and cumulative weight.
+    pub fn from_ordered<'a>(
+        graph: &WalkGraph,
+        count: usize,
+        edges: impl Iterator<Item = &'a Arc<WalkEdge>>,
         mut weight: impl FnMut(&WalkEdge) -> Result<f64, Error>,
     ) -> Result<Self, Error> {
-        let bytes = edges
-            .len()
+        let bytes = count
             .checked_mul(std::mem::size_of::<Arc<WalkEdge>>() + std::mem::size_of::<f64>())
             .and_then(|n| n.checked_add(std::mem::size_of::<Self>() + 64))
             .ok_or(Error::Limit("Source crowd sampler bytes"))?;
@@ -199,13 +209,16 @@ impl Sampler {
         let mut selected = Vec::new();
         let mut up_to = Vec::new();
         selected
-            .try_reserve_exact(edges.len())
+            .try_reserve_exact(count)
             .map_err(|_| Error::Limit("Source crowd sampler edges"))?;
         up_to
-            .try_reserve_exact(edges.len())
+            .try_reserve_exact(count)
             .map_err(|_| Error::Limit("Source crowd sampler weights"))?;
         let mut total = 0.;
         for e in edges {
+            if selected.len() == count {
+                return Err(Error::Invalid("Source crowd sampler count"));
+            }
             if !graph.owns_edge(e) {
                 return Err(Error::Invalid("Source crowd sampler owner"));
             }
@@ -219,6 +232,9 @@ impl Sampler {
             }
             selected.push(e.clone());
             up_to.push(total);
+        }
+        if selected.len() != count {
+            return Err(Error::Invalid("Source crowd sampler count"));
         }
         Ok(Self {
             owner: graph.identity(),
@@ -284,6 +300,26 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordered_sampler_keeps_duplicates_and_releases_incomplete_receipts() {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"a","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[100,0]]},
+            {"id":"b","u":"b","v":"c","hw":"footway","width":4,"pts":[[100,0],[130,0]]}
+        ])).unwrap()).unwrap();
+        let before = graph.budget().usage().bytes;
+        let edges = || [1,0,1].into_iter().map(|i| &graph.edges()[i]);
+        for count in [2,4] {
+            assert!(Sampler::from_ordered(&graph, count, edges(), |_| Ok(1.)).is_err());
+            assert_eq!(graph.budget().usage().bytes, before);
+        }
+        let sampler = Sampler::from_ordered(&graph, 3, edges(), |e| Ok(e.path().length())).unwrap();
+        assert_eq!(sampler.up_to, [30.,130.,160.]);
+        assert!(sampler.edges.iter().zip(edges()).all(|(a,b)| Arc::ptr_eq(a,b)));
+        drop(sampler);
+        assert_eq!(graph.budget().usage().bytes, before);
+    }
+
     #[test]
     fn source_room_and_footfall_targets_keep_floor_and_custom_math() {
         let default = Settings::new(1., None).unwrap();

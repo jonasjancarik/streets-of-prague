@@ -270,26 +270,19 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
     field:&native_footfall::Prepared,at:[f64;2],centre:[f64;2],radius:f64,only_far:bool,
     wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let Some(settings)=crowd.source_population_settings()else{return Ok(true);};
-    if !stream.built_up_ready(){return Ok(false);}
     let world=GroundView::new(&mvp.world,Some(stream));
     if !crowd.source_scatter_active(){
-        let mut tiles=sop_world::streaming::NearbyTiles::new(128)?;
-        stream.coverage.around(at,330.,&mut tiles)?;
-        let Ok(demand)=stream.navigation.near(&tiles)else{return Ok(false);};
-        let field=field.field(stream.index(),&stream.navigation.walk)?;
-        let mut draw=0.;for edge in demand.walk_shared(){
-            let pts=&edge.raw().pts;let p=pts[pts.len()/2];
-            if (p[0]-at[0]).hypot(p[1]-at[1])<330. {draw+=edge.path().length()*field.pull_with_beyond(edge,|x,y|stream.built_up_busy(x,y))?;}
-        }
-        let Some(few)=crate::native_country::people(stream,at,&tiles) else {return Ok(false);};
-        let want=settings.wanted(draw,few)?;
-        stream.coverage.around(at,if only_far {330_f64.min(radius+90.)}else{330.*0.6},&mut tiles)?;
-        let Ok(near)=stream.navigation.near(&tiles)else{return Ok(false);};
-        let n=near.walk_shared().count();
-        if n==0{crowd.source_empty_scatter(&world)?;return Ok(true);}
-        let _memory=stream.navigation.drive.budget().reserve_memory(n*std::mem::size_of::<Arc<sop_core::network::WalkEdge>>()+64)?;
-        let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
-        let sampler=sop_core::crowd::population::Sampler::new(&stream.navigation.walk,&edges,|e|Ok(e.path().length()*field.pull_with_beyond(e,|x,y|stream.built_up_busy(x,y))?))?;
+        use crate::native_onfoot_arrival::{Neighbourhood, Scatter};
+        let scope = Neighbourhood {
+            nav: &stream.navigation, index: stream.index(), coverage: &stream.coverage,
+            district: Some(stream),
+        };
+        let reach = if only_far { 330_f64.min(radius+90.) } else { 330.*0.6 };
+        let (sampler, want) = match scope.scatter(field, at, reach, settings)? {
+            Scatter::Waiting(_) => return Ok(false),
+            Scatter::Empty => { crowd.source_empty_scatter(&world)?; return Ok(true); }
+            Scatter::Ready(sampler, want) => (sampler, want),
+        };
         crowd.make_source_pass(&stream.navigation.walk,sampler,want,only_far,at)?;
     }
     let mut support_error=None;

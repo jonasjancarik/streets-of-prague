@@ -49,6 +49,62 @@ pub(crate) fn metro_entrance(
         .map(|point| point.unwrap_or([x,y]))
 }
 
+fn footprint<E>(
+    cell: &mut impl FnMut(f64, f64) -> Result<u8, E>,
+    [px, py]: [f64; 2],
+) -> Result<bool, E> {
+    Ok(cell(px, py)? == 0
+        && cell(px + 1., py)? == 0
+        && cell(px - 1., py)? == 0
+        && cell(px, py + 1.)? == 0
+        && cell(px, py - 1.)? == 0)
+}
+
+fn ring_point([x, y]: [f64; 2], r: f64, i: usize, n: usize) -> [f64; 2] {
+    let a = (i as f64 / n as f64) * std::f64::consts::PI * 2.;
+    [x + a.cos() * r, y + a.sin() * r]
+}
+
+/// The Source teleportTo search runs while the world is held. Yield between
+/// candidates, never between committing placement and tracking its support.
+pub struct ArrivalSearch {
+    origin: [f64; 2],
+    ring: u16,
+    index: u16,
+}
+
+impl ArrivalSearch {
+    pub fn new(origin: [f64; 2]) -> Self {
+        Self { origin, ring: 0, index: 0 }
+    }
+
+    /// At most 2048 five-cell footprints per call, even on a fully blocked
+    /// district. Missing terrain retries the same footprint, including its
+    /// centre, so a partially ready pavement cannot win.
+    pub fn advance(&mut self, mut cell: impl FnMut(f64, f64) -> Option<u8>) -> Result<Option<[f64; 2]>> {
+        ensure!(self.origin.into_iter().all(f64::is_finite), "invalid arrival point");
+        for _ in 0..2048 {
+            if self.ring > 150 {
+                // Source uses the original point if every footprint failed.
+                return Ok(Some(self.origin));
+            }
+            let n = (self.ring * 6).max(8);
+            let point = ring_point(self.origin, f64::from(self.ring), self.index.into(), n.into());
+            match footprint(&mut |x,y| cell(x,y).ok_or(()), point) {
+                Ok(true) => return Ok(Some(point)),
+                Err(()) => return Ok(None),
+                Ok(false) => {}
+            }
+            self.index += 1;
+            if self.index == n {
+                self.ring += 1;
+                self.index = 0;
+            }
+        }
+        Ok(None)
+    }
+}
+
 fn search<E>(
     cell: &mut impl FnMut(f64, f64) -> Result<u8, E>,
     x: f64,
@@ -60,14 +116,8 @@ fn search<E>(
     while r <= max_r {
         let n = (r * 6.).round().max(8.) as usize;
         for i in 0..n {
-            let a = (i as f64 / n as f64) * std::f64::consts::PI * 2.;
-            let px = x + a.cos() * r;
-            let py = y + a.sin() * r;
-            if cell(px, py)? == 0
-                && cell(px + 1., py)? == 0
-                && cell(px - 1., py)? == 0
-                && cell(px, py + 1.)? == 0
-                && cell(px, py - 1.)? == 0
+            let [px, py] = ring_point([x, y], r, i, n);
+            if footprint(cell, [px, py])?
                 && accept(px, py)?
             {
                 return Ok(Some([px, py]));
@@ -93,6 +143,44 @@ mod tests {
     struct Golden {
         cases: Vec<Case>,
     }
+    #[test]
+    fn arrival_matches_synchronous_order_past_one_hundred_thousand_probes() {
+        let start = [12.5, -17.25];
+        for open in [true, false] {
+            // Alternating occupied metre strips leave no five-cell opening
+            // until the distant edge. A fully enclosed district falls back.
+            let cell = |x: f64, y: f64| {
+                if open && (x-start[0]).hypot(y-start[1]) > 144. { 0 }
+                else if y.floor() as i32 % 2 == 0 { 255 } else { 0 }
+            };
+            let mut reference = Vec::new();
+            let expected = nearest_walkable(|x,y| {
+                reference.push([x,y]);
+                Ok(cell(x,y))
+            },start[0],start[1],150.).unwrap();
+            assert!(reference.len() > 100_000);
+            assert_eq!(expected != start, open);
+            let mut seen = 0;
+            let mut search = ArrivalSearch::new(start);
+            for _ in 0..40 {
+                let before = seen;
+                let result = search.advance(|x,y| {
+                    assert_eq!([x,y], reference[seen]);
+                    seen += 1;
+                    Some(cell(x,y))
+                }).unwrap();
+                assert!(seen - before <= 2048 * 5);
+                if let Some(point) = result {
+                    assert_eq!(point, expected);
+                    assert_eq!(seen, reference.len());
+                    break;
+                }
+                assert!(seen < reference.len());
+            }
+            assert_eq!(seen, reference.len());
+        }
+    }
+
     #[test]
     fn metro_waits_for_exact_prefix_and_never_skips_an_unknown_candidate() {
         let start = [-758.8, 1035.1];
