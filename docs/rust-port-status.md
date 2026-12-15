@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R578 Restore population density to dynamic countryside navigation (15 Dec 2026)
+
+Porting regression from R577's live westward Újezd test. Both generated and partial-join metadata omitted the buildings consumed by TileWorld.builtUp. Borrow the real ordered rows for the same bounded decoder with unchanged worker, output and cancellation limits. West tile (-1,2) now agrees with its prepared world. Partial (4,2) and generated (5,2) match full tiles for owned outer-ring fractions 0.379011 and 0.584304 and drive/walk counts 43/160 and 42/108. Encoded headers 74,162 and 72,804 bytes. All six metro and country tests pass against real archive and elevation inputs. Wider traversal and long-run memory still open.
+
 ## R577 Place metro signs as soon as the required pavement is ready (15 Dec 2026)
 
 Use the actual ordered nearestWalkable(30) prefix instead of requiring an unrelated 32 m halo. The first unavailable sample holds the entrance without allocating an error. Retain the five-cell test, full blocked fallback, exact merge order and work cap. Refreshed the old camera-based harness. Praha production tile tests found east 2 m at Malostranská and west 1 m, unchanged, east 1 m at Staroměstská, with same-floor marker fade and a separate upper floor. Live overlay and arrival verification remain open. The separate network carrier passed Metro but exposed a missing buildings field in dynamic-country navigation metadata after providing the corridor and live DEM. Country test remains failed.

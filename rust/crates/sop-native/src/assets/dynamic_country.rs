@@ -547,25 +547,12 @@ impl Scoped<'_> {
                     generator.retained_bytes() + countryside::memory::value(&whole),
                 );
                 if matches!(self._credit, Credit::Metadata(_)) {
-                    #[derive(serde::Serialize)]
-                    struct Nav<'a> {
-                        i: i32,
-                        j: i32,
-                        r#box: &'a serde_json::Value,
-                        drive: &'a serde_json::Value,
-                        walk: &'a serde_json::Value,
-                    }
-                    encode_bounded(
-                        &Nav {
-                            i: id.0,
-                            j: id.1,
-                            r#box: &whole["box"],
-                            drive: &whole["drive"],
-                            walk: &whole["walk"],
-                        },
-                        available,
-                        limit,
-                    )?
+                    let rows = |name: &str| whole[name].as_array()
+                        .map(Vec::as_slice).with_context(|| format!("country join missing {name} rows"));
+                    encode_bounded(&NavigationRows {
+                        i: id.0, j: id.1, r#box: &whole["box"],
+                        drive: rows("drive")?, walk: rows("walk")?, buildings: rows("buildings")?,
+                    }, available, limit)?
                 } else {
                     encode_bounded(&whole, available, limit)?
                 }
@@ -575,25 +562,10 @@ impl Scoped<'_> {
                     .generation_limit()?
                     .saturating_sub(generator.retained_bytes() + made.retained_bytes());
                 if matches!(self._credit, Credit::Metadata(_)) {
-                    #[derive(serde::Serialize)]
-                    struct Nav<'a> {
-                        i: i32,
-                        j: i32,
-                        r#box: [f64; 4],
-                        drive: &'a [serde_json::Value],
-                        walk: &'a [serde_json::Value],
-                    }
-                    encode_bounded(
-                        &Nav {
-                            i: id.0,
-                            j: id.1,
-                            r#box: made.bounds,
-                            drive: &made.drive,
-                            walk: &made.walk,
-                        },
-                        available,
-                        limit,
-                    )?
+                    encode_bounded(&NavigationRows {
+                        i: id.0, j: id.1, r#box: made.bounds,
+                        drive: &made.drive, walk: &made.walk, buildings: &made.buildings,
+                    }, available, limit)?
                 } else {
                     encode_bounded(&made, available, limit)?
                 }
@@ -666,6 +638,19 @@ async fn optional(
         }
         Err(e) => Err(e),
     }
+}
+
+// A metadata worker also publishes TileWorld.builtUp. Borrow the complete
+// ordered building rows for the same bounded decoder as the full World,
+// including the original/generated ownership decisions at a partial edge.
+#[derive(serde::Serialize)]
+struct NavigationRows<'a, B> {
+    i: i32,
+    j: i32,
+    r#box: B,
+    drive: &'a [serde_json::Value],
+    walk: &'a [serde_json::Value],
+    buildings: &'a [serde_json::Value],
 }
 
 fn encode_bounded(
@@ -808,6 +793,29 @@ mod tests {
         drop(nav);
         drop(scope);
         drop(prepared);
+        // A joined city-edge tile and its entirely generated neighbour.
+        // Compare both metadata consumers with the full bounded tile path.
+        for tile in [TileId(4,2), TileId(5,2)] {
+            let path = format!("tiles/{}_{}.json",tile.0,tile.1);
+            let stop = Arc::new(AtomicBool::new(false));
+            let full = source.scoped_country(index.clone(), tile, stop.clone(), Credit::Worker(&permit))?;
+            let generated = full.read_bounded(&path,16*1024*1024).await?;
+            let world = sop_world::TileMetadata::decode(&generated,&index,tile.0,tile.1)?;
+            let expected = sop_world::built_up::Receipt::prepare(&index,&world)?.unwrap();
+            let counts = (world.drive.len(),world.walk.len());
+            drop(world);
+            drop(generated);
+            drop(full);
+            let metadata = source.scoped_country(index.clone(), tile, stop, Credit::Metadata(&credit))?;
+            let header = metadata.read_bounded(&path,512*1024).await?;
+            let routes = sop_world::navigation::Input::prepare_metadata_bounded(
+                &index,tile,&header,&||false,32*1024*1024)?;
+            assert_eq!(counts,(routes.drive.len(),routes.walk.len()));
+            let remaining = 32*1024*1024 - header.capacity() - routes.retained_bytes();
+            let got = sop_world::built_up::Receipt::decode_metadata(&index,tile,&header,remaining)?;
+            assert_eq!(got,Some(expected));
+            println!("{tile:?} routes {counts:?}, header {} B, built-up {}",header.len(),expected.fraction());
+        }
         drop(permit);
         assert_eq!(cache.cpu_headroom(), before);
         Ok(())
