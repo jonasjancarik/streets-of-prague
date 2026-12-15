@@ -314,7 +314,7 @@ impl App {
         match result {
             Ok(arrived) => {
                 if arrived {
-                    self.street = None;
+                    self.street.clear();
                     if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
                     self.ticket_notice.metro_station(self.metro_trip.destination_name()?);
                     let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;

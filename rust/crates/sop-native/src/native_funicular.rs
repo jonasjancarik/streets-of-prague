@@ -559,7 +559,7 @@ impl App {
             .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
         let line = self.funicular.prepared.as_ref().unwrap().cars[id].line;
         ensure!(self.funicular.owner.leave(), "actual funicular departure");
-        self.street = None;
+        self.street.clear();
         self.funicular.standing=None;
         self.funicular.last_landing = Some(Landing {
             car: id,

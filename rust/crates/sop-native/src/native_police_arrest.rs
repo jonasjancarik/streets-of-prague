@@ -470,14 +470,9 @@ impl<F:Density,E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host f
         self.progress.clock.advance(seconds);
         self.scene.last_jump = Some(seconds);
         if let Some(target) = self.scene.cell {
-            let game = self.player.game_mut();
-            game.walker.end_flight();
-            game.walker_support.invalidate_teleport_position();
-            [game.walker.x, game.walker.y] = target;
-            game.walker.vx = 0.;
-            game.walker.vy = 0.;
             let mut arrival = Arrival::new(target);
-            arrival.began = true;
+            arrival.begin(self.player.game_mut())
+                .map_err(|_| NetworkError::Invalid("custody arrival role or target"))?;
             self.scene.arrival = Some(arrival);
         }
         Ok(())

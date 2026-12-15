@@ -163,6 +163,7 @@ mod native_metro_network;
 mod native_metro_trip;
 mod native_metro_arrival;
 mod native_onfoot_arrival;
+mod native_street_name;
 mod native_hospital_arrival;
 mod native_metro_trip_main;
 mod native_lane_assist;
@@ -1117,7 +1118,7 @@ struct App {
     native_follow: native_follow::NativeFollow,
     minimap: native_minimap::State,
     minimap_nearby: sop_world::streaming::NearbyTiles,
-    street: Option<Arc<saves::Street>>,
+    street: native_street_name::Label,
     minimap_error: Option<String>,
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
@@ -1317,26 +1318,24 @@ impl App {
     fn refresh_street(&mut self) -> Result<()> {
         let Some(stream) = &self.streaming else { return Ok(()) };
         let nav = &stream.navigation;
-        let name = if let Some(frame) = self.metro_trip.frame()? {
-            nav.street_at([frame.picture.x, frame.picture.y])?
-        } else if let Some(line) = self.funicular.rider_line_name() {
-            Some(line)
-        } else {
-            let at = if let Some((_, air)) = self.player_air.current() {
-                [air.point[0], air.point[1]]
-            } else if self.game.driving {
-                [self.game.car.x, self.game.car.y]
-            } else {
-                [self.game.walker.x, self.game.walker.y]
-            };
-            nav.street_at(at)?
-        };
-        if let Some(name) = name
-            && self.street.as_ref().is_none_or(|old| old.name.as_ref() != name)
-        {
-            self.street = Some(saves::Street::retain(name, nav.drive.budget())?);
+        // Loading can span frames. Do not retain provisional pavement or
+        // an intermediate street in a queued save.
+        if self.recovery.pending.is_some() || self.metro_trip.arrival.is_some()
+            || self.police.arrest.as_ref().is_some_and(|s| s.arrival.is_some()) {
+            return Ok(());
         }
-        Ok(())
+        let point = if let Some(frame) = self.metro_trip.frame()? {
+            [frame.picture.x, frame.picture.y]
+        } else if let Some(line) = self.funicular.rider_line_name() {
+            return self.street.line(line, nav.drive.budget());
+        } else if let Some((_, air)) = self.player_air.current() {
+            [air.point[0], air.point[1]]
+        } else if self.game.driving {
+            [self.game.car.x, self.game.car.y]
+        } else {
+            [self.game.walker.x, self.game.walker.y]
+        };
+        self.street.at(nav.revision(), point, nav.drive.budget(), |p| nav.street_at(p))
     }
 
     fn refresh_minimap(&mut self, dt: f64) {
@@ -1402,7 +1401,7 @@ impl App {
             .as_ref()
             .and_then(|gpu| self.minimap.frame(gpu.config.width, gpu.config.height));
         serde_json::json!({"requested":self.streaming.is_some(),"enabled":self.audio_preferences.minimap(),"state":self.minimap.status(),
-            "street":self.street.as_ref().map(|s| s.name.as_ref()),"state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
+            "street":self.street.name.as_ref().map(|s| s.name.as_ref()),"state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
             "render":self.gpu.as_ref().and_then(|g|g.renderer.minimap_status()),
             "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading,"goal":f.goal}))})
     }
@@ -2799,7 +2798,7 @@ impl App {
         self.bus_service.restored_bus=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car));
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
-        self.street = None;
+        self.street.clear();
         self.scene_epoch = epoch;self.car_areas.reset_scene();self.scene_stop.clear();
         self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene_with_prepared_source(epoch,prepared_source);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
@@ -5710,7 +5709,7 @@ impl App {
                 self.car_key(),
             )?
         };
-        snapshot.street = self.street.clone();
+        snapshot.street = self.street.name.clone();
         if let Some(anchor)=self.funicular.capture_anchor().or_else(||self.ferries.capture_anchor()).or_else(||self.boats.capture_anchor()){snapshot=snapshot.with_funicular_anchor(anchor)?;}
         if self.game.driving
             && self.game.car.two_wheel().is_none()
@@ -6024,7 +6023,7 @@ impl App {
             self.failure = Some(format!("hospital arrival prefix: {e:#}"));
             return;
         }
-        self.street = None;
+        self.street.clear();
         self.game.camera.fresh = true;
         if let Some(stream) = &mut self.streaming {
             stream.invalidate();
@@ -9762,7 +9761,7 @@ impl App {
         let hud_phase = native_cpu_phase("hud_panels");
         let heading = self.hud_heading.format(
             gpu.config.width,
-            self.street.as_ref().map_or(mvp.world.index.area.as_str(), |s| s.name.as_ref()),
+            self.street.name.as_ref().map_or(mvp.world.index.area.as_str(), |s| s.name.as_ref()),
             g.driving.then(|| (c.logical_key(), c.four_wheel().and_then(|v| v.variant.as_ref()).map(|v| v.name.as_str()))),
             self.pause_menu.status().language,
         );
@@ -13905,7 +13904,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         native_follow: native_follow::NativeFollow::new(1).expect("nonzero native camera host"),
         minimap: native_minimap::State::new()?,
         minimap_nearby: sop_world::streaming::NearbyTiles::new(4096)?,
-        street: None,
+        street: Default::default(),
         minimap_error: None,
         follow_error: None,
         presentation_error: None,

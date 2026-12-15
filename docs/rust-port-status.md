@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R596 Keep HUD and saved street names aligned across custody and city transfers (15 Dec 2026)
+
+Source main.ts teleportTo clears the street after scatter. Custody now uses the common on-foot arrival prefix and clears the old name on successful completion. Hospital, Metro and custody holds skip provisional queries. The HUD and save path reuse a successful name or unnamed gap only at identical coordinates and graph revision. Scene and funicular changes invalidate that result. Queued saves retain their own paid string. Strict release Clippy passed, focused native tests 16 passed and one ignored. Live arrival and fresh-save checks remain open.
+
 ## R595 Check finite terrain coverage and current Rapier installation pressure (15 Dec 2026)
 
 The three R590 failures were stale byte expectations. Both clipping paths on six production tiles agreed on layer identities, degenerates, area, oriented area and first moments, with identical nonpartitioned meshes. Test-only historical accounting reproduces the 68,137,456 B northern and 33,548,608 + 3,724,704 B western figures. Current home + north construction is 64,654,208 B. North + northwest still crosses 63 MiB. Western conversion now fits, while northern conversion requires its separate reservation at that boundary. The original six tiles now retain 110,780,000 B plus 4,224 B scene base, below the former 109 MiB threshold. A live 51_60 replacement peaks at 124,075,812 B under the unchanged 125 MiB cap. This exercises replacement pressure, not six steady residents above 109 MiB. No runtime geometry or limit changes. Paired world test passed, native selection 30 passed and one ignored, strict release Clippy passed. No player gate closed.

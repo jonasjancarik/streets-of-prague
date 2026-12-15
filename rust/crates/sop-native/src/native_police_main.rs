@@ -601,7 +601,7 @@ impl App {
                 .city_crowd
                 .as_mut()
                 .context("actual arrest arrival Crowd absent")?;
-            scene.arrive_with_services(
+            let arrived = scene.arrive_with_services(
                 owner,
                 &mut self.game,
                 &stream.navigation,
@@ -617,6 +617,9 @@ impl App {
                         &mut self.medical,&mut self.refuse,self.missions.as_ref(),motion,&mut base)
                 },
             )?;
+            if arrived {
+                self.street.clear();
+            }
         }
         self.input = Default::default();
         self.controlled_appearance = None;
