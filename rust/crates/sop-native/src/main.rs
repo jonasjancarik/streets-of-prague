@@ -405,6 +405,9 @@ struct Options {
     /// Source ?dpr: fix the world pixel ratio for this run, leaving HUD/input alone.
     #[arg(long)]
     dpr:Option<f64>,
+    /// Source ?headingup experiment. Turn the overhead map with the vehicle.
+    #[arg(long,alias="headingup")]
+    heading_up:bool,
     #[arg(long, default_value = "../public/data/ujezd_now")]
     data: String,
     /// Existing explicit address lookup provider; switchable without a rebuild.
@@ -987,6 +990,7 @@ struct App {
     terraces: sop_world::terraces::Terraces,
     birds: sop_core::birds::Birds,
     overhead_zoom: native_overhead_zoom::State,
+    compass: sop_app::overhead_zoom::Compass,
     overhead_zoom_error: Option<native_overhead_zoom::Error>,
     pointer:native_pointer::State,
     transit_card:Option<native_transit_input::Card>,
@@ -1271,6 +1275,7 @@ struct App {
     // could not fit. The normal tick deadline still retries admission.
     pose_credit_wait: bool,
     scripted_queue_poll: native_scripted_batch::QueuePolling,
+    scripted_pad_clock: native_scripted_batch::PadClock,
     injected_stall: bool,
 }
 fn valid_controls(input: &Controls) -> bool {
@@ -2056,6 +2061,7 @@ impl App {
         self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
+        self.scripted_pad_clock.complete();
         self.transit_card=None;
         self.keys.clear();
         self.keyboard_keys.clear();
@@ -7069,6 +7075,7 @@ impl App {
                     camera.target[2] + 0.001,
                 ];
                 camera.up = [0.0, 0.0, -1.0];
+                camera.fov = sop_app::overhead_zoom::OVERHEAD_FOV;
             }
             if mode == "eye" {
                 let bearing = self.options.heading.to_radians();
@@ -9008,6 +9015,10 @@ impl App {
             return;
         }
         use sop_app::overhead_zoom::Subject;
+        let metro_watch=self.metro_trip.trip.is_some();
+        let turning=self.options.heading_up && self.game.view==View::Overhead && !metro_watch
+            && !self.player_air.active() && !self.photo.active();
+        let driving_subject=if turning {Subject::CentredDrive} else {Subject::Drive};
         let overhead = if self.metro_trip.trip.is_some() {
             self.overhead_zoom.detach();
             Ok(())
@@ -9022,7 +9033,7 @@ impl App {
             let w=&self.game.walker;
             let (point,velocity,support,subject)=if self.game.driving {
                 let c=&self.game.car;
-                ([c.x,c.y],[c.vx,c.vy],&self.game.car_support,Subject::Drive(c.speed()))
+                ([c.x,c.y],[c.vx,c.vy],&self.game.car_support,driving_subject(c.speed()))
             } else {
                 let subject=if self.tram_service.driving(){
                     let Some(actual)=self.tram_service.owner.as_ref().and_then(|o|o.ride.actual(&o.service).ok()) else {
@@ -9030,7 +9041,7 @@ impl App {
                         self.camera=previous_camera;
                         return;
                     };
-                    Subject::Drive(actual.speed)
+                    driving_subject(actual.speed)
                 }else if let Some(o)=self.tram_service.owner.as_ref().filter(|o|o.active()){
                     Subject::Tram(o.ride.scale)
                 }else{Subject::Foot};
@@ -9111,6 +9122,13 @@ impl App {
         }
         if self.camera.is_none() {
             return;
+        }
+        if !self.photo.active() && (self.game.view==View::Overhead || metro_watch) {
+            let nose=self.game.driving.then_some(self.game.car.h);
+            match self.compass.advance(turning,nose,camera_dt) {
+                Ok(up)=>self.camera.as_mut().unwrap().up=up,
+                Err(error)=>{self.overhead_zoom_error=Some(error);self.camera=previous_camera;return;}
+            }
         }
         if self.game.driving && self.render_life_size() && self.crash_camera.pending_cut() {
             let key=self.car_key();
@@ -10378,7 +10396,7 @@ impl App {
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true,
                 "haptics":self.haptics.status(self.audio_preferences.haptics()),"rumble":self.pad_device.rumble_status(),
                 "haptics_persistence":self.haptics_receipt.map(|p|format!("{p:?}"))});
-            value["overhead_zoom"] = serde_json::json!({"profile":"native_100m_source_input","factor":self.overhead_zoom.factor(),"height":self.overhead_zoom.height(),"min":0.5,"max":4.0,"normal_height":100.0,"source_camera_parity":false,"error":self.overhead_zoom_error.map(|e|format!("{e:?}"))});
+            value["overhead_zoom"] = serde_json::json!({"profile":"native_100m_source_input","heading_up":self.options.heading_up,"screen_up":self.compass.screen_up(),"factor":self.overhead_zoom.factor(),"height":self.overhead_zoom.height(),"min":0.5,"max":4.0,"normal_height":100.0,"source_camera_parity":false,"error":self.overhead_zoom_error.map(|e|format!("{e:?}"))});
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
             value["taxi_mission"] = self.mission_status();
@@ -10554,6 +10572,7 @@ impl App {
             if let Some(g)=&foot_guard{result["batch"]["product_foot_guard"]=g.receipt();}return result;
         }
         self.physics.set_solve_timing(self.options.scripted&&self.options.diagnostics=="cpu");
+        if pad.is_none(){self.scripted_pad_clock.complete();}
         let explicit_count = count.is_some();
         let count = count.unwrap_or(1);
         if !self.options.scripted {
@@ -10579,7 +10598,8 @@ impl App {
                         error=Some(fault.to_owned());break;
                     }
                     if let Some((raw, focused)) = pad {
-                        self.apply_gamepad(event_loop, raw, focused, dt);
+                        let input_dt=self.scripted_pad_clock.sample(self.scene_epoch,raw,focused,dt);
+                        self.apply_gamepad(event_loop, raw, focused, input_dt);
                     }
                     if self.exit_requested || self.menu_loading || self.startup_pending() {
                         reason = "lifecycle";
@@ -10616,6 +10636,7 @@ impl App {
                     self.maybe_autosave();
                     let phase_at=Instant::now();self.refresh(dt);refresh_wall+=phase_at.elapsed();
                     let phase_at=Instant::now();self.update_audio_frame(dt);audio_wall+=phase_at.elapsed();
+                    self.scripted_pad_clock.complete();
                     completed += 1;
                     if let Some(g)=&mut foot_guard{g.complete();}
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::AfterRefresh){error.get_or_insert_with(||"product Foot guard post-refresh failure".into());break;}
@@ -11247,7 +11268,7 @@ impl App {
             };
             native_follow::overhead_eye_blocked(c,top)
         });
-        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.startup_pending(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
+        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.startup_pending(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
         if let (Some(timing),Some(started))=(status_timing,status_projection_at){timing.projection=Some(started.elapsed());}
         value
     }
@@ -13577,6 +13598,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         last_redraw: None,
         pose_credit_wait: false,
         scripted_queue_poll: Default::default(),
+        scripted_pad_clock: Default::default(),
         injected_stall: false,
         options,
         runtime,
@@ -13596,6 +13618,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         terraces: Default::default(),
         birds: Default::default(),
         overhead_zoom: Default::default(),
+        compass: Default::default(),
         overhead_zoom_error: None,
         pointer:Default::default(),
         transit_card:None,

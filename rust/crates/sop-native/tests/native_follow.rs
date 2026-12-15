@@ -36,6 +36,11 @@ fn metro_watch_uses_actual_overhead_eye_while_street_view_remains_selected() {
     assert!(native_follow::overhead_eye_blocked(c,None));
     assert!(native_follow::overhead_eye_blocked(c,Some(114.)));
     assert!(!native_follow::overhead_eye_blocked(c,Some(22.)));
+    c.up=[-0.8,0.,-0.6];
+    assert!(native_follow::overhead_clearance(View::Eye,true,c));
+    c.up=[0.,1.,0.];
+    assert!(!native_follow::overhead_clearance(View::Eye,true,c));
+    c.up=[0.,0.,-1.];
     c.eye[0]+=0.5;
     assert!(!native_follow::overhead_clearance(View::Eye,true,c));
 }

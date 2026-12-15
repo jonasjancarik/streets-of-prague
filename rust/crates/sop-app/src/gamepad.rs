@@ -40,7 +40,7 @@ const BUTTON_KEYS: [(usize, KeyCode); 11] = [
     (8, KeyCode::KeyT),
     (4, KeyCode::ShiftLeft),
 ];
-#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
 pub struct Raw {
     pub id: usize,
     /// Browser standard axes: +Y points down. Device adapter converts its axes.

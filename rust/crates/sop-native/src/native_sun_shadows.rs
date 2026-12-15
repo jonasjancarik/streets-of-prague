@@ -21,9 +21,10 @@ impl App{
    // Missing requested content holds accepted cubes and the warmup clock.
    if !self.auto_quality_pending()&&stream.probe_interest_ready(self.scene_epoch,view.point,working,&gpu.renderer).unwrap_or(false){packet=packet.with_car_probe(sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),true)?);}
   }
-  // Source retains its overhead screen-up while in street view. Native's
-  // established overhead view is north-up; genuine Photo uses its actual up.
-  let up=if camera.up[0].hypot(camera.up[2])>0.5{[camera.up[0],camera.up[2]]}else{[0.,-1.]};
+  // fitShadow uses the retained overhead orientation in street views too.
+  let up=if self.photo.active() && camera.up[0].hypot(camera.up[2])>0.5 {
+      [camera.up[0],camera.up[2]]
+  } else {self.compass.screen_up()};
   let len=up[0].hypot(up[1]);let [ux,uz]=up.map(|n|n/len);let aspect=extent.aspect64();let tan=(camera.fov.to_radians()*0.5).tan();let (hx,hz)=(view.height*tan*aspect,view.height*tan);
   let mut samples=[0.;9];let mut k=0;for x in [-1.,0.,1.]{for z in [-1.,0.,1.]{let px=view.point[0]+x*hx*-uz+z*hz*ux;let pz= -view.point[1]+x*hx*ux+z*hz*uz;let Some(h)=terrain(px,-pz)else{if let Some(stream)=&self.streaming{stream.set_sun_shadow_interest(self.scene_epoch,&mvp.world.index,sop_render::sun_shadows::Interest::receiver(view.point,view.height,camera.fov,aspect,up))?;}return Ok(packet);};samples[k]=h-ground;k+=1;}}
   let mut input=sop_render::sun_shadows::Input::from_source(CameraUniform::new(camera,aspect as f32),[view.point[0],ground,-view.point[1]],view.height,camera.fov,aspect,up,lighting.offset,samples,self.launched.elapsed().as_secs_f64()*1000.,u64::from(self.scene_epoch)).context("actual Source directional shadow fit")?;

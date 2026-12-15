@@ -272,7 +272,7 @@ impl State {
                 .chain(camera.eye)
                 .all(f64::is_finite)
             || !(5. ..=1500.).contains(&height)
-            || camera.up != [0., 0., -1.]
+            || !sop_app::overhead_zoom::overhead_axis(camera.up)
             || (camera.eye[0] - camera.target[0]).abs() > 1e-6
             || (camera.eye[2] - camera.target[2]).abs() > 0.01
         {

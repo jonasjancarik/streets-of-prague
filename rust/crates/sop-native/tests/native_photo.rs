@@ -19,6 +19,15 @@ fn camera() -> Camera {
     }
 }
 #[test]
+fn photo_accepts_rotated_overhead_only_with_a_valid_horizontal_axis() {
+    for up in [[1.,0.,0.],[-0.8,0.,-0.6],[0.,1.,0.],[0.,0.,0.],[f64::NAN,0.,1.]] {
+        let mut p=State::default();
+        let ok=p.enter(1,Camera{up,..camera()},60.,false).is_ok();
+        assert_eq!(ok,up[0].is_finite() && up[0]!=0.);
+        if ok {assert_eq!(p.wanted().unwrap().heading,0.);}
+    }
+}
+#[test]
 fn photo_restores_source_minute_and_pause_without_importing_or_mutating_gameplay() {
     let mut p = State::default();
     let mut clock = Clock {

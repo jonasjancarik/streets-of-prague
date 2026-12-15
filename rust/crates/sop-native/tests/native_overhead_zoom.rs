@@ -36,6 +36,38 @@ fn flight_height_uses_the_lowest_crossing_only_over_an_obstacle_or_ramp() {
 }
 
 #[test]
+fn heading_up_matches_source_short_arc_pause_and_return_to_north() {
+    use sop_app::overhead_zoom::{Compass,Subject,overhead_axis};
+    let mut compass=Compass::default();
+    assert_eq!(compass.screen_up(),[0.,-1.]);
+    // main.ts heading-up branch on consecutive frames, including a wrap.
+    for (enabled,nose,dt,x,z) in [
+        (true,Some(0.),0.05,0.38268343236508984,-0.9238795325112867),
+        (true,Some(3.13),0.05,-0.09513252477869844,-0.9954646165129277),
+        (true,Some(-3.13),0.05,-0.45025838907799043,-0.8928983049960914),
+        (true,None,0.03,-0.38665017897620135,-0.922226457600123),
+        (false,None,0.05,-0.34042789209217567,-0.9402706260889351),
+        (false,None,0.,-0.34042789209217567,-0.9402706260889351),
+        (false,None,0.4,0.,-1.),
+    ] {
+        let up=compass.advance(enabled,nose,dt).unwrap();
+        assert!(overhead_axis(up));
+        assert!((up[0]-x).abs()<1e-12 && (up[2]-z).abs()<1e-12);
+        assert_eq!([up[0],up[2]],compass.screen_up());
+    }
+    assert!(compass.advance(true,Some(f64::NAN),0.01).is_err());
+    assert_eq!(compass.screen_up(),[0.,-1.]);
+    for (subject,lead) in [(Subject::Drive(10.),0.7),(Subject::CentredDrive(10.),0.1)] {
+        let mut zoom=State::default();
+        zoom.advance_scene(1,subject,[0.;2],[10.,0.],0.05,|_,_|Some(1.)).unwrap();
+        let c=zoom.scene_frame().unwrap();
+        assert_eq!(c.fov,38.);
+        assert!((c.target[0]-2.*lead).abs()<1e-12);
+        assert!((zoom.height()-104.32).abs()<1e-12);
+    }
+}
+
+#[test]
 fn continuous_source_camera_across_a_ride_flight_and_return_to_street() {
     use sop_app::overhead_zoom::Subject::*;
     let mut zoom=State::default();

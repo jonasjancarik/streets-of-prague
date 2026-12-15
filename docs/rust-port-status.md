@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R533 Heading-up and the overhead lens (15 Dec 2026)
+
+Native --heading-up (also --headingup) follows the Source shortest arc with the short driver lead and returns north on foot. The default stays north-up. Street views retain the last overhead shadow orientation. Metro and Photo accept valid rotated map axes. The native overhead lens now matches main.ts at 38° and 100 m nominal height. Eye and chase lenses are unchanged. Recheck overhead visibility, traffic, shadows, gameplay and timing before comparing candidates.
+
+The zoom observer had required the old 55° lens and instant wheel height. It now rejects 55°, verifies the actual axis and near plane, checks the Source spring per batch and retains the original endpoint precision. Identical scripted pad retries spend camera time once per completed tick. Seven TypeScript orientations matched, 35 camera suite and 18 host checks passed, as did observer self-tests and strict native/wasm. Integrated normal overhead, Eye and heading-up review pending.
+
 ## R532 Held horns and tram bells (15 Dec 2026)
 
 Road horns and tram bells now share the Source real-frame cadence. Only an accepted driver press starts the bell, so holding Q as a passenger cannot scare pedestrians after takeover. The current front section supplies the point 14 m ahead and the 10 m radius. The road horn keeps its 8 m reach. A final key release during dialogue stops the effect even when the dialogue consumes gameplay input. Scaled substeps no longer advance the road horn timer independently.

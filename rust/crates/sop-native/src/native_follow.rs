@@ -24,7 +24,7 @@ pub enum Transit<'a> {
 /// so a retained street frame cannot inherit overhead clearance.
 pub fn overhead_clearance(view: View, metro_watch: bool, camera: Camera) -> bool {
     view == View::Overhead || (metro_watch
-        && camera.up == [0., 0., -1.]
+        && sop_app::overhead_zoom::overhead_axis(camera.up)
         && camera.eye[0] == camera.target[0]
         && camera.eye[1] > camera.target[1]
         && camera.eye[2] == camera.target[2] + 0.001)

@@ -16,12 +16,46 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+/// Source main.ts retains spin through street views and free photography.
+/// Metro and aircraft use the slower return to north. A manually driven
+/// tram gets the short lead but only inCar supplies a nose heading.
+#[derive(Clone,Copy,Debug)]
+pub struct Compass {
+    spin:f64,
+    up:[f64;2],
+}
+impl Default for Compass {
+    fn default()->Self {Self{spin:std::f64::consts::FRAC_PI_2,up:[0.,-1.]}}
+}
+impl Compass {
+    pub fn screen_up(self)->[f64;2]{self.up}
+    pub fn advance(&mut self,turning:bool,nose:Option<f64>,dt:f64)->Result<[f64;3],Error>{
+        let north=std::f64::consts::FRAC_PI_2;
+        let target=if turning {nose.unwrap_or(north)} else {north};
+        if !target.is_finite() || !dt.is_finite() || dt<0. {return Err(Error::Input);}
+        let d=target-self.spin;
+        self.spin+=d.sin().atan2(d.cos())*(dt*if turning {5.} else {2.5}).min(1.);
+        self.up=if turning || (self.spin-north).abs()>0.002 {
+            [self.spin.cos(),-self.spin.sin()]
+        }else{[0.,-1.]};
+        Ok([self.up[0],0.,self.up[1]])
+    }
+}
+
+pub const OVERHEAD_FOV:f64=38.;
+
+pub fn overhead_axis([x,y,z]:[f64;3])->bool {
+    y==0. && (x.hypot(z)-1.).abs()<1e-10
+}
+
 /// Source main.ts overhead look-ahead. Bus, taxi and water passengers
 /// share the walker velocity. Only a rail passenger uses the travel scale.
 #[derive(Clone, Copy)]
 pub enum Subject {
     Foot,
     Drive(f64),
+    CentredDrive(f64),
     Tram(f64),
     Helicopter { speed: f64, above_ground: f64 },
 }
@@ -30,6 +64,7 @@ impl Subject {
         let (height, lead) = match self {
             Self::Foot => (BASE * zoom, 0.3),
             Self::Drive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.7),
+            Self::CentredDrive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.1),
             Self::Tram(scale) if (1. ..=12.).contains(&scale) => ((125. + (scale - 1.) * 12.) * zoom, 0.5),
             Self::Helicopter { speed, above_ground } if speed.is_finite() && speed >= 0. =>
                 ((130. + speed * 2.5) * zoom + above_ground, 0.7),
@@ -202,7 +237,7 @@ impl State {
             eye: [x,z + height,-y + 0.001],
             target: [x,z,-y],
             up: [0.,0.,-1.],
-            fov: 55.,
+            fov: OVERHEAD_FOV,
             near: 1.,
         })
     }

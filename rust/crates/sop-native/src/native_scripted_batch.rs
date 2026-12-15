@@ -1,5 +1,19 @@
 //! Scripted receipt selection and silent scheduling; dt/count/readiness stay in Main.
 use std::time::Duration;
+/// A blocked pad_step already polled the input before its support check.
+/// Poll an identical retry with zero elapsed time so a release still works
+/// but neither camera travel nor menu repeat gets an extra frame.
+#[derive(Default)]
+pub struct PadClock(Option<(u32,sop_app::gamepad::Raw,bool,f64)>);
+impl PadClock {
+    pub fn sample(&mut self,epoch:u32,raw:Option<sop_app::gamepad::Raw>,focused:bool,dt:f64)->f64{
+        let current=raw.map(|sample|(epoch,sample,focused,dt));
+        let retry=current.is_some() && self.0==current;
+        self.0=current;
+        if retry {0.} else {dt}
+    }
+    pub fn complete(&mut self){self.0=None;}
+}
 /// Internal Status phases, measured only when the scripted caller requests it.
 /// None means an early refusal returned before that phase actually ran.
 #[derive(Default)]
@@ -43,6 +57,26 @@ pub fn presentation_settled(started:bool,lifecycle_pending:bool,required_missing
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn held_pad_retries_advance_the_lens_once_per_completed_tick() {
+        use sop_app::gamepad::{Raw,State};
+        let mut clock=PadClock::default();
+        let mut pad=State::default();
+        let raw=Some(Raw{axes:[0.,0.,0.,1.],..Default::default()});
+        let mut zoom=1.;
+        for retries in [0,4,0,9] {
+            for _ in 0..=retries {
+                zoom*=pad.poll(raw,true,false,false,clock.sample(3,raw,true,1./60.)).zoom;
+            }
+            clock.complete();
+        }
+        assert!((zoom-0.08f64.exp()).abs()<1e-12);
+        assert_eq!(clock.sample(3,raw,true,0.01),0.01);
+        assert_eq!(clock.sample(3,raw,true,0.01),0.);
+        assert_eq!(clock.sample(4,raw,true,0.01),0.01);
+        assert_eq!(clock.sample(4,raw,false,0.01),0.01);
+        assert_eq!(clock.sample(4,None,false,0.01),0.01);
+    }
     #[test]
     fn submitted_queue_poll_keeps_unsubmitted_recovery_and_baseline_redraw(){
         assert!(queue_poll_only(true,true,true,true,false,false));
