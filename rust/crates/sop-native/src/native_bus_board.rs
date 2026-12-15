@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use sop_core::{buses::Line, city_identity::CityActorId, traffic::Traffic};
 use sop_world::timetables::buses::{StopLine, Stops};
 use std::sync::Arc;
+use sop_core::trams::board::BoardClock;
 #[derive(Clone, Copy, Debug)]
 pub struct Due {
     pub id: CityActorId,
@@ -19,7 +20,8 @@ pub struct Board {
     pub selected: Option<usize>,
     pub due: Vec<Due>,
     pub ways: Vec<StopLine>,
-    elapsed: f64,
+    clock: BoardClock,
+    keep: Option<usize>,
     send_left: f64,
     spots: Vec<usize>,
 }
@@ -29,10 +31,25 @@ impl Board {
             selected: None,
             due: Vec::with_capacity(1024),
             ways: Vec::with_capacity(8192),
-            elapsed: 0.,
+            clock: BoardClock::default(),
+            keep: None,
             send_left: 0.,
             spots: Vec::with_capacity(8192),
         }
+    }
+    fn send_due(&mut self) -> bool {
+        self.send_left -= BoardClock::PERIOD;
+        if self.send_left > 0. || self.due.iter().any(|d| d.mine) {
+            return false;
+        }
+        self.send_left = 3.;
+        true
+    }
+    pub fn clear_arrival(&mut self) {
+        self.selected = None;
+        self.keep = None;
+        self.due.clear();
+        self.ways.clear();
     }
     /// Returns the actual Source send opportunity. Caller performs at most four
     /// ordinary selections from ways; pending input preparation retains that exact
@@ -62,18 +79,16 @@ impl Board {
             dt.is_finite() && (0. ..=0.25).contains(&dt) && me.into_iter().all(f64::is_finite),
             "bus board actual frame"
         );
-        self.elapsed += dt;
-        if self.elapsed < 0.25 {
+        if !self.clock.sample(dt) {
             return Ok(false);
         }
-        let elapsed = self.elapsed;
-        self.elapsed = 0.;
         self.ways.clear();
-        self.selected = if eligible {
-            stops.at(me[0], me[1], self.selected)
-        } else {
-            None
-        };
+        // main.ts retains busStop while a tram platform or another mode
+        // owns the board. Only a new BusStops.at lookup changes that sign.
+        if eligible {
+            self.keep = stops.at(me[0], me[1], self.keep);
+        }
+        self.selected = if eligible { self.keep } else { None };
         self.due.clear();
         let Some(selected) = self.selected else {
             return Ok(false);
@@ -83,9 +98,7 @@ impl Board {
             .get(selected)
             .context("actual selected bus sign")?;
         self.collect_due(selected, stops, lines, traffic, route_of, now, scheduled)?;
-        self.send_left -= elapsed;
-        if !self.due.iter().any(|d| d.mine) && self.send_left <= 0. {
-            self.send_left = 3.;
+        if self.send_due() {
             for c in &sign.lines {
                 let line = lines.get(c.line).context("actual bus waiting line")?;
                 if line
@@ -201,5 +214,42 @@ impl Board {
         self.due
             .sort_unstable_by(|a, b| a.eta.total_cmp(&b.eta).then(a.order.cmp(&b.order)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn first_sample_and_retry_frames_match_stop_board_and_bus_stops() {
+        for (dt, every) in [(1./60., 16), (1./30., 8), (0.1, 3), (0.25, 1)] {
+            let mut board = Board::new();
+            for frame in 0..=every * 24 {
+                let sample = board.clock.sample(dt);
+                assert_eq!(sample, frame % every == 0);
+                if sample {
+                    assert_eq!(board.send_due(), frame % (12 * every) == 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_bus_to_this_side_prevents_another_dispatch() {
+        use sop_core::{city_identity::CityIds, network::DriveGraph};
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut board = Board::new();
+        board.due.push(Due { id: lease.id(), route: 0, eta: 25., here: false,
+            mine: true, scheduled: None, late: None, order: 0 });
+        assert!(!board.send_due());
+        board.due[0].mine = false;
+        assert!(board.send_due());
+        assert!(!board.send_due());
+        board.keep = Some(3);
+        board.clear_arrival();
+        assert_eq!(board.keep, None);
+        assert!(board.due.is_empty());
     }
 }

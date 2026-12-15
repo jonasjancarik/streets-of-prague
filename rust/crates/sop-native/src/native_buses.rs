@@ -344,8 +344,7 @@ impl State {
             pilot.cancel_pending();
         }
         self.pending = None;
-        self.board.selected = None;
-        self.board.due.clear();
+        self.board.clear_arrival();
         self.hold = None;
     }
     pub fn reap(&mut self, t: &NativeTraffic, m: &NativeMotion, owned:Option<CityActorId>) {

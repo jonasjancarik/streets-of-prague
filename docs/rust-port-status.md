@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R529 Platform timing and passenger controls (15 Dec 2026)
+
+Source StopBoard samples immediately, including at a bus sign, and passes exactly 0.25 s per visible bus sample. Corrected the accumulating native timer and retained the last bus sign across temporary tram priority. Tram platform lettering now survives an empty departure list. The TypeScript update and due functions yielded send opportunities at frames 0/192/384 at 60 Hz and 0/96/192 at 30 Hz. Tests also cover slower rates and opposite-side arrivals.
+
+A street stick walk now releases accelerated waiting without consuming camera turn. Active aircraft and other rides no longer select ground platforms. Passenger selection accepts keyboard navigation repeats and suppresses duplicate mixed-device releases. Taxi menu keys cannot become held locomotion through repeat. Native and wasm strict checks, 44 focused native tests with the actual tram bank and the Hájová PID graph across clock seek passed. Live routes, pad and ordinary shift still pending.
+
 ## R528 Fleet detail and responder state (15 Dec 2026)
 
 Dedicated lorries, refuse vehicles, fire engines and buses now follow CarPool's quality reach, 24 m player minimum and 15% exit band. Ambulances retain their separate detailed renderKey rule. Models from above use the current ground-centred lens. A stopped service or player vehicle keeps its lights independently of visible crew or solver activity. A displaced police roadblock stays loose until release. A burnt fire engine retains its verified city identity, wheel history and dents.

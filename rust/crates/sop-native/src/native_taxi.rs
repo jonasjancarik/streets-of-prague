@@ -984,6 +984,23 @@ impl State {
 mod tests {
     use super::*;
     #[test]
+    fn list_navigation_wraps_without_booking_or_walking() {
+        for (phase, count) in [(Phase::Menu, 3), (Phase::Riding, 10)] {
+            let mut state = State { phase, ..Default::default() };
+            for i in 1..=count * 2 {
+                assert!(state.choice(KeyCode::ArrowDown));
+                assert_eq!(state.selected, i % count);
+                assert!(state.pending.is_none());
+            }
+            assert!(state.choice(KeyCode::ArrowUp));
+            assert_eq!(state.selected, count - 1);
+            assert!(!state.choice(KeyCode::KeyW));
+            assert!(state.choice(KeyCode::Space));
+            assert!(state.pending.is_some());
+        }
+    }
+
+    #[test]
     fn closing_a_booking_keeps_the_beacon_phase_and_separates_notes_from_fares() {
         let mut state=State { phase:Phase::Riding,marker_clock:4.25,scale:6.,metres:250.,..Default::default() };
         for note in [Notice::Arrived,Notice::None,Notice::Crash,Notice::Broke,Notice::Cancelled] {

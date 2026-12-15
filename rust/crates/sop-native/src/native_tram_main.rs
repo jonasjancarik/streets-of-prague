@@ -390,7 +390,7 @@ impl State {
                 self.rows[1].push(c)
             }
             use crate::native_bus_hud::departure;
-            if o.board.rows().iter().any(|r| r.lettered) && let Some(p) = &h.platform {
+            if o.board.lettered() && let Some(p) = &h.platform {
                 self.rows[1].push_str(" · ");
                 self.rows[1].extend(p.chars().take(6));
             }
@@ -494,15 +494,14 @@ impl App {
             // main.ts samples Coming before taxi.update can board, cancel
             // or reach the kerb. A retained world prefix never samples twice.
             let coming = self.taxi.coming();
+            let movement = crate::native_transit_input::wait_movement(
+                &self.game, self.input, self.transit_on_foot(),
+            );
             let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt})?;
             if self.taxi.preparing(){self.tram_service.hold=Some("taxi_spawn_support");return Ok(false);}
             let stream=self.streaming.as_ref().unwrap();
             let world=GroundView::new(&self.mvp.as_ref().unwrap().world,Some(stream));
-            let eligible = !self.taxi.riding() && !self.game.driving
-                && !self.game.boarding.active()
-                && !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()||self.boats.active())
-                && self.game.walker.flight.is_none()
-                && self.game.walker_support.level != Some(sop_core::support::ROOFTOP);
+            let eligible = self.platform_eligible();
             let dt = if self.game.paused { 0. } else { real_dt };
             let tram_steps=if let Some(owner)=self.tram_service.owner.as_mut(){
             owner.board.update(
@@ -528,7 +527,7 @@ impl App {
                 self.input.handbrake, self.keys.contains(&KeyCode::Space), self.game.walker.flight.is_some(),
             );
             let (scale, waiting) = crate::native_transit_input::wait_frame(
-                self.tram_service.wait_scale, dt, board_eta, coming, held, self.input.throttle,
+                self.tram_service.wait_scale, dt, board_eta, coming, held, movement,
             );
             // Source freezes this decision across all substeps, including
             // when a held world prefix outlives the original Space press.

@@ -22,13 +22,28 @@ pub struct Due {
     pub lettered: bool,
     order: usize,
 }
+/// StopBoard.update samples immediately and restarts its quarter-second
+/// countdown on each sample. BusStops.due receives a fixed 0.25 per visit.
+#[derive(Default)]
+pub struct BoardClock(f64);
+impl BoardClock {
+    pub const PERIOD: f64 = 0.25;
+    pub fn sample(&mut self, dt: f64) -> bool {
+        self.0 -= dt;
+        if self.0 > 0. { return false; }
+        self.0 = Self::PERIOD;
+        true
+    }
+}
+
 pub struct Board {
     lines: Vec<Arc<Line>>,
     spatial: Vec<usize>,
     spots: Vec<Spot>,
     rows: Vec<Due>,
     selected: Option<usize>,
-    left: f64,
+    clock: BoardClock,
+    lettered: bool,
     pub mine: f64,
     pub next: f64,
     _memory: GraphMemory,
@@ -91,7 +106,8 @@ impl Board {
             spots,
             rows: Vec::with_capacity(MAX_TRAMS),
             selected: None,
-            left: 0.,
+            clock: BoardClock::default(),
+            lettered: false,
             mine: f64::INFINITY,
             next: f64::INFINITY,
             _memory: memory,
@@ -134,11 +150,10 @@ impl Board {
         {
             return Err(NetworkError::Invalid("tram actual board owner/frame"));
         }
-        self.left -= dt;
-        if self.left > 0. {
+        if !self.clock.sample(dt) {
             return Ok(());
         }
-        self.left = 0.25;
+        self.lettered = false;
         let mut at = None;
         let mut distance = f64::INFINITY;
         if eligible {
@@ -167,6 +182,7 @@ impl Board {
             }
         });
         let lettered = chosen.platform.is_some() && !undefined && different;
+        self.lettered = lettered;
         // Source near traversal and vehicle order precede stable ETA sorting. The
         // smallest ETA per actual object gives exactly Source's sort-then-dedup result.
         let mut rows: [Option<Due>; MAX_TRAMS] = [None; MAX_TRAMS];
@@ -227,6 +243,10 @@ impl Board {
             let s = &self.spots[i];
             (s.halt, &self.lines[s.route].halts[s.halt])
         })
+    }
+    /// Platform identity belongs to the stop, even outside the ETA horizon.
+    pub fn lettered(&self) -> bool {
+        self.lettered
     }
     pub fn selected_route(&self) -> Option<usize> {
         self.selected.map(|i| self.spots[i].route)

@@ -8397,7 +8397,16 @@ impl App {
         // Menus, Metro and dialogue retain Enter. In live gameplay Source
         // sends both Enter and E through the same interaction priority.
         let action_key=if key==KeyCode::Enter { KeyCode::KeyE } else { key };
-        if action_key!=KeyCode::KeyE && state==ElementState::Pressed && !repeat && self.taxi_key(action_key){return;}
+        let repeat_stop = repeat && state == ElementState::Pressed
+            && native_transit_input::repeat_stop(key, held_elsewhere, from_pad);
+        if action_key != KeyCode::KeyE && state == ElementState::Pressed
+            && (!repeat || repeat_stop && matches!(key, KeyCode::ArrowUp | KeyCode::ArrowDown))
+            && self.taxi_key(action_key) {
+            return;
+        }
+        // A consumed press (for example Space confirming a destination)
+        // cannot become a fresh held movement key on a repeat or pad release.
+        if repeat && !self.keys.contains(&key) { return; }
         if state == ElementState::Pressed {
             self.keys.insert(key);
         } else {
@@ -8406,6 +8415,17 @@ impl App {
         self.key_controls();
         if self.streaming.is_some() && key == KeyCode::KeyQ && state == ElementState::Released {
             self.horn_input(false);
+        }
+        if repeat_stop && !self.game.paused && self.tram_service.takeover.is_none() {
+            let result = if self.bus_active() {
+                self.bus_key(key)
+            } else if self.tram_service.active() && !self.tram_service.driving() {
+                self.tram_key(key)
+            } else {
+                return;
+            };
+            if let Err(error) = result { tracing::warn!(%error, "passenger stop selection unavailable"); }
+            return;
         }
         if state == ElementState::Pressed && !repeat {
             let key=action_key;
@@ -8450,7 +8470,8 @@ impl App {
                         self.audio_gesture();
                     }
                 }
-                KeyCode::Space if !self.game.driving && !self.game.paused && !self.taxi.coming() => self.input.jump = true,
+                KeyCode::Space if !self.game.driving && !self.game.paused && !self.player_air.active()
+                    && (self.game.walker.flight.is_some() || !self.taxi.coming()) => self.input.jump = true,
                 KeyCode::Escape => self.request_exit(event_loop),
                 KeyCode::F5 => self.manual_save_key(),
                 KeyCode::KeyP => self.game.paused = !self.game.paused,

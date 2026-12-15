@@ -430,6 +430,7 @@ impl App {
             self.bus_alight()?;
             if service_lost&&!self.bus_service.active(){self.ticket_notice.bus_lost(self.pause_menu.status().language);}
         }
+        let eligible = !was_active && !tram_priority && self.platform_eligible();
         let (Some(owner), Some(traffic), Some(stream), Some(mvp), Some(gpu)) = (
             &mut self.bus_service.owner,
             &mut self.city_traffic,
@@ -440,13 +441,6 @@ impl App {
             return Ok(None);
         };
         let world = GroundView::new(&mvp.world, Some(stream));
-        let eligible = !self.taxi.riding() && !was_active
-            && !self.game.driving
-            && !self.game.boarding.active()
-            && !owner.active()
-            && !tram_priority
-            && self.game.walker.flight.is_none()
-            && self.game.walker_support.level != Some(sop_core::support::ROOFTOP);
         if let Some(prepared) = &self.departures.prepared {
             let send = owner.update_board(
                 dt,

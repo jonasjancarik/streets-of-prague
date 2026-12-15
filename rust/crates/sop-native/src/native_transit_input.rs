@@ -7,6 +7,36 @@ pub fn wait_held(brake: bool, space: bool, flight: bool) -> bool {
 
 pub use crate::native_bus_passenger::wait_frame;
 
+/// main.ts projects a street walker's stick before checking whether holding
+/// Space can speed up the world. Read the intent without consuming camera turn.
+pub fn wait_movement(game: &sop_core::play::Game, input: sop_core::driving::Controls, foot: bool) -> f64 {
+    if foot && input.aim.is_some() {
+        game.foot_intent(input).0.throttle
+    } else {
+        input.throttle
+    }
+}
+
+impl crate::App {
+    pub(super) fn transit_on_foot(&self) -> bool {
+        !self.game.driving && !self.player_air.active() && !self.tram_service.active()
+            && !self.bus_service.active() && !self.taxi.riding() && !self.funicular.active()
+            && !self.ferries.active() && !self.boats.active()
+    }
+
+    pub(super) fn platform_eligible(&self) -> bool {
+        self.transit_on_foot() && !self.game.boarding.active()
+            && self.game.walker.flight.is_none()
+            && self.game.walker_support.level != Some(sop_core::support::ROOFTOP)
+    }
+}
+
+/// A mixed-device release is represented as a retained press by the key
+/// merger. Only an actual OS key repeat can move a passenger selection again.
+pub fn repeat_stop(key: KeyCode, held_elsewhere: bool, from_pad: bool) -> bool {
+    !held_elsewhere && !from_pad && stop_step(key).is_some()
+}
+
 pub fn stop_step(key: KeyCode) -> Option<i32> {
     match key {
         KeyCode::KeyW | KeyCode::ArrowUp => Some(-1),
@@ -148,6 +178,42 @@ mod tests {
 
     fn wait_scale(previous: f64, dt: f64, eta: Option<f64>, coming: bool, held: bool, movement: f64) -> f64 {
         wait_frame(previous, dt, eta, coming, held, movement).0
+    }
+
+    #[test]
+    fn street_stick_walk_releases_fast_wait_before_world_steps() {
+        use sop_core::play::{Game, View};
+        let mut game = Game::default();
+        game.orbit_yaw = 0.4;
+        let mut pad = State::default();
+        for y in [-1., -0.5, 0.5, 1.] {
+            let frame = pad.poll(Some(Raw { axes: [0., y, 0., 0.], buttons: 1, ..Default::default() }),
+                true, Context::Gameplay, true, 1./60.);
+            let input = frame.controls;
+            assert_eq!(input.throttle, 0.);
+            for view in [View::Eye, View::Third, View::Overhead] {
+                game.view = view;
+                let movement = wait_movement(&game, input, true);
+                for (eta, coming) in [(Some(12.), false), (None, true)] {
+                    let (_, waiting) = wait_frame(1., 1./60., eta, coming, true, movement);
+                    assert_eq!(waiting, view == View::Overhead);
+                }
+                assert_eq!(wait_movement(&game, input, false), input.throttle);
+                assert_eq!(game.orbit_yaw, 0.4);
+            }
+        }
+    }
+
+    #[test]
+    fn passenger_repeats_are_navigation_only() {
+        for key in [KeyCode::KeyW, KeyCode::KeyS, KeyCode::ArrowUp, KeyCode::ArrowDown] {
+            assert!(repeat_stop(key, false, false));
+            assert!(!repeat_stop(key, true, false));
+            assert!(!repeat_stop(key, false, true));
+        }
+        for key in [KeyCode::KeyE, KeyCode::Space, KeyCode::KeyB, KeyCode::Digit1, KeyCode::KeyF] {
+            assert!(!repeat_stop(key, false, false));
+        }
     }
 
     #[test]
