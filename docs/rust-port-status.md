@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R695 Promote R694 and retain prepared tiles through the initial resume (15 Dec 2026)
+
+Promoted R694 748113606 opt3 00e08079 through native-playable-build.json, retaining R666. Full production DX12. In r694-playable-batch, High and Auto rainy Lidická at 960×640 Immediate averaged 113.20/91.57 FPS, p95 12.34/13.96 ms, 59.30/59.27 completed ticks per second (nearby CPU 17.77/17.55 ms per tick). Physical cars peaked at 58/59, parking at 24/24 with two handle changes in 461 comparisons each. R666 early parking waits 540/547 ms fell to 91/90 ms. First physics 26.96/19.83 s vs 27.54/19.32 s, first tick 326/349 ms. Eight tile hits each but seven repeated builds remain. The initial candidate auto write set menu_loading and discarded staged work. R695 keeps those loans for the same unpublished scene only. Actual cache refund, manual replacement, pressure, expiry and worker checks pass (37), strict native clean. Recheck reuse in the next build.
+
+R2 receipts 1797374002947-18512 wet walking, driving, interaction, street save click at unchanged tick, menu and fresh restore, 1797374112296-11796 Ultra wet and snow recovery (hard car lighting persists), 1797374255899-30252 summer guide, recovery, departure, gradual rain and fresh load. Eye and overhead show the same red canopy, guide 1139:1 at 2.90 m, no sheltered proof. Walk 1604 ticks in 242 batches and 27.12 s vs R666 1743 in 1743 and 117.32 s. Whole run 133.71 vs 219.52 s including extra weather now. Different encounters and contact mutations (10 vs 7 at held Eye) preclude equivalence. Prior blockage and taxi timeout remain open.
+
+Ordinary Windows attempt 4 used Return, F11, real pointer edits 55→56 and 100→105 (Stored), F11, F5 and Alt+F4. Source accepted both manual and exit saves at 127069.38 and 127085.33. All seven city and ordinary processes exited cleanly. Eye mouse delta scaling, full audio, platform, persistence and performance gates remain open.
+
 ## R694 Present recovery and arrest alerts on the completed frame (15 Dec 2026)
 
 Wire the Source 3.5 s Wasted and Busted alerts through actual fatal injury and successful arrest, including the inspector’s existing paid amount (zero distinct from no fine). No new deductions or recovery draws. District sampling now follows banner expiry on completed unscaled frames, before satnav. Held retries and redraws no longer advance the title clock. A separate six-second job card cannot postpone the next district.

@@ -12294,7 +12294,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::PhysicsCookFailed(key,error) => {self.physics.worker_failed(key,error);}
             Event::ColdDonor(done) => {
-                let pending=self.startup_pending()&&!self.exit_requested&&!self.suspended&&!self.menu_loading;
+                let pending=self.startup_pending()&&!self.exit_requested&&!self.suspended&&!self.occluded;
                 if let Some(stream)=&mut self.streaming {stream.complete_donor(done,pending);}
             }
             Event::StreamPhysicsTile(done) => {
@@ -13420,7 +13420,8 @@ impl ApplicationHandler<Event> for App {
         if self.failure.is_some() { event_loop.exit(); return; }
         let startup_pending = self.startup_pending();
         if let Some(stream) = &mut self.streaming {
-            if self.exit_requested || self.suspended || self.menu_loading || self.occluded {
+            if self.exit_requested || self.suspended || self.occluded
+                || streaming::replacing_live_scene(self.menu_loading, startup_pending) {
                 stream.release_donors();
             } else if !startup_pending {
                 stream.handoff_donors(Instant::now());

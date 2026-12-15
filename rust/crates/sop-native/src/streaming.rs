@@ -39,6 +39,12 @@ mod worker_pool;
 mod support_residency;
 mod service_support;
 mod cold_donors;
+
+// Initial resume also uses the menu writer. Its population and auto write
+// belong to the same unpublished scene, including its prepaid tile loans.
+pub(super) fn replacing_live_scene(loading: bool, startup_pending: bool) -> bool {
+    loading && !startup_pending
+}
 pub(crate) use cold_donors::Finished as ColdDonor;
 pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 

@@ -274,7 +274,7 @@ mod tests {
             ..Default::default()
         };
         let start = Instant::now();
-        for i in 0..7 {
+        for i in 0..8 {
             donors.active = true;
             donors.handoff = None;
             let tile = build();
@@ -294,6 +294,22 @@ mod tests {
             }));
             assert_eq!(cache.counts().collision_ready, 0);
             donors.wanted[0] = Some(TileId(53, 55));
+            // Exercise the same staged loan through initial resume, the
+            // auto write, publication and (separately) a manual reload.
+            for (loading, startup) in [(false, true), (true, true), (false, false)] {
+                if super::super::replacing_live_scene(loading, startup) {
+                    donors.clear();
+                }
+                assert!(donors.staged[0].is_some());
+            }
+            if i == 7 {
+                if super::super::replacing_live_scene(true, false) {
+                    donors.clear();
+                }
+                assert!(!donors.active);
+                assert_eq!(cache.counts().cpu_bytes, 0);
+                continue;
+            }
             donors.handoff(start, true);
             assert!(!donors.more());
             assert!(cache.counts().cpu_bytes >= bytes);
