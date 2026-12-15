@@ -84,7 +84,13 @@ pub struct Import {
     pub summary: Summary,
 }
 impl Import {
+    #[cfg(test)]
     pub fn read(path: &Path, index: &MapIndex, paint: &str, lang: Lang) -> Result<Self, Error> {
+        Self::read_with_police_backend(path, index, paint, lang, false, false)
+    }
+    pub fn read_with_police_backend(
+        path: &Path, index: &MapIndex, paint: &str, lang: Lang, police: bool, r2: bool,
+    ) -> Result<Self, Error> {
         let raw = read_file(path)?;
         let data = decode(&raw)?;
         drop(raw);
@@ -96,7 +102,10 @@ impl Import {
         if Coverage::new(index).at(resume.plan.target).is_none() {
             return Err(Error::Unsupported);
         }
-        resume.qualify(paint).map_err(|_| Error::Unsupported)?;
+        // Match ordinary Load. Only the resume plan clamps Source heat.
+        // The confirmed manual slot retains the complete original save.
+        resume.with_police(police).with_r2_police(r2)
+            .qualify(paint).map_err(|_| Error::Unsupported)?;
         let summary = Formatting::with_language(lang).describe(&data);
         Ok(Self { data, summary })
     }

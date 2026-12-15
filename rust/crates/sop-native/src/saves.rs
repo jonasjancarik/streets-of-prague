@@ -577,4 +577,4 @@ impl WriteJob {
 
 #[cfg(test)]
 #[path = "saves/tests.rs"]
-mod tests;
+pub(crate) mod tests;

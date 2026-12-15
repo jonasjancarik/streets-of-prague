@@ -41,9 +41,11 @@ pub fn text(lang: Lang, en: &str) -> &str {
         return en;
     }
     match en {
-        "R REFRESH - E EXPORT - DROP JSON TO IMPORT" => {
-            "R obnovit - E export - přetáhni JSON pro import"
+        "R REFRESH - E EXPORT - I IMPORT OR DROP JSON" => {
+            "R obnovit - E export - I import nebo vlož JSON"
         }
+        "PICKER UNAVAILABLE - DROP JSON TO IMPORT" => "Nelze otevřít výběr souboru - přetáhni JSON",
+        "IMPORT" => "IMPORT",
         // Existing source concepts/labels; native keyboard hints stay explicit.
         "RESUME" => "Pokračovat",
         "SAVE GAME" => "Uložit hru",

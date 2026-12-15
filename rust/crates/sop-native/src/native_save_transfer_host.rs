@@ -198,6 +198,8 @@ impl State {
         index: Arc<MapIndex>,
         paint: String,
         lang: Lang,
+        police: bool,
+        police_r2: bool,
         epoch: u32,
         profile: PathBuf,
         runtime: &Handle,
@@ -218,7 +220,7 @@ impl State {
             context,
             Kind::ImportRead,
             runtime,
-            move || Payload::ImportRead(Import::read(&path, &index, &paint, lang)),
+            move || Payload::ImportRead(Import::read_with_police_backend(&path, &index, &paint, lang, police, police_r2)),
             complete,
         );
         Ok(())

@@ -302,6 +302,7 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
             "D" => KeyCode::KeyD,
             "R" => KeyCode::KeyR,
             "E" => KeyCode::KeyE,
+            "I" if line.contains(" - I import") || line.contains(" - I IMPORT") => KeyCode::KeyI,
             "C" => KeyCode::KeyC,
             "W" => KeyCode::KeyW,
             "U" => KeyCode::KeyU,
@@ -1398,5 +1399,9 @@ mod tests {
         );
         assert_eq!(shortcut("B ZKONTROLOVAT A ODESLAT", 0), Some(KeyCode::KeyB));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
+        for line in ["R REFRESH - E EXPORT - I IMPORT OR DROP JSON", "R obnovit - E export - I import nebo vlož JSON"] {
+            assert_eq!(shortcut(line, line.chars().count()-1), Some(KeyCode::KeyI));
+            assert_eq!(shortcut(line, 16), Some(KeyCode::KeyE));
+        }
     }
 }

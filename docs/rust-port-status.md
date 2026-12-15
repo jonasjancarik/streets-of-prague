@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R649 Open save files from Saved Games and retain supported police heat (15 Dec 2026)
+
+Saved Games now offers I, pointer and controller Import, including with zero slots. Existing file drop and scripted explicit paths remain. A picker selection goes through the same bounded read, area and backend checks, preview, confirm and manual-only no-replace transaction. Windows uses a live owned Open dialog. Save export, Photo and feedback share the selector. macOS uses the system chooser through osascript and Linux tries installed Zenity then KDialog on absence. No helper installation, automatic destination or external submission. Linux requires one helper for a picker. Real dialogs and platform focus handling remain unverified.
+
+Source main.ts saves heat and clamps on restore. Native manual load had police capability flags while import omitted both. Import now checks the same active profile. Heat 0.5, 40 and 42.5 round-tripped unchanged, with the last resuming at 40 and disabled police still refusing. Moved the combined ticket purchase round-trip invocation to the host test so standalone save tests need no HUD. Strict native passed, focused runs 36 then 28 and standalone panel 20 passed. Standalone host initially hit Windows access denied replacing one scratch fixture under sandbox. Same executable outside it passed all 72 ordinary checks. Staged Jiráskův most quay restore passed separately. Real transfer and fresh-process verification remain.
+
 ## R648 Give resident parking work a turn before Auto expands the street view (15 Dec 2026)
 
 Both R626 and R642 Auto paused about 0.89 s at the initial upshift. R642 started 49_57 and 50_58 just after step 435. Two World workers ran about 0.48 s while live parking needed the same lane. Seven of the next eight homes were already resident. On an automatic street expansion, only pages newly appended by that candidate now yield for up to two 60 Hz intervals. A joined current home renews the opportunity until parking publishes. No extra worker, changed membership or early readiness. Prior demand, capture, CPU support, constructors and paid retries keep priority. Recheck timing, eight homes and Ultra publication on matched Auto alongside fixed High.

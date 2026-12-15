@@ -24,6 +24,26 @@ fn catalog(n: usize) -> Catalog {
     }
 }
 #[test]
+fn import_from_an_empty_profile_still_requires_idle_enabled_panel() {
+    for lang in [Lang::En, Lang::Cs] {
+        let mut panel = Panel::default();
+        panel.open();
+        panel.set_language(lang);
+        panel.install(catalog(0));
+        let now = Duration::ZERO;
+        assert!(panel.rows(idle(), now)[12].contains(" - I "));
+        panel.controller_input(Key::Right, idle(), now);
+        assert!(panel.rows(idle(), now)[13].contains("(IMPORT)"));
+        for blocked in [Snapshot { enabled: false, ..idle() }, Snapshot { operation: Operation::Saving, ..idle() }] {
+            assert_eq!(panel.controller_input(Key::Activate, blocked, now), Action::Consumed);
+        }
+        assert_eq!(panel.controller_input(Key::Activate, idle(), now), Action::Import);
+        assert!(!panel.status().confirming);
+        panel.dismiss();
+        assert_eq!(panel.controller_input(Key::Activate, idle(), now), Action::Consumed);
+    }
+}
+#[test]
 fn controller_refresh_keeps_the_highlight_and_action_in_sync() {
     let mut panel = Panel::default();
     panel.open();
@@ -138,6 +158,8 @@ fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
         Action::Refresh
     );
     panel.controller_input(Key::Right, idle(), now);
+    assert_eq!(panel.controller_input(Key::Activate, idle(), now), Action::Import);
+    panel.controller_input(Key::Right, idle(), now);
     panel.controller_input(Key::Activate, idle(), now);
     panel.controller_input(Key::Right, idle(), now);
     assert!(!panel.status().confirming, "changing control disarms Load");
@@ -146,6 +168,8 @@ fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
     panel.install(unreadable);
     panel.controller_input(Key::Right, idle(), now);
     assert_eq!(panel.status().controller_control, Some(Control::Refresh));
+    panel.controller_input(Key::Right, idle(), now);
+    assert_eq!(panel.status().controller_control, Some(Control::Import));
     panel.controller_input(Key::Right, idle(), now);
     assert_eq!(panel.status().controller_control, Some(Control::Delete));
     for lang in [Lang::En, Lang::Cs] {
@@ -173,6 +197,9 @@ fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
     assert!(!panel.is_open());
     panel.open();
     panel.install(catalog(0));
+    panel.controller_input(Key::Left, idle(), now);
+    assert_eq!(panel.status().controller_control, Some(Control::Import));
+    assert_eq!(panel.controller_input(Key::Activate, idle(), now), Action::Import);
     panel.controller_input(Key::Left, idle(), now);
     assert_eq!(panel.status().controller_control, Some(Control::Refresh));
     assert_eq!(
@@ -302,6 +329,7 @@ fn czech_catalog_and_failed_scan_keep_language_without_changing_slot_commands() 
         Notice::WriteFailed,
         Notice::Unsupported,
         Notice::NoSave,
+        Notice::PickerFailed,
     ] {
         p.report(notice);
         assert!(
@@ -503,6 +531,7 @@ fn cached_rows_distinguish_missing_partial_and_error_and_busy_cannot_deliver_act
         Notice::WriteFailed,
         Notice::Unsupported,
         Notice::NoSave,
+        Notice::PickerFailed,
     ] {
         p.report(notice);
         assert!(

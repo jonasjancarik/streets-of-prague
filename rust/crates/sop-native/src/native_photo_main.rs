@@ -7,7 +7,6 @@ use sop_render::source_scene::SourceOverlays;
 use std::path::{Path, PathBuf};
 use winit::{
     keyboard::KeyCode,
-    raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 pub(super) fn next_view(view: View) -> View {
     match view {
@@ -287,26 +286,11 @@ impl App {
         Ok(())
     }
     fn photo_save_as(&self) -> Result<Option<PathBuf>> {
-        let handle = self
-            .window
-            .as_ref()
-            .context("Photo window unavailable")?
-            .window_handle()?;
-        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-            anyhow::bail!("native Photo Save As unavailable");
-        };
-        // Synchronous call on the live window's owning event thread.
-        match unsafe {
-            native_save_dialog::save_picture_as(
-                handle.hwnd.get() as *mut _,
-                self.pause_menu.status().language,
-            )
-        }
-        .map_err(|e| anyhow::anyhow!("Photo Save As: {e:?}"))?
-        {
-            native_save_dialog::Selection::Cancelled => Ok(None),
-            native_save_dialog::Selection::File(path) => Ok(Some(path)),
-        }
+        native_save_dialog::select(
+            self.window.as_deref().context("Photo window unavailable")?,
+            self.pause_menu.status().language,
+            native_save_dialog::Purpose::Picture,
+        ).map_err(|e| anyhow::anyhow!("Photo Save As: {e:?}"))
     }
     pub(super) fn photo_status(&self) -> serde_json::Value {
         let p = self.photo.wanted();

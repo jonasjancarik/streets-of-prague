@@ -163,6 +163,13 @@ impl TicketNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_save_after_each_pid_purchase_reopens_with_exact_wallet_and_expiry() {
+        crate::saves::tests::check_pid_purchase_roundtrip(|pid, progress, kind| {
+            TicketNotice::default().buy(pid, progress, kind, Lang::Cs);
+        });
+    }
     use sop_core::{clock::PragueTime, money::TICKETS};
 
     #[test]

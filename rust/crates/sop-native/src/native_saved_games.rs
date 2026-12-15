@@ -35,6 +35,7 @@ pub enum Action {
     Consumed,
     Refresh,
     Export,
+    Import,
     Load { slot: String },
     Delete { slot: String },
     Back,
@@ -47,6 +48,7 @@ pub enum Notice {
     WriteFailed,
     Unsupported,
     NoSave,
+    PickerFailed,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Intent {
@@ -59,12 +61,14 @@ pub enum Control {
     Delete,
     Export,
     Refresh,
+    Import,
 }
-const CONTROLS: [Control; 4] = [
+const CONTROLS: [Control; 5] = [
     Control::Load,
     Control::Delete,
     Control::Export,
     Control::Refresh,
+    Control::Import,
 ];
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Confirmation {
@@ -308,7 +312,7 @@ impl Panel {
                 self.entries.get(self.selected).is_some_and(|e| e.readable)
             }
             Control::Delete => !self.entries.is_empty(),
-            Control::Refresh => true,
+            Control::Refresh | Control::Import => true,
         }
     }
     fn focused_control(&self) -> Control {
@@ -375,6 +379,10 @@ impl Panel {
                 Control::Load => self.input_key(Key::Activate, snapshot, now),
                 Control::Delete => self.input_key(Key::Delete, snapshot, now),
                 Control::Refresh => self.input_key(Key::Refresh, snapshot, now),
+                Control::Import => {
+                    self.confirm = None;
+                    Action::Import
+                }
                 Control::Export => {
                     self.confirm = None;
                     Action::Export
@@ -504,11 +512,12 @@ impl Panel {
                     Notice::ReadFailed => "COULD NOT READ THE SAVES",
                     Notice::WriteFailed => "COULD NOT UPDATE SAVED GAMES",
                     Notice::Unsupported => "THIS SAVE IS NOT SUPPORTED YET",
+                    Notice::PickerFailed => "PICKER UNAVAILABLE - DROP JSON TO IMPORT",
                     Notice::NoSave => "THIS SAVE IS NO LONGER AVAILABLE",
                     Notice::None => match self.issue {
                         Some(Issue::Read) => "INCOMPLETE LIST - READ FAILED",
                         Some(Issue::Resource) => "SOME SAVES COULD NOT BE LISTED",
-                        None => "R REFRESH - E EXPORT - DROP JSON TO IMPORT",
+                        None => "R REFRESH - E EXPORT - I IMPORT OR DROP JSON",
                     },
                 },
             },
@@ -538,6 +547,7 @@ impl Panel {
                         Control::Delete => "DELETE",
                         Control::Export => "EXPORT",
                         Control::Refresh => "REFRESH",
+                        Control::Import => "IMPORT",
                     },
                 ));
                 if candidate == control {

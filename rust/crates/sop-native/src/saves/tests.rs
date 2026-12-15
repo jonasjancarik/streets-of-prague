@@ -3,10 +3,13 @@ use serde_json::{Value, json, value::RawValue};
 use sop_app::persistence::{RawObject, SavePatch};
 use sop_core::{damage::DentState, play::Ground};
 
-#[test]
-fn first_save_after_each_pid_purchase_reopens_with_exact_wallet_and_expiry() {
+// The host supplies the actual purchase action. Standalone save fixtures
+// also compile this module without the HUD, bus doors or audio owners.
+#[allow(dead_code)]
+pub(crate) fn check_pid_purchase_roundtrip(
+    buy: impl Fn(&mut sop_core::money::PidRide, &mut Progress, sop_core::money::TicketKind),
+) {
     use sop_core::money::{PidRide, TICKETS};
-    use sop_app::persistence::preferences::Lang;
     let root = root();
     for (i, kind) in TICKETS.into_iter().enumerate() {
         let mut foot = game();
@@ -15,7 +18,7 @@ fn first_save_after_each_pid_purchase_reopens_with_exact_wallet_and_expiry() {
         p.wallet.balance = 1000.;
         let mut pid = PidRide::default();
         assert!(!p.board_pid(&mut pid));
-        crate::native_ticket_notice::TicketNotice::default().buy(&mut pid, &mut p, kind, Lang::Cs);
+        buy(&mut pid, &mut p, kind);
         let held = p.wallet.held().unwrap();
         assert_eq!(held.minutes, kind.minutes);
         let slot = if i == 0 { "auto".to_owned() } else { format!("hand:{i}") };

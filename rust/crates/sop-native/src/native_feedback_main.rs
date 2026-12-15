@@ -1,5 +1,4 @@
 use crate::*;
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 impl App {
     pub(super) fn export_native_feedback(&mut self, scripted: Option<&str>) -> Result<()> {
         anyhow::ensure!(
@@ -18,25 +17,11 @@ impl App {
                 "json",
             )?)
         } else {
-            let handle = self
-                .window
-                .as_ref()
-                .context("feedback window unavailable")?
-                .window_handle()?;
-            let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-                anyhow::bail!("feedback Save As unavailable");
-            };
-            match unsafe {
-                native_save_dialog::save_feedback_as(
-                    handle.hwnd.get() as *mut _,
-                    self.pause_menu.status().language,
-                )
-            }
-            .map_err(|e| anyhow::anyhow!("feedback Save As: {e:?}"))?
-            {
-                native_save_dialog::Selection::Cancelled => None,
-                native_save_dialog::Selection::File(path) => Some(path),
-            }
+            native_save_dialog::select(
+                self.window.as_deref().context("feedback window unavailable")?,
+                self.pause_menu.status().language,
+                native_save_dialog::Purpose::Feedback,
+            ).map_err(|error| anyhow::anyhow!("feedback Save As: {error:?}"))?
         };
         let Some(path) = path else {
             self.controls_help

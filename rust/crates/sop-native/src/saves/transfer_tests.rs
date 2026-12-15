@@ -27,6 +27,34 @@ fn input(dir: &Path, name: &str, raw: &str) -> std::path::PathBuf {
     fs::write(&path, raw).unwrap();
     path
 }
+#[cfg(feature="rapier-physics")]
+#[test]
+fn imported_heat_matches_load_without_rewriting_the_file_or_inventing_police() {
+    let dir = root();
+    let profile = dir.join("profile");
+    let paint = "#a03f3f";
+    for (n, heat) in [0.5_f64, 40., 42.5].into_iter().enumerate() {
+        let data = on_foot().patched([SavePatch::set(&["heat"], json!(heat))]).unwrap();
+        let raw = persistence::encode(&data).unwrap();
+        let path = input(&dir, &format!("wanted-{n}.json"), &raw);
+        let map = index();
+        let preview = |police, r2| Import::read_with_police_backend(
+            &path, &map, paint, Lang::En, police, r2
+        );
+        assert!(matches!(preview(false,true), Err(Error::Unsupported)));
+        assert_eq!(preview(true,false).is_ok(), heat < sop_core::police::TWO_STAR_HEAT_LIMIT);
+        let imported = preview(true,true).unwrap();
+        let slot = imported.commit(&profile, 100 + n as u64).unwrap();
+        let resume = super::super::load::read_with_police_backend(
+            &profile, &slot, &map, paint, true, true
+        ).unwrap();
+        assert_eq!(resume.police_heat(), heat.min(40.));
+        let target = dir.join(format!("export-{n}.json"));
+        Export::read(&profile, &slot).unwrap().write_to(&target, &profile).unwrap();
+        assert_eq!(fs::read_to_string(target).unwrap(), raw);
+        assert_eq!(fs::read_to_string(path).unwrap(), raw);
+    }
+}
 #[test]
 fn import_is_manual_only_lossless_no_replace_and_export_is_explicit_no_overwrite() {
     let root = root();

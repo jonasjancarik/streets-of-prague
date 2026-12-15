@@ -2227,6 +2227,7 @@ impl App {
         match action {
             Action::Refresh => self.refresh_saved_catalog()?,
             Action::Export => self.transfer_export(None)?,
+            Action::Import => self.choose_import_path()?,
             Action::Load { slot } => self.begin_menu_load(slot)?,
             Action::Delete { slot } => {
                 let root = self.options.save_dir.clone().context("saving is off")?;
@@ -8386,9 +8387,14 @@ impl App {
             return;
         }
         if self.saved_games.is_open() {
-            if key == KeyCode::KeyE && state == ElementState::Pressed && !repeat {
-                if let Err(error) = self.transfer_export(None) {
-                    tracing::warn!(%error,"save export unavailable");
+            if matches!(key, KeyCode::KeyE | KeyCode::KeyI) && state == ElementState::Pressed && !repeat {
+                let transfer = if key == KeyCode::KeyI {
+                    self.choose_import_path()
+                } else {
+                    self.transfer_export(None)
+                };
+                if let Err(error) = transfer {
+                    tracing::warn!(%error,"save transfer unavailable");
                 }
                 self.window.as_ref().unwrap().request_redraw();
                 return;

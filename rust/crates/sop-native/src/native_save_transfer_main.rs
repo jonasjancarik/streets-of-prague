@@ -4,7 +4,6 @@ use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
 use winit::{
     event_loop::ActiveEventLoop,
-    raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 
 impl App {
@@ -46,6 +45,8 @@ impl App {
                 mvp.world.index.clone(),
                 mvp.car_paint.clone(),
                 self.pause_menu.status().language,
+                self.options.police,
+                self.options.rapier_r2,
                 self.scene_epoch,
                 profile,
                 self.runtime.handle(),
@@ -115,25 +116,32 @@ impl App {
         Ok(())
     }
     fn choose_export_path(&self) -> Result<Option<PathBuf>> {
-        let window = self
-            .window
-            .as_ref()
-            .context("native window is unavailable")?;
-        let handle = window.window_handle()?;
-        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-            anyhow::bail!("native Save As is not installed on this platform");
-        };
-        // The live winit-owned HWND is borrowed on its owning event thread.
-        match unsafe {
-            native_save_dialog::save_as(
-                handle.hwnd.get() as *mut _,
-                self.pause_menu.status().language,
-            )
-        }
-        .map_err(|error| anyhow::anyhow!("native Save As: {error:?}"))?
-        {
-            native_save_dialog::Selection::Cancelled => Ok(None),
-            native_save_dialog::Selection::File(path) => Ok(Some(path)),
+        native_save_dialog::select(
+            self.window.as_deref().context("native window is unavailable")?,
+            self.pause_menu.status().language,
+            native_save_dialog::Purpose::Export,
+        ).map_err(|error| anyhow::anyhow!("native Save As: {error:?}"))
+    }
+    pub(super) fn choose_import_path(&mut self) -> Result<()> {
+        // Scripted transfers have an explicit path. A synthetic key must
+        // never block the runner behind a modal system dialog.
+        ensure!(!self.options.scripted && !self.start.screen.is_open(), "interactive Saved Games only");
+        self.transfer_profile()?;
+        self.saved_games.report(crate::native_saved_games::Notice::None);
+        self.clear_play_input();
+        let selection = native_save_dialog::select(
+            self.window.as_deref().context("native window is unavailable")?,
+            self.pause_menu.status().language,
+            native_save_dialog::Purpose::Import,
+        );
+        self.last_frame = std::time::Instant::now();
+        match selection {
+            Ok(Some(path)) => self.transfer_import(path),
+            Ok(None) => Ok(()),
+            Err(error) => {
+                self.saved_games.report(crate::native_saved_games::Notice::PickerFailed);
+                anyhow::bail!("native import selection: {error:?}")
+            }
         }
     }
     pub(super) fn transfer_completed(
