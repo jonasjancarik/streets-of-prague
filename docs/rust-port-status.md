@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R609 Route touch through real boat controls and show live assist and flight actions (15 Dec 2026)
+
+Confirmed an inherited input gap at the TypeScript caller. With no other controller, four full thumb deflections through setupTouch (forward, left, reverse, diagonal) produced aim only. main.ts excludes boats from pedestrian aim conversion. The actual boats.ts pedal method at 1/60 s read zero move and turn and produced zero speed and yaw in all four cases. Native now supplies signed vertical and horizontal axes after the shared dead zone, preserving other devices on idle axes and the original pedal integration, water and landing checks. No actor write. Assist shows its current street limit. The helicopter action uses the ordinary 2 m surface clearance and wreck state for Jump out.
+
+31 HUD and 44 native input/vehicle cases passed, as did strict native and shared web compilation. Actual boat, aircraft and assisted-road gestures, visual checks and physical hardware pending.
+
 ## R608 Transfer pavement pictures, settle paused visibility and connect transit touch (15 Dec 2026)
 
 R607 opt3 ea463059c SHA da91f3b4d1bd18305a8d41ca1d30fb7018b464f376e03262a92e4cff61ec5667. R589 → R607 matched Lidická private save, constructor clock and population, controls, 960×640 rainy DX12 Immediate 55°. Last 30 s fixed High 103.30→107.10 FPS, frame p95 13.445→12.868 ms, 59.491→59.409 completed ticks/s, simulation 5.747→5.615 ms/tick, sampled process CPU 17.538→17.635 ms/tick. Auto 90.40→86.63 FPS, 14.158→14.530 ms p95, 59.319→59.188 ticks/s, 5.798→5.917 sim, 17.761→17.834 process. R607 physical four-wheelers first sample/peak/end High 17/54/52 (parking min/peak/end 3/18/15), Auto 29/57/49 (11/21/13), 7 awake each, changed/matched parking handles 1/446 and 2/459. Different first sample ticks and changed city interaction behavior, not identical trajectories. No missing solves. Main tree cull High/Auto 324406/324226 triangles with 16 vs 7 draws, overall 1.848→1.505M / 2.745→2.363M submitted, encoder 1.140→0.985 / 1.644→1.476 ms. First simulated frame on game clock 31.003→29.811 / 21.581→20.477 s (High Windows spawn delay ~21.6→2.8 s excluded), startup responder + transit preparation still 5.128 / 3.216 s. No formal performance or release closure.

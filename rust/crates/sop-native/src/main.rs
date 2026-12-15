@@ -9827,6 +9827,11 @@ impl App {
         } else { None };
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,handoff,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
+        if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
+            && !air.wrecked && sop_core::helicopter::surface(&world,air.point,air.z)
+                .is_ok_and(|under|air.z-under.height>=2.) {
+            touch_buttons.action=Some(sop_render::street_touch::Action::BailOut);
+        }
         if touch_foot && boarding && !handoff {
             if touch_bus {touch_buttons.action=Some(sop_render::street_touch::Action::Ride);}
             else if boat_near {touch_buttons.action=Some(sop_render::street_touch::Action::Enter);}

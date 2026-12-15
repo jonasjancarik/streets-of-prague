@@ -43,7 +43,7 @@ pub(super) fn buttons(
                     }
                 }),
                 horn: None,
-                transport: [None; 3],
+                ..Default::default()
             }
         }
         Some(seat @ (Seat::Car(_) | Seat::Tram | Seat::Aircraft)) => Buttons {
@@ -206,6 +206,21 @@ impl State {
             return controls;
         };
         let mut raw = self.raw();
+        if s.seat == Seat::Boat {
+            // boats.ts consumes signed move/turn, never an absolute aim.
+            // Keep each idle axis available to the pad or keyboard.
+            let mut merged = controls;
+            if let Some(a) = raw.merge(Default::default(), false, 0., 0.).aim {
+                let gain = a.mag / raw.x.hypot(raw.y);
+                if raw.x != 0. {
+                    merged.steer = -raw.x * gain;
+                }
+                if raw.y != 0. {
+                    merged.throttle = raw.y * gain;
+                }
+            }
+            return merged;
+        }
         let air = raw.stick_only && s.seat == Seat::Aircraft;
         if air {
             raw.stick_only = false;
@@ -297,6 +312,7 @@ impl State {
 #[derive(Default)]
 pub(super) struct Transport {
     primary: Option<Action>,
+    limit_kmh: Option<f64>,
     fare: Option<Action>,
     takeover: Option<Action>,
     doors: bool,
@@ -307,6 +323,7 @@ pub(super) struct Transport {
 }
 impl Transport {
     pub(super) fn attach(self, b: &mut Buttons, board: bool, foot: bool) {
+        b.limit_kmh = self.limit_kmh;
         if b.action != Some(Action::Deliver) {
             b.action = self.primary.or(b.action);
         }
@@ -358,6 +375,12 @@ impl App {
         let mut t = Transport {
             fare: self.fare_button(s.seat),
             fast: s.layout.passenger,
+            limit_kmh: match s.seat {
+                Seat::Car(_) if self.street_touch.assist => {
+                    self.lane_assist.hint().map(|(limit, _)| limit)
+                }
+                _ => None,
+            },
             ..Default::default()
         };
         match s.seat {
@@ -681,7 +704,7 @@ mod tests {
         let layout = Layout::new(
             [(960. * dpr) as u32, (640. * dpr) as u32],
             dpr,
-            seat != Seat::Street,
+            matches!(seat, Seat::Car(_) | Seat::Tram | Seat::Aircraft),
         )
         .unwrap();
         State {
@@ -755,6 +778,35 @@ mod tests {
         assert!(!s.water() && s.horn() && s.raw().pedal == 1.);
         s.cancel();
         assert!(!s.water() && !s.horn() && s.raw().pedal == 0.);
+    }
+    #[test]
+    fn pedal_boat_thumb_drives_both_axes_and_releases_to_the_other_device() {
+        let mut s = ready(Seat::Boat, 1.);
+        let other = Controls {
+            steer: 0.25,
+            throttle: -0.4,
+            ..Default::default()
+        };
+        assert!(s.update(41, Phase::Start, [96., 544.]));
+        for (x, y, turn, pedal) in [
+            (0., 0., 0.25, -0.4),
+            (4., 0., 0.25, -0.4),
+            (48., 0., -1., -0.4),
+            (0., 48., 0.25, 1.),
+            (0., -48., 0.25, -1.),
+            (-28.8, 38.4, 0.6, 0.8),
+        ] {
+            s.update(41, Phase::Move, [96. + x, 544. - y]);
+            let ctl = s.merge(other, 1.3, -1.);
+            assert!(
+                (ctl.steer - turn).abs() < 1e-10
+                    && (ctl.throttle - pedal).abs() < 1e-10
+                    && ctl.aim.is_none()
+            );
+        }
+        s.update(41, Phase::Cancel, [0.; 2]);
+        let ctl = s.merge(other, 1.3, -1.);
+        assert_eq!([ctl.throttle, ctl.steer], [-0.4, 0.25]);
     }
     #[test]
     fn one_hand_uses_actual_forward_speed_and_ignores_hidden_pedals() {

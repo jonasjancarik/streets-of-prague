@@ -56,6 +56,7 @@ pub enum Action {
     Requested,
     Beacon,
     Water,
+    BailOut,
 }
 impl Action {
     fn text(self, cs: bool) -> &'static str {
@@ -81,6 +82,7 @@ impl Action {
             Self::Doors => ("DOORS", "DVEŘE"),
             Self::Request => ("REQUEST STOP", "PŘÍŠTÍ ZASTÁVKA"),
             Self::Requested => ("STOP REQUESTED", "ZASTAVÍME"),
+            Self::BailOut => ("JUMP OUT", "VYSKOČIT"),
             Self::Beacon => ("BLUE LIGHTS", "MAJÁKY"),
             Self::Water => ("WATER CANNON", "VODNÍ DĚLO"),
         };
@@ -94,6 +96,20 @@ pub struct Buttons {
     pub taxi: Option<Action>,
     pub horn: Option<Action>,
     pub transport: [Option<Action>; 3],
+    pub limit_kmh: Option<f64>,
+}
+fn assist_label(cs: bool, limit: Option<f64>, buffer: &mut [u8; 32]) -> &str {
+    use std::io::Write;
+    let base = if cs { "ASISTENT PRUHU" } else { "LANE ASSIST" };
+    let Some(limit) = limit.filter(|v| v.is_finite() && *v > 0.) else {
+        return base;
+    };
+    let mut dst = &mut buffer[..];
+    if write!(dst, "{base} - {limit}").is_err() {
+        return base;
+    }
+    let n = 32 - dst.len();
+    std::str::from_utf8(&buffer[..n]).unwrap_or(base)
 }
 impl Layout {
     fn buttons(self, b: Buttons) -> impl Iterator<Item = (Action, Rect)> {
@@ -358,6 +374,7 @@ impl State {
                 paint.button(l.gas, p.gas, true, if p.cs { "PLYN" } else { "GAS" });
             }
             if let Some(toggle) = l.toggle {
+                let mut label = [0u8; 32];
                 paint.button(
                     toggle,
                     p.assist,
@@ -365,8 +382,7 @@ impl State {
                     match (p.aircraft, p.cs) {
                         (true, true) => "KLESAT",
                         (true, false) => "DESCEND",
-                        (false, true) => "ASISTENT PRUHU",
-                        (false, false) => "LANE ASSIST",
+                        (false, cs) => assist_label(cs, p.buttons.limit_kmh, &mut label),
                     },
                 );
             }
@@ -472,6 +488,15 @@ mod tests {
                     assert_ne!(l.hit(p, Buttons::default()), Some(Target::Button(a)));
                 }
             }
+        }
+    }
+    #[test]
+    fn limit_uses_the_current_assisted_street_and_clears_on_release() {
+        let mut b = [0; 32];
+        assert_eq!(assist_label(false, Some(50.), &mut b), "LANE ASSIST - 50");
+        assert_eq!(assist_label(true, Some(30.), &mut b), "ASISTENT PRUHU - 30");
+        for absent in [None, Some(f64::NAN), Some(0.), Some(f64::MAX)] {
+            assert_eq!(assist_label(false, absent, &mut b), "LANE ASSIST");
         }
     }
     #[test]
