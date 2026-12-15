@@ -32,6 +32,7 @@ pub struct CarAreas {
     cache: AreaCache,
     districts: Districts,
     titles: env::titles::Titles,
+    place_query: Option<[f64;2]>,
     centre: [f64; 2],
     centred: bool,
     pending: Option<mpsc::Receiver<Result<Option<Districts>>>>,
@@ -98,6 +99,7 @@ impl CarAreas {
             cache: AreaCache::deferred(),
             districts: Districts::default(),
             titles: Default::default(),
+            place_query: None,
             centre: [0., 0.],
             centred: false,
             pending: None,pending_result:None,
@@ -195,9 +197,18 @@ impl CarAreas {
         let Some(memory)=cache.reserve_temporary_cpu(AreaCache::capacity_bytes(count)+64)else{return Ok(false);};
         self.cache.reserve_capacity(count)?;self.parking_memory=Some(memory);self.settle_source_memory();Ok(true)
     }
-    pub fn reset_scene(&mut self){self.cache.reset_scene();self.titles.reset(&mut self.districts);self.stage_error=None;self.stage_error_refused=false;}
+    pub fn reset_scene(&mut self){self.cache.reset_scene();self.titles.reset(&mut self.districts);self.place_query=None;self.stage_error=None;self.stage_error_refused=false;}
     pub fn update_title<'a>(&mut self,dt:f64,at:[f64;2],busy:bool,underway:bool,elsewhere:impl FnOnce()->Option<&'a str>) {
-        self.titles.update(&mut self.districts,dt,at,busy,underway,elsewhere);
+        // districts.ts asks for a nearby settlement only when outside
+        // every district, using px/py (including the current aircraft).
+        if underway { self.place_query = None; }
+        self.titles.update(&mut self.districts,dt,at,busy,underway,|| {
+            self.place_query = Some(at);
+            elsewhere()
+        });
+    }
+    pub fn take_place_query(&mut self) -> Option<[f64;2]> {
+        self.place_query.take()
     }
     pub fn title(&self)->Option<env::titles::Title>{self.titles.picture()}
     pub fn begin(&mut self) {
@@ -247,6 +258,25 @@ impl std::fmt::Write for StageWriter<'_>{fn write_str(&mut self,text:&str)->std:
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn only_district_fallback_requests_the_actual_player_point() {
+        let mut areas=CarAreas::new().unwrap();
+        areas.districts=Districts::new(vec![District {
+            name:"Smíchov".into(), bounds:[0.,0.,100.,100.],
+            rings:vec![vec![0.,0.,100.,0.,100.,100.,0.,100.]],
+        }]).unwrap();
+        areas.update_title(1.5,[40.,50.],false,false,||panic!("inside the district"));
+        assert_eq!(areas.take_place_query(),None);
+        let aircraft=[-15400.,125.];
+        areas.update_title(0.5,aircraft,true,false,||None);
+        assert_eq!(areas.take_place_query(),Some(aircraft));
+        areas.update_title(0.25,aircraft,false,false,||panic!("between samples"));
+        assert_eq!(areas.take_place_query(),None);
+        areas.update_title(0.25,aircraft,false,false,||None);
+        assert_eq!(areas.take_place_query(),Some(aircraft));
+        areas.update_title(1.,aircraft,false,true,||panic!("underground"));
+        assert_eq!(areas.take_place_query(),None);
+    }
     #[test]
     fn source_car_areas_credit_retry_and_result_ownership(){
         use sop_world::streaming::{Budget,Cache};

@@ -52,7 +52,7 @@ pub struct State {
     serial: u64,
     pending: Option<Pending>,
     ready: Option<Ready>,
-    attempt: Option<([f64; 2], usize)>,
+    requested: Option<Query>,
     error: Option<String>,
     _owner: Option<GraphMemory>,
 }
@@ -73,28 +73,22 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"pending":self.pending.is_some(),"epoch":self.epoch,"at":self.ready.as_ref().map(|r|r.at),"count":self.ready.as_ref().map_or(0,|r|r.list.len()),"name":self.ready.as_ref().and_then(|r|self.at(r.at)),"error":self.error,"worker_bytes":WORKING_BYTES,"output_limit":OUTPUT_BYTES})
     }
-    pub fn start(
-        &mut self,
-        index: Arc<MapIndex>,
-        source: Arc<TrackedAssets>,
-        budget: &GraphBudget,
-        query: Query,
-        runtime: &tokio::runtime::Runtime,
-        proxy: &winit::event_loop::EventLoopProxy<Event>,
-    ) -> Result<bool> {
-        let Query { epoch, at } = query;
-        if source.inner.dynamic_country().is_none() {
-            return Ok(false);
-        }
-        ensure!(at.into_iter().all(f64::is_finite), "country place position");
-        if self.epoch != epoch || !self.map.ptr_eq(&Arc::downgrade(&index)) {
+    // A failed read can be retried on the next Source district sample,
+    // even if neither the actor nor graph memory usage has changed.
+    // Keep at most the newest sample while required work owns the lane.
+    pub fn request(&mut self, query: Query) {
+        self.requested = Some(query);
+    }
+    fn take_request(&mut self, epoch: u64, index: &Arc<MapIndex>) -> Option<Query> {
+        let q = self.requested.take().filter(|q| q.epoch == epoch)?;
+        let at = q.at;
+        if self.epoch != epoch || !self.map.ptr_eq(&Arc::downgrade(index)) {
             if let Some(p) = &self.pending {
                 p.cancel.store(true, Ordering::Release);
             }
             self.epoch = epoch;
-            self.map = Arc::downgrade(&index);
+            self.map = Arc::downgrade(index);
             self.ready = None;
-            self.attempt = None;
             self.error = None;
         }
         if self.pending.is_some()
@@ -103,16 +97,26 @@ impl State {
                 .as_ref()
                 .is_some_and(|r| (at[0] - r.at[0]).hypot(at[1] - r.at[1]) <= 500.)
         {
+            return None;
+        }
+        Some(q)
+    }
+    pub fn start(
+        &mut self,
+        index: Arc<MapIndex>,
+        source: Arc<TrackedAssets>,
+        budget: &GraphBudget,
+        epoch: u64,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &winit::event_loop::EventLoopProxy<Event>,
+    ) -> Result<bool> {
+        let Some(Query { at, .. }) = self.take_request(epoch, &index) else {
+            return Ok(false);
+        };
+        if source.inner.dynamic_country().is_none() {
             return Ok(false);
         }
-        let usage = budget.usage().bytes;
-        if self
-            .attempt
-            .is_some_and(|(p, b)| b == usage && (at[0] - p[0]).hypot(at[1] - p[1]) <= 500.)
-        {
-            return Ok(false);
-        }
-        self.attempt = Some((at, usage));
+        ensure!(at.into_iter().all(f64::is_finite), "country place position");
         if self._owner.is_none() {
             self._owner = Some(budget.reserve_memory(OWNER_BYTES)?);
         }
@@ -197,5 +201,84 @@ impl State {
             }
             Err(error) => self.error = Some(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn held_samples_coalesce_and_transient_failures_allow_stationary_retry() {
+        let map = Arc::new(
+            MapIndex::decode(
+                &std::fs::read(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../public/data/praha_now/index.json"),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        let budget = GraphBudget::new(Default::default());
+        let mut state = State::default();
+        let here = [-12001., 430.];
+        let next = [here[0] + 501., here[1]];
+        let request = || Query { epoch: 5, at: next };
+        state.request(Query {
+            epoch: 4,
+            at: [1., 2.],
+        });
+        assert!(state.take_request(5, &map).is_none());
+        state.request(Query {
+            epoch: 5,
+            at: [25., 26.],
+        });
+        state.request(Query { epoch: 5, at: here });
+        let finish = |state: &mut State, serial, result| {
+            let at = state.take_request(5, &map).unwrap().at;
+            assert_eq!(at, if serial == 1 { here } else { next });
+            assert!(state.take_request(5, &map).is_none());
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.pending = Some(Pending {
+                epoch: 5,
+                serial,
+                cancel: cancel.clone(),
+            });
+            let work = Work {
+                index: map.clone(),
+                epoch: 5,
+                serial,
+                at,
+                cancel,
+                _stage: budget.reserve_memory(WORKING_BYTES).unwrap(),
+                output: budget.reserve_memory(OUTPUT_BYTES).unwrap(),
+            };
+            state.complete(Finished { work, result }, &map);
+            assert_eq!(state.pending(), 0);
+        };
+        let place = |at| Place {
+            name: "Hostivice".into(),
+            kind: "town".into(),
+            at,
+        };
+        finish(&mut state, 1, Ok(vec![place(here)]));
+        let retained = budget.usage().bytes;
+        assert_eq!(retained, OUTPUT_BYTES);
+        state.request(Query {
+            epoch: 5,
+            at: [here[0] + 500., here[1]],
+        });
+        assert!(state.take_request(5, &map).is_none());
+        state.request(request());
+        finish(&mut state, 2, Err("temporary".into()));
+        assert_eq!(state.at(next), Some("Hostivice"));
+        assert_eq!(budget.usage().bytes, retained);
+        state.request(request());
+        finish(&mut state, 3, Ok(vec![]));
+        assert!(state.error.is_none());
+        assert_eq!(state.at(next), None);
+        assert_eq!(budget.usage().bytes, retained);
+        drop(state);
+        assert_eq!(budget.usage().bytes, 0);
     }
 }

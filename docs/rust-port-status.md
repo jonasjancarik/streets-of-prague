@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R597 Follow the player for countryside names and reuse verified archive chunks (15 Dec 2026)
+
+Country place reads now follow the actual district fallback point including flight. The newest sample waits for idle work, failures retry on the next Source sample even without movement, and successful lists retain the 500 m threshold. The production PMTiles transport shares up to eight 1 MiB chunks by verified digest and length, charged to spare CPU cache beyond a maximum worker. A central Prague vector matched byte for byte across independent readers (2 reads / 5.04 ms cold, 0 reads / 1.90 ms warm, one local sample). Bad input and cancellation still refuse. Nine native checks passed locally. The real elevation check initially failed sandbox DNS and then passed with managed network access, including western ground, navigation and both edge cases. Small-profile reservation and eviction passed, as did native and wasm release Clippy. Live rural flight, long streaming and visual checks remain open.
+
 ## R596 Keep HUD and saved street names aligned across custody and city transfers (15 Dec 2026)
 
 Source main.ts teleportTo clears the street after scatter. Custody now uses the common on-foot arrival prefix and clears the old name on successful completion. Hospital, Metro and custody holds skip provisional queries. The HUD and save path reuse a successful name or unnamed gap only at identical coordinates and graph revision. Scene and funicular changes invalidate that result. Queued saves retain their own paid string. Strict release Clippy passed, focused native tests 16 passed and one ignored. Live arrival and fresh-save checks remain open.

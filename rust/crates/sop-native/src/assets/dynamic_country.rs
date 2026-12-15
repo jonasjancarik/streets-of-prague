@@ -26,6 +26,7 @@ pub struct Dynamic {
     name: String,
     elevation: Option<Assets>,
     pages: Option<Arc<elevation_pages::Pages>>,
+    chunks: Option<Arc<archive::SharedChunks>>,
     fallback: Assets,
     pub(super) extent: Arc<Extent>,
     _transport: Option<Arc<TemporaryCpu>>,
@@ -82,6 +83,9 @@ struct Source {
     cancel: Arc<AtomicBool>,
 }
 impl archive::Source for Source {
+    fn shared_chunks(&self) -> Option<&archive::SharedChunks> {
+        self.owner.chunks.as_deref()
+    }
     async fn range(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
         RangeSource {
             source: self.owner.archive.clone(),
@@ -310,6 +314,7 @@ impl Assets {
             fallback: Assets::new("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/")?,
             extent,
             pages: None,
+            chunks: None,
             _transport: None,
         })))
     }
@@ -344,6 +349,7 @@ impl Assets {
             fallback: Assets::new("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/")?,
             extent,
             pages: elevation_pages::Pages::reserve(cache),
+            chunks: archive::SharedChunks::reserve(cache),
             _transport: Some(transport),
         })))
     }
@@ -700,6 +706,52 @@ fn encode_bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct Measured<'a> {
+        source: &'a Source,
+        reads: std::sync::atomic::AtomicUsize,
+        damaged: bool,
+    }
+    impl ArchiveSource for Measured<'_> {
+        fn shared_chunks(&self) -> Option<&archive::SharedChunks> { self.source.shared_chunks() }
+        fn cancelled(&self) -> bool { self.source.cancelled() }
+        async fn range(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
+            self.reads.fetch_add(1,Ordering::Relaxed);
+            let mut bytes = self.source.range(offset,length).await?;
+            if self.damaged { bytes[0] ^= 1; }
+            Ok(bytes)
+        }
+    }
+
+    async fn repeated_archive(source: &Source) -> Result<()> {
+        let mut probe = Arc::new(Measured {source, reads: Default::default(), damaged:true});
+        assert!(archive::Reader::open(probe.clone()).await.is_err());
+        Arc::get_mut(&mut probe).unwrap().damaged = false;
+        let mut prior = None;
+        for cold in [true,false] {
+            probe.reads.store(0,Ordering::Relaxed);
+            let start = std::time::Instant::now();
+            let mut reader = archive::Reader::open(probe.clone()).await?;
+            let z = reader.header.zoom[1];
+            let n = 2f64.powi(i32::from(z));
+            let x = ((14.4 + 180.) * n / 360.).floor() as u32;
+            let y = ((1. - 50.08_f64.to_radians().tan().asinh()/std::f64::consts::PI)*n/2.).floor() as u32;
+            let vector = reader.vector(z,x,y).await?.context("actual central Prague vector")?;
+            let elapsed = start.elapsed();
+            let reads = probe.reads.load(Ordering::Relaxed);
+            println!("Prague PMTiles open and vector cold={cold} reads={reads} elapsed={elapsed:?}");
+            if cold {
+                assert!(reads > 0);
+                prior = Some(vector);
+            } else {
+                assert_eq!(vector,prior.take().unwrap());
+                assert_eq!(reads,0);
+            }
+        }
+        source.cancel.store(true,Ordering::Release);
+        assert!(archive::Reader::open(probe).await.is_err());
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires SOP_COUNTRY_DATA/CACHE/ARCHIVE actual Source inputs"]
     async fn actual_dynamic_country_scoped_world_ground_navigation_and_cancellation() -> Result<()>
@@ -746,6 +798,8 @@ mod tests {
         assert_eq!(cold,warm);
         assert!(probe.elevation(12,2211,1387,0).await.is_err());
         println!("west elevation: first {first:?}, repeated {repeat:?}");
+        assert!(owner.chunks.is_some());
+        repeated_archive(&probe).await?;
         drop((probe,cold,warm));
         let recipe = sop_world::tile_job::physics_budget::WorkerBudget::Maximum;
         let permit = cache

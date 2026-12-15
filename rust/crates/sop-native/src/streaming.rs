@@ -268,6 +268,9 @@ impl Streaming {
         if !self.built_up.ready(self.navigation.revision()){return Err(sop_core::network::NetworkError::Limit("built-up publication readiness"));}
         match self.built_up_at(x,y){Beyond::BuiltUp(v)=>Ok(v*0.01),Beyond::CheckedSourceAbsent=>Ok(0.),Beyond::Missing=>Err(sop_core::network::NetworkError::Limit("built-up publication readiness"))}
     }
+    pub fn request_country_place(&mut self, epoch: u64, point: [f64;2]) {
+        self.country_places.request(crate::native_country_places::Query{epoch,at:point});
+    }
     pub fn country_place(&self,p:[f64;2])->Option<&str>{self.country_places.at(p)}
     pub fn complete_country_places(&mut self,done:crate::native_country_places::Finished){self.country_places.complete(done,&self.index);}
     pub fn countryside_status(&self)->serde_json::Value{
@@ -1642,9 +1645,11 @@ impl Streaming {
             && self.physics_jobs.is_empty() && !self.upgrades.active()
             && self.navigation.pending_metadata_jobs() == 0
             && physics.as_deref().is_none_or(|p| p.pending_jobs() == 0);
-        if idle {
-            let point=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
-            if let Err(error)=self.country_places.start(self.index.clone(),self.source.clone(),self.navigation.drive.budget(),crate::native_country_places::Query{epoch:self.source_epoch,at:point},runtime,proxy){tracing::debug!(%error,"country place names await shared Graph credit");}
+        if idle && let Err(error) = self.country_places.start(
+            self.index.clone(), self.source.clone(), self.navigation.drive.budget(),
+            self.source_epoch, runtime, proxy,
+        ) {
+            tracing::debug!(%error,"country place names await shared Graph credit");
         }
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         // Last in the existing worker queue. No new demand, world, Rapier

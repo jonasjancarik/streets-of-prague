@@ -10029,7 +10029,7 @@ impl App {
             }
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
-                area:self.streaming.as_ref().and_then(|s|s.country_place(if g.driving{[c.x,c.y]}else{[g.walker.x,g.walker.y]})).unwrap_or(&mvp.world.index.area),
+                area:self.streaming.as_ref().and_then(|s|s.country_place(place_point)).unwrap_or(&mvp.world.index.area),
                 phase,
                 actor,
                 flight: g.walker.flight.map(|f| f.open),
@@ -12697,6 +12697,9 @@ impl ApplicationHandler<Event> for App {
                             .map_err(|e|anyhow::anyhow!("actual retained Traffic consumer footprint: {e:?}"))));
                     #[cfg(not(feature="rapier-physics"))]
                     let consumer_regions=[];
+                    if let Some(point)=self.car_areas.take_place_query() {
+                        stream.request_country_place(u64::from(self.scene_epoch),point);
+                    }
                     stream.update_with_physics(
                         &mut self.game,
                         StreamView {

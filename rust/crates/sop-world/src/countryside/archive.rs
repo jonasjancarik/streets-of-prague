@@ -238,7 +238,10 @@ impl Identity {
         std::mem::size_of::<Self>() + self.chunks.capacity() * 32
     }
 }
+mod shared;
+pub use shared::SharedChunks;
 pub trait Source {
+    fn shared_chunks(&self) -> Option<&SharedChunks> { None }
     fn range(
         &self,
         offset: u64,
@@ -246,8 +249,8 @@ pub trait Source {
     ) -> impl std::future::Future<Output = Result<Vec<u8>>>;
     fn cancelled(&self) -> bool;
 }
-/// Four authenticated chunks bound the whole IO cache; one generation job owns
-/// this reader. Dropping/cancelling the job releases all cache and pending bytes.
+/// Four local chunks per generation job. An optional separately paid cache
+/// retains verified bytes across readers of the same immutable archive.
 pub struct Reader<S> {
     pub header: Header,
     pub identity: Identity,
@@ -343,13 +346,21 @@ impl<S: Source> Reader<S> {
                 }
                 let start = key as u64 * identity.chunk_bytes as u64;
                 let n = (identity.bytes - start).min(identity.chunk_bytes as u64) as usize;
-                let b = source.range(start, n).await?;
-                ensure!(
-                    !source.cancelled()
-                        && b.len() == n
-                        && crate::asset_hash::sha256(&b) == identity.chunks[key],
-                    "actual country archive chunk changed/cancelled"
-                );
+                let digest = identity.chunks[key];
+                let b = if let Some(hit) = source.shared_chunks().and_then(|c| c.get(digest,n)) {
+                    hit
+                } else {
+                    let b = source.range(start, n).await?;
+                    ensure!(
+                        !source.cancelled()
+                            && b.len() == n
+                            && crate::asset_hash::sha256(&b) == digest,
+                        "actual country archive chunk changed/cancelled"
+                    );
+                    if let Some(c) = source.shared_chunks() { c.remember(digest,&b); }
+                    b
+                };
+                ensure!(!source.cancelled(), "country range cancelled");
                 chunks.push_back((key, b));
             }
             let b = &chunks.back().unwrap().1;
@@ -432,6 +443,7 @@ impl<S: Source> Reader<S> {
 }
 
 impl<S: Source> Source for std::sync::Arc<S> {
+    fn shared_chunks(&self) -> Option<&SharedChunks> { (**self).shared_chunks() }
     async fn range(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
         (**self).range(offset, length).await
     }
