@@ -320,7 +320,10 @@ impl View {
         #[cfg(not(target_arch="wasm32"))]claims:Option<&sop_core::presentation::avatar_claims::Selection>,
         #[cfg(not(target_arch="wasm32"))]map:&std::sync::Arc<sop_world::MapIndex>,
         #[cfg(not(target_arch="wasm32"))]epoch:u32,
+        #[cfg(not(target_arch="wasm32"))] visible: &impl Fn(&CityVehicle) -> bool,
     ) -> Result<()> {
+        #[cfg(target_arch="wasm32")]
+        let visible = |_: &CityVehicle| true;
         ensure!(time.is_finite(),"actual shared Police flash clock");
         ensure!(dt.is_finite() && dt >= 0., "police picture dt");
         let assets = police.assets().clone();
@@ -336,7 +339,7 @@ impl View {
         });
         for a in traffic.agents() {
             let v = a.vehicle();
-            if v.police_body_key().is_some() {
+            if v.police_body_key().is_some() && visible(v) {
                 let transform = traffic
                     .poses()
                     .iter()
@@ -347,11 +350,12 @@ impl View {
             }
         }
         for c in police.cars() {
+            if !visible(&c.vehicle) { continue; }
             self.car(&assets, &c.vehicle, c.transform, c.crew, night, areas, ground)?;
             if !c.calm&&!c.wrecked&&c.vehicle.car.burnt!=Some(true){self.input.last_mut().unwrap().flash=flash(time);}
         }
         for l in motion.loose() {
-            if l.vehicle().police_body_key().is_some() {
+            if l.vehicle().police_body_key().is_some() && visible(l.vehicle()) {
                 self.car(
                     &assets,
                     l.vehicle(),

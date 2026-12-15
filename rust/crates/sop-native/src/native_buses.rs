@@ -712,6 +712,7 @@ impl State {
         night: bool,
         owned:Option<(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,bool)>,
         cockpit:Option<CityActorId>,
+        #[cfg(not(target_arch="wasm32"))] visible: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
     ) -> Result<()> {
         if !r.buses_ready(&self.assets.models) {
@@ -722,15 +723,19 @@ impl State {
             "Source bus detail tier reach"
         );
         ensure!(cockpit.is_none_or(|id|owned.is_some_and(|p|p.0==id&&!p.3)),"Bus cockpit actual seated owner");
+        #[cfg(target_arch="wasm32")]
+        let visible = |_: &sop_core::traffic::CityVehicle| true;
         self.reap(t, m,owned.map(|v|v.0));
         self.rows.clear();
         for rec in &mut self.records {
             let (c, traffic, transform, driver) = if let Some((id,c,pose,driver))=owned.filter(|v|v.0==rec.id) {
                 let _=id;(c,false,pose,driver)
             }else if let Some(v)=t.vehicle(rec.id){
+                if !visible(v) { rec.close = false; continue; }
                 let pose=t.poses().iter().find(|p|p.id==rec.id).map(|p|p.transform).context("bus actual Traffic picture")?;
                 (&v.car,true,pose,true)
             }else if let Some(v)=m.vehicle(rec.id){
+                if !visible(v) { rec.close = false; continue; }
                 let pose=m.loose().iter().find(|p|p.vehicle().id()==rec.id).and_then(|p|p.retained_transform()).context("bus actual loose picture")?;
                 (&v.car,false,pose,false)
             }else{continue};
@@ -776,7 +781,10 @@ impl State {
         }
         // Source saves do not retain Car.line. An actual restored Bus has its
         // authentic body/driver anchor with blank boards, never a fake BusRun.
-        if let Some(id)=self.restored.filter(|id|!self.records.iter().any(|r|r.id==*id)) {
+        // A hidden loose bus retains its restoration lease and blank boards.
+        if let Some(id)=self.restored.filter(|id|!self.records.iter().any(|r|r.id==*id))
+            && (owned.is_some_and(|v| v.0 == id) || m.vehicle(id).is_none_or(visible))
+        {
             let actual=owned.filter(|v|v.0==id).map(|p|(p.1,p.2,p.3)).or_else(||m.vehicle(id).and_then(|v|m.loose().iter().find(|p|p.vehicle().id()==id).and_then(|p|p.retained_transform()).map(|pose|(&v.car,pose,false))));
             if let Some((c,pose,driver))=actual{
                 let restored=sop_render::bus_service::restored_picture(sop_render::bus_service::RestoredInput{

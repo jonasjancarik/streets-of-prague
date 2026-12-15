@@ -11,6 +11,25 @@ use sop_core::{driving::Car, presentation::Transform};
 use sop_render::street_lamps::{Glow, Pool};
 use sop_world::models::headlights::Mount;
 use std::mem::size_of;
+pub(super) fn bus_mount(
+    models: &sop_world::models::bus_service::PreparedBuses,
+    class: sop_core::vehicle::FourWheelClass,
+) -> Result<Mount> {
+    use sop_core::vehicle::FourWheelClass::{Bus, Minibus};
+    let slot = match class {
+        Bus => 0,
+        Minibus => 1,
+        _ => anyhow::bail!("bus optics require an actual bus or minibus"),
+    };
+    let spec = models.metadata.bodies[slot].spec.headlights;
+    let mount = Mount {
+        forward: spec.forward, across: spec.across, height: spec.height,
+        glow: spec.glow, street_reach: spec.street_reach,
+    };
+    mount.validate()?;
+    Ok(mount)
+}
+
 pub const MAX_BODIES: usize = 2048;
 const _:()=assert!(sop_render::city_cars::MAX_CANDIDATES<=u16::MAX as usize&&sop_render::car_shade::MAX<=MAX_BODIES);
 const MAX_POOLS: usize = 6000;
@@ -169,6 +188,10 @@ impl PeerView {
     pub fn includes(self, point: [f64;2], height:f64) -> bool {
         self.view.is_none_or(|v| drawn(v,self.cut,false,point,height))
     }
+    pub fn vehicle(self, v: &sop_core::traffic::CityVehicle) -> bool {
+        v.support.height.is_none_or(|z| self.includes([v.car.x, v.car.y], z))
+    }
+
     pub fn pose(self,p:&crate::native_traffic::Pose)->bool {
         self.includes([p.x,p.y],p.height)
     }
@@ -501,6 +524,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn service_vehicles_keep_their_lease_across_box_corners_and_stacked_roads() {
+        use sop_core::{city_identity::CityIds, network::GraphBudget, traffic::CityVehicle, vehicle::{self,FourWheelClass::*}};
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 16).unwrap();
+        let view = sop_render::source_viewpoint::View {
+            point: [0., 0.], height: 100., radius: 118., box_xy: None,
+        };
+        let corner = PeerView { view: Some(view), cut: None };
+        let tunnel = PeerView { cut: Some([119., 4., -119., 6.]), ..corner };
+        for (class, paint) in [
+            (Bus, CityVehicle::SOURCE_BUS_PAINT), (Minibus, CityVehicle::SOURCE_BUS_PAINT),
+            (Ambulance, CityVehicle::SOURCE_AMBULANCE_PAINT), (Fire, CityVehicle::SOURCE_FIRE_PAINT),
+            (Police, sop_core::police::Livery::Silver.paint()),
+            (Garbage, "#e8701e"), (Truck, "#a03f3f"), (Artic, "#a03f3f"),
+        ] {
+            let car = Car::from_profile(vehicle::profile(class, None).unwrap(), 119., 119., 0.).unwrap();
+            let mut support = sop_core::support::Support::default();
+            support.height = Some(5.);
+            let v = CityVehicle::from_restored_four_wheel(&budget, &ids, car, support, paint).unwrap();
+            let id = v.id();
+            assert!(corner.vehicle(&v));
+            assert!(!tunnel.vehicle(&v));
+            assert!(PeerView { cut: Some([119., 5., -119., 6.]), ..corner }.vehicle(&v));
+            assert!(!PeerView { view: Some(sop_render::source_viewpoint::View { point: [-1., 0.], ..view }), ..corner }.vehicle(&v));
+            assert!(corner.vehicle(&v));
+            assert_eq!(v.id(), id);
+            assert_eq!(ids.available(), 15);
+        }
+        assert_eq!(ids.available(), 16);
+    }
+
+    #[test]
     fn spray_and_shade_keep_the_driven_car_and_apply_strict_peer_boundaries() {
         let view = sop_render::source_viewpoint::View { point: [10.,20.], height: 20., radius: 20., box_xy: None };
         let cut = Some([10.,11.,-20.,3.]);
@@ -584,6 +639,35 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn production_bus_pages_supply_their_own_beam_and_glow_mounts() {
+        use sop_core::vehicle::{self, FourWheelClass::*};
+        let root = std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let drivers = std::fs::read(root.join("car-drivers.glb")).unwrap();
+        let models = sop_world::models::bus_service::PreparedBuses::from_portable(&drivers).unwrap();
+        assert!(bus_mount(&models, Truck).is_err());
+        let mut state = State::new(true).unwrap();
+        for (class, forward, across) in [(Bus, 6.02, 0.81), (Minibus, 3.77, 0.635)] {
+            let mount = bus_mount(&models, class).unwrap();
+            assert_eq!((mount.forward, mount.across, mount.height, mount.glow), (forward, across, 0.725, 0.34));
+            let c = Car::from_profile(vehicle::profile(class, None).unwrap(), 10., 20., 0.).unwrap();
+            for street in [false, true] {
+                state.begin_source(1);
+                state.push(body(&c, Some(mount), Mode::Driven, false)).unwrap();
+                state.finish(1., street, 0, 0).unwrap();
+                assert_eq!(state.pools.len(), 3);
+                assert_eq!(state.pools[0].at[0], (10. + forward) as f32);
+                assert_eq!(state.pools[0].colour[3], 0.725);
+                assert_eq!(state.glows.len(), if street { 2 } else { 4 });
+            }
+            state.begin_source(1);
+            state.push(body(&c, Some(mount), Mode::Loose, false)).unwrap();
+            state.finish(1., false, 0, 0).unwrap();
+            assert!(state.pools.is_empty() && state.glows.is_empty());
+        }
+    }
+
     #[test]
     fn source_heavy_dimensions_feed_default_headlights_glows_and_shadow_bounds(){
         use sop_core::vehicle::{self,FourWheelClass};

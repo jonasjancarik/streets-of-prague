@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R527 Service vehicles and bus optics (15 Dec 2026)
+
+Buses, police, responders and heavy vehicles now use the current Source camera box and cutaway for peer body and lamp membership. Caption leases, crews, wheel histories, physical contacts and driven bodies retain separate ownership. Dedicated buses and emergency vehicles no longer require a conventional car row to light the road. Both bus sizes use their production bank mounts, with glow suppression following eyeStreet even when Custom overhead draws detailed models.
+
+Native and shared wasm strict checks passed. Nineteen focused tests passed including all eight service classes across box corners and stacked roads, actual bus optics, stationary loose suppression and damage. The ignored caption test passed separately with the production bank. Integrated street and overhead checks, takeover, wet spray and recovery remain open. R520 remains delivered.
+
 ## R526 Saved vehicle constructor order (15 Dec 2026)
 
 Restoring a known model, fixed body, bike or motorcycle now advances the private candidate stream through Source paint and applicable refit before population. The new check matches car.ts constructor and refit draw counts and next values across 18 types. Existing weighted and police choices still run once. Fixed bus and emergency bodies no longer decode ignored opaque variant text. Initial failures also exposed stale expectations for null models, matching paint and legacy Hatch entry. Tests now check exact Source choices, actual refused and retried city transfer, opaque fields and intact saves. Sandbox access denied unreadable-slot recovery. The same suite outside the sandbox passed 79 checks, one ignored. Strict native and wasm passed. Saved-car journeys and traffic sequences need fresh integrated checks because the stream changed.

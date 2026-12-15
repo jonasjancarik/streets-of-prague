@@ -232,6 +232,7 @@ impl App {
 
 impl App {
     pub(crate) fn refresh_heavy_road_view(&mut self) -> Result<()> {
+        let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
         let (
             Some(source),
             Some(view),
@@ -280,7 +281,7 @@ impl App {
             self.progress.clock.night(),
             self.progress.weather.conditions().wet as f32,
             [camera.eye[0], -camera.eye[2]],
-            &visible,
+            &|v| if peers.view.is_some() { peers.vehicle(v) } else { visible([v.car.x, v.car.y]) },
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
         )
     }

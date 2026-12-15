@@ -77,6 +77,7 @@ impl View {
         night: bool,
         time: f64,
         visible: &impl Fn([f64; 2]) -> bool,
+        vehicle_visible: &impl Fn(&sop_core::traffic::CityVehicle) -> bool,
         pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,
         #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
         #[cfg(not(target_arch="wasm32"))]claims:Option<&sop_core::presentation::avatar_claims::Selection>,
@@ -98,7 +99,7 @@ impl View {
                 || player.city_id() == Some(w.id)
         });
         for r in state.rigs() {
-            if visible([r.vehicle.car.x, r.vehicle.car.y]) {
+            if vehicle_visible(&r.vehicle) {
                 self.body(
                     &state.assets().body,
                     r.vehicle.id(),
@@ -118,7 +119,7 @@ impl View {
         }
         for loose in motion.loose() {
             let v = loose.vehicle();
-            if crate::native_medical::source_body(v.id(),&v.car) && visible([v.car.x, v.car.y]) {
+            if crate::native_medical::source_body(v.id(),&v.car) && vehicle_visible(v) {
                 let transform = presentation::car_transform(&v.car, &v.support, ground)
                     .map_err(|e| anyhow::anyhow!("actual loose ambulance view: {e:?}"))?;
                 self.body(

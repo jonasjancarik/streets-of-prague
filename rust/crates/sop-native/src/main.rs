@@ -9084,7 +9084,6 @@ impl App {
             || self.police.active() || self.missions.as_ref().is_some_and(|m|m.dialog_active() || m.snapshot().note_left>0.);
         self.car_areas.update_title(camera_dt,place_point,busy,underground,
             ||self.streaming.as_ref().and_then(|s|s.country_place(place_point)));
-        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,transit_quality.car_reach,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None},&mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world)){self.bus_service.gpu_error=Some(format!("{error:#}"));}
         // Source main applies this horizontal jitter only to the overhead camera.
         // Its visual randomness is independent from gameplay/session draws.
         if camera_dt > 0. {
@@ -9923,6 +9922,26 @@ impl App {
         if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source cutaway proof held");}
         self.refresh_street_lamps(camera_dt);
         drop(lamp_phase);
+        // Keep the advertised route, vehicle, driver and lamp membership on
+        // the same camera. Caption leases and uploads still cover all records.
+        let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
+        if let (Some(bus), Some(traffic), Some((motion, _)), Some(gpu), Some(mvp), Some(camera)) = (
+            &mut self.bus_service.owner, &self.city_traffic, &self.city_motion, &mut self.gpu, &self.mvp, self.camera,
+        ) {
+            let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+            let owned = self.player_vehicle.city_id()
+                .filter(|_| sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car))
+                .and_then(|id| self.player_vehicle.retained_transform(native_motion::Key::City(id))
+                    .map(|pose| (id, &self.game.car, pose, self.bus_service.driver.is_some())));
+            let cockpit = match self.cockpit.map(|c| c.body) { Some(CockpitBody::Bus(id)) => Some(id), _ => None };
+            if let Err(error) = bus.update_pictures(
+                &mut gpu.renderer, traffic, motion, &world, camera, tram_detail, transit_quality.car_reach,
+                self.progress.clock.night(), owned, cockpit, &|v| peers.vehicle(v),
+                &mut |id, at, lamps| self.car_areas.pack(id.encoded(), at, lamps, &world),
+            ) {
+                self.bus_service.gpu_error = Some(format!("{error:#}"));
+            }
+        }
         let hud_phase = native_cpu_phase("hud_cycle_view");
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
@@ -10089,7 +10108,7 @@ impl App {
                 if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic() {return Ok(None);}
                 view.consume_gameplay_elapsed(elapsed).map(Some)
             },
-            &|v| v.support.height.is_none_or(|z| peers.includes([v.car.x, v.car.y], z)),
+            &|v| peers.vehicle(v),
             &owns,
         )? else {return Ok(())};
         view.set_natural_inspector(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref().filter(|i|i.owns(&v.prepared)&&i.ready(&gpu.renderer))).and_then(|i|i.offer()));

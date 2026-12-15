@@ -363,6 +363,7 @@ impl App {
         view.avatar_selection()
     }
     pub(crate) fn refresh_fire_view(&mut self) -> Result<()> {
+        let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
         if self.fire.owner.is_none(){return Ok(());}
         if self.population_picture_held()?||self.city_continuation.is_some(){
             if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.fire.owner,&self.fire.view,&self.mvp,&mut self.gpu)&&gpu.renderer.fire_engines_ready(&owner.assets().body)&&gpu.renderer.fire_gear_ready(&owner.assets().body)&&(0..2).all(|m|gpu.renderer.fire_people_ready(m,&owner.assets().fighters[m].source,1024)){view.replay(owner.assets(),owner.gear(),&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer)?;}return Ok(());
@@ -429,6 +430,7 @@ impl App {
             self.progress.clock.night(),
             self.progress.clock.t,
             &visible,
+            &|v| if peers.view.is_some() { peers.vehicle(v) } else { visible([v.car.x, v.car.y]) },
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
             &mvp.avatar,claims.as_ref(),&mvp.world.index,self.scene_epoch,
         )?;

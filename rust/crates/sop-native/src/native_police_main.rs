@@ -614,6 +614,7 @@ impl App {
             }
             return Ok(());
         }
+        let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
         self.police.air_spot=None;
         self.police.fade.target(
             self.police.arrest.as_ref().is_some_and(|s| s.fade),
@@ -677,6 +678,7 @@ impl App {
             &mvp.avatar,
             claims.as_ref(),
             &mvp.world.index,self.scene_epoch,
+            &|v| peers.vehicle(v),
         )?;
         let mut spot=None;
         if let Some(air)=owner.air()&&let Some(target)=air.target(){

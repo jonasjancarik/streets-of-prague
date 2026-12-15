@@ -292,6 +292,7 @@ impl App {
         true
     }
     pub(crate) fn refresh_medical_view(&mut self) -> Result<()> {
+        let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
         if self.medical.owner.is_none(){return Ok(());}
         if self.population_picture_held()?||self.city_continuation.is_some(){
             if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.medical.owner,&self.medical.view,&self.mvp,&mut self.gpu)&&gpu.renderer.ambulances_ready(&owner.assets().body)&&(0..2).all(|m|gpu.renderer.medical_people_ready(m,&owner.assets().medics[m].source,1024)){view.replay(owner.assets(),&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer)?;}return Ok(());
@@ -355,6 +356,7 @@ impl App {
             self.progress.clock.night(),
             self.progress.clock.t,
             &visible,
+            &|v| if peers.view.is_some() { peers.vehicle(v) } else { visible([v.car.x, v.car.y]) },
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
             &mvp.avatar,claims.as_ref(),&mvp.world.index,self.scene_epoch,
         )
