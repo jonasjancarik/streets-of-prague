@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R565 Distinguish late jobs, return warnings and completed work (15 Dec 2026)
+
+The mission HUD now colours only the clock when fewer than 20 seconds remain, marks return warnings and failed or declined work in red and completed jobs in green. The real mission state selects the affected glyphs. Compaction, empty rows and optional headings do not transfer the colour to fare amounts, other stop names or directions. Sixteen renderer and 23 host checks and strict native and shared wasm passed. Device contrast and actual live job outcomes still need review.
+
 ## R564 Show the time left to accept a job (15 Dec 2026)
 
 Source’s shrinking offer strip now follows the live 20-second offer on ordinary, tram and bus cards. A two-pixel strip fits the existing glyph gap. Only 12 vertices change at pixel boundaries, preserving the layout revision and the accept/decline targets. 15 renderer and 23 host checks passed with strict native and shared wasm. Visual and ordinary job acceptance remain pending.

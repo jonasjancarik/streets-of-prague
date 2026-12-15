@@ -101,3 +101,125 @@ fn offer_updates_preserve_the_text_and_pointer_revision() {
     assert_eq!(state.offer(Some((3, 0.9))), None);
     assert_eq!(state.status.vertices, base);
 }
+
+/// Source job-meta .late and job-note. All row numbers refer to the
+/// original mission card, before blank rows are folded for the street.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobTone {
+    Running { late: bool, away: bool },
+    Note { success: bool },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Marks {
+    late: u32,
+    warning: u32,
+    good: u32,
+}
+
+impl Marks {
+    // Count from the bottom. A street heading can independently fall back
+    // when it will not fit, without moving these marks onto another row.
+    fn card(tone: JobTone, rows: &[String], compact: bool, trailing: usize) -> Self {
+        let mut marks = Self::default();
+        let mut below = trailing;
+        for (i, row) in rows.iter().enumerate().rev() {
+            if below >= super::MAX_ROWS {
+                break;
+            }
+            if !row.is_empty() {
+                let bit = 1u32 << below;
+                match tone {
+                    JobTone::Running { late: true, .. } if i == 4 => marks.late |= bit,
+                    JobTone::Running { away: true, .. } if i == 5 => marks.warning |= bit,
+                    JobTone::Note { success: true } => marks.good |= bit,
+                    JobTone::Note { success: false } => marks.warning |= bit,
+                    _ => {}
+                }
+            }
+            if !compact || !row.is_empty() {
+                below += 1;
+            }
+        }
+        marks
+    }
+
+    pub(super) fn colour(self, below: usize, column: usize) -> [f32; 3] {
+        let bit = 1u32 << below;
+        if self.good & bit != 0 {
+            [127. / 255., 217. / 255., 138. / 255.]
+        } else if self.warning & bit != 0 || (self.late & bit != 0 && column < 4) {
+            // The late span is always 0:ss. Distance and pay keep their ink.
+            [232. / 255., 64. / 255., 58. / 255.]
+        } else {
+            [0.94, 0.91, 0.78]
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn stage_job(
+        &mut self,
+        tone: JobTone,
+        rows: &[String],
+        compact: bool,
+        trailing: usize,
+    ) {
+        self.next_marks = Marks::card(tone, rows, compact, trailing);
+    }
+    pub(super) fn take_marks(&mut self) {
+        let next = std::mem::take(&mut self.next_marks);
+        if self.marks != next {
+            self.marks = next;
+            self.valid = false;
+        }
+    }
+}
+
+#[test]
+fn timed_job_accents_follow_the_authoritative_rows_after_compaction() {
+    let rows = [
+        "Taxi",
+        "0:12",
+        "",
+        "",
+        "0:12 - 90 m - 300 Kč",
+        "Vrať se",
+        "",
+        "J",
+    ]
+    .map(String::from);
+    let tone = JobTone::Running {
+        late: true,
+        away: true,
+    };
+    let normal = Marks::default().colour(0, 0);
+    for (compact, trailing, meta, away) in [(true, 4, 6, 5), (false, 0, 3, 2)] {
+        let marks = Marks::card(tone, &rows, compact, trailing);
+        assert_ne!(marks.colour(meta, 3), normal);
+        assert_eq!(marks.colour(meta, 4), normal);
+        assert_eq!(marks.colour(meta, 0), marks.colour(away, 6));
+        assert_eq!(marks.colour(meta + 1, 0), normal);
+        assert_eq!(marks.colour(0, 0), normal);
+    }
+    let mut state = State::new();
+    let note = ["Hotovo".to_owned()];
+    state.stage_job(JobTone::Note { success: true }, &note, true, 0);
+    state
+        .update_gameplay("Praha", &note, 960, 640, true)
+        .unwrap();
+    let green = state.vertices.last().unwrap().color;
+    assert_eq!(green, [127. / 255., 217. / 255., 138. / 255.]);
+    state.stage_job(JobTone::Note { success: true }, &note, true, 0);
+    assert!(
+        !state
+            .update_gameplay("Praha", &note, 960, 640, true)
+            .unwrap()
+    );
+    assert!(
+        state
+            .update_gameplay("Praha", &note, 960, 640, true)
+            .unwrap()
+    );
+    assert_eq!(state.vertices.last().unwrap().color, normal);
+}

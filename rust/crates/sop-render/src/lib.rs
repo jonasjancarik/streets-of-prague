@@ -50,7 +50,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
+pub use hud::{JobTone,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -1094,6 +1094,13 @@ impl Renderer {
     }
     pub fn cinema_bars(&mut self,fraction:f32){
         if let Some(hud)=&mut self.hud{hud.state.cinema(fraction);}
+    }
+    /// Colour the next published gameplay card only. Names, route numbers
+    /// and adjacent street controls never participate in label matching.
+    pub fn stage_job_tone(&mut self, tone: JobTone, rows: &[String], compact: bool, trailing: usize) {
+        if let Some(hud) = &mut self.hud {
+            hud.state.stage_job(tone, rows, compact, trailing);
+        }
     }
     /// Append the Source countdown to the published offer footer. Only the
     /// small moving suffix needs a write between whole-second text changes.

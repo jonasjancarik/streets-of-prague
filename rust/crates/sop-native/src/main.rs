@@ -9553,6 +9553,7 @@ impl App {
         let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
         let card_id=self.missions.as_ref().and_then(|m|m.pointer_card());
+        let job_tone=self.missions.as_ref().and_then(|m|m.job_tone());
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let overhead = self.source_overhead_history().ok().flatten();
         let Some(gpu) = &mut self.gpu else {
@@ -9902,6 +9903,9 @@ impl App {
                 driven_stop:driven.and_then(|_|self.stop_waiting.driven_stop(&g.car)),assist:self.lane_assist.hint(),
             },passenger_hud,self.progress.wallet.balance,driven,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding);
+                if let (Some(tone),Some(card))=(job_tone,mission) {
+                    gpu.renderer.stage_job_tone(tone,card,false,0);
+                }
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
                 let choices=choices.or_else(||native_transit_input::Choices::board(page_sign,rows));
@@ -9922,6 +9926,9 @@ impl App {
             let choices=native_transit_input::Choices::tram(&self.tram_service);
             if let Some(rows)=self.tram_service.rows(g,passenger_hud,self.progress.wallet.balance,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
+                if let (Some(tone),Some(card))=(job_tone,mission) {
+                    gpu.renderer.stage_job_tone(tone,card,false,0);
+                }
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
@@ -10044,9 +10051,11 @@ impl App {
                     Ok(card)=>self.pad_hints.job(card,self.pad.using_pad()),
                     Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
                 };
+                if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,true,rows.len());}
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
                 } else {
+                    if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,false,0);}
                     gpu.renderer.gameplay_hud(heading,card,gpu.config.width,gpu.config.height);
                     job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
                 }

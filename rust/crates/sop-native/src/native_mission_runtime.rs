@@ -513,6 +513,20 @@ impl NativeMissionRuntime {
     }
     // A held click may span many ticks, but cannot follow a reroll or
     // change from accepting work to abandoning it.
+    pub fn job_tone(&self) -> Option<sop_render::JobTone> {
+        let s = self.snapshot();
+        match s.state {
+            State::On => {
+                let late = s.left.is_some_and(|left| left < 20.);
+                let away = s.away > 1.;
+                (late || away).then_some(sop_render::JobTone::Running {late, away})
+            }
+            State::Idle if s.note_left > 0. => Some(sop_render::JobTone::Note {
+                success: matches!(self.note?, hud::Note::Done { .. }),
+            }),
+            _ => None,
+        }
+    }
     pub fn pointer_card(&self) -> Option<(u64,bool)> {
         let s=self.snapshot();
         (s.state!=State::Idle && !self.dialog_active()).then_some((self.card_sequence,s.sure>0.))

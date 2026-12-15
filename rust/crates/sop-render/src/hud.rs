@@ -9,6 +9,7 @@ mod district;
 mod feedback;
 #[path="hud_offer.rs"]
 mod offer;
+pub use offer::JobTone;
 pub use feedback::Feedback;
 use crate::car_environment::frame::titles::Title;
 use crate::navigation_indicators::destinations::Edge;
@@ -149,6 +150,8 @@ pub(crate) struct State {
     placement:Option<HudPlacement>,
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
+    marks: offer::Marks,
+    next_marks: offer::Marks,
 }
 impl State {
     pub fn new() -> Self {
@@ -166,6 +169,8 @@ impl State {
             placement:None,
             status: HudStatus::default(),
             offer: None,
+            marks: Default::default(),
+            next_marks: Default::default(),
         }
     }
     pub fn edges(&mut self,edges:[Option<Edge>;2]){
@@ -201,6 +206,8 @@ impl State {
         self.update_at(lines,width,height,None)
     }
     pub fn update_at(&mut self,lines:&[String],width:u32,height:u32,placement:Option<HudPlacement>)->Result<bool,HudRejection>{
+        self.next_marks = Default::default();
+        self.take_marks();
         self.title(None);
         self.feedback(Feedback::default());
         self.update_text(lines, width, height, placement, false)
@@ -209,6 +216,7 @@ impl State {
     /// Live gameplay only. Keep the underlying controls intact if the extra
     /// row would overflow the viewport or the prepaid text geometry.
     pub fn update_gameplay(&mut self, heading: &str, lines: &[impl AsRef<str>], width: u32, height: u32, transit: bool) -> Result<bool, HudRejection> {
+        self.take_marks();
         if heading.is_empty() || lines.len() >= MAX_ROWS
             || height < 16 + 20 * (lines.len() as u32 + 1)
         {
@@ -247,7 +255,7 @@ impl State {
         };
         let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
         self.offer = None;
-        build(&mut self.vertices, lines, width, height, &plan, transit,bars);
+        build(&mut self.vertices, lines, (width, height), &plan, transit, bars, self.marks);
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}
         if placement.is_none()&&let Some(title)=self.title{
@@ -295,7 +303,10 @@ impl State {
             + self.lines.iter().map(String::capacity).sum::<usize>()
     }
 }
-fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u32, plan: &Plan, transit: bool, cinema:f32) {
+fn build(
+    out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], (width, height): (u32, u32),
+    plan: &Plan, transit: bool, cinema: f32, marks: offer::Marks,
+) {
     debug_assert!(plan.vertices <= out.capacity());
     out.clear();
     let scale = SCALE;
@@ -353,7 +364,7 @@ fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u
                             16. + row as f32 * 10. * scale + (y as f32 - 2.) * scale,
                             scale,
                             scale,
-                            [0.94, 0.91, 0.78],
+                            marks.colour(lines.len()-1-row, col),
                         );
                     }
                 }
