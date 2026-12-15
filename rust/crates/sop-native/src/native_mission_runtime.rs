@@ -230,6 +230,7 @@ struct View {
     car_speed: Option<f64>,
     tram:Option<sop_core::trams::TramId>,
     busy: bool,
+    handoff_blocked: bool,
     target: Option<[f64; 2]>,
     handoff: Option<Availability>,
 }
@@ -583,7 +584,7 @@ impl NativeMissionRuntime {
                 game,
                 ground,
                 crowd,
-                game.paused || self.dialog.active() || self.view.is_some_and(|v| v.busy),
+                game.paused || self.dialog.active() || self.view.is_some_and(|v| v.handoff_blocked),
             )
             .map(Some)
     }
@@ -1148,11 +1149,13 @@ impl NativeMissionRuntime {
         } else {
             None
         };
+        let offer_busy = c.cargo.offer_busy().unwrap_or(c.busy);
         self.view = Some(View {
             me: c.me,
             car_speed: c.car.as_ref().map(|a| a.car.speed()),
             tram:c.cargo.tram().map(|t|t.vehicle),
-            busy: c.busy,
+            busy: offer_busy,
+            handoff_blocked: c.busy,
             target,
             handoff: if let (Some(step), Some(plan)) = (self.passenger_step(), self.plan()) {
                 if plan.pedestrian().is_some() {
@@ -1176,7 +1179,7 @@ impl NativeMissionRuntime {
                 plan: self.scheduler.plan(),
                 me: c.me,
                 target,
-                busy: c.busy,
+                busy: offer_busy,
                 note: self.note,
                 handoff: prompt(self.view.and_then(|v| v.handoff)),
                 fetch_marked: self.fetch.mark().is_some()||self.fire_job.mark.is_some(),

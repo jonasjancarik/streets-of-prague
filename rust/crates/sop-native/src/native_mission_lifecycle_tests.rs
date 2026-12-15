@@ -370,13 +370,18 @@ fn run_classic_courier_actual(give_up: bool, unsolicited: bool) {
     let mut crowd =
         native_crowd::NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
     let places = places();
-    let mut random = || 0.;
-    let mut npc = Ready(false); // Courier needs no fabricated passenger resource.
-    let mut cargo = Lookup {
-        known: Key::Foreground,
-        missing: true,
-        calls: 0,
-    };
+    let draws = std::cell::Cell::new(0);
+    let mut random = || { draws.set(draws.get()+1); 0. };
+    let mut npc = Ready(false);
+    struct Caller<'a>(&'a std::cell::Cell<bool>);
+    impl CargoLookup for Caller<'_> {
+        fn offer_busy(&self) -> Option<bool> { Some(self.0.get()) }
+        fn burnt(&mut self, _: Key) -> Result<bool, Error> {
+            Err(Error::Unready("no actual cargo body in this courier fixture"))
+        }
+    }
+    let busy_flag = std::cell::Cell::new(false);
+    let mut cargo = Caller(&busy_flag);
     let mut context = Context {
         epoch: 7,
         ground: &World,
@@ -427,11 +432,38 @@ fn run_classic_courier_actual(give_up: bool, unsolicited: bool) {
     courier.mode = CourierMode::Classic;
     if unsolicited {
         let mut wallet = Wallet::default();
-        for _ in 0..1681 {
+        // A passenger is not available for a foot exchange. Keep Eye so
+        // a missed gate would try the unavailable foot planner before RNG.
+        courier.mode = CourierMode::SourceFootEye;
+        let mut eligible = 0.;
+        let mut tick = |access: native_mission_host::Access| {
+            let busy = access.busy(false);
+            busy_flag.set(busy);
+            context.busy = access.handoff_blocked(false);
             runtime.set_free_job_context(Some(projection.first_job()));
-            runtime.update_with_courier(0.0625, &mut context, &mut wallet, &mut courier).unwrap();
+            runtime.update_with_courier(1./60., &mut context, &mut wallet, &mut courier).unwrap();
             courier_receipt(&mut runtime, &mut projection);
+            if !busy { eligible += 1./60.; }
+            if eligible <= 105. {
+                assert_eq!(runtime.snapshot().state,State::Idle);
+                assert_eq!(draws.get(),0);
+                assert_eq!(runtime.pointer_card().is_some(), !busy);
+                assert_eq!(runtime.rows().unwrap()[0].contains("look for work"), !busy);
+            }
+            eligible > 105.
+        };
+        use native_mission_host::Access;
+        for i in 0..6299 {
+            assert!(!tick(Access{bus:i<2100,ferry:(2100..4200).contains(&i),deciding:i>=4200,..Default::default()}));
         }
+        assert!(!tick(Access{taxi_waiting:true,..Default::default()}));
+        for i in 0..18 {
+            assert!(!tick(Access{frozen:0.3-i as f64/60.,..Default::default()}));
+        }
+        let bus = Access{bus:true,..Default::default()};
+        if !tick(bus) { assert!(tick(bus)); }
+        context.busy = false;
+        assert_eq!(draws.get(),2);
         assert_eq!(runtime.snapshot().state, State::Offer);
     } else {
         runtime.key_with_courier(tm::Key::J, &mut context, &mut courier).unwrap();

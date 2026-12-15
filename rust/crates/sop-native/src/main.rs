@@ -5110,7 +5110,9 @@ impl App {
         if !fires_resume&&!population_resume&&initialized {
             let mission_tram=self.tram_service.mission(self.scene_epoch)?;
             let job_access = native_mission_host::Access {
-                other_busy: self.taxi.busy() || self.funicular.active() || self.boats.active()
+                taxi_waiting: self.taxi.busy() && !self.taxi.riding(),
+                tram_driver: self.tram_service.active() && self.tram_service.driving(),
+                other_busy: self.taxi.riding() || self.funicular.active() || self.boats.active()
                     || self.metro_trip.active() || self.menu_loading || startup_pending
                     || self.recovery.pending.is_some() || self.progress.health.dead()
                     || self.audio_settings.is_open() || self.first_person_settings.is_open()
@@ -5147,7 +5149,7 @@ impl App {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    handoff_blocked:job_access.handoff_blocked(),
+                    handoff_blocked:job_access.handoff_blocked(mission_body_busy),
                     busy:job_access.busy(mission_body_busy),
                     // JOBS.taxi has no minimum-standing requirement.
                     allowed:true,
@@ -5205,7 +5207,7 @@ impl App {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    handoff_blocked:job_access.handoff_blocked(),
+                                    handoff_blocked:job_access.handoff_blocked(mission_body_busy),
                                     busy:job_access.busy(mission_body_busy),
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
@@ -8188,7 +8190,9 @@ impl App {
             .context("all passenger appearances are preparing")?;
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
         let job_access = native_mission_host::Access {
-            other_busy: self.taxi.busy() || self.funicular.active() || self.boats.active()
+            taxi_waiting: self.taxi.busy() && !self.taxi.riding(),
+            tram_driver: self.tram_service.active() && self.tram_service.driving(),
+            other_busy: self.taxi.riding() || self.funicular.active() || self.boats.active()
                 || self.metro_trip.active() || self.menu_loading || startup_pending
                 || self.recovery.pending.is_some() || self.progress.health.dead()
                 || self.audio_settings.is_open() || self.first_person_settings.is_open()
@@ -8200,7 +8204,8 @@ impl App {
             ferry: self.ferries.active(),
             deciding: self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
         };
-        let busy=job_access.busy(self.game.paused || self.police.active());
+        let mission_body_busy=self.game.paused || self.police.active();
+        let busy=job_access.busy(mission_body_busy);
         let ground = GroundView::new(&mvp.world,Some(stream));
         let courier_mode = native_mission_carry::mode(&self.game);
         let mut carry_ready = native_mission_carry::Ready::from_owners(
@@ -8219,7 +8224,7 @@ impl App {
             crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
             random:&mut ||self.random.draw(), busy,
-            handoff_blocked:job_access.handoff_blocked(), allowed:true,
+            handoff_blocked:job_access.handoff_blocked(mission_body_busy), allowed:true,
         };
         let resources = native_mission_host::CourierResources {
             carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,

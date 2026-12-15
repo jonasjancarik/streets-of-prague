@@ -27,6 +27,8 @@ use std::{fmt, sync::Arc};
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Access {
     pub other_busy: bool,
+    pub taxi_waiting: bool,
+    pub tram_driver: bool,
     pub frozen: f64,
     pub wasted: f64,
     pub tram_passenger: bool,
@@ -36,27 +38,30 @@ pub(crate) struct Access {
 }
 impl Access {
     pub fn busy(self, body_busy: bool) -> bool {
-        body_busy || self.other_busy || self.tram_passenger || self.frozen > 0. || self.wasted > 0.
+        self.shared_block(body_busy) || self.taxi_waiting || self.frozen > 0.
     }
-    pub fn handoff_blocked(self) -> bool {
-        self.bus || self.ferry || self.deciding
+    fn shared_block(self, body_busy: bool) -> bool {
+        body_busy || self.other_busy || self.tram_passenger || self.wasted > 0.
+    }
+    pub fn handoff_blocked(self, body_busy: bool) -> bool {
+        self.shared_block(body_busy) || self.tram_driver || self.bus || self.ferry || self.deciding
     }
 }
 
 #[cfg(test)]
 #[test]
 fn offer_time_and_pedestrian_access_differ_on_transit_and_recovery() {
-    for bits in 0..256 {
+    for bits in 0..1024 {
         let has = |mask| bits & mask != 0;
         let access = Access {
             bus: has(1), ferry: has(2), deciding: has(4), tram_passenger: has(8),
             frozen: if has(16) {0.3} else {0.},
             wasted: if has(32) {3.} else {0.},
-            other_busy: has(64),
+            other_busy: has(64), taxi_waiting: has(256), tram_driver: has(512),
         };
         let busy = access.busy(has(128));
-        assert_eq!(busy, bits & 248 != 0);
-        assert_eq!(busy || access.handoff_blocked(), bits != 0);
+        assert_eq!(busy, bits & 504 != 0);
+        assert_eq!(access.handoff_blocked(has(128)), bits & !(16 | 256) != 0);
     }
 }
 
@@ -511,7 +516,8 @@ fn run_impl<G: Ground, B: HostBodies>(
     } else {
         Err(mission::Error::Unready("actual mounted NPC owners"))
     };
-    let busy = frame.busy || runtime.dialog_active() || air.is_some();
+    let unavailable = runtime.dialog_active() || air.is_some();
+    let busy = frame.busy || unavailable;
     runtime.set_free_job_context(
         (frame.bodies.mission_stars() == Some(0) && courier.is_some()).then(|| progress.first_job())
     );
@@ -546,7 +552,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         me,
         car,
         vehicle,
-        busy: busy || frame.handoff_blocked,
+        busy: unavailable || frame.handoff_blocked,
         allowed: frame.allowed,
         wardrobe: frame.wardrobe,
         random: frame.random,

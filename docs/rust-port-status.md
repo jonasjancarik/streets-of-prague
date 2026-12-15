@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R657 Use Source job availability for cards and separate physical handoff eligibility (15 Dec 2026)
+
+Keep the idle HUD and pointer card on MissionWorld.busy. Keep actual contact availability on onFootForHandoff, including a tram driver and seated taxi passenger. Waiting for a taxi or the post-recovery timer alone suppresses idle offers without redefining pedestrian geometry or bypassing input handling.
+
+Strict native and 31 focused tests passed including real map hospital indexes, 1,024 access combinations and the unsolicited courier lifecycle. At 60 Hz the simulated bus, ferry and inspector sequence preserves the 105 s offer threshold, no early draws, two at the offer, card visibility, then acceptance, handoffs and rewards. Live transit, recovery and tram shift still pending.
+
 ## R656 Keep job offers and foot exchanges distinct through transit and recovery (15 Dec 2026)
 
 main.ts MissionWorld.busy and onFootForHandoff differ. Align the fallback update and normal city callbacks. Bus passengers, ferry riders and an inspector decision block foot exchanges without stopping automatic offer time. A tram passenger, active recovery and the final frozen interval still block offers. This does not grant physical exchanges or alter timers, payment, eligibility or random draws outside the corrected branch. Strict native compilation and 30 focused checks passed including 256 access combinations. One opt-in hospital fixture unrun. Production offer cadence and the five-stop shift remain unverified.
