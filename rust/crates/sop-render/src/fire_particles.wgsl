@@ -46,11 +46,20 @@ fn puff_turn(v:vec3<f32>,axis:vec3<f32>,c:f32,s:f32)->vec3<f32>{
   out.normal=select(puff_turn(vec3(0.,0.,1.),axis,c,s),tilt,p[0].w<0.);
   out.data=vec4(seed,p[2].z,p[3].x,ratio*ratio);
   out.clip=vp*vec4(out.world,1.);
+ } else if kind==4u {
+  // Water shares WebGPU sprayDrawing with tyre spray, but never touches
+  // a road plane. Its launch point and velocity stay fixed as it ages.
+  let t=p[2].x;let k=p[3].w;
+  let centre=at+p[3].xyz*t+vec3(0.,-4.9*t*t,0.);
+  let clip=vp*vec4(centre,1.);
+  let across=1.4*radius*(.6+k);
+  out.clip=vec4(clip.xy+q*across*vec2(length(x)/p11,1.),clip.zw);
+  out.data=vec4(0.,k,p[2].y,0.);
  } else {
   let r=vec2(p[2].x*q.x-p[2].y*q.y,p[2].y*q.x+p[2].x*q.y);
   let offset=select(normalize(x)*r.x+normalize(y)*r.y,vec3(r.x,0.,r.y),p[0].w<0.);
   out.turned=r;out.data=vec4(p[2].z,p[3].w,p[3].x,0.);
-  out.clip=vp*vec4(at+offset*radius*select(1.,1.4/p11,kind==4u),1.);
+  out.clip=vp*vec4(at+offset*radius,1.);
  }
  out.depth=out.clip.w;return out;
 }
@@ -111,7 +120,7 @@ fn puff_chip(i:PuffOut)->vec4<f32>{
   return vec4(puff_add(hot*a),1.);
  }
  if i.kind==3u{return puff_chip(i);}
- let alpha=i.tint.a*(1.-smoothstep(.3,1.,d));
+ let alpha=i.tint.a*(1.-k)*min(1.,k*8.)*(1.-smoothstep(.1,1.,d));
  if alpha<.004{discard;}
- return source_apply_fog(vec4(i.tint.rgb,alpha),i.depth);
+ return weather_effect_rgba(i.tint.rgb,alpha,i.depth,i.data.z);
 }

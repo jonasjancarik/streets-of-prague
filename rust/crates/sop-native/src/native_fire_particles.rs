@@ -105,8 +105,12 @@ impl Particles {
         f64::from(self.cosmetic) / 4294967296.
     }
     fn add(&mut self, kind: usize, mut p: Puff) {
-        p.rotation = self.cosmetic() * std::f64::consts::TAU;
-        p.seed = self.cosmetic();
+        // Water writes only a launch velocity and birth offset. The other
+        // four lists use Sprites.add's extra rotation and pattern draws.
+        if kind != 4 {
+            p.rotation = self.cosmetic() * std::f64::consts::TAU;
+            p.seed = self.cosmetic();
+        }
         if self.lists[kind].len() == CAPS[kind] {
             self.lists[kind].pop_front();
         }
@@ -404,11 +408,7 @@ impl Particles {
                     continue;
                 }
                 if kind == 4 {
-                    for a in 0..3 {
-                        p.point[a] += p.velocity[a] * dt;
-                    }
-                    p.point[2] -= 4.9 * dt * dt;
-                    p.velocity[2] -= 9.8 * dt;
+                    // water.ts keeps launch data unchanged for the entire arc.
                     continue;
                 }
                 let k = (-p.drag * dt).exp();
@@ -470,25 +470,19 @@ impl Particles {
         let mut thrown = 0;
         for (key, jet) in jets {
             for _ in 0..each {
-                if thrown == 1536 {
+                if thrown == CAPS[4] {
                     return;
                 }
                 let dx = self.cosmetic() - 0.5;
                 let dy = self.cosmetic() - 0.5;
                 let dz = self.cosmetic() - 0.5;
-                let mut p = Puff::new(Some(key), jet.from, 0.22, 0.4, [1.; 3], 0.55);
+                let mut p = Puff::new(Some(key), jet.from, 0.22, 0.4, [1.; 3], 0.3);
                 p.age = self.cosmetic() * dt;
                 p.velocity = [
                     (jet.to[0] - jet.from[0]) / 0.4 + dx,
                     (jet.to[1] - jet.from[1]) / 0.4 + dy,
                     (jet.to[2] - jet.from[2]) / 0.4 + 4.9 * 0.4 + dz,
                 ];
-                p.fall = 9.8;
-                for a in 0..3 {
-                    p.point[a] += p.velocity[a] * p.age;
-                }
-                p.point[2] -= 4.9 * p.age * p.age;
-                p.velocity[2] -= 9.8 * p.age;
                 self.add(4, p);
                 thrown += 1;
             }
@@ -531,7 +525,7 @@ impl Particles {
                     }
                 } else if kind == 4 {
                     rgb =
-                        std::array::from_fn(|a| (tint[a] * 1.2).max([0.4, 0.45, 0.5][a]).min(0.95));
+                        std::array::from_fn(|a| (tint[a] * 1.1).max([0.26, 0.28, 0.3][a]).min(0.9));
                 }
                 let row = [
                     [
@@ -546,11 +540,13 @@ impl Particles {
                     match kind {
                         3 => [p.rotation, p.seed, f64::from(p.glass), 3.],
                         2 => [0., 0., 0., 2.],
+                        4 => [p.age, exposure, 0., 4.],
                         _ => [p.rotation.cos(), p.rotation.sin(), p.seed, kind as f64],
                     },
                     match kind {
                         2 => [p.velocity[0], p.velocity[2], -p.velocity[1], f64::from(pixels)],
                         3 => [0.55 + 0.45 * (p.seed * 7.31).fract(), f64::from(pixels), 0., k],
+                        4 => [p.velocity[0], p.velocity[2], -p.velocity[1], k],
                         _ => [exposure, 0., 0., k],
                     },
                 ]
@@ -572,6 +568,41 @@ impl Particles {
                 .sum::<usize>()
             + self.rows.capacity() * std::mem::size_of::<Packet>()
     }
+}
+
+#[test]
+fn hose_drops_keep_source_launch_jitter_clock_and_capacity() {
+    let graph = DriveGraph::default();
+    let mut sprites = Particles::new(&graph, 1).unwrap();
+    let mut oracle = Particles::new(&graph, 1).unwrap();
+    let bytes = sprites.actual_bytes();
+    let jet = sop_core::cannon::Jet { from: [1., 2., 3.], to: [5., 4., 1.] };
+    let stream = || std::iter::once((Key::Original, jet));
+    sprites.water(0., stream());
+    assert_eq!(sprites.cosmetic, oracle.cosmetic);
+    sprites.water(1. / 60., stream());
+    let mut expected = Vec::new();
+    for _ in 0..2 {
+        let [dx, dy, dz] = std::array::from_fn(|_| oracle.cosmetic() - 0.5);
+        let age = oracle.cosmetic() / 60. + 0.05;
+        expected.push(([10. + dx, -5. + 1.96 + dz, -5. - dy], age));
+    }
+    assert_eq!(sprites.cosmetic, oracle.cosmetic);
+    sprites.advance(0.05, |_, _| panic!("airborne")).unwrap();
+    let rows = sprites.packets([0., 0.5, 1.], 0.75, 640).unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (velocity, age)) in rows.iter().zip(expected) {
+        assert_eq!(row[0], [1., 3., -2., 0.22]);
+        assert_eq!(row[1], [0.26, 0.55, 0.9, 0.3]);
+        assert_eq!(row[2], [age as f32, 0.75, 0., 4.]);
+        assert_eq!(&row[3][..3], &velocity.map(|v| v as f32));
+        assert_eq!(row[3][3], (age / 0.4) as f32);
+    }
+    for _ in 0..8 { sprites.advance(0.05, |_, _| None).unwrap(); }
+    assert!(sprites.lists[4].is_empty());
+    sprites.water(0.05, std::iter::repeat_n((Key::Original, jet), 240));
+    assert_eq!(sprites.lists[4].len(), 1536);
+    assert_eq!(sprites.actual_bytes(), bytes);
 }
 
 #[test]

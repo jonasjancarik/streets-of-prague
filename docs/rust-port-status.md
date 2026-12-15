@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R563 Follow the Source water arc through the full hose spray (15 Dec 2026)
+
+The native hose had carried the legacy fixed-size dots and two unrelated sprite draws per drop. WebGPU uses the spray material. Each drop now keeps its four Source cosmetic draws and immutable launch data. The GPU computes the 0.4 s flight, expanding size, fade and fogged exposure. No change to physical simulation or water delivery. Shader validation, nine host tests including the 1,536-drop limit and strict native/wasm passed. Street and overhead device review of flowing water remain open.
+
 ## R562 Keep loose spills on the hitter’s road level (15 Dec 2026)
 
 Source looseFurniture stores the hitter’s level. Native spills had guessed an untracked surface even at detachment. Foot kicks now retain the walker’s level and vehicle detachments retain the original or city actor’s support level before notice filtering. Later spills reuse that level with current Rapier position and velocity. Unresolved owners retain the untracked fallback. 18 physics and 21 host checks passed, including repeated kicks, stacked surfaces, fixed RNG and actual prop capacity. Native and shared wasm strict checks passed. Live multilayer impacts and full destruction coverage remain open.
