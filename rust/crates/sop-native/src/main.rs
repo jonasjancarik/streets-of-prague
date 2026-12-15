@@ -9751,14 +9751,15 @@ impl App {
         };
         // Source interact exchanges first. A platform still publishes its
         // live departures while the same nearby handoff owns the key.
-        let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && (page_sign.is_some()
-            || self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some()))) {
+        let tram_board = self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
+        let board = (page_sign.is_some() || tram_board).then_some((tram_board, self.tram_service.wait_scale));
+        let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && board.is_some()) {
             self.boarding_hint.clear();
             parcel.write_action(&mut self.boarding_hint, passenger_hud.lang, passenger_hud.pad);
             Some(self.boarding_hint.as_str())
         } else if boarding && !handoff {
             native_transit_input::boarding_hint(&mut self.boarding_hint,
-                passenger_hud.lang == sop_app::persistence::preferences::Lang::Cs, passenger_hud.pad,
+                passenger_hud.lang, passenger_hud.pad, board, foot_prompt,
                 || {
                     let owner = self.bus_service.owner.as_ref()?;
                     let id = owner.boardable(g, self.city_traffic.as_ref()?, &gpu.renderer).ok()??;

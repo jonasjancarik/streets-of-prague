@@ -3,19 +3,45 @@ use winit::keyboard::KeyCode;
 use crate::native_departures::Page;
 
 
-/// Board clocks are sampled independently of actual doors. At a shared
-/// platform E considers a dwelling bus before a tram, even when the tram
-/// timetable is the one currently shown. Do not select or advance a board.
+use crate::native_game_hud::FootPrompt;
+use sop_app::persistence::preferences::Lang;
+
+/// Board clocks are sampled independently of actual doors. Follow the
+/// interaction owners without selecting a page or advancing any service.
 pub(super) fn boarding_hint<'a, 'b>(
     scratch: &'a mut String,
-    cs: bool,
+    lang: Lang,
     pad: bool,
+    board: Option<(bool, f64)>,
+    foot: Option<FootPrompt>,
     bus: impl FnOnce() -> Option<(&'b str, &'b str)>,
     tram: impl FnOnce() -> Option<(&'b str, &'b str)>,
 ) -> Option<&'a str> {
+    use crate::native_bus_hud::departure;
+    let cs = lang == Lang::Cs;
     scratch.clear();
-    let route = bus().or_else(tram)?;
-    crate::native_bus_hud::departure::platform(scratch, cs, false, 1., Some(route));
+    let aircraft = matches!(foot, Some(FootPrompt::Helicopter));
+    if let Some(route) = bus().or_else(|| if aircraft { None } else { tram() }) {
+        departure::platform(scratch, cs, false, 1., Some(route));
+    } else {
+        // Away from a timetable the normal street HUD owns these prompts.
+        let (is_tram, scale) = board?;
+        let prompt = foot?;
+        let wait = match prompt {
+            FootPrompt::Metro(_) => false,
+            FootPrompt::Car | FootPrompt::Cycle | FootPrompt::Helicopter => true,
+            _ => return None,
+        };
+        prompt.write(scratch, lang);
+        if wait {
+            scratch.push_str("   ");
+            if scale > 1.5 {
+                departure::platform(scratch, cs, is_tram, scale, None);
+            } else {
+                departure::wait_instruction(scratch, cs, is_tram, pad);
+            }
+        }
+    }
     if pad {
         scratch.replace_range(..1, "X");
     }
@@ -25,13 +51,36 @@ pub(super) fn boarding_hint<'a, 'b>(
 #[test]
 fn live_doors_outrank_the_sampled_timetable_and_keep_names() {
     let mut buffer = String::with_capacity(256);
-    let first = boarding_hint(&mut buffer, false, false,
+    let first = boarding_hint(&mut buffer, Lang::En, false, Some((true, 1.)), Some(FootPrompt::Car),
         || Some(("123", "E   X")), || panic!("a bus already owns E"));
     assert_eq!(first, Some("E GET ON THE 123 TO E   X"));
-    let next = boarding_hint(&mut buffer, true, true, || None, || Some(("9", "Řepy")));
+    let next = boarding_hint(&mut buffer, Lang::Cs, true, None, None, || None, || Some(("9", "Řepy")));
     assert_eq!(next, Some("X NASTOUPIT DO LINKY 9 SMĚR Řepy"));
-    assert!(boarding_hint(&mut buffer, true, false, || None, || None).is_none());
+    assert!(boarding_hint(&mut buffer, Lang::Cs, false, None, None, || None, || None).is_none());
     assert!(buffer.is_empty());
+    assert_eq!(buffer.capacity(), 256);
+}
+
+#[test]
+fn platform_wait_shares_real_vehicle_actions_without_promising_a_door() {
+    let mut buffer = String::with_capacity(256);
+    let tram = Some((true, 1.));
+    let bus = Some((false, 2.5));
+    for (board, foot, lang, pad, expected) in [
+        (tram, FootPrompt::Car, Lang::En, false, Some("E GET IN   HOLD SPACE TO WAIT FOR A TRAM")),
+        (tram, FootPrompt::Cycle, Lang::Cs, true, Some("X NASEDNOUT   PODRŽENÍM A POČKÁŠ NA TRAMVAJ")),
+        (bus, FootPrompt::Car, Lang::En, true, Some("X GET IN   WAITING FOR A BUS · 3× SPEED")),
+        (bus, FootPrompt::metro("Anděl"), Lang::Cs, false, Some("E METRO ANDĚL")),
+        (tram, FootPrompt::TakeBag, Lang::En, false, None),
+        (None, FootPrompt::Car, Lang::En, true, None),
+    ] {
+        assert_eq!(boarding_hint(&mut buffer, lang, pad, board, Some(foot), ||None, ||None), expected);
+    }
+    let heli = Some(FootPrompt::Helicopter);
+    assert_eq!(boarding_hint(&mut buffer, Lang::En, true, tram, heli, ||None, ||panic!()),
+        Some("X BOARD HELICOPTER   HOLD A TO WAIT FOR A TRAM"));
+    assert_eq!(boarding_hint(&mut buffer, Lang::En, false, tram, heli, ||Some(("123","E")), ||panic!()),
+        Some("E GET ON THE 123 TO E"));
     assert_eq!(buffer.capacity(), 256);
 }
 

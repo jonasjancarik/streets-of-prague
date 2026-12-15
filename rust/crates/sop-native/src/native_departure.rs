@@ -32,11 +32,17 @@ pub(crate) fn platform(row: &mut String, cs: bool, tram: bool, scale: f64, door:
         let suffix = if cs { "RYCHLEJI" } else { "SPEED" };
         write!(row, " · {speed:.0}× {suffix}").expect("String write");
     } else {
-        row.push_str(match (cs, tram) {
-            (true, _) => "DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT",
-            (false, true) => "HOLD SPACE TO WAIT   E BOARD",
-            (false, false) => "HOLD SPACE TO WAIT  E BOARD",
-        });
+        wait_instruction(row, cs, tram, false);
+    }
+}
+
+pub(crate) fn wait_instruction(row: &mut String, cs: bool, tram: bool, pad: bool) {
+    if cs {
+        row.push_str(if pad { "PODRŽENÍM A" } else { "PODRŽENÍM MEZERNÍKU" });
+        row.push_str(if tram { " POČKÁŠ NA TRAMVAJ" } else { " POČKÁŠ NA AUTOBUS" });
+    } else {
+        row.push_str(if pad { "HOLD A" } else { "HOLD SPACE" });
+        row.push_str(if tram { " TO WAIT FOR A TRAM" } else { " TO WAIT FOR A BUS" });
     }
 }
 
@@ -147,7 +153,7 @@ mod tests {
         let mut row = String::with_capacity(256);
         let start = row.as_ptr();
         for (tram, cs, scale, door, expected) in [
-            (true, true, 1.5, None, "DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT"),
+            (true, true, 1.5, None, "PODRŽENÍM MEZERNÍKU POČKÁŠ NA TRAMVAJ"),
             (true, false, 1.501, None, "WAITING FOR A TRAM · 2× SPEED"),
             (false, true, 2.5, None, "ČEKÁNÍ NA AUTOBUS · 3× RYCHLEJI"),
             (true, true, 12., None, "ČEKÁNÍ NA TRAMVAJ · 12× RYCHLEJI"),

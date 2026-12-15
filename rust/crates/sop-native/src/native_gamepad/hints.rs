@@ -54,10 +54,10 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
         (true,true,_,2,"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT")=>"LS SMĚR   R3 DVEŘE   Y ZVONEK   X VYSTOUPIT",
         (false,true,_,1,"E GET OUT  X PASSENGER DOORS")=>"X GET OUT   R3 PASSENGER DOORS",
         (false,true,_,1,"E VYSTOUPIT  X DVEŘE")=>"X VYSTOUPIT   R3 DVEŘE",
-        (true,false,false,2,"HOLD SPACE TO WAIT   E BOARD") |
-        (false,false,false,1,"HOLD SPACE TO WAIT  E BOARD")=>"HOLD A TO WAIT   X BOARD",
-        (true,false,false,2,"DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT") |
-        (false,false,false,1,"DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT")=>"DRŽET A PRO ČEKÁNÍ   X NASTOUPIT",
+        (true,false,false,2,"HOLD SPACE TO WAIT FOR A TRAM")=>"HOLD A TO WAIT FOR A TRAM",
+        (false,false,false,1,"HOLD SPACE TO WAIT FOR A BUS")=>"HOLD A TO WAIT FOR A BUS",
+        (true,false,false,2,"PODRŽENÍM MEZERNÍKU POČKÁŠ NA TRAMVAJ")=>"PODRŽENÍM A POČKÁŠ NA TRAMVAJ",
+        (false,false,false,1,"PODRŽENÍM MEZERNÍKU POČKÁŠ NA AUTOBUS")=>"PODRŽENÍM A POČKÁŠ NA AUTOBUS",
         (true,false,true,1,"W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER") |
         (false,false,true,9,"W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT")=>"DPAD UP/DOWN STOP   LB SPEED UP   RB TAKE OVER",
         (true,false,true,1,"W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT") |
@@ -342,12 +342,13 @@ mod tests {
                 let mut lines=vec![String::new();if tram {17}else{12}];
                 let wait=if tram {2}else{1};
                 lines[wait]=match (tram,cs) {
-                    (true,false)=>"HOLD SPACE TO WAIT   E BOARD",
-                    (_,true)=>"DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT",
-                    (false,false)=>"HOLD SPACE TO WAIT  E BOARD",
+                    (true,false)=>"HOLD SPACE TO WAIT FOR A TRAM",
+                    (true,true)=>"PODRŽENÍM MEZERNÍKU POČKÁŠ NA TRAMVAJ",
+                    (false,true)=>"PODRŽENÍM MEZERNÍKU POČKÁŠ NA AUTOBUS",
+                    (false,false)=>"HOLD SPACE TO WAIT FOR A BUS",
                 }.into();
                 let shown=h.transit(&lines,true,tram,false,false);
-                assert!(shown[wait].contains(" A ") && shown[wait].contains(" X "));
+                assert!(shown[wait].contains(" A ") && !shown[wait].contains(" X "));
                 assert_eq!(h.transit(&lines,false,tram,false,false),lines);
                 assert_eq!(h.transit(&lines,true,tram,false,true),lines);
                 lines[wait]=if cs {"E NASTOUPIT DO LINKY 9 SMĚR Spojovací"} else {"E GET ON THE 9 TO Spojovací"}.into();

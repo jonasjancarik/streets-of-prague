@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R582 Show actual interactions while waiting for transit (15 Dec 2026)
+
+Stop boards no longer advertise a boarding key without a usable door. English and Czech bus/tram instructions name the service, preserve release speed and combine a live vehicle entry with waiting. Station offers use the same Metro label, a bus precedes a landed helicopter and the latter precedes a tram. Parcel delivery still owns its key. Matched main.ts and cs.ts, including controller hints. Native strict Clippy and 62 focused tests passed after fixing expected Metro casing to the existing uppercase HUD. Production mixed platforms, normal overhead and street views pending.
+
 ## R581 Share identical fence pipelines and compile unique variants together (15 Dec 2026)
 
 Eight photographed fence/hedge designs keep separate materials, textures, filtering and draw order. Four base designs share identical color and sun depth state, reducing eight pipeline pairs to five. Use existing scoped DX12 compiler lanes with worker error checks, serial elsewhere. Filtering and shadow draws resolve the same slots. AA heap census 115 to 112. Strict native/wasm Clippy, eight focused renderer checks and two production atlas/shader checks passed. Separate ignored DX12 shadow filter probe excluded. Measure startup and verify imagery on the next integrated build.

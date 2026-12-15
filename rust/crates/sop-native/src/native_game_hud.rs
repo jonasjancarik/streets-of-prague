@@ -204,7 +204,7 @@ impl FootPrompt {
         }
     }
 
-    fn write(self, row: &mut String, lang: Lang) {
+    pub(crate) fn write(self, row: &mut String, lang: Lang) {
         row.push_str(self.label(lang));
         if let Self::Metro(station) = self {
             write!(row, "{station}").unwrap();
