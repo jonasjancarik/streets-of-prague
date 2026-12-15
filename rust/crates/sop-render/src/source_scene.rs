@@ -2026,6 +2026,11 @@ impl Renderer {
         // only with the lamps' frame (their LAMP_ON) in this packet.
         let(light_fx_counts,bytes,calls)=self.flush_light_fx(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;
         // Source blinkers: at most one staged 96B write, before this frame's submit.
+        let steering=self.flush_steer_guide();
+        if steering{
+            stats.upload_bytes+=crate::navigation_indicators::steer_guide::BYTES;
+            stats.upload_calls+=1;
+        }
         let road_markers = self.flush_road_markers();
         if road_markers {
             stats.upload_bytes += crate::navigation_indicators::UNIFORM_BYTES;
@@ -2593,6 +2598,7 @@ impl Renderer {
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, true, true);
             }
+            if steering{self.draw_steer_guide(&mut pass,&mut stats);}
             if let Some(route)=&self.navigation_route { pass.set_bind_group(0,&self.bind,&[]);route.draw(&mut pass,source.samples,&mut stats); }
             if road_markers {
                 pass.set_bind_group(0, &self.bind, &[]);

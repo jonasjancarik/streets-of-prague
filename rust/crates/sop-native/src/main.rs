@@ -171,6 +171,7 @@ mod native_lane_assist;
 mod native_satnav;
 mod native_satnav_main;
 mod native_navigation_indicators;
+mod native_steer_guide;
 mod native_navigation_map;
 mod native_map_search;
 mod native_map_search_main;
@@ -1171,6 +1172,7 @@ struct App {
     navigation_line:native_navigation_line::State,
     navigation_line_error:Option<String>,
     navigation_indicators:native_navigation_indicators::State,
+    steer_guide:native_steer_guide::State,
     signal_head_source_error: Option<String>,
     signal_head_view_error: Option<String>,
     signal_head_placement: Option<native_signal_placement::State>,
@@ -2810,7 +2812,7 @@ impl App {
         self.overhead_zoom.rebind_player(epoch,previous_lamp_point,native_street_lamps::player_point(&self.game));
         if held.is_none(){self.source_crowd.publish_support(epoch)?;}
         self.metro_trip.reset_scene(epoch);
-        self.lane_assist.reset();
+        self.lane_assist.reset();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
         if held.is_some() && let Some(stream)=&mut self.streaming {
@@ -2945,7 +2947,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         self.metro_trip.rebind(next_epoch);self.police.rebind_presentation(next_epoch);
-        self.lane_assist.reset();
+        self.lane_assist.reset();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
         if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(true);}
@@ -3833,9 +3835,11 @@ impl App {
         // Source Shift assist filters ordinary input immediately before the SAME mover.
         let was_driving=self.game.driving;
         let assist_body=self.car_key();
+        let stick=ctl;
         let ctl=if let Some(stream)=&self.streaming {
             self.lane_assist.filter_with_satnav(Some((&stream.navigation,&stream.coverage)),&self.game,assist_body,ctl,Some(&self.satnav))
         }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
+        self.steer_guide.hold((self.scene_epoch,assist_body),stick,was_driving && self.lane_assist.hint().is_none());
         let ctl=if self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)&& (self.player_vehicle.city_id().is_some_and(|id|self.stop_waiting.driven_doors_open(id))||self.game.car.door.is_some_and(|d|d[2]+d[3]>0.02)){Controls{throttle:0.,handbrake:true,..ctl}}else{ctl};
         #[allow(unused_mut,reason="Only the compiled R2 step invokes the occupied driver hook")]
         let mut bus_evicted:Option<anyhow::Result<(sop_core::city_identity::CityActorId,bool)>>=None;
@@ -10247,6 +10251,7 @@ impl App {
                 _ => false,
             };
             self.navigation_indicators.adopted(funded);
+            self.publish_steer_guide(funded,dt);
             let marker = self.city_traffic.as_ref()
                 .filter(|_| funded && !self.menu_loading && !self.held_start_preview())
                 .and_then(|t| self.taxi.marker(t, &self.game));
@@ -13978,6 +13983,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         navigation_line:Default::default(),
         navigation_line_error:None,
         navigation_indicators:Default::default(),
+        steer_guide:Default::default(),
         signal_head_source_error: None,
         signal_head_view_error: None,
         signal_head_placement: None,

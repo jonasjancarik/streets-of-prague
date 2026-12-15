@@ -1347,7 +1347,7 @@ impl Renderer {
             + self.minimap_status().map_or(0, |m| m.buffer_bytes)
             + self.navigation_map_status().map_or(0,|m|m.buffer_bytes)
             + self.navigation_route_status().map_or(0,|m|m.buffer_bytes)
-            + indicators.buffer_bytes + indicators.taxi_buffer_bytes
+            + indicators.buffer_bytes + indicators.taxi_buffer_bytes + indicators.guide_buffer_bytes
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()

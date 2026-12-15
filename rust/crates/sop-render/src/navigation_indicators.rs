@@ -3,7 +3,9 @@
 //! prepares it during cold renderer preparation (the browser host never does).
 //! Its single 96B uniform is staged on the CPU and written at most once per
 //! rendered frame, at the common render boundary before that frame's submit.
-crate::antialiasing::visit::fields!(Kit; pipeline; owner,samples=>{owner.samples=samples;});
+#[path="steer_guide.rs"]
+pub mod steer_guide;
+crate::antialiasing::visit::fields!(Kit; pipeline, guide; owner,samples=>{owner.samples=samples;});
 #[path="navigation_destinations.rs"]
 pub(crate) mod destinations;
 pub use destinations::Destination;
@@ -67,10 +69,10 @@ const SHADER: &str = include_str!("navigation_indicators.wgsl");
 /// referenced from the bind group and pipeline.
 pub const RETAINED_CPU_BYTES: usize = size_of::<Option<Kit>>()
     + size_of::<wgpu::BindGroupLayout>()
-    + size_of::<wgpu::PipelineLayout>();
+    + 2 * size_of::<wgpu::PipelineLayout>();
 /// Cold preparation only: shader source copy, parsed module and the
 /// transient module handle (three source copies, the LightFx convention).
-pub const COLD_CPU_BYTES: usize = 3 * SHADER.len() + size_of::<wgpu::ShaderModule>();
+pub const COLD_CPU_BYTES: usize = 3 * (SHADER.len()+steer_guide::SHADER.len()) + size_of::<wgpu::ShaderModule>();
 const _: () = assert!(UNIFORM_BYTES == 96 && GPU_ALLOWANCE_BYTES == 384);
 
 #[derive(Clone,Copy,Debug)]
@@ -143,6 +145,7 @@ pub(crate) struct Kit {
     bind: wgpu::BindGroup,
     pipeline: crate::antialiasing::Pipeline,
     marker: Option<MarkerBuffer>,
+    guide: Option<steer_guide::Guide>,
     stage: Mutex<Stage>,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -154,6 +157,8 @@ pub struct Status {
     pub queue_writes: u64,
     pub buffer_bytes: u64,
     pub taxi_buffer_bytes: u64,
+    pub guide_buffer_bytes:u64,
+    pub guide_visible:bool,
     pub walker_ring: bool,
     pub taxi_visible: bool,
     pub job_visible: bool,
@@ -264,6 +269,7 @@ impl crate::Renderer {
             cache: None,
         });
         drop(module);
+        let guide=taxi.then(||steer_guide::Guide::new(self,samples));
         // Pop both scopes before any await, in LIFO order.
         let validation = validation.pop();
         let oom = oom.pop();
@@ -280,6 +286,7 @@ impl crate::Renderer {
             bind,
             pipeline,
             marker,
+            guide,
             stage: Mutex::new(Stage {
                 current: Uniform { model: [[0.; 4]; 4], lamps: [[0.; 4]; 2] },
                 visible: false,
@@ -416,6 +423,27 @@ impl crate::Renderer {
             }
         }
     }
+    pub fn stage_steer_guide(&mut self, picture: Option<steer_guide::Picture>) {
+        if let Some(g)=self.navigation_indicators.as_mut().and_then(|k|k.guide.as_mut()){
+            g.picture=picture.filter(|p|p.iter().flatten().all(|v|v.is_finite()));
+        }
+    }
+    pub(crate) fn flush_steer_guide(&self)->bool {
+        let Some(g)=self.indicator_kit().and_then(|k|k.guide.as_ref()) else{return false};
+        let Some(p)=&g.picture else{return false};
+        self.queue.write_buffer(&g.vertices,0,bytemuck::cast_slice(p));
+        true
+    }
+    pub(crate) fn draw_steer_guide(&self, pass:&mut wgpu::RenderPass<'_>,stats:&mut crate::diagnostics::DrawStats){
+        if let Some(g)=self.indicator_kit().and_then(|k|k.guide.as_ref()) && g.picture.is_some(){
+            pass.set_pipeline(&g.pipeline);
+            pass.set_bind_group(0,&self.bind,&[]);
+            pass.set_vertex_buffer(0,g.vertices.slice(..));
+            pass.draw(0..75,0..1);
+            stats.steer_guide_draws+=1;
+            stats.triangles+=25;
+        }
+    }
     pub fn navigation_indicators_status(&self) -> Status {
         let Some(k) = &self.navigation_indicators else {
             return Status { gpu_allowance_bytes: GPU_ALLOWANCE_BYTES, retained_cpu_bytes: RETAINED_CPU_BYTES, ..Default::default() };
@@ -429,11 +457,13 @@ impl crate::Renderer {
             published: s.published,
             queue_writes: s.writes,
             buffer_bytes: k.uniform.size(),
+            guide_buffer_bytes:k.guide.as_ref().map_or(0,|g|g.vertices.size()),
+            guide_visible:k.guide.as_ref().is_some_and(|g|g.picture.is_some()),
             taxi_buffer_bytes: k.marker.as_ref().map_or(0, |m| m.uniform.size()),
             taxi_visible:k.marker.as_ref().and_then(|m|m.current).is_some_and(|u|u.lamps[0][3]>0.),
             job_visible:k.marker.as_ref().and_then(|m|m.current).is_some_and(|u|u.model[3][0]>0.),
             pin_visible:k.marker.as_ref().and_then(|m|m.current).is_some_and(|u|u.model[3][1]>0.),
-            gpu_allowance_bytes: GPU_ALLOWANCE_BYTES * if k.marker.is_some() {2} else {1},
+            gpu_allowance_bytes: if k.marker.is_some() {2*GPU_ALLOWANCE_BYTES+steer_guide::BYTES*(1+QUEUE_IMAGES)} else {GPU_ALLOWANCE_BYTES},
             retained_cpu_bytes: RETAINED_CPU_BYTES,
         }
     }

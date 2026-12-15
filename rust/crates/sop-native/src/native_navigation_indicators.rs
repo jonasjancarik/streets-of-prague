@@ -65,9 +65,10 @@ pub(super) struct Credit {
 }
 /// Renderer kit headers, this credit's own Gpu slot and the inline App
 /// State (funded while a kit can consume it).
-const GPU_ALLOWANCE_BYTES:u64 = 2 * sop_render::navigation_indicators::GPU_ALLOWANCE_BYTES;
+const GUIDE_BYTES:u64=sop_render::navigation_indicators::steer_guide::BYTES;
+const GPU_ALLOWANCE_BYTES:u64 = 2 * sop_render::navigation_indicators::GPU_ALLOWANCE_BYTES + (1+QUEUE_IMAGES)*GUIDE_BYTES;
 pub(super) const CPU_BYTES: usize =
-    RETAINED_CPU_BYTES + size_of::<Option<Credit>>() + size_of::<State>();
+    RETAINED_CPU_BYTES + size_of::<Option<Credit>>() + size_of::<State>() + size_of::<crate::native_steer_guide::State>();
 impl Credit {
     pub(super) fn reserve<T>(cache: &Cache<T>) -> Result<Self> {
         let gpu = cache
@@ -86,9 +87,9 @@ impl Credit {
     pub(super) fn prepared(&mut self, renderer: &sop_render::Renderer) -> Result<()> {
         let s = renderer.navigation_indicators_status();
         ensure!(
-            s.prepared
-                && s.buffer_bytes + s.taxi_buffer_bytes + 2 * QUEUE_IMAGES * UNIFORM_BYTES <= self.gpu.bytes() as u64
-                && s.retained_cpu_bytes + size_of::<Option<Credit>>() + size_of::<State>()
+            s.prepared && s.guide_buffer_bytes==GUIDE_BYTES
+                && s.buffer_bytes + s.taxi_buffer_bytes + s.guide_buffer_bytes + QUEUE_IMAGES*(2*UNIFORM_BYTES+GUIDE_BYTES) <= self.gpu.bytes() as u64
+                && s.retained_cpu_bytes + size_of::<Option<Credit>>() + size_of::<State>() + size_of::<crate::native_steer_guide::State>()
                     <= self.cpu.bytes(),
             "actual Source indicator invoice exceeds its credit"
         );
@@ -105,7 +106,7 @@ impl Credit {
             return Ok(None);
         }
         let gpu = cache
-            .reserve_temporary_gpu(usize::try_from(s.buffer_bytes + s.taxi_buffer_bytes + 2 * QUEUE_IMAGES * UNIFORM_BYTES)?)
+            .reserve_temporary_gpu(usize::try_from(s.buffer_bytes + s.taxi_buffer_bytes + s.guide_buffer_bytes + QUEUE_IMAGES*(2*UNIFORM_BYTES+GUIDE_BYTES))?)
             .context("Source indicator incoming resident uniform + Queue prepayment")?;
         let cpu = cache
             .reserve_temporary_cpu(CPU_BYTES)

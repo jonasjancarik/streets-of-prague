@@ -53,7 +53,7 @@ impl Driver {
 }
 /// Source steerGuide.ts aimSteer, before lane-assist junction intent. This
 /// retains only which direction an almost-behind stick was already turning.
-#[derive(Default)]
+#[derive(Default,Clone)]
 pub struct AimSteer {
     off: f64,
 }
