@@ -12689,6 +12689,15 @@ impl ApplicationHandler<Event> for App {
                     Err(error)=>{self.photo_error=Some(error.to_string());None},
                 };
                 debug_assert!(photo_interest.iter().all(|p|p.epoch==self.scene_epoch));
+                // Source uses viewRadius() from the gameplay zoom even while
+                // the free camera orbits or changes its own height.
+                let photo_target=if let (Some(p),Some(gpu))=(photo_interest,self.gpu.as_ref()){
+                    let aspect=f64::from(gpu.config.width.max(1))/f64::from(gpu.config.height.max(1));
+                    match self.overhead_zoom.offscreen_radius(native_photo::FOV,aspect){
+                        Ok(r)=>Some((p.terrain,r+220.)),
+                        Err(error)=>{self.photo_error=Some(error.to_string());None}
+                    }
+                }else{None};
                 // A Source tail can need a NEW query tile before its existing
                 // solved contacts can be acknowledged. Authenticate its actual
                 // credit/stamp; keep semantic retirement held independently.
@@ -12759,7 +12768,7 @@ impl ApplicationHandler<Event> for App {
                         StreamView {
                             eye,
                             overhead_load,
-                            photo_target:photo_interest.map(|p|p.terrain),
+                            photo_target,
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self

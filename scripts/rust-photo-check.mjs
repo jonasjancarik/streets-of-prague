@@ -89,7 +89,7 @@ export async function observePhoto({call,capture,record,out,ready}){
   return{profile:'native_source_photo',entry_status_polls:entry.polls,export:exported,source_time_restore:'HH:mm minute precision',
     controls:'installed C/bar/pointer/wheel path via ordinary input adapters',hardware_dialog_qualified:false,
     view_unchanged:true,gameplay_held:true,figures_life_size:false,detail_threshold:35,sky_threshold:25,
-    coverage:'unchanged radius2; no full Source free-camera coverage claim',visual_review_required:true};
+    coverage:'eye radius2 and Source target circle, full free-camera coverage unqualified',visual_review_required:true};
 }
 export function selfTest(){const self=fileURLToPath(import.meta.url);const prefix=String.fromCharCode(92,92,63,92);sameFile(process.platform==='win32'&&!self.startsWith(prefix)?prefix+self:self,self);const bytes=Buffer.alloc(24);Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);bytes.write('IHDR',12);bytes.writeUInt32BE(960,16);bytes.writeUInt32BE(640,20);assert.deepEqual(pngExtent(bytes),[960,640]);assert.throws(()=>pngExtent(Buffer.alloc(24)));
   const s={game:{view:'overhead',paused:true},camera:{fov:38,near:1,eye:[0,31,0],target:[0,6,0]},photo:{active:true,profile:'native_source_photo',error:null,waiting:false,life_size:false,detail:true,sky:true,picture:{height:25,tilt:60}}};photoFrame(s);s.photo.life_size=true;assert.throws(()=>photoFrame(s));}

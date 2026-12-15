@@ -1,5 +1,6 @@
 //! Native workers and bounded installation; shared cache owns readiness.
 mod passenger_ahead;
+mod photo;
 pub(crate) use passenger_ahead::PassengerAhead;
 mod ground_spacing;
 mod gpu_profile;
@@ -90,7 +91,7 @@ pub struct StreamView {
     /// Actual accepted overhead camera's Source load radius. None preserves
     /// the conservative stopped/transition/street image ownership contract.
     pub overhead_load: Option<([f64; 2], f64)>,
-    pub photo_target: Option<[f64; 2]>,
+    pub photo_target: Option<([f64; 2], f64)>,
     pub load_target: Option<[f64; 2]>,
     /// Optional real mission support interest, separate from actor identities
     /// and the required destination of an in-progress save restore.
@@ -1500,6 +1501,19 @@ impl Streaming {
             // Actual extra row allocation remains paid until reconcile consumes
             // and drops the private demand Vec; actor/support entries stay intact.
             let _view_demand_cpu=self.add_view_distance_demands(&mut demand)?;
+            let _photo_credit=if let Some(circle)=photo_target && self.view_distance.error.is_none(){
+                match photo::add(&self.cache,&self.coverage,self.index.tile,circle,&mut demand) {
+                    Ok(credit)=>credit,
+                    Err(error)=>{
+                        if !self.view_distance.refusal_logged {
+                            tracing::warn!("Photo view preparation refused: {error:#}");
+                            self.view_distance.refusal_logged=true;
+                        }
+                        self.view_distance.error=Some("Photo view preparation refused");
+                        None
+                    }
+                }
+            }else{None};
             // A refused complete view plan cannot evict the accepted cone.
             // Drop its grown Vec BEFORE releasing its same-cache CPU loan.
             let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,physics.as_deref(),&mut demand,overhead){Ok(union)=>Some(union),Err(error)=>{
@@ -2257,7 +2271,7 @@ fn actor_demands_with_current_support(
             });
         }
     }
-    if let Some(target) = photo_target {
+    if let Some((target,_)) = photo_target {
         anyhow::ensure!(
             target.into_iter().all(f64::is_finite),
             "invalid Photo terrain point"
@@ -2962,12 +2976,36 @@ mod tests {
         assert_ne!(eye,target);
         let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some(interest.terrain),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");
         let required=|items:&[Demand]|items.iter().filter(|d|d.required).map(|d|d.tile).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(required(&actual),required(&base));
+        // At this tilt the target neighbourhood is absent from the eye ring.
+        let cache=Cache::<()>::new(Budget::default()).unwrap();
+        let before=cache.cpu_headroom();
+        let mut rows=actual.into_boxed_slice().into_vec();
+        let occupied=cache.reserve_temporary_cpu(before).unwrap();
+        let circle=(interest.terrain,300.);
+        let initial=rows.len();
+        assert!(photo::add(&cache,&coverage,250.,circle,&mut rows).is_err());
+        assert_eq!(rows.len(),initial);
+        assert_eq!(required(&rows),required(&base));
+        drop(occupied);
+        let credit=photo::add(&cache,&coverage,250.,circle,&mut rows).unwrap().unwrap();
+        assert_eq!(cache.cpu_headroom()+credit.bytes(),before);
+        // tiles.ts around(1750,1750,300), T=250. Four corner tiles lie
+        // beyond 300 + 0.71*T, all twelve remaining tiles must be present.
+        for i in 5..=8 {for j in 5..=8 {
+            let corner=(i==5||i==8)&&(j==5||j==8);
+            assert_eq!(rows.iter().any(|d|d.tile==TileId(i,j)&&d.gpu_requested),!corner);
+        }}
+        assert_eq!(required(&rows),required(&base));
+        assert!(rows.iter().any(|d|d.tile==target&&d.priority==PHOTO_TARGET_PRIORITY));
+        assert!(photo::add(&cache,&coverage,250.,circle,&mut rows).unwrap().is_none());
+        drop(rows);drop(credit);
+        assert_eq!(cache.cpu_headroom(),before);
         assert_eq!(photo.streaming(8),Err(crate::native_photo::Error::Stale));
         photo.reset_on_commit();assert_eq!(photo.streaming(8),Ok(None));
     }

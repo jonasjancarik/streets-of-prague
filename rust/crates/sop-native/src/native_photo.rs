@@ -389,7 +389,8 @@ impl State {
         }
         let cos = c.tilt.to_radians().cos();
         let metres = 2. * c.height * (FOV.to_radians() / 2.).tan() / (viewport_height * cos);
-        let h = c.heading.to_radians();
+        // testkit.ts uses rad(compass), the same axis as the free eye.
+        let h = (90. - c.heading).to_radians();
         let across = -dx * metres;
         let forward = dy * metres / cos;
         let x = c.x + across * h.sin() + forward * h.cos();

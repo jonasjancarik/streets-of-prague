@@ -317,7 +317,7 @@ impl App {
             "waiting":self.photo.waiting(),"hidden":self.photo.hidden(),"wanted":p.map(free),"picture":picture.map(free),
             "detail":self.render_detail(),"sky":picture.is_some_and(|p|p.sky()),"life_size":self.render_life_size(),
             "fov":native_photo::FOV,"near":1.,"last_export":self.photo_export,"error":self.photo_error,
-            "coverage":"native_radius2","source_full_camera_coverage":false})
+            "coverage":"native_eye_radius2_and_source_target_circle","source_full_camera_coverage":false})
     }
 }
 #[cfg(test)]

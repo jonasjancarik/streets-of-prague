@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R615 Correct compass-relative Photo panning and stream the target neighbourhood (15 Dec 2026)
+
+Port regression in level pointermove. testkit.ts rad converts compass headings to (90−heading) degrees. Restore that conversion and correct the test that encoded the old axis. All 28 samples evaluated from the actual TS level pointer handler match (7 headings × 4 tilts). Native Photo also previously requested one terrain home outside the eye ring. Add TileWorld.around at the wanted target with main.ts gameplay viewRadius()+220 and all selected tiles requested for drawing, independent of orbit distance. Keep eye, retained image, terrain, player and collision owners separate. Pay nearby scratch and Vec growth before allocation. The circle stays subject to normal render admission.
+
+Native strict, eight Photo/feedback and 144 focused host tests passed, including all 12 target homes outside the eye ring, duplicate requests, credit refusal and refund. One opt-in tram check unchanged from R614. Actual long-range image coverage, moving reveal, hardware and recovery remain unqualified.
+
 ## R614 Connect Photo sliders and actions to mouse and finger input (15 Dec 2026)
 
 Source photo.ts time, tilt and rotation ranges now edit the same live clock and camera from the rendered bilingual bar. Native mouse and touch capture one control, keep camera drags separate and require same-owner release on Save or Back. Hidden bars cannot activate buttons. Wheel zoom also works over Photo opened from camera settings. Existing terrain, PNG, prior pause and HH:mm restoration rules remain.
