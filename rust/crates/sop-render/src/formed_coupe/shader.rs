@@ -59,11 +59,14 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
         .replace(
             "CAR_LAMP",
             if s.contains("fn source_lamp_light(") {
-                "source_lamp_light(i.world,n,false)"
+                "source_lamp_base(i.world,n,true,false)"
             } else {
                 "vec3(0.)"
             },
-        );
+        )
+        .replace("COUPE_DIFFUSE", if s.contains("fn source_lamp_light(") {
+            "source_lamp_diffuse(lamps,n)"
+        } else { "lamps" });
     s.push_str(&fragment);
     s.push_str(crate::source_wear::WGSL);
     // car.ts carCoat (the near shader's copy went with its lighting above).

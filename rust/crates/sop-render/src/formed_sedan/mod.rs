@@ -416,7 +416,7 @@ pub fn shader(profile: SourceProfile) -> String {
         "fn formed_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"
     };
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
-    let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_light(world:vec3<f32>,normal:vec3<f32>,roofs:bool)->vec3<f32>{return vec3(0.);}"};
+    let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f32>{return vec3(0.);}\nfn source_lamp_diffuse(c:vec3<f32>,n:vec3<f32>)->vec3<f32>{return c;}"};
     let mut source=format!(
         "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{atmosphere}\n{}\n{}",
         crate::material_closure::WGSL,

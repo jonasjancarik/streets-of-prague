@@ -473,13 +473,54 @@ mod tests {
             assert!(source.contains("out.wear_local=position;out.wear_original=color;"),"{name}: unmodified Source wear attributes");
             assert!(source.contains("p+=dent_move(p,"),"{name}: actual dents still precede local projection");
         }
+        let glow = match name {
+            "near" | "original hatch" => Some("input.color*max(input.lit,0.)*1.6"),
+            "coupe" => Some("i.color*max(i.lit,0.)*1.6"),
+            "Bike/Moto" => Some("in.color*max(in.lit,0.)*1.6"),
+            _ => None,
+        };
+        if let Some(term) = glow {
+            assert_eq!(source.matches(term).count(), 1, "{name}: emit tinted lamps once before wear");
+        }
+        if source.contains("fn source_lamp_light(") {
+            let (raw, diffuse, coat) = match name {
+                "coupe" => ("lamps=source_lamp_base(i.world,n,true,false)", "c*source_lamp_diffuse(lamps,n)", "car_coat(c,n,v,lamps,"),
+                "sedan" => ("lamp=source_lamp_base(i.world,n,true,false)", "c*source_lamp_diffuse(lamp,n)", "car_coat(c,n,v,lamp,"),
+                "far" => ("lamps=source_lamp_base(in.world,n,true,false)", "c*source_lamp_diffuse(lamps,n)", "car_coat(c,n,v,lamps,"),
+                "near" | "Bike/Moto" | "original hatch" => ("lamps=source_lamp_base(in.world,n,true,false)", "color*source_lamp_diffuse(lamps,n)", "car_coat(color,n,v,lamps,"),
+                _ => ("lamps=source_lamp_base(w,n,true,false)", "c*source_lamp_diffuse(lamps,n)", "car_coat(colour,n,v,illumination.lamps,"),
+            };
+            for term in [raw, diffuse, coat] {
+                assert!(source.contains(term), "{name}: missing vehicle lamp term {term}");
+            }
+        }
         if name=="coupe"{assert_eq!(source.matches("out.finish=round(fract(painted)*16.);").count(),1,"actual Coupe finish varying");}
+    }
+    #[test]
+    fn marine_hulls_light_navigation_lenses_from_the_unworn_colour() {
+        use sop_world::models::ferry_service::{Glass, Material, Wear};
+        let material = Material {
+            glass: Glass { colour_linear:[0.1;3], opacity:0.3, specular_linear:[0.4;3],
+                shininess:75., depth_write:false, double_side:true },
+            wear: Wear { foot:0.9, grime:0.75, streaks:0.35, dust:0.45, mottle:0.08, glass:true },
+        };
+        for (name, body) in [("ferry", include_str!("ferry_service.wgsl")),
+                             ("boat", include_str!("river_boats.wgsl"))] {
+            let code = crate::ferry_service::shader_material(&material,body).unwrap();
+            assert!(code.contains("let face=transport_face(i.world,n)"));
+            assert!(code.contains("i.c*1.6,i.glow>1.5)*lamp_frame.control.y"));
+            validate(name, &code);
+        }
     }
     #[test]
     fn rail_glazing_samples_source_area_one_and_native_probe() {
         for (name, source) in [("tram", crate::tram_service::shader().unwrap()),
                                ("funicular", crate::funicular::shader().unwrap())] {
             assert!(source.contains("car_street_soft(reflect(-v,n),1.,0.)"));
+            assert!(source.contains("frame_normal=transport_face(i.world,n)"));
+            assert!(source.contains("!transport_glass(i.c)"));
+            assert!(source.contains("lit+=i.c*(i.glow*lamp_frame.control.y"));
+            assert!(source.contains("dot(i.c,vec3(.3,.59,.11))<.03"));
             validate(name, &source);
             #[cfg(not(target_arch="wasm32"))]
             {
@@ -521,7 +562,7 @@ mod tests {
             reads_environment("original hatch", &original);
             // Lamp light enters the coat only where the profile has it.
             assert_eq!(
-                original.contains("car_coat(color,n,v,source_lamp_light(in.world,n,false)"),
+                original.contains("car_coat(color,n,v,lamps,"),
                 profile == SourceProfile::BaseLightingAtmosphereNoPost
             );
         }

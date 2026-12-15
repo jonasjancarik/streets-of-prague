@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R653 Separate vehicle gloss, diffuse lamp light and fixture emission (15 Dec 2026)
+
+Source webgpu/vehicles.ts carCoat reads lampLight before webgpu/lamps.ts wall rolloff. Share that sample across diffuse and gloss for original and city vehicles, cycles, coaches, heavy and responder materials. Restore the absent coupe diffuse term. Hatch, cycle and coupe lamp emission uses the original tint. Tram, funicular, boat and ferry lights use original fixture colours and lamp intensity. Their wear and aircraft wear follow camera-facing world triangles with a finite fallback. Preserve local noise, unweathered glass and existing shadow inputs.
+
+66 focused renderer checks passed. Of six opt-ins the two DX12 impact and High/Ultra filter checks passed separately, four asset checks unrun. Native and shared strict compilation passed. R642 Eye and overhead show the parked white car near a streetlight. Its diagonal band remains unclassified. Review fresh night, tilted hull, wet, snow, lamp failure and recovery views before acceptance.
+
 ## R652 Reject absent Motion slots during parked contact preparation (15 Dec 2026)
 
 R642 Auto recorded 597 ms of parking seed work over 1,719 ticks. All logical owners still validate their lease, height, contacts, sleeping overlap and import. A 512-byte mask built from the immutable Motion index rules out absent slots before hashing. Aliases and reused generations retain full ID lookup. With no fire keys, use the existing ordinary scan. No change to membership, obstacles or solve cadence.

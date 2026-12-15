@@ -25,7 +25,8 @@ fn air_wear(c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,k:vec4<f32>,mottle:f32
 @fragment fn fs_air(i:AirOut,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
  let material=air[i.row];var n=normalize(i.n);if !front{n=-n;}
  var c=i.c;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));
- if material.material.y>.5{c=air_wear(c,i.local,normalize(i.local_n),fine,material.wear,material.material.z);}
+ let face=transport_face(i.world,n);
+ if material.material.y>.5{c=air_wear(c,i.local,face,fine,material.wear,material.material.z);}
  var colour=c;
  if material.material.x<.5{colour=source_lambert(c,n,i.world);}
  if material.specular.w>0.{

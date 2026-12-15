@@ -41,12 +41,13 @@ fn ferry_wake(uv:vec2<f32>,world:vec3<f32>,opacity:f32)->f32{
  var c=i.c;var alpha=1.;
  // Derivatives stay outside the Source glass branch.
  let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));
- if i.role==0u&&!(dot(c,vec3(.3,.59,.11))<.04&&c.b>c.r*1.2){c=ferry_wear(c,i.local,normalize(i.local_n),fine);}
+ let face=transport_face(i.world,n);
+ if i.role==0u&&!(dot(c,vec3(.3,.59,.11))<.04&&c.b>c.r*1.2){c=ferry_wear(c,i.local,face,fine);}
  if i.role==1u{c=FERRY_GLASS_COLOUR;alpha=FERRY_GLASS_ALPHA;}
  if i.role==2u{alpha=ferry_wake(i.uv,i.world,i.opacity);}
  var lit=source_lambert(c,n,i.world);
- if i.role==0u&&i.glow>.005&&light.control.y>.005{
-  lit+=select(vec3(1.,.86,.62)*(.6*i.glow),c*1.6,i.glow>1.5)*light.control.y;
+ if i.role==0u{
+  lit+=select(vec3(1.,.86,.62)*(.6*i.glow),i.c*1.6,i.glow>1.5)*lamp_frame.control.y;
  }
  if i.role==1u{lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,FERRY_GLASS_SPECULAR,FERRY_GLASS_SHININESS,source_cloud(i.world));}
  return source_apply_fog(vec4(lit,alpha),i.depth);

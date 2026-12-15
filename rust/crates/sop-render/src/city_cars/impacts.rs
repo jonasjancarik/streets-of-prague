@@ -286,13 +286,14 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
         "traffic_out.world=world.xyz;traffic_out.lamp=far_lamp(painted,paint.w);",
     )?;
     // Resolve the street lamps once for both diffuse lighting and gloss.
-    let (lamp, visibility) = if source.contains("fn source_lamp_light(") {
+    let (lamp, diffuse_lamp, visibility) = if source.contains("fn source_lamp_light(") {
         (
-            "source_lamp_light(in.world,n,false)",
+            "source_lamp_base(in.world,n,true,false)",
+            "source_lamp_diffuse(lamps,n)",
             "*source_sun_visibility(in.world,n)",
         )
     } else {
-        ("vec3(0.)", "")
+        ("vec3(0.)", "lamps", "")
     };
     edit(
         &mut source,
@@ -308,7 +309,7 @@ fn far_surface(in:Output)->vec3<f32>{{
  let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
  let lamps={lamp};
  let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
- return diffuse+c*lamps+reflected+in.color*max(in.lamp,0.)*1.6;
+ return diffuse+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;
 }}
 "#));
     source.push_str(&crate::car_environment::frame::wgsl());

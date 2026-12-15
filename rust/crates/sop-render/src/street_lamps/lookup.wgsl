@@ -62,8 +62,12 @@ fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f3
  return c*lamp_frame.control.y;
 }
 fn source_lamp_particle(w:vec3<f32>)->vec3<f32>{return source_lamp_base(w,vec3(0.,-1.,0.),false,false);}
-fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{
- let c=source_lamp_base(w,n,true,roofs);
+// webgpu/lamps.ts lampLit applies this only to the diffuse contribution.
+// Vehicle clearcoat reads the same lampLight before wall rolloff.
+fn source_lamp_diffuse(c:vec3<f32>,n:vec3<f32>)->vec3<f32>{
  if source_lamp_tall {return c/(1.+dot(c,vec3(.3,.59,.11))/1.1);}
  return c/(1.+dot(c,vec3(.3,.59,.11))/.85*(1.-smoothstep(.3,.7,n.y)));
+}
+fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{
+ return source_lamp_diffuse(source_lamp_base(w,n,true,roofs),n);
 }

@@ -323,9 +323,9 @@ fn vehicle_light(c:vec3<f32>,n:vec3<f32>,w:vec3<f32>,receiver:bool,lamp_lit:bool
     var direct=source_cloud(w);
     if receiver {direct*=source_sun_visibility(w,n);}
     var lamps=vec3(0.);
-    if lamp_lit {lamps=source_lamp_light(w,n,false);}
+    if lamp_lit {lamps=source_lamp_base(w,n,true,false);}
     let hemi=base_hemi(n,light.sky.xyz,light.ground.xyz);
-    let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,hemi,direct,1.)+c*lamps;
+    let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,hemi,direct,1.)+c*source_lamp_diffuse(lamps,n);
     return VehicleLight(diffuse,lamps,direct);
 }
 "#);

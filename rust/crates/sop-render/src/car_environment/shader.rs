@@ -44,18 +44,24 @@ pub fn hatch_family(code: &str, paint_w: &str) -> Result<String> {
         "let color=in.color*plate_color;let n=normalize(select(-in.normal,in.normal,front));",
         "let n=normalize(select(-in.normal,in.normal,front));let color=car_weather(in.color*plate_color,n);",
     )?;
-    let ret = begin + s[begin..].find("return ").context("Source Hatch lighting return")?;
-    let end = ret + s[ret..].find(';').context("Source Hatch lighting end")?;
     let lamp = if s.contains("fn source_lamp_light(") {
-        "source_lamp_light(in.world,n,false)"
+        replace_once(&mut s, "+color*source_lamp_light(in.world,n,false);",
+            "+color*source_lamp_diffuse(lamps,n);")?;
+        let body = begin + s[begin..].find("return ").context("Source Hatch lamp input")?;
+        s.insert_str(body, "let lamps=source_lamp_base(in.world,n,true,false);\n ");
+        "lamps"
     } else {
         "vec3(0.)"
     };
+    let ret = begin + s[begin..].find("return ").context("Source Hatch lighting return")?;
+    let end = ret + s[ret..].find(';').context("Source Hatch lighting end")?;
     s.insert_str(end, &format!("+coat*car_coat(color,n,v,{lamp},f32(in.car_area))"));
     s.push_str(&frame::wgsl());
     let mut s=crate::source_wear::hatch(&s)?;
     // Cycles share this shader family but have no blow rows.
     if s.contains("fn impact_vertex(") {
+        // vehicles.ts emits vTint before cracks, snow, wet darkening and wear.
+        replace_once(&mut s,"+color*max(in.lit,0.)*1.6","")?;
         output_field(&mut s,"@location(7) impact:vec4<f32>")?;
         let instance=if s.contains("var<uniform> original_dents:") {"0u"} else {"instance"};
         let own="let own=f32(u32(floor(painted))%16u);";
@@ -69,9 +75,11 @@ fn hatch_finish(input:Output,front:bool,plate:vec3<f32>,coat:f32,alpha:f32)->vec
  let hit=impact_finish(input.color*plate,input.wear_local,input.impact,alpha<1.);
  var body=input;
  body.color=select(hit.rgb,input.color*plate,input.lit< -.5);
- return vec4(lighting(body,front,vec3(1.),coat),select(alpha,impact_alpha(alpha,hit.a),alpha<1.));
+ return vec4(lighting(body,front,vec3(1.),coat)+input.color*max(input.lit,0.)*1.6,select(alpha,impact_alpha(alpha,hit.a),alpha<1.));
 }
 "#);
+    } else {
+        replace_once(&mut s,"+color*max(in.lit,0.)*1.6","+in.color*max(in.lit,0.)*1.6")?;
     }
     Ok(s)
 }
