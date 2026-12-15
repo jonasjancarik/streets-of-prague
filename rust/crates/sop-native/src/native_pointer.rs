@@ -32,6 +32,7 @@ struct Target {
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct JobCard {
+    count: usize,
     id:(u64,bool),
     first:usize,
     revision:u64,
@@ -41,14 +42,18 @@ impl JobCard {
         let id=id?;
         let visible=renderer.hud_lines()?;
         if !visible.ends_with(rows) || offset+native_mission_hud::ROWS>rows.len(){return None;}
-        Some(Self {id,first:visible.len()-rows.len()+offset,revision:renderer.hud_layout()?.revision})
+        Some(Self {id,first:visible.len()-rows.len()+offset,count:native_mission_hud::ROWS,revision:renderer.hud_layout()?.revision})
+    }
+    pub fn above_street(renderer:&sop_render::Renderer, count:usize, street:&[String], id:Option<(u64,bool)>)->Option<Self>{
+        let before=renderer.hud_lines()?.strip_suffix(street)?;
+        Some(Self {id:id?, first:before.len().checked_sub(count)?, count, revision:renderer.hud_layout()?.revision})
     }
     fn hit(self,row:usize,column:usize,line:&str)->Option<Target>{
         let i=row.checked_sub(self.first)?;
-        if i>=native_mission_hud::ROWS || line.is_empty(){return None;}
+        if i>=self.count || line.is_empty(){return None;}
         // main.ts routes the whole card to J except the explicit job-no
         // span. Count glyphs after localization and the controller labels.
-        let another=i==7 && line.split_once(" - K ").is_some_and(|(take,tail)|{
+        let another=i+1==self.count && line.split_once(" - K ").is_some_and(|(take,tail)|{
             let start=take.chars().count()+3;
             let end=start+2+tail.split(" - ").next().unwrap_or_default().chars().count();
             (start..end).contains(&column)
@@ -913,7 +918,10 @@ mod tests {
     #[test]
     fn mission_clicks_follow_the_visible_offer_and_never_switch_jobs_or_confirmations() {
         for first in [0,1,4,5,9,10] {
-            let card=JobCard{id:(13,false),first,revision:6};
+            let card=JobCard{id:(13,false),first,count:8,revision:6};
+            let compact=JobCard{count:3,..card};
+            assert!(compact.hit(first+3,0,"E EXIT").is_none());
+            assert_eq!(compact.hit(first+2,18,"J take the job - K another one").unwrap().key,KeyCode::KeyK);
             for line in ["J take the job - K another one - 9 s","DPAD> vzít práci - K jinou - 15 s"] {
                 let k=line.split_once(" - K ").unwrap().0.chars().count()+3;
                 for (column,key) in [(0,KeyCode::KeyJ),(k-1,KeyCode::KeyJ),(k,KeyCode::KeyK),(k+4,KeyCode::KeyK),(line.chars().count()-1,KeyCode::KeyJ)]{

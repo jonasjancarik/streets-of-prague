@@ -117,6 +117,20 @@ fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudR
     }
     Ok(Plan { columns, vertices })
 }
+/// Mission rows keep fixed semantic slots for controls. Skip empty slots
+/// only for display. Navigation and radio keep their exact street offsets.
+pub(crate) fn compact_cards<'a>(
+    out: &mut [&'a str; MAX_ROWS], card: &'a [impl AsRef<str>], street: &'a [impl AsRef<str>],
+) -> Option<usize> {
+    let mut count = 0;
+    for line in card.iter().map(AsRef::as_ref).filter(|s| !s.is_empty())
+        .chain(street.iter().map(AsRef::as_ref))
+    {
+        *out.get_mut(count)? = line;
+        count += 1;
+    }
+    Some(count)
+}
 /// Fixed-capacity geometry/cache prepared with the existing GPU vertex buffer.
 /// Unknown Unicode remains one blank cell; no font shaping/normalization.
 pub(crate) struct State {
@@ -189,7 +203,7 @@ impl State {
 
     /// Live gameplay only. Keep the underlying controls intact if the extra
     /// row would overflow the viewport or the prepaid text geometry.
-    pub fn update_gameplay(&mut self, heading: &str, lines: &[String], width: u32, height: u32, transit: bool) -> Result<bool, HudRejection> {
+    pub fn update_gameplay(&mut self, heading: &str, lines: &[impl AsRef<str>], width: u32, height: u32, transit: bool) -> Result<bool, HudRejection> {
         if heading.is_empty() || lines.len() >= MAX_ROWS
             || height < 16 + 20 * (lines.len() as u32 + 1)
         {
@@ -199,7 +213,7 @@ impl State {
         let fallback=self.title.filter(|t|t.banner.is_some() && !notice::fits(t,width,height,lines.len()+1));
         rows[0] = fallback.as_ref().map_or(heading,Title::text);
         for (row, line) in rows[1..].iter_mut().zip(lines) {
-            *row = line;
+            *row = line.as_ref();
         }
         match self.update_text(&rows[..=lines.len()], width, height, None, transit) {
             Err(HudRejection::VertexBudget | HudRejection::Columns) => self.update_text(lines, width, height, None, transit),
@@ -678,6 +692,21 @@ mod tests {
         assert_eq!(allocations, 0);
         assert_eq!(state.retained_bytes(), cpu);
         assert_eq!(state.status().rebuilds, 64);
+    }
+    #[test]
+    fn concurrent_card_and_driving_rows_keep_controls_and_free_space() {
+        let mut state = State::new();
+        let card = ["Fofr", "", "Převzít zásilku", "", "", "", "X PŘEVZÍT", "J END"];
+        let street = ["43 KM/H", "X EXIT", "[<][>][RADIO]", "Right 50 m"];
+        let mut joined = [""; MAX_ROWS];
+        let count = compact_cards(&mut joined, &card, &street).unwrap();
+        assert_eq!(count, 8);
+        let before = state.retained_bytes();
+        assert_eq!(state.update_gameplay("ÚJEZD", &joined[..count], 960, 640, true), Ok(true));
+        assert_eq!(state.lines().unwrap(), ["ÚJEZD","Fofr","Převzít zásilku","X PŘEVZÍT","J END","43 KM/H","X EXIT","[<][>][RADIO]","Right 50 m"]);
+        assert_eq!(state.update_gameplay("ÚJEZD", &joined[..count], 960, 640, true), Ok(false));
+        assert_eq!(state.retained_bytes(), before);
+        assert!(compact_cards(&mut joined, &card, &[""; MAX_ROWS]).is_none());
     }
     #[test]
     fn gameplay_heading_reuses_storage_and_does_not_shift_menu_hits() {

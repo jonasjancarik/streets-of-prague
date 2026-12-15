@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R520 Mission and driving HUD together (15 Dec 2026)
+
+Mission offers and active cards no longer replace ordinary driver and walker status. Show speed, controls, notices, radio, lane assistance and directions alongside compact nonempty mission rows. Preserve semantic controller mapping before compaction and route clicks only within the actual displayed card. Handoffs outrank competing foot offers and the water cannon prompt follows the active controller. Passed 23 renderer and 29 native checks including the real combined R2 reservation, plus native and shared wasm strict checks. Live viewing and interaction pending.
+
 ## R519 Native host and Scene reservation (15 Dec 2026)
 
 R518 ac4933773 optimized 5d77486e built in 324s. T15 1797294591272-23224 failed at Scene admission before any solve. The expanded furniture bank exceeded the host record partition. R498 had only 532 bytes spare. The same failure reproduced directly in actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice. Configuration, status and scripted checks now share one checked calculation using the real 49-chunk and 160-prop bank instead of default bench limits. The combined 19,936,892 bytes now get a prepaid 20 MiB native partition, leaving the engine-only 19 MiB check, 192 MiB shapes, R1, shared and historical profiles unchanged. Both real Prague Scene modes, coarse startup and charge lifecycle passed (four tests), strict native and observer self-tests passed. R518 cannot be promoted. T15, High and Auto need a new integrated binary.

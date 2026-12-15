@@ -9370,7 +9370,9 @@ impl App {
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_hud");
         let hud_phase = native_cpu_phase("hud_prompt_sky");
-        let foot_prompt=self.foot_prompt(&world);
+        let foot_prompt=if self.missions.as_ref().and_then(|m|m.navigation_handoff_ready())==Some(true){
+            None // Source gives the parcel handoff priority over vehicle or bag offers.
+        }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
         let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
@@ -9761,22 +9763,6 @@ impl App {
             }
         } else if !self.departures_hud.is_empty() {
             gpu.renderer.gameplay_hud(heading, &self.departures_hud, gpu.config.width, gpu.config.height);
-        } else if let Some(runtime) = self.missions.as_mut().filter(|m| {
-            let s=m.snapshot();
-            !self.progress.health.dead() && self.recovery.pending.is_none()
-                && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
-        }) {
-            match runtime.rows() {
-                Ok(rows)=>{
-                    let rows=self.pad_hints.job(rows,self.pad.using_pad());
-                    let first=rows.len();
-                    let rows=self.satnav.rows(rows,self.pause_menu.status().language);
-                    gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);
-                    street=native_pointer::Street::published(&gpu.renderer,rows,native_pointer::nav_rows(first,rows),None);
-                    job_card=native_pointer::JobCard::published(&gpu.renderer,rows,0,card_id);
-                },
-                Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
-            }
         } else {
             use native_game_hud::{Actor, Audio, Input, Phase, Radio, Save};
             let phase = if self
@@ -9833,7 +9819,7 @@ impl App {
             };
             let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
             let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
-            let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs));
+            let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad()));
             let notice=fire_notice.or(notice).or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed)).or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language));
             if self.game_hud.stations().is_some_and(|s|Some(s.owner)!=radio_car ||
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
@@ -9879,7 +9865,26 @@ impl App {
             let mut weather=self.weather.borrow_mut();
             let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());
             let rows=self.police.hud(rows,self.pause_menu.status().language);
-            gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
+            // Source shows the job alongside the ordinary speed, wallet,
+            // radio, rental, assistance, hazard notices and navigation.
+            if let Some(runtime) = self.missions.as_mut().filter(|m| {
+                let s=m.snapshot();
+                !self.progress.health.dead() && self.recovery.pending.is_none()
+                    && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
+            }) {
+                let card=match runtime.rows() {
+                    Ok(card)=>self.pad_hints.job(card,self.pad.using_pad()),
+                    Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
+                };
+                if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
+                    job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
+                } else {
+                    gpu.renderer.gameplay_hud(heading,card,gpu.config.width,gpu.config.height);
+                    job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
+                }
+            } else {
+                gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
+            }
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,buttons);
         }
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();

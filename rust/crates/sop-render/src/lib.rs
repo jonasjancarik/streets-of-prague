@@ -1103,7 +1103,14 @@ impl Renderer {
         self.hud.as_mut()?.state.edges([None;2]);
         self.update_labelled_hud("", lines, width, height, false)
     }
-    fn update_labelled_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32, transit: bool) -> Option<()> {
+    /// Compose two live panels without another text bank or GPU upload.
+    pub fn gameplay_cards(&mut self, heading: &str, card: &[String], street: &[String], width: u32, height: u32) -> Option<usize> {
+        let mut rows = [""; hud::MAX_ROWS];
+        let n = hud::compact_cards(&mut rows, card, street)?;
+        self.update_labelled_hud(heading, &rows[..n], width, height, true)?;
+        Some(n - street.len())
+    }
+    fn update_labelled_hud(&mut self, heading: &str, lines: &[impl AsRef<str>], width: u32, height: u32, transit: bool) -> Option<()> {
         let hud = self.hud.as_mut()?;
         if !hud.state.update_gameplay(heading,lines,width,height,transit).ok()? {return Some(());}
         let vertices = hud.state.vertices();

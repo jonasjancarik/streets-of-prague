@@ -245,10 +245,10 @@ impl State {
             (fire::Key::City(f.memo.car.id),sop_core::cannon::Jet{from:[p[0]+h.cos()*0.6,p[1]+h.sin()*0.6,f.support.height.unwrap_or(f64::NAN)+1.3],to:[t.point[0],t.point[1],t.ground+t.height*0.5]})
         }))
     }
-    pub fn hud_line(&mut self,car_fire:bool,driving_fire:bool,cannon:&sop_core::cannon::Cannon,czech:bool)->Option<&str>{
+    pub fn hud_line(&mut self,car_fire:bool,driving_fire:bool,cannon:&sop_core::cannon::Cannon,czech:bool,pad:bool)->Option<&str>{
         use std::fmt::Write;self.notice.clear();
         if car_fire{self.notice.push_str(if czech{"AUTO HOŘÍ! VYSTUPTE A USTUPTE."}else{"YOUR CAR IS ON FIRE! GET OUT AND MOVE AWAY."});}
-        else if driving_fire{let _=write!(self.notice,"{} {:.0}%   F {}",if czech{"VODA"}else{"WATER"},(cannon.tank/sop_core::cannon::TANK*100.).ceil().clamp(0.,100.),if czech{"VODNÍ DĚLO"}else{"WATER CANNON"});}
+        else if driving_fire{let _=write!(self.notice,"{} {:.0}%   {} {}", if czech{"VODA"}else{"WATER"},(cannon.tank/sop_core::cannon::TANK*100.).ceil().clamp(0.,100.),if pad{"RB"}else{"F"},if czech{"VODNÍ DĚLO"}else{"WATER CANNON"});}
         (!self.notice.is_empty()).then_some(self.notice.as_str())
     }
     pub(crate) fn preflight_arrival(&self) -> Result<(), NetworkError> {
