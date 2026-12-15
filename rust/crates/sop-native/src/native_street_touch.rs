@@ -118,7 +118,7 @@ pub(super) struct State {
     buttons: Buttons,
     horn_sent: bool,
     camera: camera::Gesture,
-    assist: bool,
+    assist: Option<Seat>,
     published: Option<Surface>,
     fingers: [Option<Finger>; 16],
     origin: Option<Point>,
@@ -131,17 +131,37 @@ impl State {
     fn held(&self) -> bool {
         self.fingers.iter().any(Option::is_some)
     }
+    // Source activates at window capture, including the first menu tap.
+    // The street still requires a published control surface for hit testing.
+    fn activate(&mut self, phase: Phase) -> bool {
+        if self.enabled || !matches!(phase, Phase::Start) {
+            return false;
+        }
+        self.enabled = true;
+        true
+    }
+    pub(super) fn reset_vehicle(&mut self) {
+        self.assist = None;
+        self.cancel();
+    }
     pub(super) fn cancel(&mut self) {
         self.dialogue = None;
         self.camera.sync(None);
         self.published = None;
         self.buttons = Buttons::default();
-        self.assist = false;
+        // Lane assist is a vehicle switch in touch.ts, independent of the
+        // captured fingers. Never retain a flight descent across interruption.
+        if !matches!(self.assist, Some(Seat::Car(_))) {
+            self.assist = None;
+        }
         self.fingers.fill(None);
         self.origin = None;
         self.push = [0.; 2];
     }
     fn sync(&mut self, next: Option<Surface>) {
+        if let Some(surface) = next && self.assist != Some(surface.seat) {
+            self.assist = None;
+        }
         if self.published != next {
             self.cancel();
         }
@@ -177,7 +197,7 @@ impl State {
                 return true;
             };
             if target == Target::Toggle {
-                self.assist = !self.assist;
+                self.assist = (self.assist != Some(surface.seat)).then_some(surface.seat);
             }
             if target == Target::Stick {
                 if self.origin.is_some() {
@@ -265,7 +285,7 @@ impl State {
         if air && let Some(a) = raw.merge(Default::default(), false, 0., 0.).aim {
             merged.throttle = a.mag;
         }
-        merged.run |= self.assist || self.down(Action::Fast);
+        merged.run |= self.assist == Some(s.seat) || self.down(Action::Fast);
         merged
     }
     fn pressed(&self, id: u64) -> Option<Action> {
@@ -319,7 +339,7 @@ impl State {
             gas,
             brake,
             hand,
-            assist: self.assist,
+            assist: self.assist == Some(s.seat),
             aircraft: s.seat == Seat::Aircraft,
             buttons,
             horn: self.horn(),
@@ -339,7 +359,7 @@ impl State {
         serde_json::json!({"visible":self.published.is_some(),"contacts":self.fingers.iter().flatten().count(),
             "stick":self.push,"pedal":raw.pedal,"handbrake":raw.brake,
             "horn":self.horn(),"fast":self.down(Action::Fast),"wait":self.waiting(),"transport":self.buttons.transport.map(|a|a.map(|b|format!("{b:?}"))),"action":self.buttons.action.map(|a|format!("{a:?}")),
-            "stick_only":raw.stick_only,"assist":self.assist,
+            "stick_only":raw.stick_only,"assist":self.published.is_some_and(|s| self.assist == Some(s.seat)),
             "scale":self.published.map(|s|s.layout.scale),"hardware_qualified":false})
     }
 }
@@ -410,7 +430,7 @@ impl App {
             fare: self.fare_button(s.seat),
             fast: s.layout.passenger,
             limit_kmh: match s.seat {
-                Seat::Car(_) if self.street_touch.assist => {
+                Seat::Car(_) if self.street_touch.assist == Some(s.seat) => {
                     self.lane_assist.hint().map(|(limit, _)| limit)
                 }
                 _ => None,
@@ -578,7 +598,7 @@ impl App {
         }
     }
     pub(super) fn merge_street_touch(&mut self) {
-        if !self.street_touch.held() && !self.street_touch.assist {
+        if !self.street_touch.held() && self.street_touch.assist.is_none() {
             return;
         }
         self.street_touch.sync(self.touch_surface());
@@ -696,19 +716,19 @@ impl App {
         at: Point,
         event_loop: &ActiveEventLoop,
     ) -> bool {
-        if self.photo.active() && self.pointer_panel()==Panel::None && !self.navigation_map.active() {
-            self.photo_contact(crate::native_photo_pointer::Owner::Finger(id),phase,at);
-            return true;
-        }
+        let activated = self.street_touch.activate(phase);
         if matches!(phase, Phase::Start) {
             self.settings_panel
                 .expose_touch_drive(self.audio_preferences.touch_stick());
         }
+        if self.photo.active() && self.pointer_panel()==Panel::None && !self.navigation_map.active() {
+            self.photo_contact(crate::native_photo_pointer::Owner::Finger(id),phase,at);
+            return true;
+        }
         let surface = self.touch_surface();
         let before = self.street_touch.held();
         self.street_touch.sync(surface);
-        if matches!(phase, Phase::Start) && surface.is_some() && !self.street_touch.enabled {
-            self.street_touch.enabled = true;
+        if activated && surface.is_some() {
             // Publish the actual viewport before assigning any finger to a control.
             self.refresh(0.);
         }
@@ -990,7 +1010,39 @@ mod tests {
         }
         assert!(!s.held());
         s.sync(ready(Seat::Car(56), 1.).published);
-        assert!(!s.assist);
+        assert!(s.assist.is_none());
+    }
+    #[test]
+    fn menu_touch_enables_the_next_street_without_stealing_the_tap() {
+        let mut s = State::default();
+        assert!(!s.activate(Phase::Move));
+        assert!(s.activate(Phase::Start));
+        assert!(s.enabled());
+        assert!(!s.update(8, Phase::Start, [100., 443.]));
+        assert!(!s.activate(Phase::Start));
+        assert!(!s.held());
+    }
+    #[test]
+    fn same_car_keeps_the_switch_but_no_finger_across_interruption() {
+        let mut s = ready(Seat::Car(55), 1.);
+        let bank = s.published.as_mut().unwrap();
+        bank.layout = bank.layout.vehicle(false);
+        let same = *bank;
+        assert!(s.update(1, Phase::Start, [100., 443.]));
+        assert!(s.update(2, Phase::Start, [900., 590.]));
+        s.cancel();
+        assert!(!s.held());
+        assert!(!s.merge(Default::default(), 0., 0.).run);
+        s.sync(Some(same));
+        s.published = Some(same);
+        let resumed = s.merge(Default::default(), 0., 0.);
+        assert!(resumed.run);
+        assert_eq!(resumed.throttle, 0.);
+        assert!(!resumed.handbrake);
+        assert!(!s.update(2, Phase::Move, [900., 590.]));
+        s.reset_vehicle();
+        s.published = Some(same);
+        assert!(!s.merge(Default::default(), 0., 0.).run);
     }
     #[test]
     fn only_a_boardable_door_replaces_the_actual_foot_action() {

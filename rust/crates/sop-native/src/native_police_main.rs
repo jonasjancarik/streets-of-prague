@@ -213,9 +213,10 @@ impl State {
         &mut self,
         language: sop_app::persistence::preferences::Lang,
         wallet: &sop_core::money::Wallet,
+        touch: bool,
     ) -> Option<&[String]> {
         let i = self.inspector.as_ref()?;
-        i.notice.rows(&mut self.rows, &i.core, language, wallet.balance)
+        i.notice.rows(&mut self.rows, &i.core, language, wallet.balance, touch)
             .then_some(&self.rows)
     }
     pub fn on_wasted(&mut self, count: u64) {

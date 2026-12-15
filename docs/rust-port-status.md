@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R634 Keep touch lane assist with the car and align platform and inspection controls (15 Dec 2026)
+
+Source touch.ts activates on the first touch, including menus. A menu tap now enables the street overlay without capturing that tap. The lane-assist switch survives a same-car interruption, while fingers, pedals, horn, camera and flight descent release. An unpublished surface supplies no touch input. A seat or vehicle replacement clears the switch.
+
+Touch boarding keeps live bus and tram door selection and accelerated waiting without keyboard prompts. Street and on-board inspections show the price and deadline without keyboard letters. Complete localized price spans remain tappable and the four ordinary fare choices stay available. Strict native, 202 focused tests, three inspection notice tests and four opt-in checks passed. Device, live platform, street inspection and passenger checks remain open.
+
 ## R633 Keep late collision sources eligible for idle preparation (15 Dec 2026)
 
 Auto R626 tick 1092 spans 98 ms between solves with 13 held frames, 11 waiting for a cook. The old generation cursor permanently skipped earlier residents that gained physics or picture eligibility later. One bounded set of attempted generations now follows the 49 resident slots, releases on retirement and fits the existing directory allowance. Same idle dispatch, single paid worker, cancellation, mandatory admission and preflight checks.

@@ -165,9 +165,18 @@ impl Card {
     pub fn hit(self, row: usize, column: usize, line: &str, visible: usize) -> Option<KeyCode> {
         let index = row.checked_sub(self.first)?;
         if self.fine || line.starts_with("B ") {
-            let (prefix, price) = line.split_once("B ")?;
-            let start = prefix.chars().count();
-            let end = start + 2 + price.chars().count();
+            let label = if self.fine && self.seat != Seat::Street {
+                line.split_once("  ")?.1
+            } else {
+                line
+            };
+            let price = label.strip_prefix("B ").unwrap_or(label);
+            if self.fine && (!price.ends_with(" Kč)") ||
+                !(price.starts_with("pay the fine (") || price.starts_with("zaplatit pokutu ("))) {
+                return None;
+            }
+            let end = line.chars().count();
+            let start = end - label.chars().count();
             return (index == 0 && end <= visible && (start..end).contains(&column))
                 .then_some(KeyCode::KeyB);
         }
@@ -260,6 +269,17 @@ mod tests {
                     Some(KeyCode::KeyB)
                 );
                 assert_eq!(card.hit(12, 0, &rows[1], 80), None);
+                hud.pad = false;
+                hud.touch = true;
+                hud.fare(&mut rows, &pid, true);
+                let label = rows[0].split_once("  ").unwrap().1;
+                assert!(!label.starts_with("B "));
+                assert!(!rows[1].starts_with("E ") && rows[1].ends_with("1 s"));
+                let end = rows[0].chars().count();
+                let start = end - label.chars().count();
+                assert_eq!(card.hit(11, start - 1, &rows[0], end), None);
+                assert_eq!(card.hit(11, start, &rows[0], end - 1), None);
+                assert_eq!(card.hit(11, start, &rows[0], end), Some(KeyCode::KeyB));
             }
         }
         let card = Card {
@@ -273,6 +293,8 @@ mod tests {
             Some(KeyCode::KeyB)
         );
         assert_eq!(card.hit(1, 2, "B pay the fine (1,200 Kč)", 10), None);
+        assert_eq!(card.hit(1, 0, "zaplatit pokutu (1 200 Kč)", 80), Some(KeyCode::KeyB));
+        assert_eq!(card.hit(1, 0, "Walk away to run", 80), None);
         assert!(kind(KeyCode::KeyE).is_none());
     }
 }

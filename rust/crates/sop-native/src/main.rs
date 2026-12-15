@@ -2816,7 +2816,7 @@ impl App {
         self.overhead_zoom.rebind_player(epoch,previous_lamp_point,native_street_lamps::player_point(&self.game));
         if held.is_none(){self.source_crowd.publish_support(epoch)?;}
         self.metro_trip.reset_scene(epoch);
-        self.lane_assist.reset();self.steer_guide=Default::default();
+        self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
         if held.is_some() && let Some(stream)=&mut self.streaming {
@@ -2951,7 +2951,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         self.metro_trip.rebind(next_epoch);self.police.rebind_presentation(next_epoch);
-        self.lane_assist.reset();self.steer_guide=Default::default();
+        self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
         if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(true);}
@@ -9853,6 +9853,9 @@ impl App {
                     Some((&line.reference, line.headsign(owner.service.front(actor))))
                 })
         } else { None };
+        // Keep the live door queries above for the touch action. On touch
+        // the timetable itself owns the accelerated wait status.
+        let door = door.filter(|_| !touch_hints);
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
@@ -9952,7 +9955,7 @@ impl App {
             }
         } else if self.police.active() {
             if let Some(rows)=self.police.rows(self.pause_menu.status().language){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
-        } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet){
+        } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet,touch_hints){
             gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Street,passenger_hud.decision.is_some());
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {

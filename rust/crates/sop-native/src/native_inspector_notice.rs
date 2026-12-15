@@ -25,7 +25,7 @@ impl Notice {
         self.left = (self.left - dt).max(0.);
     }
 
-    pub fn rows(&self, rows: &mut [String; 4], core: &State, language: Lang, balance: f64) -> bool {
+    pub fn rows(&self, rows: &mut [String; 4], core: &State, language: Lang, balance: f64, touch: bool) -> bool {
         let deciding = core.phase == Phase::Decide;
         // The on-board HUD owns both payment and the actual alighting key.
         // The street check at a Metro exit instead reacts to walking away.
@@ -43,7 +43,8 @@ impl Notice {
             } else {
                 "pay the fine"
             };
-            let _ = write!(rows[1], "B {action} ({})", sop_core::money::kc(sop_core::money::FINE,cs));
+            let key = if touch { "" } else { "B " };
+            let _ = write!(rows[1], "{key}{action} ({})", sop_core::money::kc(sop_core::money::FINE,cs));
             let walk = if cs {
                 "Odejít a utéct"
             } else {
@@ -101,11 +102,14 @@ mod tests {
         notice.called();
         for place in [Where::Tram, Where::Ferry, Where::Funicular] {
             core.start(place, [1., 2.]).unwrap();
-            assert!(!notice.rows(&mut rows, &core, Lang::En, 500.));
+            assert!(!notice.rows(&mut rows, &core, Lang::En, 500., false));
         }
         core.start(Where::Street, [1., 2.]).unwrap();
-        assert!(notice.rows(&mut rows, &core, Lang::Cs, 500.));
+        assert!(notice.rows(&mut rows, &core, Lang::Cs, 500., false));
         assert_eq!(rows[1], "B zaplatit pokutu (1 200 Kč)");
+        assert_eq!(rows[2], "Odejít a utéct   5 s");
+        assert!(notice.rows(&mut rows, &core, Lang::Cs, 500., true));
+        assert_eq!(rows[1], "zaplatit pokutu (1 200 Kč)");
         assert_eq!(rows[2], "Odejít a utéct   5 s");
     }
 
@@ -118,20 +122,20 @@ mod tests {
         let mut rows = Default::default();
         notice.called();
         notice.advance(2.59);
-        assert!(notice.rows(&mut rows, &core, Lang::En, 5000.));
+        assert!(notice.rows(&mut rows, &core, Lang::En, 5000., false));
         assert_eq!(rows[1], "Fine owed 1,500 Kč");
         notice.advance(0.02);
-        assert!(!notice.rows(&mut rows, &core, Lang::En, 5000.));
+        assert!(!notice.rows(&mut rows, &core, Lang::En, 5000., false));
         assert_eq!(core.owed, sop_core::money::FINE_LATE);
         let mut wallet = Wallet::default();
         notice.fined(wallet.take(FINE, "fine"));
         notice.advance(3.1);
         wallet.update(3.1);
-        assert!(notice.rows(&mut rows, &core, Lang::Cs, wallet.balance));
+        assert!(notice.rows(&mut rows, &core, Lang::Cs, wallet.balance, false));
         assert_eq!(rows[2], "1 200 Kč");
         notice.advance(0.41);
         wallet.take(FINE, "other");
-        assert!(!notice.rows(&mut rows, &core, Lang::Cs, wallet.balance));
+        assert!(!notice.rows(&mut rows, &core, Lang::Cs, wallet.balance, false));
     }
 
     #[test]
@@ -141,10 +145,10 @@ mod tests {
         notice.called();
         notice.fined(0.);
         notice.advance(0.);
-        assert!(notice.rows(&mut rows, &State::default(), Lang::En, 0.));
+        assert!(notice.rows(&mut rows, &State::default(), Lang::En, 0., false));
         assert_eq!(rows[1], "They took all your money");
         assert_eq!(rows[2], "0 Kč");
         notice.advance(3.5);
-        assert!(!notice.rows(&mut rows, &State::default(), Lang::En, 0.));
+        assert!(!notice.rows(&mut rows, &State::default(), Lang::En, 0., false));
     }
 }

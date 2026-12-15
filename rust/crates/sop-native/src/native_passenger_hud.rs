@@ -35,15 +35,16 @@ impl PassengerHud {
         if let Some(left) = self.decision {
             let _ = write!(
                 first,
-                "{}  B {} ({})",
+                "{}  {}{} ({})",
                 self.text("Ticket inspection!", "Revize!"),
+                if self.touch { "" } else { "B " },
                 self.text("pay the fine", "zaplatit pokutu"),
                 sop_core::money::kc(FINE,self.lang==Lang::Cs)
             );
             let _ = write!(
                 second,
-                "{} {}   {} s",
-                self.interact(),
+                "{}{}   {} s",
+                if self.touch { "" } else if self.pad { "X " } else { "E " },
                 self.text("get off and run", "vystoupit a utéct"),
                 left.ceil()
             );
