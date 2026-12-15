@@ -10,8 +10,10 @@ use sop_core::presentation::avatar_claims::{Key,Offer};
 struct Live {
     key: Key,
     distance: f64,
+    vertical: f64,
     seen: bool,
     yield_slot: bool,
+    exiting: bool,
 }
 #[derive(Clone)]
 struct Claims {
@@ -64,6 +66,24 @@ impl Claims {
         limit: usize,
         controllers: usize,
     ) -> bool {
+        self.offer_with_exit(key, distance, warm, on, reach, limit, controllers, 0., false)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One Source claim packet with exact current identity, camera, readiness and funded room"
+    )]
+    fn offer_with_exit(
+        &mut self,
+        key: Key,
+        distance: f64,
+        warm: bool,
+        on: bool,
+        reach: f64,
+        limit: usize,
+        controllers: usize,
+        vertical: f64,
+        exiting: bool,
+    ) -> bool {
         if !on || !distance.is_finite() || distance < 0. {
             return false;
         }
@@ -77,15 +97,19 @@ impl Claims {
                 }
             }
         }
+        // rocketbox.ts gives an active door transition the full tier
+        // radius. A driver who is already standing goes back to crowd reach.
+        let radius = if exiting { reach } else { self.reach.unwrap_or(reach) };
+        if distance > radius + 6. { return false; }
+        let priority = key.priority() || exiting;
         let known = self
             .live
             .iter()
             .position(|p| p.is_some_and(|p| p.key == key));
         let count = self.live.iter().flatten().count()+self.foreground;
-        let radius = self.reach.unwrap_or(reach);
         if let Some(i) = known {
             let p = self.live[i].unwrap();
-            if p.yield_slot || distance > radius + 6. || (count > limit&&!key.priority()) {
+            if p.yield_slot || (count > limit && !priority) {
                 return false;
             }
         } else {
@@ -109,9 +133,9 @@ impl Claims {
             if next {
                 self.next_seen = true;
             }
-            let hold = if key.priority(){0}else{self.reserved+usize::from(self.next.is_some() && !next)};
+            let hold = if priority{0}else{self.reserved+usize::from(self.next.is_some() && !next)};
             if count >= limit.saturating_sub(hold) {
-                if key.priority(){self.waiting_priority+=1;}
+                if priority { self.waiting_priority += 1; }
                 else if self.waiting.is_none_or(|(_, d)| distance < d) {
                     self.waiting = Some((key, distance));
                 }
@@ -123,17 +147,21 @@ impl Claims {
             if next {
                 self.next = None;
             }
-            if key.priority(){self.reserved=self.reserved.saturating_sub(1);}
+            // The previous frame's reservation lasts through all offers.
             self.live[i] = Some(Live {
                 key,
                 distance,
+                vertical,
                 seen: true,
                 yield_slot: false,
+                exiting,
             });
             return true;
         }
         let p = self.live[known.unwrap()].as_mut().unwrap();
         p.distance = distance;
+        p.vertical = vertical;
+        p.exiting = exiting;
         p.seen = true;
         true
     }
@@ -144,11 +172,19 @@ impl Claims {
             reach
         });
         self.reserved=self.waiting_priority;
-        let need=self.live.iter().flatten().filter(|p|p.seen).count().saturating_add(self.foreground).saturating_add(self.waiting_priority).saturating_sub(limit);
+        let need = if self.waiting_priority == 0 { 0 } else {
+            self.live.iter().flatten().filter(|p|p.seen).count()
+                .saturating_add(self.foreground).saturating_add(self.waiting_priority).saturating_sub(limit)
+        };
         // At most48 actual claims; repeatedly choose the farthest eligible
         // civilian without sorting/reordering any Source offer or actor.
         for _ in 0..need.min(ROOM){
-            let far=self.live.iter().enumerate().filter_map(|(i,p)|p.filter(|p|p.seen&&!p.yield_slot&&!p.key.priority()).map(|p|(i,p.distance))).max_by(|a,b|a.1.total_cmp(&b.1).then_with(||b.0.cmp(&a.0)));
+            // rocketbox.frame ranks priority displacement in 3D. The
+            // nearest waiting pedestrian below competes in plan view only.
+            let far = self.live.iter().enumerate().filter_map(|(i, p)| {
+                p.filter(|p| p.seen && !p.yield_slot && !p.exiting && !p.key.priority())
+                    .map(|p| (i, p.distance * p.distance + p.vertical * p.vertical))
+            }).max_by(|a,b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
             if let Some((i,_))=far{self.live[i].as_mut().unwrap().yield_slot=true;}else{break;}
         }
         self.waiting_priority=0;
@@ -168,7 +204,7 @@ impl Claims {
                         continue;
                     }
                     let d = p.distance * p.distance;
-                    if !p.key.priority()&&d > beyond {
+                    if !p.exiting && !p.key.priority() && d > beyond {
                         beyond = d;
                         farthest = Some(i);
                     }
@@ -213,7 +249,7 @@ pub(super) struct Cohort {
     claims: Claims,
     slots: Vec<Controller>,
     budget: GraphBudget,
-    pub inspector: Option<(CityActorId, [f64; 2])>,
+    pub inspector: Option<(CityActorId, [f64; 3])>,
     pub foreground:bool,
     pub driver_exit:bool,
     refused: Option<&'static str>,
@@ -360,10 +396,12 @@ impl Cohort {
         clippy::too_many_arguments,
         reason = "One Source claim packet with exact current identity, camera, readiness and funded room"
     )]
-    pub fn prepare(
+    pub(super) fn prepare(
         &mut self,
         prepared: &PreparedAvatar,
         people: &[PersonPose],
+        people_slots: &mut [Option<Slot>],
+        driver: &DriverLookup<'_>,
         poses: &[CyclePose],
         selected: &[Selected],
         order: &[usize],
@@ -384,11 +422,22 @@ impl Cohort {
             let on = ready.basic() && ready.detailed && input.street;
             let limit = usize::from(input.avatar_budget);
             // Native follows actual main.ts Crowd -> Inspector -> CarPool.
-            for p in people {
+            ensure!(people_slots.len() >= people.len(), "civilian selection capacity");
+            for (p, slot) in people.iter().zip(people_slots.iter_mut()) {
+                let row = slot.get_or_insert(Slot { id:p.id, close:false, look:None });
+                if row.id != p.id {
+                    *row = Slot { id:p.id, close:false, look:None };
+                }
+                row.close = false;
+                if !on { continue; }
                 let distance =
                     (p.transform.origin[0] - eye[0]).hypot(p.transform.origin[1] + eye[2]);
+                // The old density radius can exceed the current tier for
+                // one frame. Keep both boundaries, including exact slack.
+                if distance > claims.reach.unwrap_or(0.).max(input.avatar_reach) + 6. { continue; }
+                let exiting = driver(p).is_some_and(|(_,seat)|seat.is_some());
                 let warm = source(p.appearance.choice).is_some_and(|prepared|p.animation.name.as_str()=="idle"||prepared.clips.index(p.animation.name.as_str()).is_some());
-                claims.offer(
+                row.close = claims.offer_with_exit(
                     Key::person(p.id,p.revision,p.appearance.choice),
                     distance,
                     warm,
@@ -396,11 +445,13 @@ impl Cohort {
                     input.avatar_reach,
                     limit,
                     rooms[p.appearance.choice],
+                    p.transform.origin[2] - eye[1],
+                    exiting,
                 );
             }
             roles(false,&mut|offer:Offer|{claims.offer(offer.key,(offer.point[0]-eye[0]).hypot(offer.point[1]+eye[2]),offer.warm,on,input.avatar_reach,limit,ROOM);})?;
             if let Some((id, point)) = inspector {
-                claims.offer(
+                claims.offer_with_exit(
                     Key::inspector(id),
                     (point[0] - eye[0]).hypot(point[1] + eye[2]),
                     true,
@@ -408,6 +459,8 @@ impl Cohort {
                     input.avatar_reach,
                     limit,
                     ROOM,
+                    point[2] - eye[1],
+                    false,
                 );
             }
             for &key in order {
@@ -417,7 +470,7 @@ impl Cohort {
                     }
                     let donor=p.rider.and_then(|r|r.seed).map(|seed|(seed%14)as usize);
                     let warm=donor.is_some_and(|donor|source(donor).is_some());
-                    claims.offer(
+                    claims.offer_with_exit(
                         Key::mounted_donor(p.id,donor.unwrap_or(9)),
                         (p.x - eye[0]).hypot(p.y + eye[2]),
                         warm,
@@ -425,6 +478,8 @@ impl Cohort {
                         input.avatar_reach,
                         limit,
                         ROOM,
+                        p.height - eye[1],
+                        false,
                     );
                 }
             }
@@ -445,9 +500,6 @@ impl Cohort {
     }
     pub fn people_selected(&self) -> usize {
         self.claims.walking()
-    }
-    pub fn selected_person(&self, p: &PersonPose) -> bool {
-        self.claims.selected(Key::person(p.id,p.revision,p.appearance.choice))
     }
     pub(super) fn donor_source(&self,choice:usize)->Option<&PreparedAvatar>{self.donors.as_ref().and_then(|d|d.source(choice))}
     pub(super) fn donors(&self)->Option<&Arc<crate::native_avatar_donor_data::Prepared>>{self.donors.as_ref()}
@@ -635,6 +687,86 @@ mod tests {
         assert_eq!(rows.len(),status["selected"].as_array().unwrap().len());assert_eq!(serde_json::to_value(rows[0].0.id).unwrap(),status["selected"][0]["id"]);
         assert_eq!(rows[0].0.donor,status["selected"][0]["donor"].as_u64().unwrap()as u8);assert_eq!(rows[0].0.kind,status["selected"][0]["kind"].as_u64().unwrap()as u8);assert_eq!(rows[0].1,status["selected"][0]["distance"].as_f64().unwrap());
     }
+    #[test]
+    fn driver_exit_uses_full_reach_and_cannot_be_displaced_mid_door() {
+        let (_ids, leases) = keys();
+        let driver = key(leases[0].id(),0);
+        let walker = key(leases[1].id(),0);
+        let officer = Key::role(leases[2].id(),sop_core::presentation::avatar_claims::Revision::Police(72),0);
+        let mut c = Claims { reach:Some(5.), ..Default::default() };
+        c.begin();
+        assert!(!c.offer(driver,32.,true,true,36.,2,48));
+        assert!(c.offer_with_exit(driver,32.,true,true,36.,2,48,0.,true));
+        assert!(c.offer(walker,3.,true,true,36.,2,48));
+        assert!(!c.offer(officer,4.,true,true,36.,2,48));
+        c.finish(36.,2);
+        let yields = |key| c.live.iter().flatten().find(|p|p.key==key).unwrap().yield_slot;
+        assert!(yields(walker));
+        assert!(!yields(driver));
+        c.begin();
+        assert!(c.offer_with_exit(driver,42.,true,true,36.,1,48,0.,true));
+        c.finish(36.,1);
+        c.begin();
+        assert!(!c.offer_with_exit(driver,42.01,true,true,36.,1,48,0.,true));
+        c.finish(36.,1);
+        assert!(!c.selected(driver));
+        c.reach=Some(5.);
+        c.begin();
+        assert!(!c.offer_with_exit(driver,32.,true,true,36.,2,48,0.,false));
+        assert!(!c.offer_with_exit(driver,0.29,true,true,36.,2,48,0.,true));
+        assert!(!c.offer_with_exit(driver,4.,true,true,36.,2,0,0.,true));
+        assert_eq!(c.offered,3);
+    }
+
+    #[test]
+    fn full_room_keeps_door_priority_until_all_offers_finish() {
+        let (_ids, leases) = keys();
+        let driver = key(leases[0].id(),0);
+        let walker = key(leases[1].id(),0);
+        let other = key(leases[2].id(),0);
+        let mut c = Claims::default();
+        c.begin();
+        assert!(c.offer(walker,3.,true,true,36.,1,48));
+        assert!(!c.offer_with_exit(driver,4.,true,true,36.,1,48,0.,true));
+        c.finish(36.,1);
+        assert_eq!(c.reserved,1);
+        c.begin();
+        assert!(!c.offer(walker,3.,true,true,36.,1,48));
+        assert!(!c.offer_with_exit(driver,4.,true,true,36.,1,48,0.,true));
+        c.finish(36.,1);
+        c.begin();
+        assert!(c.offer_with_exit(driver,4.,true,true,36.,2,48,0.,true));
+        assert!(!c.offer(other,2.,true,true,36.,2,48));
+        c.finish(36.,2);
+        assert!(c.selected(driver));
+        assert_eq!(c.reserved,0);
+        c.begin();
+        assert!(c.offer(driver,4.,true,true,36.,2,48));
+        assert!(c.offer(other,2.,true,true,36.,2,48));
+        c.finish(36.,2);
+        assert!(!c.live.iter().flatten().any(|p|p.exiting));
+    }
+
+    #[test]
+    fn priority_uses_height_but_waiting_civilian_uses_street_distance() {
+        let (_ids, leases) = keys();
+        let high = key(leases[0].id(), 0);
+        let far = key(leases[1].id(), 0);
+        let walker = key(leases[2].id(), 0);
+        let officer = Key::role(leases[2].id(), sop_core::presentation::avatar_claims::Revision::Police(72), 0);
+        for (waiting, displaced) in [(walker, far), (officer, high)] {
+            let mut c = Claims::default();
+            c.begin();
+            assert!(c.offer_with_exit(high, 6., true, true, 36., 2, 48, -9., false));
+            assert!(c.offer(far, 9., true, true, 36., 2, 48));
+            assert!(!c.offer(waiting, 3., true, true, 36., 2, 48));
+            c.finish(36., 2);
+            for p in c.live.iter().flatten() {
+                assert_eq!(p.yield_slot, p.key == displaced);
+            }
+        }
+    }
+
     #[test]
     fn priority_reserves_only_civilian_slots_and_keeps_source_order_and_foreground(){
         let(_ids,leases)=keys();let a=key(leases[0].id(),0);let b=key(leases[1].id(),0);let officer=Key::role(leases[2].id(),sop_core::presentation::avatar_claims::Revision::Police(71),0);

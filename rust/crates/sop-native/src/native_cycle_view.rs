@@ -753,7 +753,7 @@ impl CycleView {
         self.bags.clear();
         let mut detailed = false;
         #[cfg(not(target_arch="wasm32"))]
-        {let exit=self.ejected_instance().is_some();if let Some(n)=&mut self.natural{n.driver_exit=exit;n.prepare(&self.detailed.prepared,&self.people,&self.poses,&self.selected,&self.group_order[..self.group_count],input,self.ready,roles)?;}}
+        {let exit=self.ejected_instance().is_some();if let Some(n)=&mut self.natural{n.driver_exit=exit;n.prepare(&self.detailed.prepared,&self.people,&mut self.people_slots,driver,&self.poses,&self.selected,&self.group_order[..self.group_count],input,self.ready,roles)?;}}
         let mut detailed_ids=[None;DETAILED_RIDERS];let mut simple_ids=[None;SIMPLE_RIDERS];
         let mut detailed_count=0;let mut simple_count=0;
         let budget=usize::from(input.avatar_budget).saturating_sub(usize::from(self.ejected_person.is_some()));
@@ -877,6 +877,17 @@ impl CycleView {
                 };
             }
             let look = source_look(&mut slot.look, p.appearance.look)?;
+            #[cfg(not(target_arch="wasm32"))]
+            if let Some(n)=&mut self.natural{
+                // The final offer pass (including any controller-credit
+                // retry) recorded this exact row before packet extraction.
+                if slot.close {
+                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random,departing)?;
+                    ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
+                    self.mounted_packets.push((p.id,packet));
+                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?);}
+                continue;
+            }
             let target = p.transform.render_matrix_f64();
             let distance = (target.w_axis.x - input.camera.eye[0])
                 .hypot(target.w_axis.z - input.camera.eye[2]);
@@ -884,15 +895,6 @@ impl CycleView {
                 self.detailed.visible && self.detailed.rebound.is_some_and(|(id, _, _)| id == p.id);
             let near = distance <= input.avatar_reach + if known { 6. } else { 0. }
                 && (known || distance >= 0.3);
-            #[cfg(not(target_arch="wasm32"))]
-            if let Some(n)=&mut self.natural{
-                if n.selected_person(&p){
-                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random,departing)?;
-                    ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
-                    self.mounted_packets.push((p.id,packet));
-                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?);}
-                continue;
-            }
             let qualified = self.ready.detailed
                 && input.street
                 && near
@@ -1162,7 +1164,7 @@ impl CycleView {
     #[cfg(not(target_arch="wasm32"))]
     pub fn set_natural_foreground(&mut self,on:bool){if let Some(n)=&mut self.natural{n.foreground=on;}}
     #[cfg(not(target_arch="wasm32"))]
-    pub fn set_natural_inspector(&mut self,offer:Option<(CityActorId,[f64;2])>){if let Some(n)=&mut self.natural{n.inspector=offer;}}
+    pub fn set_natural_inspector(&mut self,offer:Option<(CityActorId,[f64;3])>){if let Some(n)=&mut self.natural{n.inspector=offer;}}
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_inspector_selected(&self)->Option<bool>{self.natural.as_ref().map(|n|n.inspector_selected())}
     #[cfg(not(target_arch="wasm32"))]

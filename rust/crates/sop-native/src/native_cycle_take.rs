@@ -464,73 +464,49 @@ mod tests {
             let available = ids.available();
             let bytes = drive.budget().usage().bytes;
             let original = serde_json::to_value(&traffic.vehicle(id).unwrap().car).unwrap();
-            assert!(
-                state
-                    .begin(
-                        3,
-                        7,
-                        traffic.vehicle(id).unwrap(),
-                        &ids,
-                        &motion,
-                        &mut crowd,
-                        &contacts,
-                        &walk,
-                        [game.walker.x, game.walker.y],
-                        &random
-                    )
-                    .unwrap()
-            );
-            world.0.set(false);
-            assert!(
-                !state
-                    .prepare(
-                        3,
-                        7,
-                        traffic.vehicle(id).unwrap(),
-                        &world,
-                        &walk,
-                        &mut crowd,
-                        &contacts,
-                        Default::default(),
-                        &random,
-                        &mut |_| true
-                    )
-                    .unwrap()
-            );
-            assert_eq!(random.draws(), 0);
-            assert_eq!(traffic.agents().len(), 1);
-            assert_eq!(
-                serde_json::to_value(&traffic.vehicle(id).unwrap().car).unwrap(),
-                original
-            );
-            world.0.set(true);
-            assert!(
-                !state
-                    .prepare(
-                        3,
-                        7,
-                        traffic.vehicle(id).unwrap(),
-                        &world,
-                        &walk,
-                        &mut crowd,
-                        &contacts,
-                        Default::default(),
-                        &random,
-                        &mut |_| false
-                    )
-                    .unwrap()
-            );
-            let chosen = state.pending.as_ref().unwrap().random.draws();
-            assert!(chosen > 0);
-            let chosen_person = state
-                .pending
-                .as_ref()
-                .unwrap()
-                .birth
-                .pending()
-                .unwrap()
-                .clone();
-            for _ in 0..3 {
+            let crowd_bytes = crowd.retained_bytes();
+            let mut first = None;
+            for _ in 0..2 {
+                assert!(
+                    state
+                        .begin(
+                            3,
+                            7,
+                            traffic.vehicle(id).unwrap(),
+                            &ids,
+                            &motion,
+                            &mut crowd,
+                            &contacts,
+                            &walk,
+                            [game.walker.x, game.walker.y],
+                            &random
+                        )
+                        .unwrap()
+                );
+                world.0.set(false);
+                assert!(
+                    !state
+                        .prepare(
+                            3,
+                            7,
+                            traffic.vehicle(id).unwrap(),
+                            &world,
+                            &walk,
+                            &mut crowd,
+                            &contacts,
+                            Default::default(),
+                            &random,
+                            &mut |_| true
+                        )
+                        .unwrap()
+                );
+                assert_eq!(random.draws(), 0);
+                assert_eq!(traffic.agents().len(), 1);
+                assert_eq!(
+                    serde_json::to_value(&traffic.vehicle(id).unwrap().car).unwrap(),
+                    original
+                );
+                world.0.set(true);
                 assert!(
                     !state
                         .prepare(
@@ -547,35 +523,71 @@ mod tests {
                         )
                         .unwrap()
                 );
-                assert_eq!(state.pending.as_ref().unwrap().random.draws(), chosen);
-                assert_eq!(random.draws(), 0);
+                let chosen = state.pending.as_ref().unwrap().random.draws();
+                assert!(chosen > 0);
+                let chosen_person = state
+                    .pending
+                    .as_ref()
+                    .unwrap()
+                    .birth
+                    .pending()
+                    .unwrap()
+                    .clone();
+                for _ in 0..3 {
+                    assert!(
+                        !state
+                            .prepare(
+                                3,
+                                7,
+                                traffic.vehicle(id).unwrap(),
+                                &world,
+                                &walk,
+                                &mut crowd,
+                                &contacts,
+                                Default::default(),
+                                &random,
+                                &mut |_| false
+                            )
+                            .unwrap()
+                    );
+                    assert_eq!(state.pending.as_ref().unwrap().random.draws(), chosen);
+                    assert_eq!(random.draws(), 0);
+                }
+                assert!(
+                    state
+                        .prepare(
+                            4,
+                            7,
+                            traffic.vehicle(id).unwrap(),
+                            &world,
+                            &walk,
+                            &mut crowd,
+                            &contacts,
+                            Default::default(),
+                            &random,
+                            &mut |_| true
+                        )
+                        .is_err()
+                );
+                state.cancel(&mut crowd).unwrap();
+                assert_eq!(ids.available(), available);
+                // The first constructor measures one walk edge. Its two sides each
+                // retain wall, kerb and offset samples in the shared Crowd cache.
+                let stations = ((chosen_person.edge.path().length() / 3.).round() as usize + 1).max(2);
+                let side_bytes = 256 + stations * 6 * std::mem::size_of::<f32>();
+                assert_eq!(crowd.retained_bytes(), crowd_bytes + side_bytes);
+                assert_eq!(drive.budget().usage().bytes, bytes + side_bytes);
+                assert_eq!(contacts.bags().len(), 0);
+                assert!(crowd.contact_people().next().is_none());
+                assert_eq!(random.draw(), {
+                    let mut r = initial_random;
+                    r.draw()
+                });
+                random = initial_random;
+                let identity = (chosen_person.serial, chosen_person.appearance, chosen);
+                assert_eq!(*first.get_or_insert(identity), identity);
             }
-            assert!(
-                state
-                    .prepare(
-                        4,
-                        7,
-                        traffic.vehicle(id).unwrap(),
-                        &world,
-                        &walk,
-                        &mut crowd,
-                        &contacts,
-                        Default::default(),
-                        &random,
-                        &mut |_| true
-                    )
-                    .is_err()
-            );
-            state.cancel(&mut crowd).unwrap();
-            assert_eq!(ids.available(), available);
-            assert_eq!(drive.budget().usage().bytes, bytes);
-            assert_eq!(contacts.bags().len(), 0);
-            assert!(crowd.contact_people().next().is_none());
-            assert_eq!(random.draw(), {
-                let mut r = initial_random;
-                r.draw()
-            });
-            random = initial_random;
+            let (serial, appearance, chosen) = first.unwrap();
             assert!(
                 state
                     .begin(
@@ -609,8 +621,8 @@ mod tests {
                     .unwrap()
             );
             let retried = state.pending.as_ref().unwrap().birth.pending().unwrap();
-            assert_eq!(retried.serial, chosen_person.serial);
-            assert_eq!(retried.appearance, chosen_person.appearance);
+            assert_eq!(retried.serial, serial);
+            assert_eq!(retried.appearance, appearance);
             let mut carried = Carried::default();
             let person = state
                 .commit(
@@ -658,7 +670,7 @@ mod tests {
             }
             assert!(random.draws() >= chosen);
             assert_eq!(state.takes, 1);
-            assert_eq!(state.cancels, 1);
+            assert_eq!(state.cancels, 2);
             assert!(!state.active());
             assert!(
                 state

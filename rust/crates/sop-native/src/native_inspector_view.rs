@@ -30,7 +30,7 @@ pub struct View {
     outfit: i8,
     visible: bool,
     cohort_claim:Option<bool>,
-    point:[f64;2],
+    point:[f64;3],
     _charge: GraphMemory,
     bytes: usize,
 }
@@ -56,7 +56,7 @@ impl View {
             look: None,
             outfit: -1,
             visible: false,
-            cohort_claim:None,point:[0.;2],
+            cohort_claim:None,point:[0.;3],
             _charge: charge,
             bytes,
         })
@@ -152,10 +152,10 @@ impl View {
         // above. Native supplies its whole global-role claim after this call.
         #[cfg(target_arch="wasm32")]
         self.source_claim(self.visible);
-        self.point=[p.transform.origin[0],p.transform.origin[1]];
+        self.point=p.transform.origin;
         Ok(())
     }
-    pub fn offer(&self)->Option<(CityActorId,[f64;2])>{self.id.map(|id|(id,self.point))}
+    pub fn offer(&self)->Option<(CityActorId,[f64;3])>{self.id.map(|id|(id,self.point))}
     pub fn source_claim(&mut self,accepted:bool){self.cohort_claim=Some(accepted);}
     pub fn instance(&self) -> Option<city_avatars::Instance<'_>> {
         self.offer().map(|(id,_)|id)

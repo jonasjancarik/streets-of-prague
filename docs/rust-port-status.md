@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R598 Keep departing drivers visible in a crowded street (15 Dec 2026)
+
+Source rocketbox.ts gives a driver the full avatar radius during the door animation, protects an active exit when responders arrive and retains reservations through the whole offer pass. Native now follows the live seat interval and then returns the same donor to civilian priority. Priority displacement uses height, ordinary waits use horizontal distance. The draw pass reuses the final funded selection per person, including after a credit retry. No movement or contact changes.
+
+Strict native checks and 15 focused tests passed including all 14 donors. The initial occupied-cycle cancellation assertion counted a 352-byte shared side measurement as a leaked transaction. Bike and motorcycle tests now account for the exact station arrays and prove cold and warm cancellations refund all private credit and reproduce identity, appearance and draws. Pending crowded exits in Eye and normal overhead, moving TPV and current-player qualification. No measured speed claim.
+
 ## R597 Follow the player for countryside names and reuse verified archive chunks (15 Dec 2026)
 
 Country place reads now follow the actual district fallback point including flight. The newest sample waits for idle work, failures retry on the next Source sample even without movement, and successful lists retain the 500 m threshold. The production PMTiles transport shares up to eight 1 MiB chunks by verified digest and length, charged to spare CPU cache beyond a maximum worker. A central Prague vector matched byte for byte across independent readers (2 reads / 5.04 ms cold, 0 reads / 1.90 ms warm, one local sample). Bad input and cancellation still refuse. Nine native checks passed locally. The real elevation check initially failed sandbox DNS and then passed with managed network access, including western ground, navigation and both edge cases. Small-profile reservation and eviction passed, as did native and wasm release Clippy. Live rural flight, long streaming and visual checks remain open.
