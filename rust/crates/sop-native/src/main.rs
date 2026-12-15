@@ -7294,6 +7294,7 @@ impl App {
         let render_detail=self.render_models();
         let model_reach=self.model_quality().car_reach as f32;
         let life_size=self.render_life_size();
+        let street_surface=self.render_detail();
         self.update_bins()?;
         self.update_signal_heads()?;
         self.refresh_street_lamps(0.);
@@ -7386,7 +7387,7 @@ impl App {
                     extent,
                     self.progress.weather.conditions().wet as f32,
                     lighting::paint_input(&self.progress).ok(),
-                    native_asphalt_main::input(&self.progress,life_size).and_then(|i|i.with_visual_time(self.weather.borrow().time)).ok(),
+                    native_asphalt_main::input(&self.progress,street_surface).and_then(|i|i.with_visual_time(self.weather.borrow().time)).ok(),
                 )?
             } else {
                 lighting::frame(
@@ -12841,7 +12842,7 @@ impl ApplicationHandler<Event> for App {
                                 extent,
                                 self.progress.weather.conditions().wet as f32,
                                 lighting::paint_input(&self.progress).ok(),
-                                native_asphalt_main::input(&self.progress,photo_life_size).and_then(|i|i.with_visual_time(self.weather.borrow().time)).ok(),
+                                native_asphalt_main::input(&self.progress,self.render_detail()).and_then(|i|i.with_visual_time(self.weather.borrow().time)).ok(),
                             )
                         })
                     } else {

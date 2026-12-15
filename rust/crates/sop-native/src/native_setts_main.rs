@@ -38,7 +38,7 @@ impl App {
                 })
                 .collect::<Vec<_>>()
         });
-        let input = crate::native_asphalt_main::input(&self.progress, self.render_life_size());
+        let input = crate::native_asphalt_main::input(&self.progress, self.render_detail());
         serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_setts_ready()),"error":self.gpu.as_ref().and_then(|g|g.setts_error.as_deref()),"input_ready":input.is_ok(),"input_error":input.err().map(|e|e.to_string()),"cpu_bytes":self.setts_source.as_ref().map(|s|s.retained_bytes()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_native_setts_gpu_bytes()),"shared_grit_weather":true,"chunks":self.gpu.as_ref().map_or(0,|g|g.renderer.world_setts_chunks()),"layers":layers,"relief_skyview_ready":false,"scene_lamp_mirrors_ready":false})
     }
 }

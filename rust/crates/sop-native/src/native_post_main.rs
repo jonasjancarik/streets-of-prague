@@ -3,7 +3,7 @@
 //! and every actual road car; the renderer owns pipelines, targets and
 //! resize/recovery. No simulation state is mutated here; GPU resources are only
 //! prepared by `set_post_state` when Custom ambient shading is newly asked for.
-use crate::{App, GroundView, View};
+use crate::{App, GroundView};
 use anyhow::{Context, Result, bail};
 use sop_core::driving::Car;
 use sop_render::{
@@ -185,7 +185,7 @@ impl App {
         }
         let me = &self.game.car;
         let speed = me.speed();
-        let blur = settings.blur_share(true, self.game.view != View::Overhead, speed);
+        let blur = settings.blur_share(true, self.render_detail(), speed);
         let mvp = self.mvp.as_ref().context("post ground owner absent")?;
         let ground = GroundView::new(&mvp.world, self.streaming.as_ref());
         let near = if blur > 0.001 { self.post_others(&ground, me) } else { NearestOthers::default() };

@@ -136,6 +136,9 @@ impl App {
             self.street_lamps.input = None;
             return Ok(());
         };
+        // Source resolves fromStreet before advancing the view centre.
+        // Match the model snapshot already used for this frame's streets.
+        let lanterns=self.picture_detail().lanterns(self.graphics_settings.inputs().tier);
         let Some(gpu) = &mut self.gpu else {
             return Ok(());
         };
@@ -249,7 +252,7 @@ impl App {
                 .map_or(0, |s| s.navigation.revision()),
             owners,
             self.launched.elapsed().as_secs_f64() * 1000.,
-            street,
+            lanterns,
             self.lighting_state
                 .context("lamp Source dark missing")?
                 .dark,

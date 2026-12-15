@@ -2153,7 +2153,7 @@ impl Renderer {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                         for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
                             stats.world_chunks += 1;
-                        if matches!(chunk.material,sop_world::MaterialFamily::Passage(_))&&!self.ground_picture_street{stats.world_hidden+=1;continue;}
+                        if matches!(chunk.material,sop_world::MaterialFamily::Passage(_))&&!self.world_view.0{stats.world_hidden+=1;continue;}
                             if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {
                                 stats.world_hidden += 1;
                                 continue;
@@ -2498,7 +2498,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            if self.ground_picture_street&&let Some(kit)=&self.street_ironwork{kit.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
+            if self.world_view.0&&let Some(kit)=&self.street_ironwork{kit.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, true);
                 // The next canopy/simple actor family keeps an explicitly
@@ -3077,7 +3077,9 @@ impl Renderer {
   let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
   let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;encoder.clear_buffer(&maps.uniform,0,None);return Ok(());};
   input.uniform.control[2]=maps.blur/maps.size as f32;
-  input.people_simple=packet.people_simple&&!self.ground_picture_street;
+  // Source PEOPLE_SHADOWS.street follows model detail even when figures
+  // are enlarged for an overhead camera (Custom above or tilted Photo).
+  input.people_simple=packet.people_simple&&!self.world_view.0;
   maps.coverage.store(input.coverage_ready,std::sync::atomic::Ordering::Relaxed);
   let mut last=maps.last.lock().unwrap();if last.as_ref().is_some_and(|p|crate::sun_shadows::retain_map(p,&input,maps.every_frame)){return Ok(());}*last=Some(input);drop(last);
   self.queue.write_buffer(&maps.next_uniform,0,bytemuck::bytes_of(&input.uniform));

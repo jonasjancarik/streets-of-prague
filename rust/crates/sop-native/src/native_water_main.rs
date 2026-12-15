@@ -89,7 +89,7 @@ impl App {
         let input = self.water_banks.borrow_mut().frame(
             index,
             camera.eye,
-            self.render_life_size()&&self.audio_preferences.graphics().water_effective(),
+            self.picture_detail().river(self.graphics_settings.inputs().tier,self.audio_preferences.graphics().water_effective()),
             bare,
             self.standing_tree_cut()?,
         )?;

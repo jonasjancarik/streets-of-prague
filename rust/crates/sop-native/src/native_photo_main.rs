@@ -36,11 +36,32 @@ pub(super) fn camera_pad_rows(
     hints
 }
 
+// main.ts eyeStreet and fromStreet. Neither changes the camera near
+// plane, walking scale or shelter tests, which still belong to streetCam.
+#[derive(Clone, Copy)]
+pub(super) struct Detail {
+    pub street: bool,
+    pub models: bool,
+}
+impl Detail {
+    fn new(view:View, photo:Option<native_photo::Free>, above:bool) -> Self {
+        let street=photo.map_or(view!=View::Overhead, native_photo::Free::detail);
+        Self { street, models:street || (photo.is_none() && above) }
+    }
+    pub(super) fn lanterns(self,tier:sop_app::persistence::graphics::Tier)->bool {
+        use sop_app::persistence::graphics::Tier;
+        self.models && !matches!(tier,Tier::Lowest|Tier::Low)
+    }
+    pub(super) fn river(self,tier:sop_app::persistence::graphics::Tier,water:bool)->bool {
+        self.street && water && tier!=sop_app::persistence::graphics::Tier::Lowest
+    }
+}
 impl App {
+    pub(super) fn picture_detail(&self) -> Detail {
+        Detail::new(self.game.view,self.photo.picture(),self.models_above().is_some())
+    }
     pub(super) fn render_detail(&self) -> bool {
-        self.photo
-            .picture()
-            .map_or(self.game.view != View::Overhead, |p| p.detail())
+        self.picture_detail().street
     }
     // Source distinguishes the actual lens (sky, trees, grass, blur)
     // from the models selected around the ground point below it.
@@ -52,7 +73,7 @@ impl App {
         self.street_lamps.models_above(self.scene_epoch)
     }
     pub(super) fn render_models(&self) -> bool {
-        self.render_detail() || self.models_above().is_some()
+        self.picture_detail().models
     }
     pub(super) fn model_quality(&self) -> sop_app::persistence::graphics::Street {
         let q = self.graphics_settings.inputs().street;
@@ -295,6 +316,35 @@ impl App {
 mod controller_tests {
     use super::*;
     use crate::native_first_person_settings::{ROWS, WIDTH};
+
+    #[test]
+    fn street_surfaces_and_model_detail_follow_distinct_source_views() {
+        use sop_app::persistence::graphics::Tier;
+        let blur=sop_render::source_post::PostSettings::default();
+        for (view,tilt,above,street,models) in [
+            (View::Overhead,None,false,false,false),
+            (View::Overhead,None,true,false,true),
+            (View::Overhead,Some(35.),true,false,false),
+            (View::Overhead,Some(35.001),false,true,true),
+            (View::Third,None,false,true,true),
+            (View::Eye,None,false,true,true),
+        ] {
+            let photo=tilt.map(|tilt|native_photo::Free{x:0.,y:0.,height:30.,tilt,heading:0.});
+            let d=Detail::new(view,photo,above);
+            assert_eq!((d.street,d.models),(street,models));
+            assert_eq!(blur.blur_share(true,d.street,17.),f64::from(street));
+            assert_eq!(blur.blur_share(false,d.street,17.),0.);
+            for tier in [Tier::Lowest,Tier::Low,Tier::Medium,Tier::High,Tier::Ultra] {
+                assert_eq!(d.lanterns(tier),models && matches!(tier,Tier::Medium|Tier::High|Tier::Ultra));
+                assert_eq!(d.river(tier,true),street && tier!=Tier::Lowest);
+                assert!(!d.river(tier,false));
+            }
+            if let Some(p)=photo {
+                let lens=p.frame(10.).unwrap();
+                assert_eq!((lens.fov,lens.near,p.sky()),(38.,1.,true));
+            }
+        }
+    }
 
     #[test]
     fn camera_pad_cycles_all_views_and_preserves_setting_values() {

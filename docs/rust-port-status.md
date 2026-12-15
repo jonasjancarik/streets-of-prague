@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R540 Street models and surfaces in Photo and Custom overhead (15 Dec 2026)
+
+Matched main.ts eyeStreet, fromStreet and streetCam separately. Tilted Photo above 35 degrees now uses street surface textures, river banks when enabled and eligible driving blur in live and captured frames. The 25 degree sky threshold and overhead projection and figure size are independent. Passage and ironwork drawing, full people shadows and close lanterns follow model detail including Custom above. Close lanterns use Medium through Ultra as in Source.
+
+70 Source combinations, 13 native, three renderer and seven Photo integration checks passed. Strict native passed after correcting the lamp renderer borrow and preserving the pre-camera model decision. Live overhead, Eye and tilted capture, recovery and night striping review remain open.
+
 ## R539 Controller continuity across disconnects and dialogs (15 Dec 2026)
 
 Native controller gaps now release held keys, restore keyboard hints and latch the first readable button sample. The reader drops old haptic effects on queue saturation or selected-device disconnect even when a new device reuses its slot. Keyboard release alone no longer switches hints. Simultaneous confirm/back stays with the original dialog.
