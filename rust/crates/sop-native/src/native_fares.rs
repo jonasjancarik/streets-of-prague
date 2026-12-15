@@ -137,7 +137,10 @@ impl Card {
         seat: Seat,
         fine: bool,
     ) -> Option<Self> {
-        let visible = renderer.hud_lines()?;
+        Self::from_rows(renderer.hud_lines()?,rows,seat,fine,renderer.hud_layout()?.revision)
+    }
+
+    pub(super) fn from_rows(visible:&[String],rows:&[String],seat:Seat,fine:bool,revision:u64)->Option<Self>{
         if !visible.ends_with(rows) {
             return None;
         }
@@ -153,7 +156,7 @@ impl Card {
             return None;
         }
         Some(Self {
-            revision: renderer.hud_layout()?.revision,
+            revision,
             seat,
             fine,
             first: visible.len() - rows.len() + offset,
@@ -184,7 +187,13 @@ impl Card {
             return None;
         }
         let mut start = 0;
-        for (i, label) in line.split("   ").take(2).enumerate() {
+        for (i, label) in line.split("   ").take(3).enumerate() {
+            if i==2 {
+                let end=start+label.chars().count();
+                return (index==0 && end<=visible && (start..end).contains(&column)
+                    && (label.starts_with("Buy a ticket (") || label.starts_with("Koupit jízdenku ("))
+                    && label.ends_with(" Kč)")).then_some(KeyCode::KeyB);
+            }
             let n = 2 * index + i;
             if label.as_bytes().first() != Some(&(b'1' + n as u8)) || !label.ends_with(" Kč") {
                 return None;
@@ -255,6 +264,17 @@ mod tests {
                     assert_eq!(card.hit(11 + i, pos, line, 80), None);
                     assert_eq!(card.hit(10, 0, line, 80), None);
                 }
+                hud.touch=true;
+                hud.fare(&mut rows,&pid,true);
+                let label=rows[0].split("   ").nth(2).unwrap();
+                let end=rows[0].chars().count();
+                let start=end-label.chars().count();
+                assert!(label.ends_with(&format!("({} Kč)",TICKET.price)));
+                assert_eq!(card.hit(11,start-1,&rows[0],end),None);
+                assert_eq!(card.hit(11,start,&rows[0],end-1),None);
+                assert_eq!(card.hit(11,start,&rows[0],end),Some(KeyCode::KeyB));
+                assert_eq!(card.hit(12,rows[1].chars().count()-1,&rows[1],80),None);
+                hud.touch=false;
                 hud.pad = true;
                 hud.fare(&mut rows, &pid, true);
                 assert_eq!(card.hit(11, 0, &rows[0], 80), Some(KeyCode::KeyB));

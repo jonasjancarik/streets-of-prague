@@ -72,6 +72,12 @@ impl PassengerHud {
                         };
                         let _ = write!(row, "{} {duration} {unit} {} Kč", i + 1, k.price);
                     }
+                    // Keep the four directly selectable fares. Source also
+                    // names the price charged by the touch overlay's button.
+                    if self.touch {
+                        let _ = write!(first, "   {} ({} Kč)",
+                            self.text("Buy a ticket", "Koupit jízdenku"), TICKET.price);
+                    }
                     second.push_str("   ");
                 }
                 let secs = ride.left.ceil();
@@ -517,6 +523,10 @@ mod tests {
         KEYS.fare(&mut r[10..], &pid, true);
         assert_eq!(r[10], "1 30 min 36 Kč   2 90 min 46 Kč");
         assert_eq!(r[11], "3 24 h 140 Kč   4 72 h 340 Kč   1 s left");
+        let touch = PassengerHud {touch:true,pad:false,..PAD};
+        touch.fare(&mut r[10..], &pid, true);
+        assert_eq!(r[10], "1 30 min 36 Kč   2 90 min 46 Kč   Koupit jízdenku (46 Kč)");
+        assert_eq!(r[11], "3 24 h 140 Kč   4 72 h 340 Kč   zbývá 1 s");
         PAD.fare(&mut r[10..], &pid, true);
         assert_eq!(r[10], "B Koupit jízdenku (46 Kč)");
         assert_eq!(r[11], "zbývá 1 s");

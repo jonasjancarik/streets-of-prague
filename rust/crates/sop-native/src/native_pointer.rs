@@ -48,6 +48,41 @@ pub(super) struct JobCard {
     revision:u64,
 }
 impl JobCard {
+    // Source keeps missions.card() alive independently of ride.render().
+    // Keep the entire transit suffix intact so each existing fare, timetable
+    // and destination witness is still relative to its published first row.
+    pub fn alongside(
+        renderer:&mut sop_render::Renderer, heading:&str, rows:&[String], [width,height]:[u32;2],
+        mission:Option<&mut native_mission_runtime::NativeMissionRuntime>, door:Option<usize>, transit:bool,
+    )->Result<Option<Self>>{
+        let stage_door=|renderer:&mut sop_render::Renderer|{
+            if let Some(i)=door && let Some(line)=rows.get(i){
+                renderer.stage_row_action(rows.len()-1-i,line);
+            }
+        };
+        if let Some(runtime)=mission.filter(|m|{
+            let s=m.snapshot();
+            s.state!=sop_core::taxi_mission::State::Idle || s.note_left>0.
+        }){
+            let tone=runtime.job_tone();
+            let id=runtime.pointer_card();
+            let card=runtime.rows()?;
+            let count=card.iter().filter(|line|!line.is_empty()).count();
+            // Never push a visible fare or stop off the bottom of the window.
+            if count!=0 && height>=16+20*(count+rows.len()) as u32{
+                if let Some(tone)=tone{renderer.stage_job_tone(tone,card,true,rows.len());}
+                stage_door(renderer);
+                if let Some(shown)=renderer.gameplay_cards(heading,card,rows,width,height){
+                    return Ok(Self::above_street(renderer,shown,rows,id));
+                }
+            }
+        }
+        stage_door(renderer);
+        if transit{renderer.transit_hud(heading,rows,width,height);}
+        else{renderer.gameplay_hud(heading,rows,width,height);}
+        Ok(None)
+    }
+
     pub fn offer_meter(self, remaining: Option<f64>) -> Option<(usize, f64)> {
         let row = self.first + self.count.checked_sub(1)?;
         Some((row, remaining? / 20.)) // missions.ts OFFER in simulation seconds
@@ -59,8 +94,11 @@ impl JobCard {
         Some(Self {id,first:visible.len()-rows.len()+offset,count:native_mission_hud::ROWS,revision:renderer.hud_layout()?.revision})
     }
     pub fn above_street(renderer:&sop_render::Renderer, count:usize, street:&[String], id:Option<(u64,bool)>)->Option<Self>{
-        let before=renderer.hud_lines()?.strip_suffix(street)?;
-        Some(Self {id:id?, first:before.len().checked_sub(count)?, count, revision:renderer.hud_layout()?.revision})
+        Self::from_rows(renderer.hud_lines()?,count,street,id,renderer.hud_layout()?.revision)
+    }
+    fn from_rows(visible:&[String],count:usize,suffix:&[String],id:Option<(u64,bool)>,revision:u64)->Option<Self>{
+        let before=visible.strip_suffix(suffix)?;
+        Some(Self {id:id?, first:before.len().checked_sub(count)?, count, revision})
     }
     // The street reminder shares its row with save status and map hints.
     // Only the actual job suffix is a control.
@@ -492,9 +530,10 @@ impl App {
                 && layout.height >= 32 + 20*row as u32
             {
                 let width = (layout.width.saturating_sub(16)/12) as usize;
-                let key=card.hit(row,col,gpu.renderer.hud_lines()?.get(row)?,width)?;
-                return Some(Target{panel,item:Some(card.seat as usize),key,
-                    witness:(u64::from(self.scene_epoch)<<1)|u64::from(card.fine)});
+                if let Some(key)=card.hit(row,col,gpu.renderer.hud_lines()?.get(row)?,width) {
+                    return Some(Target{panel,item:Some(card.seat as usize),key,
+                        witness:(u64::from(self.scene_epoch)<<1)|u64::from(card.fine)});
+                }
             }
             if let Some(Controls::Street(street))=state.controls && street.revision==layout.revision {
                 if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
@@ -1182,9 +1221,9 @@ mod tests {
             let card=JobCard{id:(14,false),first:3,count,revision:6};
             let row=card.first+count-2;
             for step in [Handoff::TakeParcel,Handoff::HandOverParcel] {
-                for (lang,pad) in [(Lang::Cs,true),(Lang::En,false),(Lang::En,true),(Lang::Cs,false)] {
+                for (lang,pad,touch) in [(Lang::Cs,true,false),(Lang::En,false,false),(Lang::En,true,false),(Lang::Cs,false,false),(Lang::En,false,true),(Lang::Cs,false,true)] {
                     let mut line=String::new();
-                    step.write_action(&mut line,lang,pad);
+                    step.write_action(&mut line,lang,pad,touch);
                     let pressed=card.hit(row,0,&line);
                     assert_eq!(pressed.unwrap().parcel(),Some(step));
                     let end=line.chars().count();
@@ -1196,6 +1235,38 @@ mod tests {
                         card.hit(row,0,if step==Handoff::TakeParcel {"E  Hand over parcel"} else {"X  Take parcel"})] {
                         state.pressed=pressed;
                         assert!(state.release(changed).is_none());
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn concurrent_transit_and_job_targets_follow_compaction_and_heading() {
+        use native_fares::{Card,Seat};
+        use sop_core::money::{PidRide,PidState};
+        use sop_app::persistence::preferences::Lang;
+        for (seat,offset) in [(Seat::Bus,10),(Seat::Tram,9),(Seat::Funicular,4),(Seat::Ferry,4)] {
+            for lang in [Lang::Cs,Lang::En] {
+                for (touch,pad) in [(true,false),(false,true),(false,false)] {
+                    let mut rows=vec![String::new();offset+2];
+                    let ride=PidRide{state:Some(PidState::Grace),left:3.1};
+                    native_passenger_hud::PassengerHud{touch,pad,lang,decision:None}.fare(&mut rows[offset..],&ride,true);
+                    for heading in [0,1] {
+                        for count in 3..=8 {
+                            let mut visible=vec!["J  give up".to_string();heading+count];
+                            visible.extend_from_slice(&rows);
+                            let job=JobCard::from_rows(&visible,count,&rows,Some((5,false)),7).unwrap();
+                            let fare=Card::from_rows(&visible,&rows,seat,false,7).unwrap();
+                            let last=heading+count-1;
+                            assert_eq!(job.hit(last,0,&visible[last]).unwrap().key,KeyCode::KeyJ);
+                            assert_eq!(fare.hit(last,0,&visible[last],80),None);
+                            let first=last+1+offset;
+                            assert!(job.hit(first,0,&visible[first]).is_none());
+                            assert_eq!(fare.hit(first,0,&visible[first],80),Some(if pad{KeyCode::KeyB}else{KeyCode::Digit1}));
+                            visible.pop();
+                            assert!(JobCard::from_rows(&visible,count,&rows,Some((5,false)),7).is_none());
+                            assert!(Card::from_rows(&visible,&rows,seat,false,7).is_none());
+                        }
                     }
                 }
             }

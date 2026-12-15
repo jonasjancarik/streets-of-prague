@@ -532,8 +532,8 @@ impl NativeMissionRuntime {
         let available=s.state!=State::Idle || (s.note_left<=0. && self.view.is_some_and(|v|!v.busy));
         (available && !self.dialog_active()).then_some((self.card_sequence.wrapping_mul(2) | u64::from(s.state==State::Idle),s.sure>0.))
     }
-    pub fn touch_card(&mut self, touch:bool) {
-        self.hud.set_touch(touch);
+    pub fn card_device(&mut self, touch:bool, pad:bool) {
+        self.hud.set_device(touch,pad);
     }
     pub(crate) fn set_free_job_context(&mut self, first: Option<bool>) {
         self.scheduler.set_free_job_context(first);

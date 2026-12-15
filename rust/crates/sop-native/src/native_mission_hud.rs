@@ -15,8 +15,8 @@ pub enum Handoff {
     HandOverParcel,
 }
 impl Handoff {
-    pub fn write_action(self, row: &mut String, lang: Lang, pad: bool) {
-        row.push_str(if pad { "X  " } else { "E  " });
+    pub fn write_action(self, row: &mut String, lang: Lang, pad: bool, touch:bool) {
+        row.push_str(if touch { text(lang,"Tap here: ","Klepni sem: ") } else if pad { "X  " } else { "E  " });
         row.push_str(self.label(lang));
     }
     fn label(self, lang: Lang) -> &'static str {
@@ -26,7 +26,8 @@ impl Handoff {
         }
     }
     pub fn from_action(line: &str) -> Option<Self> {
-        let label = line.strip_prefix("E  ").or_else(|| line.strip_prefix("X  "))?;
+        let label = line.strip_prefix("E  ").or_else(|| line.strip_prefix("X  "))
+            .or_else(||line.strip_prefix("Tap here: ")).or_else(||line.strip_prefix("Klepni sem: "))?;
         [Self::TakeParcel, Self::HandOverParcel].into_iter()
             .find(|a| label == a.label(Lang::En) || label == a.label(Lang::Cs))
     }
@@ -39,7 +40,7 @@ fn same_parcel_action_on_platform_and_job_card() {
     ] {
         for pad in [false, true] {
             let mut line = String::new();
-            action.write_action(&mut line, lang, pad);
+            action.write_action(&mut line, lang, pad, false);
             assert_eq!(line, format!("{}  {label}", if pad { "X" } else { "E" }));
         }
     }
@@ -149,6 +150,7 @@ struct Cache {
 }
 pub struct State {
     touch: bool,
+    pad: bool,
     key: Option<Cache>,
     rows: [String; ROWS],
     scratch: [String; ROWS],
@@ -159,6 +161,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             touch: false,
+            pad: false,
             key: None,
             rows: empty_rows(),
             scratch: empty_rows(),
@@ -168,8 +171,8 @@ impl Default for State {
     }
 }
 impl State {
-    pub fn set_touch(&mut self, touch: bool) {
-        if self.touch != touch { self.touch = touch; self.key = None; }
+    pub fn set_device(&mut self, touch: bool, pad:bool) {
+        if (self.touch,self.pad)!=(touch,pad) { self.touch = touch; self.pad=pad; self.key = None; }
     }
     pub fn rebuilds(&self) -> u64 {
         self.rebuilds
@@ -324,7 +327,7 @@ impl State {
                 write!(
                     self.scratch[7],
                     "{} {} - {} {} - {} s",
-                    if self.touch {text(k.lang,"Tap here:","Klepni sem:")} else {"J"},
+                    if self.touch {text(k.lang,"Tap here:","Klepni sem:")} else if self.pad {"DPAD>"} else {"J"},
                     text(k.lang, "take the job", "vzít práci"),
                     if self.touch {text(k.lang,"Tap here:","Klepni sem:")} else {"K"},
                     text(k.lang, "another one", "jinou"),
@@ -502,12 +505,15 @@ impl State {
                     .expect("String write");
                 }
                 if let Some(handoff) = k.handoff {
-                    handoff.write_action(&mut self.scratch[6], k.lang, false);
+                    handoff.write_action(&mut self.scratch[6], k.lang, self.pad, self.touch);
                 }
                 self.scratch[7].push_str(if self.touch {
                     if k.sure {
                         text(k.lang,"Tap here: again to give the job up","Klepni sem: znovu a je po práci")
                     } else {text(k.lang,"Tap here: give up","Klepni sem: vzdát to")}
+                } else if self.pad {
+                    if k.sure {text(k.lang,"DPAD>  again to give the job up","DPAD>  znovu a je po práci")}
+                    else {text(k.lang,"DPAD>  give up","DPAD>  vzdát to")}
                 } else if k.sure {
                     text(
                         k.lang,
@@ -775,12 +781,15 @@ mod tests {
         card.render(key).unwrap();
         assert!(card.scratch[0].starts_with("Dispečink tramvají"));
         assert_eq!(body(&card), "Když už jsi v kabině: čeká tě 5 zastávek. Na každé zastav a otevři dveře.");
-        card.set_touch(true);
+        card.set_device(true,false);
         card.render(key).unwrap();
         assert_eq!(card.scratch[7],"Klepni sem: vzít práci - Klepni sem: jinou - 12 s");
         card.render(Cache{lang:Lang::En,..key}).unwrap();
         assert_eq!(card.scratch[7],"Tap here: take the job - Tap here: another one - 12 s");
-        card.set_touch(false);
+        card.set_device(false,true);
+        card.render(key).unwrap();
+        assert_eq!(card.scratch[7],"DPAD> vzít práci - K jinou - 12 s");
+        card.set_device(false,false);
         key.state = MissionState::On;
         key.offer = None;
         key.step = Some(0);
@@ -795,12 +804,15 @@ mod tests {
             card.render(key).unwrap();
             assert_eq!(card.scratch[0], "Směna v tramvaji");
             assert_eq!(body(&card), format!("{goal} (2 z 5)"));
-            card.set_touch(true);
+            card.set_device(true,false);
             card.render(key).unwrap();
             assert_eq!(card.scratch[7],"Klepni sem: vzdát to");
             card.render(Cache{sure:true,lang:Lang::En,..key}).unwrap();
             assert_eq!(card.scratch[7],"Tap here: again to give the job up");
-            card.set_touch(false);
+            card.set_device(false,true);
+            card.render(key).unwrap();
+            assert_eq!(card.scratch[7],"DPAD>  vzdát to");
+            card.set_device(false,false);
             assert!(card.scratch.iter().all(|row| row.chars().count() <= WIDTH));
         }
     }

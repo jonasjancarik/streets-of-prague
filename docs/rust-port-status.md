@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R637 Keep job objectives and fare controls together during travel (15 Dec 2026)
+
+Source keeps missions.card() independent of ride.render(). Native passenger and stop panels could hide a running job until dismount. Bus, tram, ferry, funicular, boat and aircraft panels now compose the live compact card above their existing rows where height permits. Small windows retain transport controls first. Fare misses fall through to the separate job range. Suffix checks, live ownership, controller mapping, countdown, confirmation and both parcel actions remain active. Touch uses keyless parcel labels and shows the default 46 Kč price alongside all four selectable tickets.
+
+Strict native compilation and 238 focused checks passed plus all five opt-in fixtures including the shipped bus and tram banks. Covered compact card offsets, heading present or absent, four seats, keyboard, touch and pad in Czech and English, including clipped prices and stale suffixes. Verify actual journeys, touch hardware, layout on small windows and job outcomes. No capability promoted.
+
 ## R636 Share draped street vertices across clipped paving and asphalt (15 Dec 2026)
 
 The R309 third-person paving line projected onto a long edge facing independently clipped segments on Praha 52_61. One existing opposite vertex is within 6e-13 m horizontally of that span in f64 but about 0.72 mm off its interpolated height. A second span crossed sett and asphalt materials. Source ground.ts triangulates and subdivides its surfaces. The native visibility subtraction introduced separate cut endpoints. This is a display adaptation. The physical collector and support remain unchanged.
