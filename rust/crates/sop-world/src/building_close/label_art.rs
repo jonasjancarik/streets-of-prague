@@ -30,6 +30,9 @@ pub struct PaintVertex {
     pub color: [f32; 3],
 }
 pub struct Draw {
+    panel_start: usize,
+    #[cfg(test)]
+    scan_all_cells: bool,
     pub vertices: Vec<PaintVertex>,
     pub texts: Vec<String>,
     pub work: usize,
@@ -281,9 +284,12 @@ pub async fn prepare(
     source: &impl AssetSource,
     w: &Wall,
     geometry: &crate::building_stone::CompleteFacade,
-    labels: &labels::Resolved,
+    labels: &mut labels::Resolved,
 ) -> Result<Draw> {
     let mut out = Draw {
+        panel_start: 0,
+        #[cfg(test)]
+        scan_all_cells: false,
         vertices: Vec::new(),
         texts: Vec::new(),
         work: 0,
@@ -345,7 +351,7 @@ pub async fn prepare(
             );
         }
     }
-    for offer in &labels.streets {
+    for offer in &mut labels.streets {
         let caption = offer
             .caption
             .as_ref()
@@ -353,7 +359,9 @@ pub async fn prepare(
         let text = offer.name.to_uppercase() + "\n" + &caption.to_uppercase();
         let art = Artwork::fetch(source, "street", &text).await?;
         let at = DVec3::from_array(geometry.plate_mounts()[offer.mount].map(f64::from));
+        let start = out.vertices.len();
         out.street_panel(at, n, right, &art)?;
+        offer.vertices = out.vertices.len() - start;
         out.texts.push(text);
         let bytes = size_of::<Artwork>()
             + art.contours.capacity() * size_of::<Vec<[f64; 2]>>()
@@ -392,11 +400,22 @@ fn long_prague_street_panel_uses_production_caption_and_complete_mesh() -> Resul
     };
     let art = art?;
     assert_eq!(art.contours.iter().map(Vec::len).sum::<usize>(), 3403);
-    let mut panel = Draw { vertices: Vec::new(), texts: Vec::new(), work: 0, peak_bytes: 0 };
+    let mut panel = Draw { panel_start: 0, scan_all_cells: false, vertices: Vec::new(), texts: Vec::new(), work: 0, peak_bytes: 0 };
     panel.street_panel(DVec3::ZERO, DVec3::Z, DVec3::X, &art)?;
     assert!(panel.vertices.len().is_multiple_of(3));
     assert!(panel.vertices.iter().filter(|v| v.color == color(0xfff5e7)).count() > 9000);
     assert!(panel.vertices.iter().all(|v| v.position.iter().chain(&v.normal).all(|x| x.is_finite())));
-    eprintln!("{} street vertices, {} work",panel.vertices.len(),panel.work);
+    let mut reference = Draw {panel_start:0,scan_all_cells:true,vertices:Vec::new(),texts:Vec::new(),work:0,peak_bytes:0};
+    reference.street_panel(DVec3::ZERO, DVec3::Z, DVec3::X, &art)?;
+    assert_eq!(reference.vertices.len(),panel.vertices.len());
+    for (a,b) in reference.vertices.iter().zip(&panel.vertices) {
+        assert_eq!(a.position.map(f32::to_bits),b.position.map(f32::to_bits));
+        assert_eq!(a.normal.map(f32::to_bits),b.normal.map(f32::to_bits));
+        assert_eq!(a.color.map(f32::to_bits),b.color.map(f32::to_bits));
+    }
+    assert!(panel.work < reference.work);
+    eprintln!("{} street vertices, {} -> {} work",panel.vertices.len(),reference.work,panel.work);
+    panel.street_panel(DVec3::X, DVec3::Z, DVec3::X, &art)?;
+    assert_eq!(panel.vertices.len(),2 * reference.vertices.len());
     Ok(())
 }

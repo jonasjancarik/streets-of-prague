@@ -20,6 +20,9 @@ pub struct House {
     pub co: String,
 }
 pub struct StreetOffer {
+    /// Dedicated paint batches for this plate only, never the underlying wall.
+    pub chunks: std::ops::Range<usize>,
+    pub(crate) vertices: usize,
     pub caption:Option<String>,
     pub mount: usize,
     pub name: String,
@@ -130,6 +133,8 @@ impl Inputs {
             }
             if let Some((name, key, distance)) = self.corner(x, -z, nx, -nz)? {
                 out.streets.push(StreetOffer {
+                    vertices: 0,
+                    chunks: 0..0,
                     caption:None,
                     mount,
                     name,

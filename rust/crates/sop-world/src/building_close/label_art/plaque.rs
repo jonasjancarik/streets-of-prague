@@ -78,6 +78,8 @@ mod tests {
             (true, 37, 4099.346749828826, 0xc7a25a),
         ] {
             let mut draw = Draw {
+                panel_start: 0,
+                scan_all_cells: false,
                 vertices: vec![],
                 texts: vec![],
                 work: 0,

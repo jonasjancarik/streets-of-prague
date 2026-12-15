@@ -14,6 +14,18 @@ pub struct Group<'a> {
     pub wall: u32,
     pub replace_wall: bool,
     pub chunks: &'a [FacadeChunk],
+    pub plates: &'a [sop_world::building_close::labels::StreetOffer],
+    pub plate_mask: u8,
+}
+impl<'a> Group<'a> {
+    fn visible(&self) -> impl Iterator<Item=&'a FacadeChunk> + '_ {
+        self.chunks.iter().enumerate().filter_map(|(i, chunk)| {
+            let hidden = self.plates.iter().enumerate().any(|(slot, plate)| {
+                self.plate_mask & (1 << slot) == 0 && plate.chunks.contains(&i)
+            });
+            (!hidden).then_some(chunk)
+        })
+    }
 }
 pub(crate) struct Page {
     pub parts: Vec<GpuStoneChunk>,
@@ -144,7 +156,7 @@ impl Renderer {
             .sum::<usize>();
         let fine = groups
             .iter()
-            .flat_map(|g| g.chunks)
+            .flat_map(Group::visible)
             .map(|c| c.bytes())
             .sum::<usize>();
         indices.checked_add(fine).context("close GPU byte overflow")
@@ -187,7 +199,7 @@ impl Renderer {
         let mut parts = Vec::new();
         parts.try_reserve_exact(groups.iter().map(|g| g.chunks.len()).sum())?;
         for group in groups {
-            for c in group.chunks {
+            for c in group.visible() {
                 ensure!(
                     !matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding),
                     "close primary needs complete typed families"

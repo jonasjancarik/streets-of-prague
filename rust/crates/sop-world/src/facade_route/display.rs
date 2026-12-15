@@ -41,6 +41,17 @@ pub(super) fn partition(
     source: &building_stone::CompleteFacade,
     family: FacadeFamily,
 ) -> Result<Vec<StoneChunk>> {
+    partition_range(source, family, 0..source.positions().len())
+}
+
+pub(super) fn partition_range(
+    source: &building_stone::CompleteFacade,
+    family: FacadeFamily,
+    vertices: std::ops::Range<usize>,
+) -> Result<Vec<StoneChunk>> {
+    ensure!(vertices.start.is_multiple_of(3) && vertices.end.is_multiple_of(3)
+        && vertices.start <= vertices.end && vertices.end <= source.positions().len(),
+        "complete facade partition range");
     let selected = |kind: f32| match family {
         FacadeFamily::Display => kind == 9.,
         FacadeFamily::Atlas => kind == 1. || kind == 5.,
@@ -54,7 +65,7 @@ pub(super) fn partition(
     let n = source.positions().len() / 3;
     ensure!(n <= building_stone::MAX_PRIMARY_VERTICES / 3, "display source triangle cap");
     let count = source
-        .details()
+        .details()[vertices.clone()]
         .as_chunks::<3>()
         .0
         .iter()
@@ -62,7 +73,8 @@ pub(super) fn partition(
         .count();
     let mut order = Vec::new();
     order.try_reserve_exact(count)?;
-    for (t, p) in source.positions().as_chunks::<3>().0.iter().enumerate() {
+    for (offset, p) in source.positions()[vertices.clone()].as_chunks::<3>().0.iter().enumerate() {
+        let t = offset + vertices.start / 3;
         if !selected(source.details()[t * 3][2]) {
             continue;
         }

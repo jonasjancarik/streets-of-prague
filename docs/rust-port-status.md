@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R665 Choose one street plaque without excluding competing wall detail (15 Dec 2026)
+
+Previously two matching corner keys excluded every competing close wall before admission. Now separately partition the exact street paint suffixes. Keep walls, door numbers, steps and boards in ordinary selection. Select one caption by Source distance, x and z, with stable identity for exact ties. Track old page ownership through GPU retirement. Count and upload the same visible chunks. The smoke observer now requires the selected plate in every view.
+
+32,768 paint vertex check per street panel, maximum four, preserving whole-wall credit, work and output limits. Reject disjoint bow-grid cells before clipping. Longest tested caption produced identical position, colour and normal bits for all 21,033 vertices and admitted twice. Instrumented work 1,598,503 → 415,065 including the new bounds charge, not elapsed time. Strict native/wasm, three native and four world tests passed. Live competing pages, visual and performance checks remain.
+
 ## R664 Cover Prague junction captions with pinned street artwork (15 Dec 2026)
 
 Street artwork now covers a conservative set from every indexed tile’s named drive/walk junctions and the mount reach across cadastral and borough boundaries. 14,595 tiles, 19,505 junctions, 15,269 possible captions. Added 14,999 pinned street artworks (529,143,872 bytes) in four batches, verified hashes and contours, kept all 4,322 earlier files and records, preserved prior index and published the union atomically. Offline aggregate bound 32,768 entries / 16 MiB. Per-request, font, source, runtime and per-artwork limits unchanged.

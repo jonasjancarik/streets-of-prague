@@ -47,9 +47,35 @@ pub struct FacadeChunk {
 /// No coarse visibility mutation occurs here; the host publishes its exact
 /// parent-index replacement only after every family and sidecar is ready.
 pub fn partition_complete(facade:&building_stone::PreparedFacade)->Result<Vec<FacadeChunk>>{
+    partition_with_plates(facade, &mut [])
+}
+
+// Panel paint is appended last by label_art. Partition those exact source
+// triangles separately so selecting a corner never suppresses a facade.
+pub(crate) fn partition_with_plates(
+    facade: &building_stone::PreparedFacade,
+    plates: &mut [crate::building_close::labels::StreetOffer],
+) -> Result<Vec<FacadeChunk>> {
+    let source = facade.complete();
+    let base = source.positions().len().checked_sub(plates.iter().map(|p| p.vertices).sum())
+        .context("street paint suffix")?;
     let mut out=partition(facade.stone())?.into_iter().map(|geometry|FacadeChunk{family:FacadeFamily::Stone,geometry}).collect::<Vec<_>>();
     for family in[FacadeFamily::Paint,FacadeFamily::Finish,FacadeFamily::ShopSign,FacadeFamily::Metal,FacadeFamily::Masonry,FacadeFamily::Display,FacadeFamily::Atlas]{
-        out.extend(display::partition(facade.complete(),family)?.into_iter().map(|geometry|FacadeChunk{family,geometry}));
+        if family == FacadeFamily::Paint && !plates.is_empty() {
+            let paint = |range| display::partition_range(source, family, range);
+            let mut start = base;
+            out.extend(paint(0..base)?.into_iter().map(|geometry| FacadeChunk {family,geometry}));
+            for plate in &mut *plates {
+                let from = out.len();
+                let end = start + plate.vertices;
+                out.extend(paint(start..end)?.into_iter().map(|geometry| FacadeChunk {family,geometry}));
+                ensure!(from < out.len(), "empty street paint partition");
+                plate.chunks = from..out.len();
+                start = end;
+            }
+        } else {
+            out.extend(display::partition(source,family)?.into_iter().map(|geometry|FacadeChunk{family,geometry}));
+        }
     }
     ensure!(out.iter().map(|c|c.geometry.indices.len()/3).sum::<usize>()==facade.triangle_counts().iter().sum::<usize>(),"complete native wall family partition");
     Ok(out)
@@ -618,4 +644,43 @@ fn partition(stone: &building_stone::StoneSubset) -> Result<Vec<StoneChunk>> {
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+#[test]
+fn separate_street_paint_keeps_other_family_and_wall_triangles() -> Result<()> {
+    use crate::{building_close::labels::StreetOffer, building_stone::{FacadeInput, SourceIdentity}};
+    let mut position = Vec::new();
+    let mut detail = Vec::new();
+    for (x, kind) in [(0.,11.), (1.,0.), (2.,11.), (3.,11.), (65.,11.)] {
+        position.extend([x,0.,0., x+0.1,0.,0., x,1.,0.]);
+        for _ in 0..3 {
+            detail.extend([0.,1.,kind,0.]);
+        }
+    }
+    let input = FacadeInput {
+        position:&position, detail:&detail, normal:&[0.;45], color:&[1.;45],
+        facade:&[0.;60], sky:&[1.;15], foot_shade:&[], steps:&[],
+        plate_mounts:&[], plaque_mounts:&[], door_plates:&[], boards:&[],
+    };
+    let wall = building_stone::prepare(input, SourceIdentity{key:1,generation:1}, Default::default())?;
+    let offer = |mount,vertices| StreetOffer {
+        mount,vertices,caption:None,name:String::new(),key:String::new(),distance:0.,chunks:0..0,
+    };
+    let mut plates = [offer(0,3),offer(1,6)];
+    let chunks = partition_with_plates(&wall,&mut plates)?;
+    assert_eq!(plates[0].chunks.len(),1);
+    assert_eq!(plates[1].chunks.len(),2);
+    for mask in 0u8..4 {
+        let mut xs = Vec::new();
+        for (i,c) in chunks.iter().enumerate() {
+            if plates.iter().enumerate().any(|(s,p)| mask & (1<<s)==0 && p.chunks.contains(&i)) { continue; }
+            for tri in c.geometry.indices.chunks_exact(3) {
+                xs.push(c.geometry.vertices[tri[0] as usize].position[0] as i32);
+            }
+        }
+        xs.sort();
+        assert_eq!(xs,[&[0,1][..],&[0,1,2],&[0,1,3,65],&[0,1,2,3,65]][mask as usize]);
+    }
+    Ok(())
 }

@@ -19,6 +19,7 @@ use sop_app::persistence::graphics::{CloseFacades,Street};
 mod selection;
 use selection::Interest;
 mod admission;
+mod plates;
 mod boards;
 mod outcome;
 use outcome::Outcome;
@@ -45,7 +46,7 @@ const fn historical_metadata_bytes(walls:usize)->usize{ 2 * walls * std::mem::si
     + walls * std::mem::size_of::<Vec<StreetSummary>>()}
 // Preserve the complete historical24-wall invoice; pay every additional
 // Source Max selection/candidate row/Arc/draw envelope before allocation.
-const METADATA_BYTES:usize=historical_metadata_bytes(WALLS)+(WALLS-24)*(
+const METADATA_BYTES:usize=plates::BYTES+40*std::mem::size_of::<Group<'static>>()+historical_metadata_bytes(WALLS)+(WALLS-24)*(
     std::mem::size_of::<Row>()+2*std::mem::size_of::<Interest>()
     +6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()
     +4*std::mem::size_of::<usize>())
@@ -97,6 +98,7 @@ struct Row {
     wanted: bool,
     attempted: bool,
     visible: bool,
+    plate_mask: u8,
     error: Option<String>,
     cpu: usize,
 }
@@ -232,8 +234,7 @@ pub struct State {
     dirty: Vec<Ticket>,
     backpressure: Option<&'static str>,
     pub(crate) gpu_wait: Option<(Ticket, usize)>,
-    offers_dirty: bool,
-    ambiguous: Vec<String>,
+    live_plates: Vec<(Ticket, String)>,
     admission_deferred: usize,
     pub(crate) shade_waiting: Option<Ticket>,
     // All actual metadata buffers above drop before their retained Cache loan.
@@ -374,7 +375,6 @@ impl State {
             }
         }
         row.cpu = cpu;
-        self.offers_dirty = true;
         shades.reconcile(cache, renderer)?;
         Ok(true)
     }
@@ -405,6 +405,7 @@ impl State {
         self.shade_waiting = None;
         self.dirty
             .retain(|t| cache.resident(t.tile).is_some_and(|r| r.ticket == *t));
+        self.live_plates.retain(|(t,_)| cache.resident(t.tile).is_some_and(|r| r.ticket == *t));
         self.scene_flights = physics.step_keys().count();
         ensure!(
             self.scene_flights <= FLIGHTS,
@@ -435,15 +436,17 @@ impl State {
             // Publish neither the input nor a partially allocated owner on refusal.
             let staged=(||->Result<_>{
                 let mut rows=Vec::new();rows.try_reserve_exact(WALLS)?;
+                let mut live_plates=Vec::new();live_plates.try_reserve_exact(plates::LIMIT)?;
                 let mut pending=Vec::new();pending.try_reserve_exact(2)?;
                 let mut kept=Vec::new();kept.try_reserve_exact(FLIGHTS)?;
                 let mut boards=Vec::new();boards.try_reserve_exact(boards::CAPACITY)?;
                 ensure!(rows.capacity()<=WALLS&&pending.capacity()<=2&&kept.capacity()<=FLIGHTS&&boards.capacity()<=boards::CAPACITY,"actual close metadata capacities");
-                Ok((rows,pending,kept,boards))
+                Ok((rows,pending,kept,boards,live_plates))
             })();
-            let Ok((rows,pending,kept,boards))=staged else{
+            let Ok((rows,pending,kept,boards,live_plates))=staged else{
                 self.backpressure=Some("close metadata allocation refused; accepted selection kept");return Ok(());
             };
+            self.live_plates=live_plates;
             self.rows=rows;self.pending=pending;self.kept=kept;self.boards=boards;self.metadata=Some(memory);
         }
         let quality_changed=self.quality!=Some(quality);
@@ -453,6 +456,7 @@ impl State {
             self.cancel_all();
             self.rows.clear();
             self.kept.clear();
+            self.live_plates.clear();
             renderer.clear_frontage_boards();self.boards.clear();
             self.last_eye = None;
             self.epoch = epoch;
@@ -465,7 +469,6 @@ impl State {
         let view_changed = self.active != active;
         self.active = active;
         if moved || changed || view_changed || quality_changed || revision != self.revision {
-            self.offers_dirty = true;
             self.last_eye = Some(eye);
             self.revision = revision;
             for r in &mut self.rows {
@@ -517,6 +520,7 @@ impl State {
                         wanted: true,
                         attempted: existing.is_some(),
                         visible: false,
+                        plate_mask: 0,
                         error: None,
                         cpu: existing.map_or(0, |c| {
                             c.retained_bytes + 2 * std::mem::size_of::<usize>() + 64
@@ -582,52 +586,6 @@ impl State {
         }
         let mut supported_boards=Vec::new();
         for b in &self.boards {if b.distance(eye)<=quality.keep()||!physics.can_retire_board(epoch,&b.source,walker)? {supported_boards.push(b.source.clone());}}
-        if self.offers_dirty {
-            self.ambiguous.clear();
-            let mut seen = Vec::<&str>::with_capacity(WALLS * 4);
-            for resident in cache.residents() {
-                let Some(p) = &resident.payload else {
-                    continue;
-                };
-                for c in p.close.iter().filter(|c| {
-                    self.rows
-                        .iter()
-                        .any(|r| r.wanted && r.current(cache) && r.key == c.primary.key)
-                }) {
-                    for offer in &c.labels.streets {
-                        ensure!(seen.len() < WALLS * 4, "actual close offer metadata bound");
-                        if seen.contains(&offer.key.as_str())
-                            && !self.ambiguous.contains(&offer.key)
-                        {
-                            self.ambiguous.push(offer.key.clone());
-                        }
-                        seen.push(&offer.key);
-                    }
-                }
-            }
-            self.offers_dirty = false;
-            for row in self.rows.iter().filter(|r| r.visible && r.current(cache)) {
-                let p = cache
-                    .resident(row.key.ticket.tile)
-                    .unwrap()
-                    .payload
-                    .as_ref()
-                    .unwrap();
-                if p.close
-                    .iter()
-                    .filter(|c| c.primary.key == row.key)
-                    .any(|c| {
-                        c.labels
-                            .streets
-                            .iter()
-                            .any(|s| self.ambiguous.contains(&s.key))
-                    })
-                    && !self.dirty.contains(&row.key.ticket)
-                {
-                    self.dirty.push(row.key.ticket);
-                }
-            }
-        }
         // Admit complete clusters in stable actual eye-distance order. A large
         // prepared tile must not starve every smaller complete wall within it.
         let candidates = cache
@@ -635,12 +593,7 @@ impl State {
             .filter_map(|r| r.payload.as_ref())
             .flat_map(|p| p.close.iter())
             .filter(|c| {
-                c.labels
-                    .streets
-                    .iter()
-                    .all(|s| !self.ambiguous.contains(&s.key))
-                    && self
-                        .rows
+                self.rows
                         .iter()
                         .any(|r| r.key == c.primary.key && r.wanted && r.current(cache))
             })
@@ -665,6 +618,7 @@ impl State {
             })
             .collect::<Vec<_>>();
         let (selected, deferred) = admission::select(candidates, &supported,&supported_boards,physics.board_capacity());
+        let corners = plates::Corners::select(&selected);
         self.admission_deferred = deferred;
         physics.plan_step_sources(epoch,selected.iter().flat_map(|c|c.flights.iter().map(Arc::as_ref)).chain(supported.iter().map(Arc::as_ref)))?;
         let mut planned_boards=supported_boards.clone();
@@ -783,6 +737,12 @@ impl State {
                     wall: c.primary.key.wall,
                     replace_wall: true,
                     chunks: &c.chunks,
+                    plates: &c.labels.streets,
+                    plate_mask: if ready {
+                        corners.mask(ticket,c.primary.key.wall,&self.live_plates)
+                    } else {
+                        self.rows.iter().find(|r|r.key == c.primary.key).map_or(0,|r|r.plate_mask)
+                    },
                 })
                 .collect::<Vec<_>>();
             for k in &held {
@@ -790,6 +750,8 @@ impl State {
                     wall: k.flight.key().wall,
                     replace_wall: false,
                     chunks: std::slice::from_ref(&k.draw),
+                    plates: &[],
+                    plate_mask: 0,
                 });
             }
             if cache
@@ -802,7 +764,9 @@ impl State {
             let expected =
                 renderer.close_upload_bytes(ticket, &source, &p.facade_chunks, &groups)?;
             let old = renderer.close_page_bytes(ticket);
-            let changed = self.rows.iter().any(|r| {
+            let changed = proposed.iter().zip(&groups).any(|(c,g)|
+                self.rows.iter().any(|r| r.key == c.primary.key && r.plate_mask != g.plate_mask)
+            ) || self.rows.iter().any(|r| {
                 r.key.ticket == ticket
                     && r.visible != proposed.iter().any(|c| c.primary.key == r.key)
             }) || old == 0 && (!groups.is_empty())
@@ -812,6 +776,11 @@ impl State {
                     .iter()
                     .any(|k| !flights.iter().any(|f| same(f, &k.flight)));
             if !changed {
+                continue;
+            }
+            let new_count = groups.iter().map(|g| g.plate_mask.count_ones() as usize).sum::<usize>();
+            if self.live_plates.iter().filter(|(t,_)| *t!=ticket).count() + new_count > plates::LIMIT {
+                self.backpressure = Some("prior street plate page retirement");
                 continue;
             }
             if !cache.add_fine_gpu_bytes(ticket, expected) {
@@ -902,22 +871,33 @@ impl State {
             }
             let old = prepared.replaces_bytes();
             prepared.publish();
+            self.live_plates.retain(|(t,_)| *t != ticket);
+            for g in &groups {
+                for (i,p) in g.plates.iter().enumerate() {
+                    if g.plate_mask & (1 << i) != 0 {
+                        self.live_plates.push((ticket,p.key.clone()));
+                    }
+                }
+            }
             self.dirty.retain(|t| *t != ticket);
             ensure!(
                 cache.release_fine_gpu_bytes(ticket, old),
                 "close replaced GPU accounting"
             );
+            for row in &mut self.rows {
+                if row.key.ticket == ticket {
+                    let published = proposed.iter().zip(&groups).find(|(c,_)| c.primary.key == row.key);
+                    row.visible = published.is_some();
+                    row.plate_mask = published.map_or(0,|(_,g)|g.plate_mask);
+                }
+            }
             self.kept
                 .retain(|k| flights.iter().any(|f| Arc::ptr_eq(f, &k.flight)));
             self.kept.extend(additions);
             self.boards.retain(|b|board_sources.iter().any(|o|boards::same(o,&b.source)));
             self.boards.extend(board_additions);
             self.scene_flights = physics.step_keys().count();
-            for row in &mut self.rows {
-                if row.key.ticket == ticket {
-                    row.visible = proposed.iter().any(|c| c.primary.key == row.key);
-                }
-            }
+
         }
         if self.pending.len() + other_jobs >= 2 || !renderer.close_materials_ready() {
             return Ok(());
@@ -1015,7 +995,7 @@ impl State {
         self.rows.iter().filter(|r|r.current(cache)).find_map(|r|r.error.as_deref())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"error":self.first_error(cache),"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"gpu_wait":self.gpu_wait,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"source_none":r.source_none,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.first_error(cache),"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"published_street_keys":self.live_plates,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"gpu_wait":self.gpu_wait,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"street_mask":r.plate_mask,"attempted":r.attempted,"cpu_bytes":r.cpu,"source_none":r.source_none,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

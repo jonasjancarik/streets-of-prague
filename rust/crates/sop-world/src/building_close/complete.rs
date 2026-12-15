@@ -62,7 +62,7 @@ pub async fn prepare_complete_bounded(
     let (caption_bytes, caption_work) =
         super::captions::resolve(assets, &world.index, primary.facade.complete(), &mut labels)
             .await?;
-    let draw = label_art::prepare(assets, wall, primary.facade.complete(), &labels).await?;
+    let draw = label_art::prepare(assets, wall, primary.facade.complete(), &mut labels).await?;
     ensure!(!cancelled(), "close label artwork cancelled");
     let label_work = draw.work
         + caption_work
@@ -187,7 +187,7 @@ pub async fn prepare_complete_bounded(
     ensure!(!cancelled(), "close complete family preparation cancelled");
     let flights = primary.flights(world)?;
     let boards = primary.boards(world)?;
-    let chunks = facade_route::partition_complete(&primary.facade)?;
+    let chunks = facade_route::partition_with_plates(&primary.facade, &mut labels.streets)?;
     let flight_bytes = flights.iter().map(|f| f.retained_bytes()).sum::<usize>()
         + flights.capacity() * size_of::<Arc<Flight>>();
     let board_bytes = boards.iter().map(|b| b.retained_bytes()).sum::<usize>()

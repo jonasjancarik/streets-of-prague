@@ -67,7 +67,7 @@ impl Draw {
             tri.swap(1, 2);
         }
         ensure!(
-            self.vertices.len() + 3 <= 32768,
+            self.vertices.len() - self.panel_start + 3 <= 32768,
             "complete painted street vertex cap"
         );
         for [x, y] in tri {
@@ -101,8 +101,28 @@ impl Draw {
         paint: u32,
     ) -> Result<()> {
         // The actual Source12x6 bowed panel grid also bounds colored surface cuts.
-        for x in 0..12 {
-            for y in 0..6 {
+        // Most letter triangles occupy a single cell. Reject only cells
+        // strictly outside the polygon bounds. Keep shared edges and the
+        // original x/y order, including both halves of every surviving cell.
+        let cells = |axis: usize, n: usize, extent: f64| {
+            #[cfg(test)]
+            if self.scan_all_cells { return 0..n; }
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for v in p {
+                lo = lo.min(v[axis]);
+                hi = hi.max(v[axis]);
+            }
+            let edge = |i: usize| i as f64 * extent / n as f64;
+            let start = (0..n).find(|&i| edge(i + 1) >= lo).unwrap_or(n);
+            let end = (start..n).find(|&i| edge(i) > hi).unwrap_or(n);
+            start..end
+        };
+        let xs = cells(0,12,512.);
+        let ys = cells(1,6,256.);
+        self.work += 2*p.len() + 18;
+        for x in xs {
+            for y in ys.clone() {
                 let mut q = p.to_vec();
                 for (axis, edge, upper) in [
                     (0, x as f64 * 512. / 12., false),
@@ -159,6 +179,9 @@ impl Draw {
         right: DVec3,
         art: &Artwork,
     ) -> Result<()> {
+        // Pay the existing per-panel input guard separately. All offers
+        // together still pass the wall vertex, work and peak byte gates.
+        self.panel_start = self.vertices.len();
         let layer = paint_layer_step(at, n, 0.00005);
         self.street_rect([0., 0., 512., 256.], at, n, right, 0., 0x172549)?;
         self.street_rect([5., 5., 507., 251.], at, n, right, layer, 0xeee9de)?;
