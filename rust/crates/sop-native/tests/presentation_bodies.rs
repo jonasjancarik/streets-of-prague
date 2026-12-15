@@ -102,6 +102,24 @@ fn captured_retargeted_start_requires_actual_self_ground_before_preview() {
 }
 
 #[test]
+fn custom_above_switches_player_without_changing_lens_or_metro() {
+    use sop_core::play::View;
+    let mut game = Game::default();
+    game.paused = true;
+    for view in [View::Overhead, View::Eye, View::Third] {
+        game.view = view;
+        let mut frame = presentation::BodyFrame::unpublished_start(&game, &Flat).unwrap();
+        for above in [false, true, false] {
+            for underway in [false, true, false] {
+                frame.select_player_model(above, underway);
+                assert_eq!(frame.detailed_view, !underway && (above || view != View::Overhead));
+                assert_eq!(frame.frame.view, view);
+            }
+        }
+    }
+}
+
+#[test]
 fn passenger_hides_walker_group_without_losing_driver_or_bag_state() {
     use sop_core::driving::cycle::bags::{BagColour, Carried};
     let mut game = Game::default();

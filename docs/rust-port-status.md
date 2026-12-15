@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R516 Custom overhead player detail (15 Dec 2026)
+
+Custom street models from above now select the detailed player, controlled rider and carried bag in the same near overhead view as the city. Source main.ts separates this from the street lens. The metro journey releases the detailed player, while returning to the normal overhead view restores compact poses. All 45 presentation body tests and strict native compilation passed. Normal zoom, Custom and pedestrian-height visual checks remain open.
+
 ## R515 One walker visibility decision (15 Dec 2026)
 
 Native foreground visibility now controls the detailed walker as well as the compact body, carried bag and overhead ring. Helicopter boarding joins surface passenger travel in hiding the standing walker, matching Source main.ts, taxi.ts and busstops.ts. The driver and rider retain their actual controls and pose. All 44 presentation body tests and strict native compilation passed. Live cabin and street views remain unverified.

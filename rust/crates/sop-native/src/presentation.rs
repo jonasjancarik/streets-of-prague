@@ -233,7 +233,7 @@ impl ForegroundPoses {
             .detailed
             .as_mut()
             .context("detailed controller absent")?;
-        if game.view == View::Overhead || bodies.is_some_and(|b| !b.detailed_subject(game)) {
+        if bodies.map_or(game.view == View::Overhead, |b| !b.detailed_view || !b.detailed_subject(game)) {
             renderer.detailed_avatar_visible(false)?;
             controller.release(&prepared.source)?;
             return Ok(());
@@ -367,20 +367,21 @@ impl ForegroundPoses {
         mvp: &Mvp,
         bodies: &BodyFrame,
     ) -> Result<()> {
-        self.update(renderer, mvp, bodies.frame, bodies.hatch)
+        self.update_model(renderer, mvp, bodies.frame, bodies.hatch, bodies.detailed_view)
     }
-    pub fn update(
+    fn update_model(
         &mut self,
         renderer: &mut Renderer,
         mvp: &Mvp,
         frame: ForegroundFrame,
         input: HatchInput,
+        detailed_view: bool,
     ) -> Result<()> {
         renderer.original_hatch_visible(frame.actors[1].visible);
         for actor in frame.actors {
             if actor.model==ModelId::Hatchback && !actor.visible {continue;}
             if actor.model == ModelId::Avatar
-                && frame.view != View::Overhead
+                && detailed_view
                 && mvp.detailed_avatar.is_some()
             {
                 continue;

@@ -200,6 +200,7 @@ impl<'a> BodyContext<'a> {
                 }
             };
             return Ok(BodyFrame {
+                detailed_view: frame.view != sop_core::play::View::Overhead,
                 frame,
                 hatch: HatchInput::from_game(self.game, night).with_source_paint(self.owner.original_paint())?,
                 cycle: None,
@@ -249,10 +250,10 @@ impl<'a> BodyContext<'a> {
         let c = &self.game.car;
         if sop_core::traffic::CityVehicle::supported_ambulance_body(c)||sop_core::traffic::CityVehicle::supported_fire_body(c) {
             frame.actors[0].visible &= !self.game.driving;
-            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true,controlled});
+            return Ok(BodyFrame{detailed_view:frame.view!=sop_core::play::View::Overhead,frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true,controlled});
         }
         if sop_core::traffic::CityVehicle::supported_bus_body(c)||sop_core::traffic::CityVehicle::supported_police_body(c)||sop_core::traffic::CityVehicle::supported_heavy_road_body(c) {
-            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:false,controlled});
+            return Ok(BodyFrame{detailed_view:frame.view!=sop_core::play::View::Overhead,frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:false,controlled});
         }
         if supported_four_wheel(c) {
             let role = match self.game.boarding.play {
@@ -263,6 +264,7 @@ impl<'a> BodyContext<'a> {
             };
             let on = night && (self.game.driving || c.speed() >= 0.5);
             return Ok(BodyFrame {
+                detailed_view: frame.view != sop_core::play::View::Overhead,
                 frame,
                 hatch: HatchInput::from_body(self.hatch, false, night).with_source_paint(self.owner.original_paint())?,
                 cycle: None,
@@ -315,6 +317,7 @@ impl<'a> BodyContext<'a> {
             wheels:c.external_cycle_wheels(),
         };
         Ok(BodyFrame {
+            detailed_view: frame.view != sop_core::play::View::Overhead,
             frame,
             hatch: HatchInput::from_body(self.hatch, false, night).with_source_paint(self.owner.original_paint())?,
             cycle: Some(mounted),
@@ -416,6 +419,7 @@ impl MountedSelf {
 }
 #[derive(Clone, Copy)]
 pub struct BodyFrame {
+    pub detailed_view: bool,
     pub no_source_driver:bool,
     pub frame: ForegroundFrame,
     pub hatch: HatchInput,
@@ -427,6 +431,11 @@ pub struct BodyFrame {
     pub controlled: Option<Transform>,
 }
 impl BodyFrame {
+    /// Source walker.fig.self follows the model selection, independent
+    /// of the lens. A metro journey temporarily replaces the player view.
+    pub fn select_player_model(&mut self, above: bool, underway: bool) {
+        self.detailed_view = !underway && (self.frame.view != sop_core::play::View::Overhead || above);
+    }
     /// A hidden walker has no independent standing figure in a passenger
     /// cabin. Drivers and mounted riders instead use their actual seat pose.
     pub fn detailed_subject(&self, game: &Game) -> bool {
@@ -440,7 +449,7 @@ impl BodyFrame {
         ensure!(ground.ready(game.walker.x,game.walker.y), "unpublished SELF ground preparing");
         let frame = presentation::try_extract_without_hatch(game, None, ground)
             .map_err(|e| anyhow::anyhow!("unpublished SELF support: {e:?}"))?;
-        Ok(Self { frame, hatch: HatchInput::from_game(game, false), cycle: None,
+        Ok(Self { detailed_view: game.view != sop_core::play::View::Overhead, frame, hatch: HatchInput::from_game(game, false), cycle: None,
             city_four_wheel: None, bus_seat: None, no_source_driver: false, controlled: None })
     }
 }

@@ -1917,6 +1917,7 @@ impl App {
             let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual commercial donor bounds")?.put_at(seat,0,false,pose.render_matrix_f64(),Some(sop_render::near_city_cars::dents::Dents::from_car(&self.game.car).seat(seat[0],seat[1],seat[2],seat[3])?))?;
             body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
         }
+        body.select_player_model(!self.photo.active() && self.render_models(), self.metro_trip.trip.is_some());
         // Source walker.mesh.visible gates the whole group, including the
         // detailed figure, carried bag and overhead ring. A driver's own
         // seat/rider picture is separate from the walking avatar.
@@ -9271,7 +9272,7 @@ impl App {
         self.original_hatch_pose = (self.player_vehicle.original_present() && !held_start_preview)
             .then_some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
-        let bag_life_size = !self.photo.active() && self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
+        let bag_life_size = bodies.detailed_view && mvp.detailed_avatar.is_some()
             && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.detailed_avatar_active());
         let carried = match presentation::carried_bag_instance(&self.game, &self.carried_bag, &bodies.frame,bag_life_size) {
             Ok(instance) => instance,
@@ -10073,7 +10074,7 @@ impl App {
             native_cycle_view::Input {
                 camera,
                 street: detail,
-                bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
+                bag_life_size: detail && !self.photo.active() && self.metro_trip.trip.is_none() && mvp.detailed_avatar.is_some()
                     && gpu.renderer.detailed_avatar_active(),
                 car_reach: tier.car_reach,
                 avatar_reach: tier.avatar_reach, avatar_budget:if view.natural_enabled(){tier.avatars}else{tier.avatars.saturating_sub(u8::from(self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some()))+u8::from(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref()).is_some_and(|i|i.instance().is_some())))},
@@ -10184,11 +10185,12 @@ impl App {
         if let Some(view) = cycles {
             let mvp = mvp.context("cycle model absent")?;
             let cycle = bodies.and_then(|b| b.cycle);
-            let mut cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, life_size, night)).transpose()?;
+            let rider_life_size = bodies.is_some_and(|b| b.detailed_view);
+            let mut cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, rider_life_size, night)).transpose()?;
             if let Some(packet)=&mut cycle_packet{let c=cycle.unwrap();let world=environment.1.context("actual SELF cycle environment ground")?;packet.lamps=environment.0.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
             let simple_packet = cycle
-                .filter(|_| !life_size || mvp.detailed_avatar.is_none())
-                .map(|c| c.simple_instance(&mvp.avatar, life_size))
+                .filter(|_| !rider_life_size || mvp.detailed_avatar.is_none())
+                .map(|c| c.simple_instance(&mvp.avatar, rider_life_size))
                 .transpose()?;
             let detailed= civilian.inspector.as_ref().filter(|i|i.owns(&civilian.prepared)&&i.ready(&gpu.renderer)).and_then(|i|i.instance());
             // Validate and publish all actual same-model roles in ONE retained
