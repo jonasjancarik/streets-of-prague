@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R671 Construct native physics directly on the heap and publish only active support bounds (15 Dec 2026)
+
+The unoptimized Line 9 test reserved 667,464 bytes plus a nested 434,696-byte Scene constructor on a 1 MiB thread. Use the existing prepaid heap initializer for both native memory profiles, tram fixtures and the aircraft fixture. The two measured frames now reserve 16,600 and 25,912 bytes. All three fixtures passed on unchanged 1 MiB threads. Both native profiles match their prior owned bytes and reject excess chunks.
+
+Rail, air and ridden support now validate into an ordered prefix, using full capacity above 128 and retaining the previous bounds on failure. Retirement compacts survivors in order. Bin tests and pin publication scan only occupied bounds. Strict native and wasm passed, 19 focused checks passed including real queue, handback, swap and signed terrain. The country fixture initially lacked environment inputs and then rejected a Prague index for its Újezd cache. Matched Újezd passed. Live costs and journeys remain open.
+
 ## R670 Let passengers select either inspection response and check both Petřín cabins (15 Dec 2026)
 
 The inspection HUD now accepts mouse and touch on the rendered escape choice for bus, tram, ferry and funicular. Matching release goes through ordinary interaction, including stop and landing checks. Street encounters still require movement. The two translated labels exclude the timer, incomplete text and unrelated rows. Strict native checks and 36 focused tests passed. Live inspection journeys remain open.

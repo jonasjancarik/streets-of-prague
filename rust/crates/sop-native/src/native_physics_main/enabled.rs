@@ -103,7 +103,7 @@ fn cold_scene(
     limits: crate::native_physics::Limits,
     memory_profile:crate::native_physics::SceneMemoryProfile,
 ) -> Result<Box<Scene>, crate::native_physics::Error> {
-    Ok(Box::new(Scene::new_with_memory_profile(epoch,index,assets,limits,memory_profile)?))
+    Scene::new_boxed_with_memory_profile(epoch,index,assets,limits,memory_profile)
 }
 // Final shape topology plus bounded host records. Sealed-worker conversion
 // overlap is separately charged beside its escaping source pin. Backend opaque

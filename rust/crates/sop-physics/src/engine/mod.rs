@@ -5,6 +5,7 @@ pub mod actors;
 mod backend;
 mod bridge_opening;
 mod heap;
+mod footprint_bank;
 mod cook;
 pub mod hatch;
 mod bike;
@@ -1035,7 +1036,7 @@ impl Scene {
         let car=car.or(shore);
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().map(|(_,f)|*f)).chain(self.r2_rail_footprints.iter().flatten().copied()).chain(self.r2_walker_support))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().map_while(Option::as_ref).map(|(_,f)|*f)).chain(self.r2_rail_footprints.iter().map_while(Option::as_ref).copied()).chain(self.r2_walker_support))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,

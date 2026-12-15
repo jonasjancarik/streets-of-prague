@@ -47,7 +47,19 @@ impl Scene {
         assets: Arc<bins::Assets>,
         limits: Limits,
     ) -> Result<Box<Self>, Error> {
-        let memory_profile = SceneMemoryProfile::Shared;
+        Self::new_boxed_with_memory_profile(epoch, map, assets, limits, SceneMemoryProfile::Shared)
+    }
+
+    /// The native host reserves the same profile-specific records as the
+    /// value constructor. Keep the two full footprint banks off its stack.
+    #[inline(never)]
+    pub fn new_boxed_with_memory_profile(
+        epoch: u64,
+        map: Arc<MapIndex>,
+        assets: Arc<bins::Assets>,
+        limits: Limits,
+        memory_profile: SceneMemoryProfile,
+    ) -> Result<Box<Self>, Error> {
         let pins = Self::new_pins(epoch, &map, limits, memory_profile)?;
         let mut storage = Box::<Self>::new_uninit();
         let at = storage.as_mut_ptr();
@@ -186,6 +198,16 @@ mod tests {
                 .owned_bytes
         );
         drop(boxed);
+        for profile in [SceneMemoryProfile::NativeFullCity, SceneMemoryProfile::NativeFullCityCache49] {
+            let limits = Limits { chunks: profile.chunk_limit(), props: profile.prop_limit(),
+                shape_bytes: profile.shape_limit(), ..Default::default() };
+            let native = Scene::new_boxed_with_memory_profile(1, map.clone(), assets.clone(), limits, profile).unwrap();
+            assert_eq!(native.memory_profile(), profile);
+            assert_eq!(native.status().owned_bytes,
+                Scene::new_with_memory_profile(1, map.clone(), assets.clone(), limits, profile).unwrap().status().owned_bytes);
+            let overflow = Limits { chunks: limits.chunks + 1, ..limits };
+            assert!(matches!(Scene::new_boxed_with_memory_profile(1, map.clone(), assets.clone(), overflow, profile), Err(Error::Limit)));
+        }
         assert_eq!(Arc::strong_count(&map), 1);
         assert_eq!(Arc::strong_count(&assets), 1);
     }

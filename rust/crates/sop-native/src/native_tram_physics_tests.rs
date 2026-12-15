@@ -36,7 +36,7 @@ fn actual_source_body(){
     // run on this SAME1MiB stack. No dynamic actor/floor is fabricated: the
     // existing no-Original kinematic path needs no invented support surface.
     let assets=Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
-    let mut scene=crate::native_physics::Scene::new(7,owner.prepared.index.clone(),assets,crate::native_physics::Limits{shape_bytes:crate::native_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
+    let mut scene=crate::native_physics::Scene::new_boxed(7,owner.prepared.index.clone(),assets,crate::native_physics::Limits{shape_bytes:crate::native_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
     scene.configure_r2_budget().unwrap();scene.prepare_r2_original(7,None,&input).unwrap();
     let mut riders=Vec::new();scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
     let _=scene.take_r2_prop_impacts(7).unwrap();scene.acknowledge_r2(7).unwrap();drop(scene);

@@ -347,7 +347,7 @@ impl Scene {
         }
         if removed>1{return Err(Error::ForeignSource);}
         if let Some(id)=id {
-            for slot in &mut self.r2_ridden_footprints {if slot.is_some_and(|(owner,_)|owner==id){*slot=None;}}
+            footprint_bank::remove(&mut self.r2_ridden_footprints, |(owner,_)| *owner == id);
             if self.r2_primary_id==Some(id){self.r2_primary_id=None;self.r2_primary_footprints[1]=None;}
         }
         else {self.r2_primary_footprints[0]=None;}
@@ -386,18 +386,26 @@ impl Scene {
     pub fn r2_police_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)).map(|r|r.id)}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.ids())}
     pub fn set_r2_ridden_footprints(&mut self,input:&super::ridden::PreparedInputs<'_>)->Result<(),Error>{
-        let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{*next.get_mut(i).ok_or(Error::Limit)?=Some((p.vehicle.id(),source_support_footprint(&p.vehicle.car,p.matrix)?));}}
-        self.r2_ridden_footprints=next;Ok(())
+        let rows = input.iter().enumerate().filter_map(|(i, slot)| slot.as_ref().map(|p| (i,p)))
+            .map(|(i,p)| {
+                if i >= actors::CAPACITY { return Err(Error::Limit); }
+                Ok((p.vehicle.id(),source_support_footprint(&p.vehicle.car,p.matrix)?))
+            });
+        footprint_bank::publish(&mut self.r2_ridden_footprints, rows)
     }
     pub fn set_r2_rail_footprints(&mut self,input:&actors::Inputs)->Result<(),Error>{
-        let mut next=[None;actors::PROXY_CAPACITY];let mut n=0;
-        for s in input.iter(){if let Some(epoch)=match s.key{actors::Key::Funicular(k)=>Some(k.epoch()),actors::Key::Tram(k)=>Some(k.epoch()),actors::Key::PlayerAir(k)=>Some(k.epoch()),_=>None}{
-            if u64::from(epoch)!=self.epoch||n==next.len(){return Err(Error::ForeignSource);}
+        let rows = input.iter().filter_map(|s| match s.key {
+            actors::Key::Funicular(k)=>Some((s,k.epoch())),
+            actors::Key::Tram(k)=>Some((s,k.epoch())),
+            actors::Key::PlayerAir(k)=>Some((s,k.epoch())),
+            _=>None,
+        }).map(|(s,epoch)| {
+            if u64::from(epoch)!=self.epoch {return Err(Error::ForeignSource);}
             let m=DMat4::from_cols_array_2d(&s.matrix);RigidPose::from_matrix(s.matrix)?;
             if matches!(s.key,actors::Key::PlayerAir(_)){
                 let radius=self.player_air_hull.as_ref().ok_or(Error::ForeignSource)?.radius()+1.;
                 let c=m.w_axis.truncate();let to=c+DVec3::from_array(s.velocity)*DT;
-                next[n]=Some(pins::Footprint{bounds:[c.x.min(to.x)-radius,(-c.z).min(-to.z)-radius,c.x.max(to.x)+radius,(-c.z).max(-to.z)+radius]});n+=1;continue;
+                return Ok(pins::Footprint{bounds:[c.x.min(to.x)-radius,(-c.z).min(-to.z)-radius,c.x.max(to.x)+radius,(-c.z).max(-to.z)+radius]});
             }
             let actors::Primitive::Box{half,offset}=s.primitive else{return Err(Error::ForeignSource);};
             let c=m.transform_point3(DVec3::from_array(offset));
@@ -405,8 +413,9 @@ impl Scene {
             let v=DVec3::from_array(s.velocity);let angular=DVec3::from_array(s.angular_velocity).length();
             let pad=radius+(v.length()+angular*(radius+DVec3::from_array(offset).length()))*DT;
             if !pad.is_finite()||pad>16.{return Err(Error::Limit);}
-            next[n]=Some(pins::Footprint{bounds:[c.x-pad,-c.z-pad,c.x+pad,-c.z+pad]});n+=1;
-        }}self.r2_rail_footprints=next;Ok(())
+            Ok(pins::Footprint{bounds:[c.x-pad,-c.z-pad,c.x+pad,-c.z+pad]})
+        });
+        footprint_bank::publish(&mut self.r2_rail_footprints, rows)
     }
     pub fn prepare_r2_ridden(&mut self,epoch:u64,input:&super::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<(),Error>{
         self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;

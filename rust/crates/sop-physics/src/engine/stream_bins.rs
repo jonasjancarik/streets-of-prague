@@ -52,7 +52,7 @@ impl Scene {
                 || self
                     .r2_ridden_footprints
                     .iter()
-                    .flatten()
+                    .map_while(Option::as_ref)
                     .any(|(_, f)| contains(f))
                 || self
                     .r2_rail_footprints
