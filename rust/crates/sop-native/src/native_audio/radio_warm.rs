@@ -20,14 +20,53 @@ pub fn lingering(expected: u64, current: u64, car: &Car, foot: [f64; 2]) -> bool
     expected == current && car.interaction_vehicle().gap(foot) < 30.
 }
 
-pub fn elapsed(dt: f64, paused: bool) -> f64 {
-    if paused { 0. } else { dt }
+/// A resting hash entry can still belong to its parking home. Borrow that
+/// owner only when the current active providers have no car for the same key.
+pub fn resolve<'a>(
+    active: Option<&'a Car>,
+    id: Option<sop_core::city_identity::CityActorId>,
+    parked: Option<&'a dyn crate::native_motion::RestingBodies>,
+) -> Result<Option<&'a Car>, sop_core::network::NetworkError> {
+    let (None, Some(id), Some(parked)) = (active, id, parked) else { return Ok(active) };
+    parked.resting_body(id)
+        .map(|body| body.map(|b| b.car))
+        .map_err(|_| sop_core::network::NetworkError::Invalid("radio parked owner"))
+}
+
+pub fn elapsed(dt: f64, paused: bool, photo_entry: Option<bool>) -> f64 {
+    if photo_entry.unwrap_or(paused) { 0. } else { dt }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds, network::{GraphBudget, GraphLimits}};
+
+    #[test]
+    fn resting_radio_borrows_the_live_owner_and_yields_to_a_transfer() {
+        use crate::native_motion::{Body, Error, RestingBodies};
+        use sop_core::{city_identity::CityActorId, support::Support};
+        struct Home(CityActorId, Car, Support);
+        impl RestingBodies for Home {
+            fn resting_body(&self, id: CityActorId) -> Result<Option<Body<'_>>, Error> {
+                if id != self.0 { return Err(Error::Provider); }
+                Ok(Some(Body { car: &self.1, support: &self.2, held: false, transform: None }))
+            }
+        }
+        let budget = GraphBudget::new(GraphLimits::default());
+        let pool = CityIds::new_with_parked_pool(&budget, 1, 0, 1).unwrap().parked_pool().unwrap();
+        let lease = pool.allocate().unwrap();
+        let id = lease.id();
+        let home = Home(id, Car::new(1., 2., 0.), Support::default());
+        let current = resolve(None, Some(id), Some(&home)).unwrap().unwrap();
+        assert!(std::ptr::eq(current, &home.1) && near(current, [0., 0.]));
+        assert!(resolve(None, None, Some(&home)).unwrap().is_none());
+        let moved = Car::new(80., 2., 0.);
+        assert!(!near(resolve(Some(&moved), Some(id), Some(&home)).unwrap().unwrap(), [0., 0.]));
+        drop(lease);
+        let fresh = pool.allocate().unwrap();
+        assert!(resolve(None, Some(fresh.id()), Some(&home)).is_err());
+    }
 
     #[test]
     fn actual_car_gap_filters_and_full_identity_survive_transfer_not_retirement() {
@@ -63,8 +102,10 @@ mod tests {
         let replacement = ids.allocate().unwrap();
         assert_eq!(replacement.id().slot(), old.slot());
         assert!(!lingering(old.encoded(), replacement.id().encoded(), &car, [0., 0.]));
-        assert_eq!(elapsed(1. / 60., true), 0.);
-        assert_eq!(elapsed(1. / 60., false), 1. / 60.);
+        assert_eq!(elapsed(1. / 60., true, None), 0.);
+        assert_eq!(elapsed(1. / 60., false, None), 1. / 60.);
+        assert_eq!(elapsed(0.05, true, Some(false)), 0.05);
+        assert_eq!(elapsed(0.05, true, Some(true)), 0.);
         drop((first, second, replacement));
     }
 }

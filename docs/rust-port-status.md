@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R674 Buffer nearby radio stations for parked cars and respect Photo time (15 Dec 2026)
+
+Source main.ts checks both moving and resting cars for radio.warm. Native audio now borrows the current parked body by full ID when no active owner resolves it. The lookup never promotes a vehicle. Provider errors withhold Warm. Timers use the original pause state during Photo.
+
+Native strict and 12 focused checks passed across radio, transfer, parked picture and frozen cells. Live buffering, audio device and cross-scene retention checks remain open. R673 changed guide cover behavior, so the umbrella row needs targeted rechecking alongside its prior accepted evidence.
+
 ## R673 Match Source guide cover and real-time Photo lightning (15 Dec 2026)
 
 Source main.ts supplies people.ts with cover only in street views above 0.01 rain. A dry tour guide no longer loses the umbrella to stale roof coverage. In Photo, both ordinary R1/R2 redraws and explicit steps advance precipitation and ambient lightning on capped real time while simulation stays frozen. Entry from pause retains the hold. Forecast and gameplay draws remain separate.

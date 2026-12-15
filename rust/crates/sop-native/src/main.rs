@@ -3608,11 +3608,18 @@ impl App {
                 // Reuse the Source moving/resting hash membership. Resolve its
                 // full IDs against CURRENT owners after the completed tail;
                 // no car, lease or stale snapshot pose is cloned/retained.
-                let current = |key| self.current_near_car(traffic,key);
+                let current = |key| native_audio::radio_warm::resolve(
+                    self.current_near_car(traffic, key),
+                    match key {
+                        native_traffic::BodyKey::City(id) => Some(id),
+                        native_traffic::BodyKey::Foreground => None,
+                    },
+                    self.parking.live.as_deref().map(|p| p as &dyn native_motion::RestingBodies),
+                );
                 Some((|| -> std::result::Result<(), sop_core::network::NetworkError> {
                     if native_audio::radio_warm::near_eligible(self.game.driving, self.player_air.active(), self.tram_service.active()) {
                         traffic.frozen_cars_near(foot, 25., &mut |key| {
-                            if !near && let Some(car) = current(key) { near = native_audio::radio_warm::near(car, foot); }
+                            if !near && let Some(car) = current(key)? { near = native_audio::radio_warm::near(car, foot); }
                             Ok(())
                         })?;
                     }
@@ -3622,7 +3629,7 @@ impl App {
                                 native_traffic::BodyKey::Foreground => self.hatch_key(),
                                 native_traffic::BodyKey::City(id) => id.encoded(),
                             };
-                            if encoded == expected && let Some(car) = current(key) { near_linger = native_audio::radio_warm::lingering(expected, encoded, car, foot); }
+                            if encoded == expected && let Some(car) = current(key)? { near_linger = native_audio::radio_warm::lingering(expected, encoded, car, foot); }
                             Ok(())
                         })?;
                     }
@@ -3642,7 +3649,7 @@ impl App {
             };
             match observed {
                 Some(Ok(())) => self.radio_frame_command(audio::RadioCommand::Warm {
-                    near, dt: native_audio::radio_warm::elapsed(dt, self.game.paused), near_linger,
+                    near, dt: native_audio::radio_warm::elapsed(dt, self.game.paused, self.photo.original_paused()), near_linger,
                 }),
                 Some(Err(error)) => self.radio_error = Some(format!("radio actual Source car query: {error:?}")),
                 None => {},
