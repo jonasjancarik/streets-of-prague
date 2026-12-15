@@ -140,6 +140,7 @@ struct Cache {
     note: Option<NoteKey>,
 }
 pub struct State {
+    touch: bool,
     key: Option<Cache>,
     rows: [String; ROWS],
     scratch: [String; ROWS],
@@ -149,6 +150,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            touch: false,
             key: None,
             rows: empty_rows(),
             scratch: empty_rows(),
@@ -158,6 +160,9 @@ impl Default for State {
     }
 }
 impl State {
+    pub fn set_touch(&mut self, touch: bool) {
+        if self.touch != touch { self.touch = touch; self.key = None; }
+    }
     pub fn rebuilds(&self) -> u64 {
         self.rebuilds
     }
@@ -211,7 +216,9 @@ impl State {
                     }
                     wrap(&self.text, &mut self.scratch)?;
                 } else if !k.busy {
-                    self.scratch[0].push_str(text(k.lang, "J  look for work", "J  hledat práci"));
+                    self.scratch[0].push_str(if self.touch {
+                        text(k.lang,"Tap here: look for work","Klepni sem: hledat práci")
+                    } else { text(k.lang, "J  look for work", "J  hledat práci") });
                 }
             }
             MissionState::Offer => {
@@ -308,8 +315,10 @@ impl State {
                 .expect("String write");
                 write!(
                     self.scratch[7],
-                    "J {} - K {} - {} s",
+                    "{} {} - {} {} - {} s",
+                    if self.touch {text(k.lang,"Tap here:","Klepni sem:")} else {"J"},
                     text(k.lang, "take the job", "vzít práci"),
+                    if self.touch {text(k.lang,"Tap here:","Klepni sem:")} else {"K"},
                     text(k.lang, "another one", "jinou"),
                     k.offer.ok_or(Error::Invalid)?
                 )
@@ -487,7 +496,11 @@ impl State {
                 if let Some(handoff) = k.handoff {
                     handoff.write_action(&mut self.scratch[6], k.lang, false);
                 }
-                self.scratch[7].push_str(if k.sure {
+                self.scratch[7].push_str(if self.touch {
+                    if k.sure {
+                        text(k.lang,"Tap here: again to give the job up","Klepni sem: znovu a je po práci")
+                    } else {text(k.lang,"Tap here: give up","Klepni sem: vzdát to")}
+                } else if k.sure {
                     text(
                         k.lang,
                         "J  again to give the job up",
@@ -754,6 +767,12 @@ mod tests {
         card.render(key).unwrap();
         assert!(card.scratch[0].starts_with("Dispečink tramvají"));
         assert_eq!(body(&card), "Když už jsi v kabině: čeká tě 5 zastávek. Na každé zastav a otevři dveře.");
+        card.set_touch(true);
+        card.render(key).unwrap();
+        assert_eq!(card.scratch[7],"Klepni sem: vzít práci - Klepni sem: jinou - 12 s");
+        card.render(Cache{lang:Lang::En,..key}).unwrap();
+        assert_eq!(card.scratch[7],"Tap here: take the job - Tap here: another one - 12 s");
+        card.set_touch(false);
         key.state = MissionState::On;
         key.offer = None;
         key.step = Some(0);
@@ -768,6 +787,12 @@ mod tests {
             card.render(key).unwrap();
             assert_eq!(card.scratch[0], "Směna v tramvaji");
             assert_eq!(body(&card), format!("{goal} (2 z 5)"));
+            card.set_touch(true);
+            card.render(key).unwrap();
+            assert_eq!(card.scratch[7],"Klepni sem: vzdát to");
+            card.render(Cache{sure:true,lang:Lang::En,..key}).unwrap();
+            assert_eq!(card.scratch[7],"Tap here: again to give the job up");
+            card.set_touch(false);
             assert!(card.scratch.iter().all(|row| row.chars().count() <= WIDTH));
         }
     }

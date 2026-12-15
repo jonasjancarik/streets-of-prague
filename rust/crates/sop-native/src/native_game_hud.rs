@@ -350,6 +350,7 @@ pub struct State {
     picture_revision: u64,
     picture_pad: bool,
     picture_folded: bool,
+    touch_jobs: bool,
     picture_count: usize,
     search_started: Option<std::time::Duration>,
 }
@@ -364,6 +365,7 @@ impl Default for State {
             stations:None,
             picture_pad: false,
             picture_folded: false,
+            touch_jobs: false,
             picture_count: 0,
             search_started: None,
         }
@@ -376,6 +378,9 @@ fn replace_hint(line: &mut String, key: &str, button: &str) {
 }
 impl State {
     pub fn stations(&self)->Option<StationList>{self.stations}
+    pub fn touch_jobs(&mut self, touch:bool) {
+        if self.touch_jobs!=touch {self.touch_jobs=touch;self.picture_revision=u64::MAX;}
+    }
     pub fn show_stations(&mut self,stations:Option<StationList>){
         if self.stations!=stations {
             self.stations=stations;
@@ -464,6 +469,15 @@ impl State {
             }
         }
         self.picture[2].push_str(&self.lines[6]);
+        if self.touch_jobs && k.jobs_available && !pad {
+            let line=&mut self.picture[2];
+            if folded && k.save==Save::Ready {line.clear();}
+            else if let Some(at)=line.rfind("   J ") {line.truncate(at);}
+            let prompt=t("Tap here: look for work","Klepni sem: hledat práci");
+            if !line.is_empty(){line.push_str("   ");}
+            let room=WIDTH.saturating_sub(line.chars().count());
+            line.push_str(if prompt.chars().count()<=room {prompt} else {t("Tap: jobs","Klepni: práce")});
+        }
         if pad {
             // Save is the second pause row. L3 opens the map only after
             // Menu (during gameplay L3 tunes the radio). Exit cancellation
@@ -479,7 +493,7 @@ impl State {
         }
         // Fold only stationary shortcuts. Always retain save outcomes,
         // contextual actions, live assistance and urgent notices.
-        let mut count = if folded && k.save == Save::Ready {
+        let mut count = if folded && k.save == Save::Ready && !(self.touch_jobs && k.jobs_available) {
             self.picture[2].clear();
             2
         } else {
@@ -945,6 +959,16 @@ mod tests {
             day: 1, hour: 10, minute: 3, rounded_money: 123., hp: None, save: Save::Ready,
             radio: Radio::Off, rental: None, notice: Some("TRANSFER"),
         };
+        state.touch_jobs(true);
+        let touch=state.picture_rows(input,false,true);
+        assert_eq!(touch[2],"Tap here: look for work");
+        assert_eq!(touch[3],"TRANSFER");
+        let cs=Input{lang:Lang::Cs,..input};
+        assert!(state.picture_rows(cs,false,false)[2].ends_with("Klepni sem: hledat práci"));
+        let failed=&state.picture_rows(Input{save:Save::Failed,..cs},false,false)[2];
+        assert!(failed.contains("F5") && failed.ends_with("Klepni: práce") && failed.chars().count()<=WIDTH,"{failed}");
+        assert!(state.picture_rows(input,true,false)[2].contains("DPAD>"));
+        state.touch_jobs(false);
         let expanded = state.picture_rows(input, false, false).to_vec();
         assert!(expanded[1].contains("H HIDE"));
         let folded = state.picture_rows(input, false, true);

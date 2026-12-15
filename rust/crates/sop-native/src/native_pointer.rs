@@ -52,18 +52,37 @@ impl JobCard {
         let before=renderer.hud_lines()?.strip_suffix(street)?;
         Some(Self {id:id?, first:before.len().checked_sub(count)?, count, revision:renderer.hud_layout()?.revision})
     }
+    // The street reminder shares its row with save status and map hints.
+    // Only the actual job suffix is a control.
+    pub fn shortcut(renderer:&sop_render::Renderer,street:&[String],id:Option<(u64,bool)>)->Option<Self>{
+        let before=renderer.hud_lines()?.strip_suffix(street)?;
+        job_suffix(street.get(2)?)?;
+        Some(Self{id:id?,first:before.len()+2,count:1,revision:renderer.hud_layout()?.revision})
+    }
     fn hit(self,row:usize,column:usize,line:&str)->Option<Target>{
         let i=row.checked_sub(self.first)?;
         if i>=self.count || line.is_empty(){return None;}
+        if self.count==1 {
+            let start=job_suffix(line)?;
+            return (column>=start && column<line.chars().count()).then_some(Target{
+                panel:Panel::None,item:Some(2),key:KeyCode::KeyJ,witness:self.id.0
+            });
+        }
         // main.ts routes the whole card to J except the explicit job-no
         // span. Count glyphs after localization and the controller labels.
-        let another=i+1==self.count && line.split_once(" - K ").is_some_and(|(take,tail)|{
+        let another=i+1==self.count && line.split_once(" - ").is_some_and(|(take,tail)|{
+            let span=tail.split(" - ").next().unwrap_or_default();
             let start=take.chars().count()+3;
-            let end=start+2+tail.split(" - ").next().unwrap_or_default().chars().count();
-            (start..end).contains(&column)
+            matches!(span,"K another one"|"K jinou"|"Tap here: another one"|"Klepni sem: jinou")
+                && (start..start+span.chars().count()).contains(&column)
         });
         Some(Target {panel:Panel::None,item:Some(usize::from(self.id.1)),key:if another{KeyCode::KeyK}else{KeyCode::KeyJ},witness:self.id.0})
     }
+}
+fn job_suffix(line:&str)->Option<usize>{
+    ["Tap here: look for work","Klepni sem: hledat práci","Tap: jobs","Klepni: práce",
+        "J JOBS","J ZAKÁZKY","DPAD> JOBS","DPAD> ZAKÁZKY"].into_iter()
+        .find_map(|s|line.strip_suffix(s).filter(|p|p.is_empty()||p.ends_with("  ")).map(|p|p.chars().count()))
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct Street {
@@ -419,10 +438,12 @@ impl App {
                 if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
                     return Some(Target{panel,item:Some(row),key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
                 }
-                if street.radio.is_some() && self.game.driving && self.game.car.two_wheel().is_none(){
-                    let live=self.radio.as_ref()?;
+                if street.radio.is_some() && self.game.driving && self.game.car.two_wheel().is_none()
+                    && let Some(live)=self.radio.as_ref(){
                     let list=self.game_hud.stations().filter(|s|s.policy==live.station_policy());
-                    return street.radio_hit(row,col,self.car_key(),live.station_index(),gpu.renderer.hud_lines()?.get(row)?,list);
+                    if let Some(target)=street.radio_hit(row,col,self.car_key(),live.station_index(),gpu.renderer.hud_lines()?.get(row)?,list){
+                        return Some(target);
+                    }
                 }
             }
             if let Some(card)=state.job && layout.revision==card.revision && self.missions.as_ref()?.pointer_card()==Some(card.id){
@@ -1037,6 +1058,27 @@ mod tests {
         assert_eq!(s.radio_hit(4,1,52,Some(0),choices,Some(list)).unwrap().item,Some(RADIO_ACTIONS+4));
         assert_eq!(s.radio_hit(4,24,52,Some(0),choices,Some(list)).unwrap().item,Some(RADIO_ACTIONS+5));
         assert!(s.radio_hit(4,24,52,Some(0),choices,None).is_none());
+    }
+    #[test]
+    fn localized_job_targets_do_not_consume_adjacent_controls() {
+        let card=JobCard{id:(13,false),first:5,count:3,revision:6};
+        let reminder=JobCard{count:1,..card};
+        for line in ["Tap here: take the job - Tap here: another one - 12 s","Klepni sem: vzít práci - Klepni sem: jinou - 12 s"] {
+            let mut parts=line.split(" - ");
+            let start=parts.next().unwrap().chars().count()+3;
+            let end=start+parts.next().unwrap().chars().count();
+            for col in 0..line.chars().count(){
+                let key=if (start..end).contains(&col){KeyCode::KeyK}else{KeyCode::KeyJ};
+                assert_eq!(card.hit(7,col,line).unwrap().key,key);
+            }
+        }
+        for suffix in ["Tap here: look for work","Klepni sem: hledat práci","Klepni: práce","J JOBS","DPAD> ZAKÁZKY"]{
+            let line=format!("N MAPA   {suffix}");
+            assert!(reminder.hit(5,8,&line).is_none());
+            assert_eq!(reminder.hit(5,9,&line).unwrap().key,KeyCode::KeyJ);
+            assert!(reminder.hit(5,line.chars().count(),&line).is_none());
+        }
+        assert!(reminder.hit(5,0,"TRANSFER").is_none());
     }
     #[test]
     fn mission_clicks_follow_the_visible_offer_and_never_switch_jobs_or_confirmations() {

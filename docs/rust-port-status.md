@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R617 Route localized touch job cards through the live mission owner (15 Dec 2026)
+
+Follow src/main.ts job and job-no clicks and src/missions.ts touch prompts. Idle work, accept, decline, abandon and confirmation use current English or Czech rows, preserving the folded reminder and save feedback. Only the reminder suffix is actionable on the shared street row. Reject stale idle, offer and confirmation changes. A missed car radio control previously swallowed all job clicks behind it. Keep matching radio targets and allow misses to reach the job card.
+
+Strict native check, 159 focused tests, all 3 opt-ins and 31 game HUD and mission integration tests passed. Live pointer, touch, bilingual layout and five-stop shift qualification remain open.
+
 ## R616 Admit CPU-only support alongside street views and Ultra probe images (15 Dec 2026)
 
 The street and probe preflights counted every CPU-only World as an image before the final receiver plan could apply FullCity support credit. Reuse its distinct image and support limits in both paths. Preserve mandatory rows to final union preflight. Optional intent stays capped at 49. No new cache, GPU page, Rapier slot or byte limit.

@@ -9581,7 +9581,11 @@ impl App {
         let mut transit_card=None;
         let mut fare_card=None;
         let radio_car=self.game.driving.then(||self.car_key());
+        let touch_jobs=touch_overlay.is_some() && !self.pad.using_pad();
+        if let Some(m)=&mut self.missions {m.touch_card(touch_jobs);}
         let card_id=self.missions.as_ref().and_then(|m|m.pointer_card());
+        let idle_work=jobs_available && card_id.is_some() && self.missions.as_ref()
+            .is_some_and(|m|m.snapshot().state==sop_core::taxi_mission::State::Idle);
         let job_tone=self.missions.as_ref().and_then(|m|m.job_tone());
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let overhead = self.source_overhead_history().ok().flatten();
@@ -10073,6 +10077,7 @@ impl App {
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
                 self.game_hud.show_stations(None);
             }
+            self.game_hud.touch_jobs(touch_jobs && idle_work);
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
                 area:self.streaming.as_ref().and_then(|s|s.country_place(place_point)).unwrap_or(&mvp.world.index.area),
@@ -10158,6 +10163,10 @@ impl App {
                     gpu.renderer.stage_foot_action(rows.len(), action);
                     gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
                 }
+            }
+            if idle_work && (touch_jobs || self.pad.using_pad() || !self.audio_preferences.help_folded())
+                && phase==Phase::Active && self.recovery.state.frozen<=0. {
+                job_card=native_pointer::JobCard::shortcut(&gpu.renderer,rows,card_id);
             }
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,buttons);
         }
