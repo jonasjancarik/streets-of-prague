@@ -596,7 +596,6 @@ impl App {
             let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps,self.crash_scale)?}else{steps};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
             self.progress.wallet.update(steps.real_dt);
-            self.ticket_notice.advance(steps.real_dt);
             self.police.advance_inspector_notice(steps.real_dt);
             if let Some(owner)=&mut self.tram_service.owner{owner.begin_real_frame(steps.real_dt)?;}
             if self.saves.enabled() {
@@ -683,6 +682,9 @@ impl App {
         // continuation. Never tick spatial refresh once per substep.
         self.finish_spatial_frame(frame.steps.real_dt)?;
         self.finish_horn_frame(frame.steps.real_dt)?;
+        // main.ts decrements bannerT after the last world event. A retained
+        // frame, including a fast ride, consumes its unscaled time once.
+        self.ticket_notice.advance(frame.steps.real_dt);
         self.tram_service.completed_frames += 1;
         self.tram_service.hold = None;
         Ok(true)

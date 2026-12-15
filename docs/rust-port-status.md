@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R687 Show shared bike charges and returns on the unscaled city banner (15 Dec 2026)
+
+Use the same banner for unaffordable rentals, returns and off-station alerts as tickets, weather and radio. Format immediately from the real debit or completed rental in the active language, without another gameplay timer or retained record lookup. Finish each common transit frame’s notice after world events with its original unscaled dt, including across held prefixes. Wallet and billing order unchanged.
+
+46 owner integration tests, 24 native checks, three title and layout checks and native strict passed. Coverage includes Czech and English return text, fade, alert styling for a partial fee and replacement by a later notice. Live rental and Photo ride remains open.
+
 ## R686 Preserve Source vehicle order before sampling motion blur (15 Dec 2026)
 
 Rank borrowed vehicles before requesting terrain height for the final four. On equal distances use the actual loose append order across Original and Motion. Foreign or unavailable membership keeps provider order. Traffic and responders retain the stable Source suffix. No added GPU resources.

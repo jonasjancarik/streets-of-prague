@@ -11,6 +11,9 @@ mod native_shared_bikes;
 #[path = "../src/native_shared_bikes_data.rs"]
 mod native_shared_bikes_data;
 #[allow(dead_code)]
+#[path = "../src/native_banner.rs"]
+mod native_banner;
+#[allow(dead_code)]
 #[path = "../src/native_shared_bikes_ui.rs"]
 mod native_shared_bikes_ui;
 #[allow(dead_code)]
@@ -255,37 +258,31 @@ fn actual_catalogue_rent_refusal_partial_funds_park_remount_return_keep_one_leas
     assert_eq!(owner.rentals().done()[done].seconds, 61.);
     assert_eq!(owner.rentals().done()[done].paid, 2.);
     assert!(owner.rentals().done()[done].to.is_some());
-    let mut ui = native_shared_bikes_ui::State::default();
-    ui.observe(owner.events(), 10.).unwrap();
-    assert!(
-        ui.line(
-            Some(&owner),
-            sop_app::persistence::preferences::Lang::En,
-            10.
-        )
-        .unwrap()
-        .unwrap()
-        .contains("returned after 1 min, 2 Kč in all")
-    );
-    assert!(
-        ui.line(
-            Some(&owner),
-            sop_app::persistence::preferences::Lang::Cs,
-            12.
-        )
-        .unwrap()
-        .unwrap()
-        .contains("vráceno po 1 min, celkem 2 Kč")
-    );
-    assert!(
-        ui.line(
-            Some(&owner),
-            sop_app::persistence::preferences::Lang::Cs,
-            12.61
-        )
-        .unwrap()
-        .is_none()
-    );
+    use sop_app::persistence::preferences::Lang;
+    let mut ui = native_banner::TicketNotice::default();
+    ui.bike_events(&owner, Lang::En).unwrap();
+    assert!(ui.message().unwrap().contains("returned after 1 min, 2 Kč in all"));
+    ui.bike_events(&owner, Lang::Cs).unwrap();
+    ui.advance(2.);
+    assert!(ui.message().unwrap().contains("vráceno po 1 min, celkem 2 Kč"));
+    assert_eq!(ui.picture().unwrap().alpha, 0.6);
+    ui.advance(0.61);
+    assert!(ui.message().is_none());
+    use sop_render::car_environment::frame::titles::Banner;
+    ui.unaffordable(39., Lang::Cs).unwrap();
+    assert_eq!(ui.message(),Some("Nemáš dost peněz na kolo (39 Kč)"));
+    // Presentation only. A partial charge must display the actual debit.
+    let fee = native_shared_bikes::Event::Fee { key, done, requested: 500., taken: 2. };
+    ui.bike_receipts(&owner, &[fee], Lang::En).unwrap();
+    assert_eq!(ui.style, Banner::Alert);
+    assert!(ui.message().unwrap().ends_with("outside a station: fee 2 Kč"));
+    ui.advance(0.);
+    ui.advance(3.);
+    assert_eq!(ui.picture().unwrap().alpha, 0.5);
+    ui.show("Radio off");
+    assert_eq!(ui.style, Banner::Normal);
+    ui.advance(2.6);
+    assert!(ui.message().is_none());
     assert!(owner.rentals().active().next().is_none());
     assert_eq!(motion.vehicle(key).unwrap().id(), key);
     assert!(motion.vehicle(key).unwrap().is_source_shared_bike());

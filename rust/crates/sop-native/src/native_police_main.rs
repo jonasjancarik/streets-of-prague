@@ -295,7 +295,8 @@ pub struct Transitions<'a> {
     pub inspector: &'a mut Option<native_police::inspector::Inspector>,
     pub recovery: &'a mut recovery::Recovery,
     pub book: &'a mut Option<Box<native_shared_bikes::NativeSharedBikes>>,
-    pub book_ui: &'a mut native_shared_bikes_ui::State,
+    pub book_ui: &'a mut native_ticket_notice::TicketNotice,
+    pub book_lang: sop_app::persistence::preferences::Lang,
     pub camera_shake: &'a mut f64,
     pub renderer: Option<&'a mut Renderer>,
     pub contacts: Option<&'a mut native_person_contacts::NativePersonContacts>,
@@ -329,7 +330,7 @@ impl native_police::arrest::Transitions for Transitions<'_> {
                 id,
                 motion,
                 progress.clock.t,
-                game.elapsed,
+                self.book_lang,
                 &mut progress.wallet,
             )
             .map_err(|_| NetworkError::Invalid("arrest actual rental leave"))?;
@@ -567,7 +568,8 @@ impl App {
             inspector: &mut self.police.inspector,
             recovery: &mut self.recovery,
             book: &mut self.shared_bikes,
-            book_ui: &mut self.shared_bikes_ui,
+            book_ui: &mut self.ticket_notice,
+            book_lang: self.pause_menu.status().language,
             camera_shake: &mut self.camera_shake,
             renderer: self.gpu.as_mut().map(|g| &mut g.renderer),
             contacts: self.person_contacts.as_mut(),

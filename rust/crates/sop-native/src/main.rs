@@ -351,6 +351,7 @@ mod native_tram_main;
 mod native_transit_input;
 mod native_waiting_view;
 mod native_fares;
+mod native_banner;
 mod native_ticket_notice;
 mod native_interaction;
 mod native_passenger_hud;
@@ -1197,7 +1198,6 @@ struct App {
     shared_bikes_error:Option<String>,
     shared_bikes_cancel:Arc<std::sync::atomic::AtomicBool>,
     shared_bikes_budget_attempt:Option<usize>,
-    shared_bikes_ui:native_shared_bikes_ui::State,
     missions: Option<native_mission_runtime::NativeMissionRuntime>,
     mission_portraits:native_mission_portraits::State,
     mission_progress: Option<native_mission_progress::State>,
@@ -1745,7 +1745,7 @@ impl App {
                     let result=self.player_vehicle.interact_selected_with_rental(&mut self.game,motion,&world,selected,sop_core::crowd::Look::SOURCE_SELF,&mut cabin_ready,&mut rent);
                     let error=rent.error();let price=rent.first_cost();
                     if matches!(result,Err(native_player_vehicle::Error::RentalRefused))&&error==Some(native_shared_bikes::Error::Unaffordable){
-                        self.shared_bikes_ui.unaffordable(price.context("actual bike price absent")?,self.game.elapsed).map_err(|e|anyhow::anyhow!("bike notice: {e:?}"))?;
+                        self.ticket_notice.unaffordable(price.context("actual bike price absent")?,self.pause_menu.status().language).map_err(|e|anyhow::anyhow!("bike notice: {e:?}"))?;
                         return Ok(true);
                     }
                     result
@@ -1803,7 +1803,7 @@ impl App {
             .player_vehicle
             .quick_exit(&mut self.game, motion, &world, cause)
             .map_err(|e| anyhow::anyhow!("cycle exit: {e:?}"))?;
-        native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
+        native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,outcome.vehicle,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet)?;
         if outcome.hurt_points > 0. {
             self.hurt_on_foot(outcome.hurt_points)?;
         }
@@ -2799,7 +2799,6 @@ impl App {
         // bag. Clear only after the qualified candidate and writes commit.
         self.carried_bag = Default::default();
         if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier);}
-        self.shared_bikes_ui.reset();
         self.shared_bikes_budget_attempt=None;
         self.retired_motion = None;
         if let Some(people) = &mut self.people_visuals {
@@ -4081,7 +4080,7 @@ impl App {
                     native_player_vehicle::ExitCause::ControllerFall(fall),
                 )
                 .map_err(|e| anyhow::anyhow!("cycle fall: {e:?}"))?;
-            native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
+            native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,outcome.vehicle,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet)?;
             if outcome.hurt_points > 0. {
                 self.hurt_on_foot(outcome.hurt_points)?;
             }
@@ -4609,7 +4608,7 @@ impl App {
                         if let Some(inspector)=self.police.inspector.as_mut(){inspector.cancel_trip();}self.native_follow.reset().map_err(|_|NetworkError::Invalid("aircraft bus camera reset"))?;self.eye_camera=Default::default();},
                         Action::ClearBoat{active}=>{if active{self.boats.owner.as_mut().ok_or(NetworkError::Invalid("aircraft boat owner"))?.leave();}},
                         Action::HelicopterToWalker(t)=>{let game=host.game_mut();[game.walker.x,game.walker.y]=[t.east,t.north];game.walker.end_flight();game.walker.z=0.;game.walker.perch=0.;game.walker_support.place(&world,t.east,t.north,t.level.unwrap_or(0));game.walker_support.height=Some(t.height);},Action::ClearHelicopter=>clear_air=true,Action::SyncWalker=>{},
-                        Action::ExitCar=>{host.base.arrest_cancel(motion,permit.as_mut()).map_err(|_|NetworkError::Invalid("aircraft real boarding cancel"))?;if host.game().driving{let receipt=host.base.arrest_leave(motion,&world,None,permit.as_mut()).map_err(|_|NetworkError::Invalid("aircraft actual car exit"))?;if let native_motion::Key::City(id)=receipt.key{native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,id,motion,self.progress.clock.t,host.game().elapsed,&mut self.progress.wallet).map_err(|_|NetworkError::Invalid("aircraft rental return"))?;}
+                        Action::ExitCar=>{host.base.arrest_cancel(motion,permit.as_mut()).map_err(|_|NetworkError::Invalid("aircraft real boarding cancel"))?;if host.game().driving{let receipt=host.base.arrest_leave(motion,&world,None,permit.as_mut()).map_err(|_|NetworkError::Invalid("aircraft actual car exit"))?;if let native_motion::Key::City(id)=receipt.key{native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,id,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet).map_err(|_|NetworkError::Invalid("aircraft rental return"))?;}
                         if let Some(outcome)=receipt.outcome{outcome.after_hurt(host.game_mut());}}},
                         Action::ShowWalker|Action::ShowWastedBanner=>{},Action::Knock{east,north}=>host.game_mut().walker.knock(east,north),Action::Down(t)=>host.game_mut().walker.down=t,Action::ResetInspector{active}=>{if active{self.police.inspector.as_mut().ok_or(NetworkError::Invalid("aircraft inspector owner"))?.wasted();}},Action::ClearInspectorOwed=>{if let Some(i)=self.police.inspector.as_mut(){i.core.owed=0.;}},Action::PoliceForgive{live}=>{if live{host.police.as_deref_mut().ok_or(NetworkError::Invalid("aircraft Police owner"))?.forgive()?;}},_=>return Err(NetworkError::Invalid("aircraft unqualified recovery activity")),
                     }Ok(())
@@ -4668,7 +4667,7 @@ impl App {
                     let mut effects=policy_fire.borrow_mut();let(sources,fires)=&mut*effects;
                     if let(Some(sources),Some(fires))=(sources.as_deref_mut(),fires.as_deref_mut()){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
                 });
-                let mut transitions=native_police_main::Transitions{retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
+                let mut transitions=native_police_main::Transitions{retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.ticket_notice,book_lang:self.pause_menu.status().language,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
                 police.update(native_police::Frame{epoch:self.scene_epoch,guns:phase.guns,mass:&mut|effect,car|{
                     #[cfg(feature="rapier-physics")]
                     if self.options.rapier_r2{return policy_physics.borrow_mut().r2_police_mass(effect,car).map_err(|error|{tracing::error!(%error,"actual same-body roadblock mass");sop_core::network::NetworkError::Invalid("Source roadblock finite mass transition")});}
@@ -4738,7 +4737,7 @@ impl App {
                                             host.arrest_cancel(motion,permit.as_mut()).map_err(|_|NetworkError::Invalid("shot actual boarding cancellation"))?;
                                             if host.game().driving {
                                                 let receipt=host.arrest_leave(motion,&world,None,permit.as_mut()).map_err(|_|NetworkError::Invalid("shot actual ordinary car exit"))?;
-                                                if let native_motion::Key::City(id)=receipt.key{native_shared_bikes_host::left(transitions.book,transitions.book_ui,id,motion,self.progress.clock.t,host.game().elapsed,&mut self.progress.wallet).map_err(|_|NetworkError::Invalid("shot actual rental leave"))?;}
+                                                if let native_motion::Key::City(id)=receipt.key{native_shared_bikes_host::left(transitions.book,transitions.book_ui,id,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet).map_err(|_|NetworkError::Invalid("shot actual rental leave"))?;}
                                                 if let Some(outcome)=receipt.outcome{*transitions.camera_shake=transitions.camera_shake.max(outcome.shake);outcome.after_hurt(host.game_mut());}
                                             }
                                         }
@@ -5380,7 +5379,7 @@ impl App {
                     native_player_vehicle::ExitCause::ContactThrow,
                 )
                 .map_err(|e| anyhow::anyhow!("cycle contact throw: {e:?}"))?;
-            native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
+            native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,outcome.vehicle,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet)?;
             Some(outcome)
         }else{None};
         let arrest_active=self.police.active();
@@ -5388,7 +5387,7 @@ impl App {
         let mut base_bodies=self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
         let mut left_car=false;
-        let mut hurt_player = |points:f64,
+        let mut hurt_player = |notice:&mut native_ticket_notice::TicketNotice,points:f64,
             bodies:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,
             crowd:Option<&mut native_crowd::NativeCrowd>,traffic:&mut native_traffic::NativeTraffic,
             motion:&mut native_motion::NativeMotion,physics:&mut native_physics_main::State,
@@ -5407,7 +5406,7 @@ impl App {
                     bodies.base.arrest_cancel(motion,None).map_err(|e|anyhow::anyhow!("recovery boarding cancel {e:?}"))?;
                     let receipt=bodies.base.arrest_leave(motion,&world,None,None).map_err(|e|anyhow::anyhow!("recovery car exit {e:?}"))?;
                     if let native_motion::Key::City(id)=receipt.key {
-                        native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,id,motion,self.progress.clock.t,bodies.game().elapsed,&mut self.progress.wallet)?;
+                        native_shared_bikes_host::left(&mut self.shared_bikes,notice,id,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet)?;
                     }
                     sources.as_deref_mut().context("driver recovery fire sources")?.player_left(receipt.key)?;
                     left_car=true;
@@ -5441,7 +5440,7 @@ impl App {
         };
         if let Some(outcome)=thrown{
             if outcome.hurt_points>0. {
-                hurt_player(outcome.hurt_points,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
+                hurt_player(&mut self.ticket_notice,outcome.hurt_points,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
             }
             self.camera_shake = self.camera_shake.max(outcome.shake);
             outcome.after_hurt(bodies.game_mut());
@@ -5455,7 +5454,7 @@ impl App {
                 let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),Some(traffic),bodies.game_mut(),&mut random)?;
                 self.r2_person_stamp=Some(stamp);
                 if hurt>0.{
-                    hurt_player(hurt,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
+                    hurt_player(&mut self.ticket_notice,hurt,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
                     self.camera_shake=self.camera_shake.max(0.6);
                 }
             }
@@ -5484,7 +5483,7 @@ impl App {
             for event in contacts.events() {
                 match *event {
                     native_person_contacts::Event::PlayerHurt { points } => {
-                        hurt_player(points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
+                        hurt_player(&mut self.ticket_notice,points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
                     }
                     native_person_contacts::Event::Shake { amount } => self.camera_shake = amount,
                     native_person_contacts::Event::PersonCrash {
@@ -5552,7 +5551,7 @@ impl App {
                 let mut events=native_fire_callbacks::Events{notice:&mut self.ticket_notice,lang:self.pause_menu.status().language,missions:self.missions.as_ref(),parked:self.parking.live.as_deref_mut(),player_air:self.player_air.owner.as_deref_mut(),cannon:self.fire.cannon.jet,epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.visibility_loss,physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
                 if fires.update(self.scene_epoch,stamp,dt,centre,radius+40.,&mut events,&mut random)? { break true; }
                 let Some(points)=fires.take_injury(self.scene_epoch,stamp)? else {break false;};
-                hurt_player(points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),
+                hurt_player(&mut self.ticket_notice,points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),
                     self.missions.as_mut(),self.parking.live.as_deref_mut(),Some(fires),Some(sources),&mut random)?;
             }};
             if left_car {self.controlled_appearance=None;self.foreground_bodies=None;}
@@ -5628,7 +5627,7 @@ impl App {
                         let mut pictures=native_shared_bikes_ready::Pictures{renderer:Some(&gpu.renderer),assets:&source.assets,model:&mvp.avatar};
                         let before=book.event_sequence();
                         let result=book.on_city_life(life,&mvp.world.index,&stream.navigation,&stream.coverage,&world,&bodies,motion,&mut self.progress.wallet,random,protected,&mut pictures);
-                        if book.event_sequence()!=before{self.shared_bikes_ui.observe(book.events(),bodies.game().elapsed).map_err(|_|sop_core::network::NetworkError::Invalid("actual bike notice receipt"))?;}
+                        if book.event_sequence()!=before{self.ticket_notice.bike_events(book,self.pause_menu.status().language).map_err(|_|sop_core::network::NetworkError::Invalid("actual bike notice receipt"))?;}
                         result.map_err(|error|{tracing::error!(%error,"shared-bike maintenance failed");sop_core::network::NetworkError::Invalid("actual shared-bike maintenance")})?;
                     }Ok(true)
                 };
@@ -10182,14 +10181,10 @@ impl App {
                     None => Radio::Off,
                 },
             };
-            let notice=match self.shared_bikes_ui.line(self.shared_bikes.as_deref(),self.pause_menu.status().language,g.elapsed){
-                Ok(line)=>line,
-                Err(error)=>{self.shared_bikes_error=Some(format!("shared-bike notice: {error:?}"));None}
-            };
             let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
             let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
             let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),touch_hints));
-            let notice=fire_notice.or(notice).or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed)).or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language));
+            let notice=fire_notice.or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed)).or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language));
             if self.game_hud.stations().is_some_and(|s|Some(s.owner)!=radio_car ||
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
                 self.game_hud.show_stations(None);
@@ -14153,7 +14148,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         shared_bikes_error:None,
         shared_bikes_cancel:Arc::new(std::sync::atomic::AtomicBool::new(false)),
         shared_bikes_budget_attempt:None,
-        shared_bikes_ui:Default::default(),
         missions: None,
         mission_portraits:Default::default(),
         mission_progress: None,

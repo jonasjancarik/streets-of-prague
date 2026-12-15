@@ -1,5 +1,5 @@
-//! Source main.ts bike notices/cs.ts text; display only. Expiry reads Game.elapsed
-//! (2.6s ordinary/3.5s alert), never a second billing/population clock.
+//! Format at the Source event, before a later return or fee can replace it.
+use crate::native_banner::TicketNotice;
 use crate::native_shared_bikes::{Event, NativeSharedBikes};
 use sop_app::persistence::preferences::Lang;
 use std::fmt::{self, Write};
@@ -13,22 +13,6 @@ enum Notice {
 pub enum Error {
     Invalid,
     MissingRecord,
-}
-pub struct State {
-    notice: Option<Notice>,
-    since: f64,
-    lang: Option<Lang>,
-    line: String,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            notice: None,
-            since: 0.,
-            lang: None,
-            line: String::with_capacity(256),
-        }
-    }
 }
 struct Name<'a>(&'a str);
 impl fmt::Display for Name<'_> {
@@ -51,133 +35,115 @@ impl fmt::Display for Number {
         }
     }
 }
-impl State {
-    pub fn reset(&mut self) {
-        self.notice = None;
-        self.lang = None;
-        self.line.clear();
+impl TicketNotice {
+    pub(crate) fn bike_events(
+        &mut self,
+        owner: &NativeSharedBikes,
+        lang: Lang,
+    ) -> Result<(), Error> {
+        self.bike_receipts(owner, owner.events(), lang)
     }
-    /// Consume only immediately after the actual source mutation, not per draw.
-    pub fn observe(&mut self, events: &[Event], elapsed: f64) -> Result<(), Error> {
-        if !elapsed.is_finite() || elapsed < 0. {
-            return Err(Error::Invalid);
-        }
+
+    pub(crate) fn bike_receipts(
+        &mut self,
+        owner: &NativeSharedBikes,
+        events: &[Event],
+        lang: Lang,
+    ) -> Result<(), Error> {
         for event in events {
             let notice = match *event {
-                Event::Returned { done, .. } => Some(Notice::Returned(done)),
-                Event::Fee { done, taken, .. } => Some(Notice::Fee { done, taken }),
-                _ => None,
+                Event::Returned { done, .. } => Notice::Returned(done),
+                Event::Fee { done, taken, .. } => Notice::Fee { done, taken },
+                _ => continue,
             };
-            if let Some(notice) = notice {
-                self.notice = Some(notice);
-                self.since = elapsed;
-                self.lang = None
-            }
+            self.bike_message(notice, Some(owner), lang)?;
         }
         Ok(())
     }
-    pub fn unaffordable(&mut self, price: f64, elapsed: f64) -> Result<(), Error> {
-        if !price.is_finite() || price < 0. || !elapsed.is_finite() || elapsed < 0. {
+
+    pub(crate) fn unaffordable(&mut self, price: f64, lang: Lang) -> Result<(), Error> {
+        if !price.is_finite() || price < 0. {
             return Err(Error::Invalid);
         }
-        self.notice = Some(Notice::Unaffordable(price));
-        self.since = elapsed;
-        self.lang = None;
-        Ok(())
+        self.bike_message(Notice::Unaffordable(price), None, lang)
     }
-    pub fn line<'a>(
-        &'a mut self,
+
+    fn bike_message(
+        &mut self,
+        notice: Notice,
         owner: Option<&NativeSharedBikes>,
         lang: Lang,
-        elapsed: f64,
-    ) -> Result<Option<&'a str>, Error> {
-        let Some(notice) = self.notice else {
-            return Ok(None);
-        };
-        if !elapsed.is_finite() {
-            return Err(Error::Invalid);
-        }
-        if elapsed < self.since
-            || elapsed - self.since
-                > if matches!(notice, Notice::Fee { .. }) {
-                    3.5
+    ) -> Result<(), Error> {
+        let cs = lang == Lang::Cs;
+        match notice {
+            Notice::Unaffordable(price) => {
+                self.show("");
+                if cs {
+                    write!(
+                        self.text,
+                        "Nemáš dost peněz na kolo ({})",
+                        sop_core::money::kc(price, cs)
+                    )
+                    .unwrap()
                 } else {
-                    2.6
+                    write!(
+                        self.text,
+                        "Not enough money for a bike ({})",
+                        sop_core::money::kc(price, cs)
+                    )
+                    .unwrap()
                 }
-        {
-            self.reset();
-            return Ok(None);
-        }
-        if self.lang != Some(lang) {
-            let cs = lang == Lang::Cs;
-            self.line.clear();
-            match notice {
-                Notice::Unaffordable(price) => {
+            }
+            Notice::Returned(done) | Notice::Fee { done, .. } => {
+                let owner = owner.ok_or(Error::MissingRecord)?;
+                let rental = owner
+                    .rentals()
+                    .done()
+                    .get(done)
+                    .ok_or(Error::MissingRecord)?;
+                let name = Name(
+                    &owner
+                        .catalogue()
+                        .systems()
+                        .get(rental.system)
+                        .ok_or(Error::MissingRecord)?
+                        .name,
+                );
+                self.show("");
+                if let Notice::Fee { taken, .. } = notice {
+                    self.style = sop_render::car_environment::frame::titles::Banner::Alert;
+                    self.left = 3.5;
                     if cs {
-                        write!(self.line, "Nemáš dost peněz na kolo ({})", sop_core::money::kc(price,cs))
+                        write!(
+                            self.text,
+                            "Kolo {name} zůstalo mimo stanici: poplatek {}",
+                            sop_core::money::kc(taken, cs)
+                        )
+                        .unwrap()
+                    } else {
+                        write!(
+                            self.text,
+                            "You left the {name} bike outside a station: fee {}",
+                            sop_core::money::kc(taken, cs)
+                        )
+                        .unwrap()
+                    }
+                } else {
+                    let minutes = Number(sop_core::money::js_round(rental.seconds / 60.).max(1.));
+                    let paid = sop_core::money::kc(rental.paid, cs);
+                    if cs {
+                        write!(self.text, "{name}: vráceno po {minutes} min, celkem {paid}")
                             .unwrap()
                     } else {
                         write!(
-                            self.line,
-                            "Not enough money for a bike ({})",
-                            sop_core::money::kc(price,cs)
+                            self.text,
+                            "{name}: returned after {minutes} min, {paid} in all"
                         )
                         .unwrap()
                     }
                 }
-                Notice::Returned(done) | Notice::Fee { done, .. } => {
-                    let owner = owner.ok_or(Error::MissingRecord)?;
-                    let rental = owner
-                        .rentals()
-                        .done()
-                        .get(done)
-                        .ok_or(Error::MissingRecord)?;
-                    let name = Name(
-                        &owner
-                            .catalogue()
-                            .systems()
-                            .get(rental.system)
-                            .ok_or(Error::MissingRecord)?
-                            .name,
-                    );
-                    if let Notice::Fee { taken, .. } = notice {
-                        if cs {
-                            write!(
-                                self.line,
-                                "Kolo {name} zůstalo mimo stanici: poplatek {}",
-                                sop_core::money::kc(taken,cs)
-                            )
-                            .unwrap()
-                        } else {
-                            write!(
-                                self.line,
-                                "You left the {name} bike outside a station: fee {}",
-                                sop_core::money::kc(taken,cs)
-                            )
-                            .unwrap()
-                        }
-                    } else {
-                        let minutes =
-                            Number(sop_core::money::js_round(rental.seconds / 60.).max(1.));
-                        let paid = sop_core::money::kc(rental.paid,cs);
-                        if cs {
-                            write!(
-                                self.line,
-                                "{name}: vráceno po {minutes} min, celkem {paid}"
-                            )
-                            .unwrap()
-                        } else {
-                            write!(
-                                self.line,
-                                "{name}: returned after {minutes} min, {paid} in all"
-                            )
-                            .unwrap()
-                        }
-                    }
-                }
             }
-            self.lang = Some(lang);
         }
-        Ok(Some(&self.line))
+        Ok(())
     }
 }

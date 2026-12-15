@@ -107,11 +107,11 @@ impl App {
 }
 pub(super) fn left(
     book: &mut Option<Box<native_shared_bikes::NativeSharedBikes>>,
-    ui: &mut native_shared_bikes_ui::State,
+    ui: &mut native_ticket_notice::TicketNotice,
     key: sop_core::city_identity::CityActorId,
     motion: &mut native_motion::NativeMotion,
     clock: f64,
-    elapsed: f64,
+    language: sop_app::persistence::preferences::Lang,
     wallet: &mut sop_core::money::Wallet,
 ) -> Result<()> {
     let body = motion
@@ -127,7 +127,7 @@ pub(super) fn left(
         let before = book.event_sequence();
         let result = book.leave(key, &mut body.car, clock, wallet);
         if book.event_sequence() != before {
-            ui.observe(book.events(), elapsed)
+            ui.bike_events(book, language)
                 .map_err(|e| anyhow::anyhow!("shared-bike notice: {e:?}"))?;
         }
         result?;
