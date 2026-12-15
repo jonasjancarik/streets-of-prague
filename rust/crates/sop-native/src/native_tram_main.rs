@@ -477,11 +477,7 @@ impl App {
         let (Some(stream), Some(mvp)) = (&self.streaming, &self.mvp) else {
             return Ok(false);
         };
-        let at = if self.game.driving {
-            [self.game.car.x, self.game.car.y]
-        } else {
-            [self.game.walker.x, self.game.walker.y]
-        };
+        let at = crate::native_traffic::population_point(&self.game, self.player_air.current().map(|(_,air)|air.point));
         stream.coverage.around(at, 330., &mut self.city_nearby)?;
         if self.traffic_signals.source().is_none()
             || stream.navigation.near(&self.city_nearby).is_err()

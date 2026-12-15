@@ -609,11 +609,7 @@ impl App {
                 hold!("actual_car_consumer");
             }
             let stream = self.streaming.as_ref().context("R2 graph source absent")?;
-            let at = if self.game.driving {
-                [self.game.car.x, self.game.car.y]
-            } else {
-                [self.game.walker.x, self.game.walker.y]
-            };
+            let at = crate::native_traffic::population_point(&self.game, self.player_air.current().map(|(_,air)|air.point));
             stream.coverage.around(at, 330., &mut self.city_nearby)?;
             if stream.navigation.near(&self.city_nearby).is_err() {
                 hold!("actual_car_graph");

@@ -360,7 +360,7 @@ impl NativeTraffic {
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64,&mut NativeTraffic)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,before_life:&mut Option<&mut BeforeLifeFn<'_>>)->Result<bool,NetworkError>{
-        let g = frame.game;
+        let player = frame.actor();
         // A resource/readiness-interrupted batch resumes its remaining attempts.
         // Population timers freeze while interrupted; real admitted cars still move.
         if self.batch.is_some() {
@@ -374,14 +374,14 @@ impl NativeTraffic {
                 // Preflight immutable receipts before any irreversible life callback.
                 // A waiting poll cannot replay retirements or sample an empty graph.
                 #[cfg(not(target_arch="wasm32"))]
-                let country = if let Candidates::City(_, share) = &mut frame.edges {
+                let country = if let Candidates::City(_, share, _) = &mut frame.edges {
                     let Some(value) = share()? else { return Ok(false); };
                     value
                 } else { 1. };
                 let life=CityLife{sequence:self.steps,clock:frame.clock};
                 #[cfg(not(target_arch="wasm32"))]
                 if let Some(callback) = on_bus_refill.as_deref_mut() {
-                    let [x, y] = actor(g);
+                    let [x, y] = player;
                     let mut avoid = |px, py| {
                         (frame.offscreen)(px, py)
                             && sop_core::buses::life_spot(world, [x, y], [px, py], 25.)
@@ -405,7 +405,7 @@ impl NativeTraffic {
                 let used=self.external_bodies.len()+self.traffic.agents().len();let available=1024usize.saturating_sub(used);
                 if let Some(before)=before_life.as_deref_mut()&& !before(&life,&mut self.traffic,random,available)?{return Ok(false);}
                 self.population_before_life=false;
-                let [x, y] = actor(g);
+                let [x, y] = player;
                 self.retire.clear();
                 for a in self.traffic.agents() {
                     if held(&self.held_mask, a.vehicle().id())&&(!self.bus_navigation.as_ref().is_some_and(|b|b.holds(a.vehicle().id()))||!traffic_footprint_ready(world,&a.vehicle().car)) {
@@ -496,10 +496,10 @@ impl NativeTraffic {
 }
 
 impl NativeTraffic{
- fn run_bus_refill(&mut self,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,receipt:&mut Receipt,callback:&mut Option<&mut BusRefillFn<'_>>)->Result<bool,NetworkError>{
+ pub(super) fn run_bus_refill(&mut self,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,receipt:&mut Receipt,callback:&mut Option<&mut BusRefillFn<'_>>)->Result<bool,NetworkError>{
   let callback=callback.as_mut().ok_or(NetworkError::Invalid("pending bus refill needs its actual consumer"))?;
   if self.events.len()==self.limits.events{return Err(NetworkError::Limit("bus refill native event capacity"));}
-  let at=actor(frame.game);
+  let at=frame.actor();
   let mut avoid=|px,py| (frame.offscreen)(px,py) && sop_core::buses::life_spot(world,at,[px,py],40.);
   let protected=self.mounted_riders()+self.external_bodies.iter().filter(|b|b.mounted_rider).count();
   #[cfg(target_arch="wasm32")]

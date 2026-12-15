@@ -97,7 +97,7 @@ pub enum Candidates<'a> {
     /// The life demand query is distinct from the ordered spawn sampler.
     #[cfg(not(target_arch="wasm32"))]
     City(&'a mut dyn FnMut() -> Result<Vec<Arc<DriveEdge>>, NetworkError>,
-         &'a mut dyn FnMut() -> Result<Option<f64>, NetworkError>),
+         &'a mut dyn FnMut() -> Result<Option<f64>, NetworkError>, Option<[f64; 2]>),
 }
 impl Candidates<'_> {
     fn load(&mut self, cap: usize) -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
@@ -110,7 +110,7 @@ impl Candidates<'_> {
             }
             Self::Query(query) => query()?,
             #[cfg(not(target_arch="wasm32"))]
-            Self::City(query, _) => query()?,
+            Self::City(query, _, _) => query()?,
         };
         if values.len() > cap || values.capacity() > cap {
             return Err(NetworkError::Limit("native traffic candidate references"));
@@ -127,6 +127,18 @@ pub struct Frame<'a> {
     pub edges: Candidates<'a>,
     pub offscreen: &'a mut dyn FnMut(f64, f64) -> bool,
     pub profile: Profile,
+}
+impl Frame<'_> {
+    /// Source px/py follows the aircraft while piloting. Never move the
+    /// inactive walker to satisfy a ground check or a population query.
+    fn actor(&self) -> [f64; 2] {
+        let air = match &self.edges {
+            #[cfg(not(target_arch="wasm32"))]
+            Candidates::City(_, _, point) => *point,
+            _ => None,
+        };
+        population_point(self.game, air)
+    }
 }
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -1755,7 +1767,7 @@ impl NativeTraffic {
             });
         }
         if if hosts.is_some() {
-            let p = actor(frame.game);
+            let p = frame.actor();
             !world.ready(p[0], p[1])
         } else {
             !foreground_ready(world, frame.game)
@@ -2107,7 +2119,7 @@ impl NativeTraffic {
         };
         let [x, y] = match (&frame.edges, &batch.kind) {
             (Candidates::Constructor(_, at), BatchKind::Initial) => *at,
-            _ => actor(frame.game),
+            _ => frame.actor(),
         };
         // main.ts builds one weighted sampler per uninterrupted initial or
         // refill loop. Never carry a spent sampler into another live frame:
@@ -2475,9 +2487,11 @@ pub(crate) fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bo
     }
     true
 }
-fn actor(g: &Game) -> [f64; 2] {
+pub(crate) fn population_point(g: &Game, air: Option<[f64; 2]>) -> [f64; 2] {
     if g.driving {
         [g.car.x, g.car.y]
+    } else if let Some(point) = air {
+        point
     } else {
         [g.walker.x, g.walker.y]
     }
@@ -2733,6 +2747,49 @@ mod presentation_tests {
 
     #[test]
     #[cfg(not(target_arch="wasm32"))]
+    fn flight_life_and_bus_refill_use_the_aircraft_without_moving_the_walker() {
+        let graph=DriveGraph::default();
+        let ids=CityIds::new(graph.budget(),1024).unwrap();
+        let mut traffic=NativeTraffic::new(&graph,ids,Default::default()).unwrap();
+        traffic.spawn_t=1.;
+        let mut game=Game::default();
+        game.driving=false;
+        let foot=population_point(&game,None);
+        let pilot=[foot[0]+900.,foot[1]+600.];
+        let mut frame=Frame{
+            game:&game,dt:0.1,clock:0.,
+            density:Density{graphics:1.,country:1.,quiet:false},
+            edges:Candidates::City(&mut||panic!("no ordinary spawn"),&mut||Ok(Some(1.)),Some(pilot)),
+            offscreen:&mut|_,_|true,profile:Profile::NativeKnownActors,
+        };
+        let calls=Cell::new(0);
+        let mut dispatch=|_:&mut Traffic,_:&mut dyn FnMut()->f64,avoid:&mut dyn FnMut(f64,f64)->bool,_:usize,phase:Option<(&CityLife,[f64;2])>| {
+            let minimum=if let Some((_,at))=phase {
+                assert_eq!(at,pilot);
+                25.
+            } else {40.};
+            assert!(!avoid(foot[0]+70.,foot[1]));
+            assert!(!avoid(pilot[0]+minimum,pilot[1]));
+            assert!(avoid(pilot[0]+minimum+1.,pilot[1]));
+            assert!(!avoid(pilot[0]+330.,pilot[1]));
+            calls.set(calls.get()+1);
+            Ok(BusRefill::Complete(None))
+        };
+        let mut callback:Option<&mut BusRefillFn<'_>>=Some(&mut dispatch);
+        let mut rng=||panic!("unexpected draw");
+        let world=GroundProbe::default();
+        assert!(traffic.advance_population_polling(
+            &graph,&world,&mut frame,&mut rng,&mut Readiness::Legacy(&mut|_|true),&mut Receipt::default(),
+            &mut|_,_,_|Ok(true),&mut callback,&mut|_|panic!("no vehicles"),&mut None,
+        ).unwrap());
+        assert!(traffic.run_bus_refill(&world,&mut frame,&mut rng,&mut Receipt::default(),&mut callback).unwrap());
+        assert_eq!(calls.get(),2);
+        frame.edges=Candidates::Ready(&[]);
+        assert_eq!(frame.actor(),foot);
+    }
+
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
     fn street_share_waits_before_life_and_stays_fixed_between_rounds() {
         let graph=DriveGraph::default();
         let ids=CityIds::new(graph.budget(),1024).unwrap();
@@ -2749,7 +2806,7 @@ mod presentation_tests {
         let mut frame=Frame{
             game:&game,dt:0.1,clock:0.,
             density:Density{graphics:40./f64::from(traffic::traffic_wanted(0.).unwrap()),country:1.,quiet:false},
-            edges:Candidates::City(&mut||panic!("spawn not due"),&mut share),
+            edges:Candidates::City(&mut||panic!("spawn not due"),&mut share,None),
             offscreen:&mut|_,_|false,profile:Profile::NativeKnownActors,
         };
         let mut poll=|owner:&mut NativeTraffic|owner.advance_population_polling(

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R702 Follow the pilot through traffic and defer bus road copies until selection (16 Dec 2026)
+
+Source main.ts px/py follows the aircraft. Native queried streets around the helicopter but still measured traffic life and spawn distances from the inactive walker. Correct the controller, scheduled and ordinary buses, recycling, tram and R2 graph readiness, shared-bike life, bag updates and optional streaming priorities without moving either actor. The bus host preflights the same 128-tile scratch and candidate limits before callbacks but copies roads only for actual fresh selection. Existing wasm borrowed roads stay intact.
+
+Initial shared API mismatch and synthetic 10 m tile limit failure corrected. The fixture verifies the original oversized query fails and both fixture roads pass at local scale. Strict native and wasm passed, 32 focused and 82 overlapping bridge cases passed including the 25/40/330 m pilot boundaries. One separate timetable test ignored. Live cross-city flight, landing and matched timing remain open.
+
 ## R701 Skip lighting work for transparent rain, snow and mist (16 Dec 2026)
 
 Source webgpu/weather.ts uses step(seed.w, amount). Reject only whole streaks or flakes strictly above that amount before drift, shelter and lamp reads. At amount 0.25 the existing street bank avoids those calculations on 5212/7000 rain vertices or 11406/15000 snow vertices. No seed, count, order or visible threshold change. Default mist shares the lamp lookup with volumes. Both skip lamp work at exactly zero optical contribution.

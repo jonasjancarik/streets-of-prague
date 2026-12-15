@@ -646,12 +646,7 @@ impl NativeSharedBikes {
         protected_ids: Result<usize, Error>,
         ready: &mut impl StockReady,
     ) -> Result<(), Error> {
-        let g = hosts.game();
-        let me = if g.driving {
-            [g.car.x, g.car.y]
-        } else {
-            [g.walker.x, g.walker.y]
-        };
+        let me = crate::native_traffic::population_point(hosts.game(), hosts.player_air().map(|(_,p)|p));
         // Source removes far loose members before charge. Retain genuine
         // removal values until update/fee; no failed lookup becomes a witness.
         if !preluded { self.gone.clear(); }

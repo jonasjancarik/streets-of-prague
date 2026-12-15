@@ -267,6 +267,22 @@ impl Navigation {
         nearby: &mut NearbyTiles,
     ) -> Result<Vec<std::sync::Arc<sop_core::network::DriveEdge>>, sop_core::network::NetworkError> {
         use sop_core::network::NetworkError;
+        let count = self.preflight_traffic_edges(coverage, at, radius, nearby)?;
+        let mut edges = Vec::new();
+        edges
+            .try_reserve_exact(count)
+            .map_err(|_| NetworkError::Limit("traffic candidate allocation"))?;
+        for &(_, tile) in nearby.entries() {
+            edges.extend(self.receipt(tile).unwrap().0.edges().iter().cloned());
+        }
+        Ok(edges)
+    }
+    /// Keep the receipt and allocation limits before any population callback,
+    /// without copying every road when no sampler is due.
+    pub fn preflight_traffic_edges(
+        &self, coverage: &Coverage, at: [f64; 2], radius: f64, nearby: &mut NearbyTiles,
+    ) -> Result<usize, sop_core::network::NetworkError> {
+        use sop_core::network::NetworkError;
         coverage
             .around(at, radius, nearby)
             .map_err(|_| NetworkError::Limit("traffic nearby tiles"))?;
@@ -279,14 +295,7 @@ impl Navigation {
                 .filter(|&n| n <= self.drive.budget().limits().candidates)
                 .ok_or(NetworkError::Limit("traffic candidate references"))?;
         }
-        let mut edges = Vec::new();
-        edges
-            .try_reserve_exact(count)
-            .map_err(|_| NetworkError::Limit("traffic candidate allocation"))?;
-        for &(_, tile) in nearby.entries() {
-            edges.extend(self.receipt(tile).unwrap().0.edges().iter().cloned());
-        }
-        Ok(edges)
+        Ok(count)
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -1064,6 +1073,36 @@ pub(crate) mod tests {
         assert!(nav.receipts.is_empty());
         nav.install_next(&cache);
         assert_eq!(nav.receipts.len(), 1);
+    }
+    #[test]
+    fn bus_preflight_validates_the_same_roads_without_retaining_edges() {
+        let index = payload(TileId(0,0),false).world.index.clone();
+        let coverage = Coverage::new(&index);
+        let mut nearby = NearbyTiles::new(128).unwrap();
+        let mut cache = cache();
+        cache.reconcile([demand(0),demand(1)]).unwrap();
+        let mut nav = Navigation::default();
+        for ticket in cache.requests() {
+            cache.finish(ticket,Ok((payload(ticket.tile,false),1)));
+            nav.queue(ticket);
+            nav.install_next(&cache);
+        }
+        let at = [5.,5.];
+        let first = &nav.drive.edges()[0];
+        let refs = Arc::strong_count(first);
+        // This two-tile fixture uses 10 m tiles. Preserve the 128-entry
+        // coverage guard before testing both streets at its own scale.
+        assert!(nav.preflight_traffic_edges(&coverage,at,330.,&mut nearby).is_err());
+        let count = nav.preflight_traffic_edges(&coverage,at,10.,&mut nearby).unwrap();
+        assert_eq!(Arc::strong_count(first),refs);
+        let edges = nav.traffic_edges_within(&coverage,at,10.,&mut nearby).unwrap();
+        assert_eq!(edges.len(),count);
+        assert!(count>=2);
+        assert!(Arc::strong_count(first)>refs);
+        drop(edges);
+        assert_eq!(Arc::strong_count(first),refs);
+        for ticket in cache.reconcile([]).unwrap() { nav.retire(ticket); }
+        assert!(nav.preflight_traffic_edges(&coverage,at,10.,&mut nearby).is_err());
     }
     #[test]
     fn minimap_reads_only_known_receipts_without_retaining_edges() {

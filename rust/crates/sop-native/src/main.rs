@@ -4987,6 +4987,7 @@ impl App {
         // Sample actual occupancy after aircraft effects. A pilot has no
         // second obstacle on foot. A released walker is visible at flight height.
         traffic.set_standing_passenger(self.funicular.active()||self.ferries.active()||self.boats.active()||self.player_air.active());
+        let mut flight_share = || native_country::traffic(stream, at);
         let mut frame = native_traffic::Frame {
             game: bodies.game(),
             dt,
@@ -4998,6 +4999,7 @@ impl App {
             },
             edges: match &initial_edges {
                 Some(edges) => native_traffic::Candidates::Ready(edges),
+                None if bodies.player_air().is_some() => native_traffic::Candidates::City(&mut query,&mut flight_share,Some(at)),
                 None => native_traffic::Candidates::Query(&mut query),
             },
             offscreen: &mut offscreen,
@@ -5650,7 +5652,7 @@ impl App {
             let mut share=||native_country::traffic(stream,at);
             let mut post_frame=native_traffic::Frame {game:bodies.game(),dt,clock:self.progress.clock.t,
                 density:native_traffic::Density{graphics:if self.options.traffic{self.population_quality.traffic}else{0.},country:1.,quiet:false},
-                edges:native_traffic::Candidates::City(&mut query,&mut share),offscreen:&mut offscreen,
+                edges:native_traffic::Candidates::City(&mut query,&mut share,bodies.player_air().map(|(_,point)|point)),offscreen:&mut offscreen,
                 profile:native_traffic::Profile::NativeKnownActors};
             let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:self.city_crowd.as_mut().map_or(0,|c|c.shared_rider_admission(self.options.stop_waiting||self.options.trams,self.options.buses||self.options.trams,traffic.mounted_riders()+motion.mounted_riders()))};
             let life_physics=std::cell::RefCell::new(&mut self.physics);
@@ -5702,7 +5704,7 @@ impl App {
                     .map_err(|error|{tracing::error!(%error,"actual pavement departure");sop_core::network::NetworkError::Invalid("actual pavement departure")})
             };
             let pending=if let Some(bus)=&mut self.bus_service.owner {
-                let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;
+                bus.preflight_refill(&stream.navigation,&stream.coverage,at)?;
                 let mut refill = |t: &mut sop_core::traffic::Traffic, rng: &mut dyn FnMut()->f64,
                     avoid: &mut dyn FnMut(f64,f64)->bool, protected: usize,
                     phase: Option<(&native_traffic::CityLife, [f64; 2])>| {
@@ -5713,7 +5715,7 @@ impl App {
                             t, &stream.navigation, &stream.coverage, &world, &gpu.renderer, rng, avoid, protected)
                     } else {
                         bus.refill(t, &stream.navigation, &stream.coverage, &world, &gpu.renderer,
-                            &edges, rng, avoid, protected)
+                            at, rng, avoid, protected)
                     };
                     result.map_err(|error| {
                         tracing::error!(%error, "actual source bus dispatch");

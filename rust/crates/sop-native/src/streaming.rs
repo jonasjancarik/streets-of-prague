@@ -999,10 +999,10 @@ impl Streaming {
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
-        self.dispatch_world_tiles(game,Some(physics),runtime,proxy,0,true)
+        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),Some(physics),runtime,proxy,0,true)
     }
 
-    fn dispatch_world_tiles(&mut self,game:&sop_core::play::Game,
+    fn dispatch_world_tiles(&mut self,player:[f64;2],
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>,external:usize,cold:bool)->Result<()> {
         // Only typed retained-capacity failures are automatically requeued.
@@ -1124,7 +1124,6 @@ impl Streaming {
             let mut prepared=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket)).and_then(Option::take);
             // No change to demand, Scene admission or the order of the funded jobs.
             // Retain the same IR a later mandatory replacement would have to rebuild.
-            let player=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
             let centre=[(f64::from(ticket.tile.0)+0.5)*index.tile-index.origin[0],
                         (f64::from(ticket.tile.1)+0.5)*index.tile-index.origin[1]];
             let warm=donor.is_none() && !capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
@@ -1678,13 +1677,13 @@ impl Streaming {
             self.start_foot_shade(renderer, runtime, proxy, external, Some(ticket))?;
             external += self.shades.pending_jobs();
         }
-        self.dispatch_world_tiles(game,physics.as_deref(),runtime,proxy,external,false)?;
+        let point = crate::native_traffic::population_point(game, options.player_air.map(|(_,air)|air.point));
+        self.dispatch_world_tiles(point,physics.as_deref(),runtime,proxy,external,false)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");
         // Give the player's actual water page the first idle optional cook.
         // Subsequent planners see the normal pending job and worker credit.
-        let point = if game.driving { [game.car.x, game.car.y] } else { [game.walker.x, game.walker.y] };
         let home = self.coverage.at(point);
         if external==0 && !self.memory.pressure()
             && let Some(page)=home.and_then(|tile|self.cache.resident(tile))

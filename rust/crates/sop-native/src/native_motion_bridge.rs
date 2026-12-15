@@ -1116,12 +1116,8 @@ impl NativeMotionBridge {
         let result = if receipt.updated {
             self.skipped = None;
             if let Some((state, input)) = cycles {
-                let g = game.game();
-                let eye = if g.driving {
-                    [g.car.x, g.car.y]
-                } else {
-                    [g.walker.x, g.walker.y]
-                };
+                // main.ts updates dropped bags around px()/py(), including in flight.
+                let eye = crate::native_traffic::population_point(game.game(), game.player_air().map(|(_,p)|p));
                 let resume=self.contact_phase.is_some();
                 let retain=state.retains_external()||motion.external_contact_scope().is_some()||trams.as_ref().is_some_and(|frame|frame.rigid());
                 let step=if resume{state.resume_step(sequence,world,input)}else{state.begin_step(sequence,dt,eye,world,input)};

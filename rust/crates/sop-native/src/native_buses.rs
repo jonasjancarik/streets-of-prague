@@ -641,6 +641,12 @@ impl State {
             Err(e) => Err(e.into()),
         }
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn preflight_refill(&mut self, nav: &Navigation, coverage: &Coverage, at: [f64; 2]) -> Result<(), NetworkError> {
+        nav.preflight_traffic_edges(coverage, at, 330., &mut self.nearby)?;
+        Ok(())
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "Source refill phase, real world/renderer and protected identities"
@@ -652,7 +658,8 @@ impl State {
         coverage: &Coverage,
         world: &impl Ground,
         r: &Renderer,
-        edges: &[Arc<DriveEdge>],
+        #[cfg(not(target_arch="wasm32"))] at: [f64; 2],
+        #[cfg(target_arch="wasm32")] edges: &[Arc<DriveEdge>],
         random: &mut dyn FnMut() -> f64,
         avoid: &mut dyn FnMut(f64, f64) -> bool,
         protected: usize,
@@ -669,6 +676,10 @@ impl State {
                 self.hold = Some("bus_resource_preparing");
                 return Ok(BusRefill::Pending);
             }
+            // The browser supplies its existing borrowed edge bank. Native
+            // materializes the same validated order only for a fresh draw.
+            #[cfg(not(target_arch="wasm32"))]
+            let edges = &nav.traffic_edges(coverage, at, &mut self.nearby)?;
             if !self.select_random(t, &nav.drive, edges, random, avoid, Origin::Refill)? {
                 return Ok(BusRefill::Complete(None));
             }
