@@ -2357,7 +2357,7 @@ impl App {
             startup_player.publish_source_original(&mut game,&ids).map_err(|e|anyhow::anyhow!("Source Original membership: {e:?}"))?;
             native_startup_stock_main::prepare_starter(stock,&stream.navigation,&ids,&world,random)?
         }else{None};
-        if resume.needs_constructor(){
+        if source_startup || resume.needs_constructor(){
             let (_,random)=startup_random.as_mut().context("Source constructor choice requires actual streamed startup order")?;
             let budget=self.streaming.as_ref().context("Source constructor graph absent")?.navigation.drive.budget();
             resume.resolve_constructor(random,budget)?;

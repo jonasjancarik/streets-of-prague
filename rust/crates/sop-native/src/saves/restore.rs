@@ -23,6 +23,7 @@ pub struct Resume {
     pub remembered_station: super::radio::Remembered,
     cycle: Option<Box<super::cycle::Restored>>,
     four_wheel: Option<Box<super::four_wheel::Restored>>,
+    constructor_replayed: bool,
     constructor:Option<Box<super::constructor::Pending>>,
     constructor_choice:Option<super::constructor::Choice>,
     dents: Option<Box<sop_core::damage::DentState>>,
@@ -85,8 +86,8 @@ impl Resume {
             .filter(|v| *v != 0.)
             .map(|v| js_round(v).clamp(1., 365.));
         let coverage = Coverage::new(index);
-        // This host has no country provider. Available map-tile coverage is its
-        // actual world.hasAt boundary, not current transient cache residency.
+        // world.hasAt includes the host's configured countryside extent.
+        // Temporary tile residency must not change the loaded location.
         let target = if coverage.at(plan.target).is_some() {
             plan.target
         } else {
@@ -121,6 +122,7 @@ impl Resume {
             remembered_station,
             cycle,
             four_wheel,
+            constructor_replayed: false,
             constructor,constructor_choice:None,
             dents,
             season_day,weather_kind,weather_fixed,
@@ -137,7 +139,17 @@ impl Resume {
     }
     pub fn needs_constructor(&self)->bool{self.constructor.is_some()}
     pub fn resolve_constructor(&mut self,random:&mut sop_core::random::SessionRandom,budget:&sop_core::network::GraphBudget)->Result<()>{
-        if let Some(pending)=self.constructor.take(){let (car,choice)=pending.resolve(&self.data,self.target,self.plan.car_heading,random,budget)?;self.four_wheel=Some(Box::new(car));self.constructor_choice=Some(choice);}
+        if self.constructor_replayed { return Ok(()); }
+        if let Some(pending) = self.constructor.take() {
+            let (car, choice) = pending.resolve(&self.data, self.target, self.plan.car_heading, random, budget)?;
+            self.four_wheel = Some(Box::new(car));
+            self.constructor_choice = Some(choice);
+        } else if let Some(car) = self.four_wheel.as_ref().map(|v| &v.car)
+            .or_else(|| self.cycle.as_ref().map(|v| &v.car))
+        {
+            persistence::constructor::replay_resolved(car, random);
+        }
+        self.constructor_replayed = true;
         Ok(())
     }
     pub(super) fn take_constructor_choice(&mut self)->Option<super::constructor::Choice>{self.constructor_choice.take()}

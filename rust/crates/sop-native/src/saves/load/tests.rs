@@ -110,20 +110,33 @@ fn candidate_late_entry_failure_and_actual_write_failure_retain_live_scene_and_l
     let live_progress = progress();
     let game_before = serde_json::to_value(&live_game).unwrap();
     let progress_before = live_progress.snapshot();
-    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
+    let budget = sop_core::network::GraphBudget::new(Default::default());
+    let mut resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
     let target = resume.target;
-    let mut bad_fresh = Game::default();
-    bad_fresh.walker.down = 1.; // Actual source entry guard fails after typed progress application.
-    let error = prepare(resume, bad_fresh, progress(), target, &floor())
-        .err()
-        .unwrap();
-    assert_eq!(error.kind(), Kind::Unsupported);
-    assert_eq!(
-        store.get_item(&persistence::key("auto")).unwrap().unwrap(),
-        before
-    );
-    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
-    let mut candidate = prepare(resume, Game::default(), progress(), target, &floor()).unwrap();
+    resume.resolve_constructor(&mut Default::default(), &budget).unwrap();
+    let OwnedFourWheelPrepared { prepared: mut candidate, vehicle } =
+        prepare_owned_four_wheel(resume, Game::default(), progress(), target, &floor()).unwrap();
+    let ids = sop_core::city_identity::CityIds::new(&budget, 16).unwrap();
+    let motion = sop_app::road_motion::NativeMotion::with_graph(Default::default(), &budget).unwrap();
+    let city = sop_core::traffic::CityVehicle::from_restored_four_wheel(
+        &budget, &ids, vehicle.car, vehicle.support, &vehicle.paint,
+    ).unwrap();
+    let id = city.id();
+    let transfer = motion.reserve_control_return(city).map_err(|e| e.error).unwrap();
+    let mut player = sop_app::road_player::NativePlayerVehicle::default();
+    let look = sop_core::crowd::Look::SOURCE_SELF;
+    // Refuse the actual transfer until the original Hatch pose is ready.
+    let rejected = player.adopt_restored_four_wheel(
+        &mut candidate.game, transfer, &motion, &floor(), look,
+    ).unwrap_err();
+    assert_eq!(rejected.error, sop_app::road_player::Error::Unready);
+    assert!(!candidate.game.driving);
+    assert_eq!(store.get_item(&persistence::key("auto")).unwrap().unwrap(), before);
+    player.prepare_original(&mut candidate.game, &floor()).unwrap();
+    player.adopt_restored_four_wheel(
+        &mut candidate.game, rejected.transfer, &motion, &floor(), look,
+    ).map_err(|e| e.error).unwrap();
+    assert_eq!(player.city_id(), Some(id));
     assert!(candidate.had_car);
     assert!(candidate.game.driving, "source resume quick-seats");
     assert!(!candidate.game.boarding.active());
@@ -165,11 +178,18 @@ fn missing_io_and_native_admission_errors_have_typed_kinds_without_message_match
         read(&root, HAND, &index(), "#a03f3f").err().unwrap().kind(),
         Kind::Unsupported
     );
-    put(&mut store, HAND, &capture(&game()));
+    // A different original paint is legal for an owned vehicle. An
+    // unknown body still fails admission before any candidate is published.
+    let unknown = capture(&game()).patched([
+        SavePatch::set(&["car", "type"], json!("unlisted")),
+    ]).unwrap();
+    put(&mut store, HAND, &unknown);
     assert_eq!(
         read(&root, HAND, &index(), "#ffffff").err().unwrap().kind(),
         Kind::Unsupported
     );
+    put(&mut store, HAND, &capture(&game()));
+    assert!(read(&root, HAND, &index(), "#ffffff").unwrap().needs_constructor());
     let not_directory = root.join("not-a-profile");
     std::fs::write(&not_directory, b"owned fixture").unwrap();
     assert_eq!(

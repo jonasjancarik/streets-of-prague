@@ -7,7 +7,7 @@ use sop_app::persistence::SavePatch;
 use std::{path::PathBuf, sync::Arc};
 
 #[test]
-fn damaged_default_hatch_restores_owned_other_paint_without_reclassifying_original() {
+fn damaged_hatch_with_null_variant_refits_even_when_original_paint_matches() {
     let mut game = Game::default();
     game.driving = true;
     game.car = Car::new(1., -179., 0.7);
@@ -46,11 +46,13 @@ fn damaged_default_hatch_restores_owned_other_paint_without_reclassifying_origin
         .unwrap(),
     );
     let encoded = sop_app::persistence::encode(&data).unwrap();
-    let owned =
+    let mut owned =
         restore::Resume::from_data_for_paint(data.clone(), &index(), Some("#a03f3f")).unwrap();
     owned.qualify("#a03f3f").unwrap();
     assert_eq!(owned.owned_four_wheel_class(), Some(FourWheelClass::Hatch));
     let target = owned.target;
+    let budget = sop_core::network::GraphBudget::new(Default::default());
+    owned.resolve_constructor(&mut Default::default(), &budget).unwrap();
     struct Floor;
     impl sop_core::play::Ground for Floor {
         fn height(&self, _: f64, _: f64) -> f64 {
@@ -68,6 +70,7 @@ fn damaged_default_hatch_restores_owned_other_paint_without_reclassifying_origin
         &Floor,
     )
     .unwrap();
+    assert_eq!(prepared.vehicle.car.four_wheel().unwrap().variant.as_ref().unwrap().name, "Rivière|Sora|1.5 D");
     assert_eq!(prepared.vehicle.car.damage, 12.);
     assert_eq!(
         prepared.vehicle.car.damage_state().unwrap().blows(),
@@ -84,6 +87,7 @@ fn damaged_default_hatch_restores_owned_other_paint_without_reclassifying_origin
     let legacy =
         restore::Resume::from_data_for_paint(data.clone(), &index(), Some("#12AbEF")).unwrap();
     legacy.qualify("#12AbEF").unwrap();
-    assert!(!legacy.is_owned_four_wheel());
+    assert!(legacy.needs_constructor());
+    assert_eq!(legacy.owned_four_wheel_class(), Some(FourWheelClass::Hatch));
     assert_eq!(sop_app::persistence::encode(&data).unwrap(), encoded);
 }

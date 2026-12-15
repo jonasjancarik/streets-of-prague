@@ -242,7 +242,7 @@ fn unsupported_van_names_schema_and_genuine_dents_never_rewrite_source_or_auto()
     for patch in [
         SavePatch::set(&["car", "variant"], json!("Schade|Avanta|1.4 T")),
         SavePatch::set(&["car", "variant"], json!("unknown")),
-        SavePatch::set(&["car", "type"], json!("suv")),
+        SavePatch::set(&["car", "type"], json!("unknown")),
         SavePatch::set(&["car", "box"], json!("#d70f64")),
         SavePatch::set(&["car", "ram"], json!(true)),
     ] {
@@ -259,6 +259,19 @@ fn unsupported_van_names_schema_and_genuine_dents_never_rewrite_source_or_auto()
             Some(old_auto.as_str())
         );
     }
+    // A real SUV with no variant requests Source's weighted constructor.
+    let suv = source.patched([SavePatch::set(&["car","type"], json!("suv"))]).unwrap();
+    let raw = persistence::encode(&suv).unwrap();
+    store.set_item("save:hand:1", &raw).unwrap();
+    let mut loaded = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
+    assert!(loaded.needs_constructor());
+    let budget = sop_core::network::GraphBudget::new(Default::default());
+    loaded.resolve_constructor(&mut Default::default(), &budget).unwrap();
+    let at = loaded.target;
+    let suv = load::prepare_owned_four_wheel(loaded,Game::default(),progress(),at,&Floor(true)).unwrap();
+    assert_eq!(suv.vehicle.car.four_wheel().unwrap().variant.as_ref().unwrap().name, "Schade|Kiro|1.0 T");
+    assert_eq!(store.get_item("save:hand:1").unwrap().unwrap(), raw);
+    assert_eq!(store.get_item("save:auto").unwrap().unwrap(), old_auto);
     let raw = source.field_raw(&["car"]).unwrap().unwrap();
     let missing = RawObject::parse(&raw).unwrap().without("variant").unwrap();
     assert!(

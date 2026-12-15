@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R526 Saved vehicle constructor order (15 Dec 2026)
+
+Restoring a known model, fixed body, bike or motorcycle now advances the private candidate stream through Source paint and applicable refit before population. The new check matches car.ts constructor and refit draw counts and next values across 18 types. Existing weighted and police choices still run once. Fixed bus and emergency bodies no longer decode ignored opaque variant text. Initial failures also exposed stale expectations for null models, matching paint and legacy Hatch entry. Tests now check exact Source choices, actual refused and retried city transfer, opaque fields and intact saves. Sandbox access denied unreadable-slot recovery. The same suite outside the sandbox passed 79 checks, one ignored. Strict native and wasm passed. Saved-car journeys and traffic sequences need fresh integrated checks because the stream changed.
+
 ## R525 Cycle visibility and rider ejection (15 Dec 2026)
 
 Bikes and motorcycles now use the same current view and cutaway for lean, cadence, rider claims, rendering and lamps. Source clears hidden yaw history. Rapier retains orientation authority. Six contact failures reproduced with the new visibility call removed. The ordinary ejection path omitted the same-tick pedestrian index, now shared with reserved ejection. The solved-receipt fixture retained two motion owners, now transferring the setup solver's real velocities before installing the test receipt. No production reconciliation or contact guard changed. Passed the shared bike/moto turn case, 67 cycle checks including hidden contact, 70 bridge and 21 native checks plus strict native and wasm. Three ignored tests excluded. Integrated movement, views and timing remain open.

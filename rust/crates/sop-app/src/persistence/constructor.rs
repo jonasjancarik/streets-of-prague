@@ -4,6 +4,19 @@ use anyhow::{Context,Result,ensure};
 use super::{SaveData,SavePatch,RawObject,live::RestorePlan};
 use sop_core::{vehicle::FourWheelClass,network::{GraphBudget,GraphMemory},random::SessionRandom};
 use std::sync::{Arc,Weak};
+/// main.ts restores through new Car(type, seeded, ..., paint, box) before
+/// setVariant. Even when the saved profile and paint are already known, the
+/// paint roll and each applicable refit roll advance the session stream.
+/// Only use for resolved bodies. Pending::resolve performs its own draws.
+pub fn replay_resolved(car: &sop_core::driving::Car, random: &mut SessionRandom) {
+    random.draw();
+    // The exported catalogue requires named models on this path for all
+    // seven VARIANTS families, including single-option Coupe and Pickup.
+    if car.four_wheel().is_some_and(|body| body.variant.is_some()) {
+        random.draw();
+    }
+}
+
 pub struct Pending {pub class:FourWheelClass,paint:String,damage:f64,dents:sop_core::damage::DentState}
 pub struct Choice(Arc<Receipt>);
 struct Receipt {source:Weak<SaveData>,class:FourWheelClass,name:String,paint:String,_memory:GraphMemory}
@@ -19,7 +32,9 @@ impl Pending {
  pub fn read(data:&SaveData,plan:&RestorePlan)->Result<Option<Self>>{
   let Some(car)=&plan.car else{return Ok(None)};
   let police=data.field_raw(&["car","type"])?.is_some_and(|v|serde_json::from_str::<String>(v.get()).is_ok_and(|v|v=="police"));
-  if !police&&data.field_value(&["car","variant"])?.is_some_and(|v|!v.is_null()){return Ok(None);}
+  // Fixed bodies ignore variant text, including opaque JS code units.
+  // Only test the JSON tag here. Named bodies validate the value at lookup.
+  if !police && data.field_raw(&["car","variant"])?.is_some_and(|v| v.get().trim() != "null") {return Ok(None);}
   let kind=data.field_value(&["car","type"])?;
   let class=match kind.as_ref().and_then(|v|v.as_str()){Some("police")=>FourWheelClass::Police,Some("hatch")=>FourWheelClass::Hatch,Some("sedan")=>FourWheelClass::Sedan,Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,Some("truck")=>FourWheelClass::Truck,Some("artic")=>FourWheelClass::Artic,Some("garbage")=>FourWheelClass::Garbage,_=>return Ok(None)};
   ensure!(data.field_raw(&["car","box"])?.is_none(),"saved constructor box is not prepared; original retained");

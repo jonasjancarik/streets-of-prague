@@ -280,11 +280,17 @@ fn all_source_sedan_profiles_roundtrip_exact_variant_and_keep_other_save_fields(
         let mut g=game();g.car=Car::from_profile(p.clone(),1.,-179.,0.7).unwrap();g.car.damage=8.5;
         let saved=capture(&g,None).patched([SavePatch::from_raw(&["car","opaque"],r#"{"future":"\ud800"}"#)]).unwrap();
         let raw=persistence::encode(&saved).unwrap();store.set_item(&persistence::key("hand:1"),&raw).unwrap();
-        let resume=load::read(&root,"hand:1",&index(),"#a03f3f").unwrap();
+        let mut resume=load::read(&root,"hand:1",&index(),"#a03f3f").unwrap();
         let target=resume.target;
+        let budget=sop_core::network::GraphBudget::new(Default::default());
+        resume.resolve_constructor(&mut Default::default(), &budget).unwrap();
+        // Source setVariant only overrides the constructor when a name exists.
+        let expected=if p.variant.is_none(){
+            profile(FourWheelClass::Sedan,Some("Nordwerk|Corvan|2.0 D")).unwrap()
+        }else{p};
         let loaded=load::prepare_owned_four_wheel(resume,Game::default(),progress(),target,&Floor(true)).unwrap();
-        assert_eq!(loaded.vehicle.car.four_wheel().unwrap().variant,p.variant);
-        assert_eq!(loaded.vehicle.car.four_wheel().unwrap().physical_spec,p.spec);
+        assert_eq!(loaded.vehicle.car.four_wheel().unwrap().variant,expected.variant);
+        assert_eq!(loaded.vehicle.car.four_wheel().unwrap().physical_spec,expected.spec);
         assert_eq!(store.get_item(&persistence::key("hand:1")).unwrap().unwrap(),raw);
         count+=1;
     }

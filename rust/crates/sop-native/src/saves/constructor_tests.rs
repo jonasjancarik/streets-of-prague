@@ -3,6 +3,48 @@ use super::super::{Session,load,restore,tests::{index,progress,root,capture,game
 use sop_app::persistence::{self,Storage};
 use sop_core::play::{Game,Ground};
 #[test]
+fn loaded_vehicle_replays_paint_and_refit_once_before_population() {
+    // Next seeded values from car.ts constructor + refit after 17 draws.
+    let mut live = SessionRandom::default();
+    for _ in 0..17 { live.draw(); }
+    let base = capture(&game());
+    let budget = GraphBudget::new(Default::default());
+    let check = |kind: &str, model: Option<&str>, rolls: u64| {
+        let data = Arc::new(base.patched([
+            SavePatch::set(&["car", "type"], serde_json::json!(kind)),
+            SavePatch::set(&["car", "variant"], serde_json::json!(model)),
+        ]).unwrap());
+        let bytes = persistence::encode(&data).unwrap();
+        let mut candidate = live;
+        let mut resume = restore::Resume::from_data(data.clone(), &index()).unwrap();
+        resume.qualify("#a03f3f").unwrap();
+        resume.resolve_constructor(&mut candidate, &budget).unwrap();
+        resume.resolve_constructor(&mut candidate, &budget).unwrap();
+        assert_eq!(candidate.draws(), 17 + rolls, "{kind} {model:?}");
+        assert_eq!(candidate.draw(), if rolls == 2 { 0.735264612704173 } else { 0.21757215830384388 });
+        drop(resume);
+        assert_eq!(live.draws(), 17);
+        assert_eq!(persistence::encode(&data).unwrap(), bytes);
+        assert_eq!(budget.usage().bytes, 0);
+    };
+    for kind in ["hatch","sedan","suv","taxi","coupe","pickup","estate"] {
+        let model = sop_core::vehicle::profiles()
+            .find(|p| p.class.body_key() == kind && p.variant.is_some())
+            .unwrap().variant.unwrap().name;
+        check(kind, Some(&model), 2);
+        check(kind, None, 2);
+    }
+    for kind in ["van","police","truck","artic","garbage","ambulance","fire","bus","minibus","bike","moto"] {
+        check(kind, None, 1);
+    }
+    let mut foot = game();
+    foot.driving = false;
+    let mut resume = restore::Resume::from_data(Arc::new(capture(&foot)), &index()).unwrap();
+    resume.resolve_constructor(&mut live, &budget).unwrap();
+    assert_eq!(live.draws(), 17);
+}
+
+#[test]
 fn police_source_restore_uses_one_draw_real_livery_ram_and_lossless_selected_auto(){
  for (paint,city,ram) in [(r##""#e9ebe7""##,true,true),(r##""#E9EBE7""##,false,false),(r#""\ud800""#,false,true)]{
   let mut old=game();old.car.knock_dent(old.car.x+0.8,old.car.y+0.5,12.,None).unwrap();
