@@ -77,7 +77,7 @@ if (process.argv[2] === '--interactive') {
       fifo_worker_ms:stats(frames.map(f=>f.fifo_worker_ms)),
       acquireMsPerTick:perTick('acquire_ms'),
       hdr:stats(samples.map(s=>s.hdr_scene_ms)),
-      ...Object.fromEntries(['encoder_ms','lamps_probe_sun_ms','mirrors_ms','between_passes_ms','output_hud_ms','world_ms','umbrellas_ms','spray_ms'].map(k=>[k,stats(samples.map(s=>s[k]))])),
+      ...Object.fromEntries(['encoder_ms','lamps_probe_sun_ms','mirrors_ms','river_ms','probe_ms','wet_street_ms','sun_ms','between_passes_ms','output_hud_ms','world_ms','umbrellas_ms','spray_ms'].map(k=>[k,stats(samples.map(s=>s[k]))])),
       ...Object.fromEntries(['interval_ms','simulation_ms','stream_install_ms','extraction_ms','picture_ms','acquire_ms','present_ms'].map(k=>[k,stats(frames.map(f=>f[k]))]))
     }));
   }

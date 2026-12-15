@@ -5,8 +5,8 @@ use glam::{DMat4, DVec3};
 use wgpu::util::DeviceExt;
 pub const SIZE:u32=2048;
 pub const TEXTURE_BYTES:u64=SIZE as u64*SIZE as u64*4;
-pub const GPU_BYTES:u64=TEXTURE_BYTES+4+80+80;
-// Current uniform and separate caster camera each have one bounded Queue write.
+pub const GPU_BYTES:u64=TEXTURE_BYTES+4+80+80+80;
+// Staged receiver and separate caster camera each have one bounded Queue write.
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_BYTES+80+80;
 pub const CPU_BYTES:usize=std::mem::size_of::<Maps>()+1024*std::mem::size_of::<wgpu::RenderPipeline>()+crate::city_cars::SHADOW_CPU_BYTES+64*1024;
 pub const WGSL:&str=include_str!("sun_shadows/receiver.wgsl");
@@ -90,6 +90,7 @@ pub(crate) struct Maps {
     pub blur:f32,
     pub every_frame:bool,
     pub uniform:wgpu::Buffer,
+    pub next_uniform:wgpu::Buffer,
     pub camera:wgpu::Buffer,
     pub camera_bind:wgpu::BindGroup,
     pub texture:wgpu::Texture,
@@ -107,13 +108,20 @@ impl Maps {
         let f=r.adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
         ensure!(r.device.limits().max_texture_dimension_2d>=size&&f.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING),"Source directional sampled depth unavailable");
         let uniform=r.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source sun/moon matrix and disabled fallback80"),contents:bytemuck::bytes_of(&Uniform::zeroed()),usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST});
+        // Queue writes precede all commands in the submission. Publish the
+        // new matrix with an ordered copy only after the reflection passes
+        // have sampled last frame's map and its matching transform.
+        let next_uniform=r.device.create_buffer(&wgpu::BufferDescriptor{
+            label:Some("Source sun receiver for next depth map"),size:80,
+            usage:wgpu::BufferUsages::COPY_SRC|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false,
+        });
         let camera=r.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source separate light camera80"),size:80,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let camera_bind=r.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source caster camera separate from player80"),layout:&r.camera_layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:camera.as_entire_binding()}]});
         let texture=r.device.create_texture(&wgpu::TextureDescriptor{label:Some("Source High2048 directional sun/moon depth"),size:wgpu::Extent3d{width:size,height:size,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
         let fallback=r.device.create_texture(&wgpu::TextureDescriptor{label:Some("Source caster non-feedback depth fallback"),size:wgpu::Extent3d{width:1,height:1,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
         let sampler=r.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source High PCF depth comparison"),compare:Some(wgpu::CompareFunction::LessEqual),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,..Default::default()});
         let mut encoder=r.device.create_command_encoder(&Default::default());for view in [&texture,&fallback].map(|t|t.create_view(&Default::default())){let _pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source disabled shadow map clear"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});}r.queue.submit([encoder.finish()]);
-        Ok(Self{size,blur:quality.sun_blur,every_frame:quality.sun_every_frame,uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;5])})
+        Ok(Self{size,blur:quality.sun_blur,every_frame:quality.sun_every_frame,uniform,next_uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;5])})
     }
 }
 impl Uniform {fn zeroed()->Self{Self{matrix:[[0.;4];4],control:[0.;4]}}}

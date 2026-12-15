@@ -231,6 +231,10 @@ pub struct SourceGpuTimeline {
     pub encoder_ms: f64,
     pub lamps_probe_sun_ms: f64,
     pub mirrors_ms: f64,
+    pub river_ms: f64,
+    pub probe_ms: f64,
+    pub wet_street_ms: f64,
+    pub sun_ms: f64,
     pub between_passes_ms: f64,
     #[serde(skip_serializing_if="Option::is_none")]
     pub world_ms: Option<f64>,
@@ -239,9 +243,12 @@ pub struct SourceGpuTimeline {
     #[serde(skip_serializing_if="Option::is_none")]
     pub spray_ms: Option<f64>,
 }
-fn source_timeline(v: &[u64; 6], period: f64, detail: Option<[u64;4]>) -> Option<SourceGpuTimeline> {
+#[repr(u32)]
+pub(crate) enum SourceMarker { Start = 4, River, Probe, Street, Sun }
+const SCENE_QUERIES: u32 = SourceMarker::Sun as u32 + 1;
+fn source_timeline(v: &[u64; 9], period: f64, detail: Option<[u64;4]>) -> Option<SourceGpuTimeline> {
     // Keep 0..4 compatible with the original pass-only timer.
-    let [hdr, hdr_end, output, end, start, mirrors] = *v;
+    let [hdr, hdr_end, output, end, start, river, probe, street, sun] = *v;
     let ms = |ticks: u64| ticks as f64 * period / 1_000_000.;
     if hdr > hdr_end || output > end || !period.is_finite() || period <= 0. {
         return None;
@@ -250,13 +257,22 @@ fn source_timeline(v: &[u64; 6], period: f64, detail: Option<[u64;4]>) -> Option
     // Never use stale slots from a different sample or coerce reversed
     // device timestamps to a zero cost.
     let detail = detail.filter(|&[a,b,c,d]| hdr<=a && a<=b && b<=c && c<=d && d<=hdr_end);
+    let lamps = river.checked_sub(start)?;
+    let river = probe.checked_sub(river)?;
+    let probe = street.checked_sub(probe)?;
+    let street = sun.checked_sub(street)?;
+    let sun = hdr.checked_sub(sun)?;
     Some(SourceGpuTimeline {
         world_ms: detail.map(|[a,..]|ms(a-hdr)),
         umbrellas_ms: detail.map(|[a,b,..]|ms(b-a)),
         spray_ms: detail.map(|[_,_,c,d]|ms(d-c)),
         encoder_ms: ms(end.checked_sub(start)?),
-        lamps_probe_sun_ms: ms(mirrors.checked_sub(start)?),
-        mirrors_ms: ms(hdr.checked_sub(mirrors)?),
+        lamps_probe_sun_ms: ms(lamps + probe + sun),
+        mirrors_ms: ms(river + street),
+        river_ms: ms(river),
+        probe_ms: ms(probe),
+        wet_street_ms: ms(street),
+        sun_ms: ms(sun),
         between_passes_ms: ms(output.checked_sub(hdr_end)?),
     })
 }
@@ -321,7 +337,7 @@ impl GpuTimer {
         }
         let period = queue.get_timestamp_period() as f64;
         let pass_timestamps = device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES);
-        let count = if pass_timestamps { 10 } else { 6 };
+        let count = SCENE_QUERIES + if pass_timestamps { 4 } else { 0 };
         if !period.is_finite() || period <= 0. {
             return None;
         }
@@ -405,16 +421,16 @@ impl GpuTimer {
     pub fn resolve(&self, index: usize, encoder: &mut wgpu::CommandEncoder, hud: bool) {
         self.resolve_count(index, encoder, if hud { 4 } else { 2 });
     }
-    pub fn source_marker(&self, index: usize, encoder: &mut wgpu::CommandEncoder, mirrors: bool) {
+    pub(crate) fn source_marker(&self, index: usize, encoder: &mut wgpu::CommandEncoder, marker: SourceMarker) {
         if self.encoder_timestamps {
-            encoder.write_timestamp(&self.slots[index].query, if mirrors { 5 } else { 4 });
+            encoder.write_timestamp(&self.slots[index].query, marker as u32);
         }
     }
     pub(crate) fn weather_marker(&self, index: usize, pass: &mut wgpu::RenderPass<'_>, offset: u32) {
-        if self.pass_timestamps { pass.write_timestamp(&self.slots[index].query, 6 + offset); }
+        if self.pass_timestamps { pass.write_timestamp(&self.slots[index].query, SCENE_QUERIES + offset); }
     }
     pub fn resolve_source(&self, index: usize, encoder: &mut wgpu::CommandEncoder) {
-        self.resolve_count(index, encoder, if self.pass_timestamps { 10 } else if self.encoder_timestamps { 6 } else { 4 });
+        self.resolve_count(index, encoder, if self.pass_timestamps { SCENE_QUERIES + 4 } else if self.encoder_timestamps { SCENE_QUERIES } else { 4 });
     }
     fn resolve_count(&self, index: usize, encoder: &mut wgpu::CommandEncoder, count: u32) {
         let s = &self.slots[index];
@@ -494,7 +510,7 @@ impl GpuTimer {
                         continue;
                     };
                     let bytes = data.as_chunks::<8>().0;
-                    let values: [u64; 6] = std::array::from_fn(|i| u64::from_le_bytes(bytes[i]));
+                    let values: [u64; 9] = std::array::from_fn(|i| u64::from_le_bytes(bytes[i]));
                     if let Some((scene_ms, hud_ms)) =
                         durations(&values, self.period, pending.kind.second_pass())
                     {
@@ -505,7 +521,7 @@ impl GpuTimer {
                             pending.submitted.elapsed().as_secs_f64() * 1000.,
                             if source && self.encoder_timestamps {
                                 source_timeline(&values, self.period, self.pass_timestamps.then(||
-                                    std::array::from_fn(|i|u64::from_le_bytes(bytes[i+6]))))
+                                    std::array::from_fn(|i|u64::from_le_bytes(bytes[i+SCENE_QUERIES as usize]))))
                             } else { None },
                         ));
                         self.sampled += 1;
@@ -555,7 +571,7 @@ mod tests {
     #[test]
     fn source_commands_cover_lamps_mirrors_hdr_intermediate_and_output_once() {
         let n = 1_u64 << 60;
-        let mut v = [14, 30, 34, 36, 0, 10].map(|i| n + i);
+        let mut v = [14, 30, 34, 36, 0, 3, 5, 8, 10].map(|i| n + i);
         let t = source_timeline(&v, 1_000_000., Some([n+18,n+19,n+22,n+25])).unwrap();
         assert_eq!((t.world_ms,t.umbrellas_ms,t.spray_ms),(Some(4.),Some(1.),Some(3.)));
         for ranges in [None, Some([n+18,n+17,n+22,n+25]),Some([n+18,n+19,n+22,n+31])] {
@@ -564,6 +580,13 @@ mod tests {
         }
         assert_eq!(t.encoder_ms, 36.);
         assert_eq!(t.lamps_probe_sun_ms + t.mirrors_ms + 16. + t.between_passes_ms + 2., t.encoder_ms);
+        assert_eq!((t.river_ms,t.probe_ms,t.wet_street_ms,t.sun_ms),(2.,3.,2.,4.));
+        assert_eq!((t.lamps_probe_sun_ms,t.mirrors_ms),(10.,4.));
+        for i in 5..=8 {
+            let mut bad = v;
+            bad[i] = bad[i-1] - 1;
+            assert!(source_timeline(&bad, 1., None).is_none());
+        }
         v[5] = n + 15;
         assert!(source_timeline(&v, 1.,None).is_none());
         assert!(durations(&v, 1., true).is_some());

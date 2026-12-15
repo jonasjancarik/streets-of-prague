@@ -2025,7 +2025,7 @@ impl Renderer {
                 }),
             });
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
-            t.source_marker(i, &mut encoder, false);
+            t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Start);
         }
         {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
@@ -2048,14 +2048,17 @@ impl Renderer {
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
-        #[cfg(not(target_arch="wasm32"))]
-        let probe_advance=self.encode_car_probe(&mut encoder,source,packet,probe_origin,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut stats)?;
-        self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
-            t.source_marker(i, &mut encoder, true);
+            t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::River);
         }
-        // main.ts: the river mirror, then the wet-street mirror, then the view.
+        // main.ts: river, car probe and wet street all see the previous sun map.
+        // A replaced map or invalidated caster set has no previous pair.
+        if let Some(shared) = &self.shared_atmosphere
+            && shared.sun_shadows.last.lock().unwrap().is_none()
+        {
+            encoder.clear_buffer(&shared.sun_shadows.uniform, 0, None);
+        }
         match river {
             Some((r, kit, request, true)) => {
                 self.encode_river_mirror(&mut encoder, source, r, kit.river(), &request.frame, packet.street_lamps.is_some(), packet.charles_arches, packet.charles_statues,packet.charles_stone.is_some_and(|i|i.street), &mut stats)?;
@@ -2064,9 +2067,21 @@ impl Renderer {
             Some((_, _, _, false)) => stats.river_mirror_reused = 1,
             None => {}
         }
+        if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
+            t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Probe);
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        let probe_advance=self.encode_car_probe(&mut encoder,source,packet,probe_origin,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut stats)?;
+        if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
+            t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Street);
+        }
         let mirror_driver_instances=if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
             self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats)?
         }else{0};
+        if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
+            t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Sun);
+        }
+        self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3060,12 +3075,14 @@ impl Renderer {
 impl Renderer {
  fn encode_sun_shadows(&self,encoder:&mut wgpu::CommandEncoder,packet:&SourceFramePacket,stats:&mut DrawStats)->Result<()> {
   let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
-  let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;stats.upload_calls+=1;stats.upload_bytes+=80;self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}));return Ok(());};
+  let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;encoder.clear_buffer(&maps.uniform,0,None);return Ok(());};
   input.uniform.control[2]=maps.blur/maps.size as f32;
   input.people_simple=packet.people_simple&&!self.ground_picture_street;
   maps.coverage.store(input.coverage_ready,std::sync::atomic::Ordering::Relaxed);
   let mut last=maps.last.lock().unwrap();if last.as_ref().is_some_and(|p|crate::sun_shadows::retain_map(p,&input,maps.every_frame)){return Ok(());}*last=Some(input);drop(last);
-  self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&input.uniform));self.queue.write_buffer(&maps.camera,0,bytemuck::bytes_of(&input.caster));stats.upload_calls+=2;stats.upload_bytes+=160;
+  self.queue.write_buffer(&maps.next_uniform,0,bytemuck::bytes_of(&input.uniform));
+  encoder.copy_buffer_to_buffer(&maps.next_uniform,0,&maps.uniform,0,80);
+  self.queue.write_buffer(&maps.camera,0,bytemuck::bytes_of(&input.caster));stats.upload_calls+=2;stats.upload_bytes+=160;
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);

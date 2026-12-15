@@ -388,7 +388,6 @@ impl Renderer {
                     a.draw(&mut pass,crate::charles_statues::Pass{camera:river.camera_bind(),atmosphere:shared,matrix:frame.mirror.view_projection,samples:river.samples,mask:statues.0,detail:statues.1},&mut d);
                     pass.set_bind_group(1,empty,&[]);pass.set_bind_group(2,empty,&[]);
                 }
-                if !glass && let Some(signs)=&self.road_signs{signs.draw(&mut pass,river.camera_bind(),shared,river.samples,false,&mut d);pass.set_bind_group(1,empty,&[]);pass.set_bind_group(2,empty,&[]);}
                 // Authentic vaults use this pass's camera and independent visibility.
                 if !glass && arches && let Some(a) = &self.charles_arches {
                     a.check(self)?;

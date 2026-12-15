@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R518 Reflection and sun pass ordering (15 Dec 2026)
+
+Restored main.ts pass order. The river mirror, car probe and wet-street mirror read the preceding directional depth map before the view refreshes it. A charged 80-byte GPU staging buffer publishes its new matrix at that boundary, since Queue writes alone precede all passes. Invalidated pairs read disabled. Removed unrelated road signs from the river-only layer, retaining street and shadow draws. Timestamp samples split river, probe, wet street and sun while preserving aggregate totals. Nine renderer checks, strict native and shared wasm checks and benchmark script syntax passed. Live validation including quality changes remains open.
+
 ## R517 Bridge-aware picture heights (15 Dec 2026)
 
 Restored tiles.ts heightAt at the helicopter and its camera lead point, vehicle motion-blur boxes and light streaks. These used terrainAt even when Source selects the lowest bridge over blocked ground or a low ramp. Reuse the shared support guess without changing tracked movement or the physics floor. All 17 zoom/input tests and strict compilation passed, including stacked decks, open flyovers and unavailable ground. GPU review remains open.

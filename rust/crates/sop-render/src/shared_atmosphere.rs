@@ -10,7 +10,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
-pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304 + crate::street_lamps::UNIFORM_BYTES+400+crate::lamp_shadows::GPU_BUFFER_BYTES;
+pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304 + crate::street_lamps::UNIFORM_BYTES+480+crate::lamp_shadows::GPU_BUFFER_BYTES;
 pub const ATMOSPHERE_TEXTURE_BYTES: u64 = 17_839_936 + crate::street_lamps::MAP_BYTES+crate::sun_shadows::TEXTURE_BYTES+4+crate::lamp_shadows::close::DISABLED_BYTES;
 /// Actual host camera matrices/physical viewport. Current source draw admission
 /// requires a centered Core perspective camera, not the pure off-axis ray oracle.
@@ -239,7 +239,7 @@ pub struct AtmosphereBytes {
 }
 impl AtmosphereBytes {
     pub const SOURCE: Self = Self {
-        uniform: 304 + crate::street_lamps::UNIFORM_BYTES+400+crate::lamp_shadows::GPU_BUFFER_BYTES,
+        uniform: 304 + crate::street_lamps::UNIFORM_BYTES+480+crate::lamp_shadows::GPU_BUFFER_BYTES,
         bank: 17_774_400,
         noise: 65_536,lamps:crate::street_lamps::MAP_BYTES,sun_shadows:crate::sun_shadows::TEXTURE_BYTES+4,lamp_close:crate::lamp_shadows::close::DISABLED_BYTES,
     };
