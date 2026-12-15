@@ -2,7 +2,7 @@
 use crate::Event;
 use sop_app::live_weather as source;
 use sop_core::{network::GraphBudget, weather::Kind};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use winit::event_loop::EventLoopProxy;
 
 const REPORT_RESERVATION: usize = 64 * 1024;
@@ -21,19 +21,30 @@ pub struct State {
     serial: u64,
     pending: Option<Key>,
     job: Option<tokio::task::JoinHandle<()>>,
-    next_wall: f64,
+    next_poll: Option<Instant>,
     pub last_own: Option<bool>,
     pub failed: bool,
 }
-pub fn wall_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0., |t| t.as_secs_f64() * 1000.)
+// main.ts setInterval is independent of civil-clock changes. Only the
+// 45-minute freshness check in Core Weather uses the civil timestamp.
+fn poll_due(next: &mut Option<Instant>, now: Instant, visible: bool) -> bool {
+    let interval = Duration::from_secs_f64(source::REFRESH_SECONDS);
+    let Some(deadline) = *next else {
+        if visible { *next = Some(now + interval); }
+        return visible;
+    };
+    if now < deadline { return false; }
+    // A hidden callback is skipped. Preserve phase across missed intervals
+    // without launching catch-up requests when a window becomes visible.
+    let overdue = now.duration_since(deadline);
+    let phase = Duration::from_nanos((overdue.as_nanos() % interval.as_nanos()) as u64);
+    *next = Some(now + (interval - phase));
+    visible
 }
 impl State {
     pub fn cancel(&mut self) {
         self.pending = None;
-        self.next_wall = 0.;
+        self.next_poll = None;
         if let Some(job) = &self.job {
             job.abort();
         }
@@ -41,10 +52,15 @@ impl State {
         // selection cannot create a chain of detached HTTP/DNS workers.
         self.reap();
     }
-    pub fn after_start_report(&mut self) {
-        self.next_wall=wall_ms()+source::REFRESH_SECONDS*1000.;
+    pub fn resume_visible(&mut self, now: Instant) {
+        // A minimized window can receive no refresh events at all. Consume
+        // deadlines missed while hidden before the first visible frame.
+        poll_due(&mut self.next_poll, now, false);
     }
-    pub fn attempted(&self)->bool { self.next_wall>0. }
+    pub fn after_start_report(&mut self) {
+        self.next_poll=Some(Instant::now()+Duration::from_secs_f64(source::REFRESH_SECONDS));
+    }
+    pub fn attempted(&self)->bool { self.next_poll.is_some() }
     fn reap(&mut self) {
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
             self.job = None;
@@ -63,14 +79,12 @@ impl State {
             self.cancel();
         }
         self.reap();
-        if !enabled || !visible || self.job.is_some() || self.pending.is_some() {
+        if !enabled || self.job.is_some() || self.pending.is_some() {
             return;
         }
-        let now = wall_ms();
-        if now < self.next_wall {
+        if !poll_due(&mut self.next_poll, Instant::now(), visible) {
             return;
         }
-        self.next_wall = now + source::REFRESH_SECONDS * 1000.;
         let Ok(charge) = budget.reserve_memory(REPORT_RESERVATION) else {
             self.failed = true;
             return;
@@ -132,7 +146,12 @@ fn own_url() -> Option<reqwest::Url> {
     (url.scheme() == "https" || (url.scheme() == "http" && loopback)).then_some(url)
 }
 async fn get(client: &reqwest::Client, url: reqwest::Url, own: bool) -> Option<Kind> {
-    let mut response = client.get(url).send().await.ok()?.error_for_status().ok()?;
+    let mut response = client.get(url).send().await.ok()?;
+    // Source requires response.ok. With redirects disabled even a valid
+    // JSON body on a redirect must fall through to the second provider.
+    if !response.status().is_success() {
+        return None;
+    }
     if response
         .content_length()
         .is_some_and(|n| n > source::MAX_REPORT_BYTES as u64)
@@ -163,19 +182,23 @@ async fn report() -> (Option<Kind>, bool) {
     let Ok(client) = builder.build() else {
         return (None, false);
     };
-    if let Some(url) = own_url()
+    let fallback = reqwest::Url::parse(source::OPEN_METEO_URL).expect("fixed Source Open-Meteo URL");
+    providers(&client, own_url(), fallback).await
+}
+
+async fn providers(client: &reqwest::Client, own: Option<reqwest::Url>, fallback: reqwest::Url) -> (Option<Kind>, bool) {
+    if let Some(url) = own
         && let Ok(Some(kind)) = tokio::time::timeout(
             Duration::from_secs(source::TIMEOUT_SECONDS),
-            get(&client, url, true),
+            get(client, url, true),
         )
         .await
     {
         return (Some(kind), true);
     }
-    let url = reqwest::Url::parse(source::OPEN_METEO_URL).expect("fixed Source Open-Meteo URL");
     let kind = tokio::time::timeout(
         Duration::from_secs(source::TIMEOUT_SECONDS),
-        get(&client, url, false),
+        get(client, fallback, false),
     )
     .await
     .ok()
@@ -186,6 +209,30 @@ async fn report() -> (Option<Kind>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_intervals_skip_reports_without_drift_or_catchup() {
+        let start = Instant::now();
+        let mut next = None;
+        let mut due = |seconds, visible| poll_due(&mut next, start + Duration::from_secs(seconds), visible);
+        assert!(!due(0, false));
+        assert!(due(1, true));
+        assert!(!due(600, true));
+        assert!(!due(601, false));
+        assert!(!due(602, true));
+        assert!(due(1204, true));
+        assert!(due(1801, true));
+        assert!(due(4000, true));
+        assert!(!due(4000, true));
+        assert_eq!(next, Some(start + Duration::from_secs(4201)));
+        let mut state = State::default();
+        state.next_poll = next;
+        state.resume_visible(start + Duration::from_secs(5900));
+        assert_eq!(state.next_poll, Some(start + Duration::from_secs(6001)));
+        state.cancel();
+        state.resume_visible(start + Duration::from_secs(6100));
+        assert!(!state.attempted());
+    }
 
     #[test]
     fn retired_scene_or_cancelled_selection_cannot_publish_report() {
@@ -247,6 +294,9 @@ mod tests {
                 "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"kind\":\"rain\"}".to_owned(),
                 format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",source::MAX_REPORT_BYTES+1),
                 "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/weather\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"kind\":\"rain\"}".to_owned(),
+                "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"current\":{\"weather_code\":85}}".to_owned(),
+                "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"kind\":\"mist\"}".to_owned(),
             ] {
                 let (mut socket,_)=server.accept().unwrap();
                 socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -268,7 +318,9 @@ mod tests {
             let url = reqwest::Url::parse(&format!("http://{address}/weather")).unwrap();
             assert_eq!(get(&client, url.clone(), true).await, Some(Kind::Rain));
             assert_eq!(get(&client, url.clone(), true).await, None);
-            assert_eq!(get(&client, url, true).await, None);
+            assert_eq!(get(&client, url.clone(), true).await, None);
+            assert_eq!(providers(&client, Some(url.clone()), url.clone()).await, (Some(Kind::Snow), false));
+            assert_eq!(providers(&client, Some(url.clone()), url).await, (Some(Kind::Mist), true));
         });
         worker.join().unwrap();
     }

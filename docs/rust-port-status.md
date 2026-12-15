@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R654 Keep live weather and map requests on successful provider replies (15 Dec 2026)
+
+Source liveweather.ts checks response.ok. A final redirect could supply valid JSON to Native even with redirect following disabled. Require 2xx for weather, address lookup, poster data and HTTP assets, retaining typed optional asset 404s. The ten-minute refresh now follows a monotonic interval, skips callbacks hidden through resume and keeps 45-minute freshness on civil time.
+
+32 focused tests passed including loopback 307 carrying rain falling through to WMO 85 snow, primary mist, asset failures and poster redirect refusal. Strict native compilation passed. Public poster network test unrun. External providers, real window resume and wider service checks remain open.
+
 ## R653 Separate vehicle gloss, diffuse lamp light and fixture emission (15 Dec 2026)
 
 Source webgpu/vehicles.ts carCoat reads lampLight before webgpu/lamps.ts wall rolloff. Share that sample across diffuse and gloss for original and city vehicles, cycles, coaches, heavy and responder materials. Restore the absent coupe diffuse term. Hatch, cycle and coupe lamp emission uses the original tint. Tram, funicular, boat and ferry lights use original fixture colours and lamp intensity. Their wear and aircraft wear follow camera-facing world triangles with a finite fallback. Preserve local noise, unweathered glass and existing shadow inputs.

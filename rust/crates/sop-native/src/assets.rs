@@ -88,6 +88,9 @@ impl Assets {
                     .with_context(|| format!("GET {url}"))?
                     .error_for_status()
                     .with_context(|| format!("GET {url}"))?;
+                // Retain reqwest's typed 404 above for read_optional. A final
+                // redirect or cache validation reply has no usable asset here.
+                ensure!(response.status().is_success(), "GET {url}: {}", response.status());
                 if let Some(length) = response.content_length() {
                     ensure!(
                         length <= limit as u64,
@@ -126,6 +129,8 @@ mod tests {
                 "404 Not Found",
                 "404 Not Found",
                 "503 Service Unavailable",
+                "304 Not Modified",
+                "300 Multiple Choices",
                 "200 OK",
             ] {
                 let (mut stream, _) = listener.accept().await.unwrap();
@@ -150,6 +155,8 @@ mod tests {
         );
         assert!(source.read_optional("index.json").await?.is_none());
         assert!(source.read_optional("index.json").await.is_err());
+        assert!(source.read_optional("index.json").await.is_err());
+        assert!(source.read("index.json").await.is_err());
         assert!(source.read_bounded("index.json", 1).await.is_err());
         let local = Assets::Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         assert!(local.read_bounded("Cargo.toml", 1).await.is_err());

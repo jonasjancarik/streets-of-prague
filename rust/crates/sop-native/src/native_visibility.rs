@@ -61,6 +61,8 @@ impl App {
             self.pad.focus_lost();
             self.clear_play_input();
             self.sync_haptics();
+        } else {
+            self.live_weather.resume_visible(std::time::Instant::now());
         }
         self.sync_audio_state();
         self.flush_hidden_save();

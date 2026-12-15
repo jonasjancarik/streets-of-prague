@@ -79,7 +79,8 @@ fn provider(body: &[u8]) -> Result<String> {
     Ok(format!("{ROOT}/{version}"))
 }
 async fn fetch(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u8>> {
-    let mut r = client.get(url).send().await?.error_for_status()?;
+    let mut r = client.get(url).send().await?;
+    ensure!(r.status().is_success(), "poster status {}", r.status());
     ensure!(
         r.content_length().is_none_or(|n| n <= limit as u64),
         "poster encoded length"
@@ -339,6 +340,31 @@ mod tests {
         }
         drop(maps);
         assert_eq!(cache.counts().cpu_bytes, before);
+    }
+    #[tokio::test]
+    async fn redirected_tile_bytes_never_enter_the_paid_map_cache() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/tile", server.local_addr()?);
+        let replies = tokio::spawn(async move {
+            for status in ["302 Found", "200 OK"] {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut request = [0; 2048];
+                let mut received = 0;
+                while !request[..received].ends_with(b"\r\n\r\n") {
+                    let n = socket.read(&mut request[received..]).await.unwrap();
+                    assert!(n > 0);
+                    received += n;
+                }
+                socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 3\r\nConnection: close\r\n\r\npbf").as_bytes()).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy()
+            .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(2)).build()?;
+        assert!(fetch(&client,&url,3).await.unwrap_err().to_string().contains("302"));
+        assert_eq!(fetch(&client,&url,3).await?,b"pbf");
+        replies.await?;
+        Ok(())
     }
     #[test]
     fn only_source_edition_can_supply_tile_paths() {
