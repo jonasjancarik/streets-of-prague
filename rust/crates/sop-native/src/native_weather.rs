@@ -45,7 +45,8 @@ pub struct State {
     pub selected: usize,
     picture: sop_app::precipitation_cover::State,
     lines: [String; 12],
-    hud: [String; 14],
+    // Full street panel with station list (14), navigation (4), weather (1).
+    hud: [String; 19],
     cache: Option<(Lang, usize, Kind, bool, bool, bool)>,
 }
 impl Default for State {
@@ -226,7 +227,7 @@ impl State {
     pub fn status(&self, c: Conditions) -> serde_json::Value {
         serde_json::json!({"open":self.open,"selection":self.selected,"time":self.time,"cover":self.cover,"cover_generation":self.published,"pending":self.pending,"pending_reason":self.pending.then_some("complete ground, deck and roof exposure is preparing"),"samples":self.samples,"conditions":c,"storm_mist_changing_ready":true,"gameplay_random_draws":0,"cpu_bytes_bound":std::mem::size_of::<Self>()+49*(std::mem::size_of::<sop_world::bounded::World>()+16)+self.lines.iter().chain(&self.hud).map(String::capacity).sum::<usize>()})
     }
-    /// Keep every actual control fact, using an existing blank HUD row only.
+    /// Reuse a blank row first, otherwise append after every control.
     pub fn hud<'a>(
         &'a mut self,
         source: &'a [String],
@@ -294,6 +295,18 @@ mod tests {
         weather.set(Kind::Storm,false);
         assert!(!weather.follow(Kind::Clear,wall_ms()).unwrap());
         assert_eq!(weather.kind(),Kind::Storm);
+    }
+
+    #[test]
+    fn precipitation_notice_keeps_full_station_list_and_navigation() {
+        let mut state = State::default();
+        state.pending = true;
+        let season = sop_core::season::Season::at(180.).unwrap();
+        let weather = sop_core::weather::Weather::new(Some(Kind::Rain), 43200., season, 17).unwrap();
+        let base: [String; 18] = std::array::from_fn(|i| format!("row {i}"));
+        let lines = state.hud(&base, Lang::Cs, weather.conditions());
+        assert_eq!(&lines[..18], &base);
+        assert_eq!(lines[18], "POČASÍ SE NAČÍTÁ");
     }
 
     #[test]

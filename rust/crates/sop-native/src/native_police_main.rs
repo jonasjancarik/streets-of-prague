@@ -45,7 +45,7 @@ pub struct State {
     pub metadata: Option<crate::native_police_metadata::Local>,
     pub metadata_error: Option<String>,
     pub rows: [String; 4],
-    ordinary_rows: [String; 14],
+    ordinary_rows: [String; 20],
     pub people_snapshot: Vec<native_traffic::PersonObstacle>,
     // Detached service crew remain genuine global City actors. This read-only
     // Traffic bridge is separately charged; it does not enlarge finite people.
@@ -58,6 +58,37 @@ pub struct State {
 pub(crate) struct PhaseView{pub epoch:u32,pub dt:f64,pub source:u64,pub centre:[f64;2],pub radius:f64,pub clock:f64,pub dim:f64,pub guns:sop_core::police::GunDifficulty,pub conditions:sop_core::vehicle::RoadConditions}
 pub(crate) struct PendingTake{pub choice:native_police::TakeChoice,_memory:sop_core::network::GraphMemory}
 impl PendingTake{pub fn new(budget:&sop_core::network::GraphBudget,choice:native_police::TakeChoice)->Result<Box<Self>>{let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;Ok(Box::new(Self{choice,_memory:memory}))}}
+fn arrest_rows(rows: &mut [String; 4], cs: bool, preparing: bool, fare: Option<f64>) {
+    use std::fmt::Write;
+    rows[0].push_str(match (cs, fare.is_some()) {
+        (true, true) => "ZATČENÍ",
+        (true, false) => "DOSTALI TĚ",
+        (false, _) => "BUSTED",
+    });
+    rows[1].push_str(match (cs, preparing) {
+        (true, true) => "Připravujeme příjezd...",
+        (false, true) => "Preparing your arrival...",
+        (true, false) => "Policie tě odvádí na stanici.",
+        (false, false) => "The police are taking you to the station.",
+    });
+    if let Some(paid) = fare {
+        let label = if cs { "Pokuta za jízdu bez jízdenky" } else { "Fine for riding without a ticket" };
+        write!(rows[2], "{label}: {}", sop_core::money::kc(paid, cs)).unwrap();
+    }
+}
+
+fn pursuit(line: &mut String, cs: bool, stars: u8, seen: Option<bool>) {
+    line.push_str(if cs { "HLEDÁN " } else { "WANTED " });
+    for _ in 0..stars { line.push('*'); }
+    line.push_str(match (cs, seen) {
+        (true, Some(true)) => "  POLICIE TĚ VIDÍ",
+        (true, Some(false)) => "  POLICIE TĚ HLEDÁ",
+        (false, Some(true)) => "  POLICE",
+        (false, Some(false)) => "  SEARCH",
+        (_, None) => "",
+    });
+}
+
 fn own_siren(car:&sop_core::driving::Car)->Option<audio::SirenKind>{
     use sop_core::vehicle::FourWheelClass as Class;
     if car.burnt==Some(true) || car.beacon!=Some(sop_core::driving::Beacon::Siren){return None;}
@@ -113,7 +144,6 @@ impl State {
         self.arrest.as_ref().and_then(|s| s.demand())
     }
     pub fn rows(&mut self, language: sop_app::persistence::preferences::Lang) -> Option<&[String]> {
-        use std::fmt::Write;
         let active = self.active();
         let stars = self.owner.as_ref().map_or(0, |p| p.wanted.stars());
         if !active && stars == 0 {
@@ -125,43 +155,16 @@ impl State {
             row.clear();
         }
         if active {
-            self.rows[0].push_str(if cs { "DOPADEN" } else { "BUSTED" });
-            self.rows[1].push_str(
-                if self.arrest.as_ref().is_some_and(|a| a.arrival.is_some()) {
-                    if cs {
-                        "Pripravujeme prijezd..."
-                    } else {
-                        "Preparing your arrival..."
-                    }
-                } else if cs {
-                    "Policie vas odvadi na stanici."
-                } else {
-                    "The police are taking you to the station."
-                },
-            );
-            if let Some(paid) = self.inspector.as_ref().and_then(|i| i.arrest_fare_paid()) {
-                let _ = write!(
-                    self.rows[2],
-                    "{} {:.0} Kc",
-                    if cs { "Pokuta za jizdu bez jizdenky:" } else { "Fine for riding without a ticket:" },
-                    paid
-                );
-            }
+            arrest_rows(&mut self.rows, cs,
+                self.arrest.as_ref().is_some_and(|a| a.arrival.is_some()),
+                self.inspector.as_ref().and_then(|i| i.arrest_fare_paid()));
         } else {
-            let _ = write!(self.rows[0], "{} ", if cs { "HLEDAN" } else { "WANTED" });
-            for _ in 0..stars {
-                self.rows[0].push('*');
-            }
-            self.rows[1].push_str(if seen {
-                if cs {
-                    "Policie vas vidi."
-                } else {
-                    "The police can see you."
-                }
-            } else if cs {
-                "Policie vas hleda."
-            } else {
-                "The police are searching for you."
+            pursuit(&mut self.rows[0], cs, stars, None);
+            self.rows[1].push_str(match (cs, seen) {
+                (true, true) => "Policie tě vidí.",
+                (true, false) => "Policie tě hledá.",
+                (false, true) => "The police can see you.",
+                (false, false) => "The police are searching for you.",
             });
         }
         Some(&self.rows)
@@ -189,19 +192,8 @@ impl State {
         }
         let line = &mut self.ordinary_rows[index];
         line.clear();
-        line.push_str(if language == sop_app::persistence::preferences::Lang::Cs {
-            "HLEDAN "
-        } else {
-            "WANTED "
-        });
-        for _ in 0..stars {
-            line.push('*');
-        }
-        line.push_str(if self.owner.as_ref().is_some_and(|p| p.wanted.seen()) {
-            "  POLICE"
-        } else {
-            "  SEARCH"
-        });
+        pursuit(line, language == sop_app::persistence::preferences::Lang::Cs, stars,
+            Some(self.owner.as_ref().is_some_and(|p| p.wanted.seen())));
         &self.ordinary_rows[..rows.len().max(index + 1)]
     }
     pub fn advance_inspector_notice(&mut self, real_dt: f64) {
@@ -1059,6 +1051,34 @@ fn transit_target(mut me: sop_core::police::Target, tram: bool, bus: bool, taxi:
 #[cfg(test)]
 mod transit_tests {
     use super::{transit_target,own_siren,offer_rotor,audio};
+    #[test]
+    fn arrest_and_search_keep_actual_fine_and_locale() {
+        for cs in [false, true] {
+            for paid in [None, Some(0.), Some(127.5), Some(1500.)] {
+                let mut rows = Default::default();
+                super::arrest_rows(&mut rows, cs, true, paid);
+                assert_eq!(rows[2].is_empty(), paid.is_none());
+                if cs {
+                    assert_eq!(rows[0], if paid.is_some() { "ZATČENÍ" } else { "DOSTALI TĚ" });
+                    assert!(rows[1].contains("příjezd"));
+                }
+                if let Some(value) = paid {
+                    assert!(rows[2].ends_with(&sop_core::money::kc(value, cs).to_string()));
+                }
+                assert!(rows.iter().all(|l| l.chars().count() <= 64));
+            }
+            for seen in [true, false] {
+                let mut line = String::new();
+                super::pursuit(&mut line, cs, 3, Some(seen));
+                assert_eq!(line.matches('*').count(), 3);
+                assert!(line.ends_with(match (cs, seen) {
+                    (true, true) => "VIDÍ", (true, false) => "HLEDÁ",
+                    (false, true) => "POLICE", (false, false) => "SEARCH",
+                }));
+            }
+        }
+    }
+
     #[test]
     fn responder_audio_uses_player_mode_and_stable_rotor_ties() {
         use sop_core::driving::Beacon;

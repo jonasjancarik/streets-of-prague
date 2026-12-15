@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R679 Localize police and fare notices and retain crowded street controls (15 Dec 2026)
+
+Police pursuit, arrest and station arrival now follow the selected language. The fare notice uses the actual amount collected, including zero, with the shared Kč formatter. Weather and pursuit can each append after the station list and navigation without overwriting controls.
+
+Native strict and 22 focused checks passed including late debt, both locales and a full 18-row input panel. Live overlapping panels and natural fare escalation remain open. No qualification change.
+
 ## R678 Bound tram boarding work and integrate ordinary shift driving checks (15 Dec 2026)
 
 Manual tram boarding retains only the nearest eight eligible people in stable Source order before the same draw. Stop lookups return the first facing sign directly in cell and insertion order. The shift observer uses R607b driving inputs and neutral door batches only after observing opening. It still checks actual shut doors, distinct names, pay, counters, tick limits and the original deadlines.
