@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R652 Reject absent Motion slots during parked contact preparation (15 Dec 2026)
+
+R642 Auto recorded 597 ms of parking seed work over 1,719 ticks. All logical owners still validate their lease, height, contacts, sleeping overlap and import. A 512-byte mask built from the immutable Motion index rules out absent slots before hashing. Aliases and reused generations retain full ID lookup. With no fire keys, use the existing ordinary scan. No change to membership, obstacles or solve cadence.
+
+Two shared and 14 native focused checks passed including wrapped slots, sleeping order, parking credit retry and picture ownership. Strict native and shared Web compilation passed. Matched cost, turnover and integrated driving remain open.
+
 ## R651 Run helipad and city ambience checks on the same completed frame (15 Dec 2026)
 
 Source main.ts busyT runs once after the complete game frame. Native helipad sweeps were gated by elapsed process time, while spatial audio used draw time and depended on the recording bank. Advance the shared Source countdown once per completed frame with the original unscaled delta, including retained transport frames. Muting does not disable pads. Redraws cannot independently start a check. A missing pad region or pending retirement keeps its real request. No change to body authority, aircraft count, or offscreen and contact tests.

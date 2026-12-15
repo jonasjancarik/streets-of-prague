@@ -9,6 +9,38 @@ use super::*;
 // Enumerate in loose order so the first contact/error is unchanged.
 struct ParkedWindow([u64; 256]);
 
+// One immutable Motion borrow covers the whole promotion scan. A clear
+// slot bit proves absence even for another generation. Hits (including
+// aliases) always consult the authoritative full-ID map.
+struct OccupiedSlots([u64; 64]);
+
+impl OccupiedSlots {
+    fn build(slots: impl Iterator<Item = u32>) -> Self {
+        let mut out = Self([0; 64]);
+        for slot in slots {
+            out.0[((slot >> 6) & 63) as usize] |= 1 << (slot & 63);
+        }
+        out
+    }
+
+    fn possible(&self, slot: u32) -> bool {
+        self.0[((slot >> 6) & 63) as usize] & (1 << (slot & 63)) != 0
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn occupied_slots_only_reject_proven_absences() {
+    let slots = [0, 63, 64, 4095, 4096, 9123, u32::MAX];
+    let mask = OccupiedSlots::build(slots.into_iter());
+    for slot in slots {
+        assert!(mask.possible(slot));
+        assert!(mask.possible(slot ^ 4096));
+    }
+    assert!(!mask.possible(65));
+    assert!(!OccupiedSlots::build(std::iter::empty()).possible(0));
+}
+
 impl ParkedWindow {
     fn cell(v: f64) -> i32 { (v / 16.).floor() as i32 }
 
@@ -248,8 +280,9 @@ impl NativeMotion {
     ) -> impl FnMut(&sop_core::traffic::ParkedCar) -> Result<bool, Error> + 'a {
         let mut checked = false;
         let mut window = None;
+        let occupied = OccupiedSlots::build(self.indices.keys().map(|id| id.slot()));
         move |parked| {
-            let hit = self.sleeping_parked_scan(epoch, parked, ids, checked, window.as_ref())?;
+            let hit = self.sleeping_parked_scan(epoch, parked, ids, checked, window.as_ref(), &occupied)?;
             if !hit && !checked {
                 checked = true;
                 window = ParkedWindow::build(&self.loose);
@@ -258,9 +291,9 @@ impl NativeMotion {
         }
     }
 
-    fn sleeping_parked_scan(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,checked:bool,window:Option<&ParkedWindow>)->Result<bool,Error>{
+    fn sleeping_parked_scan(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,checked:bool,window:Option<&ParkedWindow>,occupied:&OccupiedSlots)->Result<bool,Error>{
         if let Some(error)=self.fatal{return Err(error);}
-        if epoch==0||!ids.is_parked_pool()||!parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
+        if epoch==0||!ids.is_parked_pool()||!parked.has_city_owner(ids)||occupied.possible(parked.id().slot())&&self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
         let target=parked.car();let height=parked.support().height.filter(|h|h.is_finite()).ok_or(Error::MissingBody)?;
         parked.validate_contact().map_err(Error::Contact)?;
         let bits = window.map_or(u64::MAX, |w| w.candidates(target.x, target.y));
