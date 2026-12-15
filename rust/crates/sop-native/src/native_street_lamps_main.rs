@@ -158,21 +158,17 @@ impl App {
         let street = !self.photo.active() && self.game.view != sop_core::play::View::Overhead;
         let photo = self.photo.picture().map(|p| [p.x, p.y]);
         let aspect = f64::from(gpu.config.width) / f64::from(gpu.config.height);
-        let view = if metro.is_none() && photo.is_none()
-            && let Some((point,height))=self.overhead_zoom.viewpoint(self.scene_epoch)
+        let view = if metro.is_some() && photo.is_none() {
+            // Metro's watch camera already applied both train lead and smoothing.
+            let point = [camera.target[0], -camera.target[2]];
+            self.street_lamps.publish_view(self.scene_epoch,point,camera.eye[1]-camera.target[1],street,camera.fov,aspect)?
+        } else if let Some((point,height))=self.overhead_zoom.viewpoint(self.scene_epoch)
         {
-            self.street_lamps.publish_view(self.scene_epoch,point,height,street,camera.fov,aspect)?
+            // Photo overrides camPos while Source keeps the actor zoom spring.
+            self.street_lamps.publish_view(self.scene_epoch,photo.unwrap_or(point),height,street || photo.is_some(),camera.fov,aspect)?
         } else {
-            // Cold preview, detached Metro and free Photo still own their view.
-            let actor = if let Some(m) = metro {
-                let p = m.picture;
-                Actor {
-                    point: [p.x, p.y],
-                    velocity: [p.angle.cos() * p.velocity, p.angle.sin() * p.velocity],
-                    height: p.view_height(),
-                    lead: 0.25,
-                }
-            } else if let Some((_, air)) = self.player_air.current() {
+            // Cold preview before the camera spring has an accepted centre.
+            let actor = if let Some((_, air)) = self.player_air.current() {
                 let [x,y]=air.point;
                 let surface=crate::GroundView::new(&mvp.world,self.streaming.as_ref()).ground(x,y);
                 Actor {
@@ -795,10 +791,14 @@ mod reset_view_tests {
             let before_down=accepted.len();accepted.clear();lamps.visit_parking_posts(&source,2,&world,&mut|p:sop_world::parking_inputs::producer::Post|accepted.push((p.point,p.radius)))?;assert!(accepted.len()<before_down,"the genuine surveyed down mask filters its actual placement");
         }
         lamps.parking_player_epoch(2,old.point,&game)?;let held=lamps.view(2,old,1.,None,true,55.,1.5,0.)?;assert_eq!(previous.point,held.point);assert_eq!(previous.height,held.height);
-        // Genuine reset acknowledgement changes placement identity while the
-        // stopped picture retains the old accepted view. No new camera dt yet.
+        // The stopped picture still owns its view until acknowledgement.
+        // On relocation no consumer may query that view in the new scene.
         game.reset();let at=native_street_lamps::player_point(&game);assert_eq!(at,[2.7,-184.]);
-        lamps.parking_player_epoch(3,old.point,&game)?;assert_eq!(lamps.view.unwrap().point,old.point);
+        assert_eq!(lamps.view.unwrap().point,old.point);
+        lamps.parking_player_epoch(3,old.point,&game)?;
+        assert!(lamps.view.is_none());
+        assert!(lamps.models_above(3).is_none());
+        assert!(lamps.peer_view(3,None).view.is_none());
         let mut before_view=Vec::new();lamps.visit_parking_posts(&source,3,&world,&mut |p:sop_world::parking_inputs::producer::Post|before_view.push((p.point,p.radius)))?;assert_eq!(before_view,accepted);
         assert!(lamps.visit_parking_posts(&source,2,&world,&mut |_|{}).is_err());
         let foreign_world=prepare(TileId(70,51))?.world;assert!(lamps.visit_parking_posts(&source,3,&foreign_world,&mut |_|{}).is_err());

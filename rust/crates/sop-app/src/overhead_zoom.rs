@@ -121,6 +121,12 @@ impl State {
         let [x,y,_]=self.centre?;
         Some(([x,y],height))
     }
+    /// Source camGround belongs to the last accepted camera step. Additional
+    /// pictures of that step must not run the spring again.
+    pub fn view_ground(&self, epoch: u32) -> Option<f64> {
+        self.viewpoint(epoch)?;
+        Some(self.centre?[2])
+    }
     pub fn rebind_player(&mut self,epoch:u32,before:[f64;2],after:[f64;2]) {
         if before!=after {self.detach();}
         else if let Some((e,_))=&mut self.drive {*e=epoch;}

@@ -1232,8 +1232,6 @@ struct App {
     post: native_post_main::PostState,
     /// Typed Source wet-street reflections (settings/UI owner writes).
     reflections: native_mirror_main::ReflectionState,
-    /// Source camGround for the mirror plane (smoothed ground under the view).
-    mirror_ground: native_mirror_main::MirrorGround,
     /// Source renderRiverMirror's remembered picture and cadence.
     river_mirror: native_river_mirror_main::RiverState,
     /// Source "Lights reflect" staging failure (status only; never stops a frame).
@@ -13889,7 +13887,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         visibility_loss: 0.,
         post: post_state,
         reflections: reflection_state,
-        mirror_ground: Default::default(),
         river_mirror: Default::default(),
         streak_error: None,
         sky_state: None,

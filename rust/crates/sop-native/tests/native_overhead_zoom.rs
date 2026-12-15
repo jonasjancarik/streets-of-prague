@@ -6,6 +6,22 @@ mod native_overhead_zoom;
 use native_overhead_zoom::{State, wheel_delta};
 use sop_core::Camera;
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
+#[test]
+fn camera_ground_is_read_only_until_a_supported_step_is_accepted() {
+    use sop_app::overhead_zoom::Subject::Foot;
+    let mut zoom = State::default();
+    let at = [-256.25, -13.];
+    zoom.advance_scene(7, Foot, at, [0.; 2], 0., |_, _| Some(-4.)).unwrap();
+    zoom.advance_scene(7, Foot, at, [0.; 2], 0.1, |_, _| Some(6.)).unwrap();
+    let accepted = zoom.view_ground(7).unwrap();
+    assert!((accepted + 1.).abs() < 1e-12);
+    assert_eq!(zoom.view_ground(8), None);
+    assert!(zoom.advance_scene(7, Foot, at, [4., 2.], 0.1, |_, _| None).is_err());
+    assert_eq!(zoom.view_ground(7), Some(accepted));
+    zoom.detach();
+    assert_eq!(zoom.view_ground(7), None);
+}
+
 fn camera() -> Camera {
     Camera {
         eye: [12., 137.5, -8.999],

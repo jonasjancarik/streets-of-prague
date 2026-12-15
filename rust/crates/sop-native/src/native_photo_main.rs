@@ -82,10 +82,7 @@ impl App {
     pub(super) fn model_eye(&self, camera: sop_core::Camera) -> [f64;3] {
         let Some(v) = self.models_above() else { return camera.eye };
         let [x,y] = v.point;
-        let h = self.mirror_ground.plane().or_else(|| {
-            let world = GroundView::new(&self.mvp.as_ref()?.world, self.streaming.as_ref());
-            world.ready(x,y).then(|| self.game.active_ground(&world).height(x,y))
-        });
+        let h = self.camera_ground_height(camera);
         h.map_or(camera.eye, |h| [x,h+1.7,-y])
     }
     pub(super) fn fleet_view(&self, camera: sop_core::Camera) -> sop_render::city_cars::fleet::View {

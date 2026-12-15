@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R546 One accepted camera ground for wet streets and lighting (15 Dec 2026)
+
+Remove the second wall-clock ground spring from mirror renders and captures. Sun fits, vehicle probes, mist, precipitation and Custom overhead model selection use the accepted view ground. Metro publishes its watch centre directly, retaining both train and camera smoothing from metro.ts and main.ts. Photo keeps the actor zoom spring for lighting and uses its accepted terrain target. The Praha reset test initially expected a stale post-relocation view despite R480 clearing it. Check the stopped picture before relocation and reject stale views after acknowledgement, retaining all parking, outage and terrain checks. 34 host checks passed, one opt-in Metro network case excluded, 28 zoom/Photo checks and strict native/wasm passed. Wet, Photo and Metro integration still pending.
+
 ## R545 Source tile selection through zoom and heading changes (15 Dec 2026)
 
 Stream around the accepted camera centre even with an offset street lens. Preserve independent eye and actor demand. Rotate overhead selection with heading-up and anticipate zoom-out with the larger of accepted and requested height. Match Source near/around and retained tile boundaries, including negative coordinates. The Source comparison covered 1,694 cases against a JS transcription. Four renderer, 14 host and 37 camera checks passed with strict native and wasm checks. Live zoom, turns and streaming performance remain open.

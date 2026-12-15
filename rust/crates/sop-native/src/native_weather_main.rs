@@ -160,16 +160,14 @@ impl App {
         }
         gpu.renderer
             .precipitation_cover(&state.pixels, state.published)?;
-        if !world
+        let ground = self.camera_ground_height(camera).filter(|_| world
             .terrain_height(camera.target[0], -camera.target[2])
-            .is_finite()
-        {
+            .is_finite());
+        let Some(ground) = ground else {
             gpu.renderer.clear_chimney_smoke();
             state.pending = true;
             return Ok(packet);
-        }
-        let metro_ground = self.metro_trip.frame()?.map(|frame| frame.ground);
-        let ground = metro_ground.unwrap_or(camera.target[1]);
+        };
         // Actual overhead/free camera height. Street replaces both box axes.
         let height = if street {
             100.
@@ -187,13 +185,8 @@ impl App {
             if !stream.ready(view.point[0], view.point[1]) {
                 return None;
             }
-            let bank_ground = metro_ground.unwrap_or_else(|| {
-                self.game
-                    .active_ground(&world)
-                    .height(view.point[0], view.point[1])
-            });
-            bank_ground.is_finite().then_some((
-                [view.point[0], bank_ground, -view.point[1]],
+            Some((
+                [view.point[0], ground, -view.point[1]],
                 view.radius - 10.,
             ))
         });

@@ -11,7 +11,6 @@ use sop_render::{
     source_mirror::Reflections,
     source_scene::{ReadySourceTarget, SourceExtent, SourceFramePacket},
 };
-use std::{cell::Cell, time::Instant};
 
 /// The typed setting agreed with the UI/settings owner (integration notes).
 /// `preference` is Source's saved `reflections` (Settings > Graphics > Wet
@@ -44,38 +43,6 @@ impl ReflectionState {
     }
 }
 
-/// main.ts camGround: the ground under the view, followed smoothly
-/// (`camGround += (below - camGround) * min(1, dt * 3)`), so the mirror plane
-/// doesn't bob over kerbs. Unknown until the ground there is ready.
-#[derive(Debug, Default)]
-pub struct MirrorGround {
-    value: Cell<Option<f64>>,
-    at: Cell<Option<Instant>>,
-}
-impl MirrorGround {
-    /// Jumps further than this (a teleport, a cut to a distant view) snap.
-    const SNAP: f64 = 30.;
-    fn follow(&self, below: Option<f64>, paused: bool) -> Option<f64> {
-        let now = Instant::now();
-        let dt = self.at.replace(Some(now)).map_or(0., |then| now.duration_since(then).as_secs_f64().min(0.1));
-        let Some(below) = below.filter(|v| v.is_finite()) else {
-            self.value.set(None);
-            return None;
-        };
-        let next = match self.value.get() {
-            Some(g) if (below - g).abs() <= Self::SNAP => {
-                if paused { g } else { g + (below - g) * (dt * 3.).min(1.) }
-            }
-            _ => below,
-        };
-        self.value.set(Some(next));
-        Some(next)
-    }
-    pub fn plane(&self) -> Option<f64> {
-        self.value.get()
-    }
-}
-
 impl App {
     /// Live frame: the mirror only where the presented target owns its textures.
     pub(super) fn mirror_packet(&self, packet: SourceFramePacket, extent: SourceExtent) -> Result<SourceFramePacket> {
@@ -100,21 +67,24 @@ impl App {
             return Ok(packet);
         }
         let Some(camera) = self.camera else { return Ok(packet) };
-        let Some(plane) = self.mirror_plane(camera) else { return Ok(packet) };
+        let Some(plane) = self.camera_ground_height(camera) else { return Ok(packet) };
         packet.with_mirror(camera, extent, plane)
     }
-    /// The ground under what the camera looks at (Source camPos), through the
-    /// body the player is on (car or walker support; plain ground in flight).
-    fn mirror_plane(&self, camera: sop_core::Camera) -> Option<f64> {
-        let below = self.mvp.as_ref().and_then(|mvp| {
-            let ground = crate::GroundView::new(&mvp.world, self.streaming.as_ref());
-            let (x, y) = (camera.target[0], -camera.target[2]);
-            if !ground.ready(x, y) {
-                return None;
-            }
-            Some(if self.player_air.active() { ground.height(x, y) } else { self.game.active_ground(&ground).height(x, y) })
-        });
-        self.mirror_ground.follow(below, self.game.paused)
+    /// Photo and Metro publish their own ground target. A street lens can
+    /// point well away from camPos, so use the accepted spring even in Eye.
+    pub(super) fn camera_ground_height(&self, camera: sop_core::Camera) -> Option<f64> {
+        let world = crate::GroundView::new(&self.mvp.as_ref()?.world, self.streaming.as_ref());
+        let (x, y) = (camera.target[0], -camera.target[2]);
+        if self.photo.active() || self.metro_trip.trip.is_some() {
+            return (world.ready(x, y) && camera.target[1].is_finite()).then_some(camera.target[1]);
+        }
+        if let Some(([cx, cy], _)) = self.overhead_zoom.viewpoint(self.scene_epoch) {
+            return world.ready(cx, cy).then(|| self.overhead_zoom.view_ground(self.scene_epoch))?;
+        }
+        // Cold preview before the first accepted step.
+        if !world.ready(x, y) { return None; }
+        let h = if self.player_air.active() { world.height(x, y) } else { self.game.active_ground(&world).height(x, y) };
+        h.is_finite().then_some(h)
     }
     /// Whether startup/recovery prepares the mirror owner (with the ground).
     pub(super) fn mirror_preparation(&self, source_atmosphere: bool) -> bool {
@@ -226,7 +196,7 @@ impl App {
         let renderer = gpu.is_some_and(|g| g.renderer.source_mirror_ready());
         let ground = gpu.is_some_and(|g| g.renderer.ground_mirror_ready());
         let target_ready = target.is_some_and(ReadySourceTarget::mirror_ready);
-        let plane = self.mirror_ground.plane();
+        let plane = self.camera.and_then(|camera| self.camera_ground_height(camera));
         serde_json::json!({
             "state": self.reflections,
             "reflections": self.reflections.reflections().as_str(),
