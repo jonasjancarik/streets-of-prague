@@ -78,13 +78,32 @@ fn dx12_impact_materials_follow_the_live_blow_rows() {
     let view = output.create_view(&Default::default());
     use crate::city_cars::{Packed, Tagged, impacts};
     const BYTES: usize = 64 * 256;
-    let read = |far: bool| {
+    let read = |far: bool, lamps: bool| {
         let wgsl = if far {
             impacts::blow_shader().unwrap()
         } else {
             super::WGSL.into()
         };
-        let stages = if far {
+        let stages = if lamps {
+            // Encode the response of all four lamps in pixel channels.
+            // Every pair of rows repeats 128 states. Include high row IDs,
+            // ordinary pages, pristine/burnt sentinels and damaged wrecks.
+            STAGES.replace(
+                "return vec4(hit.rgb,impact_alpha(.7,hit.a));",
+                r#"
+ let flags = u32(input.clip.x) + 64u*(u32(input.clip.y)%2u);
+ let kind = u32(input.clip.y)/2u;
+ var word=f32(2048u+flags);
+ if kind==1u {word=bitcast<f32>(0x47ffff00u+flags);}
+ if kind==2u {word=2.;}
+ if kind==3u {word=bitcast<f32>(0x47ffff80u);}
+ if kind==4u {word=1.;}
+ let w=word;
+ if (kind==1u || kind==3u) && (far_flags(w)>>8u)!=7u {return vec4(0.);}
+ return (vec4(far_lamp(2.,w),far_lamp(4.,w),far_lamp(6.,w),far_lamp(8.,w))+1.)*.4;
+"#,
+            )
+        } else if far {
             STAGES.replace(
                 "dent_move(p,index),false,index",
                 "dent_move(p,index+14u),false,index+14u",
@@ -221,8 +240,34 @@ fn dx12_impact_materials_follow_the_live_blow_rows() {
 
         data
     };
-    let data = read(false);
-    let far = read(true);
+    let data = read(false, false);
+    let far = read(true, false);
+    let lights = read(true, true);
+    for kind in 0..5 {
+        for flags in 0..128 {
+            let at = (kind * 128 + flags) * 4;
+            for lamp in 0..4 {
+                let lit = if kind >= 2 {
+                    0.
+                } else if flags & (1 << lamp) != 0 {
+                    -1.
+                } else if lamp < 2 {
+                    ((flags >> 4) & 1) as f64
+                } else if flags & 64 != 0 {
+                    1.5
+                } else if flags & 32 != 0 {
+                    0.45
+                } else {
+                    0.
+                };
+                let expected = (lit + 1.) * 102.;
+                assert!(
+                    (f64::from(lights[at + lamp]) - expected).abs() <= 0.51,
+                    "far lamp {lamp} state {flags} page {kind}"
+                );
+            }
+        }
+    }
     assert!(
         data == far,
         "far texture across row boundary and growth must match near storage"

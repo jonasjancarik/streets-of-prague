@@ -132,10 +132,18 @@ fn pack<'a>(
     let old = *used;
     *used = 0;
     for (index, (slot, dents)) in rows.enumerate() {
-        // The shader uses the same integer marker as car.ts. Far paint.w
-        // values 1 and 2 remain reserved for ordinary and burnt bodies.
-        let burnt = scratch[slot].packed.paint[3] == 2.;
-        scratch[slot].packed.paint[3] = ((index + 1) * 2048 + usize::from(burnt) * 128) as f32;
+        // A numeric f32 loses low lamp bits beyond 8192 rows. Use a
+        // finite normal float carrier for 14 row bits + 11 Source bits.
+        const _: () = assert!(super::MAX_CANDIDATES <= 1 << 14);
+        let tag = scratch[slot].packed.paint[3];
+        let flags = match tag {
+            2. => 128,
+            1. => 0,
+            _ if tag >= 8192. => tag.to_bits() & 2047,
+            _ => tag as u32 & 2047,
+        };
+        scratch[slot].packed.paint[3] =
+            f32::from_bits(0x4600_0000 | ((index as u32) << 11) | flags);
         if index >= old || bytemuck::bytes_of(&mirror[index]) != bytemuck::bytes_of(dents) {
             dirty.start = dirty.start.min(index);
             dirty.end = index + 1;
@@ -190,8 +198,12 @@ fn dirty_rows_follow_the_packed_marker_across_shrinks_and_reuse() {
         );
         for (i, t) in scratch.iter().enumerate() {
             assert_eq!(
-                t.packed.paint[3] as usize,
-                if i < count { (count - i) * 2048 } else { 1 }
+                t.packed.paint[3].to_bits(),
+                if i < count {
+                    0x4600_0000 | ((count - i - 1) as u32) << 11
+                } else {
+                    1_f32.to_bits()
+                }
             );
         }
         assert_eq!(used, count);
@@ -203,10 +215,17 @@ fn dirty_rows_follow_the_packed_marker_across_shrinks_and_reuse() {
         &mut used,
         (0..MAX_CANDIDATES).rev().map(|i| (i, &dents)),
     );
-    assert_eq!(
-        scratch[0].packed.paint[3] as usize,
-        MAX_CANDIDATES * 2048 + 128
-    );
+    assert_eq!(scratch[0].packed.paint[3].to_bits(), 0x47ff_f880);
+    for flags in 0..128 {
+        scratch[0].packed.paint[3] = (2048 + 7 * 256 + flags) as f32;
+        pack(
+            &mut scratch,
+            &mut mirror,
+            &mut used,
+            (0..MAX_CANDIDATES).rev().map(|i| (i, &dents)),
+        );
+        assert_eq!(scratch[0].packed.paint[3].to_bits(), 0x47ff_ff00 | flags);
+    }
     assert_eq!(bytes(17), 32 * 256);
 }
 fn edit(s: &mut String, old: &str, new: &str) -> Result<()> {
@@ -224,7 +243,7 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
     edit(
         &mut source,
         "@location(5) wear_original:vec3<f32>,",
-        "@location(5) wear_original:vec3<f32>,@location(6) impact:vec4<f32>,",
+        "@location(5) wear_original:vec3<f32>,@location(6) impact:vec4<f32>,@location(7) lamp:f32,@location(8) @interpolate(flat) car_area:u32,",
     )?;
     edit(
         &mut source,
@@ -232,12 +251,14 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
         r#"
  var traffic_out:Output;
  var p=position;var n=normal;
- if paint.w>=2048. {
-  let index=u32(paint.w)/2048u-1u;
+ let flags=far_flags(paint.w);
+ traffic_out.car_area=flags>>8u;
+ if paint.w>=8192. {
+  let index=(bitcast<u32>(paint.w)&0x01ffffffu)>>11u;
   let movement=dent_move(position,index);
   p+=movement;n=dent_normal(position,normal,index);
   // Car.burn retains blows, but charBody clears the tint mask and blue glass.
-  if (u32(paint.w)&128u)==0u {
+  if (flags&128u)==0u {
    traffic_out.impact=impact_vertex(position,normal,color,painted,movement,false,index);
   }
  }
@@ -252,13 +273,45 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
     edit(
         &mut source,
         "let worn=source_car_wear(i.color,i.wear_local",
-        "let hit=impact_finish(i.color,i.wear_local,i.impact,true);let worn=source_car_wear(hit.rgb,i.wear_local",
+        "let hit=impact_finish(i.color,i.wear_local,i.impact,true);let worn=source_car_wear(car_weather(select(hit.rgb,vec3(.05,.05,.055),i.lamp< -.5),normalize(i.normal)),i.wear_local",
     )?;
     edit(
         &mut source,
         "traffic_out.color=vec3(g,g,g*1.05);",
         "traffic_out.color=vec3(g,g,g*1.05);traffic_out.wear_original=traffic_out.color;",
     )?;
+    edit(
+        &mut source,
+        "traffic_out.world=world.xyz;",
+        "traffic_out.world=world.xyz;traffic_out.lamp=far_lamp(painted,paint.w);",
+    )?;
+    // Resolve the street lamps once for both diffuse lighting and gloss.
+    let (lamp, visibility) = if source.contains("fn source_lamp_light(") {
+        (
+            "source_lamp_light(in.world,n,false)",
+            "*source_sun_visibility(in.world,n)",
+        )
+    } else {
+        ("vec3(0.)", "")
+    };
+    edit(
+        &mut source,
+        "source_lambert(source_world_color(in),normalize(in.normal),in.world)",
+        "far_surface(in)",
+    )?;
+    source.push_str(&format!(r#"
+fn far_surface(in:Output)->vec3<f32>{{
+ let n=normalize(in.normal);
+ let v=normalize(camera.eye.xyz-in.world);
+ let c=source_world_color(in);
+ let cloud=source_cloud(in.world){visibility};
+ let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
+ let lamps={lamp};
+ let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
+ return diffuse+c*lamps+reflected+in.color*max(in.lamp,0.)*1.6;
+}}
+"#));
+    source.push_str(&crate::car_environment::frame::wgsl());
     source.push_str(&blow_shader()?);
     Ok(source)
 }
@@ -268,6 +321,23 @@ pub(super) fn blow_shader() -> Result<String> {
         &mut code,
         "@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;",
         r#"
+// car.ts markLamp and webgpu/vehicles.ts. Tags 1 and 2 alone
+// mean plain and burnt. For a damaged car the high bits select the blow row.
+fn far_flags(word:f32)->u32{
+ if word>=8192. {return bitcast<u32>(word)&2047u;}
+ if word<2048. {return select(0u,128u,word==2.);}
+ return u32(word)&2047u;
+}
+fn far_lamp(painted:f32,word:f32)->f32{
+ if painted<2. {return 0.;}
+ let flags=far_flags(word);
+ if (flags&128u)!=0u {return 0.;}
+ let lamp=u32(painted)/2u;
+ if (flags&(1u<<(lamp-1u)))!=0u {return -1.;}
+ if lamp<=2u {return f32((flags>>4u)&1u);}
+ let tail=f32((flags>>5u)&3u);
+ return select(tail*.45,1.5,tail>1.5);
+}
 @group(1) @binding(0) var far_impacts:texture_2d<u32>;
 fn far_blow(instance:u32,row:u32)->vec4<f32>{
  let uv=vec2<i32>(i32((instance%16u)*16u+row),i32(instance/16u));

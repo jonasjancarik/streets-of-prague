@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R623 Restore far traffic lamps, weather and local reflections (15 Dec 2026)
+
+The distant loader dropped Lamp and Tail material ownership while CarPool retained all four corners. All eight shipped bodies now mark them after the world transform. Distant and overhead traffic keep broken lights, headlamps, tails and brake emission, plus snow, wet paint, local reflection strips and the existing Ultra probe. The main and reflected colour passes use the car environment. Depth-only paths keep their original group 2. A finite float bit pattern carries the 14-bit dent row and 11 Source area/char/lamp bits losslessly within the same 80-byte instance. External row markers remain invalid.
+
+Initial shader composition failed on a camera declaration already extended by wear. Corrected that and preserved fog around the colour expression. All 8×4 shipped lamp groups passed. DX12 readback checked four channels across 128 flags on plain and maximum damaged rows, burnt and unlit cases, plus the six paired impact cases after growth. 94 renderer, 177 Native and four opt-in checks passed alongside strict Native and shared Web checks. Real night braking, wet and snowy views, recovery, reflection response and measured frame cost remain open.
+
 ## R622 Bind courier clicks to the live exchange and distinguish passenger exits (15 Dec 2026)
 
 Native combined the Source job and handoff on one card, letting a parcel click reach J. The penultimate action now owns its glyph span in full and compact cards. Both edges require the same job and pickup or delivery. Release calls the real Exchange owner with fresh availability and cannot fall through to a vehicle. Touch distinguishes pickup from delivery even by a boardable door. Tram dwell, stuck, requested and request actions follow ride.ts and main.ts, with separate dismount labels on bus, tram, cycle, ferry and funicular. Passenger taps recheck the published action against current service state.

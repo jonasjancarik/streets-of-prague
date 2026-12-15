@@ -1122,7 +1122,7 @@ impl Renderer {
             build(
                 0,
                 &cars.impacts.layout,
-                &empty_layout,
+                &environment.layout,
                 "vs_traffic",
                 "fs_traffic",
                 &crate::city_cars::vertex_layouts().map(Some),
@@ -2444,8 +2444,9 @@ impl Renderer {
             }
             if let Some(cars) = &self.city_cars {
                 pass.set_bind_group(1, &cars.impacts.bind, &[]);
-                pass.set_bind_group(2, &source.empty, &[]);
+                pass.set_bind_group(2, &self.car_environment()?.bind, &[]);
                 cars.draw(&mut pass, source.traffic.as_ref().unwrap(), &mut stats);
+                pass.set_bind_group(2,&source.empty,&[]);
                 pass.set_bind_group(1,&source.empty,&[]);
             }
             if let Some(cars) = &self.near_city_cars {
@@ -3015,7 +3016,7 @@ impl Renderer {
   if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();secondary.draw_signals(heads,&mut pass,&mut c,b);d.triangles+=c.triangles;if !secondary.is_probe(){stats.mirror_signal_heads=c.heads;}pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // The reflected camera tests the full retained traffic bank independently.
   if !secondary.is_probe(){
-  if let (Some(cars),Some(pipeline))=(&self.city_cars,source.traffic.as_ref()){cars.draw_secondary(&mut pass,pipeline,&mut d,vp);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let (Some(cars),Some(pipeline))=(&self.city_cars,source.traffic.as_ref()){pass.set_bind_group(2,&self.car_environment()?.bind,&[]);cars.draw_secondary(&mut pass,pipeline,&mut d,vp);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_formed_sedan(&mut pass,&mut d,false){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}

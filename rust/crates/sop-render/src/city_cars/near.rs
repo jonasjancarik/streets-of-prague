@@ -444,7 +444,7 @@ impl Frame {
                 self.far.push(super::Instance {
                     class: i.class,
                     model: i.model,
-                    paint: [i.paint[0],i.paint[1],i.paint[2],if i.lamps&128!=0||i.paint[3]==2.{2.}else{1.}],
+                    paint: [i.paint[0],i.paint[1],i.paint[2],(2048+i.lamps+u32::from(i.paint[3]==2. && i.lamps&128==0)*128) as f32],
                 });
                 status.far += 1;
             }
@@ -1720,6 +1720,7 @@ mod tests {
             steering:0.,travel:[0.;4],doors:[0.;4],physical:false};
         rows[1].wheel_picture=Some(picture);
         rows[2].wheel_picture=Some(picture);
+        rows[1].lamps=3*256+16+32+1;
         rows[2].lamps|=128;
         let mut f=Frame::new();
         let street=NearView{street:true,reach:30.,cockpit:None};
@@ -1728,6 +1729,7 @@ mod tests {
         assert_eq!(f.dents[1],picture.dents);
         commit(&mut f,&rows,NearView{street:false,..street});
         assert_eq!(f.impacts,[(1,1),(2,2)]);
+        assert_eq!(f.far.iter().map(|i|i.paint[3]).collect::<Vec<_>>(),[2112.,2865.,2240.]);
         rows.swap(1,0);
         commit(&mut f,&rows,NearView{street:false,..street});
         assert_eq!(f.impacts,[(0,0),(2,2)]);

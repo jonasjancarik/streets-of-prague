@@ -49,6 +49,7 @@ pub struct TrafficVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+    /// car.ts markLamp after the world transform. 1 tint, 2/4 head, 6/8 tail.
     pub painted: f32,
 }
 pub struct Body {
@@ -237,7 +238,11 @@ impl PreparedTrafficBodies {
                             position: position.to_array(),
                             normal: normal.to_array(),
                             color,
-                            painted: f32::from(painted),
+                            painted: match name {
+                                "Lamp" => if position.z > 0. { 4. } else { 2. },
+                                "Tail" => if position.z > 0. { 8. } else { 6. },
+                                _ => f32::from(painted),
+                            },
                         });
                     }
                     if let Some(indices) = reader.read_indices() {

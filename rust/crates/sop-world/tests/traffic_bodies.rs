@@ -13,6 +13,14 @@ fn shipped_cars_prepare_all_eight_distinct_shared_ordinary_bodies() {
         let body = bodies.get(class).unwrap();
         assert!(body.vertices.iter().any(|v| v.painted == 1.));
         assert!(body.vertices.iter().any(|v| v.painted == 0.));
+        for tag in [2., 4., 6., 8.] {
+            let lamps = body.vertices.iter().filter(|v| v.painted == tag);
+            assert!(lamps.clone().count() > 0, "{class:?} missing lamp {tag}");
+            for v in lamps {
+                assert_eq!(v.position[2] > 0., tag == 4. || tag == 8.);
+                assert_eq!(v.position[0] > 0., tag <= 4.);
+            }
+        }
         assert!(
             body.indices
                 .iter()

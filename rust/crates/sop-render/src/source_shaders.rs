@@ -471,6 +471,7 @@ mod tests {
             portable(&far).unwrap();
             assert!(far.contains("p+=movement;n=dent_normal(position,normal,index)"));
             assert!(far.contains("impact_finish(i.color,i.wear_local,i.impact,true)"));
+            assert!(far.contains("car_weather(select(hit.rgb,vec3(.05,.05,.055),i.lamp< -.5),normalize(i.normal))"));
         }
         for family in [
             super::Family::World,

@@ -19,7 +19,7 @@ pub const VERTEX_WGSL: &str = include_str!("../../../shaders/traffic_vertex.wgsl
 pub struct Instance {
     pub class: FourWheelClass,
     pub model: [[f32; 4]; 4],
-    /// LINEAR RGB; w1 ordinary, w2 authenticated Source char-body page.
+    /// Linear RGB. w=1 ordinary, 2 charred, 2048 + area/char/lamp bits on far pages.
     pub paint: [f32; 4],
 }
 #[repr(C)]
@@ -157,7 +157,14 @@ impl Frame {
             );
             status.candidates += 1;
             let class = class_index(i.class)?;
-            let model = validate_instance(i)?;
+            // Keep the near input's paint validation strict. Far traffic
+            // can additionally carry an integer lamp word, never a row index.
+            let mut plain = i;
+            let tag = i.paint[3];
+            if (2048. ..4096.).contains(&tag) && tag.fract() == 0. {
+                plain.paint[3] = 1.;
+            }
+            let model = validate_instance(plain)?;
             let clip = vp * model;
             ensure!(clip.is_finite(), "city car clip transform overflow");
             let visible=visible(bounds[class],clip);if !visible{status.culled+=1;}
@@ -368,7 +375,7 @@ impl Renderer {
                 bytemuck::cast_slice::<_, f32>(&b.vertices)
                     .iter()
                     .all(|v| v.is_finite())
-                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1.)),
+                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)),
                 "traffic body attributes"
             );
             for n in [b.vertices.len() * 40, b.indices.len() * 4] {
@@ -798,6 +805,12 @@ pub(crate) mod tests {
                 _ => i.paint[0] = -1.,
             };
             assert!(validate_instance(i).is_err());
+        }
+        let mut frame=Frame::new();
+        for word in [2047.,2048.5,4096.,8192.,f32::from_bits(0x47ff_ffff)] {
+            let mut bad=instance(CLASSES[0],0.);
+            bad.paint[3]=word;
+            assert!(frame.prepare(camera(),1.,&bounds(),[bad]).is_err());
         }
         let code = legacy_shader();
         let m = wgpu::naga::front::wgsl::parse_str(&code).unwrap();

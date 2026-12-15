@@ -497,6 +497,12 @@ mod tests {
             SourceProfile::BaseLightingAtmosphereNoPost,
         ] {
             // Near and police banks (one shader), formed Coupe, formed Sedan.
+            let far = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)
+            } else {
+                crate::source_shaders::shader(crate::source_shaders::Family::World)
+            };
+            reads_environment("far", &crate::city_cars::impacts::shader(far.unwrap()).unwrap());
             reads_environment("near", &crate::city_cars::near::shader(Some(profile)).unwrap());
             reads_environment("coupe", &crate::formed_coupe::shader(profile).unwrap());
             reads_environment("sedan", &crate::formed_sedan::shader(profile));
