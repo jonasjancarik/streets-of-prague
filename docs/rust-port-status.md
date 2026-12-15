@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R557 Retry individual signs and match every platform (15 Dec 2026)
+
+Source BusStops.tryPlace retries a failed sign after 250 ms. A new sign or the next 16-sign batch no longer waits for a global timer. Native uses monotonic elapsed time. The shared ordered catalogue charges eight bytes per stop. Waiting reuses immutable bus and tram costs only for matching catalogue digest and tram owner, rechecking current graph credit and funicular requirements.
+
+Found a separate native 64-observation cutoff affecting shared bus, tram and driven door handling. StopWaiting.vehicle takes the first match per platform. Preserve that order and all vehicles, retaining only observations first at one or more signs. No change to physical membership. The 128-platform runtime upper is 717,899 B versus 917,783 B, plus 798,087 B tram catalogue. Kept the former full stress case. Shared retry regression, 32 host checks including complete production catalogues, native and wasm strict passed. Live sign placement and passenger exchanges pending.
+
 ## R556 Retain the walker marker in Photo (15 Dec 2026)
 
 Source hides the walker ring for Eye and Third. Free Photo keeps it on visible walkers, with tree-through visibility at up to 35° tilt and ordinary scene occlusion above 35°. The renderer reuses the existing 96-byte uniform and depth-read pipeline. No change to movement or support. Six renderer and six host checks, native and wasm strict passed. Actual camera and depth review pending.

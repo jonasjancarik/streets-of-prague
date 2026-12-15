@@ -132,6 +132,29 @@ struct Standing {
     length: f64,
     station: Option<Key>,
 }
+impl Standing {
+    fn by(&self,stop:&Stop)->bool {
+        if self.kind != stop.key.kind {
+            return false;
+        }
+        if self.kind == Kind::Funicular {
+            return self.station == Some(stop.key)
+                && (self.point[0] - stop.point[0]).hypot(self.point[1] - stop.point[1])
+                    < 12.;
+        }
+        let dx = stop.point[0] - self.point[0];
+        let dy = stop.point[1] - self.point[1];
+        (self.angle - stop.angle).cos() > 0.7
+            && (dx * self.angle.cos() + dy * self.angle.sin()).abs()
+                < if self.kind == Kind::Bus {
+                    self.length / 2. + 8.
+                } else {
+                    12.
+                }
+            && (dx * self.angle.sin() - dy * self.angle.cos()).abs()
+                < if self.kind == Kind::Bus { 8. } else { 6. }
+    }
+}
 #[derive(Clone, serde::Serialize)]
 pub struct Event {
     sequence: u64,
@@ -179,6 +202,8 @@ pub struct State {
     tram_memory:Option<GraphMemory>,
     #[cfg(not(target_arch="wasm32"))]
     budget_owner:Option<sop_core::network::GraphBudget>,
+    #[cfg(not(target_arch="wasm32"))]
+    network_quote:Option<budget::NetworkQuote>,
     _memory: Option<GraphMemory>,
 }
 impl Default for State {
@@ -209,6 +234,8 @@ impl Default for State {
             tram_memory:None,
             #[cfg(not(target_arch="wasm32"))]
             budget_owner:None,
+            #[cfg(not(target_arch="wasm32"))]
+            network_quote:None,
             _memory: None,
         }
     }
@@ -247,7 +274,7 @@ impl State {
         [size_of::<Self>(),
             mul(2*MAX_QUEUES+1,add(size_of::<Stop>(),stop_bytes)?)?,
             mul(MAX_QUEUES,add(add(size_of::<Queue>(),MAX_SPOTS*size_of::<Spot>())?,MAX_PEOPLE*size_of::<Waiter>())?)?,
-            // The 65th observation can be constructed before admit refuses it;
+            // Web reserves 64 headers including one transient observation;
             // sorting/shrinking the real bus spots also retains its input Vec.
             mul(65,add(size_of::<Standing>()+3*size_of::<Door>(),reference)?)?,
             MAX_EVENTS*size_of::<Event>(),1024*size_of::<Spot>(),3*size_of::<f64>()]
@@ -314,7 +341,7 @@ impl State {
         graph: &WalkGraph,
         world: &impl Ground,
         view: StopView,
-        bus: Option<&crate::native_departures::Prepared>,
+        buses: Option<(&crate::native_departures::Prepared,[u8;32])>,
         trams: Option<&native_tram_service::State>,
         funicular: &native_funicular::State,
     ) -> Result<()> {
@@ -322,11 +349,20 @@ impl State {
         // Stable catalogue order controls seeded queue creation. Check actual
         // membership at each tick without rebuilding strings or graph quotes
         // while the same placed stops remain visible.
-        if self.clock < self.next_discovery && self.same_platforms(view,bus,trams,funicular) {
+        let bus=buses.map(|(b,_)|b);
+        let digest=buses.map(|(_,hash)|hash);
+        let cached=self.network_quote.filter(|q|q.matches(digest,trams.is_some(),
+            trams.is_some_and(|t|self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared)))));
+        if cached.is_some() && self.clock < self.next_discovery && self.same_platforms(view,bus,trams,funicular) {
             self.discovery = view;
             return Ok(());
         }
-        self.prepare_native_budget(graph,bus,trams,funicular)?;
+        let network=match cached {
+            Some(q)=>q,
+            None=>budget::NetworkQuote::new(digest,trams.is_some(),Self::network_cost(bus,trams)?),
+        };
+        self.prepare_native_budget(graph,network.cost,trams,funicular)?;
+        self.network_quote=Some(network);
         self.begin_discovery(view);
         if let Some(b)=bus{self.discover_buses(&b.stops,&b.routes);}
         if let Some(t) = trams {self.discover_trams(t, world)?;}
@@ -336,7 +372,7 @@ impl State {
     #[cfg(not(target_arch="wasm32"))]
     fn same_platforms(&self,view:StopView,bus:Option<&crate::native_departures::Prepared>,
         trams:Option<&native_tram_service::State>,funicular:&native_funicular::State)->bool {
-        if self.overflow!=0 || trams.is_some_and(|t|!self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared))) {return false;}
+        if self.overflow!=0 {return false;}
         let mut old=self.stops.iter();
         if let Some(b) = bus {
             for (id,s) in b.stops.in_view(view).filter(|(_,s)|s.placed) {
@@ -432,9 +468,8 @@ impl State {
     #[cfg(not(target_arch="wasm32"))]
     const LAYOUT:budget::Layout=budget::Layout{state:size_of::<Self>(),stop:size_of::<Stop>(),queue:size_of::<Queue>(),spot:size_of::<Spot>(),waiter:size_of::<Waiter>(),standing:size_of::<Standing>(),door:size_of::<Door>(),event:size_of::<Event>(),sign:size_of::<TramSign>()};
     #[cfg(not(target_arch="wasm32"))]
-    fn prepare_native_budget(&mut self,graph:&WalkGraph,bus:Option<&crate::native_departures::Prepared>,trams:Option<&native_tram_service::State>,funicular:&native_funicular::State)->Result<()> {
+    fn network_cost(bus:Option<&crate::native_departures::Prepared>,trams:Option<&native_tram_service::State>)->Result<budget::Catalogue> {
         let mut quote=budget::Catalogue::default();
-        quote.standing_rows(65+if trams.is_some(){sop_core::trams::MAX_TRAMS}else{0}+if funicular.prepared.is_some(){sop_core::funicular::CARS}else{0});
         if let Some(b)=bus{
             for s in &b.stops.stops{let refs=s.lines.iter().map(|l|b.routes.lines[l.line].reference.len()).sum();quote.stop(s.name.len(),s.platform.as_ref().map_or(0,String::len),s.lines.len(),refs)?;}
             for l in &b.routes.lines{quote.standing(l.reference.len(),3);}quote.spots(13.5,2.7,false)?;
@@ -444,6 +479,11 @@ impl State {
             for l in t.service.lines(){quote.standing(l.reference.len(),3);for h in &l.halts{name=name.max(h.name.len());platform=platform.max(h.platform.as_ref().map_or(0,String::len));quote.tram_halt(h.name.len(),h.platform.as_ref().map_or(0,String::len),l.reference.len())?;}}
             quote.stop(name,platform,t.service.lines().len(),refs)?;quote.spots(25.,2.2,false)?;
         }
+        Ok(quote)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn prepare_native_budget(&mut self,graph:&WalkGraph,mut quote:budget::Catalogue,trams:Option<&native_tram_service::State>,funicular:&native_funicular::State)->Result<()> {
+        quote.standing_rows(MAX_QUEUES);
         if let Some(f)=&funicular.prepared{for l in &f.metadata.lines{
             for h in &l.stops{quote.stop(h.name.len(),0,1,l.spec.name.len())?;}
             quote.standing(l.spec.name.len(),2*(l.spec.length/3.5).round().max(1.)as usize);quote.spots((l.spec.length-1.).max(0.),2.,true)?;
@@ -537,10 +577,12 @@ impl State {
         Ok(())
     }
     fn admit_standing(&mut self, s: Standing) {
-        if self.standing.len() < 64 {
-            self.standing.push(s)
-        } else {
-            self.overflow += 1
+        // StopWaiting.vehicle takes the first matching vehicle in Source
+        // order. Only retain a row when at least one current platform can
+        // still select it. A single tram may serve several platform signs.
+        if self.stops.iter().any(|stop| s.by(stop) && !self.standing.iter().any(|old|old.by(stop))) {
+            debug_assert!(self.standing.len()<self.stops.len());
+            self.standing.push(s);
         }
     }
     fn by_bus(s:&Stop,c:&sop_core::driving::Car)->bool{
@@ -687,7 +729,7 @@ impl State {
                         });
                     }
                 }
-                self.standing.push(Standing {
+                self.admit_standing(Standing {
                     off:true,key: Vehicle::Funicular(c.id),
                     kind: Kind::Funicular,
                     reference: s.name.clone(),
@@ -962,27 +1004,7 @@ impl State {
                 }
                 continue;
             }
-            let at = self.standing.iter().find(|a| {
-                if a.kind != q.stop.key.kind {
-                    return false;
-                }
-                if a.kind == Kind::Funicular {
-                    return a.station == Some(q.stop.key)
-                        && (a.point[0] - q.stop.point[0]).hypot(a.point[1] - q.stop.point[1])
-                            < 12.;
-                }
-                let dx = q.stop.point[0] - a.point[0];
-                let dy = q.stop.point[1] - a.point[1];
-                (a.angle - q.stop.angle).cos() > 0.7
-                    && (dx * a.angle.cos() + dy * a.angle.sin()).abs()
-                        < if a.kind == Kind::Bus {
-                            a.length / 2. + 8.
-                        } else {
-                            12.
-                        }
-                    && (dx * a.angle.sin() - dy * a.angle.cos()).abs()
-                        < if a.kind == Kind::Bus { 8. } else { 6. }
-            });
+            let at = self.standing.iter().find(|a| a.by(&q.stop));
             if at.map(|a| a.key) != q.at {
                 for x in &mut q.waiters {
                     if x.on.take().is_some() {
@@ -1337,6 +1359,29 @@ mod tests{
             assert_eq!(found, (len == 4).then_some("d"));
             assert_eq!(draws, if len == 4 { 3 } else { 40 });
         }
+    }
+
+    #[test]
+    fn first_station_match_survives_more_than_64_observations_and_overlapping_signs(){
+        let mut state=State::default();
+        for id in 0..MAX_QUEUES {
+            state.admit_stop(Stop{key:Key{kind:Kind::Tram,id},point:[id as f64*20.,0.],
+                angle:0.,name:String::new(),platform:None,refs:vec![],along:[-11.,2.5],
+                out:[0.5,3.2],both:false,many:1.,open:true});
+        }
+        let row=|id,x| Standing{off:true,key:Vehicle::Tram(sop_core::trams::TramId(id)),
+            kind:Kind::Tram,reference:String::new(),end:false,doors:vec![],point:[x,0.],
+            angle:0.,length:24.,station:None};
+        for id in 0..100 {state.admit_standing(row(id,0.));}
+        assert_eq!(state.standing.len(),1);
+        state.admit_standing(row(100,10.));
+        for id in 0..MAX_QUEUES {state.admit_standing(row(id as u64+101,id as f64*20.));}
+        assert_eq!(state.standing.len(),MAX_QUEUES);
+        for (i,s) in state.stops.iter().enumerate(){
+            let expected=match i {0=>0,1=>100,_=>101+i as u64};
+            assert_eq!(state.standing.iter().find(|a|a.by(s)).unwrap().key,Vehicle::Tram(sop_core::trams::TramId(expected)));
+        }
+        assert_eq!(state.overflow,0);
     }
 
     #[test]

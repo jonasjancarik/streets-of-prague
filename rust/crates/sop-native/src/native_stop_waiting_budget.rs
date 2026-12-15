@@ -9,7 +9,21 @@ impl Layout {
     pub const UPPER:Self=Self{state:1024,stop:192,queue:320,spot:48,waiter:80,standing:160,door:32,event:96,sign:224};
     pub const fn covered_by(self,b:Self)->bool{self.state<=b.state&&self.stop<=b.stop&&self.queue<=b.queue&&self.spot<=b.spot&&self.waiter<=b.waiter&&self.standing<=b.standing&&self.door<=b.door&&self.event<=b.event&&self.sign<=b.sign}
 }
-#[derive(Default)]
+// Costs depend on the complete immutable network, never on a placed
+// coordinate. Reapply mutable obligations and validate graph credit separately.
+#[derive(Clone,Copy)]
+pub(super) struct NetworkQuote {
+    buses:Option<[u8;32]>,
+    trams:bool,
+    pub cost:Catalogue,
+}
+impl NetworkQuote {
+    pub fn new(buses:Option<[u8;32]>,trams:bool,cost:Catalogue)->Self{Self{buses,trams,cost}}
+    pub fn matches(&self,buses:Option<[u8;32]>,trams:bool,same_owner:bool)->bool {
+        self.buses==buses && self.trams==trams && (!trams || same_owner)
+    }
+}
+#[derive(Clone,Copy,Default)]
 pub(crate) struct Catalogue {stop_heap:usize,reference:usize,doors:usize,standing_rows:usize,spots:usize,pub halts:usize,catalogue_strings:usize}
 fn add(a:usize,b:usize)->Result<usize>{a.checked_add(b).ok_or_else(||anyhow::anyhow!("waiting actual catalogue addition"))}
 fn mul(a:usize,b:usize)->Result<usize>{a.checked_mul(b).ok_or_else(||anyhow::anyhow!("waiting actual catalogue multiplication"))}
@@ -33,8 +47,8 @@ impl Catalogue {
     pub fn tram_halt(&mut self,name:usize,platform:usize,reference:usize)->Result<()>{self.halts=add(self.halts,1)?;self.catalogue_strings=add(self.catalogue_strings,add(add(name,platform)?,reference)?)?;Ok(())}
     pub fn runtime_bytes(&self,l:Layout)->Result<usize>{
         // Current discovery and Queue copies plus one refused temporary;
-        // Native also retains all scheduled tram/funicular observations (the bus
-        // admission alone is64), and pays Vec growth plus one transient child.
+        // Each stored observation is first at one or more distinct stops.
+        // Pay Vec growth plus one transient child before matching.
         let scratch=self.spots.max(512).checked_next_power_of_two().ok_or_else(||anyhow::anyhow!("waiting spot capacity"))?;
         let standing=self.standing_rows.max(64).checked_next_power_of_two().ok_or_else(||anyhow::anyhow!("waiting standing capacity"))?;
         let standing_headers=mul(add(standing,standing/2)?,l.standing)?;
@@ -62,6 +76,20 @@ mod navigation_memory;
 mod tests {
  use super::*;
  #[test]
+ fn cached_network_requires_both_real_identities_and_fresh_obligations(){
+    let hash=Some([5;32]);
+    let q=NetworkQuote::new(hash,true,Catalogue::default());
+    assert!(q.matches(hash,true,true));
+    assert!(!q.matches(hash,true,false));
+    assert!(!q.matches(hash,false,true));
+    assert!(!q.matches(None,true,true));
+    assert!(!q.matches(Some([6;32]),true,true));
+    assert!(NetworkQuote::new(None,false,q.cost).matches(None,false,false));
+    let mut expanded=q.cost;
+    expanded.standing_rows(257);
+    assert!(expanded.runtime_bytes(Layout::UPPER).unwrap()>q.cost.runtime_bytes(Layout::UPPER).unwrap());
+ }
+ #[test]
  fn actual_full_catalogues_fit_captured_startup_head_and_preserve_credit_on_refusal(){
   let root=std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").expect("actual public root"));
   let raw=std::fs::read(root.join("data/praha_now/buses.json")).unwrap();let routes=sop_world::timetables::buses::Routes::decode(&raw).unwrap();let stops=sop_world::timetables::buses::Stops::prepare(&routes);
@@ -76,7 +104,12 @@ mod tests {
   assert_eq!(c.halts,2552);c.stop(name,platform,trams.lines().len(),refs).unwrap();c.spots(25.,2.2,false).unwrap();
   let fun=std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_FUN_BANK").expect("actual funicular bank"));let bank=std::fs::read(fun).unwrap();assert_eq!(&bank[..8],b"SOPFUNI1");let n=u32::from_le_bytes(bank[8..12].try_into().unwrap())as usize;let m:sop_world::models::funicular::Metadata=serde_json::from_slice(&bank[12..12+n]).unwrap();assert_eq!(m.cars.len(),3);
   for l in &m.lines{for h in &l.stops{c.stop(h.name.len(),0,1,l.spec.name.len()).unwrap();}c.standing(l.spec.name.len(),2*(l.spec.length/3.5).round().max(1.)as usize);c.spots((l.spec.length-1.).max(0.),2.,true).unwrap();}
+  c.standing_rows(super::super::MAX_QUEUES);
+  let distinct=c.runtime_bytes(Layout::UPPER).unwrap();
+  // Retain the former full observation envelope as a separate stress case.
   c.standing_rows(65+sop_core::trams::MAX_TRAMS+sop_core::funicular::CARS);
+  assert!(distinct<=c.runtime_bytes(Layout::UPPER).unwrap());
+  eprintln!("first observation per platform: runtime upper={distinct}");
   let runtime=c.runtime_bytes(Layout::UPPER).unwrap();let catalogue=c.catalogue_bytes(Layout::UPPER).unwrap();let total=runtime+catalogue;const LIVE:usize=132_291_112;const LIMIT:usize=134_217_728;
   eprintln!("actual full waiting: runtime upper={runtime}, catalogue upper={catalogue}, joint={total}, captured head={}; legacy first request>={}B",LIMIT-LIVE,2*1024*1024);
   assert!(total<LIMIT-LIVE);assert!(Layout::UPPER.covered_by(Layout::UPPER));

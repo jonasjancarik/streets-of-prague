@@ -602,6 +602,9 @@ pub struct StopLine {
 pub struct Stops {
     pub stops: Vec<Stop>,
     cells: BTreeMap<(i32, i32), Vec<usize>>,
+    // BusStops.retryAt is indexed by the immutable merged platform order.
+    // Only unplaced stops consult it. Charge the exact catalogue length.
+    retry_at: Box<[f64]>,
 }
 /// Source BusStops.sync, TramStops.sync and nearStops use the same open
 /// square around camPos. A chase eye and a radial proximity query disagree
@@ -622,6 +625,39 @@ impl StopView {
         Self { reach: self.reach + metres, ..self }
     }
 }
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    #[test]
+    fn missing_streets_never_hold_new_signs_or_the_next_batch() {
+        let stops = (0..35).map(|id| Stop {
+            x: id as f64, y: 0., angle: 0., name: id.to_string(),
+            platform: None, placed: false, lines: vec![],
+        }).collect();
+        let mut s = Stops { stops, cells: BTreeMap::new(), retry_at: vec![0.;35].into_boxed_slice() };
+        let narrow = StopView { centre: [0.,0.], reach: 1. };
+        let all = narrow.expanded(40.);
+        let mut cursor = 0;
+        let mut ids = [0;16];
+        assert_eq!(s.placement_batch(narrow,0.,&mut cursor,&mut ids),(1,0.25));
+        assert_eq!(ids[0],0);
+        for first in [1,17] {
+            assert_eq!(s.placement_batch(all,0.01,&mut cursor,&mut ids),(16,0.01));
+            assert_eq!(ids,std::array::from_fn(|i|first+i));
+        }
+        let bytes = s.retained_bytes();
+        assert_eq!(s.placement_batch(all,0.02,&mut cursor,&mut ids),(2,0.25));
+        assert_eq!(ids[..2],[33,34]);
+        s.stops[1].placed = true;
+        assert_eq!(s.placement_batch(all,0.249,&mut cursor,&mut ids),(0,0.25));
+        assert_eq!(s.placement_batch(all,0.25,&mut cursor,&mut ids),(1,0.26));
+        assert_eq!(ids[0],0);
+        s.reset_retries();
+        assert_eq!(s.placement_batch(all,0.,&mut cursor,&mut ids).0,16);
+        assert!(!ids.contains(&1));
+        assert_eq!(s.retained_bytes(),bytes);
+    }
+}
 impl Stops {
     /// Preserve catalogue order for the shared passenger RNG. Grid cell
     /// order is suitable for proximity queries but not for opening queues.
@@ -635,6 +671,7 @@ impl Stops {
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.stops.capacity() * std::mem::size_of::<Stop>()
+            + std::mem::size_of_val(&*self.retry_at)
             + self
                 .stops
                 .iter()
@@ -656,6 +693,7 @@ impl Stops {
         let mut out = Self {
             stops: Vec::new(),
             cells: BTreeMap::new(),
+            retry_at: Box::default(),
         };
         for (line, l) in routes.lines.iter().enumerate() {
             for (halt, h) in l.stops.iter().enumerate() {
@@ -692,7 +730,39 @@ impl Stops {
                 out.cells.entry(cell(p.x, p.y)).or_default().push(i);
             }
         }
+        out.retry_at = vec![0.; out.stops.len()].into_boxed_slice();
         out
+    }
+
+    pub fn reset_retries(&mut self) {
+        self.retry_at.fill(0.);
+    }
+
+    /// The caller sets placed on success, so only failures will observe
+    /// the deadline. The cursor limits work without delaying a fresh view.
+    pub fn placement_batch(&mut self, view: StopView, now: f64, cursor: &mut usize, out: &mut [usize; 16]) -> (usize, f64) {
+        let mut next = f64::INFINITY;
+        let mut n = 0;
+        let count = self.stops.len();
+        for _ in 0..count {
+            let id = *cursor % count;
+            *cursor = (id + 1) % count;
+            let stop = &self.stops[id];
+            if stop.placed || !view.shows(stop.x, stop.y) {
+                continue;
+            }
+            let at = &mut self.retry_at[id];
+            if *at <= now {
+                *at = now + 0.25;
+                out[n] = id;
+                n += 1;
+                if n == out.len() {
+                    return (n, now);
+                }
+            }
+            next = next.min(*at);
+        }
+        (n, next)
     }
     pub fn near(&self, x: f64, y: f64, r: f64, mut visit: impl FnMut(usize, &Stop)) {
         let a = cell(x - r - 15., y - r - 15.);

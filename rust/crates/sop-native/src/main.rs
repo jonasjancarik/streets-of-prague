@@ -5038,7 +5038,10 @@ impl App {
         let subphase = crate::native_cpu_phase("city_stops");
         if !contacts_resume&&!tours_resume&&self.options.stop_waiting && initialized && receipt.updated && let (Some(crowd),Some(prepared))=(&mut self.city_crowd,&self.metro_trip.prepared) {
             let field=prepared.footfall.field(stream.index(),&stream.navigation.walk)?;
-            self.stop_waiting.discover(self.scene_epoch,&stream.navigation.walk,&world,sop_world::timetables::buses::StopView::from_city((centre,radius)),self.departures.prepared.as_ref(),self.tram_service.owner.as_ref(),&self.funicular)?;
+            let bus = self.departures.prepared.as_ref().map(|b| {
+                self.departures_catalog.context("prepared platform catalogue identity").map(|hash|(b,hash))
+            }).transpose()?;
+            self.stop_waiting.discover(self.scene_epoch,&stream.navigation.walk,&world,sop_world::timetables::buses::StopView::from_city((centre,radius)),bus,self.tram_service.owner.as_ref(),&self.funicular)?;
             let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("stop waiting rider obligations")?;
             let protected=crowd.waiting_protected(protected,self.options.buses);
             let controlled_id=match bodies.controlled_key(){native_motion::Key::City(id)=>Some(id),_=>None};
@@ -11737,6 +11740,7 @@ impl ApplicationHandler<Event> for App {
                             self.departures_catalog = Some(loaded.catalog_sha256);
                             self.departures_encoded = loaded.encoded_bytes;
                             self.stop_sign_source = loaded.signs;
+                            self.stop_placement.reset_scene();
                             self.departures.install(loaded.prepared);
                         }
                         Err(error) => self.departures.failed(error),

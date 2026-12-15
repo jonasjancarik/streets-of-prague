@@ -11,7 +11,11 @@ pub struct Placement {
     nearby: NearbyTiles,
     edges: Vec<Arc<DriveEdge>>,
     view: Option<buses::StopView>,
-    timer: f64,
+    next_retry: f64,
+    #[cfg(not(target_arch="wasm32"))]
+    origin: std::time::Instant,
+    #[cfg(target_arch="wasm32")]
+    clock: f64,
     cursor: usize,
     pub attempts: u64,
     pub pending_graph: u64,
@@ -24,7 +28,11 @@ impl Default for Placement {
             nearby: NearbyTiles::new(4096).expect("bounded stop tile query"),
             edges: Vec::with_capacity(4096),
             view: None,
-            timer: 0.,
+            next_retry: 0.,
+            #[cfg(not(target_arch="wasm32"))]
+            origin: std::time::Instant::now(),
+            #[cfg(target_arch="wasm32")]
+            clock: 0.,
             cursor: 0,
             attempts: 0,
             pending_graph: 0,
@@ -49,7 +57,7 @@ impl Placement {
     #[cfg(not(target_arch="wasm32"))]
     pub fn reset_scene(&mut self){
         self.view=None;
-        self.timer=0.;
+        self.next_retry=0.;
         self.cursor=0;
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -81,22 +89,20 @@ impl Placement {
             dt.is_finite() && dt >= 0. && view.centre.into_iter().all(f64::is_finite) && view.reach.is_finite() && view.reach>0.,
             "invalid stop placement frame"
         );
+        // Source uses performance.now(), independent of passenger speed,
+        // paused camera updates and the number of completed physics ticks.
+        #[cfg(not(target_arch="wasm32"))]
+        let now=self.origin.elapsed().as_secs_f64();
+        #[cfg(target_arch="wasm32")]
+        let now={self.clock+=dt;self.clock};
+        if self.view==Some(view) && now<self.next_retry {return Ok(());}
+        if self.view.is_none(){prepared.stops.reset_retries();}
         self.view=Some(view);
-        self.timer -= dt;
-        if self.timer > 0. {
-            return Ok(());
-        }
-        self.timer = 0.25;
-        let count = prepared.stops.stops.len();
-        let mut attempted = 0;
-        for _ in 0..count {
-            let id = self.cursor % count;
-            self.cursor = (id + 1) % count;
+        let mut ids=[0;16];
+        let (count,next)=prepared.stops.placement_batch(view,now,&mut self.cursor,&mut ids);
+        self.next_retry=next;
+        for &id in &ids[..count] {
             let stop = &mut prepared.stops.stops[id];
-            if stop.placed || !view.shows(stop.x,stop.y) {
-                continue;
-            }
-            attempted += 1;
             self.attempts += 1;
             self.edges.clear();
             coverage
@@ -116,9 +122,6 @@ impl Placement {
                 }
             } else {
                 self.pending_graph += 1;
-            }
-            if attempted == 16 {
-                break;
             }
         }
         Ok(())
