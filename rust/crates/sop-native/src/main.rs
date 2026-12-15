@@ -118,6 +118,10 @@ mod native_character_main;
 mod native_character_portraits;
 mod native_character_portraits_main;
 mod native_game_hud;
+#[cfg(windows)]
+mod native_live_status;
+#[cfg(windows)]
+mod native_uia;
 mod native_scripted_wait;
 mod native_scripted_batch;
 mod native_scripted_fault;
@@ -990,6 +994,8 @@ struct App {
     proxy: EventLoopProxy<Event>,
     display: winit::event_loop::OwnedDisplayHandle,
     window: Option<Arc<Window>>,
+    #[cfg(windows)]
+    live_status: native_uia::Live,
     scene: Option<Arc<Scene>>,
     mvp: Option<Arc<Mvp>>,
     streaming: Option<Streaming>,
@@ -9742,10 +9748,11 @@ impl App {
             gpu.renderer.destination_edges(goals,camera,[gpu.config.width,gpu.config.height]);
         }
         let notice=self.ticket_notice.picture();
-        gpu.renderer.district_title(if self.game.paused || self.photo.active() {None}
+        let district_title=if self.game.paused || self.photo.active() {None}
             else if notice.is_some() {notice}
             else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
-            else {self.car_areas.title()});
+            else {self.car_areas.title()};
+        gpu.renderer.district_title(district_title);
         gpu.renderer.cinema_bars(self.crash_camera.bars(camera_dt,self.game.driving&&self.game.view!=View::Overhead&&!self.photo.active()));
         gpu.renderer.source_page_view_with_overhead(page_view, overhead);
         if self.streaming.is_some() {
@@ -9797,12 +9804,21 @@ impl App {
             gpu.renderer.prepare_street_visibility(camera,&stream.cache,self.game.paused);
         }
         let progress_hud = self.progress.hud();
+        #[cfg(windows)]
+        let mut live=self.live_status.begin(self.input_focused && !self.options.scripted
+            && !self.suspended && !self.occluded && !self.game.paused && !self.photo.active()
+            && !self.start.screen.is_open()).then(||native_live_status::Frame {
+                epoch:self.scene_epoch,lang:self.pause_menu.status().language,money:progress_hud.rounded_money,
+                stars:0,title:district_title.as_ref().map_or("",|t|t.text()),action:"",offer:None,
+            });
         if !self.game.paused && !self.photo.active() {
             let tank=(g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&g.car))
                 .then_some(self.fire.cannon.tank/sop_core::cannon::TANK);
             let mut feedback=native_game_hud::feedback(progress_hud,tank,self.pause_menu.status().language);
             let (stars,seen)=self.police.owner.as_ref().map_or((0,false),|p|(p.wanted.stars(),p.wanted.seen()));
             feedback.stars=stars;
+            #[cfg(windows)]
+            if let Some(frame)=&mut live {frame.stars=stars;}
             feedback.blink_dim=self.game_hud.wanted(stars,seen,self.launched.elapsed());
             let street_foot=render_life_size && !g.driving && !self.player_air.active()
                 && !self.tram_service.active() && !self.metro_trip.active() && !self.bus_service.active()
@@ -9983,7 +9999,7 @@ impl App {
         } else { None };
         // Keep the live door queries above for the touch action. On touch
         // the timetable itself owns the accelerated wait status.
-        let door = door.filter(|_| !touch_hints);
+        let door = (door.is_some() && !touch_hints).then_some(self.boarding_hint.as_str());
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
@@ -10281,6 +10297,14 @@ impl App {
             }, self.pad.using_pad(), self.audio_preferences.help_folded());
             let action = foot_prompt.filter(|_| door.is_none() && phase == Phase::Active && actor == Actor::Foot)
                 .map(|offer| offer.action_cells(self.pause_menu.status().language));
+            #[cfg(windows)]
+            if let Some(frame)=&mut live && phase==Phase::Active && !touch_hints {
+                frame.action=door.or_else(||action.and_then(|n|{
+                    let row=rows.get(1)?;
+                    let end=row.char_indices().nth(n).map_or(row.len(),|(i,_)|i);
+                    row.get(..end)
+                })).unwrap_or("");
+            }
             let first=rows.len();
             let buttons=radio_car.filter(|_|phase==Phase::Active).and_then(|id|{
                 Some((radio_row?,id,self.radio.as_ref()?.station_index()))
@@ -10297,11 +10321,18 @@ impl App {
                 !self.progress.health.dead() && self.recovery.pending.is_none()
                     && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
             }) {
+                #[cfg(windows)]
+                let offered=runtime.snapshot().state==sop_core::taxi_mission::State::Offer;
                 let card=match runtime.rows() {
                     Ok(card)=>self.pad_hints.job(card,self.pad.using_pad()),
                     Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
                 };
                 if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,true,rows.len());}
+                #[cfg(windows)]
+                if let Some(frame)=&mut live && phase==Phase::Active {
+                    if handoff {frame.action=&card[6];}
+                    if offered && let Some((id,_))=card_id {frame.offer=Some((id,card));}
+                }
                 // The live handoff outranks street offers. Both compact and
                 // full running cards keep the give-up footer below row six.
                 let parcel = handoff && phase == Phase::Active && actor == Actor::Foot;
@@ -10342,6 +10373,8 @@ impl App {
                 .then(||self.audio_preferences.help_folded());
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,hints,buttons);
         }
+        #[cfg(windows)]
+        if let Some(frame)=live {self.live_status.publish(frame);}
         gpu.renderer.job_offer_meter(job_card.and_then(|card| {
             card.offer_meter(self.missions.as_ref()?.snapshot().offer_left)
         }));
@@ -11696,7 +11729,11 @@ impl ApplicationHandler<Event> for App {
                     .with_title("Streets of Prague — loading tile")
                     .with_inner_size(PhysicalSize::new(self.options.width, self.options.height)),
             ) {
-                Ok(window) => self.window = Some(Arc::new(window)),
+                Ok(window) => {
+                    #[cfg(windows)]
+                    self.live_status.attach(&window);
+                    self.window = Some(Arc::new(window));
+                },
                 Err(e) => {
                     self.fail(event_loop, e.to_string());
                     return;
@@ -14017,6 +14054,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         display: event_loop.owned_display_handle(),
         proxy,
         window: None,
+        #[cfg(windows)]
+        live_status: Default::default(),
         scene: None,
         mvp: None,
         streaming: None,

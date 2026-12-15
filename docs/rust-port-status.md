@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R705 Announce street status changes through Windows UI Automation (16 Dec 2026)
+
+Source index.html and main.ts give money, wanted, district, action and offer live status. Native Windows now connects these five to the game window through a UIA root provider. Reuse the displayed language, boarding and handoff priority, pad key, offer identity and wallet formatter. Ignore title fades, star blinks and countdown changes. Refresh on restore or language change. Background and scripted sessions publish nothing. The window subclass owns a separate provider reference until destruction. The existing pinned Windows bindings now include UIA and Ole, with windows-core 0.62.2 explicit for COM. [Notification API](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisenotificationevent) requires Windows 10 1709 or later.
+
+Native strict and 21 focused cases passed including 300 unchanged pictures, Czech switching, restart of the same offer under a new ID and a real hidden Windows control with provider invalidation after destruction. No assistive client or integrated player result yet. Menu navigation, other platforms and full accessibility remain open.
+
 ## R704 Share native road paint pipelines across five Source widths (16 Dec 2026)
 
 R694 fixed High and Auto spent 1391/871 ms in gpu_asphalt including ground relief. Court, crossing, lane, parking and arrow markings now select their Source expansion with the first instance of the same single indexed draw. The native asphalt bank falls from 24 to 16 pipelines, preserving both cull modes, bias, MSAA recipes, fragment shading, geometry and draw order. Browser retains specialized entries.
