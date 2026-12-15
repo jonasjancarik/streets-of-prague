@@ -11,9 +11,7 @@ use crate::{
     native_police::inspector as native_inspector,
     native_traffic::NativeTraffic,
     navigation::Navigation,
-    recovery,
 };
-use sop_app::progress::Progress;
 use sop_core::{
     brigade::Target,
     crowd::{Person, Wardrobe},
@@ -62,8 +60,6 @@ pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
     pub birth: &'a mut Birth,
     pub wardrobe: Wardrobe,
     pub ready_picture: &'a mut dyn FnMut(&Person) -> bool,
-    pub recovery: &'a mut recovery::Recovery,
-    pub progress: &'a mut Progress,
     pub shake: &'a mut f64,
     pub riding: bool,
     pub sound: Option<&'a mut crate::audio::Sound>,
@@ -209,6 +205,16 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 )?
             {
                 self.fire_environment.scope(point, point, 0.)?;
+                return Ok(native_fires::Admission::Hold);
+            }
+            let player = self.bodies.game();
+            if player.driving
+                && (self.bodies.controlled_key() == native_fire_sources::car_key(b.key)
+                    || near(b.point, [player.car.x, player.car.y]) > 0.)
+                && let Some(point) = crate::native_player_vehicle::exit_readiness(
+                    player, self.environment.world()).map_err(invalid)?
+            {
+                self.fire_environment.waits.borrow_mut().target = Some(point);
                 return Ok(native_fires::Admission::Hold);
             }
             // Every possible actual car transfer is count-checked before the
@@ -380,13 +386,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 Ok(())
             },self.parked.as_deref_mut())
     }
-    fn blast(
-        &mut self,
-        key: Key,
-        blamed: bool,
-        added: &mut Vec<(Body, bool)>,
-        random: &mut impl FnMut() -> f64,
-    ) -> Result<bool, NetworkError> {
+    fn blast_injury(&mut self, key: Key) -> Result<f64, NetworkError> {
         let body = self
             .sources
             .body(key)
@@ -397,7 +397,8 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         }
         let air_point=self.player_air.as_deref().and_then(|a|a.occupied().and_then(|k|a.vehicle(k))).map(|e|e.aircraft.snapshot().point);
         let player = self.bodies.game();
-        let occupied = player.driving || player.boarding.active();
+        // Source inCar changes at takeSeat/leaveCar, independently of door animation.
+        let occupied = player.driving;
         let controlled = self.bodies.controlled_key();
         let p = if let Some(point)=air_point{point}else if occupied {
             [player.car.x, player.car.y]
@@ -426,11 +427,20 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             let v = away(origin, p, 3. + 7. * near(origin, p));
             self.bodies.game_mut().walker.knock(v[0], v[1]);
         }
-        if damage > 0. {
-            self.recovery
-                .hurt_with_random(self.bodies.game_mut(), self.progress, random, damage)
-                .map_err(invalid)?;
-        }
+        Ok(damage)
+    }
+    fn blast(
+        &mut self,
+        key: Key,
+        blamed: bool,
+        added: &mut Vec<(Body, bool)>,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<bool, NetworkError> {
+        let body = self
+            .sources
+            .body(key)
+            .ok_or(NetworkError::Invalid("Fire blast body missing"))?;
+        let origin = body.point;
         // Source order: Crowd, Medical, scare, officers, brigade, call,
         // Inspector, then spatially ordered actual cars and blamed crime.
         for i in 0..self.crowd.poses().len() {

@@ -62,6 +62,7 @@ pub(crate) trait Host {
     ) -> Result<Admission, NetworkError>;
     fn ignite(&mut self, key: Key, random: &mut impl FnMut() -> f64) -> Result<bool, NetworkError>;
     fn burn(&mut self, key: Key, proof: Burn) -> Result<(), NetworkError>;
+    fn blast_injury(&mut self, _key: Key) -> Result<f64, NetworkError> { Ok(0.) }
     fn blast(
         &mut self,
         key: Key,
@@ -112,6 +113,7 @@ enum Stage {
     Advance,
     Ignite,
     Burn,
+    Injury(f64),
     Blast,
     Fireball,
     Spread,
@@ -288,6 +290,16 @@ impl State {
         self.added.clear();
         Ok(())
     }
+    // The host needs to reborrow these same fire jobs for mission interruption.
+    // Hand off synchronously between burn and crowd effects, never across ticks.
+    pub fn take_injury(&mut self, epoch:u32, stamp:u64) -> Result<Option<f64>,NetworkError> {
+        let Stage::Injury(points) = self.stage else { return Ok(None); };
+        if !self.credit.is_some_and(|c| (c.epoch,c.stamp)==(epoch,stamp)) {
+            return Err(NetworkError::Invalid("foreign fire injury"));
+        }
+        self.stage = Stage::Blast;
+        Ok(Some(points))
+    }
     fn wait(&mut self, why: &'static str) -> Result<bool, NetworkError> {
         self.hold = Some(why);
         Ok(false)
@@ -425,11 +437,20 @@ impl State {
                             .burns
                             .checked_add(1)
                             .ok_or(NetworkError::Limit("fire burn counter"))?;
+                        let points = host.blast_injury(key)?;
+                        if !points.is_finite() || points < 0. {
+                            return Err(NetworkError::Invalid("invalid fire injury"));
+                        }
+                        if points > 0. {
+                            self.stage = Stage::Injury(points);
+                            return Ok(false);
+                        }
                         self.stage = Stage::Blast;
                     } else {
                         self.stage = Stage::Spread;
                     }
                 }
+                Stage::Injury(_) => return Err(NetworkError::Invalid("unconsumed fire injury")),
                 Stage::Blast => {
                     if !host.blast(key, self.blamed.contains(&key), &mut self.added, random)? {
                         return self.wait("fire_actual_source_blast_callback");
@@ -486,19 +507,20 @@ impl State {
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Callback{body:Body,defer:bool,ready:bool,ignites:usize,particle_steps:usize,collected:bool}
+    struct Callback{body:Body,defer:bool,ready:bool,ignites:usize,particle_steps:usize,collected:bool,events:Vec<&'static str>}
     impl Host for Callback{
         fn body(&self,key:Key)->Result<Option<Body>,NetworkError>{Ok((key==self.body.key).then_some(self.body))}
         fn candidates(&self,visit:&mut dyn FnMut(Body)->Result<(),NetworkError>)->Result<(),NetworkError>{visit(self.body)}
         fn awaited(&self,_:Key)->Result<bool,NetworkError>{Ok(false)}
         fn preflight(&mut self,_:Body,_:bool,_:bool)->Result<Admission,NetworkError>{Ok(if self.defer{Admission::Deferred}else{Admission::Ready})}
         fn ignite(&mut self,_:Key,_:&mut impl FnMut()->f64)->Result<bool,NetworkError>{if self.ready{self.ignites+=1;}Ok(self.ready)}
-        fn burn(&mut self,_:Key,_:Burn)->Result<(),NetworkError>{panic!("five-second fuse cannot explode in this retained single-step case")}
-        fn blast(&mut self,_:Key,_:bool,_:&mut Vec<(Body,bool)>,_:&mut impl FnMut()->f64)->Result<bool,NetworkError>{unreachable!()}
+        fn burn(&mut self,_:Key,_:Burn)->Result<(),NetworkError>{self.events.push("burn");self.body.state.burnt=true;Ok(())}
+        fn blast_injury(&mut self,_:Key)->Result<f64,NetworkError>{self.events.push("injury");Ok(100.)}
+        fn blast(&mut self,_:Key,_:bool,_:&mut Vec<(Body,bool)>,_:&mut impl FnMut()->f64)->Result<bool,NetworkError>{self.events.push("crowd");Ok(self.ready)}
         fn spread(&mut self,_:Key,_:bool,_:&mut Vec<(Body,bool)>,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
         fn emit(&mut self,_:Body,_:&mut Blaze,_:f64,_:f64,_:f64,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
         fn steam(&mut self,_:Body,_:&mut Blaze,_:f64,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
-        fn fireball(&mut self,_:Body,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{unreachable!()}
+        fn fireball(&mut self,_:Body,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{self.events.push("particles");Ok(())}
         fn particles(&mut self,_:f64)->Result<(),NetworkError>{self.particle_steps+=1;Ok(())}
         fn retired(&mut self,_:Key)->Result<bool,NetworkError>{Ok(self.collected)}
     }
@@ -518,10 +540,33 @@ mod tests{
         assert!(state.contains(Key::Original));
     }
     #[test]
+    fn recovery_precedes_crowd_and_cannot_repeat_on_callback_retry() {
+        let graph=DriveGraph::default();
+        let mut state=State::new(&graph,16).unwrap();
+        let mut host=Callback{body:Body{key:Key::Original,point:[0.;2],ground:0.,heading:0.,length:3.9,width:1.75,height:1.5,
+            state:fire::Body{damage:95.,burnt:false,pedal_bike:false,driven:true}},defer:false,ready:true,ignites:0,particle_steps:0,collected:false,events:Vec::new()};
+        let mut draws=0;
+        let mut step=|state:&mut State,host:&mut Callback,stamp|state.update(1,stamp,0.05,[0.;2],40.,host,&mut ||{draws+=1;0.5});
+        let stamp=(1..=140).find(|s|!step(&mut state,&mut host,*s).unwrap()).unwrap();
+        assert_eq!(host.events,["burn","injury"]);
+        assert!(state.take_injury(2,stamp).is_err());
+        assert!(state.take_injury(1,stamp+1).is_err());
+        assert!(step(&mut state,&mut host,stamp).is_err());
+        assert_eq!(state.take_injury(1,stamp).unwrap(),Some(100.));
+        assert_eq!(state.take_injury(1,stamp).unwrap(),None);
+        host.ready=false;
+        assert!(!step(&mut state,&mut host,stamp).unwrap());
+        host.ready=true;
+        assert!(step(&mut state,&mut host,stamp).unwrap());
+        assert_eq!(host.events,["burn","injury","crowd","crowd","particles"]);
+        assert_eq!(host.particle_steps as u64,stamp);
+        assert_eq!((host.ignites,state.burns,draws),(1,1,2));
+    }
+    #[test]
     fn driver_capacity_defers_before_fuse_and_chosen_birth_holds_one_prefix(){
         let graph=DriveGraph::default();let mut state=State::new(&graph,1024).unwrap();
         let mut host=Callback{body:Body{key:Key::Original,point:[0.;2],ground:0.,heading:0.,length:3.9,width:1.75,height:1.5,
-            state:fire::Body{damage:90.,burnt:false,pedal_bike:false,driven:true}},defer:true,ready:false,ignites:0,particle_steps:0,collected:false};
+            state:fire::Body{damage:90.,burnt:false,pedal_bike:false,driven:true}},defer:true,ready:false,ignites:0,particle_steps:0,collected:false,events:Vec::new()};
         let mut draws=0;let mut random=||{draws+=1;0.5};
         assert!(state.update(1,1,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
         assert_eq!(state.entries[0].blaze.fuse,-1.);assert_eq!(host.particle_steps,1);

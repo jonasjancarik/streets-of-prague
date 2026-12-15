@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R538 Vehicle fire recovery in the active city frame (15 Dec 2026)
+
+Source main.ts takeSeat/leaveCar distinguishes inCar from a door approach. Native fire callbacks now use the seated driver, preflight real exit support, and yield synchronously after burn for health, mission interruption, actual vehicle return and shared-bike settlement before knock, inspector reset, forgiveness and crowd effects. The same vehicle's fire record becomes loose immediately. Guarded epoch/stamp continuation prevents replay on a held callback. No new movement owner.
+
+Strict native and 23 focused checks passed including real original-car exit, city identity and mode, callback retry, RNG and mission/inspector order. Integrated fire, city return and hospital journeys remain open. R520 remains delivered.
+
 ## R537 Immediate recovery after falls and street contacts (15 Dec 2026)
 
 The native walker now interrupts jobs and offers at fatal impact on landings, controlled exits, cycle falls and city walker contacts. The tram exit and ordinary exit paths share the live recovery handler. The borrowed city tail uses the same owners and session stream before its death knock and debt reset. Nine focused checks including real hospital data, 36 player ownership and throw tests and strict native checks passed. Integrated active-job failure and restore are pending. Fire and arrest callbacks are separate paths.

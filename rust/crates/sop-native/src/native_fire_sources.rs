@@ -556,6 +556,14 @@ impl Sources {
     pub fn retired_mut(&mut self) -> &mut [CityVehicle] {
         &mut self.retired
     }
+    // Source leaveCar changes mode to loose immediately. A later entry in
+    // this same ordered update can still inspect the released car.
+    pub fn player_left(&mut self, key: CarKey) -> Result<(),NetworkError> {
+        let entry=self.entries.iter_mut().find(|e| e.body.key==source_key(key))
+            .ok_or(NetworkError::Invalid("released fire vehicle absent"))?;
+        entry.body.state.driven=false;
+        Ok(())
+    }
     pub fn driven(&self,key:Key)->bool{self.entries.iter().find(|e|e.body.key==key).is_some_and(|e|e.body.state.driven)}
     /// Actual owner's synchronous retirement, before a City refill may reuse
     /// its slot. Only strong Source references keep this SAME leased object.
@@ -1032,6 +1040,27 @@ mod tests {
         car.x=100.;assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
         car.x=8.;origin.burnt=Some(true);assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
         origin.burnt=None;origin.damage=fire::BURNING-1.;assert!(!armed_blast_relevant(&origin,&floor,true,&car,Some(3.)));
+    }
+    #[test]
+    fn exit_changes_only_the_released_cars_mode_in_the_live_picture() {
+        let graph=DriveGraph::default();
+        let ids=CityIds::new(graph.budget(),2).unwrap();
+        let lease=ids.allocate().unwrap();
+        let mut sources=Sources::new(&graph,2).unwrap();
+        let mut car=Car::from_profile(vehicle::profile(FourWheelClass::Ambulance,None).unwrap(),10.,10.,0.).unwrap();
+        car.damage=95.;
+        let mut support=Support::default();
+        support.height=Some(0.);
+        support.level=Some(0);
+        let city=Key::City(lease.id());
+        assert!(sources.begin(1,1,Phase::Fires).unwrap());
+        sources.insert(city,&car,&support,true,false).unwrap();
+        sources.insert(Key::Original,&car,&support,true,false).unwrap();
+        sources.player_left(CarKey::City(lease.id())).unwrap();
+        assert!(!sources.driven(city) && sources.driven(Key::Original));
+        let b=sources.body(city).unwrap();
+        assert_eq!((b.point,b.state.damage),([10.,10.],95.));
+        assert!(ids.is_live(lease.id()));
     }
     #[test]
     fn ambulance_contact_damage_uses_the_service_mode_at_ignition() {

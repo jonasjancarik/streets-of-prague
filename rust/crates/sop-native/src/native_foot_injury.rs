@@ -132,6 +132,7 @@ pub(super) fn contact<H: crate::native_motion::HostBodies>(
     points: f64,
     random: &mut dyn FnMut() -> f64,
     mut interrupt: impl FnMut(
+        Action,
         &mut crate::native_police::Bodies<'_, H>,
         &mut dyn FnMut() -> f64,
     ) -> Result<()>,
@@ -154,7 +155,7 @@ pub(super) fn contact<H: crate::native_motion::HostBodies>(
         police: bodies.police.is_some(),
         car: bodies.game().driving,
         arrest,
-        // PlayerHurt events and thrown riders have a walker, never a passenger.
+        // Fire can reach a driver. Transit passengers are excluded at the caller.
         bus: false,
         boat: false,
         ferry: false,
@@ -162,6 +163,7 @@ pub(super) fn contact<H: crate::native_motion::HostBodies>(
         helicopter: None,
     };
     let caps = Capabilities {
+        car_exit: true,
         mission: true,
         inspector: true,
         police: true,
@@ -177,10 +179,10 @@ pub(super) fn contact<H: crate::native_motion::HostBodies>(
         random,
         &mut |action, _, draw| {
             match action {
-                Action::MissionWasted { active: true } => {
-                    if let Err(error) = interrupt(bodies, draw) {
+                Action::MissionWasted { active: true } | Action::ExitCar => {
+                    if let Err(error) = interrupt(action, bodies, draw) {
                         failure = Some(error);
-                        return Err(NetworkError::Invalid("contact mission interruption"));
+                        return Err(NetworkError::Invalid("contact recovery callback"));
                     }
                 }
                 Action::Knock { east, north } => bodies.game_mut().walker.knock(east, north),
@@ -240,6 +242,71 @@ mod tests {
     };
 
     #[test]
+    fn fatal_driver_injury_releases_the_actual_car_after_interruption_before_knock() {
+        struct Flat;
+        impl sop_core::play::Ground for Flat {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+        }
+        let budget = GraphBudget::new(Default::default());
+        let mut motion =
+            crate::native_motion::NativeMotion::with_graph(Default::default(), &budget).unwrap();
+        let mut game = Game::default();
+        game.take_seat();
+        let at = [game.car.x, game.car.y];
+        let mut player = NativePlayerVehicle::default();
+        let mut base = player.bodies(&mut game);
+        let mut bodies = Bodies::optional(&mut base, None).unwrap();
+        let mut health = sop_core::health::Health::new();
+        let mut recovery = crate::recovery::Recovery::default();
+        let mut seen = None;
+        let mut rng = SessionRandom::default();
+        let mut actions = Vec::new();
+        for points in [10., 100., 100.] {
+            contact(
+                Contact {
+                    recovery: &mut recovery,
+                    health: &mut health,
+                    bodies: &mut bodies,
+                    inspector: None,
+                    wasted_seen: &mut seen,
+                    mission: true,
+                    arrest: false,
+                },
+                points,
+                &mut || rng.draw(),
+                |action, b, _| {
+                    assert!(b.game().driving);
+                    assert_eq!(b.game().walker.down, 0.);
+                    actions.push(action);
+                    if matches!(action, Action::ExitCar) {
+                        b.base.arrest_cancel(&mut motion, None).unwrap();
+                        let receipt = b.base.arrest_leave(&mut motion, &Flat, None, None).unwrap();
+                        assert_eq!(receipt.key, crate::native_motion::Key::Foreground);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            if points == 10. {
+                assert!(bodies.game().driving && actions.is_empty());
+            }
+        }
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::MissionWasted { active: true }, Action::ExitCar]
+        ));
+        let game = bodies.game();
+        assert!(!game.driving);
+        assert_eq!([game.car.x, game.car.y], at);
+        assert_ne!([game.walker.x, game.walker.y], at);
+        assert_eq!((game.walker.down, rng.draws(), seen), (99., 2, Some(1)));
+    }
+    #[test]
     fn contact_interrupts_once_before_knock_and_clears_the_actual_inspector_debt() {
         let budget = GraphBudget::new(Default::default());
         let ids = CityIds::new(&budget, 32).unwrap();
@@ -269,7 +336,8 @@ mod tests {
                     },
                     points,
                     &mut || rng.draw(),
-                    |b, draw| {
+                    |action, b, draw| {
+                        assert!(matches!(action, Action::MissionWasted { active: true }));
                         assert_eq!(b.game().walker.down, 0.);
                         assert_eq!(draw(), expected.draw());
                         interrupted += 1;
