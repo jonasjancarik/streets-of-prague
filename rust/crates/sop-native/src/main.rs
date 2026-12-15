@@ -1917,7 +1917,15 @@ impl App {
             let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual commercial donor bounds")?.put_at(seat,0,false,pose.render_matrix_f64(),Some(sop_render::near_city_cars::dents::Dents::from_car(&self.game.car).seat(seat[0],seat[1],seat[2],seat[3])?))?;
             body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
         }
-        if self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||(self.funicular.active()||self.ferries.active()||self.boats.active())||self.police.arrest.as_ref().is_some_and(|a|!a.visible){body.frame.actors[0].visible=false;}
+        // Source walker.mesh.visible gates the whole group, including the
+        // detailed figure, carried bag and overhead ring. A driver's own
+        // seat/rider picture is separate from the walking avatar.
+        if self.tram_service.active() || self.bus_service.active() || self.taxi.riding()
+            || self.funicular.active() || self.ferries.active() || self.boats.active()
+            || self.player_air.active() || self.police.arrest.as_ref().is_some_and(|a| !a.visible)
+        {
+            body.frame.actors[0].visible = false;
+        }
         Ok(body)
     }
     fn player_vehicle_status(&self) -> serde_json::Value {
@@ -9366,7 +9374,7 @@ impl App {
         let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
         let walker_ring = if self.game.view == View::Overhead && !self.photo.active()
-            && !self.game.driving && !self.player_air.active() && !self.navigation_passenger()
+            && bodies.frame.actors[0].visible && self.metro_trip.trip.is_none()
             && !self.menu_loading && !self.held_start_preview()
         {
             let w = &self.game.walker;
@@ -9470,8 +9478,6 @@ impl App {
         drop(hud_phase);
         let hud_phase = native_cpu_phase("hud_foreground");
         if let Some(poses) = &mut self.poses {
-            poses.transit_floor=self.funicular.standing.or(self.ferries.standing);
-            poses.hidden_transit_avatar=self.player_air.active()||self.ferries.active()||self.boats.active();
             poses
                 .update_with_bodies(&mut gpu.renderer, mvp, &bodies)
                 .expect("foreground evaluator/input ownership checked at readiness");

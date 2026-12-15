@@ -102,6 +102,26 @@ fn captured_retargeted_start_requires_actual_self_ground_before_preview() {
 }
 
 #[test]
+fn passenger_hides_walker_group_without_losing_driver_or_bag_state() {
+    use sop_core::driving::cycle::bags::{BagColour, Carried};
+    let mut game = Game::default();
+    game.paused = true;
+    let mut frame = presentation::BodyFrame::unpublished_start(&game, &Flat).unwrap();
+    let mut bag = Carried::default();
+    bag.carry(Some(BagColour::Parcel));
+    assert!(frame.detailed_subject(&game));
+    frame.frame.actors[0].visible = false;
+    assert!(!frame.detailed_subject(&game));
+    assert!(presentation::carried_bag_instance(&game, &bag, &frame.frame, true).unwrap().is_none());
+    game.driving = true;
+    assert!(frame.detailed_subject(&game));
+    game.driving = false;
+    frame.frame.actors[0].visible = true;
+    assert!(frame.detailed_subject(&game));
+    assert_eq!(presentation::carried_bag_instance(&game, &bag, &frame.frame, true).unwrap().unwrap().colour, BagColour::Parcel);
+}
+
+#[test]
 fn carried_picture_uses_unscaled_actual_body_and_hides_in_the_occupied_car() {
     use sop_core::driving::cycle::bags::{BagColour, Carried};
     let mut game = Game::default();

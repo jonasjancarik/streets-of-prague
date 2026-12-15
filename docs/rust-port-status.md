@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R515 One walker visibility decision (15 Dec 2026)
+
+Native foreground visibility now controls the detailed walker as well as the compact body, carried bag and overhead ring. Helicopter boarding joins surface passenger travel in hiding the standing walker, matching Source main.ts, taxi.ts and busstops.ts. The driver and rider retain their actual controls and pose. All 44 presentation body tests and strict native compilation passed. Live cabin and street views remain unverified.
+
 ## R514 Overhead walker ring (15 Dec 2026)
 
 Restored people.ts Walker.sync on the overhead camera with the 32-segment 0.70–0.95 m gold ring. It follows selected ground plus perch, cancels jump lift, receives fog and shows through crowns. The on-foot draw shares the mutually exclusive indicator buffer and uses no extra pipeline or queue image. Seven checks and native strict passed. Shared wasm initially caught the old scheduled bus camera call after R513. The compatibility caller now passes its actual bus to transit_frame and strict wasm passes. Live overhead, jump, transit hide and street views pending.

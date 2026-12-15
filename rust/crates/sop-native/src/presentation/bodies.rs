@@ -427,6 +427,11 @@ pub struct BodyFrame {
     pub controlled: Option<Transform>,
 }
 impl BodyFrame {
+    /// A hidden walker has no independent standing figure in a passenger
+    /// cabin. Drivers and mounted riders instead use their actual seat pose.
+    pub fn detailed_subject(&self, game: &Game) -> bool {
+        game.driving || self.frame.actors[0].visible
+    }
     /// No Original stock/body exists while the ordinary start menu holds its
     /// cold target. Keep the hidden fixed model slot, never a provisional pose.
     pub fn unpublished_start(game: &Game, ground: &impl Ground) -> Result<Self> {
