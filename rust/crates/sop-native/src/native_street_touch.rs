@@ -1,5 +1,7 @@
 //! Native Source touch capture. No motion is applied here. The resulting thumb
 //! and pedal state is merged with the normal keyboard and gamepad controls.
+#[path = "native_touch_camera.rs"]
+mod camera;
 use crate::{App, native_pointer::Panel};
 use sop_app::{mvp::TouchPhase as Phase, touch::Raw};
 use sop_render::street_touch::{Layout, Picture, Point, Target};
@@ -27,6 +29,7 @@ struct Finger {
 #[derive(Default)]
 pub(super) struct State {
     enabled: bool,
+    camera: camera::Gesture,
     assist: bool,
     published: Option<Surface>,
     fingers: [Option<Finger>; 16],
@@ -38,6 +41,7 @@ impl State {
         self.fingers.iter().any(Option::is_some)
     }
     pub(super) fn cancel(&mut self) {
+        self.camera.sync(None);
         self.published = None;
         self.assist = false;
         self.fingers.fill(None);
@@ -191,7 +195,7 @@ impl State {
     }
 }
 impl App {
-    fn touch_surface(&self) -> Option<Surface> {
+    fn touch_camera_frame(&self) -> Option<camera::Frame> {
         if self.pointer_panel() != Panel::None
             || self.game.paused
             || !self.overhead_input_available()
@@ -205,6 +209,17 @@ impl App {
         {
             return None;
         }
+        let window = self.window.as_ref()?;
+        let size = window.inner_size();
+        Some(camera::Frame {
+            size: [size.width, size.height],
+            dpr: window.scale_factor(),
+            view: self.game.view,
+            epoch: self.scene_epoch,
+        })
+    }
+    fn touch_surface(&self) -> Option<Surface> {
+        let frame = self.touch_camera_frame()?;
         let seat = if self.game.driving {
             Seat::Car(self.car_key())
         } else if self.player_air.active() {
@@ -221,13 +236,7 @@ impl App {
         } else {
             Seat::Street
         };
-        let w = self.window.as_ref()?;
-        let size = w.inner_size();
-        let layout = Layout::new(
-            [size.width, size.height],
-            w.scale_factor(),
-            seat != Seat::Street,
-        )?;
+        let layout = Layout::new(frame.size, frame.dpr, seat != Seat::Street)?;
         let layout = match seat {
             Seat::Car(_) | Seat::Aircraft => layout.vehicle(self.audio_preferences.touch_stick()),
             _ => layout,
@@ -265,7 +274,24 @@ impl App {
             // Publish the actual viewport before assigning any finger to a control.
             self.refresh(0.);
         }
-        let consumed = self.street_touch.update(id, phase, at);
+        let mut consumed = self.street_touch.update(id, phase, at);
+        if !consumed {
+            self.street_touch.camera.sync(self.touch_camera_frame());
+            if (!matches!(phase, Phase::Start) || self.street_touch_background(at))
+                && let Some(motion) = self.street_touch.camera.update(id, phase, at)
+            {
+                match motion {
+                    camera::Motion::Look([right, down]) => self.street_look(right, down),
+                    camera::Motion::Zoom(factor) => {
+                        if let Err(e) = self.overhead_zoom.pad(factor) {
+                            tracing::debug!(?e, "touch zoom unavailable");
+                        }
+                    }
+                    camera::Motion::Held => {}
+                }
+                consumed = true;
+            }
+        }
         if consumed || before && !self.street_touch.held() {
             self.key_controls();
             if let Some(w) = &self.window {

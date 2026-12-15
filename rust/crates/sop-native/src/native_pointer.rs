@@ -338,6 +338,9 @@ impl App {
             || self.missions.as_ref().is_some_and(|m|m.dialog_active()){return None;}
         self.transit_pick(x,y,wheel)
     }
+    pub(super) fn street_touch_background(&self,[x,y]:[f64;2])->bool{
+        self.pointer_target(x,y).is_none() && self.current_transit_pick(x,y).is_none()
+    }
     pub(super) fn cursor_over_game(&self)->bool {
         self.pointer.pressed.is_none() && self.pointer.position.is_some_and(|[x,y]|
             self.pointer_target(x,y).is_none() && self.current_transit_pick(x,y).is_none())

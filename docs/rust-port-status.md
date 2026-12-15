@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R606 Wire touch look and two-finger street zoom (15 Dec 2026)
+
+Unclaimed street contacts now rotate the Eye and third-person cameras with Source sensitivity and logical pixel scaling. Two overhead contacts apply the same span ratio as touch.ts through bounded overhead zoom. Stick, pedal, HUD and transit targets retain precedence. Scene/view changes and lost focus discard gestures. Strict native and 37 focused checks passed including competing fingers, zero spread and third-finger release. Physical touch, mixed input and visual review remain.
+
 ## R605 Draw the Source steering forecast from live vehicle readback (15 Dec 2026)
 
 The road kit now draws the stick-only or pedal-mode steering forecast on actual streamed support. The Source 24-sample, 1.2 s visual calculation uses the live body, untuned Car.spec radius and response, weather, slide, reverse, handbrake, zoom and assisted/active-pad suppression. No movement, contact or RNG writeback. Added 1,200 B resident plus three possible Queue copies, paid on preparation and cache handoff, with AA rebuild and device validation. Ran actual TS SteerGuide on eight cases. A test initially addressed two variants by short id, fixed to the canonical make|model|engine (electric is ambiguous). Opacity and weighted sums of all 153 Float32 coordinates match forward, reverse, handbrake, both two-wheelers, RWD, fire and electric AWD. Strict native/shared, 7 renderer and 22 native checks passed. Live device and depth/visibility review still pending.
