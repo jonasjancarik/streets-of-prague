@@ -102,6 +102,7 @@ pub struct Status {
     pub time: f64,
     /// Actual logical queue writes from the last successful update (not GPU cost).
     pub upload_bytes: u64,
+    pub upload_writes: u32,
     /// Source packet order, first eight only; not a complete visibility catalogue.
     pub keys: [u64; 8],
 }
@@ -135,7 +136,7 @@ impl Staging {
         &mut self,
         f: &Frame,
         instances: impl IntoIterator<Item = Instance>,
-    ) -> Result<()> {
+    ) -> Result<std::ops::Range<usize>> {
         self.scratch.clear();
         self.keys.clear();
         for i in instances {
@@ -196,21 +197,38 @@ impl Staging {
             time: f.time,
             ..Default::default()
         };
-        self.poses.clear();
+        // As in signals.ts mark(), merge changed slots into one queue write.
+        // Compare the actual packed bytes, including camera-relative movement,
+        // new cohort order and fallen poles. All rejection paths are above.
+        let mut first = MAX_HEADS;
+        let mut end = 0;
+        let mut index = 0;
         for walk in [false, true] {
             for p in self.scratch.iter().filter(|p| p.walk == walk) {
-                if self.poses.len() < 8 {
-                    status.keys[self.poses.len()] = p.key;
+                if index < status.keys.len() {
+                    status.keys[index] = p.key;
                 }
-                self.poses.push(p.pose);
+                if let Some(old) = self.poses.get_mut(index) {
+                    if bytemuck::bytes_of(old) == bytemuck::bytes_of(&p.pose) {
+                        index += 1;
+                        continue;
+                    }
+                    *old = p.pose;
+                } else {
+                    self.poses.push(p.pose);
+                }
+                first = first.min(index);
+                index += 1;
+                end = index;
             }
         }
+        self.poses.truncate(index);
         self.uniform = f.uniform;
         self.uniform.controls[0] = cars as u32;
         self.uniform.controls[1] = status.walks as u32;
         self.camera = f.camera;
         self.status = status;
-        Ok(())
+        Ok(first.min(end)..end)
     }
     pub fn cpu_bytes(&self) -> usize {
         size_of::<Self>()

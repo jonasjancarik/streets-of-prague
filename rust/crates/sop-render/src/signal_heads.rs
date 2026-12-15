@@ -214,15 +214,20 @@ impl ReadySignalHeads {
     ) -> Result<Status> {
         self.check(r)?;
         let previous = self.staging.uniform;
-        self.staging.prepare(f, instances)?;
+        let changed = self.staging.prepare(f, instances)?;
         if !self.staging.poses.is_empty() {
-            r.queue
-                .write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
-            self.staging.status.upload_bytes = (self.staging.poses.len() * 96) as u64;
+            if !changed.is_empty() {
+                let offset = (changed.start * size_of::<frame::Packed>()) as u64;
+                let bytes = bytemuck::cast_slice(&self.staging.poses[changed]);
+                r.queue.write_buffer(&self.poses, offset, bytes);
+                self.staging.status.upload_bytes = bytes.len() as u64;
+                self.staging.status.upload_writes += 1;
+            }
             if bytemuck::bytes_of(&previous) != bytemuck::bytes_of(&self.staging.uniform) {
                 r.queue
                     .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.staging.uniform));
                 self.staging.status.upload_bytes += 80;
+                self.staging.status.upload_writes += 1;
             }
         }
         Ok(self.status())

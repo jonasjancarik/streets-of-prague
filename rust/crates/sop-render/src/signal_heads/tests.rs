@@ -112,6 +112,31 @@ fn bounded_publication_reorders_source_cohorts_and_preserves_previous_on_rejecti
     assert!(Frame::new(c, 1., true, 1., 0.).is_err());
 }
 #[test]
+fn signal_writes_follow_changed_slots_after_stable_partition() {
+    let mut b = frame::Staging::new();
+    let f = Frame::new(camera(),1.5,false,1.,43200.).unwrap();
+    let mut rows = [input(1,true),input(2,false),input(3,false),input(4,true)];
+    assert_eq!(b.prepare(&f,rows).unwrap(),0..4);
+    let next = Frame::new(camera(),1.5,false,1.,43201.).unwrap();
+    assert_eq!(b.prepare(&next,rows).unwrap(),0..0);
+    assert_eq!(b.status.time,43201.);
+    rows[0].phase = Light::Green;
+    assert_eq!(b.prepare(&next,rows).unwrap(),2..3);
+    rows[2].phase = Light::Ready;
+    rows[3].down = true;
+    assert_eq!(b.prepare(&next,rows).unwrap(),1..4);
+    assert!(b.prepare(&next,[rows[0];2]).is_err());
+    assert_eq!(b.prepare(&next,rows).unwrap(),0..0);
+    assert_eq!(b.prepare(&next,rows[..3].iter().copied()).unwrap(),0..0);
+    assert_eq!(b.prepare(&next,rows).unwrap(),3..4);
+    let mut moved=camera();
+    moved.eye[0]+=0.5;
+    let moving=Frame::new(moved,1.5,true,1.,43202.).unwrap();
+    assert_eq!(b.prepare(&moving,rows).unwrap(),0..4);
+    assert_eq!(b.prepare(&moving,[]).unwrap(),0..0);
+    assert_eq!(b.prepare(&moving,rows).unwrap(),0..4);
+}
+#[test]
 fn full_staging_has_no_hot_allocation_and_exact_source_camera() {
     let f = Frame::new(camera(), 1.5, false, 0.5, 43200.).unwrap();
     let mut b = frame::Staging::new();
@@ -171,6 +196,7 @@ fn source_family_shaders_layouts_and_literal_mips_validate_without_device() {
         for entry in ["vs_signal_glow","vs_signal_flare","fs_signal_glow","fs_signal_flare"]{assert!(module.entry_points.iter().any(|e|e.name==entry));}
         assert!(!code.contains("SIGNAL_LAMP_ON"));
         assert!(code.contains(if profile==SourceProfile::BaseLightingAtmosphereNoPost{"f*f*(.9+.5*lamp_frame.control.y)"}else{"f*f*(.9+.5*light.control.z)"}));
+        assert!(code.contains("let centre=pose.relative*vec4(0.,up,0.,1.);"));
         assert!(code.contains("up-along*(up-.05),.5+along*2.2"));
         assert!(code.contains("2.85-.3*f32(lamp)"));
         assert!(code.contains("2.44-.28*f32(lamp)"));

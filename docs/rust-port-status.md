@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R703 Centre crossing glows and upload only changed signal poses (16 Dec 2026)
+
+signals.ts places the overhead crossing glow at the lamp instance translation. The forward 0.21 m belongs only to lens geometry. Correct the cue, retain physical pole transforms and upload one contiguous range of changed 96-byte poses. Identical stationary packets skip that write. Camera changes, cohort order, retirement and reappearance compare packed bytes. The profiler counts uniform and pose writes independently.
+
+11 renderer cases passed, including no hot allocation at 800 heads, changed slots and fallen poles. Strict native and wasm passed. R666 Anděl 1797364655205-25132 shows head 6815744 red then green and horizontal speed 0.002 then 0.287 m/s, but the ride timed out before clearing the junction. Preserve that failure. Close and overhead review, live knock and junction clearance remain open.
+
 ## R702 Follow the pilot through traffic and defer bus road copies until selection (16 Dec 2026)
 
 Source main.ts px/py follows the aircraft. Native queried streets around the helicopter but still measured traffic life and spawn distances from the inactive walker. Correct the controller, scheduled and ordinary buses, recycling, tram and R2 graph readiness, shared-bike life, bag updates and optional streaming priorities without moving either actor. The bus host preflights the same 128-tile scratch and candidate limits before callbacks but copies roads only for actual fresh selection. Existing wasm borrowed roads stay intact.

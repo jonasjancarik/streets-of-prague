@@ -60,8 +60,7 @@ impl Renderer {
         {
             let mut uploads = self.uploads.lock().unwrap();
             uploads.0 += status.upload_bytes;
-            uploads.1 += u64::from(status.upload_bytes > 0)
-                + u64::from(status.upload_bytes > status.heads as u64 * 96);
+            uploads.1 += u64::from(status.upload_writes);
         }
         result
     }

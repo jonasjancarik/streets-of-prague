@@ -6,7 +6,9 @@ fn signal_uv(v:u32)->vec2<f32>{return array<vec2<f32>,6>(vec2(0.,1.),vec2(0.,0.)
  let head=view.controls.x+i;let pose=poses[head];let go=pose.flags.x==0u;let uv=signal_uv(v);
  if(pose.flags.z!=0u){return SignalCue(vec4(2.,2.,2.,1.),uv,vec3(0.));}
  let up=select(2.44,2.16,go)+.2;
- let centre=pose.relative*vec4(0.,up,.21,1.);
+ // signals.ts reads the lamp instance translation. The lens geometry's
+ // 0.21 m forward offset belongs only to the solid box.
+ let centre=pose.relative*vec4(0.,up,0.,1.);
  // The round cue lies in WORLD xz, not in the head's rotated local plane.
  let local=centre+vec4((uv.x-.5)*.8,0.,(.5-uv.y)*.8,0.);
  var o:SignalCue;o.clip=view.projection*local;o.uv=uv;o.color=materials.on[select(2u,0u,go)].rgb;return o;
