@@ -68,7 +68,7 @@ fn on_leg(leg: &RouteLeg, x: f64, y: f64) -> Projection {
     p
 }
 
-fn hired_station(head: &RouteLeg, next: &RouteLeg, [x, y]: [f64; 2], heading: f64, reach: f64) -> f64 {
+fn physical_station(head: &RouteLeg, next: &RouteLeg, [x, y]: [f64; 2], heading: f64, reach: f64) -> f64 {
     let p = on_leg(head, x, y);
     let end = head.path().at(head.end());
     let near = (x - end.x).hypot(y - end.y) <= reach;
@@ -107,27 +107,19 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     if count > point_limit {
         return Err(NetworkError::Limit("external route work"));
     }
-    if a.controller.taxi.is_some() && let Some(next) = a.route.legs().get(1) {
-        let s = hired_station(head, next, [x,y], c.h, 2. + c.speed()/60.);
-        if !s.is_finite() {
-            return Err(NetworkError::Invalid("external taxi route projection"));
+    // Source places route traffic directly. Every physical driver instead
+    // needs the same trimmed comparison against the real chassis reference.
+    let station = if let Some(next) = a.route.legs().get(1) {
+        physical_station(head, next, [x, y], c.h, 2. + c.speed() / 60.)
+    } else {
+        let p = on_leg(head, x, y);
+        if !p.d.is_finite() {
+            return Err(NetworkError::Invalid("external route projection"));
         }
-        return Ok(s - a.route.station());
-    }
-    let p = crate::network::project(head.path(), x, y, head.start(), head.end());
-    if !p.d.is_finite() {
+        p.s
+    };
+    if !station.is_finite() {
         return Err(NetworkError::Invalid("external route projection"));
-    }
-    let mut station = p.s.clamp(head.start(), head.end());
-    if let Some(next) = a.route.legs().get(1) {
-        let end = head.path().at(head.end());
-        let reach = 2. + c.speed() / 60.;
-        if (x - end.x).hypot(y - end.y) <= reach {
-            let q = crate::network::project(next.path(), x, y, next.start(), next.end());
-            if q.d < p.d && q.s > next.start() {
-                station = head.end() + q.s.clamp(next.start(), next.end()) - next.start();
-            }
-        }
     }
     Ok(station - a.route.station())
 }
@@ -299,21 +291,21 @@ mod junction_tests {
             assert!(lane.end()-lane.start()<4.1 && curve.turn().unwrap()>1.);
             let p = curve.path().at(curve.end()*0.72);
             let at = [p.x,p.y];
-            let s = hired_station(lane, curve, at, p.ang, 2.);
+            let s = physical_station(lane, curve, at, p.ang, 2.);
             assert!(s > lane.end()+2. && s <= lane.end()+curve.end());
-            assert_eq!(hired_station(lane,curve,at,p.ang+PI,2.),lane.end());
+            assert_eq!(physical_station(lane,curve,at,p.ang+PI,2.),lane.end());
             let far = [p.x+12.*p.ang.cos(),p.y+12.*p.ang.sin()];
-            assert!(hired_station(lane,curve,far,p.ang,2.)<=lane.end());
+            assert!(physical_station(lane,curve,far,p.ang,2.)<=lane.end());
             let ahead = lane.path().at(lane.end()-0.6);
-            assert!(hired_station(lane,curve,[ahead.x,ahead.y],ahead.ang,2.)<lane.end());
+            assert!(physical_station(lane,curve,[ahead.x,ahead.y],ahead.ang,2.)<lane.end());
             let exit = &legs[4];
             let next = exit.path().at(exit.start()+3.);
-            assert!(hired_station(curve,exit,[next.x,next.y],next.ang,2.)>curve.end());
+            assert!(physical_station(curve,exit,[next.x,next.y],next.ang,2.)>curve.end());
             if !mirror {
                 // Step 953, already turning down Drtinova outside the former endpoint gate.
                 let at = [-4550.651234757445,1924.7557072325917];
                 let projected = on_leg(curve,at[0],at[1]);
-                assert!(hired_station(lane,curve,at,projected.ang,2.11)>lane.end());
+                assert!(physical_station(lane,curve,at,projected.ang,2.11)>lane.end());
             }
         }
     }

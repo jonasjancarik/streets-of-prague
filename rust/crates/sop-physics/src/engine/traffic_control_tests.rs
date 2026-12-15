@@ -49,12 +49,28 @@ fn actual_hired_drtinova_west() {
 
 fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>,
     turn: Option<(&str, f64)>) {
+    city_runs(cases, firm, turn, false);
+}
+
+// Štefánikova south to Kartouzská. The SUV in front of the hired cab
+// had already stopped here before boarding. Drive independently of a taxi.
+#[test]
+fn actual_andel_ordinary_driver_clears_two_short_connectors() {
+    city_runs(&[("suv", 0., false), ("hatch", 0., false), ("suv", 1., false)], None, None, true);
+}
+
+fn city_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>,
+    turn: Option<(&str, f64)>, andel: bool) {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    let id = TileId(51, 60);
+    let (id, path, entry) = if andel {
+        (TileId(51, 58), "tiles/51_58.json", "317872847>9108397269>0")
+    } else {
+        (TileId(51, 60), "tiles/51_60.json", "338798772>338798773>0")
+    };
     let raw: serde_json::Value =
-        serde_json::from_slice(&ready(files.read("tiles/51_60.json")).unwrap()).unwrap();
+        serde_json::from_slice(&ready(files.read(path)).unwrap()).unwrap();
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, id))
         .unwrap()
@@ -68,7 +84,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
         let edge = graph
             .edges()
             .iter()
-            .find(|e| e.raw().id == "338798772>338798773>0")
+            .find(|e| e.raw().id == entry)
             .unwrap()
             .clone();
         let sampler =
@@ -85,7 +101,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
             .unwrap();
         // Fixed constructor inputs exercise the actual Source constructors.
         // They are not a private movement RNG or a recorded trajectory.
-        let mut random = || 0.25;
+        let mut random = || if andel { 0.65 } else { 0.25 };
         let actor = if pavement {
             let pool = ids.parked_pool().unwrap();
             let station = 4. + 0.25 * (edge.path().length() - 8.);
@@ -139,7 +155,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                     &graph,
                     candidate,
                     &mut |_| true,
-                    &mut random,
+                    &mut || if andel { 0.91 } else { random() },
                     Default::default(),
                 )
                 .unwrap()
@@ -245,7 +261,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
             }
             assert_eq!(scene.steps(), frame + 1);
             let status = scene.r2_status();
-            let rows = if matches!(kind, "hatch" | "taxi") {
+            let rows = if matches!(kind, "hatch" | "taxi" | "suv") {
                 &status["nearby_four_wheel"]
             } else {
                 &status["ridden_bikes"]
@@ -268,7 +284,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                     sop_core::two_wheel::profile(k).spec().weather
                 }
             };
-            let tires = if matches!(kind, "hatch" | "taxi") {
+            let tires = if matches!(kind, "hatch" | "taxi" | "suv") {
                 &row["state"]
             } else {
                 &row["state"]["tires"]
@@ -278,6 +294,18 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                 1. - 0.25 * wet * weather
             );
             let at = [c.x, c.y];
+            if andel && c.x < -4454. {
+                let route = traffic.agents()[0].route();
+                assert_eq!(route.head().raw().id, "1030966804>9108397294>0");
+                let p = route.lookahead(0.).p;
+                assert!((c.x - p.x).hypot(c.y - p.y) < 1.);
+                assert!(sop_core::network::turn_of(c.h, p.ang).abs() < 0.2);
+                assert_eq!(c.damage, 0.);
+                assert!(ids.is_live(actor));
+                arrived = true;
+                drain(&mut scene);
+                break;
+            }
             if frame == 59 {
                 assert!(c.speed() < 0.1);
                 run_start = Some(at);
@@ -286,7 +314,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                 let a = run_start.unwrap();
                 run_distance = (at[0] - a[0]).hypot(at[1] - a[1]);
             }
-            if frame == 719 {
+            if !andel && frame == 719 {
                 assert!(
                     c.speed() < 0.15,
                     "real brake must stop before restart: {}",
@@ -294,7 +322,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                 );
                 restart_start = Some(at);
             }
-            if frame == 959 {
+            if !andel && frame == 959 {
                 let a = restart_start.unwrap();
                 restart_distance = (at[0] - a[0]).hypot(at[1] - a[1]);
             }
@@ -396,7 +424,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                     );
                 }
             }
-            let stop = frame < 59 || (kind != "taxi" && (299..719).contains(&frame));
+            let stop = frame < 59 || (!andel && kind != "taxi" && (299..719).contains(&frame));
             let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
             let mut signal = |_: &sop_core::routing::Route, _, _, app: bool| {
                 assert_eq!(app, frame >= 59 && firm.is_some_and(|f| f.app()));
@@ -462,6 +490,10 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                 drain(&mut scene);
             }
             traffic.track_support(tile.world.as_ref()).unwrap();
+        }
+        if andel {
+            assert!(arrived, "{kind} wet={wet} missed physical junction exit");
+            continue;
         }
         assert!(turn.is_none() || arrived,
             "physical arrival missing {firm:?} {turn:?} wet={wet} left={remaining} gap={final_gap}");

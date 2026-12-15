@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R631 Follow trimmed route legs through Anděl in ordinary physical traffic (15 Dec 2026)
+
+In R626 Anděl (1797345905459-13684), SUV 10:g1 was already stopped at full lock before boarding. The cab subsequently queued. Source traffic.ts advances by speed and places the car directly. The shared segment projection alone does not establish a Source stall. The physical adapter now compares the trimmed head and adjacent leg for ordinary traffic as it already did for hired cabs. Rear reference, route choice, RNG ownership, controls and Rapier movement stay in place.
+
+On the real Štefánikova to Kartouzská turn, the independent dry SUV previously stayed on the inbound leg at step 480 under full lock and the harness then rejected pending contact effects. With the change, dry and wet SUVs and a dry hatch clear the exit on their original bodies within 1 m and 0.2 rad of the lane, undamaged. Four controller and seven physical tests passed including heavy traffic, retreat and both hired turns. Strict native and shared wasm checks passed. The full passenger journey remains open.
+
 ## R630 Fold live bus and tram timetables on touch screens (15 Dec 2026)
 
 Source board.ts touch mode now shows a four-row stop card with a timetable toggle. Prefer the first live departure on this side, then a deduplicated local schedule, then another platform. Folding keeps the selected schedule page but previews the earliest call. Expansion keeps the six live slots and full paging. Release checks the drawn label, current layout, epoch, mode and full name. The pointer stayed inside its 256-byte cap after moving presentation state into the host CPU budget. Strict native passed, 197 focused checks passed. Live device and platform transitions remain open.
