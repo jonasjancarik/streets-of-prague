@@ -9,11 +9,14 @@ pub(super) struct Visibility {
 }
 
 impl Visibility {
-    fn observe(&mut self, hidden: bool, playable: Option<u32>) {
-        if hidden && !self.hidden {
+    pub(super) fn hidden(&self) -> bool { self.hidden }
+    fn observe(&mut self, hidden: bool, playable: Option<u32>) -> bool {
+        let entering = hidden && !self.hidden;
+        if entering {
             self.pending = playable;
         }
         self.hidden = hidden;
+        entering
     }
     fn take(&mut self, playable: Option<u32>, busy: bool) -> bool {
         if self.pending != playable {
@@ -47,7 +50,19 @@ impl App {
                 let size = w.inner_size();
                 size.width == 0 || size.height == 0 || w.is_minimized() == Some(true)
             });
-        self.visibility.observe(hidden, self.playable_save_epoch());
+        if hidden == self.visibility.hidden() {
+            return;
+        }
+        if self.visibility.observe(hidden, self.playable_save_epoch()) {
+            // A minimized/zero-size window need not emit Occluded or
+            // Focused(false). Release all real holds on the first edge
+            // even if the autosave is busy or this profile has no saves.
+            self.cancel_desktop_input();
+            self.pad.focus_lost();
+            self.clear_play_input();
+            self.sync_haptics();
+        }
+        self.sync_audio_state();
         self.flush_hidden_save();
     }
     pub(super) fn flush_hidden_save(&mut self) {
@@ -87,6 +102,20 @@ mod tests {
         ] {
             v.observe(hidden, Some(7));
             assert_eq!(v.take(Some(7), false), save);
+        }
+    }
+    #[test]
+    fn minimized_without_focus_loss_cancels_input_even_without_a_save() {
+        let mut v = Visibility::default();
+        for epoch in [None, Some(4)] {
+            assert!(v.observe(true, epoch));
+            assert!(v.hidden());
+            assert!(!v.take(epoch, true));
+            assert!(!v.observe(true, epoch));
+            assert!(!v.observe(false, epoch));
+            assert!(!v.hidden());
+            assert_eq!(v.take(epoch, false), epoch.is_some());
+            assert!(!v.take(epoch, false));
         }
     }
     #[test]

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R650 Release hidden controls and respect phone movement during live play (15 Dec 2026)
+
+Source main.ts accepts movement and Shift during phone dialogue. Native stored other presses too and separately sampled raw RB. A new F/RB could run a fire engine water spray while the call owned the button. Only movement presses enter gameplay during calls now. Existing held actions can still release, including a bumper held before the call. A retained simulation prefix still reuses its original sample.
+
+Minimization without focus or occlusion notification used to stop presentation without consistently releasing the horn, pedals or vibration. Share the actual window size/minimized observation across input, haptics, audio, live weather and hidden save edges. Focus loss alone still releases input without causing a hidden save. No change to the save writer or readiness order. Strict native passed, 57 focused then 77 with weather and audio. Actual controller, window and audible device checks remain.
+
 ## R649 Open save files from Saved Games and retain supported police heat (15 Dec 2026)
 
 Saved Games now offers I, pointer and controller Import, including with zero slots. Existing file drop and scripted explicit paths remain. A picker selection goes through the same bounded read, area and backend checks, preview, confirm and manual-only no-replace transaction. Windows uses a live owned Open dialog. Save export, Photo and feedback share the selector. macOS uses the system chooser through osascript and Linux tries installed Zenity then KDialog on absence. No helper installation, automatic destination or external submission. Linux requires one helper for a picker. Real dialogs and platform focus handling remain unverified.

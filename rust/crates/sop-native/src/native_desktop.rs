@@ -28,6 +28,23 @@ pub(super) struct Desktop {
     idle: Idle,
     pressed_here: std::collections::HashSet<KeyCode>,
 }
+// main.ts lets movement and Shift reach gameplay during a phone call.
+// Other fresh presses belong to the conversation. Existing holds survive
+// until release, even when the call starts between key-down and key-up.
+pub(super) fn phone_key(
+    held: &mut std::collections::HashSet<KeyCode>,
+    key: KeyCode,
+    state: ElementState,
+) {
+    if state == ElementState::Released {
+        held.remove(&key);
+    } else if matches!(key, KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD
+        | KeyCode::ArrowUp | KeyCode::ArrowLeft | KeyCode::ArrowDown | KeyCode::ArrowRight
+        | KeyCode::ShiftLeft | KeyCode::ShiftRight) {
+        held.insert(key);
+    }
+}
+
 impl Desktop {
     pub(super) fn shift_held(&self) -> bool { self.modifiers.shift_key() }
     fn release_keyboard(&mut self) {
@@ -321,6 +338,55 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bumper_pressed_during_phone_waits_for_a_new_gameplay_press() {
+        use crate::native_gamepad::{Context, Raw, State};
+        let mut pad = State::default();
+        let mut held = std::collections::HashSet::new();
+        for (in_call, down, active) in [
+            (true,true,false), (false,true,false), (false,false,false),
+            (false,true,true), (true,true,true), (true,false,false),
+        ] {
+            let frame = pad.poll(Some(Raw { id: 2, buttons: u16::from(down) << 5, ..Default::default() }),
+                true, Context::Gameplay, false, 1./60.);
+            for change in frame.changes() {
+                if in_call {
+                    phone_key(&mut held, change.key, if change.down { ElementState::Pressed } else { ElementState::Released });
+                } else if change.down {
+                    held.insert(change.key);
+                } else {
+                    held.remove(&change.key);
+                }
+            }
+            assert_eq!(pad.key_down(KeyCode::KeyF), down);
+            assert_eq!(held.contains(&KeyCode::KeyF), active);
+        }
+    }
+
+    #[test]
+    fn phone_allows_walking_and_driving_but_never_starts_an_action() {
+        use ElementState::{Pressed, Released};
+        let mut held = std::collections::HashSet::new();
+        for key in [KeyCode::KeyF, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter,
+            KeyCode::KeyQ, KeyCode::KeyX, KeyCode::KeyR] {
+            phone_key(&mut held, key, Pressed);
+            assert!(!held.contains(&key));
+            held.insert(key);
+            phone_key(&mut held, key, Pressed);
+            assert!(held.contains(&key));
+            phone_key(&mut held, key, Released);
+            assert!(held.is_empty());
+        }
+        for key in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD,
+            KeyCode::ArrowUp, KeyCode::ArrowLeft, KeyCode::ArrowDown, KeyCode::ArrowRight,
+            KeyCode::ShiftLeft, KeyCode::ShiftRight] {
+            phone_key(&mut held, key, Pressed);
+            assert!(held.contains(&key));
+            phone_key(&mut held, key, Released);
+            assert!(held.is_empty());
+        }
+    }
 
     #[test]
     fn focus_replay_and_repeats_cannot_start_actions_or_advance_menus() {

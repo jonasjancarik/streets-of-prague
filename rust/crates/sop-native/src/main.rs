@@ -1999,7 +1999,7 @@ impl App {
     /// Browser wrapper gate(running): only focused, visible, unpaused, settled
     /// play buzzes; leaving it cancels the pulse in progress. O(1), no scan.
     fn sync_haptics(&mut self) {
-        let playing = self.input_focused && !self.occluded && !self.suspended
+        let playing = self.input_focused && !self.visibility.hidden() && !self.occluded && !self.suspended
             && !self.exit_requested && !self.game.paused && !self.menu_loading
             && self.started.is_some() && !self.start.screen.is_open()
             && self.pending_restore.is_none() && self.cold_startup.is_none();
@@ -3490,7 +3490,7 @@ impl App {
             "revision":self.settings_panel.revision()})
     }
     fn sync_audio_state(&mut self) {
-        let hidden = self.suspended || self.occluded;
+        let hidden = self.visibility.hidden();
         if hidden != self.audio_hidden {
             self.audio_hidden = hidden;
             self.audio_request(self.audio_clock.visibility_changed(hidden));
@@ -4850,7 +4850,7 @@ impl App {
             let stamp=motion.source_frame_stamp().context("Cannon Source stamp")?;
             let conditions=sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false};
             // A readiness yield retries the same Source water application, including its original button sample.
-            let (prefix,water_held)=self.fire.cannon_credit.unwrap_or_else(||(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,centre,radius,conditions},self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF)||self.street_touch.water()));
+            let (prefix,water_held)=self.fire.cannon_credit.unwrap_or_else(||(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,centre,radius,conditions},self.keys.contains(&KeyCode::KeyF)||self.street_touch.water()));
             anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt&&prefix.stamp==stamp,"actual Cannon fixed prefix");
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.visibility_loss,self.scene_epoch,stamp,dt,water_held,&mut self.fire.knocked,&mut random)?;
@@ -8459,13 +8459,7 @@ impl App {
                     tracing::warn!(%error,"phone input unavailable");
                 }
             }
-            // Source phone talk permits locomotion. A new Space
-            // press advances only the dialog, not jump/handbrake.
-            if state == ElementState::Released {
-                self.keys.remove(&key);
-            } else if key != KeyCode::Space {
-                self.keys.insert(key);
-            }
+            native_desktop::phone_key(&mut self.keys, key, state);
             self.key_controls();
             self.window.as_ref().unwrap().request_redraw();
             return;
@@ -8649,7 +8643,7 @@ impl App {
     // Source wheel lives on the game canvas; native modal surfaces retain their
     // own scrolling. The factor is App-local, so R/view/GPU/load do not reset it.
     fn overhead_input_available(&self) -> bool {
-        self.input_focused && !self.occluded && !self.suspended && !self.exit_requested
+        self.input_focused && !self.visibility.hidden() && !self.occluded && !self.suspended && !self.exit_requested
             && !self.menu_loading && !self.startup_pending() && self.mvp.is_some()
             && !self.pause_menu.is_open() && !self.audio_settings.is_open()
             && !self.controls_help.is_open()
@@ -8788,7 +8782,7 @@ impl App {
         self.apply_gamepad(
             event_loop,
             raw,
-            self.input_focused && !self.occluded && !self.suspended,
+            self.input_focused && !self.visibility.hidden() && !self.occluded && !self.suspended,
             dt,
         );
     }
@@ -11573,7 +11567,6 @@ impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
         self.observe_visibility();
-        self.sync_audio_state();
         if self.window.is_none() {
             match event_loop.create_window(
                 Window::default_attributes()
@@ -11600,13 +11593,6 @@ impl ApplicationHandler<Event> for App {
         self.generation += 1;
         self.initializing = false;
         if let Some(gpu) = self.gpu.take() { self.retire_car_picture(gpu); }
-        self.sync_audio_state();
-        self.keys.clear();
-        self.keyboard_keys.clear();
-        self.pad.suspend();self.street_touch.cancel();
-        self.input = Controls::default();
-        self.photo_drag = None;
-        self.horn_input(false);
         tracing::info!("suspended: surface released");
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
@@ -12390,7 +12376,7 @@ impl ApplicationHandler<Event> for App {
         if let WindowEvent::KeyboardInput { event, is_synthetic, .. } = &event
             && !self.desktop.keyboard_event(
                 event.physical_key, event.state, event.repeat, *is_synthetic,
-                self.input_focused && !self.occluded && !self.suspended,
+                self.input_focused && !self.visibility.hidden() && !self.occluded && !self.suspended,
             )
         {
             return;
@@ -12410,6 +12396,11 @@ impl ApplicationHandler<Event> for App {
                 WindowEvent::Occluded(true) => self.cancel_source_exit(),
                 _ => {}
             }
+        }
+        if self.visibility.hidden() && matches!(event,
+            WindowEvent::Touch(_) | WindowEvent::MouseInput { .. } |
+            WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) {
+            return;
         }
         if self.street_touch_window(&event,event_loop) || self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
         if self.map_search_window(&event){return;}
@@ -12506,17 +12497,6 @@ impl ApplicationHandler<Event> for App {
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if value{native_auto_metrics::Blocked::Hidden}else{native_auto_metrics::Blocked::Loading});}
                 self.occluded = value;
                 self.observe_visibility();
-                if value {self.pad.focus_lost();}
-                self.sync_audio_state();
-                if value {
-                    self.keys.clear();
-                    self.keyboard_keys.clear();
-                    self.pad.suspend();self.street_touch.cancel();
-                    self.input = Controls::default();
-                    self.release_look();
-                    self.photo_drag = None;
-                    self.horn_input(false);
-                }
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
             }
@@ -12532,13 +12512,7 @@ impl ApplicationHandler<Event> for App {
                 self.sync_haptics();
                 self.pad.focus_lost();
                 self.profiler.marker("focus_lost", serde_json::Value::Null);
-                self.keys.clear();
-                self.keyboard_keys.clear();
-                self.pad.suspend();self.street_touch.cancel();
-                self.input = Controls::default();
-                self.release_look();
-                self.photo_drag = None;
-                self.horn_input(false);
+                self.clear_play_input();
                 self.last_frame = Instant::now();
             }
             WindowEvent::MouseInput {state:ElementState::Pressed,button:button @ (MouseButton::Left|MouseButton::Right),..}=>{
@@ -13430,14 +13404,13 @@ impl ApplicationHandler<Event> for App {
                 Ok(true)=>{},Err(error)=>{self.fail(event_loop,format!("Source simple Queue poll: {error:#}"));return;}
             }
         }
-        let rendering = !self.suspended
-            && !self.occluded
-            && self.gpu.is_some()
-            && self.window.as_ref().is_some_and(|w| {
-                w.is_minimized() != Some(true)
-                    && w.inner_size().width > 0
-                    && w.inner_size().height > 0
-            });
+        // Use the same native size/minimize observation for rendering,
+        // autosave, input and sound. Some desktops deliver no occlusion
+        // event when minimizing, or restore size before focus returns.
+        if self.gpu.is_some() {
+            self.observe_visibility();
+        }
+        let rendering = !self.visibility.hidden() && self.gpu.is_some() && self.window.is_some();
         if rendering {
             // Before the first actor exists no swapchain present can pace
             // this wait. Pump uploads and readiness regularly, but let tile

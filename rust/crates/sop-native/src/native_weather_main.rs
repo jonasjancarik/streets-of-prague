@@ -213,7 +213,7 @@ impl App {
                 && self.options.test_initial_time_ms.is_none() && !self.exit_requested
                 && self.options.stream && self.options.source_atmosphere
                 && let Some(stream)=&self.streaming {
-                self.live_weather.request(self.scene_epoch,true,!self.suspended && !self.occluded,
+                self.live_weather.request(self.scene_epoch,true,!self.visibility.hidden(),
                     stream.navigation.drive.budget(),&self.runtime,self.proxy.clone());
                 self.start.weather_requested=self.live_weather.attempted();
             }
@@ -230,7 +230,7 @@ impl App {
             self.live_weather.request(
                 self.scene_epoch,
                 enabled,
-                !self.suspended && !self.occluded,
+                !self.visibility.hidden(),
                 stream.navigation.drive.budget(),
                 &self.runtime,
                 self.proxy.clone(),
