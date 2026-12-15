@@ -1222,21 +1222,29 @@ impl NativeMotionBridge {
                 if self.seen.len()==1024{return Err(Error::Limit);}
                 if !self.seen.insert(id){return Err(Error::Ownership);}
             }
-            for v in motion.loose() {
+            // Use the existing spare bank only. A missing support anywhere
+            // discards this attempt without publishing even the ready prefix.
+            self.next.clear();
+            for (index, v) in motion.loose().iter().enumerate() {
                 let vehicle = v.vehicle();
-                vehicle
-                    .support
-                    .height
-                    .filter(|h| h.is_finite())
-                    .ok_or(Error::Pose)?;
-                if v.held() {
-                    v.retained_transform().ok_or(Error::Pose)?;
+                let height = vehicle.support.height.filter(|h| h.is_finite()).ok_or(Error::Pose)?;
+                let transform = if v.held() {
+                    v.retained_transform().ok_or(Error::Pose)?
                 } else {
                     match presentation::car_transform(&vehicle.car, &vehicle.support, world) {
-                        Ok(_) => (),
-                        Err(presentation::ExtractError::Unready) => ready = false,
+                        Ok(p) => p,
+                        Err(presentation::ExtractError::Unready) => {
+                            ready = false;
+                            continue;
+                        }
                         Err(_) => return Err(Error::Pose),
                     }
+                };
+                if let VehicleKind::FourWheel(class) = vehicle.car.kind() {
+                    let color = self.loose_color(index, vehicle)?;
+                    let mut pose = NativeTraffic::four_pose(vehicle, class, height, color, transform);
+                    pose.loose = true;
+                    self.next.push(pose);
                 }
             }
             Ok(if ready {
@@ -1261,13 +1269,23 @@ impl NativeMotionBridge {
         }
         self.refresh_pose_set(motion,traffic,world,false)
     }
+    fn loose_color(&mut self, index: usize, vehicle: &CityVehicle) -> Result<[f32; 4], Error> {
+        let cached = self.colors.get_mut(index).ok_or(Error::Limit)?;
+        if let Some((id, color)) = *cached && id == vehicle.id() {
+            return Ok(color);
+        }
+        let color = native_traffic::paint(vehicle.paint()).map_err(Error::Traffic)?;
+        *cached = Some((vehicle.id(), color));
+        Ok(color)
+    }
     fn refresh_pose_set(
         &mut self, motion:&NativeMotion, traffic:&mut NativeTraffic, world:&impl Ground, staged:bool,
     )->Result<(),Error>{
         let result = (|| {
             if staged { traffic.publish_ready_poses(world) } else { traffic.refresh_poses(world) }
                 .map_err(Error::Traffic)?;
-            self.next.clear();
+            if !staged { self.next.clear(); }
+            let mut cursor = 0;
             self.next_cycles.clear();
             self.seen.clear();
             for pose in traffic.poses() {
@@ -1281,7 +1299,7 @@ impl NativeMotionBridge {
                 if !self.seen.insert(pose.id){return Err(Error::Ownership);}
             }
             for (loose_index,v) in motion.loose().iter().enumerate() {
-                if self.next.len() + self.next_cycles.len() == 1024 {
+                if cursor + self.next_cycles.len() == 1024 {
                     return Err(Error::Limit);
                 }
                 let vehicle = v.vehicle();
@@ -1289,6 +1307,17 @@ impl NativeMotionBridge {
                 if self.seen.len()==1024{return Err(Error::Limit);}
                 if !self.seen.insert(id){return Err(Error::Ownership);}
                 let c = &vehicle.car;
+                if staged && let VehicleKind::FourWheel(class) = c.kind() {
+                    let pose = self.next.get_mut(cursor)
+                        .filter(|p| p.id == id && p.class == class && p.loose)
+                        .ok_or(Error::Ownership)?;
+                    // Door animation advances between admission and publication.
+                    if let Some(wheels) = &mut pose.wheel_picture {
+                        wheels.doors = native_traffic::WheelPicture::door_angles(c);
+                    }
+                    cursor += 1;
+                    continue;
+                }
                 let transform = if v.held() {
                     v.retained_transform().ok_or(Error::Pose)?
                 } else {
@@ -1300,19 +1329,7 @@ impl NativeMotionBridge {
                     .height
                     .filter(|h| h.is_finite())
                     .ok_or(Error::Pose)?;
-                let cached = self
-                    .colors
-                    .get_mut(loose_index)
-                    .ok_or(Error::Limit)?;
-                let color = if let Some((old, color)) = *cached
-                    && old == id
-                {
-                    color
-                } else {
-                    let color = native_traffic::paint(vehicle.paint()).map_err(Error::Traffic)?;
-                    *cached = Some((id, color));
-                    color
-                };
+                let color = self.loose_color(loose_index, vehicle)?;
                 match c.kind() {
                     VehicleKind::TwoWheel(kind) => self.next_cycles.push(CyclePose {
                         wheels:c.external_cycle_wheels(),
@@ -1334,26 +1351,15 @@ impl NativeMotionBridge {
                         ride: c.cycle_animation(),
                         rider: c.cycle_rider(),
                     }),
-                    VehicleKind::FourWheel(class) => self.next.push(Pose {
-                        id,
-                        class,
-                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
-                        x: c.x,
-                        y: c.y,
-                        h: c.h,
-                        height,
-                        level: vehicle.support.level,
-                        vx: c.vx,
-                        vy: c.vy,
-                        braking: c.braking,
-                        angular_velocity: c.w,
-                        loose: true,
-                        broken: c.damage_state().map_or(0, |d| d.broken()),
-                        wheel_picture: native_traffic::WheelPicture::from_car(c),
-                        transform,
-                    }),
+                    VehicleKind::FourWheel(class) => {
+                        let mut pose = NativeTraffic::four_pose(vehicle, class, height, color, transform);
+                        pose.loose = true;
+                        self.next.push(pose);
+                        cursor += 1;
+                    }
                 }
             }
+            if cursor != self.next.len() { return Err(Error::Ownership); }
             std::mem::swap(&mut self.poses, &mut self.next);
             std::mem::swap(&mut self.cycle_poses, &mut self.next_cycles);
             self.traffic_cycles=traffic_cycles;
@@ -1497,7 +1503,7 @@ impl NativeMotionBridge {
     }
 
     /// The intervening door and rider clocks cannot change owner, support
-    /// or XY. Re-extract loose and two-wheel poses AFTER advancing lean.
+    /// or XY. Re-extract two-wheel poses AFTER advancing lean.
     /// Traffic publication still checks each staged four-wheeler's ID/class.
     /// A successful rider claim still requires its own new preflight.
     #[cfg(not(target_arch="wasm32"))]

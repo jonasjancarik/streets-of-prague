@@ -36,6 +36,14 @@ use sop_core::{
     play::{Game, Ground},
     traffic::traffic_wanted,
 };
+struct Survey(std::cell::Cell<usize>);
+impl Ground for Survey {
+    fn height(&self, _: f64, _: f64) -> f64 {
+        self.0.set(self.0.get() + 1);
+        0.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool { false }
+}
 struct Flat;
 impl Ground for Flat {
     fn height(&self, _: f64, _: f64) -> f64 {
@@ -521,6 +529,20 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64) {
         .unwrap();
     bridge.refresh_poses(&motion, &mut traffic, &Flat).unwrap();
     assert_ne!(bridge.loose_poses()[0].x, old_x);
+    let survey = Survey(Default::default());
+    let probes = |c: &Car| if c.physical.is_some() || c.external_motion.is_some() { 0 } else { 4 };
+    let host_probes = probes(&game.car);
+    let loose_probes = probes(&motion.vehicle(id).unwrap().car);
+    let mut contacts = native_motion_bridge::cycles::NativeCycleContacts::new(g.budget()).unwrap();
+    let staged = bridge.stage_picture(&motion, &mut traffic, &game, &survey).unwrap().unwrap();
+    assert_eq!(survey.0.get(), host_probes + loose_probes);
+    motion.advance_loose_doors(1. / 60., &mut |_| {}).unwrap();
+    bridge.prepare_cycle_frame(staged, &mut motion, &mut traffic, &mut game, &survey,
+        &mut contacts, || Ok(Some(1. / 60.)), &|_| true, &|_| false).unwrap();
+    assert_eq!(survey.0.get(), 3 * host_probes + loose_probes);
+    let staged_pose = serde_json::to_value(bridge.loose_poses()).unwrap();
+    bridge.refresh_poses(&motion, &mut traffic, &Flat).unwrap();
+    assert_eq!(serde_json::to_value(bridge.loose_poses()).unwrap(), staged_pose);
     // Pause/CPU extraction for GPU recreation never replaces these owners.
     game.paused = true;
     let before = serde_json::to_value(bridge.loose_poses()).unwrap();
@@ -901,6 +923,12 @@ fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     bridge.refresh_poses(&motion, &mut traffic, &Flat).unwrap();
     let transform = bridge.loose_poses()[0].transform;
     assert!(bridge.loose_poses()[0].wheel_picture.unwrap().doors[0] > 0.);
+    let mut foreground = Game::default();
+    foreground.refresh_support(&Flat);
+    let survey = Survey(Default::default());
+    let mut contacts = native_motion_bridge::cycles::NativeCycleContacts::new(graph.budget()).unwrap();
+    let staged = bridge.stage_picture(&motion, &mut traffic, &foreground, &survey).unwrap().unwrap();
+    assert_eq!(survey.0.get(), 8);
     let mut shut = Vec::new();
     motion
         .advance_loose_doors(0.2, &mut |e| shut.push(e))
@@ -915,6 +943,9 @@ fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     assert_eq!(shut.len(), 1);
     bridge.refresh_loose_wheel_pictures(&motion).unwrap();
     assert_eq!(bridge.loose_poses()[0].id, id);
+    bridge.prepare_cycle_frame(staged, &mut motion, &mut traffic, &mut foreground, &survey,
+        &mut contacts, || Ok(Some(1. / 60.)), &|_| true, &|_| false).unwrap();
+    assert_eq!(survey.0.get(), 16); // no second 4-height survey of the sedan
     assert_eq!(
         bridge.loose_poses()[0].wheel_picture.unwrap().doors,
         [0.; 4]

@@ -434,6 +434,9 @@ impl From<WheelPicture> for sop_render::near_city_cars::WheelPicture {
     }
 }
 impl WheelPicture {
+    pub(crate) fn door_angles(car: &Car) -> [f32; 4] {
+        car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]])
+    }
     pub fn from_car(car: &Car) -> Option<Self> {
         car.four_wheel()?;
         Some(Self {
@@ -441,7 +444,7 @@ impl WheelPicture {
             external:car.external_motion,
             steering: car.steer,
             travel: car.travel,
-            doors: car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
+            doors: Self::door_angles(car),
             physical: car.physical.is_some(),
         })
     }
@@ -2232,7 +2235,7 @@ impl NativeTraffic {
         }
         Ok(())
     }
-    fn four_pose(v:&sop_core::traffic::CityVehicle,class:FourWheelClass,height:f64,color:[f32;4],transform:Transform)->Pose{
+    pub(crate) fn four_pose(v:&sop_core::traffic::CityVehicle,class:FourWheelClass,height:f64,color:[f32;4],transform:Transform)->Pose{
         let c=&v.car;
         Pose {
         id: v.id(),

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R680 Reuse admitted loose vehicle transforms through door publication (15 Dec 2026)
+
+Loose four-wheelers now share the traffic pose constructor and retain a same-frame transform in the existing spare bank. Publication verifies full ID and class and takes current door angles. Held and two-wheel behavior, contact authority and simulation order are unchanged.
+
+An initial test expected all cars to query terrain. Physical readback bypasses those queries. Corrected per-owner probes and a separate restored sedan show four saved heights for that ground-supported sedan (16 total including foreground versus 20), with the actual door shut and unchanged transform. Native strict, 81 bridge checks plus the explicit production timetable case and 76 cycle checks passed. Live costs pending.
+
 ## R679 Localize police and fare notices and retain crowded street controls (15 Dec 2026)
 
 Police pursuit, arrest and station arrival now follow the selected language. The fare notice uses the actual amount collected, including zero, with the shared Kč formatter. Weather and pursuit can each append after the station list and navigation without overwriting controls.
