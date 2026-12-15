@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R594 Clear redundant HUD backing after moving boarding and street prompts (15 Dec 2026)
+
+R594 measures the remaining top rows after a real street action moves to the bottom. The old Metro or boarding label no longer leaves a full-width opaque panel behind it. The inline fallback, logical rows, controls and upload limit remain. Native and shared strict passed. All 26 filtered HUD tests passed including English and Czech station names, gamepad and folded hints. Verify the actual signs in Eye and normal overhead on a production build. The scripted GPU startup log now retains completed phases and probe entry even when a process aborts before profile export. The R589 Ultra heap failure is unresolved.
+
+Four touched tracker rows now separate implementation, integration and verification inventories. The offline tracker passed all three widths and the new detail checks.
+
 ## R593 Share destination crowd density and bound pavement searches across arrivals (15 Dec 2026)
 
 R593 replaces the native 100,000-read failure in teleportTo with a retained 150 m search. Each poll checks at most 2,048 five-cell footprints in people.ts order. Missing support retries the current point. Dense and enclosed searches matched the synchronous Source port beyond 100,000 reads, including the original blocked fallback. Initial, live, Metro, hospital and custody populations now share the ordered walk sampler, Footfall beyond the raster and the village floor. Empty streets skip the larger demand query. A direct sampler removes a temporary copy of every edge reference and rejects receipt count drift before publication.

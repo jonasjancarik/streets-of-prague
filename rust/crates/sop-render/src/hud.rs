@@ -347,20 +347,6 @@ fn build(
         quad(0.,height as f32-bar,width as f32,bar,[0.;3]);
         expected+=12;
     }
-    if transit && !lines.is_empty() && expected + 6 * (lines.len() - 1) <= MAX_VERTICES {
-        expected -= 6;
-        for (row, line) in lines.iter().enumerate() {
-            let count = line.as_ref().trim_end().chars().count();
-            if count == 0 { continue; }
-            let columns = count.max(24).next_multiple_of(6).min(plan.columns);
-            quad(ORIGIN, ORIGIN + row as f32 * 10. * scale,
-                (columns as f32 * 6. + 4.) * scale, 13. * scale, colour);
-            expected += 6;
-        }
-    } else {
-        quad(ORIGIN, ORIGIN, (plan.columns as f32 * 6. + 4.) * scale,
-            (lines.len() as f32 * 10. + 3.) * scale, colour);
-    }
     // Source #act. Reuse the original glyphs once. Three quads cover the
     // shadow, paper and key. A tight budget keeps the full inline fallback.
     let action = marks.action.and_then(|[below, len]| {
@@ -381,6 +367,33 @@ fn build(
         expected += 18;
         Some((row, n, x, y))
     });
+    // A boarding or station prompt now lives at the bottom. Measure only
+    // the glyphs still drawn at the top, leaving the view behind the old
+    // label clear. Row origins and the navigation/radio hit grid stay fixed.
+    if (transit || action.is_some()) && !lines.is_empty()
+        && expected + 6 * (lines.len() - 1) <= MAX_VERTICES
+    {
+        expected -= 6;
+        for (row, line) in lines.iter().enumerate() {
+            let count = line.as_ref().trim_end().chars().count();
+            let count = match action {
+                Some((i, n, _, _)) if i == row => count.saturating_sub(n + 3),
+                _ => count,
+            };
+            if count == 0 { continue; }
+            let columns = if action.is_some() {
+                count
+            } else {
+                count.max(24).next_multiple_of(6).min(plan.columns)
+            };
+            quad(ORIGIN, ORIGIN + row as f32 * 10. * scale,
+                (columns as f32 * 6. + 4.) * scale, 13. * scale, colour);
+            expected += 6;
+        }
+    } else {
+        quad(ORIGIN, ORIGIN, (plan.columns as f32 * 6. + 4.) * scale,
+            (lines.len() as f32 * 10. + 3.) * scale, colour);
+    }
     for (row, line) in lines.iter().enumerate() {
         for (col, ch) in line.as_ref().chars().enumerate() {
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
@@ -578,6 +591,36 @@ mod tests {
             assert!(draw(&mut s, 120));
             assert_eq!(s.vertices().len(), original.len());
             assert!(s.vertices().iter().all(|v|v.position[1] > 0.));
+        }
+    }
+
+    #[test]
+    fn metro_prompt_releases_the_old_backing_and_keeps_real_shortcuts() {
+        for (station, keys) in [
+            ("E METRO STAROMĚSTSKÁ", "P PAUSE   F1 HELP   H HIDE"),
+            ("X METRO MALOSTRANSKÁ", "MENU PAUZA   PAK X NÁPOVĚDA"),
+            ("E METRO MALOSTRANSKÁ", "H OVLÁDÁNÍ"),
+        ] {
+            for transit in [false, true] {
+                let mut state = State::new();
+                let rows = ["PRAHA".into(), format!("{station}   {keys}"), "N MAP".into()];
+                let right = |s: &State| s.vertices().iter()
+                    .filter(|v| v.position[1] > 0.)
+                    .map(|v| ((v.position[0] + 1.) * 480.).round() as u32)
+                    .max().unwrap();
+                state.update_gameplay("", &rows, 960, 640, transit).unwrap();
+                let original = right(&state);
+                let nav = state.layout().unwrap().row_rect(2);
+                state.stage_action(rows.len(), Some(station.chars().count()));
+                state.update_gameplay("", &rows, 960, 640, transit).unwrap();
+                assert_eq!(right(&state), 18 + 12 * keys.chars().count() as u32);
+                assert!(original >= right(&state) + 12 * station.chars().count() as u32);
+                assert_eq!(state.layout().unwrap().row_rect(2), nav);
+                let upper = state.vertices().iter().filter(|v| v.position[1] > 0.).count();
+                assert_eq!(upper, plan(&["PRAHA", keys, "N MAP"],960,640).unwrap().vertices + 12);
+                state.update_gameplay("", &rows, 960, 640, transit).unwrap();
+                assert_eq!(right(&state), original);
+            }
         }
     }
 

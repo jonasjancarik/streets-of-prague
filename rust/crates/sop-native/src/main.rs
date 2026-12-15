@@ -6157,6 +6157,7 @@ impl App {
         let proxy = self.proxy.clone();
         let generation = self.generation;
         let profiling = self.profiler.trace.enabled && self.options.diagnostics != "basic";
+        let trace_preparation = self.options.scripted || profiling;
         let immediate = self.options.present == "immediate";
         let mailbox = self.options.present == "mailbox";
         let repeat = self.options.diagnostic_repeat;
@@ -6437,6 +6438,11 @@ impl App {
             let result: Result<Gpu> = async {
                 let mut began = Instant::now();
                 let mut stage = |name: &'static str| {
+                    // A process abort cannot flush the final profile. Keep the
+                    // last completed startup phase in the existing native log.
+                    if trace_preparation {
+                        tracing::info!(generation, stage=name, elapsed_ms=began.elapsed().as_millis() as u64, "GPU preparation");
+                    }
                     startup.span(name, began, None);
                     began = Instant::now();
                 };
@@ -7017,6 +7023,9 @@ impl App {
                 }
                 if let Some(credit)=probe_credit&&renderer.car_probe_supported(){
                     let at=Instant::now();
+                    if trace_preparation {
+                        tracing::info!(generation, requested_probe, "preparing car reflection probe");
+                    }
                     renderer.prepare_car_probe(credit).await?;
                     startup.span("mirror_probe_within_retained_actors",at,None);
                 }
@@ -7024,6 +7033,7 @@ impl App {
                 renderer.set_profiling(profiling, repeat);
                 if !show_loading {surface.configure(&renderer.device, &config);}
                 let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode,dx_wait)?;
+                stage("gpu_surface_ready");
                 let depth = if source_target.is_some() {
                     None
                 } else {
