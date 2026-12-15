@@ -1001,6 +1001,7 @@ impl Streaming {
         proxy:&EventLoopProxy<Event>,external:usize,cold:bool)->Result<()> {
         // Only typed retained-capacity failures are automatically requeued.
         // Their measured-size permit must exist before requests marks Loading.
+        self.check_live_donors(Instant::now());
         self.cache.requeue_cpu_capacity();
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];

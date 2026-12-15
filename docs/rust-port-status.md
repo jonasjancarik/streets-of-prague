@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R690 Reuse prepaid neighbouring tiles across the first playable frame (15 Dec 2026)
+
+R666 High and Auto each prepared 20 private neighbours, consumed eight and rebuilt seven others within seconds (1.86 s combined High worker time, not serial wall time). Keep existing paid results for at most eight seconds after startup while below the adaptive targets with two workers of headroom. Drop on suspension, exit, occlusion, menu load, pressure, CPU refusal or expiry. No speculative dispatch after handoff. Live ticket, map, work profile, capture and loan checks unchanged.
+
+Native strict and 37 streaming checks passed including real tile ownership, one-shot transfer, expiry and full refund. Matched live hit rate, memory and first-tick cost pending.
+
 ## R689 Advance directions once per completed real frame and share the arrival banner (15 Dec 2026)
 
 Source main.ts updates blinkers from the prior route and runs satnav after all scaled substeps and banner expiry. Use the original unscaled frame for those consumers and skip zero-time route refresh during retained prefixes. Movement, Rapier ticks and controls stay on their fixed clock. Publish picked and nearest-path messages exactly once. Native status retains the original deadline at issue plus actual remaining banner seconds. The web elapsed query remains available.

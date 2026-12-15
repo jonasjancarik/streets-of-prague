@@ -13404,8 +13404,14 @@ impl ApplicationHandler<Event> for App {
         self.flush_hidden_save();
         self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
-        if (!self.startup_pending()||self.exit_requested||self.suspended||self.menu_loading)
-            && let Some(stream)=&mut self.streaming {stream.release_donors();}
+        let startup_pending = self.startup_pending();
+        if let Some(stream) = &mut self.streaming {
+            if self.exit_requested || self.suspended || self.menu_loading || self.occluded {
+                stream.release_donors();
+            } else if !startup_pending {
+                stream.handoff_donors(Instant::now());
+            }
+        }
         // No regular redraw is requested until gpu.is_some(). Adapter and
         // worker events still reach this boundary. Refill the same CPU job
         // window after those events without polling or advancing the game.

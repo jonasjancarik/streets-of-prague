@@ -21,6 +21,7 @@ pub(crate) struct Finished {
 #[derive(Default)]
 pub(super) struct Donors {
     active: bool,
+    handoff: Option<Instant>,
     wanted: [Option<TileId>; MAX],
     staged: [Option<Box<Finished>>; MAX],
 }
@@ -81,6 +82,22 @@ impl Donors {
     pub(super) fn next(&mut self) -> Option<TileId> {
         self.wanted.iter_mut().find_map(Option::take)
     }
+    // The parking ring expands just after the first picture. Give already
+    // paid results one bounded window for those normal live requests.
+    // Never dispatch more speculative work or renew the window on a hit.
+    fn handoff(&mut self, now: Instant, room: bool) {
+        if !self.active {
+            return;
+        }
+        self.wanted.fill(None);
+        let start = *self.handoff.get_or_insert(now);
+        if !room
+            || self.staged.iter().all(Option::is_none)
+            || now.saturating_duration_since(start) >= std::time::Duration::from_secs(8)
+        {
+            self.clear();
+        }
+    }
     pub(super) fn clear(&mut self) {
         if self.active {
             *self = Self::default();
@@ -111,6 +128,28 @@ impl Donors {
     }
 }
 impl Streaming {
+    pub(crate) fn handoff_donors(&mut self, now: Instant) {
+        if !self.donors.active {
+            return;
+        }
+        let room = self.memory.collision_lookahead().is_some()
+            && self.cache.cpu_headroom() >= 2 * WORKER_BYTES
+            && self.memory.below_targets(
+                self.cache.counts(),
+                self.gpu_profile
+                    .bytes()
+                    .saturating_sub(self.cache.gpu_capacity()),
+            )
+            && !self.cache.residents().any(|r| r.cpu_rejection.is_some());
+        self.donors.handoff(now, room);
+    }
+
+    pub(super) fn check_live_donors(&mut self, now: Instant) {
+        if self.donors.handoff.is_some() {
+            self.handoff_donors(now);
+        }
+    }
+
     pub(crate) fn complete_donor(&mut self, mut row: Box<Finished>, pending: bool) {
         let t = row.job.ticket();
         if !self.cache.owns_temporary_cpu(&row.worker) || !self.cache.finish_preparation(&row.job) {
@@ -119,6 +158,7 @@ impl Streaming {
         self.physics_jobs.remove(&t);
         if pending
             && self.donors.active
+            && self.donors.handoff.is_none()
             && self.memory.collision_lookahead().is_some()
             && self.cache.resident(t.tile).is_none()
             && let Some(map) = &row.map
@@ -233,7 +273,10 @@ mod tests {
             active: true,
             ..Default::default()
         };
-        for i in 0..5 {
+        let start = Instant::now();
+        for i in 0..7 {
+            donors.active = true;
+            donors.handoff = None;
             let tile = build();
             let digest = tile.source_digest;
             let bytes = tile.cpu_budget_bytes;
@@ -250,6 +293,23 @@ mod tests {
                 work: Profile::Shared,
             }));
             assert_eq!(cache.counts().collision_ready, 0);
+            donors.wanted[0] = Some(TileId(53, 55));
+            donors.handoff(start, true);
+            assert!(!donors.more());
+            assert!(cache.counts().cpu_bytes >= bytes);
+            donors.handoff(start + std::time::Duration::from_secs(7), true);
+            if i >= 5 {
+                // Both pressure and expiry refund the real tile loan. A
+                // repeated handoff at seven seconds must not extend it.
+                donors.handoff(
+                    start + std::time::Duration::from_secs(if i == 5 { 7 } else { 8 }),
+                    i == 6,
+                );
+                assert!(!donors.active);
+                assert_eq!(cache.counts().cpu_bytes, 0);
+                assert_eq!(cache.counts().collision_ready, 0);
+                continue;
+            }
             let owner = if i == 0 { &other } else { &cache };
             let loan = owner
                 .reserve_temporary_cpu(if i == 1 { bytes - 1 } else { bytes })
