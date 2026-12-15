@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R513 Passenger camera and covered approaches (15 Dec 2026)
+
+Native Third had used the 10.2 m tram chase for taxis and both bus classes. Source main.ts and Taxi.seat keep taxi passengers on the seated walker's shoulder path. Buses now use the actual profile and velocity, trams retain their front section. Chases query tracked coverage for bridges and tunnels, respecting the strict 1.5 m threshold. Open camera rays use the Source global grid. Missing tiles remain guarded and actor contacts are unchanged. Ten tests passed including actual map support, both bus profiles, tram, invalid readback rollback, deck and portal boundaries. Strict native passed. Live moving views remain pending.
+
 ## R512 Live vehicle reflections and rail glazing (15 Dec 2026)
 
 Buses, trucks and emergency bodies now use the current environment binding on every draw, including after deferred Ultra preparation. Tram and Petřín panes read the Source area-one street atlas and live probe. During capture, reflective tram panes see the prior completed pair through the pre-swap fade. One prepaid HDR face (131072 B) and 48 B of prior roles plus queue credit avoid sampling a render attachment. Twenty-two renderer checks, installed tram anchors and strict native and shared wasm passed. Real Ultra capture, switching, timing, recovery and views remain unverified.

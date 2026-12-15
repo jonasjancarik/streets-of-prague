@@ -1,5 +1,6 @@
 //! Source follow-camera math using the running native MVP collision/support view.
-//! This is not a receipt for exact TypeScript land.cells, fences or covered().
+//! Source main.ts tests the global grid along the camera ray, separately
+//! from the tracked support used for the vehicle's height and coverage.
 use sop_core::{
     Camera,
     follow_camera::{
@@ -10,6 +11,13 @@ use sop_core::{
 
 const MAX_PROBES: usize = 256;
 const MAX_RADIUS: f64 = 20.;
+
+/// Source main.ts carried actors outside the player's own vehicle.
+/// Taxi.seat updates the walker and consequently stays on the shoulder path.
+pub enum Transit<'a> {
+    Bus(&'a sop_core::driving::Car),
+    Tram(sop_core::trams::Part, f64),
+}
 
 /// Metro keeps the player's street view preference while its own camera
 /// watches the train from above. Require the actual map camera transform
@@ -101,21 +109,26 @@ impl NativeFollow {
         next.eyes=eyes;next.angles=Some([eyes.yaw.to_radians(),eyes.pitch.to_radians()]);self.state=next;
         [game.orbit_yaw,game.orbit_pitch]=next.angles.unwrap();Ok(camera)
     }
-    /// Source main.ts3612: front logical rail part, ordinary retained chase state.
-    /// The caller provides the genuine middle-seat support floor, not a GLB height.
-    #[cfg_attr(test,allow(dead_code,reason="Standalone follow-camera carrier excludes the live tram host caller"))]
-    pub fn tram_frame(
+    /// The chase centre is the vehicle. Ground height follows the seated walker.
+    pub fn transit_frame(
         &mut self,
         game: &mut Game,
         ground: &impl Ground,
-        part: sop_core::trams::Part,
-        speed: f64,
+        transit: Transit<'_>,
         previous: Option<Camera>,
         dt: f64,
     ) -> Result<Camera, follow::Error> {
-        if ![part.x, part.y, part.angle, speed, dt]
-            .into_iter()
-            .all(f64::is_finite)
+        let (x, y, h, vx, vy, len, tall, tram) = match transit {
+            Transit::Bus(car) => {
+                let shape = car.dimensions();
+                (car.x, car.y, car.h, car.vx, car.vy, shape.length, shape.height, false)
+            }
+            Transit::Tram(part, speed) => (
+                part.x, part.y, part.angle, part.angle.cos() * speed,
+                part.angle.sin() * speed, 10.2, 3.6, true,
+            ),
+        };
+        if ![x, y, h, vx, vy, dt].into_iter().all(f64::is_finite)
             || !(0. ..=1.).contains(&dt)
             || game.driving
             || game.view != View::Third
@@ -134,11 +147,7 @@ impl NativeFollow {
         }
         let carried = follow::Followed {
             key: next.key,
-            x: part.x,
-            y: part.y,
-            h: part.angle,
-            vx: part.angle.cos() * speed,
-            vy: part.angle.sin() * speed,
+            x, y, h, vx, vy,
         };
         next.recenter.update(
             &mut next.follow,
@@ -146,7 +155,7 @@ impl NativeFollow {
             host::LookInput {
                 dt,
                 carried: Some(carried),
-                vehicle: true,
+                vehicle: false,
                 headset: false,
             },
         )?;
@@ -155,14 +164,14 @@ impl NativeFollow {
             return Err(follow::Error::Unready);
         }
         let support = game.walker_support.view(ground);
-        let floor = support.height(actor[0], actor[1]);
+        let (floor, covered) = chase_support(ground, actor, &game.walker_support, support.height(actor[0], actor[1]));
         if !floor.is_finite() {
             return Err(follow::Error::Unready);
         }
         let mut blocker = NativeBlocking {
             ground,
-            support: &support,
-            centre: [part.x, part.y],
+            covered,
+            centre: [x, y],
             probes: 0,
         };
         let camera = next.follow.chase(
@@ -170,10 +179,10 @@ impl NativeFollow {
             carried,
             follow::ChaseOptions {
                 ground: floor,
-                len: 10.2,
-                tall: 3.6,
+                len,
+                tall,
                 car: true,
-                tram: true,
+                tram,
                 forward_speed: 0.,
                 slide: false,
                 yaw: eyes.yaw.to_radians(),
@@ -235,20 +244,19 @@ impl NativeFollow {
             return Err(follow::Error::Unready);
         }
         let support = game.active_ground(ground);
-        let floor = support.height(actor[0], actor[1]);
+        let selected = if game.driving { &game.car_support } else { &game.walker_support };
+        let (floor, covered) = chase_support(ground, actor, selected, support.height(actor[0], actor[1]));
         if !floor.is_finite() {
             return Err(follow::Error::Invalid);
         }
         let incoming = previous.map(incoming).transpose()?;
         let mut blocker = NativeBlocking {
             ground,
-            support: &support,
+            covered: game.driving && covered,
             centre: actor,
             probes: 0,
         };
         let (mut camera, collision) = if game.driving {
-            // Only known native inputs are used. No invented covered/deep or
-            // source base-grid readiness: driving retains native wall blocking.
             let car = &game.car;
             let shape = car.dimensions();
             let carried = follow::Followed {
@@ -368,13 +376,27 @@ fn incoming(camera: Camera) -> Result<Incoming, follow::Error> {
     })
 }
 
-struct NativeBlocking<'a, G, S> {
+fn chase_support(
+    world: &impl Ground,
+    actor: [f64; 2],
+    support: &sop_core::support::Support,
+    floor: f64,
+) -> (f64, bool) {
+    // A passage alone is a cutaway trigger, not a covered chase camera.
+    // Unknown support retains ordinary blocking until tracking is complete.
+    let Some(o) = sop_core::source_cutaway::Observation::tracked(world, actor, support, false, false) else {
+        return (floor, false);
+    };
+    (if o.buried { support.height.unwrap_or(floor) } else { floor }, o.covered)
+}
+
+struct NativeBlocking<'a, G> {
     ground: &'a G,
-    support: &'a S,
+    covered: bool,
     centre: [f64; 2],
     probes: usize,
 }
-impl<G: Ground, S: Ground> Blocked for NativeBlocking<'_, G, S> {
+impl<G: Ground> Blocked for NativeBlocking<'_, G> {
     fn prepare(&mut self, bounds: Bounds) -> Result<(), follow::Error> {
         if bounds.centre != self.centre
             || !bounds.radius.is_finite()
@@ -395,9 +417,13 @@ impl<G: Ground, S: Ground> Blocked for NativeBlocking<'_, G, S> {
             return Err(follow::Error::Limit);
         }
         self.probes += 1;
-        // Missing live tiles are solid. Do not call the selected-level view on
-        // unavailable tile data or reinterpret its missing height as flat earth.
-        Ok(!self.ground.ready(x, y) || self.support.solid(x, y))
+        // Even when Source suppresses wall checks under cover, keep the
+        // native streaming guard. Camera queries never alter actor collision.
+        Ok(if self.covered {
+            !self.ground.ready(x, y)
+        } else {
+            sop_core::support::untracked_cell(self.ground, x, y) != Some(0)
+        })
     }
 }
 fn clamp_eye(

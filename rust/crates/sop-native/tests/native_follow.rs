@@ -96,6 +96,68 @@ fn wall_and_missing_tile_retract_and_recover() {
     assert!(c.eye[0] < -3.5);
 }
 #[test]
+fn passenger_chase_respects_actual_bus_profiles_and_rail_geometry() {
+    use native_follow::Transit;
+    use sop_core::vehicle::{FourWheelClass, profile};
+    let ground = Scene { wall: -100., edge: -100. };
+    for (class, back, up) in [
+        (FourWheelClass::Bus, 11.5, 6.2),
+        (FourWheelClass::Minibus, 9.25, 5.),
+    ] {
+        let car = Car::from_profile(profile(class, None).unwrap(), 0., 0., 0.).unwrap();
+        let mut f = NativeFollow::new(1).unwrap();
+        let mut g = game();
+        let c = f.transit_frame(&mut g, &ground, Transit::Bus(&car), None, 1./60.).unwrap();
+        valid(c);
+        assert!((c.eye[0] + back).abs() < 1e-8, "{class:?} {:?}", c.eye);
+        assert!((c.eye[1] - 3. - up).abs() < 1e-8, "{class:?} {:?}", c.eye);
+        let before = serde_json::to_value(f.snapshot()).unwrap();
+        let mut bad = car;
+        bad.vy = f64::NAN;
+        assert!(f.transit_frame(&mut g, &ground, Transit::Bus(&bad), Some(c), 1./60.).is_err());
+        assert_eq!(before, serde_json::to_value(f.snapshot()).unwrap());
+    }
+    let part = sop_core::trams::Part { x: 0., y: 0., angle: 0. };
+    let mut f = NativeFollow::new(2).unwrap();
+    let c = f.transit_frame(&mut game(), &ground, Transit::Tram(part, 0.), None, 1./60.).unwrap();
+    assert!((c.eye[0] + 15.1).abs() < 1e-8);
+    assert!((c.eye[1] - 11.1).abs() < 1e-8);
+}
+
+#[test]
+fn covered_chase_distinguishes_portals_decks_and_missing_terrain() {
+    struct Portal { terrain: f64, deck: Option<f64>, edge: f64 }
+    impl Ground for Portal {
+        fn height(&self, _: f64, _: f64) -> f64 { self.terrain }
+        fn ready(&self, x: f64, _: f64) -> bool { x > self.edge }
+        fn solid(&self, x: f64, _: f64) -> bool { x < -2. }
+        fn level_height(&self, _: f64, _: f64, _: i32) -> f64 { 3. }
+        fn each_level(&self, x: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) {
+            if x.abs() < 1. && let Some(h) = self.deck { visit(1, h); }
+        }
+    }
+    for (level, terrain, deck, edge, clear) in [
+        (-1, 4.5, None, -100., false),
+        (-1, 4.51, None, -100., true),
+        (0, 3., Some(4.5), -100., false),
+        (0, 3., Some(4.51), -100., true),
+        (0, 3., Some(8.), -3., false),
+        (0, 3., Some(f64::NAN), -100., false),
+    ] {
+        let w = Portal { terrain, deck, edge };
+        let mut g = game();
+        g.driving = true;
+        g.car_support.level = Some(level);
+        g.car_support.height = Some(3.);
+        let mut f = NativeFollow::new(1).unwrap();
+        let c = frame(&mut f, &mut g, &w, None);
+        assert_eq!(c.eye[0] < -5., clear, "{level} {terrain} {deck:?} {:?}", c.eye);
+        assert!(w.ready(c.eye[0], -c.eye[2]));
+        assert!(w.solid(-3., 0.));
+    }
+}
+
+#[test]
 fn foot_car_transitions_clamp_actual_blended_eye() {
     let mut f = NativeFollow::new(1).unwrap();
     let mut g = game();

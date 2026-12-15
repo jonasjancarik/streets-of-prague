@@ -8988,19 +8988,16 @@ impl App {
                 Ok(None)=>self.camera=previous_camera,
                 Err(e)=>{self.metro_trip.gpu_error=Some(e.to_string());self.camera=previous_camera;return;}
             }
-        } else if self.taxi.riding() && self.game.view==View::Third && let Some(a)=self.city_traffic.as_ref().and_then(|t|self.taxi.agent(t)){
-            let c=&a.vehicle().car;
-            let part=sop_core::trams::Part{x:c.x,y:c.y,angle:c.h};
-            match self.native_follow.tram_frame(&mut self.game,&world,part,c.speed(),previous_camera,camera_dt){Ok(camera)=>self.camera=Some(camera),Err(error)=>{self.follow_error=Some(error);self.camera=previous_camera;return;}}
+        // Taxi.seat already moved the walker to the passenger position.
+        // Only a bus or tram passenger becomes a chase subject in Third.
         } else if self.bus_service.active() && self.game.view==View::Third {
             let id=self.bus_service.owner.as_ref().unwrap().ride.vehicle.unwrap();
             let v=self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(id))).expect("actual bus camera body");
-            let part=sop_core::trams::Part{x:v.car.x,y:v.car.y,angle:v.car.h};
-            match self.native_follow.tram_frame(&mut self.game,&world,part,v.car.speed(),previous_camera,camera_dt){Ok(camera)=>self.camera=Some(camera),Err(error)=>{self.follow_error=Some(error);self.camera=previous_camera;return;}}
+            match self.native_follow.transit_frame(&mut self.game,&world,native_follow::Transit::Bus(&v.car),previous_camera,camera_dt){Ok(camera)=>self.camera=Some(camera),Err(error)=>{self.follow_error=Some(error);self.camera=previous_camera;return;}}
         } else if self.tram_service.active() && self.game.view==View::Third {
             let owner=self.tram_service.owner.as_ref().unwrap();
             let actual=owner.ride.actual(&owner.service).expect("owned tram camera");
-            match self.native_follow.tram_frame(&mut self.game,&world,actual.parts[2],actual.speed,previous_camera,camera_dt){Ok(camera)=>self.camera=Some(camera),Err(error)=>{self.follow_error=Some(error);self.camera=previous_camera;return;}}
+            match self.native_follow.transit_frame(&mut self.game,&world,native_follow::Transit::Tram(actual.parts[2],actual.speed),previous_camera,camera_dt){Ok(camera)=>self.camera=Some(camera),Err(error)=>{self.follow_error=Some(error);self.camera=previous_camera;return;}}
         } else if let Some((_,air))=self.player_air.current(){
             if self.game.view==View::Overhead{
                 match self.overhead_zoom.scene_frame(){
