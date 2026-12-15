@@ -679,6 +679,9 @@ impl App {
         if self.tram_service.takeover_requested.is_some(){self.tram_takeover()?;}
         self.finish_bus_frame()?;
         self.finish_funicular_frame()?;self.finish_ferry_frame()?;
+        // Use the original unscaled frame, including after a streaming
+        // continuation. Never tick spatial refresh once per substep.
+        self.finish_spatial_frame(frame.steps.real_dt)?;
         self.finish_horn_frame(frame.steps.real_dt)?;
         self.tram_service.completed_frames += 1;
         self.tram_service.hold = None;

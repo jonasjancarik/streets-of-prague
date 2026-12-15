@@ -65,6 +65,7 @@ pub struct State {
     input_error: Option<InputError>,
     spatial_error: Option<InputError>,
     cadence: RefreshCadence,
+    query_due: bool,
     nearby: Option<NearbyTiles>,
     cached: Option<Cached>,
     queries: u64,
@@ -84,6 +85,7 @@ impl State {
             input_error: enabled.then_some(InputError::Pending),
             spatial_error: None,
             cadence: RefreshCadence::new(),
+            query_due: false,
             nearby: enabled.then(|| NearbyTiles::new(4096).expect("bounded ambience query")),
             cached: None,
             queries: 0,
@@ -112,14 +114,21 @@ impl State {
             self.attachment = Some(sound.attach_ambience(p.clone()));
         }
     }
+    // Source main.ts busyT is shared with parkHelicopters. It runs even
+    // when the audio device or the optional recording bank is absent.
+    pub(super) fn finish_frame(&mut self, real_dt: f64) -> anyhow::Result<bool> {
+        let due = self.cadence.advance(real_dt)
+            .map_err(|_| anyhow::anyhow!("invalid Source spatial frame"))?;
+        self.query_due |= self.enabled && due;
+        Ok(due)
+    }
     fn spatial(
         &mut self,
-        dt: f64,
         actor: [f64; 2],
         stream: Option<&Streaming>,
     ) -> Result<(), InputError> {
         let density = self.density.as_ref().ok_or(InputError::Pending)?;
-        if self.cadence.advance(dt).map_err(|_| InputError::Spatial)? {
+        if std::mem::take(&mut self.query_due) {
             self.queries = self.queries.saturating_add(1);
             let result = (|| {
                 let stream = stream.ok_or(InputError::MissingWorld)?;
@@ -165,7 +174,6 @@ impl State {
     /// across missing inputs and ordinary scene epochs; no synthetic update occurs.
     pub fn update(
         &mut self,
-        dt: f64,
         player: (&sop_core::play::Game,Option<([f64;2],f64)>),
         progress: &sop_app::progress::Progress,
         stream: Option<&Streaming>,
@@ -183,7 +191,7 @@ impl State {
         } else {
             [game.walker.x, game.walker.y]
         };
-        if let Err(e) = self.spatial(if game.paused { 0. } else { dt }, actor, stream) {
+        if let Err(e) = self.spatial(actor, stream) {
             self.input_error = Some(e);
             return;
         }
@@ -235,5 +243,33 @@ impl State {
             "density_bytes":self.density.as_ref().map_or(0,FootfallMap::retained_bytes),"nearby_query_bytes":self.nearby.as_ref().map_or(0,NearbyTiles::retained_bytes),"bank_and_filter_bytes":if self.prepared.is_some()||ready{self.bank_bytes}else{0},
             "spatial_queries":self.queries,"cadence_remaining":self.cadence.remaining(),"cached":self.cached,"calls":self.calls,"last_frame":self.last_frame,
             "last_submission":self.last_submit.map(|v|format!("{v:?}")),"queue_full":stats.map(|s|s.full),"invalid":stats.map(|s|s.invalid),"incomplete":stats.map(|s|s.incomplete),"attach_rejected":stats.map(|s|s.attach_rejected)})
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn helipads_and_spatial_audio_share_source_time_even_when_muted() {
+    use sop_core::trams::WorldSteps;
+    for enabled in [false, true] {
+        let mut state = State::new(enabled);
+        let mut timer = 0.;
+        let mut pulses = 0;
+        for i in 0..180 {
+            let frame = WorldSteps::new(1./60., if i%2==0 { 12. } else { 1. }, (20..40).contains(&i)).unwrap();
+            timer -= frame.real_dt;
+            let due = timer < 0.;
+            if due {
+                timer = 0.5;
+                pulses += 1;
+            }
+            assert_eq!(state.finish_frame(frame.real_dt).unwrap(), due);
+            assert_eq!(std::mem::take(&mut state.query_due), enabled && due);
+            // Status, capture and extra redraws on a paused or accelerated run.
+            for _ in 0..i%7 {
+                assert!(!state.finish_frame(0.).unwrap());
+                assert_eq!(state.cadence.remaining(), timer);
+            }
+        }
+        assert_eq!(pulses, 6);
     }
 }

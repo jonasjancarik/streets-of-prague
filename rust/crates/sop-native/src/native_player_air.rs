@@ -559,6 +559,36 @@ fn same_controls(a: Option<air::Controls>, b: Option<air::Controls>) -> bool {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn actual_praha_pad_retries_support_and_requires_retirement_acknowledgement() {
+    struct GroundAtPad(bool);
+    impl Ground for GroundAtPad {
+        fn height(&self, _: f64, _: f64) -> f64 { 200. }
+        fn rooftop_at(&self, _: f64, _: f64) -> f64 { 200. }
+        fn water_at(&self, _: f64, _: f64) -> Option<bool> { Some(false) }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn ready_region(&self, _: [[f64;2];2]) -> bool { self.0 }
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../public/data/praha_now/index.json");
+    let map = Arc::new(MapIndex::decode(&std::fs::read(path).unwrap()).unwrap());
+    let mut city = State::new(1, &map, &GraphBudget::new(Default::default())).unwrap();
+    let at = city.pads[0].point;
+    assert!(!city.park(&GroundAtPad(false), |p| p == at, |_| false, |_| unreachable!()).unwrap());
+    assert!(city.entries.is_empty() && city.park_needed.is_some());
+    let ground = GroundAtPad(true);
+    assert!(city.park(&ground, |p| p == at, |_| false, |_| unreachable!()).unwrap());
+    let key = city.entries[0].key;
+    assert_eq!(city.pads[0].waiting, Some(key));
+    assert!(city.park(&ground, |_| false, |_| false, |_| unreachable!()).unwrap());
+    assert!(!city.park(&ground, |_| false, |_| true, |k| { assert_eq!(k,key); Ok(false) }).unwrap());
+    assert_eq!(city.entries[0].key, key);
+    assert_eq!(city.pads[0].waiting, Some(key));
+    assert!(city.park(&ground, |_| false, |_| true, |k| { assert_eq!(k,key); Ok(true) }).unwrap());
+    assert!(city.entries.is_empty() && city.pads[0].waiting.is_none());
+}
+
 #[cfg(all(test, feature = "rapier-physics"))]
 #[test]
 fn air_revision_rechecks_relevance_and_rejects_changed_scene_inputs() {

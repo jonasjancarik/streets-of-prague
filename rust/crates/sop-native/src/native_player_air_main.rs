@@ -65,7 +65,7 @@ pub(crate) struct State {
     memory: Option<GraphMemory>,
     pub error: Option<String>,
     wait: Option<&'static str>,
-    park_at: f64,
+    pub(super) parking_due: bool,
     pub hull_ready: bool,
     interaction_needed: Option<[f64; 2]>,
     contact_keys: Vec<native_motion::Key>,
@@ -842,16 +842,9 @@ impl App {
         if self.player_air.pending() {
             return;
         }
-        let now = self.launched.elapsed().as_secs_f64();
-        if self.game.paused
-            || self.suspended
-            || self.occluded
-            || self.menu_loading
-            || self.startup_pending()
+        if !self.player_air.parking_due || self.game.paused
+            || self.visibility.hidden() || self.menu_loading || self.startup_pending()
         {
-            return;
-        }
-        if now - self.player_air.park_at < 0.5 {
             return;
         }
         let Some(camera) = self.camera else {
@@ -885,7 +878,9 @@ impl App {
             |p| (p[0] - centre[0]).hypot(p[1] - centre[1]) > radius,
             |key| self.physics.retire_player_air(key),
         );
-        self.player_air.park_at = now;
+        // A missing pad region or pending physical retirement retains this
+        // request. Ordinary redraws never schedule another sweep.
+        self.player_air.parking_due = matches!(result, Ok(false));
         match result {
             Ok(true) => self.player_air.wait = None,
             Ok(false) => self.player_air.wait = Some("actual aircraft pad support preparing"),

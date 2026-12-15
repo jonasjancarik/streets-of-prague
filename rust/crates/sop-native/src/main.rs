@@ -3648,7 +3648,6 @@ impl App {
                 .weather(self.progress.weather.conditions(), self.sound.as_mut());
             if self.started.is_some()&&aloft.is_some() {
                 self.ambience.update(
-                    dt,
                     (&self.game,aircraft_audio.flatten()),
                     &self.progress,
                     self.streaming.as_ref(),
@@ -3658,6 +3657,14 @@ impl App {
             }
         }
     }
+    fn finish_spatial_frame(&mut self, real_dt: f64) -> Result<()> {
+        if self.started.is_some() && self.streaming.is_some() && real_dt > 0.
+            && self.ambience.finish_frame(real_dt)? && self.options.player_helicopters
+        {
+            self.player_air.parking_due = true;
+        }
+        Ok(())
+    }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
         let completed = if (self.options.trams || self.options.buses || self.options.funiculars || self.options.ferries)
             && !self.photo.active() && !self.metro_trip.active() && !self.navigation_map.active()
@@ -3665,6 +3672,7 @@ impl App {
             self.tick_tram_frame(dt)?
         } else {
             let done = self.tick_world_step(dt)?;
+            if done && !self.game.paused { self.finish_spatial_frame(dt.min(0.05))?; }
             // Includes the clock change made by Metro.update before the
             // Source HUD calls ticketLeft. Held world prefixes do not expire it.
             if done && !self.game.paused && !self.photo.active() && !self.navigation_map.active() {

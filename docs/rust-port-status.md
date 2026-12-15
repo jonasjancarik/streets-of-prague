@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R651 Run helipad and city ambience checks on the same completed frame (15 Dec 2026)
+
+Source main.ts busyT runs once after the complete game frame. Native helipad sweeps were gated by elapsed process time, while spatial audio used draw time and depended on the recording bank. Advance the shared Source countdown once per completed frame with the original unscaled delta, including retained transport frames. Muting does not disable pads. Redraws cannot independently start a check. A missing pad region or pending retirement keeps its real request. No change to body authority, aircraft count, or offscreen and contact tests.
+
+Strict native and 27 focused checks passed. The opted-in production tram candidate also passed separately. The 180-frame paused and 12× transport fixture fires six checks with and without sound. Actual Praha pad coordinates on synthetic ground cover delayed support, offscreen hold and refused retirement before acknowledgement. Check comparable live and scripted pad availability, audio and actual flights in integrated builds.
+
 ## R650 Release hidden controls and respect phone movement during live play (15 Dec 2026)
 
 Source main.ts accepts movement and Shift during phone dialogue. Native stored other presses too and separately sampled raw RB. A new F/RB could run a fire engine water spray while the call owned the button. Only movement presses enter gameplay during calls now. Existing held actions can still release, including a bumper held before the call. A retained simulation prefix still reuses its original sample.
