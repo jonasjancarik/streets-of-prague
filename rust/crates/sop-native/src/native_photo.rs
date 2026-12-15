@@ -2,6 +2,10 @@
 //! no actor, movement, Wallet, saved field or simulation clock is owned here.
 use sop_core::Camera;
 pub const FOV: f64 = 38.;
+pub(super) const END: usize = 48;
+pub(super) fn track_start(row: usize) -> usize {
+    if row == 1 { 20 } else { 17 }
+}
 const DAY: f64 = 86400.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -126,6 +130,9 @@ impl Default for State {
     }
 }
 impl State {
+    pub(super) fn owns_rows(&self, lines: &[String]) -> bool {
+        self.active() && !self.hidden() && lines == self.rows
+    }
     /// Retain the same selections across pointer, keyboard and pad input.
     pub fn rows(&mut self, minutes: u32, cs: bool, pad: bool, notice: Option<&str>) -> &[String; 8] {
         use std::fmt::Write;
@@ -154,16 +161,28 @@ impl State {
             );
             let _ = write!(
                 self.rows[2],
-                "{} {:.0} deg",
+                "{} {:.0}°",
                 t("Tilt", "Sklon"),
                 s.wanted.tilt
             );
+            let rotation = (s.wanted.heading + 180.).rem_euclid(360.) - 180.;
             let _ = write!(
                 self.rows[3],
-                "{} {:.0} deg",
+                "{} {:.0}°",
                 t("Rotation", "Natočení"),
-                s.wanted.heading
+                rotation
             );
+            for (index, (row, fraction)) in self.rows[1..4].iter_mut().zip([
+                f64::from(minutes.min(1435)) / 1435., s.wanted.tilt / 75., (rotation + 180.) / 360.,
+            ]).enumerate() {
+                let start = track_start(index + 1);
+                let steps = END - start - 1;
+                for _ in row.chars().count()..start { row.push(' '); }
+                let mark = (fraction * steps as f64).round() as usize;
+                for i in 0..=steps {
+                    row.push(if i == mark { 'O' } else if i == 0 || i == steps { '|' } else { '-' });
+                }
+            }
             self.rows[4].push_str(t("Save picture", "Uložit obrázek"));
             self.rows[5].push_str(t("Back to the game", "Zpět do hry"));
             self.rows[6].push_str(t(

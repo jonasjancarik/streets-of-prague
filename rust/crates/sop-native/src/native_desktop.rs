@@ -29,6 +29,7 @@ pub(super) struct Desktop {
     pressed_here: std::collections::HashSet<KeyCode>,
 }
 impl Desktop {
+    pub(super) fn shift_held(&self) -> bool { self.modifiers.shift_key() }
     fn release_keyboard(&mut self) {
         self.modifiers = ModifiersState::empty();
         self.pressed_here.clear();

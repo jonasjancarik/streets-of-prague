@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R614 Connect Photo sliders and actions to mouse and finger input (15 Dec 2026)
+
+Source photo.ts time, tilt and rotation ranges now edit the same live clock and camera from the rendered bilingual bar. Native mouse and touch capture one control, keep camera drags separate and require same-owner release on Save or Back. Hidden bars cannot activate buttons. Wheel zoom also works over Photo opened from camera settings. Existing terrain, PNG, prior pause and HH:mm restoration rules remain.
+
+First run caught a 51-column slider against the 48-column pad limit. Corrected the tracks and used the supported degree glyph. Strict native, 130 focused checks including every 5-minute/degree stop and actual tram publication, seven Photo/feedback tests and three observer tests passed. Extended the normal Photo observer with physical-pixel slider and cancelled/confirmed Back input. Live bilingual, dialog, Eye/overhead and recovery checks pending. Wider camera coverage remains open.
+
 ## R613 Restore separate cycle cranks in Ultra captures and batch retained tram draws (15 Dec 2026)
 
 Source cycleCranks.ts marks its own mesh for reflections. CarPool.allMeshes() hides frames and drivers during probe capture but omits those separate cranks. Reuse their real Lambert recipe in the 31-colour cold batch, installed family joins, filter replacement and face draws. Skip eight cube reads where the Source distance weight is exactly zero.

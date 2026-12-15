@@ -664,6 +664,10 @@ impl App {
     ) -> Result<bool> {
         let panel = self.pointer_panel();
         let modal = !matches!(panel, Panel::None | Panel::Taxi);
+        if self.photo.active() && panel==Panel::None && !self.navigation_map.active() {
+            self.photo_pointer(input,false);
+            return Ok(true);
+        }
         let mut overlay_hit = false;
         match input {
             PointerInput::Leave if !modal=>{
@@ -930,6 +934,7 @@ impl App {
             | WindowEvent::Focused(false)
             | WindowEvent::Occluded(true) => {
                 self.pointer.cancel();
+                self.photo_drag=None;
                 self.clear_play_input();
                 return false;
             }

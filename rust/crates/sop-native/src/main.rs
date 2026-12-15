@@ -4,6 +4,7 @@ mod native_street_touch;
 mod native_overhead_zoom;
 mod native_photo;
 mod native_photo_main;
+mod native_photo_pointer;
 mod native_post_main;
 mod native_render_targets;
 mod native_antialiasing;
@@ -994,7 +995,7 @@ struct App {
     pad: native_gamepad::State,
     street_touch: native_street_touch::State,
     photo: native_photo::State,
-    photo_drag: Option<bool>,
+    photo_drag: Option<native_photo_pointer::Contact>,
     photo_export: Option<serde_json::Value>,
     photo_error: Option<String>,
     terraces: sop_world::terraces::Terraces,
@@ -2796,6 +2797,7 @@ impl App {
         self.ticket_notice = Default::default();
         self.poses = Some(poses);
         self.photo.reset_on_commit();
+        self.photo_drag=None;
         self.tram_service.replace_scene(epoch);
         self.taxi=Default::default();
         self.bus_service.replace_scene(epoch);
@@ -8643,7 +8645,9 @@ impl App {
             }
             return Ok(true);
         }
-        if !self.overhead_input_available() { return Ok(false); }
+        if self.photo.active() {
+            if self.pointer_panel()!=native_pointer::Panel::None || self.occluded || self.suspended {return Ok(false);}
+        } else if !self.overhead_input_available() { return Ok(false); }
         self.pad.keyboard_used();
         if self.photo.active() {
             self.photo.wheel(self.scene_epoch,delta_y).map_err(|_|native_overhead_zoom::Error::Input)?;
@@ -12384,15 +12388,9 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::CloseRequested => self.request_exit(event_loop),
             WindowEvent::CursorMoved{position,..} if self.navigation_map.active()=>{self.mouse_position=Some((position.x,position.y));}
             WindowEvent::MouseInput{..} if self.navigation_map.active()=>{},
-            WindowEvent::MouseInput {state,button:button @ (MouseButton::Left|MouseButton::Right),..} if self.photo.active() => {
-                self.photo_drag=if state==ElementState::Pressed {Some(button==MouseButton::Right || self.keyboard_keys.contains(&KeyCode::ShiftLeft)||self.keyboard_keys.contains(&KeyCode::ShiftRight))}else{None};
-            }
-            WindowEvent::CursorMoved {position,..} if self.photo.active() => {
-                if let Some(turn)=self.photo_drag && let Some((x,y))=self.mouse_position {
-                    let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
-                    self.photo_error=self.photo_action(sop_app::mvp::PhotoAction::Drag{dx:(position.x-x)/dpr,dy:(position.y-y)/dpr,turn}).err().map(|e|format!("{e:#}"));
-                }
-                self.mouse_position=Some((position.x,position.y));
+            WindowEvent::MouseInput {state,button:MouseButton::Right,..} if self.photo.active() => {
+                use sop_app::mvp::PointerInput;
+                self.photo_pointer(if state==ElementState::Pressed {PointerInput::Press}else{PointerInput::Release}, true);
             }
             WindowEvent::MouseInput { state:ElementState::Released, button:MouseButton::Left, .. }
                 if self.missions.as_ref().is_some_and(|m|m.dialog_active())

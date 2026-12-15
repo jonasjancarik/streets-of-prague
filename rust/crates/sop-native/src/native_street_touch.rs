@@ -669,6 +669,10 @@ impl App {
         at: Point,
         event_loop: &ActiveEventLoop,
     ) -> bool {
+        if self.photo.active() && self.pointer_panel()==Panel::None && !self.navigation_map.active() {
+            self.photo_contact(crate::native_photo_pointer::Owner::Finger(id),phase,at);
+            return true;
+        }
         if matches!(phase, Phase::Start) {
             self.settings_panel
                 .expose_touch_drive(self.audio_preferences.touch_stick());

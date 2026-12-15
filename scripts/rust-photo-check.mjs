@@ -42,6 +42,21 @@ export async function observePhoto({call,capture,record,out,ready}){
   const clock=s.progress.clock;
   s=await call({op:'step',dt:1/60,input:{throttle:1,steer:1},count:30});
   assert.deepEqual(owned(s),before,'Photo let ordinary gameplay advance');assert.equal(s.progress.clock,clock);
+  // Hit the installed 12x20 pixel HUD itself. A click on a range must
+  // never turn into a camera drag, even if the pointer leaves the row.
+  const mouse=async(kind,at={})=>{const r=await call({op:'pointer',kind,...at});assert.equal(r.pointer_consumed,true);return r;};
+  const finger=async(phase,x,y)=>{const r=await call({op:'street_touch',id:71,phase,x,y});assert.equal(r.touch_consumed,true);return r;};
+  const target=[s.photo.wanted.x,s.photo.wanted.y];
+  await mouse('move',{x:262,y:42});await mouse('press');
+  await mouse('move',{x:262+324*171/287,y:75});
+  s=await mouse('release');photoFrame(s);close(s.progress.clock,day*86400+855*60);
+  await finger('start',226,62);await finger('move',226+360*25/75,62);
+  s=await finger('end',226+360*25/75,62);photoFrame(s);close(s.photo.picture.tilt,25);
+  await mouse('move',{x:406,y:82});await mouse('press');await mouse('move',{x:431,y:82});
+  s=await mouse('release');photoFrame(s);close(s.photo.wanted.heading,25);
+  assert.deepEqual([s.photo.wanted.x,s.photo.wanted.y],target);
+  await mouse('move',{x:406,y:82});await mouse('press');s=await mouse('release');close(s.photo.wanted.heading,0);
+  assert.deepEqual(owned(s),before);record('source-photo-mouse-and-touch-sliders',s);
   s=await call({op:'photo',action:'time',minutes:855});photoFrame(s);close(s.progress.clock,day*86400+855*60);
   s=await call({op:'photo',action:'tilt',degrees:26});photoFrame(s);assert(s.photo.sky&&!s.photo.detail);
   await capture('photo-sky-threshold');
@@ -65,7 +80,10 @@ export async function observePhoto({call,capture,record,out,ready}){
   assert.equal(s.graphics.generation,generation+1);photoFrame(s);assert.deepEqual(owned(s),before);close(s.progress.clock,day*86400+855*60);
   await capture('photo-recreated-clean');
   s=await call({op:'photo',action:'back'});assert(!s.photo.active&&!s.game.paused);assert.deepEqual(owned(s),before);close(s.progress.clock,day*86400+minute);close(s.overhead_zoom.factor,factor);
-  s=await call({op:'pause',value:true});s=await call({op:'photo',action:'toggle'});photoFrame(s);s=await call({op:'photo',action:'back'});assert(s.game.paused,'Photo failed to restore prior pause');
+  s=await call({op:'pause',value:true});s=await call({op:'photo',action:'toggle'});photoFrame(s);
+  await finger('start',62,122);s=await finger('cancel',62,122);photoFrame(s);
+  await finger('start',62,122);s=await finger('end',62,122);
+  assert(!s.photo.active&&s.game.paused,'Photo Back failed to restore prior pause');
   await call({op:'pause',value:false});await capture('photo-restored-normal-overhead','overhead');await capture('photo-returned-pedestrian-eye','eye');
   s=await call({op:'view',view:'third'});record('source-photo-controls-clean-export-and-restore',s);
   return{profile:'native_source_photo',entry_status_polls:entry.polls,export:exported,source_time_restore:'HH:mm minute precision',

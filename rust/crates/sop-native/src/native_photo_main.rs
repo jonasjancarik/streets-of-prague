@@ -194,7 +194,7 @@ impl App {
                 self.pad.suspend();self.street_touch.cancel();
                 self.input = Default::default();
             }
-            PhotoAction::Hide => self.photo.hide(self.scene_epoch)?,
+            PhotoAction::Hide => {self.photo_drag=None;self.photo.hide(self.scene_epoch)?;}
             PhotoAction::Drag { dx, dy, turn } => {
                 let window = self.window.as_ref().context("Photo viewport unavailable")?;
                 let height = f64::from(window.inner_size().height) / window.scale_factor();
@@ -246,6 +246,7 @@ impl App {
         Ok(())
     }
     pub(super) fn photo_key(&mut self, key: KeyCode) -> Result<()> {
+        self.photo_drag=None;
         let c = self.photo.wanted().context("Photo inactive")?;
         let selected = self.photo.selected();
         match key {
