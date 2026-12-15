@@ -451,7 +451,7 @@ fn car_release_spins_the_existing_box_once_without_linear_work() {
         let mut b=Backend::new();
         let body=b.insert_prop([0.24,0.65,0.83],[2.,1.,0.],[0.,0.,0.,1.],family.policy().0);
         let prop=Prop{row:None,home:sop_world::streaming::TileId(0,0),digest:[0;32],body,detached:true,
-            heard_step:None,spills:0,pending_fixing:None,pending_fixing_by:None,
+            heard_step:None,spills:0,spill_level:None,pending_fixing:None,pending_fixing_by:None,
             source:PropSource::Bench(std::sync::Weak::new(),family)};
         let mut expected=b.spin_seed;
         let omega=(Backend::spin_draw(&mut expected)-0.5)*7.5*0.6;

@@ -314,7 +314,7 @@ impl Scene {
                 body,
                 detached: false,
                 heard_step: None,
-                spills: 0,
+                spills: 0, spill_level: None,
                 pending_fixing: None,
                 pending_fixing_by: None,
                 source: PropSource::Board(Arc::downgrade(&b)),

@@ -271,7 +271,7 @@ impl Particles {
         &mut self,
         point: [f64; 2],
         velocity: [f64; 2],
-        (count, glass): (u8, bool),
+        (count, glass, level): (u8, bool, Option<i32>),
         eye: [f64; 2],
         world: &impl Ground,
         r: &mut dyn FnMut() -> f64,
@@ -280,7 +280,10 @@ impl Particles {
         if (x - eye[0]).hypot(y - eye[1]) >= 160. {
             return;
         }
-        let z = sop_core::support::guess(world, x, y).1;
+        let z = level.map_or_else(
+            || sop_core::support::guess(world, x, y).1,
+            |deck| sop_core::support::surface(world, x, y, deck),
+        );
         let material = if glass { Spill::Bottles } else { Spill::Paper };
         self.spill_at([x, y, z], velocity, count.into(), material, r);
     }
@@ -446,13 +449,37 @@ mod tests {
         }
     }
     #[test]
+    fn spills_start_on_the_detaching_actor_surface_and_keep_the_same_draws() {
+        struct Decks;
+        impl Ground for Decks {
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn height(&self, _: f64, _: f64) -> f64 { 2. }
+            fn level_height(&self, _: f64, _: f64, level: i32) -> f64 {
+                match level { 0 => 2., 1 => 8., -1 => -5., _ => f64::NAN }
+            }
+        }
+        let mut p = Particles::new(&DriveGraph::default(), 1).unwrap();
+        for (level, z) in [(Some(1), 8.), (Some(-1), -5.), (Some(0), 2.), (Some(3), 2.), (None, 2.)] {
+            let mut draws = 0;
+            p.spill([1., 2.], [4., -3.], (1, true, level), [1., 2.], &Decks, &mut || {
+                draws += 1;
+                0.5
+            });
+            assert_eq!(draws, 13);
+            let chip = p.lists[3].back().unwrap();
+            assert!((chip.point[2] - z - 0.5).abs() < 1e-12);
+            assert_eq!(chip.floor, Some(z + chip.lift));
+        }
+    }
+
+    #[test]
     fn bottle_shards_skip_the_bag_draw_keep_more_speed_and_bounce() {
         let mut p = Particles::new(&DriveGraph::default(), 1).unwrap();
         let mut draws = 0;
         p.spill(
             [1., 2.],
             [4., -3.],
-            (60, true),
+            (60, true, Some(0)),
             [1., 2.],
             &Road,
             &mut || {
@@ -483,7 +510,7 @@ mod tests {
             p.spill(
                 [1., 2.],
                 [4., -3.],
-                (n, false),
+                (n, false, Some(0)),
                 [1., 2.],
                 &Road,
                 &mut || {

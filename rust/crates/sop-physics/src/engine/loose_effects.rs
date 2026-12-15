@@ -207,7 +207,7 @@ mod tests {
             body,
             detached: true,
             heard_step: None,
-            spills: 0,
+            spills: 0, spill_level: None,
             pending_fixing: None,
             pending_fixing_by: None,
             source: PropSource::Bench(std::sync::Weak::new(), f),

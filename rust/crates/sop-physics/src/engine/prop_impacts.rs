@@ -561,7 +561,7 @@ pub(super) fn exercise_pair_fixture(
         body: pb,
         detached: false,
         heard_step: None,
-        spills: 0,
+        spills: 0, spill_level: None,
         pending_fixing: None,
         pending_fixing_by:None,
         source: super::PropSource::Bin(sop_world::native_bins::RigidSource::from_receipt(receipt, 905).unwrap()),

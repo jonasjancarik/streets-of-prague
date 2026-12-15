@@ -3903,13 +3903,13 @@ impl App {
             let mut particles=self.fire.particles.as_deref_mut();
             let events=&mut self.audio_events;
             let mut sound=self.sound.as_mut();
-            self.physics.kick_bins(u64::from(self.scene_epoch),&self.game.walker,self.game.walker_support.height,
+            self.physics.kick_bins(u64::from(self.scene_epoch),&self.game.walker,(self.game.walker_support.height,self.game.walker_support.level.unwrap_or(0)),
                 |k|{
                     events.bin_kick(&k,listener,sound.as_deref_mut());
                     if let (Some(p),Some(eye))=(particles.as_deref_mut(),eye){
                         let draw=&mut ||self.random.draw();
                         p.hit(native_fire_particles::Hit::rail(k.point,k.speed),eye,&world,draw);
-                        p.spill(k.centre,k.velocity,(k.spill,false),eye,&world,draw);
+                        p.spill(k.centre,k.velocity,(k.spill,false,Some(self.game.walker_support.level.unwrap_or(0))),eye,&world,draw);
                     }
                 })?;
         }
@@ -3954,25 +3954,9 @@ impl App {
             let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
             let player=&self.player_vehicle;
             let game=&self.game;
-            let mut effects=|source,point,speed,metal|{
-                use native_audio::ImpactSource;
-                use sop_core::fire::Key;
-                let (Some(particles),Some(eye))=(self.fire.particles.as_deref_mut(),eye) else{return};
-                let id=match source {
-                    ImpactSource::Occupied=>player.city_id(),
-                    ImpactSource::Body(id)=>id,
-                    ImpactSource::Prop=>None,
-                    ImpactSource::Spill(row,count,bottles)=>{
-                        if let Some((point,velocity))=self.physics.bin_spill_motion(row){
-                            particles.spill(point,velocity,(count,bottles),eye,&world,&mut ||self.random.draw());
-                        }
-                        return;
-                    }
-                };
+            let impact_actor=|id:Option<sop_core::city_identity::CityActorId>| {
                 let body=id.map_or(native_motion::Key::Foreground,native_motion::Key::City);
-                let key=id.map_or(Key::Original,Key::City);
-                let actor=if matches!(source,ImpactSource::Prop){None}
-                    else if let Some((car,support))=player.body(game,body){
+                if let Some((car,support))=player.body(game,body){
                         let paint=if id.is_some(){player.city_paint()}else{Some(player.original_paint().unwrap_or(&mvp.car_paint))};
                         Some((car,support,paint))
                     }else{
@@ -3982,7 +3966,32 @@ impl App {
                             .or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id)))
                             .or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id))))
                             .map(|v|(&v.car,&v.support,Some(v.paint())))
-                    };
+                    }
+            };
+            // Capture the hitter's deck even for quiet detachments. A landing
+            // can spill much later, after the hitter leaves or changes decks.
+            for hit in batch.records().chain(npcs.events().map(|event| &event.contact)) {
+                if hit.rule.detachment() && let Some((_,support,_))=impact_actor(hit.body) {
+                    self.physics.note_spill_level(hit.row,support.level.unwrap_or(0));
+                }
+            }
+            let mut effects=|source,point,speed,metal|{
+                use native_audio::ImpactSource;
+                use sop_core::fire::Key;
+                let (Some(particles),Some(eye))=(self.fire.particles.as_deref_mut(),eye) else{return};
+                let id=match source {
+                    ImpactSource::Occupied=>player.city_id(),
+                    ImpactSource::Body(id)=>id,
+                    ImpactSource::Prop=>None,
+                    ImpactSource::Spill(row,count,bottles)=>{
+                        if let Some((point,velocity,level))=self.physics.bin_spill_motion(row){
+                            particles.spill(point,velocity,(count,bottles,level),eye,&world,&mut ||self.random.draw());
+                        }
+                        return;
+                    }
+                };
+                let key=id.map_or(Key::Original,Key::City);
+                let actor=if matches!(source,ImpactSource::Prop){None}else{impact_actor(id)};
                 let level=actor.and_then(|(_,s,_)|s.level).unwrap_or(0);
                 particles.hit(native_fire_particles::Hit{
                     key,car:actor.map(|a|a.0),paint:actor.and_then(|a|a.2),

@@ -293,14 +293,14 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     let [x,y,z,_]=fixed_pose[3];
     let (c,s)=(fixed_pose[0][0],-fixed_pose[0][2]);
     let mut walker=sop_core::player::Walker{x:x-c*0.9,y:-z-s*0.9,vx:c*4.99,vy:s*4.99,..Default::default()};
-    scene.kick_bins(1,&walker,Some(y+0.04),&mut||panic!("slow"),|_,_|panic!("slow")).unwrap();
+    scene.kick_bins(1,&walker,(Some(y+0.04), 0),&mut||panic!("slow"),|_,_|panic!("slow")).unwrap();
     walker.vx=6.*c;
     walker.vy=6.*s;
-    scene.kick_bins(1,&walker,Some(y+2.),&mut||panic!("above"),|_,_|panic!("above")).unwrap();
+    scene.kick_bins(1,&walker,(Some(y+2.), 0),&mut||panic!("above"),|_,_|panic!("above")).unwrap();
     let mut draws=0;
     let mut notes=0;
     for _ in 0..2 {
-        scene.kick_bins(1,&walker,Some(y+0.04),&mut||{draws+=1;0.75},|k,_|{
+        scene.kick_bins(1,&walker,(Some(y+0.04), 0),&mut||{draws+=1;0.75},|k,_|{
             notes+=1;
             assert_eq!((k.row,k.spill),(906,7));
             assert!((k.speed-1.8).abs()<1e-8);

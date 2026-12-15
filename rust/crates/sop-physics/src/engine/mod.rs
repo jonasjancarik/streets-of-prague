@@ -177,6 +177,9 @@ struct Prop {
     detached: bool,
     heard_step: Option<u64>,
     spills: u8,
+    // Source looseFurniture stores the level of the person or car that
+    // dislodged the piece, including for a later spill on landing.
+    spill_level: Option<i32>,
     pending_fixing: Option<f64>,
     pending_fixing_by:Option<sop_core::city_identity::CityActorId>,
     source: PropSource,
@@ -900,7 +903,7 @@ impl Scene {
             body,
             detached: false,
             heard_step: None,
-            spills: 0,
+            spills: 0, spill_level: None,
             pending_fixing: None,
             pending_fixing_by:None,
             source:PropSource::Bin(source),
@@ -911,11 +914,16 @@ impl Scene {
     }
     /// Same tick post-solve centre and velocity, read only. The bounded
     /// detachment/landing receipt decides whether a spill actually occurred.
-    pub fn bin_spill_motion(&self, row:u32)->Option<([f64;2],[f64;2])>{
+    pub fn note_spill_level(&mut self, row: u32, level: i32) {
+        if let Some(prop) = self.props.iter_mut().find(|p| p.row == Some(row) && p.detached) {
+            prop.spill_level.get_or_insert(level);
+        }
+    }
+    pub fn bin_spill_motion(&self, row:u32)->Option<([f64;2],[f64;2],Option<i32>)>{
         let p=self.props.iter().find(|p|p.row==Some(row)&&p.detached&&(matches!(p.source,PropSource::Bin(_))||p.furniture_family().is_some_and(|f| f.castors()||f.bottles())))?;
         let (x,_)=self.backend.pose(p.body);
         let v=self.backend.velocity(p.body);
-        Some(([x[0],-x[2]],[v[0],-v[2]]))
+        Some(([x[0],-x[2]],[v[0],-v[2]],p.spill_level))
     }
     pub fn prop_source(&self, row: u32) -> Option<(TileId, [u8; 32])> {
         self.props

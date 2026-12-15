@@ -571,7 +571,12 @@ impl State {
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
     pub fn r2_trunks_active(&self)->bool{self.scene.as_deref().is_some_and(Scene::r2_trunks_active)}
-    pub fn bin_spill_motion(&self,row:u32)->Option<([f64;2],[f64;2])>{
+    pub fn note_spill_level(&mut self, row: u32, level: i32) {
+        if let Some(scene) = self.scene.as_deref_mut() {
+            scene.note_spill_level(row, level);
+        }
+    }
+    pub fn bin_spill_motion(&self,row:u32)->Option<([f64;2],[f64;2],Option<i32>)>{
         self.scene.as_deref()?.bin_spill_motion(row)
     }
     pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::prop_impacts::Batch>{
@@ -858,10 +863,10 @@ impl State {
         self.scene.as_deref_mut().context("missing R2 sweep owner")?
             .take_foot_sweep(epoch,emit).map_err(|e|anyhow::anyhow!("R2 foot sweep: {e:?}"))
     }
-    pub fn kick_bins(&mut self,epoch:u64,walker:&sop_core::player::Walker,gz:Option<f64>,
+    pub fn kick_bins(&mut self,epoch:u64,walker:&sop_core::player::Walker,support:(Option<f64>,i32),
         emit:impl FnMut(crate::native_physics::foot_bin::Kick))->Result<()>{
         if let Some(scene)=&mut self.scene{
-            scene.kick_bins_live(epoch,walker,gz,emit).map_err(|e|anyhow::anyhow!("Source bin kick: {e:?}"))?;
+            scene.kick_bins_live(epoch,walker,support,emit).map_err(|e|anyhow::anyhow!("Source bin kick: {e:?}"))?;
         }
         Ok(())
     }

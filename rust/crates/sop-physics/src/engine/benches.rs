@@ -314,7 +314,7 @@ impl Prepared<'_> {
                 body,
                 detached: false,
                 heard_step: None,
-                spills: 0,
+                spills: 0, spill_level: None,
                 pending_fixing: None,
                 pending_fixing_by: None,
                 source: PropSource::Bench(Arc::downgrade(&b), b.family()),
@@ -903,13 +903,13 @@ mod tests {
             let work=cache.reserve_temporary_cpu(scene.bench_preparation_bytes(1,&sources,&pieces,&model).unwrap()).unwrap();
             scene.prepare_benches(1,&sources,&pieces,&model,Work::prepare(&cache,&scope,&work).unwrap()).unwrap().publish();
             let mut w=sop_core::player::Walker{x:x-1.3*c,y:y-1.3*s,vx:2.99*c,vy:2.99*s,..Default::default()};
-            scene.kick_bins(1,&w,Some(z),&mut||panic!("slow"),|_,_|panic!("slow")).unwrap();
+            scene.kick_bins(1,&w,(Some(z), 2),&mut||panic!("slow"),|_,_|panic!("slow")).unwrap();
             w.vx=4.5*c; w.vy=4.5*s;
-            scene.kick_bins(1,&w,Some(z+2.),&mut||panic!("deck"),|_,_|panic!("deck")).unwrap();
+            scene.kick_bins(1,&w,(Some(z+2.), 2),&mut||panic!("deck"),|_,_|panic!("deck")).unwrap();
             let mut draws=0;
             let mut hits=0;
             for _ in 0..2 {
-                scene.kick_bins(1,&w,Some(z),&mut||{draws+=1;0.75},|k,_|{
+                scene.kick_bins(1,&w,(Some(z), 2),&mut||{draws+=1;0.75},|k,_|{
                     assert_eq!((k.row,k.container,k.spill),(833,true,6));
                     assert!((k.speed-4.5*(70_f64/300.).sqrt()).abs()<1e-8);
                     assert!(k.velocity[0]*c+k.velocity[1]*s>2.);
@@ -917,7 +917,9 @@ mod tests {
                 }).unwrap();
             }
             assert_eq!((draws,hits),(1,1));
-            assert!(scene.bin_spill_motion(833).is_some());
+            assert_eq!(scene.bin_spill_motion(833).unwrap().2, Some(2));
+            scene.note_spill_level(833, -1);
+            assert_eq!(scene.bin_spill_motion(833).unwrap().2, Some(2));
             castor_grip(&mut scene.backend,&scene.props);
             let handle=scene.props[0].body;
             assert_eq!(scene.backend.world.colliders[handle.collider].friction(),0.45);

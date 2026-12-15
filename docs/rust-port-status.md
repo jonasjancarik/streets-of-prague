@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R562 Keep loose spills on the hitter’s road level (15 Dec 2026)
+
+Source looseFurniture stores the hitter’s level. Native spills had guessed an untracked surface even at detachment. Foot kicks now retain the walker’s level and vehicle detachments retain the original or city actor’s support level before notice filtering. Later spills reuse that level with current Rapier position and velocity. Unresolved owners retain the untracked fallback. 18 physics and 21 host checks passed, including repeated kicks, stacked surfaces, fixed RNG and actual prop capacity. Native and shared wasm strict checks passed. Live multilayer impacts and full destruction coverage remain open.
+
 ## R561 Share the debris limit across shelter glass and street impacts (15 Dec 2026)
 
 Shelter shards in the integrated host now enter the same 900-chip FIFO after the impact burst, with the original glass palette and separate cosmetic rotation. The standalone shelter receiver remains available without a fire owner. Counters report surviving panes after mixed-material eviction. Six 160-shard spills preserved the next gameplay draw against the standalone receiver. Paper and bottles displaced the oldest 250 panes. Eight focused tests including the actual production service memory check and strict native checks passed. Live shelter damage and device appearance are pending.

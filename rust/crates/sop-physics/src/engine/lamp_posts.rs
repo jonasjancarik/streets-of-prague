@@ -186,7 +186,7 @@ impl Prepared<'_> {
                 body: Body { body, collider },
                 detached: false,
                 heard_step: None,
-                spills: 0,
+                spills: 0, spill_level: None,
                 pending_fixing: None,
                 pending_fixing_by: None,
                 source: PropSource::Lamp(Arc::downgrade(&new.source), Some(new.fallen)),

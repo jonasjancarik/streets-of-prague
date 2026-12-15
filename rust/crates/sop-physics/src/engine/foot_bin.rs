@@ -84,9 +84,9 @@ impl Scene {
     }
     /// Keep the authored spin stream separate from the host's seeded
     /// particles. The tests below can inject a draw to check event order.
-    pub fn kick_bins_live(&mut self,epoch:u64,w:&Walker,gz:Option<f64>,mut emit:impl FnMut(Kick))->Result<(),Error>{
+    pub fn kick_bins_live(&mut self,epoch:u64,w:&Walker,support:(Option<f64>,i32),mut emit:impl FnMut(Kick))->Result<(),Error>{
         let mut seed=self.backend.spin_seed;
-        let result=self.kick_bins(epoch,w,gz,&mut ||super::Backend::spin_draw(&mut seed),|hit,_|emit(hit));
+        let result=self.kick_bins(epoch,w,support,&mut ||super::Backend::spin_draw(&mut seed),|hit,_|emit(hit));
         self.backend.spin_seed=seed;
         result
     }
@@ -100,7 +100,7 @@ impl Scene {
         &mut self,
         epoch: u64,
         w: &Walker,
-        gz: Option<f64>,
+        (gz, level): (Option<f64>, i32),
         random: &mut dyn FnMut() -> f64,
         mut emit: impl FnMut(Kick, &mut dyn FnMut() -> f64),
     ) -> Result<(), Error> {
@@ -186,6 +186,7 @@ impl Scene {
             body.apply_impulse_at_point(impulse, at, true);
             body.apply_torque_impulse(Vector::new(0., spin * inertia, 0.), true);
             prop.detached = true;
+            prop.spill_level = Some(level);
             prop.heard_step = Some(self.steps);
             changed = true;
             let velocity = self.backend.velocity(prop.body);
