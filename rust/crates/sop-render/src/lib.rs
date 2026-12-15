@@ -36,6 +36,8 @@ pub mod furniture_benches;
 pub mod frontage_boards;
 pub mod hatch;
 mod hud;
+#[cfg(not(target_arch="wasm32"))]
+pub mod loading_hud;
 pub mod minimap;
 pub mod navigation_indicators;
 pub mod navigation_map;

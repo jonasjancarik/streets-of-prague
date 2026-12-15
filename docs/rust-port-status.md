@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R523 Start screen loading progress (15 Dec 2026)
+
+During the ordinary R520 launch Windows showed a blank window while the GPU prepared the city. Source loadProgress.ts now supplies the shared pace, overrun, work count, smoothing and time labels. Native start uses actual stage changes, estimates time in the title every 200 ms and lends the prepared HUD and surface to the event thread for four loading pages before play. The existing preference store remembers completed stage durations. No game ticks, new GPU kit or scripted presentation changes. The shared estimator matched the TypeScript clock replay through overruns. Passed two shared tests, 19 renderer checks, 33 native tests including stored timing failures, and strict native and wasm checks. Ordinary launch, resize and device-loss checks remain on the next integrated player.
+
 ## R522 Hidden-window save (15 Dec 2026)
 
 The native host now requests the Source visibility autosave on hide, minimize or suspend, once per hidden period. A manual write or unfinished frame keeps priority. A replacement scene or ineligible player cancels the queued request. Simple focus loss leaves the save alone. Periodic saves also avoid partially solved frames. The first focused run exposed a stale assertion that 40.001 heat was invalid on input. Source save.ts accepts finite heat and main.ts clamps it on resume, as the core already does. New checks cover both signs, exact unchanged source documents, police opt-in and rejection of invalid new captures. All 42 focused tests and strict native checks pass. Real minimize, suspend and platform coverage remain open.

@@ -23,6 +23,7 @@ pub mod controls_help;
 pub mod first_person;
 pub mod hud;
 pub mod live_weather;
+pub mod load_progress;
 pub mod minimap;
 pub mod mvp;
 pub mod overhead_zoom;

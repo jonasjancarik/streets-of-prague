@@ -1,4 +1,30 @@
 use super::*;
+
+#[test]
+fn remember_measured_load_stages_without_replacing_other_times_on_io_failure(){
+    use sop_app::load_progress::{Progress,Stage,START};
+    let mut store=Store::default();
+    store.map.insert("loadTimes".into(),r#"{"move":700,"map":800}"#.into());
+    let mut prefs=loaded(store);
+    let mut progress=Progress::new(&START,prefs.load_times().as_deref());
+    progress.begin(Stage::Map,0.);
+    progress.finish(420.);
+    prefs.save_load_times(&progress);
+    let expected=prefs.load_times().unwrap();
+    let v:Value=serde_json::from_str(&expected).unwrap();
+    assert_eq!(v["map"],420.);
+    assert_eq!(v["move"],700);
+    prefs.store.inner.read_fail.insert("loadTimes".into());
+    prefs.save_load_times(&Progress::new(&START,None));
+    assert_eq!(prefs.store.inner.map["loadTimes"],expected);
+    prefs.store.inner.read_fail.clear();
+    prefs.store.inner.write_fail.insert("loadTimes".into());
+    progress.begin(Stage::Graphics,450.);
+    progress.finish(910.);
+    prefs.save_load_times(&progress);
+    assert_eq!(prefs.load_times().unwrap(),expected);
+}
+
 #[test]
 fn help_fold_uses_its_own_source_key_across_restarts() {
     let mut session = loaded(Store::default());

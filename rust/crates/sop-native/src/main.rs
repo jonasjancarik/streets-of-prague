@@ -26,6 +26,7 @@ mod native_audio_settings;
 mod native_controls_help;
 mod native_web_services;
 mod native_visibility;
+mod native_loading;
 mod native_build_identity;
 mod native_update;
 mod native_update_main;
@@ -722,6 +723,7 @@ enum Event {
     SharedBikesPrepared(Result<Option<Arc<native_shared_bikes_data::Catalogue>>,String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     ColdAdapter(wgpu::Adapter),
+    ColdPage(Box<native_loading::Page>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
     Saved(saves::Written, Option<native_live_new_game::Stamp>),
@@ -1258,6 +1260,7 @@ struct App {
     capture_done: bool,
     failure: Option<String>,
     launched: Instant,
+    loading_page: Option<native_loading::Loading>,
     ready_ms: Option<f64>,
     frame_times: Vec<f64>,
     profiler: Profiler,
@@ -6090,6 +6093,8 @@ impl App {
         }
         self.initializing = true;
         let window = window.clone();
+        let show_loading = self.generation==0 && self.loading_page.is_some() && self.mvp.is_some();
+        if show_loading { self.loading_rows(Some(sop_app::load_progress::Stage::Graphics)); }
         let scene = self.scene.clone();
         let mvp = self.mvp.clone();
         let proxy = self.proxy.clone();
@@ -6497,6 +6502,43 @@ impl App {
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
                     .context("surface capabilities")?;
                 config.format = renderer.format;
+                if immediate {
+                    anyhow::ensure!(
+                        surface
+                            .get_capabilities(&renderer.adapter)
+                            .present_modes
+                            .contains(&wgpu::PresentMode::Immediate),
+                        "immediate presentation unsupported; no silent FIFO fallback"
+                    );
+                }
+                if mailbox {
+                    anyhow::ensure!(surface.get_capabilities(&renderer.adapter)
+                        .present_modes.contains(&wgpu::PresentMode::Mailbox),
+                        "mailbox presentation unsupported");
+                }
+                config.present_mode = if mailbox {
+                    wgpu::PresentMode::Mailbox
+                } else if immediate {
+                    wgpu::PresentMode::Immediate
+                } else {
+                    wgpu::PresentMode::Fifo
+                };
+                if source_lighting {
+                    let view_format = config.format.remove_srgb_suffix();
+                    anyhow::ensure!(
+                        matches!(
+                            view_format,
+                            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+                        ),
+                        "source surface UNORM view unsupported"
+                    );
+                    if view_format != config.format && !config.view_formats.contains(&view_format) {
+                        config.view_formats.push(view_format);
+                    }
+                }
+                let mut surface=surface;
+                if show_loading {surface.configure(&renderer.device,&config);}
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface).await?;}
                 let mut sky_source = cached_sky;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
@@ -6555,6 +6597,7 @@ impl App {
                             .await?;
                         renderer.install_atmosphere(ready)?;
                         stage("gpu_city_atmosphere");
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface).await?;}
                         let mut materials = match preload {
                             Some(task) => {
                                 let result=task.await.context("local production materials worker")?;
@@ -6692,6 +6735,7 @@ impl App {
                         SourceProfile::BaseLightingNoPost
                     };
                     stage("gpu_streets");
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface).await?;}
                     let ready = renderer.prepare_source_scene_with_samples(
                         profile, &packet, render_samples,
                     ).await?;
@@ -6769,17 +6813,6 @@ impl App {
                             }
                         }
                     }
-                    let view_format = config.format.remove_srgb_suffix();
-                    anyhow::ensure!(
-                        matches!(
-                            view_format,
-                            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
-                        ),
-                        "source surface UNORM view unsupported"
-                    );
-                    if view_format != config.format && !config.view_formats.contains(&view_format) {
-                        config.view_formats.push(view_format);
-                    }
                     Some(target)
                 } else {
                     None
@@ -6792,6 +6825,7 @@ impl App {
                     renderer.install_native_wires(ready)?;
                 }
                 stage("gpu_effects");
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface).await?;}
                 if let Some(source) = stop_sign_source {
                     let ready = renderer.prepare_stop_signs(&source).await?;
                     renderer.install_stop_signs(ready, &source)?;
@@ -6913,30 +6947,9 @@ impl App {
                     renderer.prepare_car_probe(credit).await?;
                     startup.span("mirror_probe_within_retained_actors",at,None);
                 }
-                if immediate {
-                    anyhow::ensure!(
-                        surface
-                            .get_capabilities(&renderer.adapter)
-                            .present_modes
-                            .contains(&wgpu::PresentMode::Immediate),
-                        "immediate presentation unsupported; no silent FIFO fallback"
-                    );
-                }
-                if mailbox {
-                    anyhow::ensure!(surface.get_capabilities(&renderer.adapter)
-                        .present_modes.contains(&wgpu::PresentMode::Mailbox),
-                        "mailbox presentation unsupported");
-                }
-                config.present_mode = if mailbox {
-                    wgpu::PresentMode::Mailbox
-                } else if immediate {
-                    wgpu::PresentMode::Immediate
-                } else {
-                    wgpu::PresentMode::Fifo
-                };
                 stage("gpu_retained_actors");
                 renderer.set_profiling(profiling, repeat);
-                surface.configure(&renderer.device, &config);
+                if !show_loading {surface.configure(&renderer.device, &config);}
                 let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode,dx_wait)?;
                 let depth = if source_target.is_some() {
                     None
@@ -11200,6 +11213,7 @@ impl ApplicationHandler<Event> for App {
         self.retire_auto_quality_device();
         self.pad.focus_lost();
         self.suspended = true;
+        self.loading_page = None;
         self.observe_visibility();
         self.generation += 1;
         self.initializing = false;
@@ -11866,6 +11880,7 @@ impl ApplicationHandler<Event> for App {
                 self.set_camera(&mode);
                 self.initialize();
             }
+            Event::ColdPage(page) => self.cold_page(*page),
             Event::ColdAdapter(adapter) => {
                 if self.generation==0 && self.initializing && !self.exit_requested && !self.suspended
                     && self.options.rapier_r2 && !self.options.foundation && !self.menu_loading
@@ -11965,6 +11980,7 @@ impl ApplicationHandler<Event> for App {
                 if self.started.is_none() {
                     self.started = Some(Instant::now());
                     self.ready_ms = Some(self.launched.elapsed().as_secs_f64() * 1000.);
+                    self.finish_loading_page();
                 }
             }
             Event::Failed(generation, message) => {
@@ -13055,6 +13071,9 @@ impl ApplicationHandler<Event> for App {
             self.window.as_ref().unwrap().request_redraw();
             // FIFO presentation paces rendering; an extra timer would add latency.
             event_loop.set_control_flow(ControlFlow::Poll);
+        } else if self.loading_page.is_some() && self.generation==0 && !self.suspended && !self.exit_requested {
+            self.loading_rows(None);
+            if let Some(load)=&self.loading_page {event_loop.set_control_flow(ControlFlow::WaitUntil(load.next));}
         } else if self.options.lifecycle_smoke {
             event_loop.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(16),
@@ -13735,6 +13754,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         capture_done: false,
         failure: None,
         launched: trace.start,
+        loading_page: None,
         ready_ms: None,
         frame_times: Vec::new(),
     };
@@ -13763,6 +13783,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.start.place.launch(place_entropy, link);
     if start_screen_wanted {
         app.open_start_screen().context("start screen")?;
+        if streamed && app.options.source_atmosphere && !app.options.scripted {
+            app.loading_page=Some(native_loading::Loading::new(app.launched, app.audio_preferences.load_times().as_deref()));
+        }
     }
     if app.options.stream && app.options.traffic && app.options.crowd {
         // Only progress/policy exists before LoadedMvp. Its real Streaming

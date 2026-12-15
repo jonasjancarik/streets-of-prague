@@ -256,6 +256,14 @@ where
             haptics,
         }
     }
+    pub(super) fn load_times(&self) -> Option<String> {
+        self.store.get_item("loadTimes").ok().flatten()
+    }
+    pub(super) fn save_load_times(&mut self, progress: &sop_app::load_progress::Progress) {
+        let Ok(prior) = self.store.get_item("loadTimes") else { return };
+        let merged = progress.merge_times(prior.as_deref());
+        let _ = self.store.set_item("loadTimes", &merged);
+    }
     pub fn audio(&self) -> &AudioPrefs {
         &self.prefs.audio
     }
