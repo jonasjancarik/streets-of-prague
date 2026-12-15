@@ -52,13 +52,14 @@ impl App {
         {
             return Ok(packet);
         }
-        let input = sop_render::mapped_fences::Input::from_source(
+        let mut input = sop_render::mapped_fences::Input::from_source(
             self.progress.season_day,
             self.progress.weather.conditions(),
             self.weather.borrow().time,
             self.render_models(), // Source furnitureCamera(fromStreet), including tilted Photo.
-            self.render_models()&&self.graphics_settings.ground().street_detail,
+            self.render_detail()&&self.graphics_settings.ground().street_detail,
         )?;
+        input.photo_focus=self.vegetation_focus();
         Ok(packet.with_mapped_fences(input))
     }
     pub(super) fn mapped_fence_status(&self) -> serde_json::Value {

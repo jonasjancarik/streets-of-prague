@@ -22,6 +22,7 @@ pub struct Input {
     /// Source CANOPY_LEAVES, separate from the street-model view.
     pub canopy: bool,
     pub directional: bool,
+    pub photo_focus: Option<[f64;2]>,
     pub season: [f32; 4],
     pub bare: f32,
     pub wet: f32,
@@ -54,14 +55,14 @@ struct Tile {
     mask: Vec<u8>,
     seen: bool,
     revision:u64,
+    selected: [f64;2],
 }
 pub(super) struct Frame {
     tiles: Vec<Tile>,
     pub packed: Vec<Packed>,
     pub ranges: [std::ops::Range<u32>; 10],
     pub status: Status,
-    last_eye: [f64; 3],
-    last_direction: [f64; 3],
+    last_direction: [f64; 2],
     last_detail: bool,
     last_canopy: bool,
     last_half: f64,
@@ -79,8 +80,7 @@ impl Frame {
             packed,
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
-            last_eye: [f64::INFINITY; 3],
-            last_direction: [0.; 3],
+            last_direction: [0.; 2],
             last_detail: false,
             last_canopy: false,
             last_half: 0.,
@@ -137,6 +137,7 @@ impl Frame {
                     .eye
                     .into_iter()
                     .chain(input.camera.target)
+                    .chain(input.photo_focus.into_iter().flatten())
                     .all(f64::is_finite)
                 && input
                     .season
@@ -169,21 +170,18 @@ impl Frame {
             .atan()
             + 0.23;
         let half = half.min(std::f64::consts::FRAC_PI_2);
-        let moved = (input.camera.eye[0] - self.last_eye[0]).powi(2)
-            + (input.camera.eye[2] - self.last_eye[2]).powi(2)
-            >= 36.;
-        let aimed = direction
-            .iter()
-            .zip(self.last_direction)
-            .map(|(a, b)| a * b)
-            .sum::<f64>()
-            <= 0.986;
-        let mut changed = moved
-            || aimed
-            || input.detail != self.last_detail
+        let [cx,cy] = input.photo_focus.unwrap_or([input.camera.eye[0],-input.camera.eye[2]]);
+        let centre = [cx,-cy];
+        // Source Trees.aimTrees compares horizontal headings only. Retain
+        // the accepted cone until its azimuth or horizontal FOV changes.
+        let facing = if active { [dx / horizontal, dz / horizontal] } else { [0.;2] };
+        let reaim = active != self.last_active || active && (
+            facing[0]*self.last_direction[0]+facing[1]*self.last_direction[1] <= 0.986
+            || (half-self.last_half).abs() >= 0.025);
+        let [fx,fz] = if reaim { facing } else { self.last_direction };
+        let (sin,cos) = if reaim {half} else {self.last_half}.sin_cos();
+        let mut changed = input.detail != self.last_detail
             || input.canopy != self.last_canopy
-            || (half - self.last_half).abs() >= 0.025
-            || active != self.last_active
             || self.status.tiles != self.tiles.len();
         let mut count = 0;
         let mut map: Option<std::sync::Weak<sop_world::MapIndex>> = None;
@@ -231,6 +229,7 @@ impl Frame {
                         mask,
                         seen: false,
                         revision:data.revision(),
+                        selected: [f64::INFINITY;2],
                     });
                     changed = true;
                     self.tiles.len() - 1
@@ -238,35 +237,37 @@ impl Frame {
             };
             let tile = &mut self.tiles[pos];
             tile.seen = true;
-            if tile.revision!=data.revision(){tile.revision=data.revision();changed=true;}
-            if changed {
-                for (i, mask) in tile.mask[..data.instances.count()].iter_mut().enumerate() {
+            let revised=tile.revision!=data.revision();
+            tile.revision=data.revision();
+            changed |= revised;
+            if !input.detail {
+                tile.selected = [f64::INFINITY;2];
+                return;
+            }
+            // Each tile owns its own 6 m hysteresis. Loading a neighbour
+            // must not change its selection or reset the distance threshold.
+            let reuse=tile.selected[0].is_finite();
+            if revised || reaim || (centre[0]-tile.selected[0]).powi(2)+(centre[1]-tile.selected[1]).powi(2)>=36. {
+                tile.selected=centre;
+                let deciduous=data.instances.count()-data.instances.shrubs-data.instances.conifers;
+                for (i, mask) in tile.mask[..deciduous].iter_mut().enumerate() {
                     let m=data.matrix(i).expect("same admitted Source instance");
-                    let x = f64::from(m[12]) - input.camera.eye[0];
-                    let z = f64::from(m[14]) - input.camera.eye[2];
+                    let x = f64::from(m[12]) - centre[0];
+                    let z = f64::from(m[14]) - centre[1];
                     let radius = f64::from(
                         (m[0] * m[0] + m[2] * m[2])
                             .max(m[8] * m[8] + m[10] * m[10])
                             .sqrt(),
                     );
                     let d2 = x * x + z * z;
-                    let keep = if *mask > 0 { 6. } else { 0. };
+                    let keep = if reuse && *mask > 0 { 6. } else { 0. };
                     let limit = 150. + radius + keep;
-                    let forward = if horizontal > 0. {
-                        (x * dx + z * dz) / horizontal
-                    } else {
-                        0.
-                    };
-                    let side = if horizontal > 0. {
-                        (x * dz - z * dx).abs() / horizontal
-                    } else {
-                        0.
-                    };
                     let detailed = !active
                         || d2 <= (58. + radius).powi(2)
-                        || (forward > -(22. + radius + keep)
-                            && side <= forward.max(0.) * half.tan() + 22. + radius + keep);
-                    *mask = u8::from(input.detail && d2 <= limit * limit && detailed);
+                        || in_street_cone([x,z],[fx,fz],sin,cos,22. + radius + keep);
+                    let next=u8::from(d2 <= limit*limit && detailed);
+                    changed |= next != *mask;
+                    *mask=next;
                 }
             }
         });
@@ -303,6 +304,13 @@ impl Frame {
             self.uniform[12..16].copy_from_slice(&cut);
         }
         self.status.wood_detail=input.wood_detail;
+        if reaim {
+            self.last_direction = facing;
+            self.last_half = half;
+            self.last_active = active;
+        }
+        // A camera move can require new comparisons but select the same
+        // crowns. Keep packed poses and upload only weather and lighting.
         if !changed {
             self.status.upload_bytes = FRAME_BYTES;
             return Ok(false);
@@ -415,14 +423,18 @@ impl Frame {
         status.packed = self.packed.len();
         status.upload_bytes = FRAME_BYTES + self.packed.len() * size_of::<Packed>();
         self.status = status;
-        self.last_eye = input.camera.eye;
-        self.last_direction = direction;
         self.last_detail = input.detail;
         self.last_canopy = input.canopy;
-        self.last_half = half;
-        self.last_active = active;
         Ok(true)
     }
+}
+
+// streetView.ts inStreetCone measures the margin normal to the side
+// planes, including the region just behind the eye.
+fn in_street_cone([x,z]:[f64;2],[fx,fz]:[f64;2],sin:f64,cos:f64,margin:f64)->bool {
+    let ahead=x*fx+z*fz;
+    let side=(z*fx-x*fz).abs();
+    ahead>=-margin && side*cos-ahead*sin<=margin
 }
 
 fn packed_count(trees: usize, conifers: usize, detail: bool, canopy: bool) -> Result<usize> {
@@ -456,6 +468,17 @@ mod tests {
             std::task::Poll::Ready(v) => v,
             _ => panic!("local file unexpectedly pending"),
         }
+    }
+    #[test]
+    fn cone_uses_normal_distance_on_both_sides_and_at_the_rear_plane(){
+        let (sin,cos)=std::f64::consts::FRAC_PI_4.sin_cos();
+        for sign in [-1.,1.] {
+            assert!(in_street_cone([80.,sign*110.],[1.,0.],sin,cos,22.));
+            assert!(!in_street_cone([80.,sign*112.],[1.,0.],sin,cos,22.));
+            assert!(!in_street_cone([-20.,sign*18.],[1.,0.],sin,cos,22.));
+        }
+        assert!(in_street_cone([-22.,0.],[1.,0.],sin,cos,22.));
+        assert!(!in_street_cone([-22.01,0.],[1.,0.],sin,cos,22.));
     }
     #[test]
     fn actual_standing_lod_reuse_and_weak_retirement() -> Result<()> {
@@ -493,6 +516,7 @@ mod tests {
             wood_detail: 1.,
             canopy: true,
             directional: true,
+            photo_focus: None,
             season: [0., 0., 0., 0.],
             bare: 0.,
             wet: 0.,
@@ -517,6 +541,26 @@ mod tests {
             owners,
             "selection is not a World pin"
         );
+        input.directional=false;
+        input.photo_focus=Some([4000.,4000.]);
+        assert!(frame.prepare(input,&mut |v|v(&world))?);
+        // Shrubs and conifer sprays remain regardless of the deciduous
+        // selection. Compare the two real replacement ranges directly.
+        assert_eq!(frame.status.parts[4..6],[0,0]);
+        assert_eq!(frame.status.near,frame.status.kinds[2]+frame.status.kinds[3]);
+        let remote=frame.status.rebuilds;
+        input.photo_focus=Some([4010.,4000.]);
+        assert!(!frame.prepare(input,&mut |v|v(&world))?);
+        assert_eq!(frame.status.rebuilds,remote);
+        assert_eq!(frame.status.upload_bytes,FRAME_BYTES);
+        input.photo_focus=Some([2.7,-184.]);
+        input.camera.eye[0]+=500.;
+        assert!(frame.prepare(input,&mut |v|v(&world))?);
+        assert!(frame.status.parts[4]+frame.status.parts[5]>0);
+        input.camera.eye[0]-=1000.;
+        assert!(!frame.prepare(input,&mut |v|v(&world))?);
+        input.camera.eye[0]+=500.;
+        input.photo_focus=None;
         input.detail = false;
         input.directional = false;
         assert!(frame.prepare(input, &mut |v| v(&world))?);

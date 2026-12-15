@@ -86,6 +86,7 @@ impl App {
     }
     fn update_standing_tree_picture(&mut self,cut:Option<[f32;4]>,canopy:bool,wood_detail:f32,live_edit:bool)->Result<()> {
         let detail = self.render_detail();
+        let photo_focus = self.vegetation_focus();
         let outline=if !detail && self.game.driving && self.game.car.two_wheel().is_none(){
             self.navigation_indicator_pose().zip(self.camera).and_then(|(pose,camera)|{
                 let d=self.game.car.dimensions();
@@ -110,7 +111,8 @@ impl App {
             detail,
             wood_detail,
             canopy,
-            directional: !self.photo.active() && self.game.view == crate::View::Eye,
+            photo_focus,
+            directional: !self.photo.active() && self.game.view != crate::View::Overhead,
             season: [
                 season.turn as f32,
                 season.blossom as f32,

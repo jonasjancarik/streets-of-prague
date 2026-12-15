@@ -14,6 +14,7 @@ pub struct Input {
     values: [[f32; 4]; 3],
     pub street: bool,
     pub detail: bool,
+    pub photo_focus: Option<[f64; 2]>,
 }
 impl Input {
     pub fn from_source(
@@ -60,6 +61,7 @@ impl Input {
         );
         Ok(Self {
             values,
+            photo_focus: None,
             street,
             detail,
         })
@@ -128,8 +130,9 @@ impl Ready {
                     continue;
                 }
                 if let Some(patch) = part.patch {
-                    let d = (camera.eye[0] as f64 - patch[0])
-                        .hypot(camera.eye[2] as f64 + patch[1])
+                    let [x,y]=input.photo_focus.unwrap_or([camera.eye[0] as f64, -f64::from(camera.eye[2])]);
+                    let d = (x - patch[0])
+                        .hypot(y - patch[1])
                         - patch[2];
                     if d >= 60. {
                         continue;

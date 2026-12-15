@@ -84,6 +84,11 @@ impl App {
         let q = self.graphics_settings.inputs().street;
         self.models_above().map_or(q, |v| q.overhead(v.radius - 10.))
     }
+    /// Source centres tree, hedge and grass selection on the free
+    /// camera's target. Projection and material fading still use its eye.
+    pub(super) fn vegetation_focus(&self)->Option<[f64;2]>{
+        self.photo.picture().map(|p|[p.x,p.y])
+    }
     pub(super) fn model_eye(&self, camera: sop_core::Camera) -> [f64;3] {
         let Some(v) = self.models_above() else { return camera.eye };
         let [x,y] = v.point;

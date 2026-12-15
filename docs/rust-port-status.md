@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R558 Select vegetation at the Source camera focus (15 Dec 2026)
+
+Tilted Photo now selects trees, litter, grass and hedge patches around the requested ground point. Camera projection, lighting and material fading retain the actual eye. Custom overhead keeps furniture detail separate from street hedge leaves. Both Eye and Third use the Source horizontal cone, including the side-plane margin and steep-pitch fallback. Per-tile 6 m selection skips pose repacking when the chosen crowns are unchanged.
+
+Five renderer tests including actual Újezd and grass mips, four host camera tests, strict native and wasm passed. An initial assertion counted 84 retained shrub and conifer extras as distant deciduous trees. The corrected test checks the two deciduous ranges and all retained extras independently. Live Eye, Third, Photo, overhead, and GPU cost review remain.
+
 ## R557 Retry individual signs and match every platform (15 Dec 2026)
 
 Source BusStops.tryPlace retries a failed sign after 250 ms. A new sign or the next 16-sign batch no longer waits for a global timer. Native uses monotonic elapsed time. The shared ordered catalogue charges eight bytes per stop. Waiting reuses immutable bus and tram costs only for matching catalogue digest and tram owner, rechecking current graph credit and funicular requirements.

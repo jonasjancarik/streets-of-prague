@@ -654,6 +654,7 @@ impl App {
             .context("vegetation season")?
             .turn
             > 0.4;
+        let photo_focus=self.vegetation_focus();
         let (Some(camera), Some(gpu), Some(stream)) =
             (self.camera, self.gpu.as_mut(), self.streaming.as_mut())
         else {
@@ -672,7 +673,7 @@ impl App {
             state.advance(
                 stream,
                 &mut gpu.renderer,
-                [camera.eye[0], -camera.eye[2]],
+                photo_focus.unwrap_or([camera.eye[0], -camera.eye[2]]),
                 on,
                 leaves,
                 (self.scene_epoch, &self.runtime),
@@ -703,13 +704,15 @@ impl App {
             } else {
                 self.game.walker_support.level.unwrap_or(0)
             }) >= 0;
-        Ok(packet.with_street_vegetation(picture::Input::from_source(
+        let mut input=picture::Input::from_source(
             self.progress.season_day,
             self.progress.weather.conditions(),
             self.weather.borrow().time,
             on,
             on,
-        )?))
+        )?;
+        input.photo_focus=self.vegetation_focus();
+        Ok(packet.with_street_vegetation(input))
     }
     pub(super) fn street_vegetation_status(&self) -> serde_json::Value {
         self.streaming

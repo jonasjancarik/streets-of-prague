@@ -14,6 +14,7 @@ pub const CPU_METADATA_BYTES: usize = 512 * 1024;
 pub struct Input {
     values: [[f32; 4]; 3],
     pub grass: bool,
+    pub photo_focus: Option<[f64; 2]>,
     pub litter: bool,
 }
 impl Input {
@@ -53,6 +54,7 @@ impl Input {
         );
         Ok(Self {
             values,
+            photo_focus: None,
             grass,
             litter: litter && season.turn > 0.4,
         })
@@ -114,8 +116,9 @@ impl Ready {
         pass.set_bind_group(1, &self.bind, &[]);
         if input.grass {
             pass.set_pipeline(&self.pipelines[0]);
+            let focus=input.photo_focus.unwrap_or([f64::from(camera.eye[0]), -f64::from(camera.eye[2])]);
             for (cell, p) in &self.cells {
-                if cell.distance([f64::from(camera.eye[0]), -f64::from(camera.eye[2])])
+                if cell.distance(focus)
                     >= grass::REACH + grass::CELL
                 {
                     continue;
