@@ -86,7 +86,7 @@ pub struct StreamView {
     pub eye: [f64; 2],
     /// Actual accepted overhead camera's Source load radius. None preserves
     /// the conservative stopped/transition/street image ownership contract.
-    pub overhead_load: Option<f64>,
+    pub overhead_load: Option<([f64; 2], f64)>,
     pub photo_target: Option<[f64; 2]>,
     pub load_target: Option<[f64; 2]>,
     /// Optional real mission support interest, separate from actor identities
@@ -1269,7 +1269,7 @@ impl Streaming {
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
         // reserve GPU bytes; refresh again after the actual demand publication.
-        let overhead=overhead_load.map(|radius|(eye,radius));
+        let overhead=overhead_load;
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         let before_upgrade=self.joined;
         if let Some(p)=physics.as_deref_mut() {

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R545 Source tile selection through zoom and heading changes (15 Dec 2026)
+
+Stream around the accepted camera centre even with an offset street lens. Preserve independent eye and actor demand. Rotate overhead selection with heading-up and anticipate zoom-out with the larger of accepted and requested height. Match Source near/around and retained tile boundaries, including negative coordinates. The Source comparison covered 1,694 cases against a JS transcription. Four renderer, 14 host and 37 camera checks passed with strict native and wasm checks. Live zoom, turns and streaming performance remain open.
+
 ## R544 Switch native sun filters without recompiling unchanged pipelines (15 Dec 2026)
 
 R541 Auto held roughly two process CPU cores through the High→Ultra preparation, including 26–58 s after tile jobs finished. Both tiers used four samples. The worker recreated world and probe pipelines for a shadow boolean. R544 publishes native High/Ultra with the existing 80-byte sun matrix and invalidates retained maps on a control change. Same-sample colour pipelines and one-sample probe handles retain ownership and identity checks. AA changes, map replacement, queue fences and browser specialization stay intact.

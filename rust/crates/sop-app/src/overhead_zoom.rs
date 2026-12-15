@@ -78,11 +78,12 @@ impl Subject {
 pub struct State {
     factor: f64,
     drive: Option<(u32, f64)>,
+    wanted: f64,
     centre: Option<[f64; 3]>,
 }
 impl Default for State {
     fn default() -> Self {
-        Self { factor: 1., drive: None, centre: None }
+        Self { factor: 1., drive: None, wanted: BASE, centre: None }
     }
 }
 impl State {
@@ -109,6 +110,7 @@ impl State {
         if previous.is_none() { next.centre = None; }
         let current = previous.map_or(BASE * self.factor, |(_, h)| h);
         next.drive = Some((epoch, Self::ease(current, wanted, dt)?));
+        next.wanted = wanted;
         next.follow(actor, velocity, lead, dt, floor)?;
         *self = next;
         Ok(())
@@ -162,6 +164,7 @@ impl State {
         if previous.is_none() || speed.is_none() {
             self.centre = None;
         }
+        self.wanted = wanted;
         self.drive = (speed.is_some() || !settled).then_some((epoch, height));
         Ok(())
     }
@@ -282,6 +285,15 @@ impl State {
     /// Existing NativeKnown Source offscreen radius, now using its actual
     /// overhead input height rather than a stale100m literal. No world demand.
     pub fn offscreen_radius(&self, fov: f64, aspect: f64) -> Result<f64, Error> {
+        Self::radius(self.height(), fov, aspect)
+    }
+    /// main.ts pre-dresses the view about to open during zoom out. Loading
+    /// and gameplay visibility continue to use the current smoothed height.
+    pub fn draw_radius(&self, fov: f64, aspect: f64) -> Result<f64, Error> {
+        let height = self.height();
+        Self::radius(if self.drive.is_some() { height.max(self.wanted) } else { height }, fov, aspect)
+    }
+    fn radius(height: f64, fov: f64, aspect: f64) -> Result<f64, Error> {
         if !fov.is_finite()
             || !(0. ..179.).contains(&fov)
             || fov == 0.
@@ -290,7 +302,7 @@ impl State {
         {
             return Err(Error::Camera);
         }
-        let radius = self.height() * (fov.to_radians() / 2.).tan() * 1f64.hypot(aspect) + 15.;
+        let radius = height * (fov.to_radians() / 2.).tan() * 1f64.hypot(aspect) + 15.;
         if !radius.is_finite() {
             return Err(Error::Camera);
         }

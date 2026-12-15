@@ -25,26 +25,50 @@ impl State {
         self.request.is_some()
     }
 }
+#[test]
+fn overhead_draws_ahead_only_on_zoom_out_and_keeps_real_load_radius() {
+    use sop_app::overhead_zoom::{State, Subject};
+    let mut zoom = State::default();
+    let actor = [3., 7.];
+    let dt = 1. / 60.;
+    let radius = |height: f64| height * 19_f64.to_radians().tan() * 1.0_f64.hypot(1.5) + 15.;
+    zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| Some(1.)).unwrap();
+    zoom.pad(4.).unwrap();
+    zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| Some(1.)).unwrap();
+    assert_eq!(zoom.height(), 108.);
+    assert_eq!(zoom.offscreen_radius(38., 1.5).unwrap(), radius(108.));
+    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(400.));
+    zoom.pad(0.25).unwrap();
+    assert!(zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| None).is_err());
+    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(400.));
+    zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| Some(1.)).unwrap();
+    assert!(zoom.height() > 100.);
+    assert_eq!(zoom.draw_radius(38., 1.5), zoom.offscreen_radius(38., 1.5));
+    zoom.detach();
+    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(100.));
+}
 impl App {
-    pub(super) fn source_overhead_load(&self)->Result<Option<f64>>{
-        Ok(self.source_overhead_history()?.map(|top| top.view_radius + 220.))
+    pub(super) fn source_overhead_load(&self)->Result<Option<([f64;2],f64)>>{
+        Ok(self.source_overhead_history()?.map(|top| (top.eye, top.load_radius)))
     }
     pub(super) fn source_overhead_history(&self)->Result<Option<sop_render::OverheadHistory>>{
         if !self.options.rapier_r2||!self.options.source_atmosphere||self.game.view!=sop_core::play::View::Overhead
             ||self.photo.active()||self.menu_loading||self.menu_candidate.is_some()||self.pending_restore.is_some()||self.cold_startup.is_some(){return Ok(None);}
         let (Some(camera),Some(gpu),Some(stream))=(self.camera,&self.gpu,&self.streaming)else{return Ok(None);};
-        // This transaction qualifies the ordinary accepted overhead frame.
-        // Passenger/aircraft/blended cameras retain their existing images.
-        if camera.up!=[0.,0.,-1.]||(camera.eye[0]-camera.target[0]).abs()>1e-6
+        // A rotating overhead camera uses the same circular coverage as north-up.
+        // Keep the accepted centre separate from the final lens shake.
+        let Some((centre,_))=self.overhead_zoom.viewpoint(self.scene_epoch) else{return Ok(None);};
+        if !sop_app::overhead_zoom::overhead_axis(camera.up)||(camera.eye[0]-camera.target[0]).abs()>1e-6
             ||(camera.eye[2]-camera.target[2]-0.001).abs()>1e-6
             ||(camera.eye[1]-camera.target[1]-self.overhead_zoom.height()).abs()>1e-6{return Ok(None);}
         if self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),Some(stream.index()))?{return Ok(None);}
         let aspect=f64::from(gpu.config.width.max(1))/f64::from(gpu.config.height.max(1));
         Ok(Some(sop_render::OverheadHistory {
-            eye: [camera.eye[0], -camera.eye[2]],
+            eye: centre,
             origin: stream.index().origin,
             tile: stream.index().tile,
-            view_radius: self.overhead_zoom.offscreen_radius(camera.fov,aspect)?,
+            load_radius: self.overhead_zoom.offscreen_radius(camera.fov,aspect)? + 220.,
+            draw_radius: self.overhead_zoom.draw_radius(camera.fov,aspect)? + 100.,
         }))
     }
     pub(crate) fn street_view_descriptor(&self, distance: f64) -> Result<Option<StreetView>> {
@@ -62,8 +86,12 @@ impl App {
         let chip = view_distance_chip(distance)
             .context("unsupported Source street distance kept opaque")?;
         let index = stream.index();
+        // Source takes direction and lens from the street camera, but centres
+        // world.update on camPos, including while following a moving vehicle.
+        let centre=self.overhead_zoom.viewpoint(self.scene_epoch)
+            .map_or([camera.eye[0], -camera.eye[2]], |(point,_)|point);
         Ok(Some(StreetView::new(
-            [camera.eye[0], -camera.eye[2]],
+            centre,
             [
                 camera.target[0] - camera.eye[0],
                 camera.eye[2] - camera.target[2],
