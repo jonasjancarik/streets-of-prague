@@ -912,11 +912,17 @@ impl App {
                         }
                     } else if panel==Panel::None && let Some(Controls::Fare(card))=self.pointer.controls
                         && target.item==Some(card.seat as usize)
-                        && matches!(target.key,KeyCode::KeyB|KeyCode::Digit1|KeyCode::Digit2|KeyCode::Digit3|KeyCode::Digit4)
                     {
-                        // Only the matching release can spend. Never synthesize
-                        // a movement release or route a stale fare to a camera.
-                        self.seat_fare(card.seat,target.key)?;
+                        // Consume both inspection choices here. A fare seat index
+                        // can also be a parcel shortcut. Only the normal ride
+                        // interaction may validate the stop and landing or flee.
+                        if target.key == KeyCode::KeyE {
+                            if card.fine && self.fare_visible(card.seat,true) {
+                                self.interact_native()?;
+                            }
+                        } else {
+                            self.seat_fare(card.seat,target.key)?;
+                        }
                     } else if let Some(step)=target.parcel() {
                         self.parcel_button(step)?;
                     } else if panel==Panel::None && target.key==KeyCode::KeyP {

@@ -94,6 +94,31 @@ fn actual_source_routes_models_station_lifecycle_and_missing_support() {
     state.update(&p.metadata.lines, &p.cars, 0., &Grade(true));
     assert!(!state.poses[0].open);
     assert!(!state.board(0));
+    // Source's half-metre test follows the surveyed stop, not the
+    // mirrored pause. The downhill cabin changes each half-cycle.
+    let lines = &p.metadata.lines;
+    for (time, uphill, downhill) in [(25350., 0, 1), (25584., 1, 0)] {
+        state.update(lines, &p.cars, time, &Grade(true));
+        let up = state.poses[uphill];
+        let down = state.poses[downhill];
+        assert_eq!((up.stop, down.stop), (Some(1), None));
+        assert_eq!(state.near(lines, &p.cars, up.point, false), Some(uphill));
+        assert!(!state.board(downhill));
+        assert!(state.board(uphill) && state.can_leave() && state.leave());
+    }
+    assert!(!lines[1].spec.ticket);
+    state.update(lines, &p.cars, 37799., &Grade(true));
+    let bottom = state.poses[2].point;
+    assert_eq!(state.near(lines, &p.cars, bottom, true), Some(2));
+    assert_eq!(state.near(lines, &p.cars, bottom, false), None);
+    assert!(!state.board(2));
+    state.update(lines, &p.cars, 37800., &Grade(true));
+    assert!(state.board(2));
+    state.update(lines, &p.cars, 37860., &Grade(true));
+    assert!(!state.can_leave());
+    state.update(lines, &p.cars, 37920., &Grade(true));
+    assert_eq!(state.poses[2].stop, Some(1));
+    assert!(state.can_leave() && state.leave());
     let id = p.identity();
     assert!(p.owns(&id));
     assert!(!Prepared::decode(&bank, sha256(&index)).unwrap().owns(&id));

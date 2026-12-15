@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R670 Let passengers select either inspection response and check both Petřín cabins (15 Dec 2026)
+
+The inspection HUD now accepts mouse and touch on the rendered escape choice for bus, tram, ferry and funicular. Matching release goes through ordinary interaction, including stop and landing checks. Street encounters still require movement. The two translated labels exclude the timer, incomplete text and unrelated rows. Strict native checks and 36 focused tests passed. Live inspection journeys remain open.
+
+Verified the production bank against the TypeScript cable and stop callers. At 07:02:30 and 07:06:24 the downhill cabin pauses 3.894 m beyond Nebozízek and fails the 0.5 m test. The cabin index swaps. Updated the diagnostic and exercised both boarding decisions and the unticketed NH opening, ride and exit with the real bank and diagnostic ground. Kept the inherited stop, crowd and inspection behavior. Ordinary terrain, appearance and device checks remain open.
+
 ## R669 Close the taxi menu by touch and distinguish distant pedestrian contacts (15 Dec 2026)
 
 The Source touch close action was inaccessible while the native firm menu hid the street controls. Route only the displayed Close or Zavřít glyphs through the normal T path. Keep the three firm actions aligned and hide keyboard prompts on touch. Strict native and 28 taxi, touch and pointer checks passed. Live device checks remain.

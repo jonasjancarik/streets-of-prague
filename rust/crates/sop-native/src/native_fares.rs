@@ -167,6 +167,13 @@ impl Card {
     // keyboard separator, unpaid notice or partly clipped price as a button.
     pub fn hit(self, row: usize, column: usize, line: &str, visible: usize) -> Option<KeyCode> {
         let index = row.checked_sub(self.first)?;
+        if self.fine && index == 1 && self.seat != Seat::Street {
+            let (label, _) = line.split_once("   ")?;
+            let action = label.strip_prefix("E ").or_else(|| label.strip_prefix("X ")).unwrap_or(label);
+            let end = label.chars().count();
+            return (matches!(action, "get off and run" | "vystoupit a utéct")
+                && column < end && end <= visible).then_some(KeyCode::KeyE);
+        }
         if self.fine || line.starts_with("B ") {
             let label = if self.fine && self.seat != Seat::Street {
                 line.split_once("  ")?.1
@@ -288,7 +295,19 @@ mod tests {
                     card.hit(11, rows[0].chars().count() - 1, &rows[0], 80),
                     Some(KeyCode::KeyB)
                 );
-                assert_eq!(card.hit(12, 0, &rows[1], 80), None);
+                for (pad, touch) in [(true, false), (false, true), (false, false)] {
+                    hud.pad = pad;
+                    hud.touch = touch;
+                    hud.fare(&mut rows, &pid, true);
+                    let end = rows[1].split_once("   ").unwrap().0.chars().count();
+                    for col in [0, end - 1] {
+                        assert_eq!(card.hit(12, col, &rows[1], end), Some(KeyCode::KeyE));
+                        assert_eq!(card.hit(12, col, &rows[1], end - 1), None);
+                    }
+                    assert_eq!(card.hit(12, end, &rows[1], 80), None);
+                    assert_eq!(card.hit(12, end+3, &rows[1], 80), None);
+                    assert_eq!(card.hit(13, 0, &rows[1], 80), None);
+                }
                 hud.pad = false;
                 hud.touch = true;
                 hud.fare(&mut rows, &pid, true);
@@ -315,6 +334,7 @@ mod tests {
         assert_eq!(card.hit(1, 2, "B pay the fine (1,200 Kč)", 10), None);
         assert_eq!(card.hit(1, 0, "zaplatit pokutu (1 200 Kč)", 80), Some(KeyCode::KeyB));
         assert_eq!(card.hit(1, 0, "Walk away to run", 80), None);
+        assert_eq!(card.hit(2, 0, "get off and run   2 s", 80), None);
         assert!(kind(KeyCode::KeyE).is_none());
     }
 }
