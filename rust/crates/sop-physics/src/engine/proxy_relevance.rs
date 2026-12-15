@@ -29,30 +29,9 @@ fn prop_bounds(backend:&Backend, collider:ColliderHandle) -> Result<(Vector,Vect
     Ok((bounds.mins - Vector::splat(sweep),bounds.maxs + Vector::splat(sweep)))
 }
 
-struct ParkedSweeps {
-    bounds: [Result<(Vector,Vector),Error>;64],
-    len: usize,
-}
-
-impl ParkedSweeps {
-    fn capture(backend:&Backend, bodies:impl Iterator<Item=super::backend::Body>)->Option<Self>{
-        let mut out=Self{bounds:[Err(Error::Invalid);64],len:0};
-        for body in bodies {
-            if backend.world.bodies[body.body].is_fixed(){continue;}
-            *out.bounds.get_mut(out.len)?=prop_bounds(backend,body.collider);
-            out.len+=1;
-        }
-        Some(out)
-    }
-
-    fn relevant(&self,centre:Vector,radius:f64)->Result<bool,Error>{
-        for &bounds in &self.bounds[..self.len]{
-            let(min,max)=bounds?;
-            if (centre-centre.clamp(min,max)).length_squared()<=radius*radius{return Ok(true);}
-        }
-        Ok(false)
-    }
-}
+#[path = "parked_sweeps.rs"]
+mod parked_sweeps;
+use parked_sweeps::ParkedSweeps;
 
 impl Scene {
     /// A dormant parked car cannot create a fixed/fixed contact. Retain every
@@ -407,7 +386,10 @@ mod tests {
             assert_eq!(sleeping.relevant(at,radius),prop_relevant(&backend,prop.collider,at,radius));
         }
         assert!(ParkedSweeps::capture(&backend,std::iter::repeat_n(prop,64)).is_some());
-        assert!(ParkedSweeps::capture(&backend,std::iter::repeat_n(prop,65)).is_none());
+        let cap = super::super::NATIVE_R2_PROP_CAPACITY;
+        let dense = ParkedSweeps::capture(&backend,std::iter::repeat_n(prop,cap)).unwrap();
+        assert_eq!(dense.relevant(centre,radius), Ok(true));
+        assert!(ParkedSweeps::capture(&backend,std::iter::repeat_n(prop,cap+1)).is_none());
         assert!(prop_relevant(&backend, prop.collider, centre, radius).unwrap());
         assert!(!prop_relevant(&backend, prop.collider, centre + Vector::X * 16., radius).unwrap());
     }

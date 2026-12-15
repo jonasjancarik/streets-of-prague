@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R588 Keep parked prop queries indexed through the complete R2 roster (15 Dec 2026)
+
+Replaced the 64 dynamic-prop cutoff with a bounded index through all 160 prepaid prop slots. Captured world sweeps include sleeping dynamic props and current parent transforms. Group masks only reject impossible spatial pairs. Hash aliases, large bounds, unknowns and errors still reach ordered scalar tests. Oversized queries use the full scan.
+
+18 physics checks passed including real bin handoff, first-error order, signed cell edges, oversized sweeps, full prop census and Národní overlap. Strict native and Wasm checks passed. An optimized isolated synthetic scan of 2,157 positions against 64 precomputed boxes measured median 108.82 to 21.90 µs and 160 boxes 257.55 to 40.14 µs with identical hit counts. Excludes capture, solver and display. No expected idle speedup with zero detached props. Dense in-game aftermath remains open.
+
 ## R587 Dispatch waiting buses from their own route and preserve draws through road preparation (15 Dec 2026)
 
 Ported main.ts lifeSpots for native initial buses (25 m, no camera exclusion), scheduled/waiting (25 m and offscreen) and refill (40 m and offscreen), all strictly below 330 m. Source TileWorld.grid.at rejects missing tiles and opens real positive levels over blocked base cells. Actual support preflight and sole physical ownership still apply. Waiting uses each proposed line point's 60 m roads instead of the walker's 330 m list. A retained board sample and chosen attempt survive metadata waits without repeating random draws, clocks or taxi updates.
