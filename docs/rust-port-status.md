@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R604 Connect one-handed driving, touch assist and saved driving preference (15 Dec 2026)
+
+Native Settings exposes Driving on first touch. Source touchDrive persists pedals/stick independently and applies in memory on a caught write failure. Thumb mode hides pedals, feeds car steering from actual forward velocity with Source reverse hysteresis and helicopter thrust from stick magnitude. The same action toggles lane assist in cars and descent in aircraft. Trams keep pedals. Strict native and shared, 37 application, 28 HUD and 48 native checks passed. Device, live views, mixed input, guide and broader touch actions remain open.
+
 ## R603 Connect native touch steering, pedal sliding and handbrake (15 Dec 2026)
 
 Native winit street contacts now use the shared Source 48 logical pixel stick, floating origin, 0.12 dead zone and pedal priority. Slide between brake and gas or hold the independent handbrake. The HUD uses the same DPR-aware hit map, existing paid buffer and ordinary movement path. Cancellation, modal/seat changes and lost focus discard captures. Scripted street_touch accepts only pointer phases and coordinates. Strict native/shared, 28 HUD and 24 input tests passed. One-hand preference, assist, other actions, real contacts, overhead and Eye review remain open.

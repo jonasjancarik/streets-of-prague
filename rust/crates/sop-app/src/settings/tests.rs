@@ -110,6 +110,25 @@ fn with(g: Graphics) -> Snapshot {
         ..snap()
     }
 }
+#[test]
+fn driving_chips_only_appear_after_touch_and_keep_pedal_first_order() {
+    let mut p = Panel::default();
+    p.open();
+    assert!(p.rows(snap())[10].is_empty());
+    p.expose_touch_drive(false);
+    assert!(p.rows(snap())[10].contains("Stick and pedals"));
+    select(&mut p, Row::TouchDrive);
+    assert_eq!(p.input(Key::Left, snap()), Action::Consumed);
+    assert_eq!(p.input(Key::Right, snap()), Action::Edit(Edit::TouchDrive(true)));
+    p.expose_touch_drive(true);
+    assert!(p.rows(snap())[10].contains("Stick only"));
+    p.set_language(Lang::Cs);
+    assert!(p.rows(snap())[10].contains("Jen páka"));
+    assert_eq!(p.input(Key::Right, snap()), Action::Consumed);
+    assert_eq!(p.input(Key::Activate, snap()), Action::Edit(Edit::TouchDrive(false)));
+    assert_eq!(p.input(Key::Left, snap()), Action::Edit(Edit::TouchDrive(false)));
+}
+
 fn select(p: &mut Panel, row: Row) {
     for _ in 0..ITEMS {
         if p.selected() == row {

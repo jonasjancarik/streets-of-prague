@@ -82,6 +82,22 @@ fn settings_rows_use_source_minimap_view_keys_and_keep_crash_value() {
     assert!(!first.minimap());
 }
 #[test]
+fn touch_drive_defaults_to_pedals_and_keeps_memory_on_failed_write() {
+    let mut session = loaded(Store::default());
+    assert!(!session.touch_stick());
+    assert_eq!(session.set_touch_stick(true), Persistence::Stored);
+    assert_eq!(session.store.inner.map["touchDrive"], "stick");
+    session.store.inner.write_fail.insert("touchDrive".into());
+    assert_eq!(session.set_touch_stick(false), Persistence::Failed);
+    assert!(!session.touch_stick());
+    session.store.inner.write_fail.clear();
+    let mut restored = loaded(std::mem::take(&mut session.store.inner));
+    assert!(restored.touch_stick());
+    assert_eq!(restored.set_touch_stick(false), Persistence::Stored);
+    assert_eq!(restored.store.inner.map["touchDrive"], "pedals");
+}
+
+#[test]
 fn haptics_uses_source_key_default_on_memory_first_and_survives_reload() {
     let mut store = Store::default();
     store.map.insert("source-unowned".into(), "unchanged".into());

@@ -9,6 +9,8 @@ pub struct Layout {
     pub centre: Point,
     pub radius: f64,
     pub pedals: bool,
+    pub stick_only: bool,
+    toggle: Option<Rect>,
     gas: Rect,
     brake: Rect,
     hand: Rect,
@@ -25,6 +27,7 @@ pub enum Target {
     Stick,
     Pedals,
     Hand,
+    Toggle,
 }
 impl Layout {
     pub fn new(size: [u32; 2], dpr: f64, pedals: bool) -> Option<Self> {
@@ -48,6 +51,8 @@ impl Layout {
             centre: [28. + radius, h - 28. - radius],
             radius,
             pedals,
+            stick_only: false,
+            toggle: None,
             gas: Rect(split, top, right, bottom),
             brake: Rect(
                 split - 10. - if small { 72. } else { 84. },
@@ -58,12 +63,27 @@ impl Layout {
             hand: Rect(right - 108., top - 54., right, top - 10.),
         })
     }
+    pub fn vehicle(mut self, stick_only: bool) -> Self {
+        self.stick_only = stick_only;
+        let y = self.centre[1] - self.radius - 12.;
+        self.toggle = Some(Rect(28., y - 44., 28. + 2. * self.radius, y));
+        if stick_only {
+            let bottom = self.gas.3;
+            self.hand = Rect(self.hand.0, bottom - 44., self.hand.2, bottom);
+        }
+        self
+    }
     pub fn target(self, p: Point) -> Option<Target> {
+        if self.toggle.is_some_and(|r| r.contains(p)) {
+            return Some(Target::Toggle);
+        }
         if self.pedals {
             if self.hand.contains(p) {
                 return Some(Target::Hand);
             }
-            if Rect(self.brake.0, self.gas.1, self.gas.2, self.gas.3).contains(p) {
+            if !self.stick_only
+                && Rect(self.brake.0, self.gas.1, self.gas.2, self.gas.3).contains(p)
+            {
                 return Some(Target::Pedals);
             }
         }
@@ -90,6 +110,8 @@ pub struct Picture {
     pub gas: bool,
     pub brake: bool,
     pub hand: bool,
+    pub assist: bool,
+    pub aircraft: bool,
     pub cs: bool,
 }
 const PAPER: [f32; 3] = [0.925, 0.894, 0.839];
@@ -135,14 +157,16 @@ impl Paint<'_> {
             self.rect(Rect(l + 2., t + 2., r - 2., b - 2.), DARK, 0.94);
         }
         let ink = if down { DARK } else { PAPER };
-        let x = (l + r) / 2. - 6. * text.chars().count() as f64 + 1.;
+        let cells = text.chars().count() as f64;
+        let unit = 2_f64.min((r - l - 8.) / (6. * cells - 1.));
+        let x = (l + r - unit * (6. * cells - 1.)) / 2.;
         for (i, c) in text.chars().enumerate() {
             for (row, bits) in glyph(c).rows().into_iter().enumerate() {
                 for col in 0..5 {
                     if bits & (16 >> col) != 0 {
-                        let x = x + i as f64 * 12. + col as f64 * 2.;
-                        let y = (t + b) / 2. - 11. + row as f64 * 2.;
-                        self.rect(Rect(x, y, x + 2., y + 2.), ink, 1.);
+                        let x = x + (6 * i + col) as f64 * unit;
+                        let y = (t + b) / 2. + (row as f64 - 5.5) * unit;
+                        self.rect(Rect(x, y, x + unit, y + unit), ink, 1.);
                     }
                 }
             }
@@ -152,9 +176,9 @@ impl Paint<'_> {
 impl State {
     fn append_touch(&mut self, p: Picture) -> bool {
         let l = p.layout;
-        // Three rings, three two-quad buttons and at most 18 nine-row
+        // Three rings, four two-quad buttons and at most 36 nine-row
         // glyphs. Refuse the whole picture before touching the paid Vec.
-        let room = 3 * 40 * 6 + 36 + 18 * 9 * 5 * 6;
+        let room = 3 * 40 * 6 + 48 + 36 * 9 * 5 * 6;
         if !self.valid
             || self.placement.is_some()
             || self.extent != (l.size[0], l.size[1])
@@ -183,18 +207,38 @@ impl State {
             0.84,
         );
         if l.pedals {
-            paint.button(
-                l.brake,
-                p.brake,
-                false,
-                if p.cs { "BRZDA" } else { "BRAKE" },
-            );
-            paint.button(l.gas, p.gas, true, if p.cs { "PLYN" } else { "GAS" });
+            if !l.stick_only {
+                paint.button(
+                    l.brake,
+                    p.brake,
+                    false,
+                    if p.cs { "BRZDA" } else { "BRAKE" },
+                );
+                paint.button(l.gas, p.gas, true, if p.cs { "PLYN" } else { "GAS" });
+            }
+            if let Some(toggle) = l.toggle {
+                paint.button(
+                    toggle,
+                    p.assist,
+                    false,
+                    match (p.aircraft, p.cs) {
+                        (true, true) => "KLESAT",
+                        (true, false) => "DESCEND",
+                        (false, true) => "ASISTENT PRUHU",
+                        (false, false) => "LANE ASSIST",
+                    },
+                );
+            }
             paint.button(
                 l.hand,
                 p.hand,
                 false,
-                if p.cs { "RUČNÍ" } else { "HANDBRAKE" },
+                match (p.aircraft, p.cs) {
+                    (true, true) => "STOUPAT",
+                    (true, false) => "ASCEND",
+                    (false, true) => "RUČNÍ BRZDA",
+                    (false, false) => "HANDBRAKE",
+                },
             );
         }
         true
@@ -258,7 +302,7 @@ mod tests {
             s.offer(Some((0, 0.5)));
             let base = s.vertices.len();
             let cap = s.vertices.capacity();
-            let layout = Layout::new(size, 1., true).unwrap();
+            let layout = Layout::new(size, 1., true).unwrap().vehicle(false);
             for cs in [false, true] {
                 let p = Picture {
                     layout,
@@ -267,6 +311,8 @@ mod tests {
                     gas: false,
                     brake: false,
                     hand: true,
+                    assist: true,
+                    aircraft: false,
                     cs,
                 };
                 assert!(s.append_touch(p));

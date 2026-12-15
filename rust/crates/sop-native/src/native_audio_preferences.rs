@@ -207,6 +207,7 @@ pub struct Session<S = ProfileStore> {
     attached: bool,
     /// Source haptics.ts `on`: memory value of the `haptics` key.
     haptics: bool,
+    touch_stick: bool,
     pub(crate) streaming_memory: u8,
 }
 impl Session<ProfileStore> {
@@ -242,6 +243,7 @@ where
             diagnostics: Default::default(),
         };
         let prefs = Preferences::load(&store, context);
+        let touch_stick = store.get_item("touchDrive").ok().flatten().as_deref() == Some("stick");
         // Source: `localStorage.getItem('haptics') !== 'off'`; no storage stays on.
         let haptics = store.get_item("haptics").ok().flatten().as_deref() != Some("off");
         Self {
@@ -254,6 +256,7 @@ where
             force_mute,
             attached: false,
             haptics,
+            touch_stick,
         }
     }
     pub(super) fn load_times(&self) -> Option<String> {
@@ -333,6 +336,15 @@ where
     }
     pub fn help_folded(&self) -> bool {
         self.prefs.help_folded
+    }
+    pub fn touch_stick(&self) -> bool { self.touch_stick }
+    pub fn set_touch_stick(&mut self, stick: bool) -> Persistence {
+        self.touch_stick = stick;
+        let outcome = match self.store.set_item("touchDrive", if stick { "stick" } else { "pedals" }) {
+            Ok(()) => PersistenceOutcome::Stored,
+            Err(_) => PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
     }
     pub fn set_crash_slow_mo(&mut self,on:bool)->Persistence{
         let outcome=self.prefs.edit(PreferenceEdit::CrashSlowMo(on),&mut self.store);

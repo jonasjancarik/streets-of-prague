@@ -3384,6 +3384,10 @@ impl App {
             Action::Edit(Edit::Minimap(on)) => {
                 self.settings_receipt = Some(self.audio_preferences.set_minimap(on));
             }
+            Action::Edit(Edit::TouchDrive(stick))=>{
+                self.settings_receipt=Some(self.audio_preferences.set_touch_stick(stick));
+                self.settings_panel.expose_touch_drive(stick);
+            }
             Action::Edit(Edit::CrashSlowMo(on))=>{
                 self.settings_receipt=Some(self.audio_preferences.set_crash_slow_mo(on));
             }
@@ -3470,6 +3474,7 @@ impl App {
             "motion_blur_stored":self.audio_preferences.motion_blur(),
             "motion_blur_applied":self.settings_motion_blur,
             "crash_slow_mo":self.audio_preferences.crash_slow_mo(),
+            "touch_drive":if self.audio_preferences.touch_stick(){"stick"}else{"pedals"},
             "help_folded":self.audio_preferences.help_folded(),
             "crash_camera":{"moment":self.crash_camera.moment(),"angle":self.crash_camera.angle(),"scale":self.crash_scale},
             "handling":"physical",

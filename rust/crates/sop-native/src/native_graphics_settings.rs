@@ -294,7 +294,7 @@ impl App {
                 Some(self.audio_preferences.set_water(on))
             }
             Edit::Look(on)=>self.graphics_look(on),
-            Edit::ManualQuality(_) | Edit::View(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
+            Edit::ManualQuality(_) | Edit::View(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
         }
     }
     /// Source setCustom: Custom is chosen (from the level drawn, or the

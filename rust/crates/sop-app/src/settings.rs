@@ -64,6 +64,7 @@ pub enum Row {
     Tunnels,
     CarHandling,
     CrashSlowMo,
+    TouchDrive,
     // Graphics page, Source Display order.
     /// Source 'Graphics' (Auto/Ultra/.../Custom).
     Quality,
@@ -87,6 +88,12 @@ pub const ORDER: [Row; 7] = [
     Row::CarHandling,
     Row::CrashSlowMo,
 ];
+const TOUCH_ORDER: [Row; 8] = {
+    let mut rows = [Row::TouchDrive; 8];
+    let mut i = 0;
+    while i < ORDER.len() { rows[i] = ORDER[i]; i += 1; }
+    rows
+};
 pub const GRAPHICS_ORDER: [Row; 6] = [
     Row::Quality,
     Row::Glow,
@@ -125,6 +132,7 @@ pub enum Edit {
     Tunnels(sop_core::source_cutaway::Mode),
     View(SourceView),
     CrashSlowMo(bool),
+    TouchDrive(bool),
     MotionBlur(bool),
     Minimap(bool),
     /// Source setCustom({ post }).
@@ -308,6 +316,7 @@ struct DisplayKey {
     selected: u8,
 }
 pub struct Panel {
+    touch_drive: Option<bool>,
     factor_entry:Option<FactorEntry>,
     lang: Lang,
     open: bool,
@@ -320,6 +329,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            touch_drive: None,
             factor_entry:None,
             lang: Lang::En,
             open: false,
@@ -362,6 +372,21 @@ fn order(page: Page) -> &'static [Row] {
     }
 }
 impl Panel {
+    /// Called only on touch-capable hosts. Appending the row preserves all
+    /// existing menu indices and the non-touch keyboard wrap order.
+    pub fn expose_touch_drive(&mut self, stick: bool) {
+        if self.touch_drive != Some(stick) {
+            self.touch_drive = Some(stick);
+            self.cache = None;
+        }
+    }
+    fn order(&self) -> &'static [Row] {
+        if self.page == Page::Main && self.touch_drive.is_some() {
+            &TOUCH_ORDER
+        } else {
+            order(self.page)
+        }
+    }
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -369,17 +394,17 @@ impl Panel {
         self.page
     }
     pub fn selected(&self) -> Row {
-        order(self.page)[usize::from(self.selected)]
+        self.order()[usize::from(self.selected)]
     }
     /// Shortcuts are hit only on the exact footer written by this panel.
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
         (self.open&&self.cache.is_some()&&(row==MESSAGE_ROW+2)).then(||self.lines[row].as_str())
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
-        (self.open&&self.cache.is_some()).then_some(row.checked_sub(FIRST_ROW)?).filter(|i|*i<order(self.page).len())
+        (self.open&&self.cache.is_some()).then_some(row.checked_sub(FIRST_ROW)?).filter(|i|*i<self.order().len())
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
-        if !self.open||item>=order(self.page).len()||usize::from(self.selected)==item{return false;}
+        if !self.open||item>=self.order().len()||usize::from(self.selected)==item{return false;}
         self.factor_entry=None;self.selected=item as u8; self.cache=None; true
     }
     pub fn revision(&self) -> u64 {
@@ -446,9 +471,9 @@ impl Panel {
         let step: i8 = match key {
             Key::Up | Key::Down => {
                 self.selected = if key == Key::Down {
-                    (self.selected + 1) % order(self.page).len() as u8
+                    (self.selected + 1) % self.order().len() as u8
                 } else {
-                    (self.selected + order(self.page).len() as u8 - 1) % order(self.page).len() as u8
+                    (self.selected + self.order().len() as u8 - 1) % self.order().len() as u8
                 };
                 return Action::Consumed;
             }
@@ -543,6 +568,8 @@ impl Panel {
                 })
             }
             Row::Water => on_off(g.water,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Water(on))),
+            Row::TouchDrive => on_off(self.touch_drive.unwrap_or(false), -step)
+                .map_or(Action::Consumed, |stick| Action::Edit(Edit::TouchDrive(stick))),
             Row::CrashSlowMo => on_off(s.crash_slow_mo, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::CrashSlowMo(on))),
             Row::MotionBlur => on_off(s.motion_blur, step)
@@ -581,8 +608,8 @@ impl Panel {
         };
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
-        for (i, row) in order(self.page).iter().enumerate() {
-            let (label, value) = cell(*row, snapshot);
+        for (i, row) in self.order().iter().enumerate() {
+            let (label, value) = cell(*row, snapshot, self.touch_drive);
             let line = &mut self.lines[FIRST_ROW + i];
             line.push_str(if i == usize::from(self.selected) {
                 " - "
@@ -620,18 +647,18 @@ impl Panel {
             Page::Quality=>"DISPLAY - GRAPHICS LEVELS",
         };
         Items {
-            row_count:order(self.page).len(),
+            row_count:self.order().len(),
             page: self.page,
             title: [t(TITLE[0]), t(title)],
             rows: std::array::from_fn(|i| {
-                let row = order(self.page).get(i).copied().unwrap_or(Row::RoofBack);
-                let (label, value) = cell(row, snapshot);
+                let row = self.order().get(i).copied().unwrap_or(Row::RoofBack);
+                let (label, value) = cell(row, snapshot, self.touch_drive);
                 Item {
                     row,
                     label: t(label),
                     value: t(value),
-                    selected: i<order(self.page).len()&&i == usize::from(self.selected),
-                    editable: i<order(self.page).len()&&editable(row, snapshot),
+                    selected: i<self.order().len()&&i == usize::from(self.selected),
+                    editable: i<self.order().len()&&editable(row, snapshot),
                 }
             }),
             message: t(message(self.selected(), snapshot)),
@@ -687,7 +714,7 @@ pub fn choice_label(g: Graphics) -> &'static str {
     }
 }
 /// English label and value keys for one row.
-fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
+fn cell(row: Row, s: Snapshot, touch: Option<bool>) -> (&'static str, &'static str) {
     let on = |v: bool| if v { "On" } else { "Off" };
     let g = s.graphics;
     match row {
@@ -737,6 +764,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::ShadowBack=>("Back","Enter"),
         Row::Minimap => ("Minimap", on(s.minimap)),
         Row::Tunnels=>("Tunnels",match s.tunnel_view{sop_core::source_cutaway::Mode::Normal=>"Usual view",sop_core::source_cutaway::Mode::Wide=>"Wider view",sop_core::source_cutaway::Mode::Full=>"Whole tunnel"}),
+        Row::TouchDrive => ("Driving", if touch == Some(true) { "Stick only" } else { "Stick and pedals" }),
         Row::CarHandling => ("Car handling", "Physical"),
         Row::CrashSlowMo => ("Crash slow motion", on(s.crash_slow_mo)),
         Row::Glow => ("Glow round bright lights", on(g.glow)),
@@ -806,6 +834,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
+        Row::TouchDrive => true,
         Row::CarHandling => false,
         Row::CrashSlowMo => s.supports.crash_camera,
     }
@@ -816,6 +845,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
     let custom = "CHANGING THIS CHOOSES CUSTOM GRAPHICS";
     let fixed = "SET FOR THIS RUN BY A LAUNCH OPTION";
     match selected {
+        Row::TouchDrive => "STICK ONLY - PULL BACK TO BRAKE, LET GO TO COAST",
         Row::CameraView if !s.view_available => "CAMERA CANNOT CHANGE RIGHT NOW",
         Row::FirstPerson if s.supports.first_person => {
             "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA"
@@ -954,6 +984,10 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE"=>"KOLIK TUNELU VIDÍTE SHORA",
         "On" => "Zapnutý",
         "Off" => "Vypnutý",
+        "Driving" => "Řízení",
+        "Stick only" => "Jen páka",
+        "Stick and pedals" => "Páka a pedály",
+        "STICK ONLY - PULL BACK TO BRAKE, LET GO TO COAST" => "JEN PÁKA - TAHEM ZPĚT BRZDÍŠ, PUSŤ PRO DOJEZD",
         "Car handling" => "Jízdní model",
         "Physical" => "Fyzikální",
         "Crash slow motion" => "Zpomalení při nehodě",

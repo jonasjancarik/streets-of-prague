@@ -27,6 +27,7 @@ struct Finger {
 #[derive(Default)]
 pub(super) struct State {
     enabled: bool,
+    assist: bool,
     published: Option<Surface>,
     fingers: [Option<Finger>; 16],
     origin: Option<Point>,
@@ -38,6 +39,7 @@ impl State {
     }
     pub(super) fn cancel(&mut self) {
         self.published = None;
+        self.assist = false;
         self.fingers.fill(None);
         self.origin = None;
         self.push = [0.; 2];
@@ -77,6 +79,9 @@ impl State {
             let Some(i) = self.fingers.iter().position(Option::is_none) else {
                 return true;
             };
+            if target == Target::Toggle {
+                self.assist = !self.assist;
+            }
             if target == Target::Stick {
                 if self.origin.is_some() {
                     return true;
@@ -112,7 +117,7 @@ impl State {
                         -1 => down[1] = true,
                         _ => {}
                     },
-                    Target::Stick => {}
+                    Target::Stick | Target::Toggle => {}
                 }
             }
         }
@@ -125,8 +130,31 @@ impl State {
             y: self.push[1],
             pedal: gas as u8 as f64 - brake as u8 as f64,
             brake: hand,
-            stick_only: false,
+            stick_only: self.published.is_some_and(|s| s.layout.stick_only),
         }
+    }
+    fn merge(
+        &self,
+        controls: sop_core::driving::Controls,
+        heading: f64,
+        forward: f64,
+    ) -> sop_core::driving::Controls {
+        let Some(s) = self.published else {
+            return controls;
+        };
+        let mut raw = self.raw();
+        let air = raw.stick_only && s.seat == Seat::Aircraft;
+        if air {
+            raw.stick_only = false;
+        }
+        let mut merged = raw.merge(controls, s.layout.pedals, heading, forward);
+        // Only a live touch aim supplies helicopter power. A gamepad aim
+        // falling through the dead zone must keep its own pedals.
+        if air && let Some(a) = raw.merge(Default::default(), false, 0., 0.).aim {
+            merged.throttle = a.mag;
+        }
+        merged.run |= self.assist;
+        merged
     }
     pub(super) fn draw(
         &mut self,
@@ -144,6 +172,8 @@ impl State {
             gas,
             brake,
             hand,
+            assist: self.assist,
+            aircraft: s.seat == Seat::Aircraft,
             cs,
         };
         if r.street_touch(p) {
@@ -156,6 +186,7 @@ impl State {
         let raw = self.raw();
         serde_json::json!({"visible":self.published.is_some(),"contacts":self.fingers.iter().flatten().count(),
             "stick":self.push,"pedal":raw.pedal,"handbrake":raw.brake,
+            "stick_only":raw.stick_only,"assist":self.assist,
             "scale":self.published.map(|s|s.layout.scale),"hardware_qualified":false})
     }
 }
@@ -192,14 +223,16 @@ impl App {
         };
         let w = self.window.as_ref()?;
         let size = w.inner_size();
-        Some(Surface {
-            seat,
-            layout: Layout::new(
-                [size.width, size.height],
-                w.scale_factor(),
-                seat != Seat::Street,
-            )?,
-        })
+        let layout = Layout::new(
+            [size.width, size.height],
+            w.scale_factor(),
+            seat != Seat::Street,
+        )?;
+        let layout = match seat {
+            Seat::Car(_) | Seat::Aircraft => layout.vehicle(self.audio_preferences.touch_stick()),
+            _ => layout,
+        };
+        Some(Surface { seat, layout })
     }
     pub(super) fn touch_overlay(&self) -> Option<Surface> {
         if self.street_touch.enabled {
@@ -209,20 +242,21 @@ impl App {
         }
     }
     pub(super) fn merge_street_touch(&mut self) {
-        if !self.street_touch.held() {
+        if !self.street_touch.held() && !self.street_touch.assist {
             return;
         }
         self.street_touch.sync(self.touch_surface());
-        if let Some(s) = self.street_touch.published {
+        if self.street_touch.published.is_some() {
             let car = &self.game.car;
             let forward = car.vx * car.h.cos() + car.vy * car.h.sin();
-            self.input = self
-                .street_touch
-                .raw()
-                .merge(self.input, s.layout.pedals, car.h, forward);
+            self.input = self.street_touch.merge(self.input, car.h, forward);
         }
     }
     pub(super) fn street_touch_event(&mut self, id: u64, phase: Phase, at: Point) -> bool {
+        if matches!(phase, Phase::Start) {
+            self.settings_panel
+                .expose_touch_drive(self.audio_preferences.touch_stick());
+        }
         let surface = self.touch_surface();
         let before = self.street_touch.held();
         self.street_touch.sync(surface);
@@ -287,6 +321,44 @@ mod tests {
             published: Some(Surface { layout, seat }),
             ..Default::default()
         }
+    }
+    #[test]
+    fn one_hand_uses_actual_forward_speed_and_ignores_hidden_pedals() {
+        let mut s = ready(Seat::Car(27), 1.);
+        let bank = s.published.as_mut().unwrap();
+        bank.layout = bank.layout.vehicle(true);
+        assert!(!s.update(4, Phase::Start, [910., 517.]));
+        assert!(s.update(1, Phase::Start, [96., 496.]));
+        let forward = s.merge(Default::default(), 0., 1.);
+        assert_eq!(forward.throttle, 1.);
+        let backing = s.merge(Default::default(), 0., -0.31);
+        assert_eq!(backing.throttle, -1.);
+        assert_eq!(
+            backing.aim.unwrap().h,
+            forward.aim.unwrap().h + std::f64::consts::PI
+        );
+        s.update(1, Phase::Move, [48., 544.]);
+        assert_eq!(s.merge(Default::default(), 0., 2.).throttle, -1.);
+        s.update(1, Phase::End, [0.; 2]);
+        assert_eq!(s.merge(Default::default(), 0., 2.).throttle, 0.);
+        s.published.as_mut().unwrap().seat = Seat::Aircraft;
+        assert!(s.update(7, Phase::Start, [48., 544.]));
+        assert_eq!(s.merge(Default::default(), 0., -4.).throttle, 1.);
+        assert!(s.update(8, Phase::Start, [905., 610.]));
+        assert!(s.merge(Default::default(), 0., 0.).handbrake);
+    }
+    #[test]
+    fn assist_is_one_toggle_per_press_and_cannot_follow_a_different_car() {
+        let mut s = ready(Seat::Car(55), 1.);
+        let bank = s.published.as_mut().unwrap();
+        bank.layout = bank.layout.vehicle(false);
+        for phase in [Phase::Start, Phase::Move, Phase::End] {
+            assert!(s.update(1, phase, [100., 443.]));
+            assert!(s.merge(Default::default(), 0., 3.).run);
+        }
+        assert!(!s.held());
+        s.sync(ready(Seat::Car(56), 1.).published);
+        assert!(!s.assist);
     }
     #[test]
     fn floating_origin_source_dead_zone_saturation_and_cancel() {
