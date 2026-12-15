@@ -749,7 +749,10 @@ impl NativeMotionBridge {
             return Err(Error::Limit);
         }
         for index in 0..host.external_count() {
-            let key = host.external_key(index).ok_or(Error::Ownership)?;
+            // main.ts builds both carHash and the emergency list in
+            // Police / Fire / Medical order. Physical contact iteration
+            // keeps its own external_key order later in this tick.
+            let key = host.crowd_responder_key(index).ok_or(Error::Ownership)?;
             let Key::City(id) = key else {
                 return Err(Error::Ownership);
             };

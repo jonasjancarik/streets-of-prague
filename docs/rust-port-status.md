@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R599 Restore pavement driving and responder order in the traffic snapshot (15 Dec 2026)
+
+Native now gathers current pavement cars once after the last pre-Traffic crowd changes. Ordinary pavement walkers and held queues use the Source open 12 m square, with carriageway queues always present. One ordered pass replaces queue-by-crowd searches. The snapshot keeps full identities, support and contact ownership. A compact membership filter skips impossible duplicate comparisons and checks every possible match by full ID, including large parked namespaces.
+
+Restored main.ts crew, inspector and service-car order for traffic queries. The police.ts chasing predicate also excludes roadblock vehicles from emergency yielding and search participation without removing bodies, lights or contacts. Strict checks, 64 focused host tests and 76 bridge-suite tests passed (overlapping suites, 1 separate timetable case ignored). Pending ordinary pavement departure, queue and mixed-response journeys, measured timing and promotion. No gate changed.
+
 ## R598 Keep departing drivers visible in a crowded street (15 Dec 2026)
 
 Source rocketbox.ts gives a driver the full avatar radius during the door animation, protects an active exit when responders arrive and retains reservations through the whole offer pass. Native now follows the live seat interval and then returns the same donor to civilian priority. Priority displacement uses height, ordinary waits use horizontal distance. The draw pass reuses the final funded selection per person, including after a credit retry. No movement or contact changes.

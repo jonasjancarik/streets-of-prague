@@ -4822,7 +4822,6 @@ impl App {
         }
         drop(subphase);
         let subphase = crate::native_cpu_phase("city_people");
-        if !tail_resume&&self.options.stop_waiting&&let Some(c)=&mut self.city_crowd{c.waiting_traffic_snapshot(&world,traffic);}
         if !tail_resume&&initialized&&self.options.fire_brigade {
             let mut refuse_people=self.refuse.owner.as_deref_mut().map(|owner|native_refuse::People{owner,world:&world});
             let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
@@ -4838,17 +4837,21 @@ impl App {
             if cannon_resume{self.fire.cannon_credit=None;self.city_continuation=None;}
         }
         let mut refuse_people=self.refuse.owner.as_deref_mut().map(|owner|native_refuse::People{owner,world:&world});
+        if !tail_resume && let Some(crowd) = &mut self.city_crowd {
+            crowd.gather_traffic_people(&world, traffic);
+        }
         let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
         // The original Traffic frame already consumed this snapshot. Contact
         // continuation must not rebuild any earlier actor phase.
         let people=if tail_resume{self.police.people_snapshot.as_slice()}else if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;
+        // main.ts hash order after civilians and officers. Keep ties in Source order.
+        if let Some(fire)=&self.fire.owner{for f in fire.crew(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=f.id()),"Fire actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:f.id(),x:f.policy.point[0],y:f.policy.point[1],height:f.support.height,vx:f.policy.velocity[0],vy:f.policy.velocity[1]});}}
+        if let Some(medical)=&self.medical.owner{for m in medical.crew(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=m.id()),"medical actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:m.id(),x:m.policy.point[0],y:m.policy.point[1],height:m.support.height,vx:m.policy.velocity[0],vy:m.policy.velocity[1]});}}
+        if let Some(refuse)=&refuse_people{for p in refuse.owner.people(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|other|other.id!=p.id),"Refuse actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:p.id,x:p.policy.point[0],y:p.policy.point[1],height:None,vx:p.policy.velocity[0],vy:p.policy.velocity[1]});}}
         if let Some(i)=&self.police.inspector&&let (Some(id),Some(p))=(i.id(),i.core.person.as_ref()){
             anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=id),"inspector actual snapshot identity/capacity");
             self.police.people_snapshot.push(native_traffic::PersonObstacle{id,x:p.point[0],y:p.point[1],height:i.support.height,vx:p.velocity[0],vy:p.velocity[1]});
         }
-        if let Some(medical)=&self.medical.owner{for m in medical.crew(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=m.id()),"medical actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:m.id(),x:m.policy.point[0],y:m.policy.point[1],height:m.support.height,vx:m.policy.velocity[0],vy:m.policy.velocity[1]});}}
-        if let Some(fire)=&self.fire.owner{for f in fire.crew(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=f.id()),"Fire actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:f.id(),x:f.policy.point[0],y:f.policy.point[1],height:f.support.height,vx:f.policy.velocity[0],vy:f.policy.velocity[1]});}}
-        if let Some(refuse)=&refuse_people{for p in refuse.owner.people(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|other|other.id!=p.id),"Refuse actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:p.id,x:p.policy.point[0],y:p.policy.point[1],height:None,vx:p.policy.velocity[0],vy:p.policy.velocity[1]});}}
         self.police.people_snapshot.as_slice()}else{civilian_people};
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
         let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,centre,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};

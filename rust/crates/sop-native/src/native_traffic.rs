@@ -264,6 +264,37 @@ pub struct PersonObstacle {
     pub vx: f64,
     pub vy: f64,
 }
+// Fast negative membership for this tick only. The first 4096 slots
+// cover the normal service and crowd pools. Larger namespaces alias here,
+// so positives always require a full slot and generation comparison.
+struct PersonSlots([u64; 64]);
+
+impl PersonSlots {
+    fn contains(&self, people: &[PersonObstacle], id: CityActorId) -> bool {
+        let slot = id.slot() as usize;
+        self.0[(slot / 64) % 64] & (1u64 << (slot % 64)) != 0
+            && people.iter().any(|p| p.id == id)
+    }
+
+    fn validate(ids: &CityIds, people: &[PersonObstacle]) -> Result<Self, NetworkError> {
+        let mut seen = Self([0; 64]);
+        for (i, p) in people.iter().enumerate() {
+            // is_live checks slot range and generation under the same lock.
+            if !ids.is_live(p.id) {
+                return Err(NetworkError::Limit("native crowd shared identity slots"));
+            }
+            if ![p.x, p.y, p.vx, p.vy].into_iter().all(f64::is_finite)
+                || p.height.is_some_and(|v| !v.is_finite())
+                || seen.contains(&people[..i], p.id)
+            {
+                return Err(NetworkError::Invalid("native crowd snapshot"));
+            }
+            let slot = p.id.slot() as usize;
+            seen.0[(slot / 64) % 64] |= 1u64 << (slot % 64);
+        }
+        Ok(seen)
+    }
+}
 /// A bounded Copy snapshot derived from one genuinely owned city vehicle.
 /// Source motion holds/ownership remain with NativeMotion, never with this copy.
 #[derive(Clone, Copy)]
@@ -1734,18 +1765,8 @@ impl NativeTraffic {
         if people.len() > self.people.capacity() {
             return Err(NetworkError::Limit("native crowd snapshot"));
         }
-        for (i, p) in people.iter().enumerate() {
-            if p.id.slot() as usize >= self.ids.namespace_capacity() || !self.ids.is_live(p.id) {
-                return Err(NetworkError::Limit("native crowd shared identity slots"));
-            }
-            if ![p.x, p.y, p.vx, p.vy].into_iter().all(f64::is_finite)
-                || p.height.is_some_and(|v| !v.is_finite())
-                || people[..i].iter().any(|o| o.id == p.id)
-            {
-                return Err(NetworkError::Invalid("native crowd snapshot"));
-            }
-            self.people.push(*p);
-        }
+        let people_slots = PersonSlots::validate(&self.ids, people)?;
+        self.people.extend_from_slice(people);
         for body in bodies.into_iter().chain(
             hosts
                 .into_iter()
@@ -1783,14 +1804,9 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Invalid("duplicate traffic/loose ownership"));
         }
-        if self.people.iter().any(|p| {
-            self.external_mask.contains(&p.id)
-                || self
-                    .traffic
-                    .agents()
-                    .iter()
-                    .any(|a| a.vehicle().id() == p.id)
-        }) {
+        if self.external_mask.iter().copied().chain(
+            self.traffic.agents().iter().map(|a| a.vehicle().id())
+        ).any(|id| people_slots.contains(people, id)) {
             return Err(NetworkError::Invalid("duplicate person/car city ownership"));
         }
         let result = self.advance(graph, world, frame, random, ready, defer_extract, hosts);
@@ -2532,6 +2548,32 @@ mod r2_mover_tests {
         assert_eq!(world.bounds.get(), None);
     }
 
+    #[test]
+    fn person_slots_preserve_generations_large_namespaces_and_duplicate_errors() {
+        let graph = DriveGraph::default();
+        let ids = CityIds::new_with_crowd_pool(graph.budget(), 4096, 8).unwrap();
+        let crowd = ids.crowd_pool().unwrap();
+        let a = ids.allocate().unwrap();
+        let b = crowd.allocate().unwrap();
+        assert_eq!(a.id().slot() + 4096, b.id().slot());
+        let row = |id| PersonObstacle { id, x: 1., y: 2., height: None, vx: 0., vy: 0. };
+        let first = row(a.id());
+        let second = row(b.id());
+        let one = PersonSlots::validate(&ids, &[first]).unwrap();
+        assert!(!one.contains(&[first], second.id));
+        let pair = [first, second];
+        let both = PersonSlots::validate(&ids, &pair).unwrap();
+        assert!(both.contains(&pair, first.id) && both.contains(&pair, second.id));
+        assert!(matches!(PersonSlots::validate(&ids, &[first, second, first]),
+            Err(NetworkError::Invalid("native crowd snapshot"))));
+        drop(a);
+        let fresh = ids.allocate().unwrap();
+        assert_eq!(fresh.id().slot(), first.id.slot());
+        assert!(!both.contains(&pair, fresh.id()));
+        assert!(matches!(PersonSlots::validate(&ids, &pair),
+            Err(NetworkError::Limit("native crowd shared identity slots"))));
+        assert!(PersonSlots::validate(&ids, &[row(fresh.id()), second]).is_ok());
+    }
     #[test]
     fn rolling_rigid_owner_never_falls_between_snapshot_lists() {
         for active in [false,true] {

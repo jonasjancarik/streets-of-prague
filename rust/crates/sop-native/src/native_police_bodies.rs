@@ -182,10 +182,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
         if let Some(i)=self.medical_index(key){let p=&self.medical.as_deref().unwrap().rigs()[i].policy;return !p.wrecked&&p.phase==sop_core::ambulance::Phase::Go;}
         self.index(key).map_or_else(
             || self.base.external_emergency(key),
-            |i| {
-                let c = &self.cars()[i];
-                !c.calm && !c.wrecked && self.police.as_ref().is_some_and(|p| p.wanted.heat() > 0.)
-            },
+            |i| self.cars()[i].chasing(),
         )
     }
     fn road_peer_owned(&self,key:Key,primary:&CityIds)->bool{

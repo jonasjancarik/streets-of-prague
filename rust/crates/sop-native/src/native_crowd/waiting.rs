@@ -18,24 +18,37 @@ pub(crate) struct Person {
     pub pace: f64,
 }
 impl NativeCrowd {
-    pub(crate) fn waiting_traffic_snapshot(
-        &mut self,
-        world: &impl Ground,
-        traffic: &NativeTraffic,
-    ) {
-        self.people.retain(|p| {
-            let held = self
-                .core
-                .people()
-                .iter()
-                .any(|a| a.id() == p.id && a.person().state == crowd::State::Hold);
-            !held
-                || world.road_at(p.x, p.y) != Some(false)
-                || traffic.agents().iter().any(|a| {
-                    a.on_pavement()
-                        && (a.vehicle().car.x - p.x).abs() < 12.
-                        && (a.vehicle().car.y - p.y).abs() < 12.
-                })
+    /// Source main.ts gathers kerb agents once after Cannon and before
+    /// Traffic. Borrow the current cars only for this pass. A contact resume
+    /// must keep the original snapshot, even after a departure or handback.
+    pub(crate) fn gather_traffic_people(&mut self, world: &impl Ground, traffic: &NativeTraffic) {
+        let agents = traffic.agents();
+        // NativeTraffic::new limits the roster to 1024. No per-tick heap or
+        // repeated scans of the whole Traffic roster for pavement walkers.
+        let mut kerb = [0u16; 1024];
+        let mut count = 0;
+        for (i, a) in agents.iter().enumerate() {
+            if a.on_pavement() {
+                kerb[count] = i as u16;
+                count += 1;
+            }
+        }
+        self.gather_kerb_people(world, kerb[..count].iter().map(|&i| {
+            let car = &agents[usize::from(i)].vehicle().car;
+            [car.x, car.y]
+        }));
+    }
+
+    fn gather_kerb_people(&mut self, world: &impl Ground, cars: impl Iterator<Item = [f64; 2]> + Clone) {
+        self.rebuild_people_where(|p| {
+            match p.state {
+                crowd::State::Walk if p.edge.side() != 0. => {}
+                crowd::State::Hold if world.road_at(p.x, p.y) != Some(true) => {}
+                _ => return true,
+            }
+            // Traffic.pavementNear uses an open square, including corners
+            // outside a twelve-metre circle. The coordinates are car centres.
+            cars.clone().any(|[x, y]| (x - p.x).abs() < 12. && (y - p.y).abs() < 12.)
         });
     }
 
@@ -222,6 +235,43 @@ mod tests {
             Some(false)
         }
     }
+    #[test]
+    fn pavement_walkers_and_queues_follow_live_kerb_cars_in_crowd_order() {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"road","u":"a","v":"b","pts":[[0,0],[100,0]],"hw":"residential","width":6},
+            {"id":"path","u":"c","v":"d","pts":[[0,30],[100,30]],"hw":"footway","width":4}
+        ])).unwrap()).unwrap();
+        let ids = CityIds::new(graph.budget(), 16).unwrap();
+        let mut c = NativeCrowd::new_with_capacity(&graph, ids, 3, 8).unwrap();
+        let mut order = Vec::new();
+        for point in [[20., 0.], [40., 30.], [70., 0.]] {
+            c.prepare_first(&graph, &Clear, point, Wardrobe::default(), &mut || 0.4).unwrap();
+            order.push(c.admit(&Clear, &mut |_| true).unwrap().unwrap());
+        }
+        let visible = |c: &NativeCrowd| c.pre_traffic().iter().map(|p| p.id).collect::<Vec<_>>();
+        let [x, y] = c.waiting_person(order[0]).unwrap().point;
+        let [a, b] = c.waiting_person(order[2]).unwrap().point;
+        assert!(c.waiting_hold(order[2], crowd::Hold {
+            key: crowd::HoldKey::ORDINARY, serial: 7, x: a, y: b, heading: 0.
+        }, false).unwrap());
+        c.gather_kerb_people(&Clear, [[x + 12., y], [a, b - 12.]].into_iter());
+        assert_eq!(visible(&c), [order[1]]);
+        c.gather_kerb_people(&Clear, [[a, b], [x - 11.99, y + 11.99]].into_iter());
+        assert_eq!(visible(&c), order);
+        c.gather_kerb_people(&Clear, std::iter::empty());
+        assert_eq!(visible(&c), [order[1]]);
+        struct Road;
+        impl Ground for Road {
+            fn height(&self, _: f64, _: f64) -> f64 { 0. }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn road_at(&self, _: f64, _: f64) -> Option<bool> { Some(true) }
+        }
+        c.gather_kerb_people(&Road, std::iter::empty());
+        assert_eq!(visible(&c), [order[1], order[2]]);
+        assert_eq!(c.contact_people().map(|p|p.0).collect::<Vec<_>>(), order);
+    }
+
     #[test]
     fn queue_uses_shared_lease_retirement_and_retained_source_alighter() {
         let f: serde_json::Value =

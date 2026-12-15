@@ -1028,12 +1028,15 @@ impl NativeCrowd {
         Ok(())
     }
     fn rebuild_people(&mut self) {
+        self.rebuild_people_where(|p| p.state != crowd::State::Walk || p.edge.side() == 0.);
+    }
+    fn rebuild_people_where(&mut self, include: impl Fn(&Person) -> bool) {
         self.people.clear();
         for (i, actor) in self.core.people().iter().enumerate() {
             let p = actor.person();
-            if p.state == crowd::State::Walk && p.edge.side() != 0. { continue; }
-            let held = self.held[i];
             if self.source_coverage.is_some() && p.support.height.is_none() { continue; }
+            if !include(p) { continue; }
+            let held = self.held[i];
             self.people.push(PersonObstacle {
                 id: actor.id(), x: p.x, y: p.y, height: p.support.height,
                 vx: if held { 0. } else { p.vx },

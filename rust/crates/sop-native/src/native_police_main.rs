@@ -994,7 +994,7 @@ impl App {
         let sources=&mut bank.rows;
         sources.clear();
         if let Some(owner) = &self.police.owner {
-            for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()) {
+            for c in owner.cars().iter().filter(|c| c.chasing()) {
                 let car = &c.vehicle.car;
                 sources.push(audio::SirenInput {
                     key: c.vehicle.id().encoded(),

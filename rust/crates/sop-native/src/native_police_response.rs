@@ -602,7 +602,7 @@ impl State {
             let mut order = [None; MAX_CARS];
             let mut len = 0;
             for c in &mut self.cars {
-                if !c.calm && !c.wrecked && c.block.is_none() && c.crew && !c.halt {
+                if c.chasing() && c.crew && !c.halt {
                     // Wanted trimmed the SAME active chase set to response.chasers
                     // before this retained prefix. Calm/old roadblock cars remain
                     // general owners, but never participate in this Source cut set.

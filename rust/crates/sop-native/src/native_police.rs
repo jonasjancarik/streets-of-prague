@@ -148,6 +148,11 @@ pub struct Chase {
     pub transform: Transform,
 }
 impl Chase {
+    /// police.ts chasing is narrower than lit. A stationary block still
+    /// occupies the street but does not ask Traffic to yield to a pursuit.
+    pub(crate) fn chasing(&self) -> bool {
+        !self.calm && !self.wrecked && self.block.is_none()
+    }
     pub fn driven(&self) -> bool {
         !self.block_loose && self.vehicle.car.service_driven(self.wrecked)
     }
@@ -1362,7 +1367,7 @@ impl State {
         let want = response.chasers;
         let mut chasing=early.chasing;
         if early.stage==EarlyStage::Enlist{
-        chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()).count();
+        chasing = self.cars.iter().filter(|c| c.chasing()).count();
         chasing = self.enlist_patrols(traffic, frame.environment.world(), policy.goal.point,
             before_patrol_spawn, chasing, want)?;
         early.chasing=chasing;early.want=want;early.stage=EarlyStage::Send;
@@ -1399,7 +1404,7 @@ impl State {
         }
         for _ in want..chasing{
             let mut selected=None;let mut far=f64::NEG_INFINITY;
-            for (i,c) in self.cars.iter().enumerate(){if !c.wrecked&&!c.calm&&c.block.is_none(){let distance=distance([c.vehicle.car.x,c.vehicle.car.y],policy.goal.point);if distance>far{far=distance;selected=Some(i);}}}
+            for (i,c) in self.cars.iter().enumerate(){if c.chasing(){let distance=distance([c.vehicle.car.x,c.vehicle.car.y],policy.goal.point);if distance>far{far=distance;selected=Some(i);}}}
             if let Some(index)=selected{self.cars[index].calm=true;}
         }
         self.response_credit=Some(response::Prefix::new(frame.epoch,frame.stamp,frame.dt,frame.target,policy,frame.guns,frame.conditions));
@@ -1432,7 +1437,7 @@ impl State {
             let index=credit.index;
             if !credit.prepared{
             let mut goal = policy.goal;
-            if self.search.active() && !self.cars[index].wrecked && !self.cars[index].calm {
+            if self.search.active() && self.cars[index].chasing() {
                 let mut historical = [[0.; 2]; MAX_CARS];
                 let others:&mut [Point]=if let Some(source)=&mut self.source_storage{source.points.resize(self.cars.len(),[0.;2]);&mut source.points}else{&mut historical};
                 let mut used = 0;
@@ -1443,7 +1448,7 @@ impl State {
                 ];
                 let known = self.wanted.known().unwrap_or(frame.target.point);
                 for (j, c) in self.cars.iter().enumerate() {
-                    if j == index || c.calm || c.wrecked {
+                    if j == index || !c.chasing() {
                         continue;
                     }
                     if let Some(l) = c.look.as_ref().filter(|l| self.search.same(l)) {
@@ -1585,7 +1590,7 @@ impl State {
             }
             if full{
                 let c=&mut self.cars[index];
-                if !c.calm&&!c.wrecked&&c.block.is_none(){
+                if c.chasing(){
                     let point=[c.vehicle.car.x,c.vehicle.car.y];
                     let from=c.vehicle.support.height.ok_or(NetworkError::Invalid("Source car shot current support"))?;
                     let result=police::car_shot(&mut c.reload,police::CarShotFrame{
@@ -2794,6 +2799,22 @@ mod arrival_retirement_tests {
         let id = vehicle.id();
         assert_eq!((id.generation(), id.slot()), (1, 41));
         state.enlist(vehicle, &Pavement).unwrap();
+        let mut game = sop_core::play::Game::default();
+        let key = native_motion::Key::City(id);
+        for (calm, wrecked, block, emergency) in [
+            (false, false, true, false), (true, false, false, false),
+            (false, true, false, false), (false, false, false, true),
+        ] {
+            let car = &mut state.cars[0];
+            car.calm = calm;
+            car.wrecked = wrecked;
+            car.block = block.then_some(police::roadblock::Key { epoch: 1, serial: 1 });
+            let host = Bodies::new(&mut game, &mut state).unwrap();
+            assert_eq!(host.external_emergency(key), emergency);
+            assert_eq!(host.crowd_responder_key(0), Some(key));
+            assert_eq!(host.external_key(0), Some(key));
+            assert!(host.body(key).is_some());
+        }
         assert!(!state.retired_before_contacts(id));
         // Capacity refusal must not drop a chassis or create a retirement.
         while state.events.len() < state.events.capacity() {
