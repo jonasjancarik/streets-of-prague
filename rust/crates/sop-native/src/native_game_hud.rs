@@ -144,6 +144,25 @@ pub enum Save {
     Unavailable,
 }
 impl Save {
+    pub(crate) fn label(self, cs: bool) -> &'static str {
+        let t = |en, cz| if cs { cz } else { en };
+        match self {
+            Save::Ready => t("F5 SAVE", "F5 ULOŽIT"),
+            Save::Disabled => t("SAVING OFF", "UKLÁDÁNÍ VYPNUTÉ"),
+            Save::Resumed => t("RESUMED   F5 SAVE", "HRA NAČTENA   F5 ULOŽIT"),
+            Save::Queued => t("SAVE QUEUED", "ULOŽENÍ ČEKÁ"),
+            Save::FinishingExit => t("FINISHING SAVE   ESC CANCEL", "UKLÁDÁM   ESC ZRUŠIT ODCHOD"),
+            Save::ExitCancelled => t("EXIT CANCELLED   F5 SAVE", "ODCHOD ZRUŠEN   F5 ULOŽIT"),
+            Save::Saving => t("SAVING...", "UKLÁDÁNÍ..."),
+            Save::Saved => t("SAVED   F5 SAVE AGAIN", "ULOŽENO   F5 ZNOVU ULOŽIT"),
+            Save::Failed => t(
+                "SAVE FAILED   F5 RETRY",
+                "ULOŽENÍ SELHALO   F5 ZKUSIT ZNOVU",
+            ),
+            Save::StorageFull => t("STORAGE FULL   F5 RETRY", "PLNÉ ÚLOŽIŠTĚ   F5 ZKUSIT ZNOVU"),
+            Save::Unavailable => t("SAVE STATUS UNAVAILABLE", "STAV ULOŽENÍ NEDOSTUPNÝ"),
+        }
+    }
     pub fn from_message(message: &str) -> Self {
         match message {
             "F5 SAVE" => Self::Ready,
@@ -888,22 +907,7 @@ impl State {
         if let Some(hp) = k.hp {
             write!(self.lines[5], "   {} {hp}%", t("HP", "ZDRAVÍ")).unwrap();
         }
-        self.lines[6].push_str(match k.save {
-            Save::Ready => t("F5 SAVE", "F5 ULOŽIT"),
-            Save::Disabled => t("SAVING OFF", "UKLÁDÁNÍ VYPNUTÉ"),
-            Save::Resumed => t("RESUMED   F5 SAVE", "HRA NAČTENA   F5 ULOŽIT"),
-            Save::Queued => t("SAVE QUEUED", "ULOŽENÍ ČEKÁ"),
-            Save::FinishingExit => t("FINISHING SAVE   ESC CANCEL", "UKLÁDÁM   ESC ZRUŠIT ODCHOD"),
-            Save::ExitCancelled => t("EXIT CANCELLED   F5 SAVE", "ODCHOD ZRUŠEN   F5 ULOŽIT"),
-            Save::Saving => t("SAVING...", "UKLÁDÁNÍ..."),
-            Save::Saved => t("SAVED   F5 SAVE AGAIN", "ULOŽENO   F5 ZNOVU ULOŽIT"),
-            Save::Failed => t(
-                "SAVE FAILED   F5 RETRY",
-                "ULOŽENÍ SELHALO   F5 ZKUSIT ZNOVU",
-            ),
-            Save::StorageFull => t("STORAGE FULL   F5 RETRY", "PLNÉ ÚLOŽIŠTĚ   F5 ZKUSIT ZNOVU"),
-            Save::Unavailable => t("SAVE STATUS UNAVAILABLE", "STAV ULOŽENÍ NEDOSTUPNÝ"),
-        });
+        self.lines[6].push_str(k.save.label(cs));
         if k.map_available {
             self.lines[6].push_str(t("   N MAP", "   N MAPA"));
         }

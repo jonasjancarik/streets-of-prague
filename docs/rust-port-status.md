@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R681 Make street save and retry prompts actionable by mouse and touch (15 Dec 2026)
+
+Street save, repeat and retry labels now route matching pointer releases through manual_save_key, including the existing retained-frame guard. Only the displayed action span is active. Recheck live status, language, scene, fold, writer availability and row before release. Held driving inputs need no reset.
+
+Native strict and 29 focused checks passed including both languages, 11 save states, folded controls and three card offsets. Actual touch and mouse save through reload pending.
+
 ## R680 Reuse admitted loose vehicle transforms through door publication (15 Dec 2026)
 
 Loose four-wheelers now share the traffic pose constructor and retain a same-frame transform in the existing spare bank. Publication verifies full ID and class and takes current door angles. Held and two-wheel behavior, contact authority and simulation order are unchanged.

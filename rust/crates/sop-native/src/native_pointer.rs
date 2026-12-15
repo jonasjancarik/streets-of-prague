@@ -161,6 +161,25 @@ impl Street {
             hints:folded.zip(u8::try_from(shift).ok()).map(|(flag,row)|(row,flag)),
             radio:radio.map(|(i,id,station)|(i+shift,id,station))})
     }
+    fn save_hit(self, cell: (usize, usize), line: &str, epoch: u32, folded: bool,
+        status: native_game_hud::Save, cs: bool) -> Option<Target> {
+        let (first, published_fold) = self.hints?;
+        let (row, col) = cell;
+        if row != usize::from(first) + 2 || folded != published_fold
+            || folded && status == native_game_hud::Save::Ready {
+            return None;
+        }
+        let label = status.label(cs);
+        let suffix = line.strip_prefix(label)?;
+        if !suffix.is_empty() && !suffix.starts_with("   ") { return None; }
+        let (prefix, _) = label.split_once("F5 ")?;
+        if !(prefix.chars().count()..label.chars().count()).contains(&col) { return None; }
+        Some(Target {
+            panel: Panel::None, item: Some(row), key: KeyCode::F5,
+            witness: (u64::from(epoch) << 16) | ((status as u64) << 2)
+                | (u64::from(cs) << 1) | u64::from(folded),
+        })
+    }
     // Only the two authored keyboard rows are controls. A notice, place
     // name or station with the same words must never become a command.
     fn shortcut(self,row:usize,col:usize,line:&str,epoch:u32,folded:bool)->Option<Target>{
@@ -539,6 +558,14 @@ impl App {
             if let Some(Controls::Street(street))=state.controls && street.revision==layout.revision {
                 if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
                     return Some(Target{panel,item:Some(row),key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
+                }
+                if self.saves.enabled() && !self.saves.busy() && self.manual_after_source.is_none()
+                    && !self.exit_requested && self.exit_after_source.is_none()
+                    && let Some(target) = street.save_hit((row,col), gpu.renderer.hud_lines()?.get(row)?,
+                        self.scene_epoch, self.audio_preferences.help_folded(),
+                        native_game_hud::Save::from_message(&self.saves.message),
+                        self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs) {
+                    return Some(target);
                 }
                 if let Some(target)=street.shortcut(row,col,gpu.renderer.hud_lines()?.get(row)?,
                     self.scene_epoch,self.audio_preferences.help_folded())
@@ -925,6 +952,10 @@ impl App {
                         }
                     } else if let Some(step)=target.parcel() {
                         self.parcel_button(step)?;
+                    } else if panel==Panel::None && target.key==KeyCode::F5 {
+                        // Same writer and retained-frame gate as F5. Do not drop a held
+                        // steering or walking input just because a second finger saves.
+                        self.manual_save_key();
                     } else if panel==Panel::None && target.key==KeyCode::KeyP {
                         // A held sprint must not convert a pause tap to Shift+P weather.
                         self.game_hud.show_stations(None);
@@ -1170,6 +1201,39 @@ mod tests {
         assert_eq!(map_footer(5,line,31),Some(KeyCode::KeyF));
         assert_eq!(map_footer(5,line,10),None);
     }
+    #[test]
+    fn street_save_requires_visible_live_action_and_same_release() {
+        use native_game_hud::Save::*;
+        for first in [0u8, 3, 8] {
+            for cs in [false, true] {
+                for folded in [false, true] {
+                    let street = Street { revision: 3, nav: 0, hints: Some((first,folded)), radio: None };
+                    let row = usize::from(first)+2;
+                    for save in [Ready, Resumed, Saved, Failed, StorageFull, ExitCancelled,
+                        Disabled, Queued, FinishingExit, Saving, Unavailable] {
+                        let label = save.label(cs);
+                        let line = format!("{label}   N MAP   J JOBS");
+                        let hit = |r,c,epoch,status| street.save_hit((r,c), &line, epoch, folded, status, cs);
+                        for col in 0..line.chars().count() {
+                            let action = matches!(save, Ready|Resumed|Saved|Failed|StorageFull|ExitCancelled)
+                                && !(folded && save==Ready)
+                                && col >= label.split("F5 ").next().unwrap().chars().count()
+                                && col < label.chars().count();
+                            let target = hit(row,col,7,save);
+                            assert_eq!(target.map(|t|t.key), action.then_some(KeyCode::F5));
+                            assert!(hit(row+1,col,7,save).is_none());
+                            if let Some(target) = target {
+                                assert_ne!(Some(target),hit(row,col,8,save));
+                                assert!(hit(row,col,7,Saving).is_none());
+                                assert!(street.save_hit((row,col), &line,7,folded,save,!cs).is_none());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn street_shortcuts_follow_actual_glyphs_under_job_cards() {
         for first in [0u8,3,8] {
