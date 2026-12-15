@@ -6155,7 +6155,7 @@ impl App {
                             &self.progress,
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
-                            camera,
+                            native_weather_main::zoom_height(camera, self.photo.active().then(||self.overhead_zoom.height())),
                             self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
                         )
                     })
@@ -9552,7 +9552,8 @@ impl App {
                     &self.progress,
                     render_life_size, show_sky,
                     self.weather.borrow().time,
-                    self.camera.expect("refreshed actual camera"),
+                    native_weather_main::zoom_height(self.camera.expect("refreshed actual camera"),
+                        self.photo.active().then(||self.overhead_zoom.height())),
                     self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
                 )
                 .expect("validated source atmosphere owners");

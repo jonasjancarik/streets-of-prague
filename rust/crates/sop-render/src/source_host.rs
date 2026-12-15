@@ -60,6 +60,10 @@ impl Input {
     pub fn sky_with_look(self,camera:sop_core::Camera,look:bool)->Result<crate::atmosphere::SourceSkyFrame>{self.sky_with_view(camera,look,400.)}
     /// Genuine accepted Source graphics.view; default/other hosts retain400m.
     pub fn sky_with_view(self,camera:sop_core::Camera,look:bool,eye_reach:f64)->Result<crate::atmosphere::SourceSkyFrame>{
+        self.sky_at_height(camera.eye[1] - camera.target[1], look, eye_reach)
+    }
+    /// main.ts keeps the actor zoom spring independent of free-camera altitude.
+    pub fn sky_at_height(self,height:f64,look:bool,eye_reach:f64)->Result<crate::atmosphere::SourceSkyFrame>{
         anyhow::ensure!([250.,300.,400.,500.,700.,1000.].contains(&eye_reach),"Source street distance unsupported");
         crate::atmosphere::source_sky(
             crate::atmosphere::SourceAtmosphereInput {
@@ -70,7 +74,7 @@ impl Input {
                 sky_height: if self.street {
                     300.
                 } else {
-                    camera.eye[1] - camera.target[1]
+                    height
                 },
                 eye_reach,
                 mist_haze: 0.06,

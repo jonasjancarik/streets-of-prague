@@ -1,6 +1,12 @@
 //! Actual source weather/settings, accepted dt, complete terrain/deck/roof inputs.
 use crate::{App, Ground, GroundView, native_weather};
 use anyhow::{Context, Result, ensure};
+/// Source main.ts computes height before applying the free-camera transform.
+/// Fog and the wide weather box share it even while the lens moves separately.
+pub(super) fn zoom_height(camera: sop_core::Camera, photo_zoom: Option<f64>) -> f64 {
+    photo_zoom.unwrap_or(camera.eye[1] - camera.target[1])
+}
+
 impl crate::streaming::Streaming {
     /// Known complete Source 3x3 roof cohort, not partial rooftop_at's -Infinity.
     pub(crate) fn precipitation_roof(&self, x: f64, y: f64) -> Option<f64> {
@@ -168,11 +174,11 @@ impl App {
             state.pending = true;
             return Ok(packet);
         };
-        // Actual overhead/free camera height. Street replaces both box axes.
+        // Street replaces both box axes. Photo retains the actor zoom.
         let height = if street {
             100.
         } else {
-            camera.eye[1] - camera.target[1]
+            zoom_height(camera, self.photo.active().then(|| self.overhead_zoom.height()))
         };
         let radius = height
             * (camera.fov.to_radians() / 2.).tan()
@@ -197,7 +203,7 @@ impl App {
         let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
             if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],radius,state.time,&gpu.renderer)?}else{None}
         }else{if let Some(stream)=&self.streaming{stream.clear_local_mist();}None};
-        packet.with_precipitation(sop_render::precipitation::Input::from_source(view,conditions,sky)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
+        packet.with_precipitation(sop_render::precipitation::Input::at_height(view,conditions,sky,height)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
     }
     pub(super) fn poll_live_weather(&mut self) {
         // Source startscreen.ts offers one Prague report without changing

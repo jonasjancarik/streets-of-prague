@@ -41,6 +41,35 @@ pub struct Input {
     mist: crate::mist_sheets::Input,
     pub(crate) volume:Option<crate::local_mist::Input>,
 }
+#[test]
+fn photo_zoom_controls_fog_and_precipitation_without_moving_the_lens() -> Result<()> {
+    use sop_core::{season::Season, weather::{Kind, Weather}};
+    let weather = Weather::new(Some(Kind::Storm), 43200., Season::at(110.).unwrap(), 11)?.conditions();
+    let source = crate::source_host::Input {
+        clock:43200., season:110., phase:0., weather, street:false, show_sky:true,
+    };
+    let sky = source.sky_at_height(100., true, 400.)?;
+    assert_eq!(sky.atmosphere.fog.near, 50.);
+    for altitude in [5., 35., 200.] {
+        let camera = sop_core::Camera {
+            eye:[0.,altitude,30.], target:[0.,0.,0.], up:[0.,1.,0.], fov:38., near:1.,
+        };
+        let view = View {camera, extent:[960,640], aspect:1.5, street:false, ground:0.,
+            radius:82., time:0., cover:[0.;4]};
+        let wide = Input::at_height(view, weather, &sky, 100.)?;
+        assert_eq!(wide.eye, crate::CameraUniform::new(camera, 1.5).eye);
+        assert_eq!(wide.values[4], [0.,-2.,0.,184.]);
+        assert_eq!(wide.values[5][0], 45.);
+        assert_eq!(wide.counts(), [RAIN,0]);
+        let street = Input::at_height(View {street:true,cover:[0.,0.,0.,1.],..view}, weather, &sky, 100.)?;
+        assert_eq!(street.values[4], [0.,(altitude-4.) as f32,30.,42.]);
+        assert_eq!(street.values[5][0], 18.);
+        assert_eq!(street.counts(), [3500,0]);
+        assert!(Input::at_height(view, weather, &sky, f64::NAN).is_err());
+    }
+    Ok(())
+}
+
 #[derive(Clone,Copy)]
 pub struct View {
     pub camera: sop_core::Camera,
@@ -88,8 +117,18 @@ impl Input {
         w: sop_core::weather::Conditions,
         sky: &crate::atmosphere::SourceSkyFrame,
     ) -> Result<Self> {
+        Self::at_height(v, w, sky, v.camera.eye[1] - v.ground)
+    }
+    /// weather.ts uses the actor zoom for the wide particle box. Keep the
+    /// actual lens and projection, even for a low or tilted free camera.
+    pub fn at_height(
+        v: View,
+        w: sop_core::weather::Conditions,
+        sky: &crate::atmosphere::SourceSkyFrame,
+        height: f64,
+    ) -> Result<Self> {
         ensure!(
-            v.aspect.is_finite()&&v.aspect>0.&&v.extent.into_iter().all(|n| n > 0)
+            height.is_finite() && v.aspect.is_finite()&&v.aspect>0.&&v.extent.into_iter().all(|n| n > 0)
                 && v.ground.is_finite()
                 && v.radius.is_finite()
                 && v.radius > 0.
@@ -107,7 +146,6 @@ impl Input {
         let mut values = [[0.; 4]; 12];
         let (_, view) = v.camera.matrices(v.aspect);
         values[..4].copy_from_slice(&view.to_cols_array_2d().map(|r| r.map(|n| n as f32)));
-        let height = v.camera.eye[1] - v.ground;
         values[4] = if v.street {
             [
                 v.camera.eye[0] as f32,

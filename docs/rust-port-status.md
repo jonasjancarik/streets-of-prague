@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R576 Keep Photo weather and fog on the accepted zoom spring (15 Dec 2026)
+
+Source main.ts keeps height separate from free.height. A low Photo lens used to shrink the native precipitation box and push fog right up to the lens. Feed the player zoom to sky and rain/snow, preserving the actual free projection and the dedicated street cover and box. Regression exercises storm fog, layer counts, camera and box at 5, 35 and 200 metres. Live Photo captures, movement and GPU recovery pending.
+
 ## R575 Match the audio listener and walking gait to the occupied view (15 Dec 2026)
 
 Source main.ts footView excludes passengers, aircraft and arrest before gait.advance. Native previously filtered several rides only after advancing. Clear the stride and landing state before that distance can count and suppress passage sampling in Photo. Doors, loose cars, patrols and initial R2 contacts now use the same actor or aircraft position and camera pan as the vehicle mix, with world pan in overhead and free camera views. Weather graph, contact ordering, gait transition, door and traffic callback checks pass. Live output and wider producer acceptance remain open.

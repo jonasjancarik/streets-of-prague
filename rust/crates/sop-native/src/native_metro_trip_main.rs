@@ -376,7 +376,7 @@ impl App {
                 self.render_life_size(),
                 self.render_life_size(),
                 self.launched.elapsed().as_secs_f64(),
-                camera,
+                camera.eye[1] - camera.target[1],
                 self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
             )?;
             self.lighting_state = Some(sky.lighting);
