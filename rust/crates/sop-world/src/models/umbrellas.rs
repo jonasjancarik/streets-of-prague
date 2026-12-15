@@ -49,7 +49,7 @@ pub fn eligible(state:sop_core::crowd::State,serial:u64,rain:f64,street:bool,she
     Ok(matches!(state,sop_core::crowd::State::Walk|sop_core::crowd::State::Rejoin|sop_core::crowd::State::Hold)&&up(serial,rain)?&&(!street||!sheltered()))
 }
 /// A genuine upright guide may hold a distinct umbrella in dry weather. Its
-/// actual override never bypasses cover; nonguides keep the existing policy.
+/// cover callback exists only for rainy street views (main.ts).
 pub fn eligible_with_override(
     state: sop_core::crowd::State,
     ordinary_serial: u64,
@@ -66,7 +66,7 @@ pub fn eligible_with_override(
     }
     ensure!(ordinary_serial <= 9007199254740991 && serial <= 9007199254740991
         && rain.is_finite() && (0. ..=1.).contains(&rain), "Source guide umbrella serial/rain");
-    Ok((serial != ordinary_serial || up(ordinary_serial, rain)?) && !sheltered())
+    Ok((serial != ordinary_serial || up(ordinary_serial, rain)?) && (!street || rain <= 0.01 || !sheltered()))
 }
 pub fn colour(serial: u64) -> [f32; 4] {
     let hex = PALETTE[(chance(serial, 6) * 18.).floor() as usize];
@@ -197,14 +197,24 @@ mod tests {
         }
     }
     #[test]
-    fn genuine_guide_bypasses_rain_not_shelter_or_upright_state() {
+    fn upright_guide_only_checks_cover_in_rainy_street_views() {
         use sop_core::crowd::State::*;
         let ordinary = 7;
         let guide = bright_serial(42.).unwrap();
         for state in [Walk,Rejoin,Hold] {
             for street in [false,true] {
                 assert!(eligible_with_override(state,ordinary,Some(guide),0.,street,||false).unwrap());
-                assert!(!eligible_with_override(state,ordinary,Some(guide),0.,street,||true).unwrap());
+                for rain in [0., 0.01, 0.0100001, 1.] {
+                    for covered in [false, true] {
+                        let mut queried = false;
+                        let held = eligible_with_override(state, ordinary, Some(guide), rain, street, || {
+                            queried = true;
+                            covered
+                        }).unwrap();
+                        assert_eq!(queried, street && rain > 0.01);
+                        assert_eq!(held, !(queried && covered));
+                    }
+                }
                 assert!(!eligible_with_override(state,ordinary,Some(ordinary),0.,street,||panic!("Source dry ordinary umbrella stays down")).unwrap());
             }
         }

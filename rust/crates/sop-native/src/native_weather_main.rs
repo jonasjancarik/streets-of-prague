@@ -114,12 +114,18 @@ impl App {
         self.sync_audio_state();
         Ok(())
     }
-    pub(super) fn update_weather_conditions(&mut self, dt: f64) -> Result<()> {
+    // Source Photo pauses gameplay, but weather effects use the real frame.
+    pub(super) fn photo_weather(&mut self, elapsed: f64) -> Result<()> {
+        let real = if self.photo.original_paused().unwrap_or(true) { 0. } else { elapsed.min(0.05) };
+        self.weather.borrow_mut().advance(real)?;
+        self.update_weather_conditions(0., real)
+    }
+    pub(super) fn update_weather_conditions(&mut self, dt: f64, real: f64) -> Result<()> {
         self.weather.borrow_mut().update_conditions(
             &mut self.progress.weather,
             self.progress.clock.t,
             dt,
-            dt,
+            real,
             sop_core::season::Season::at(self.progress.season_day)
                 .context("weather actual season")?,
         )?;

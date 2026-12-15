@@ -160,6 +160,12 @@ impl App {
             }
             return Ok(());
         }
+        // Photo sets game.paused, so no fixed tick will dispatch its picture clock.
+        if self.photo.active() && !self.suspended && !self.occluded && !self.menu_loading
+            && !self.startup_pending() && self.mvp.is_some() {
+            self.physics.realtime_steps(elapsed, true)?;
+            return self.photo_weather(elapsed);
+        }
         let held = lifecycle_held || self.exit_after_source.is_some() || !self.physics.ready()
             || self
                 .streaming

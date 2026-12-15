@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R673 Match Source guide cover and real-time Photo lightning (15 Dec 2026)
+
+Source main.ts supplies people.ts with cover only in street views above 0.01 rain. A dry tour guide no longer loses the umbrella to stale roof coverage. In Photo, both ordinary R1/R2 redraws and explicit steps advance precipitation and ambient lightning on capped real time while simulation stays frozen. Entry from pause retains the hold. Forecast and gameplay draws remain separate.
+
+Five shared model tests and nine native tests passed, including the cover threshold, a deterministic flash during a gradual storm transition and genuine pause. Native and wasm strict checks passed. Live guide views, Photo storms, thunder and recovery still need production evidence.
+
 ## R672 Index swept Rapier bounds for signs, wire poles and benches (15 Dec 2026)
 
 R666 fixed High sampled 597 ms in sign extraction and 546 ms for benches over 29 s, inclusive. Use intersected X/Z cell masks in the current paid batch scratch. Preserve body order, final scalar distances and deck checks, strict/inclusive edges, stop posts without a level filter, and the complete scalar fallback beyond 256/384 rows.

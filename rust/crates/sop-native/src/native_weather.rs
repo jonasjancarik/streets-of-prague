@@ -297,6 +297,27 @@ mod tests {
     }
 
     #[test]
+    fn photo_storm_flickers_without_simulation_or_forecast_progress() {
+        let mut s = State { lightning_rng: 1, ..State::default() };
+        let season = sop_core::season::Season::at(180.).unwrap();
+        let mut weather =
+            sop_core::weather::Weather::new(Some(Kind::Storm), 43200., season, 17).unwrap();
+        weather.set(Kind::Clear, false);
+        let before = weather.conditions();
+        let next = weather.next_at();
+        let dt = 1. / 60.;
+        for _ in 0..2 {
+            s.update_conditions(&mut weather, 43200., 0., dt, season).unwrap();
+        }
+        let now = weather.conditions();
+        assert_eq!(now.strikes, 1);
+        assert_eq!(weather.flash_age(), Some(dt));
+        assert!((now.flash - (1. - 0.85 * dt / 0.07)).abs() < 1e-12);
+        assert_eq!((now.storm, now.rain, now.wet), (before.storm, before.rain, before.wet));
+        assert_eq!((weather.last_at(), weather.next_at()), (43200., next));
+    }
+
+    #[test]
     fn paused_storm_picture_retains_lightning_and_forecast_state() {
         let mut s = State::default();
         let seed = s.lightning_rng;

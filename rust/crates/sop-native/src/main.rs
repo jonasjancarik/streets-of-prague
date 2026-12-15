@@ -3723,12 +3723,12 @@ impl App {
         if self.navigation_map.active(){if self.options.rapier_r1{native_physics_main::clock::FixedClock::scripted(dt)?;}self.physics.discard_wall_debt();self.input=Default::default();return Ok(true);}
         if self.photo.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
-            let actual_dt=if self.photo.original_paused().unwrap_or(true){0.}else{dt.min(0.05)};self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(0.)?;
-            return Ok(true); // Source kit.paused: no actor, recovery, Wallet, RNG or mission step.
+            self.photo_weather(dt)?;
+            return Ok(true);
         }
         if self.metro_trip.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
-            self.input=Default::default();self.tick_metro_trip(dt)?;let actual_dt=if self.game.paused{0.}else{dt.min(0.05)};self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(actual_dt)?;return Ok(true);
+            self.input=Default::default();self.tick_metro_trip(dt)?;let actual_dt=if self.game.paused{0.}else{dt.min(0.05)};self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(actual_dt,actual_dt)?;return Ok(true);
         }
         if self.options.rapier_r1 && self.game.paused {
             native_physics_main::clock::FixedClock::scripted(dt)?;
@@ -4107,7 +4107,7 @@ impl App {
         }
         if !self.tram_service.world_step{
         // Same weather tail for ordinary and shared transit credits.
-        self.update_weather_conditions(dt)?;
+        self.update_weather_conditions(dt,dt)?;
         self.weather.borrow_mut().advance(dt)?;
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
