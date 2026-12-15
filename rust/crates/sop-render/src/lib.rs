@@ -1426,7 +1426,7 @@ impl Renderer {
     }
     /// All retained scene textures; named family line items are included here.
     pub fn retained_texture_bytes(&self) -> u64 {
-        self.retained_castle_texture_bytes()+self.retained_ironwork_texture_bytes()+self.retained_actor_texture_bytes()
+        self.retained_city_car_texture_bytes()+self.retained_castle_texture_bytes()+self.retained_ironwork_texture_bytes()+self.retained_actor_texture_bytes()
             + self.minimap_status().map_or(0, |m| m.texture_bytes)
             + self.navigation_map_status().map_or(0,|m|m.texture_bytes)
             + self.portraits.as_ref().map_or(0, portraits_gpu::Gpu::texture_bytes)

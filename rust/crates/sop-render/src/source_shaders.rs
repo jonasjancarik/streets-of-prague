@@ -465,6 +465,13 @@ mod tests {
         // One coherent run reports every actual family failure, rather than
         // concealing later failures behind the first parser/validator panic.
         let mut errors=Vec::<String>::new();
+        for base in [super::shader(super::Family::World),super::atmosphere_shader(super::Family::World)] {
+            let far=crate::city_cars::impacts::shader(base.unwrap()).unwrap();
+            validate(&far).unwrap();
+            portable(&far).unwrap();
+            assert!(far.contains("p+=movement;n=dent_normal(position,normal,index)"));
+            assert!(far.contains("impact_finish(i.color,i.wear_local,i.impact,true)"));
+        }
         for family in [
             super::Family::World,
             super::Family::Actor,

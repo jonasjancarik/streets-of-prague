@@ -259,7 +259,7 @@ pub(crate) fn tram(mut s:String,mode:Mode)->Result<String>{
     s.push_str(&typed_loader("road_tram","TramPose",6,vec![matrix("road_tram"),load("road_tram",4),load("road_tram",5)]));
     Ok(s)
 }
-fn dent_reads(s: &mut String, prefix: &str, name: &str) -> Result<()> {
+pub(crate) fn dent_reads(s: &mut String, prefix: &str, name: &str) -> Result<()> {
     for (row, expected) in [("1", 2), ("i*2u", 1), ("i*2u+1u", 1), ("2u*j", 1), ("2u*j+1u", 1)] {
         let old = format!("{prefix}.rows[{row}]");
         ensure!(

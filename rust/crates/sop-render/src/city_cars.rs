@@ -10,6 +10,8 @@ pub const MAX_INSTANCES: usize = 1024;
 pub mod fleet;
 pub mod near;
 pub mod capacity;
+pub(crate) mod impacts;
+pub const FAR_IMPACT_BYTES:usize=impacts::bytes(MAX_INSTANCES);
 pub const MAX_CANDIDATES: usize = 16384;
 pub const INSTANCE_BYTES: usize = 80;
 pub const VERTEX_WGSL: &str = include_str!("../../../shaders/traffic_vertex.wgsl");
@@ -264,6 +266,7 @@ struct Body {
     count: u32,
 }
 pub(crate) struct CityCars {
+    pub(crate) impacts:impacts::Bank,
     bodies: Vec<Body>,
     bounds: [[[f32; 3]; 2]; 8],
     instances: wgpu::Buffer,
@@ -272,7 +275,7 @@ pub(crate) struct CityCars {
 }
 impl CityCars {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
-    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()+self.impacts.bytes() as u64}
     fn bytes(&self) -> u64 {
         self.instances.size()
             + self
@@ -319,6 +322,7 @@ impl CityCars {
         matrix: [[f32; 4]; 4],
     ) {
         let light = glam::Mat4::from_cols_array_2d(&matrix);
+        pass.set_bind_group(1,&self.impacts.bind,&[]);
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for (i, b) in self.bodies.iter().enumerate() {
@@ -379,8 +383,10 @@ impl Renderer {
             bytes <= sop_world::MAX_ASSET_BYTES,
             "traffic GPU geometry byte cap"
         );
+        let rows=impacts::Bank::allocate(MAX_INSTANCES)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let impacts=impacts::Bank::new(&self.device,rows,None);
         let bodies = CLASSES
             .into_iter()
             .map(|class| {
@@ -471,7 +477,7 @@ impl Renderer {
             "city car preparation failed: {validation:?} {oom:?}"
         );
         self.city_cars = Some(CityCars {
-            bodies,
+            impacts,bodies,
             bounds: std::array::from_fn(|i| source.get(CLASSES[i]).unwrap().bounds),
             instances,
             legacy,
@@ -486,10 +492,13 @@ impl Renderer {
     pub fn retained_city_car_buffer_bytes(&self) -> u64 {
         self.city_cars.as_ref().map_or(0, CityCars::bytes)
     }
+    pub fn retained_city_car_texture_bytes(&self)->u64{
+        self.city_cars.as_ref().map_or(0,|c|c.impacts.bytes() as u64)
+    }
     pub fn retained_city_car_cpu_bytes(&self) -> usize {
         self.city_cars.as_ref().map_or(0, |c| {
             size_of::<CityCars>() - size_of::<Frame>()
-                + c.frame.cpu_bytes()
+                + c.frame.cpu_bytes() + c.impacts.bytes()
                 + c.bodies.capacity() * size_of::<Body>()
         })
     }

@@ -379,7 +379,8 @@ mod recovery_tests {
         let count = 2590;
         let quote = sop_render::city_cars::capacity::quote(count, true)?;
         assert_eq!(quote.count, count);
-        assert_eq!(quote.gpu_bytes, 414400);
+        // Full resident pose and 16-wide damage rows, each with queue overlap.
+        assert_eq!(quote.gpu_bytes, 2 * (2590 * 80 + 2592 * 256));
         let cpu = quote.cpu_bytes + std::mem::size_of::<Recovery>() + 1024;
         let cache = sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget {
             tiles: 1,

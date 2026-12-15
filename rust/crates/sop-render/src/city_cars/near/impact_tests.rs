@@ -76,110 +76,160 @@ fn dx12_impact_materials_follow_the_live_blow_rows() {
         wgpu::TextureUsages::COPY_SRC,
     );
     let view = output.create_view(&Default::default());
-    let source = format!(
-        "{}\n{}",
-        super::WGSL.replace("@group(1)", "@group(0)"),
-        STAGES
-    );
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: None,
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let targets = [Some(wgpu::ColorTargetState::from(
-        wgpu::TextureFormat::Rgba8Unorm,
-    ))];
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: None,
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &targets,
-        }),
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        multiview_mask: None,
-        cache: None,
-    });
-    let bank = [0., 0.17, 0.31, 0.31, 0.31, 0.31].map(|depth| {
-        let mut dents = super::Dents::default();
-        dents.rows[0] = [[1., 1., 0., 0.6], [-1., 0., 0., depth]];
-        dents
-    });
-    let blows = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: None,
-        contents: bytemuck::cast_slice(&bank),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 2,
-            resource: blows.as_entire_binding(),
-        }],
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
+    use crate::city_cars::{Packed, Tagged, impacts};
     const BYTES: usize = 64 * 256;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: (6 * BYTES) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    for i in 0..bank.len() {
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.draw(0..3, i as u32..i as u32 + 1);
-        }
-        encoder.copy_texture_to_buffer(
-            output.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: (i * BYTES) as u64,
-                    bytes_per_row: Some(256),
-                    rows_per_image: None,
-                },
+    let read = |far: bool| {
+        let wgsl = if far {
+            impacts::blow_shader().unwrap()
+        } else {
+            super::WGSL.into()
+        };
+        let stages = if far {
+            STAGES.replace(
+                "dent_move(p,index),false,index",
+                "dent_move(p,index+14u),false,index+14u",
+            )
+        } else {
+            STAGES.into()
+        };
+        let source = format!("{}\n{}", wgsl.replace("@group(1)", "@group(0)"), stages);
+        let mut old = impacts::Bank::new(device, impacts::Bank::allocate(1024).unwrap(), None);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&old.layout)],
+            immediate_size: 0,
+        });
+        let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let targets = [Some(wgpu::ColorTargetState::from(
+            wgpu::TextureFormat::Rgba8Unorm,
+        ))];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: far.then_some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
             },
-            size,
-        );
-    }
-    let submission = r.queue.submit([encoder.finish()]);
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &targets,
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bank = [0., 0.17, 0.31, 0.31, 0.31, 0.31].map(|depth| {
+            let mut dents = super::Dents::default();
+            dents.rows[0] = [[1., 1., 0., 0.6], [-1., 0., 0., depth]];
+            dents
+        });
+        let blows = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&bank),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bind = if far {
+            let mut scratch = [Tagged {
+                class: 0,
+                visible: true,
+                packed: Packed {
+                    model: [[0.; 4]; 4],
+                    paint: [1.; 4],
+                },
+            }; 20];
+            let entries = || (0usize..20).map(|i| (i, &bank[i.saturating_sub(14)]));
+            assert_eq!(old.publish(&r.queue, &mut scratch, entries()), 8192);
+            let mut grown = impacts::Bank::new(
+                device,
+                impacts::Bank::allocate(2590).unwrap(),
+                Some(old.layout.clone()),
+            );
+            grown.grow_from(&old, &r.queue);
+            assert_eq!(grown.publish(&r.queue, &mut scratch, entries()), 0);
+            grown.bind
+        } else {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: blows.as_entire_binding(),
+                }],
+            })
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (6 * BYTES) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        for i in 0..bank.len() {
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bind, &[]);
+                pass.draw(0..3, i as u32..i as u32 + 1);
+            }
+            encoder.copy_texture_to_buffer(
+                output.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: (i * BYTES) as u64,
+                        bytes_per_row: Some(256),
+                        rows_per_image: None,
+                    },
+                },
+                size,
+            );
+        }
+        let submission = r.queue.submit([encoder.finish()]);
+        if let Some(error) = ready(errors.pop()) {
+            panic!("{error}");
+        }
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+        r.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(Duration::from_secs(30)),
+            })
+            .unwrap();
+        let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+        buffer.unmap();
+
+        data
+    };
+    let data = read(false);
+    let far = read(true);
+    assert!(
+        data == far,
+        "far texture across row boundary and growth must match near storage"
+    );
     if let Some(error) = ready(errors.pop()) {
         panic!("{error}");
     }
-    buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
-    r.device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::from_secs(30)),
-        })
-        .unwrap();
-    let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
-    buffer.unmap();
-
     let frames: Vec<_> = data.chunks_exact(BYTES).collect();
     let alpha = |index: usize| frames[index].chunks_exact(4).map(|p| p[3]);
     assert!(alpha(0).all(|a| (178..=179).contains(&a)));

@@ -7590,7 +7590,7 @@ impl App {
         record["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
         record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),"render":r.city_car_status(),
-            "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
+            "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"gpu_texture_bytes":r.retained_city_car_texture_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["traffic_signals"] = self.traffic_signals.status();
         record["stopped_scene"]=self.scene_stop.status();
         record["parking"]=self.parking.status([self.game.walker.x,self.game.walker.y],self.city_motion.as_ref().map(|(m,_)|m));
@@ -11951,7 +11951,9 @@ impl ApplicationHandler<Event> for App {
                             }
                             // Eight bounded1,024-row vectors grow256B each (2MiB);
                             // near/formed upload overlap adds512KiB. The remaining
-                            // 512KiB covers packet copies and fixed motion recovery. Charge before births,
+                            // 512KiB covers packet copies and fixed motion recovery.
+                            // Far blow mirror, queue overlap and sparse links are additional.
+                            // Charge before births,
                             // host staging or GPU Frame allocations, same Cache.
                             match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
                             if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}

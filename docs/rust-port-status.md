@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R621 Keep real impact geometry across near and distant traffic pages (15 Dec 2026)
+
+Ordinary cars now carry their actual blow rows through distance, overhead, reflection, sun and lamp page selection. Preserve the 80-byte instance and stable scatter. Charred bodies keep deformation while losing the original paint and glass response as in Car.burn and charBody. The paid integer texture grows with the car census, keeps the accepted picture through replacement and only uploads dirty lines. At 2,590 rows the buffer plus texture and queue overlap total 1,741,504 bytes. Shared admission includes the mirror and texture.
+
+61 renderer tests passed including base and atmosphere shaders, portable generation, actual models and identical DX12 pixels across all six near and far material cases over a texture row boundary after 1,024 to 2,590 growth. Strict native and web checks, 176 native tests and 4 opt-ins passed. Live collisions, camera review and device rebuild remain pending.
+
 ## R620 Restore legacy six-point vehicle damage through Source dent rules (15 Dec 2026)
 
 The shared loader rejected six-number crush records despite main.ts and Car.uncrush supporting them. Replay positive levels in order through Core dent using the catalogue outline shared by all variants, with Source caps, no extra RNG and no effect on two-wheelers. An explicit blows array, including empty, always wins. Unknown or inconsistent body outlines fail before publication. Preserve opaque siblings and original input.

@@ -22,7 +22,7 @@ pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
 pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
 /// Same-Cache CPU delta for the existing eight bounded picture vectors, both
 /// actual blow upload overlaps and fixed transition/packet copies.
-pub const BODY_PICTURE_CPU_BYTES:usize=3*1024*1024;
+pub const BODY_PICTURE_CPU_BYTES:usize=3*1024*1024+2*super::FAR_IMPACT_BYTES+16*1024;
 pub const BODY_PICTURE_PAYLOAD_BYTES:usize=MAX_INSTANCES*8*size_of::<dents::Dents>();
 pub const BODY_PICTURE_UPLOAD_BYTES:usize=MAX_INSTANCES*2*size_of::<dents::Dents>();
 const _:()=assert!(BODY_PICTURE_PAYLOAD_BYTES+BODY_PICTURE_UPLOAD_BYTES+64*1024<=BODY_PICTURE_CPU_BYTES);
@@ -158,6 +158,9 @@ struct Frame {
     next_history: Vec<History>,
     ids: Vec<u64>,
     far: Vec<super::Instance>,
+    // Pairs of far staging slot and source ordinal. Both are bounded by
+    // MAX_CANDIDATES, including the optional last controlled body.
+    impacts:Vec<(u16,u16)>,
     tagged: Vec<Tagged>,
     packed: Vec<HatchPose>,
     external:Vec<crate::hatch::ExternalWheels>,
@@ -172,13 +175,13 @@ struct Frame {
     player: Option<CityActorId>,
 }
 pub(super) struct LogicalCapacity {
-    history:Vec<History>,next_history:Vec<History>,ids:Vec<u64>,far:Vec<super::Instance>,
+    history:Vec<History>,next_history:Vec<History>,ids:Vec<u64>,far:Vec<super::Instance>,impacts:Vec<(u16,u16)>,
 }
 impl LogicalCapacity {
-    pub(super) fn bytes(count:usize)->usize{size_of::<Self>()+count*(2*size_of::<History>()+size_of::<u64>()+size_of::<super::Instance>())}
+    pub(super) fn bytes(count:usize)->usize{size_of::<Self>()+count*(2*size_of::<History>()+size_of::<u64>()+size_of::<super::Instance>()+size_of::<(u16,u16)>())}
     pub(super) fn new(count:usize)->Result<Self>{
         fn vector<T>(count:usize)->Result<Vec<T>>{let mut out=Vec::new();out.try_reserve_exact(count)?;ensure!(out.capacity()==count,"logical car CPU reservation");Ok(out)}
-        Ok(Self{history:vector(count)?,next_history:vector(count)?,ids:vector(count)?,far:vector(count)?})
+        Ok(Self{history:vector(count)?,next_history:vector(count)?,ids:vector(count)?,far:vector(count)?,impacts:vector(count)?})
     }
 }
 // Only the hysteresis band can change classification based on history.
@@ -192,7 +195,7 @@ impl Frame {
         ensure!(next.ids.capacity()>=self.ids.capacity(),"logical car capacity cannot shrink");
         next.ids.extend_from_slice(&self.ids);next.history.extend_from_slice(&self.history);
         next.next_history.extend_from_slice(&self.next_history);next.far.extend_from_slice(&self.far);
-        self.ids=next.ids;self.history=next.history;self.next_history=next.next_history;self.far=next.far;Ok(())
+        self.ids=next.ids;self.history=next.history;self.next_history=next.next_history;self.far=next.far;self.impacts=next.impacts;Ok(())
     }
     fn preflight_near(&self,camera:Camera,view:NearView,instances:&[Instance],player:Option<&player::DrivenInstance>)->Result<()>{
         self.preflight_selection(camera,view,instances.iter().map(|i|super::capacity::Selection{id:Some(i.id),position:i.position,ordinary:i.paint[3]==1.&&i.lamps&128==0}),player)
@@ -227,6 +230,7 @@ impl Frame {
             next_history: Vec::with_capacity(MAX_INSTANCES),
             ids: Vec::with_capacity(MAX_INSTANCES),
             far: Vec::with_capacity(MAX_INSTANCES),
+            impacts:Vec::with_capacity(MAX_INSTANCES),
             tagged: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
             external:Vec::with_capacity(MAX_INSTANCES),
@@ -317,6 +321,7 @@ impl Frame {
             history.near = false;
         }
         self.far.clear();
+        self.impacts.clear();
         self.tagged.clear();
         self.formed.clear();
         ensure!(
@@ -328,7 +333,7 @@ impl Frame {
             ..Default::default()
         };
         let mut cursor = 0;
-        for i in instances.iter().chain(player.map(|p| &p.instance)) {
+        for (ordinal,i) in instances.iter().chain(player.map(|p| &p.instance)).enumerate() {
             let class = super::class_index(i.class)?;
             // Parked rows usually arrive in issuer order. Only reuse a slot
             // on a full identity match. Births, handbacks and recycled IDs
@@ -428,6 +433,14 @@ impl Frame {
                 status.near += 1;
                 status.class_counts[class] += 1;
             } else {
+                {
+                    let dents=driven.map(|p|&p.input.dents)
+                        .or_else(||i.wheel_picture.as_ref().map(|p|&p.dents));
+                    if dents.is_some_and(dents::Dents::active){
+                        const _:()=assert!(super::MAX_CANDIDATES<=u16::MAX as usize);
+                        self.impacts.push((self.far.len() as u16,ordinal as u16));
+                    }
+                }
                 self.far.push(super::Instance {
                     class: i.class,
                     model: i.model,
@@ -541,6 +554,7 @@ impl Frame {
         self.next_history.clear();
         self.ids.clear();
         self.far.clear();
+        self.impacts.clear();
         self.tagged.clear();
         self.packed.clear();
         self.external.clear();
@@ -550,7 +564,7 @@ impl Frame {
         size_of::<Self>()
             + (self.history.capacity() + self.next_history.capacity()) * size_of::<History>()
             + self.ids.capacity() * 8
-            + self.far.capacity() * size_of::<super::Instance>()
+            + self.far.capacity() * size_of::<super::Instance>() + self.impacts.capacity()*size_of::<(u16,u16)>()
             + self.tagged.capacity() * size_of::<Tagged>()
             + self.packed.capacity() * INSTANCE_BYTES
             + self.external.capacity()*size_of::<crate::hatch::ExternalWheels>()
@@ -729,7 +743,7 @@ impl ReadyNearCityCars {
     pub(super) fn logical_capacity(&self)->usize{self.frame.ids.capacity()}
     pub(super) fn logical_retained_cpu_bytes(&self)->usize{
         (self.frame.history.capacity()+self.frame.next_history.capacity())*size_of::<History>()
-            +self.frame.ids.capacity()*size_of::<u64>()+self.frame.far.capacity()*size_of::<super::Instance>()
+            +self.frame.ids.capacity()*size_of::<u64>()+self.frame.far.capacity()*size_of::<super::Instance>()+self.frame.impacts.capacity()*size_of::<(u16,u16)>()
     }
     pub(super) fn install_logical(&mut self,next:LogicalCapacity)->Result<()>{self.frame.install_logical(next)}
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
@@ -1461,6 +1475,13 @@ impl Renderer {
         let near_calls=near.instances.write(&self.queue,bytemuck::cast_slice(&near.frame.packed))
             +near.external.write(&self.queue,bytemuck::cast_slice(&near.frame.external))
             +near.dents.write(&self.queue,bytemuck::cast_slice(&near.frame.dents));
+        let impact_bytes=far.impacts.publish(&self.queue,&mut far.frame.scratch,
+            near.frame.impacts.iter().map(|&(slot,ordinal)|{
+                let dents=if let Some(row)=instances.get(usize::from(ordinal)){
+                    &row.wheel_picture.as_ref().expect("selected far body").dents
+                }else{&player.expect("selected far player").input.dents};
+                (usize::from(slot),dents)
+            }));
         let far_bytes = far.frame.upload(&staged,&self.queue,&far.instances);
         let super::Staged {camera:cam, status:far_status, ranges:far_ranges,..}=staged;
         let formed_calls=if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
@@ -1475,9 +1496,9 @@ impl Renderer {
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
             u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())
-                ) as u64 + far_bytes;
+                ) as u64 + far_bytes + impact_bytes;
             u.1 +=
-                near_calls + u64::from(far_bytes>0);
+                near_calls + u64::from(far_bytes>0)+u64::from(impact_bytes>0);
             if formed_frame.is_some() {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
                 u.1 += formed_calls;
@@ -1684,6 +1705,35 @@ mod tests {
             angular_velocity: 0.1,
             wheel_picture: None,
         }
+    }
+    #[test]
+    fn far_page_keeps_bent_geometry_even_when_charred_after_lod_change(){
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),3).unwrap();
+        let leases:Vec<_>=(0..3).map(|_|ids.allocate().unwrap()).collect();
+        let mut rows:Vec<_>=leases.iter().enumerate().map(|(i,l)|instance(l.id(),FourWheelClass::Hatch,1.+i as f64)).collect();
+        let mut car=sop_core::driving::Car::from_profile(
+            sop_core::vehicle::profile(FourWheelClass::Hatch,None).unwrap(),0.,0.,0.).unwrap();
+        let mut dents=sop_core::damage::DentState::default();
+        dents.dent(3.9,1.75,1.95,0.5,2.,None).unwrap();
+        car.restore_dents(dents).unwrap();
+        let picture=WheelPicture{dents:dents::Dents::from_car(&car),external:None,
+            steering:0.,travel:[0.;4],doors:[0.;4],physical:false};
+        rows[1].wheel_picture=Some(picture);
+        rows[2].wheel_picture=Some(picture);
+        rows[2].lamps|=128;
+        let mut f=Frame::new();
+        let street=NearView{street:true,reach:30.,cockpit:None};
+        commit(&mut f,&rows,street);
+        assert_eq!(f.impacts,[(0,2)]);
+        assert_eq!(f.dents[1],picture.dents);
+        commit(&mut f,&rows,NearView{street:false,..street});
+        assert_eq!(f.impacts,[(1,1),(2,2)]);
+        rows.swap(1,0);
+        commit(&mut f,&rows,NearView{street:false,..street});
+        assert_eq!(f.impacts,[(0,0),(2,2)]);
+        commit(&mut f,&rows,street);
+        assert_eq!(f.impacts,[(0,2)]);
+        assert_eq!(f.dents[0],picture.dents);
     }
     #[test]
     fn formed_coupe_and_sedan_readiness_are_independent_without_pose_copies_or_holes() {

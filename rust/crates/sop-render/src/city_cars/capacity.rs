@@ -39,7 +39,7 @@ pub fn quote(count: usize, near: bool) -> Result<Quote> {
     );
     let cpu_bytes = size_of::<Request>()
         + size_of::<Ready>()
-        + count * (size_of::<Tagged>() + size_of::<Packed>())
+        + count * (size_of::<Tagged>() + size_of::<Packed>()) + impacts::bytes(count)
         + if near {
             near::LogicalCapacity::bytes(count)
         } else {
@@ -48,10 +48,11 @@ pub fn quote(count: usize, near: bool) -> Result<Quote> {
     Ok(Quote {
         count,
         cpu_bytes,
-        gpu_bytes: count * INSTANCE_BYTES * 2,
+        gpu_bytes: (count * INSTANCE_BYTES + impacts::bytes(count)) * 2,
     })
 }
 pub struct Request {
+    impact_layout:wgpu::BindGroupLayout,
     device: wgpu::Device,
     owner: RendererOwner,
     generation: u64,
@@ -59,6 +60,7 @@ pub struct Request {
     quote: Quote,
 }
 pub struct Ready {
+    impacts:impacts::Bank,
     owner: RendererOwner,
     generation: u64,
     near_model: Option<sop_world::models::ModelIdentity>,
@@ -84,8 +86,10 @@ impl Request {
             .as_ref()
             .map(|_| near::LogicalCapacity::new(count))
             .transpose()?;
+        let rows=impacts::Bank::allocate(count)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let impacts=impacts::Bank::new(&self.device,rows,Some(self.impact_layout));
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("paid complete logical city car census80"),
             size: (count * INSTANCE_BYTES) as u64,
@@ -102,6 +106,7 @@ impl Request {
             "logical car buffer preparation refused: {v:?} {o:?}"
         );
         Ok(Ready {
+            impacts,
             owner: self.owner,
             generation: self.generation,
             near_model: self.near_model,
@@ -132,8 +137,8 @@ impl Renderer {
         if far.frame.scratch.capacity()<=MAX_INSTANCES{return Ok((0,0));}
         ensure!(far.frame.scratch.capacity()<=MAX_CANDIDATES&&far.frame.packed.capacity()<=MAX_CANDIDATES,"retained car picture capacity bound");
         let near=self.near_city_cars.as_ref().filter(|n|n.logical_capacity()>MAX_INSTANCES).map_or(0,|n|n.logical_retained_cpu_bytes());
-        let cpu=far.frame.scratch.capacity()*size_of::<Tagged>()+far.frame.packed.capacity()*size_of::<Packed>()+near;
-        Ok((cpu,usize::try_from(far.instances.size())?.checked_mul(2).context("retained car buffer and Queue invoice")?))
+        let cpu=far.impacts.bytes()+far.frame.scratch.capacity()*size_of::<Tagged>()+far.frame.packed.capacity()*size_of::<Packed>()+near;
+        Ok((cpu,(usize::try_from(far.instances.size())?+far.impacts.bytes()).checked_mul(2).context("retained car buffer and Queue invoice")?))
     }
     pub fn city_car_logical_capacity(&self) -> usize {
         self.city_cars
@@ -164,6 +169,7 @@ impl Renderer {
             "logical car exact paid quote"
         );
         Ok(Request {
+            impact_layout:self.city_cars.as_ref().unwrap().impacts.layout.clone(),
             device: self.device.clone(),
             owner: self.owner_stamp(),
             generation: self.source_generation,
@@ -192,6 +198,7 @@ impl Renderer {
                 && far.frame.packed.len() <= next.packed.capacity(),
             "logical car retained picture overflow"
         );
+        next.impacts.grow_from(&far.impacts,&self.queue);
         next.scratch.extend_from_slice(&far.frame.scratch);
         next.packed.extend_from_slice(&far.frame.packed);
         // Preserve the complete accepted picture before exposing the new buffer.
@@ -209,6 +216,7 @@ impl Renderer {
         far.frame.scratch = next.scratch;
         far.frame.packed = next.packed;
         far.instances = next.buffer;
+        far.impacts=next.impacts;
         Ok(())
     }
     pub fn preflight_city_car_near(

@@ -1011,7 +1011,7 @@ impl Renderer {
                 } else {
                     source_shaders::shader(f)
                 }?;
-                if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source).and_then(|s|crate::car_environment::hatch_family(&s,"car.paint.w"))}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
+                if matches!(f,Family::World) && self.city_cars.is_some(){crate::city_cars::impacts::shader(source)}else if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source).and_then(|s|crate::car_environment::hatch_family(&s,"car.paint.w"))}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
@@ -1080,7 +1080,7 @@ impl Renderer {
         let shadow_actor=shadow(1,actor_layout,&empty_layout,"vs_main",&[Some(Actor::layout())],Some(wgpu::Face::Back),None);
         let shadow_hatch=hatch.map(|hatch|shadow(4,&hatch.layout,&empty_layout,"vs_main",&crate::hatch::vertex_layouts().map(Some),None,None));
         let shadow_avatar=avatar.map(|avatar|[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{"vs_body"},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")})));
-        let shadow_traffic=self.city_cars.as_ref().map(|_|shadow(0,&empty_layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),Some(wgpu::Face::Back),None));
+        let shadow_traffic=self.city_cars.as_ref().map(|cars|shadow(0,&cars.impacts.layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),Some(wgpu::Face::Back),None));
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let le = wgpu::CompareFunction::LessEqual;
         // Independent, immutable scene recipes share the bounded street compiler.
@@ -1118,10 +1118,10 @@ impl Renderer {
             None,
             triangles,
         );
-        let traffic = || self.city_cars.as_ref().map(|_| {
+        let traffic = || self.city_cars.as_ref().map(|cars| {
             build(
                 0,
-                &empty_layout,
+                &cars.impacts.layout,
                 &empty_layout,
                 "vs_traffic",
                 "fs_traffic",
@@ -2443,9 +2443,10 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(cars) = &self.city_cars {
-                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(1, &cars.impacts.bind, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
                 cars.draw(&mut pass, source.traffic.as_ref().unwrap(), &mut stats);
+                pass.set_bind_group(1,&source.empty,&[]);
             }
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, false);

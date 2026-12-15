@@ -35,6 +35,7 @@ impl Dents {
         }
         out
     }
+    pub(super) fn active(&self)->bool { self.rows[0][1][3]>0. }
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.rows.iter().flatten().flatten().all(|v| v.is_finite())

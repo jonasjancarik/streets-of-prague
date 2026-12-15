@@ -99,7 +99,7 @@ impl Assets {
                 .iter()
                 .map(|b| b.vertices.len() * 40 + b.indices.len() * 4)
                 .sum::<usize>()
-            + sop_render::city_cars::MAX_INSTANCES * sop_render::city_cars::INSTANCE_BYTES;
+            + sop_render::city_cars::MAX_INSTANCES * sop_render::city_cars::INSTANCE_BYTES + sop_render::city_cars::FAR_IMPACT_BYTES;
         let retained = cache
             .reserve_temporary_cpu(
                 near.retained_bytes()
@@ -147,7 +147,8 @@ impl Assets {
         ensure!(r.city_cars_ready()&&r.retained_near_city_car_buffer_bytes()==0&&r.retained_formed_sedan_bytes()==0&&r.retained_formed_coupe_bytes()==0&&r.retained_bus_buffer_bytes()==0&&r.retained_bus_texture_bytes()==0,"deferred road banks were already allocated");
         let far=self.far.bodies().iter().map(|b|b.vertices.len()*40+b.indices.len()*4).sum::<usize>()+sop_render::city_cars::MAX_INSTANCES*sop_render::city_cars::INSTANCE_BYTES;
         ensure!(r.retained_city_car_buffer_bytes()as usize==far,"actual prepared far bank differs from deferred road proof");
-        self.gpu.checked_sub(far).context("deferred actual road GPU recipe")
+        ensure!(r.retained_city_car_texture_bytes() as usize==sop_render::city_cars::FAR_IMPACT_BYTES,"actual far damage texture");
+        self.gpu.checked_sub(far+sop_render::city_cars::FAR_IMPACT_BYTES).context("deferred actual road GPU recipe")
     }
     pub async fn prepare_far(&self, r: &mut Renderer) -> Result<()> {
         r.prepare_city_cars(&self.far).await
@@ -157,12 +158,12 @@ impl Assets {
         let cold=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("near body GPU preparation cold credit")?;
         let ready = r.prepare_near_city_cars(&self.near).await?;
         ensure!(
-            (ready.buffer_bytes()+ready.pose_texture_bytes())as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
+            (ready.buffer_bytes()+ready.pose_texture_bytes())as usize + r.retained_city_car_buffer_bytes() as usize + r.retained_city_car_texture_bytes() as usize <= self.gpu,
             "saved Van actual GPU buffers exceed prepaid family"
         );
         ensure!(
             ready.retained_cpu_bytes() <= near_city_cars::BODY_PICTURE_CPU_BYTES
-                && r.retained_city_car_cpu_bytes() <= FAR_PICTURE_CPU,
+                && r.retained_city_car_cpu_bytes() <= FAR_PICTURE_CPU + sop_render::city_cars::FAR_IMPACT_BYTES,
             "saved Van actual picture CPU exceeds prepaid family"
         );
         r.install_near_city_cars(ready, &self.near)?;
