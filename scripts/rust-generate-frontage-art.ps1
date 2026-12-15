@@ -93,13 +93,14 @@ foreach($role in @('house','street')){
 # Validate the complete existing bank before writing anything. Kept artwork bytes
 # are never regenerated merely to add provenance to a newer manifest.
 $existing=@();if(Test-Path -LiteralPath $output){$existing=@(Get-ChildItem -LiteralPath $output -Filter '*.json'|Where-Object {$_.BaseName -match '^[a-f0-9]{64}$'}|Sort-Object Name)}
-if($existing.Count -gt 8192){throw 'actual map artwork manifest bound'}
+# Offline union of bounded batches. Runtime reads only individual hashed labels.
+if($existing.Count -gt 32768){throw 'actual map artwork manifest bound'}
 $priorEntries=@{};$union=@{}
 $oldIndex=Join-Path $output 'index.json'
 if(Test-Path -LiteralPath $oldIndex){
- if((Get-Item -LiteralPath $oldIndex).Length -gt 4MB){throw 'existing artwork inventory byte bound'}
+ if((Get-Item -LiteralPath $oldIndex).Length -gt 16MB){throw 'existing artwork inventory byte bound'}
  $old=Get-Content -LiteralPath $oldIndex -Encoding UTF8 -Raw|ConvertFrom-Json
- if($old.version -ne 1 -or $old.artworks.Count -gt 8192){throw 'existing artwork inventory shape'}
+ if($old.version -ne 1 -or $old.artworks.Count -gt 32768){throw 'existing artwork inventory shape'}
  foreach($entry in $old.artworks){if($priorEntries.ContainsKey($entry.key)){throw 'duplicate existing artwork inventory key'};$priorEntries[$entry.key]=$entry}
 }
 foreach($file in $existing){
@@ -117,7 +118,7 @@ foreach($file in $existing){
 }
 foreach($entry in $priorEntries.Values){if(!$union.ContainsKey($entry.key)){throw 'existing artwork inventory file absent'}}
 foreach($row in $rows){$union[(BytesHash ([Text.Encoding]::UTF8.GetBytes($row.role+[char]0+$row.text)))]=$true}
-if($union.Count -gt 8192){throw 'actual map artwork manifest union bound'}
+if($union.Count -gt 32768){throw 'actual map artwork manifest union bound'}
 New-Item -ItemType Directory -Force -Path $output|Out-Null
 $receipts=@();$total=0
 foreach($row in $rows){
@@ -136,5 +137,5 @@ foreach($row in $rows){
  $receipts+=,@{key=$key;role=$role;text=$text;kept=$false;bytes=$bytes.Length;points=@($geometry.contours|ForEach-Object{$_.Count}|Measure-Object -Sum).Sum}
  $total+=$bytes.Length
 }
-$manifest=@();foreach($file in @(Get-ChildItem -LiteralPath $output -Filter '*.json'|Where-Object {$_.BaseName -match '^[a-f0-9]{64}$'}|Sort-Object Name)){if($file.Length -gt 512KB){throw 'existing artwork byte bound'};$art=Get-Content -LiteralPath $file.FullName -Encoding UTF8 -Raw|ConvertFrom-Json;if($priorEntries.ContainsKey($file.BaseName)){$manifest+=,$priorEntries[$file.BaseName]}else{$manifest+=,@{key=$file.BaseName;role=$art.role;text=$art.text;bytes=$file.Length;sha256=(FileHash $file.FullName)}}};if($manifest.Count -gt 8192){throw 'actual map artwork manifest bound'};[IO.File]::WriteAllText((Join-Path $output 'index.json'),(ConvertTo-Json -InputObject ([ordered]@{version=1;inventoryGeneratorSha256=(FileHash $PSCommandPath);sources=$profile;sourceByteEvidence=$evidence;artworks=$manifest}) -Depth 10 -Compress),[Text.UTF8Encoding]::new($false))
+$manifest=@();foreach($file in @(Get-ChildItem -LiteralPath $output -Filter '*.json'|Where-Object {$_.BaseName -match '^[a-f0-9]{64}$'}|Sort-Object Name)){if($file.Length -gt 512KB){throw 'existing artwork byte bound'};$art=Get-Content -LiteralPath $file.FullName -Encoding UTF8 -Raw|ConvertFrom-Json;if($priorEntries.ContainsKey($file.BaseName)){$manifest+=,$priorEntries[$file.BaseName]}else{$manifest+=,@{key=$file.BaseName;role=$art.role;text=$art.text;bytes=$file.Length;sha256=(FileHash $file.FullName)}}};if($manifest.Count -gt 32768){throw 'actual map artwork manifest bound'};[IO.File]::WriteAllText((Join-Path $output 'index.json'),(ConvertTo-Json -InputObject ([ordered]@{version=1;inventoryGeneratorSha256=(FileHash $PSCommandPath);sources=$profile;sourceByteEvidence=$evidence;artworks=$manifest}) -Depth 10 -Compress),[Text.UTF8Encoding]::new($false))
 [ordered]@{requests=$requestPath;requestSha256=(FileHash $requestPath);output=$output;bytes=$total;sourceByteEvidence=$evidence;artworks=$receipts}|ConvertTo-Json -Depth 10

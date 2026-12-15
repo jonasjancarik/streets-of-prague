@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R664 Cover Prague junction captions with pinned street artwork (15 Dec 2026)
+
+Street artwork now covers a conservative set from every indexed tile’s named drive/walk junctions and the mount reach across cadastral and borough boundaries. 14,595 tiles, 19,505 junctions, 15,269 possible captions. Added 14,999 pinned street artworks (529,143,872 bytes) in four batches, verified hashes and contours, kept all 4,322 earlier files and records, preserved prior index and published the union atomically. Offline aggregate bound 32,768 entries / 16 MiB. Per-request, font, source, runtime and per-artwork limits unchanged.
+
+Independent full scan reports zero missing in that set, 19,321 installed. Ten generator fixtures plus boundary cases passed. First panel test pointed at public data without installed art. On the staged bank the largest new text (3,403 points) yielded 21,033 real vertices. Not a claim of visual coverage or concurrent panel admission. Duplicate offers currently suppress whole walls.
+
 ## R663 Preserve tram junction waits through locked door ticks (15 Dec 2026)
 
 Source TramDrive.update skips gapToTram while locked. Native now retains the prior mutual wait until that query runs again. No change to track, contact, movement or dispatch rules. The two-stop T15 deadline remains unattributed.

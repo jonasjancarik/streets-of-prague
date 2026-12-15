@@ -1,13 +1,13 @@
 // Produce pinned generator requests from the same cp/co fields read by
 // building_close/labels.rs. A superset of resolved plates avoids a cold World
-// build per tile. Street captions still need frontage_label_preflight.
+// build per tile. Street captions use rust-street-art.mjs.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {closeSync, existsSync, fstatSync, openSync, readSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
-function bytes(path, limit) {
+export function bytes(path, limit) {
   const fd = openSync(path, 'r');
   try {
     const size = fstatSync(fd).size;
@@ -51,7 +51,7 @@ export function inventory(data) {
   const installed = new Set();
   if (existsSync(index)) {
     const entries = JSON.parse(bytes(index, 16 * 1024 * 1024)).artworks;
-    assert(Array.isArray(entries) && entries.length <= 8192);
+    assert(Array.isArray(entries) && entries.length <= 32768);
     const pins = JSON.parse(bytes(join(import.meta.dirname, '../rust/assets/frontage-art-profile-v1.json'), 65536));
     for (const entry of entries) {
       const {key, role, text, sha256} = entry;
@@ -68,7 +68,7 @@ export function inventory(data) {
   }
   const requests = [...labels].sort().filter(t => !installed.has(hash('house\0' + t)))
     .map(text => ({role: 'house', text}));
-  assert(installed.size + requests.length <= 8192, 'artwork union bound');
+  assert(installed.size + requests.length <= 32768, 'artwork union bound');
   return {version: 2, source_index_sha256: hash(bytes(join(data, 'index.json'), 32 * 1024 * 1024)),
     address_inputs_sha256: digest.digest('hex'), cells: cells.length, addresses,
     distinct_house_texts: labels.size, installed_artworks: installed.size, requests};

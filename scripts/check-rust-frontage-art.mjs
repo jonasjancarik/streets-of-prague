@@ -1,4 +1,5 @@
 // Actual Windows generator fixtures: finite copies, no checkout/profile mutation.
+import {zone} from './rust-street-art.mjs';
 import {inventory} from './rust-house-art.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,copyFileSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
@@ -6,6 +7,13 @@ import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex');
+// A street corner can mount on either side of a district or borough edge.
+const square={box:[0,0,100,100],rings:[[0,0,100,0,100,100,0,100]]};
+assert.equal(zone(square,50,50,20),1);
+assert.equal(zone(square,-20,50,20),2);
+assert.equal(zone(square,20,50,20),2);
+assert.equal(zone(square,50,121,20),0);
+assert.equal(zone({...square,rings:[...square.rings,[30,30,70,30,70,70,30,70]]},50,50,5),0);
 if(process.platform!=='win32'){console.log('SKIP: actual Windows installed-font generator fixture required');process.exit(0);}
 const parent=join(root,'.codex-attachments');mkdirSync(parent,{recursive:true});
 const out=mkdtempSync(join(parent,'frontage-eol-fixtures-')),profile=readFileSync(join(root,'rust/assets/frontage-art-profile-v1.json')),pins=JSON.parse(profile),rows=[];

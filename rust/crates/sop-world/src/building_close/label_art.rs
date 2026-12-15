@@ -372,3 +372,31 @@ pub async fn prepare(
     );
     Ok(out)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "requires SOP_NATIVE_DATA with generated Prague street artwork"]
+fn long_prague_street_panel_uses_production_caption_and_complete_mesh() -> Result<()> {
+    use std::{future::Future, task::{Context, Poll, Waker}};
+    struct Bank(std::path::PathBuf);
+    impl AssetSource for Bank {
+        async fn read(&self, path: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(path))?)
+        }
+    }
+    let data = Bank(std::env::var("SOP_NATIVE_DATA")?.into());
+    let text = "NÁMĚSTÍ PROTIFAŠISTICKÝCH BOJOVNÍKŮ\nUHŘÍNĚVES – PRAHA 10";
+    let mut fetch = std::pin::pin!(Artwork::fetch(&data, "street", text));
+    let Poll::Ready(art) = fetch.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+        anyhow::bail!("disk read yielded");
+    };
+    let art = art?;
+    assert_eq!(art.contours.iter().map(Vec::len).sum::<usize>(), 3403);
+    let mut panel = Draw { vertices: Vec::new(), texts: Vec::new(), work: 0, peak_bytes: 0 };
+    panel.street_panel(DVec3::ZERO, DVec3::Z, DVec3::X, &art)?;
+    assert!(panel.vertices.len().is_multiple_of(3));
+    assert!(panel.vertices.iter().filter(|v| v.color == color(0xfff5e7)).count() > 9000);
+    assert!(panel.vertices.iter().all(|v| v.position.iter().chain(&v.normal).all(|x| x.is_finite())));
+    eprintln!("{} street vertices, {} work",panel.vertices.len(),panel.work);
+    Ok(())
+}
