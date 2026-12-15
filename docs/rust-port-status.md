@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R591 Return to the main menu during flight without overwriting the last save (15 Dec 2026)
+
+Source settings.exit only blocks on a failed autosave. The in-flight path does no write and can return. Native now confirms that outcome in Czech and English, preserves the existing auto slot and does not report a write. The paused scene and generation checks remain mandatory. A confirmed New Game has its separate auto-clear transaction. Grounded Return still requires the exact successful write receipt. Native strict and 33 targeted menu, storage and support tests passed. Live aircraft restart and platform qualification remain open.
+
 ## R590 Advance held service support requests when a dispatch tile becomes playable (15 Dec 2026)
 
 R589 opt3 c8107382e, SHA 32793975c84d018a482929eece5b33af784273ee542b35f9070673578409dd52. R566 → R589 private 960×640 rainy Lidická DX12 Immediate with identical save, controls, 55° view, explicit constructor clocks, 16 tiles, 2157 parked and hatch draws 30414/30416. Dynamic traffic differed, including line 191 previously admitted 473 m away. High 110.30 → 103.30 FPS, frame p95 12.604 → 13.445 ms, 59.444 → 59.491 completed ticks/s, simulation 5.579 → 5.747 ms/tick, sampled process CPU 17.732 → 17.538 ms/tick. Physical four-wheelers start/peak/end 30/56/49 → 27/62/58, changed parking handles 3/445 → 2/484, awake end 5 → 16. Auto 88.90 → 90.40 FPS, p95 14.353 → 14.158 ms, 59.172 → 59.319 ticks/s, simulation 5.957 → 5.798, sampled process CPU 17.865 → 17.761 ms/tick. Physical 30/56/53 → 27/61/58, turnover 2/457 → 0/482, awake end 9 → 16. Held High/Auto 6/18, missing 0/0. Parked preparation mean 0.519 → 0.353 and 0.655 → 0.397 ms, but High city traffic 2.624 → 2.800 and solve 1.237 → 1.335. No overall speed pass.

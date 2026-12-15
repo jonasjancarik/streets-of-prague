@@ -58,6 +58,11 @@ pub struct Snapshot {
     pub load: Gate,
     pub operation: Operation,
 }
+impl Snapshot {
+    fn return_gate(self) -> Gate {
+        if self.save == Gate::Aircraft { self.load } else { self.save }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Difficulty,
@@ -297,7 +302,7 @@ impl Menu {
                 5 => Action::Settings,
                 6 => Action::Quit,
                 _ => {
-                    let gate=if self.selected==8{snapshot.save}else{snapshot.load};
+                    let gate=if self.selected==8{snapshot.return_gate()}else{snapshot.load};
                     if snapshot.operation!=Operation::Idle||gate!=Gate::Ready {
                         self.cancel_new();self.report(Notice::Unavailable(if snapshot.operation!=Operation::Idle{Gate::Busy}else{gate}));return Action::Consumed;
                     }
@@ -365,7 +370,7 @@ impl Menu {
             let gate = match i {
                 1 => Some(snapshot.save),
                 2 | 7 => Some(snapshot.load),
-                8 => Some(snapshot.save),
+                8 => Some(snapshot.return_gate()),
                 _ => None,
             };
             if gate.is_some_and(|g| g != Gate::Ready)
@@ -392,14 +397,16 @@ impl Menu {
                     let gate = match self.selected {
                         1 => snapshot.save,
                         2 | 7 => snapshot.load,
-                        8 => snapshot.save,
+                        8 => snapshot.return_gate(),
                         _ => Gate::Ready,
                     };
                     gate_message(gate)
                 }
             },
         };
-        self.lines[2].push_str(if self.notice==Notice::ConfirmReturn&&self.lang==Lang::Cs{"HLAVNÍ NABÍDKA - ZNOVU STISKNI DO 3 S"}else if self.notice==Notice::ConfirmNew&&self.lang==Lang::Cs{"NOVÁ HRA - ZNOVU STISKNI DO 3 S"}else{text(self.lang, message)});
+        self.lines[2].push_str(if self.notice == Notice::ConfirmReturn && snapshot.save == Gate::Aircraft && snapshot.operation == Operation::Idle {
+            if self.lang == Lang::Cs {"BEZ ULOŽENÍ - ZNOVU STISKNI DO 3 S"} else {"LEAVE WITHOUT SAVING - AGAIN IN 3 S"}
+        } else if self.notice==Notice::ConfirmReturn&&self.lang==Lang::Cs{"HLAVNÍ NABÍDKA - ZNOVU STISKNI DO 3 S"}else if self.notice==Notice::ConfirmNew&&self.lang==Lang::Cs{"NOVÁ HRA - ZNOVU STISKNI DO 3 S"}else{text(self.lang, message)});
         self.lines[13].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
         self.lines[13].push_str(if self.lang==Lang::Cs{" | F1 NÁPOVĚDA"}else{" | F1 HELP"});
         self.lines[14].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
@@ -463,6 +470,14 @@ mod localized_tests {
             assert_eq!(menu.input(Key::Activate, flight), Action::LoadManual);
             menu.pointer_focus(6);
             assert_eq!(menu.input(Key::Activate, flight), Action::Quit);
+            menu.pointer_focus(8);
+            assert_eq!(menu.input(Key::Activate, flight), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::ConfirmReturn);
+            assert!(menu.rows(flight)[2].contains(if lang == Lang::Cs { "BEZ ULOŽENÍ" } else { "WITHOUT SAVING" }));
+            assert_eq!(menu.input(Key::Activate, flight), Action::ReturnToMenu);
+            let busy = Snapshot { operation: Operation::Saving, ..flight };
+            assert_eq!(menu.input(Key::Activate, busy), Action::Consumed);
+            assert_eq!(menu.status().notice, Notice::Unavailable(Gate::Busy));
             menu.input(Key::Close, flight);
         }
     }
@@ -486,7 +501,7 @@ mod localized_tests {
         menu.input_at(Key::Activate,ready,now+Duration::from_secs(5));
         menu.pointer_focus(7);menu.pointer_focus(8);
         assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed,"focus change cancels Return");
-        for gate in [Gate::ProfileDisabled,Gate::Preparing,Gate::Busy,Gate::Unsettled,Gate::Aircraft,Gate::Unsupported] {
+        for gate in [Gate::ProfileDisabled,Gate::Preparing,Gate::Busy,Gate::Unsettled,Gate::Unsupported] {
             assert_eq!(menu.input_at(Key::Activate,Snapshot{save:gate,..ready},now+Duration::from_secs(5)),Action::Consumed);
             assert_eq!(menu.status().notice,Notice::Unavailable(gate));
             assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed);

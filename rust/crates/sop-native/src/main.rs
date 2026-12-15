@@ -2640,7 +2640,7 @@ impl App {
     fn maybe_commit_menu_load(&mut self) -> Result<()> {
         if self.menu_candidate.is_some()&&self.cycle_take.active(){self.cancel_cycle_take()?;}
         if let Some(c)=&self.menu_candidate&&let Some(book)=&c.shared_bikes{anyhow::ensure!(c.ids.as_ref().is_some_and(|ids|book.owns_city(ids)),"saved candidate shared-bike identity owner mismatch before write");}
-        if self.menu_candidate.as_ref().is_some_and(|c|!c.write_started){
+        if self.menu_candidate.as_ref().is_some_and(|c|!c.write_started && !c.prepared.keeps_auto()){
             if !self.prepay_menu_candidate_sources()?{return Ok(());}
             if !self.poll_candidate_population()? {return Ok(());}
             // Population admission may grow this SAME namespace. Pay its exact
@@ -2653,7 +2653,7 @@ impl App {
             let proxy=self.proxy.clone();let serial=self.menu_load_serial;
             self.runtime.spawn_blocking(move||{let _=proxy.send_event(Event::MenuLoadWritten(serial,job.run()));});
         }
-        if !self.menu_candidate.as_ref().is_some_and(|c| c.written)
+        if !self.menu_candidate.as_ref().is_some_and(|c| c.written || c.prepared.keeps_auto())
             || self.gpu.is_none()
             || self.initializing
         {

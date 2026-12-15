@@ -17,8 +17,15 @@ impl Stamp {
 pub(super) enum Intent {
     New,
     Return,
+    KeepAuto,
 }
 impl Intent {
+    // Source settings.exit only refuses a failed write. In flight autosave
+    // returns undefined without touching the old slot. New still clears auto.
+    pub fn return_to_menu(flying: bool) -> Self {
+        if flying { Self::KeepAuto } else { Self::Return }
+    }
+
     /// Only the exact Return launch may acknowledge its auto write. Ordinary
     /// autosaves have no stamp; another scene/menu operation cannot publish it.
     pub fn accepts_auto(self, expected: Stamp, receipt: Option<Stamp>, serial: u64, scene: u32, slot: &str) -> bool {
@@ -34,6 +41,14 @@ pub(super) fn clear_auto(root: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use sop_app::persistence::Storage;
+    #[test]
+    fn aircraft_return_does_not_accept_even_a_matching_write() {
+        let stamp = Stamp { serial: 7, scene: 3 };
+        let flight = Intent::return_to_menu(true);
+        assert_eq!(flight, Intent::KeepAuto);
+        assert!(!flight.accepts_auto(stamp, Some(stamp), 7, 3, "auto"));
+        assert_eq!(Intent::return_to_menu(false), Intent::Return);
+    }
     #[test]
     fn return_requires_its_exact_auto_launch_and_current_scene() {
         let stamp=Stamp{serial:7,scene:3};

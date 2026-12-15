@@ -24,6 +24,10 @@ pub(super) enum Session {
     FreshHeldStart(FreshHeldStart),
 }
 impl Session {
+    pub fn keeps_auto(&self) -> bool {
+        matches!(self, Self::FreshHeldStart(p) if p.intent == native_live_new_game::Intent::KeepAuto)
+    }
+
     pub fn game(&self) -> &Game {
         match self {
             Self::Restored(p) => &p.game,
@@ -42,7 +46,7 @@ impl App {
         self.begin_held_menu(native_live_new_game::Intent::New)
     }
     pub(super) fn begin_return_to_menu(&mut self) -> Result<()> {
-        self.begin_held_menu(native_live_new_game::Intent::Return)
+        self.begin_held_menu(native_live_new_game::Intent::return_to_menu(self.player_air.active()))
     }
     fn begin_held_menu(&mut self, intent: native_live_new_game::Intent) -> Result<()> {
         anyhow::ensure!(
@@ -54,7 +58,9 @@ impl App {
             "Main menu requires the ordinary pause menu"
         );
         anyhow::ensure!(
-            self.save_settled()
+            self.city_continuation.is_none() && self.player_settled()
+                && (intent == native_live_new_game::Intent::New
+                    || intent == native_live_new_game::Intent::return_to_menu(self.player_air.active()))
                 && !self.medical.pending()
                 && !self.fire.pending()
                 && !self.refuse.pending()
@@ -154,7 +160,7 @@ impl App {
                 scene: self.scene_epoch,
             },
             intent,
-            completed: false,
+            completed: intent == native_live_new_game::Intent::KeepAuto,
             memory,
             open,
             sources,
@@ -184,7 +190,7 @@ impl App {
             shared_bikes: None,
             startup: false,
             written: false,
-            write_started: true,
+            write_started: intent != native_live_new_game::Intent::KeepAuto,
         });
         let stamp = native_live_new_game::Stamp { serial, scene: self.scene_epoch };
         // All candidate dependencies and funding are complete before the real
