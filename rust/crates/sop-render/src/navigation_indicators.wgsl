@@ -45,7 +45,27 @@ fn marker_vertex(vertex_id:u32,slot:u32)->Out {
  }
  return Out(camera.view_projection*vec4(base+point,1.),vec2(0.),color);
 }
+// Walker's overhead RingGeometry(.7,.95,32). This draw uses the
+// indicator buffer on foot. Keep the legal clip range but pass every depth
+// test, including under a tree crown. Depth writes stay off for all draws.
+fn ring_vertex(index:u32)->Out {
+ let step=index%6u;
+ let outer=step==1u || step==2u || step==4u;
+ let right=step==2u || step>=4u;
+ let centre=indicators.model[0];
+ let angle=centre.w+6.28318530718*f32((index/6u+select(0u,1u,right))%32u)/32.;
+ let r=select(.7,.95,outer);
+ let point=centre.xyz+vec3(cos(angle)*r,0.,-sin(angle)*r);
+ var clip=camera.view_projection*vec4(point,1.);
+ var color=vec3(1.,.7454042,.2541521);
+ if indicators.model[1].w>0. {
+  color=mix(color,indicators.model[1].rgb,smoothstep(indicators.model[2].x,indicators.model[2].y,clip.w));
+ }
+ if clip.z>=0. && clip.z<=clip.w {clip.z=0.;}
+ return Out(clip,vec2(0.),vec4(color,-.95));
+}
 @vertex fn vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) slot:u32)->Out{
+ if v>=132u {return ring_vertex(v-132u);}
  if v>=12u {return marker_vertex(v,slot);}
  let corners=array<vec2<f32>,6>(vec2(-.5,-.5),vec2(.5,-.5),vec2(.5,.5),vec2(-.5,-.5),vec2(.5,.5),vec2(-.5,.5));
  let q=corners[v%6u];
@@ -63,6 +83,7 @@ fn marker_vertex(vertex_id:u32,slot:u32)->Out {
 }
 fn indicator_linear(c:vec3<f32>)->vec3<f32>{return select(pow((c+vec3(.055))/1.055,vec3(2.4)),c/12.92,c<=vec3(.04045));}
 @fragment fn fragment(i:Out)->@location(0) vec4<f32>{
+ if i.tint.a<0. {return vec4(i.tint.rgb,-i.tint.a);}
  if i.tint.a>0. {return vec4(indicator_linear(i.tint.rgb),i.tint.a);}
  let r=length(i.uv);
  if r>=1. {discard;}

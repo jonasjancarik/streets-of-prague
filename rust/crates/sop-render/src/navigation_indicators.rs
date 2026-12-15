@@ -95,6 +95,29 @@ impl TaxiMarker {
         Some(u)
     }
 }
+/// Source people.ts Walker.sync. The ring is a sibling of the animated
+/// figure. Ground and perch remain, while the jump or fall height cancels.
+#[derive(Clone, Copy, Debug)]
+pub struct WalkerRing {
+    pub point: [f64; 2],
+    pub ground: f64,
+    pub perch: f64,
+    pub heading: f64,
+    pub fog: Option<crate::atmosphere::FogState>,
+}
+impl WalkerRing {
+    fn uniform(self) -> Option<Uniform> {
+        let [x,y] = self.point;
+        let mut u = Uniform { model:[[0.;4];4],lamps:[[0.;4];2] };
+        u.model[0] = [x as f32, (self.ground+self.perch+0.05) as f32, -y as f32, self.heading as f32];
+        if let Some(f) = self.fog.filter(|f| f.enabled) {
+            u.model[1] = [f.color[0] as f32, f.color[1] as f32, f.color[2] as f32, 1.];
+            u.model[2] = [f.near as f32, f.far as f32, 0., 0.];
+            if u.model[2][1] <= u.model[2][0] { return None; }
+        }
+        u.model.iter().flatten().all(|v| v.is_finite()).then_some(u)
+    }
+}
 struct MarkerBuffer {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
@@ -104,6 +127,7 @@ struct MarkerBuffer {
 struct Stage {
     current: Uniform,
     visible: bool,
+    ring: bool,
     written: Option<Uniform>,
     published: u64,
     writes: u64,
@@ -128,6 +152,7 @@ pub struct Status {
     pub queue_writes: u64,
     pub buffer_bytes: u64,
     pub taxi_buffer_bytes: u64,
+    pub walker_ring: bool,
     pub taxi_visible: bool,
     pub job_visible: bool,
     pub pin_visible: bool,
@@ -256,6 +281,7 @@ impl crate::Renderer {
             stage: Mutex::new(Stage {
                 current: Uniform { model: [[0.; 4]; 4], lamps: [[0.; 4]; 2] },
                 visible: false,
+                ring: false,
                 written: None,
                 published: 0,
                 writes: 0,
@@ -281,6 +307,7 @@ impl crate::Renderer {
         };
         let mut s = k.stage.lock().unwrap();
         s.visible = false;
+        s.ring = false;
         let Some(p) = picture else {
             return Ok(());
         };
@@ -291,33 +318,47 @@ impl crate::Renderer {
         s.published = s.published.saturating_add(1);
         Ok(())
     }
+    /// Called after the current vehicle picture. Walking and driving are
+    /// mutually exclusive, so both can use the same paid buffer and pipeline.
+    pub fn update_walker_ring(&mut self, ring: Option<WalkerRing>) {
+        if let Some(k) = &self.navigation_indicators {
+            let mut s = k.stage.lock().unwrap();
+            s.ring = false;
+            if !s.visible && let Some(u) = ring.and_then(WalkerRing::uniform) {
+                s.current = u;
+                s.ring = true;
+            }
+        }
+    }
     /// Every route update hides the staged glow until this frame's own
     /// actual body/rule publication replaces it: never a stale picture.
     pub(crate) fn hide_navigation_indicators(&self) {
         if let Some(k) = &self.navigation_indicators {
-            k.stage.lock().unwrap().visible = false;
+            let mut s = k.stage.lock().unwrap();
+            s.visible = false;
+            s.ring = false;
         }
     }
     /// The common render boundary, before the frame's submit: one 96B write
     /// only when the staged picture differs from the buffer. Returns whether
-    /// to draw (visible staged glow on a visible route line).
-    pub(crate) fn flush_navigation_indicators(&self) -> (bool, u64, u64) {
+    /// to draw the driving glow or the independent pedestrian ring.
+    pub(crate) fn flush_navigation_indicators(&self) -> (bool, bool, u64, u64) {
         let route = self.navigation_route.as_ref().is_some_and(|r| r.visible());
         let Some(k) = self.indicator_kit() else {
-            return (false, 0, 0);
+            return (false, false, 0, 0);
         };
         let mut s = k.stage.lock().unwrap();
-        if !route || !s.visible {
-            return (false, 0, 0);
+        if !s.ring && (!route || !s.visible) {
+            return (false, false, 0, 0);
         }
         let current = s.current;
         if s.written == Some(current) {
-            return (true, 0, 0);
+            return (s.visible, s.ring, 0, 0);
         }
         self.queue.write_buffer(&k.uniform, 0, bytemuck::bytes_of(&current));
         s.written = Some(current);
         s.writes = s.writes.saturating_add(1);
-        (true, UNIFORM_BYTES, 1)
+        (s.visible, s.ring, UNIFORM_BYTES, 1)
     }
     /// Source renderOrder 2: directly after the route ribbon (renderOrder 1).
     /// Group 0 must hold the scene camera.
@@ -332,6 +373,14 @@ impl crate::Renderer {
             pass.draw(0..12, 0..1);
             stats.navigation_indicator_draws += 1;
             stats.triangles += 4;
+        }
+    }
+    pub(crate) fn draw_walker_ring(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut crate::diagnostics::DrawStats) {
+        if let Some(k) = self.indicator_kit() {
+            pass.set_pipeline(&k.pipeline);
+            pass.set_bind_group(1, &k.bind, &[]);
+            pass.draw(132..132+32*6, 0..1);
+            stats.triangles += 64;
         }
     }
     /// One packed 96-byte image for all three markers. No additional Queue
@@ -374,6 +423,7 @@ impl crate::Renderer {
             prepared: true,
             current: self.indicator_kit().is_some(),
             visible: s.visible,
+            walker_ring: s.ring,
             published: s.published,
             queue_writes: s.writes,
             buffer_bytes: k.uniform.size(),
@@ -407,6 +457,22 @@ mod tests {
         assert!(p.validate().is_err());
         p.lamps[0][1] = 20.;
         assert!(p.validate().is_err());
+    }
+    #[test]
+    fn walker_ring_uses_perch_and_no_jump_height_and_preserves_fog() {
+        let ring = WalkerRing {
+            point: [-48., 25.], ground: 301., perch: 1.25, heading: 0.75,
+            fog: Some(crate::atmosphere::FogState {color:[0.5;3], near:50., far:160., enabled:true}),
+        };
+        let u = ring.uniform().unwrap();
+        assert_eq!(u.model[0], [-48.,302.3,-25.,0.75]);
+        assert_eq!(u.model[1], [0.5,0.5,0.5,1.]);
+        assert_eq!(u.model[2], [50.,160.,0.,0.]);
+        assert!(WalkerRing {ground:f64::NAN,..ring}.uniform().is_none());
+        let module = wgpu::naga::front::wgsl::parse_str(SHADER)
+            .unwrap_or_else(|e|panic!("{}",e.emit_to_string(SHADER)));
+        wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap();
     }
     #[test]
     fn funded_invoice_covers_retained_buffer_and_every_outstanding_write() {

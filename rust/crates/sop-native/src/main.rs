@@ -9365,6 +9365,17 @@ impl App {
         let pointer_panel=self.pointer_panel();
         let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
+        let walker_ring = if self.game.view == View::Overhead && !self.photo.active()
+            && !self.game.driving && !self.player_air.active() && !self.navigation_passenger()
+            && !self.menu_loading && !self.held_start_preview()
+        {
+            let w = &self.game.walker;
+            world.ready(w.x,w.y).then(|| sop_render::navigation_indicators::WalkerRing {
+                point: [w.x,w.y], heading: w.h, perch: w.perch,
+                ground: self.game.walker_support.view(&world).height(w.x,w.y),
+                fog: None,
+            })
+        } else { None };
         let ready_goals=goals.map(|g|g.filter(|d|world.ready(d.at[0],-d.at[2])));
         let pad_camera = self.pad.using_pad() && self.first_person_settings.is_open()
             && self.camera_panel_ready(self.input_focused || self.options.scripted);
@@ -9970,6 +9981,12 @@ impl App {
                 &self.game.car,
                 self.gpu.as_mut().map(|g| &mut g.renderer),
             );
+            if let Some(gpu) = &mut self.gpu {
+                gpu.renderer.update_walker_ring(walker_ring.filter(|_| funded).map(|mut ring| {
+                    ring.fog = self.sky_state.map(|sky|sky.atmosphere.fog);
+                    ring
+                }));
+            }
         }
         if self.held_start_preview() && self.bin_view_error.is_some() {return;}
         self.presentation_frame_ready = true;

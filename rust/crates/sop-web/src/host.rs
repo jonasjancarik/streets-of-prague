@@ -2273,8 +2273,7 @@ impl WebGame {
             let city=city.as_deref_mut().expect("actual Bus passenger City");let bus=city.buses.as_mut().expect("actual Bus owner");
             let id=bus.owner.ride.vehicle.context("same Bus camera lease")?;
             let v=city.runtime.traffic.vehicle(id).or_else(||owner.as_ref().and_then(|o|o.motion.vehicle(id))).context("same Bus camera body")?;
-            let part=sop_core::trams::Part{x:v.car.x,y:v.car.y,angle:v.car.h};
-            let mut followed=camera;for dt in view_time.steps(){followed=match bus.follow.tram_frame(&mut self.game,&ground,part,v.car.speed(),Some(followed),dt){Ok(next)=>next,Err(_)=>self.last_camera.unwrap_or(camera)};}followed
+            let mut followed=camera;for dt in view_time.steps(){followed=match bus.follow.transit_frame(&mut self.game,&ground,crate::native_follow::Transit::Bus(&v.car),Some(followed),dt){Ok(next)=>next,Err(_)=>self.last_camera.unwrap_or(camera)};}followed
         }else{camera};
         // Seated first person (native NativeCockpit): the shared in-cab eye at
         // the actual seat of the body drawn this frame, on that same body

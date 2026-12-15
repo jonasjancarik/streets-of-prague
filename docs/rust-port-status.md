@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R514 Overhead walker ring (15 Dec 2026)
+
+Restored people.ts Walker.sync on the overhead camera with the 32-segment 0.70–0.95 m gold ring. It follows selected ground plus perch, cancels jump lift, receives fog and shows through crowns. The on-foot draw shares the mutually exclusive indicator buffer and uses no extra pipeline or queue image. Seven checks and native strict passed. Shared wasm initially caught the old scheduled bus camera call after R513. The compatibility caller now passes its actual bus to transit_frame and strict wasm passes. Live overhead, jump, transit hide and street views pending.
+
 ## R513 Passenger camera and covered approaches (15 Dec 2026)
 
 Native Third had used the 10.2 m tram chase for taxis and both bus classes. Source main.ts and Taxi.seat keep taxi passengers on the seated walker's shoulder path. Buses now use the actual profile and velocity, trams retain their front section. Chases query tracked coverage for bridges and tunnels, respecting the strict 1.5 m threshold. Open camera rays use the Source global grid. Missing tiles remain guarded and actor contacts are unchanged. Ten tests passed including actual map support, both bus profiles, tram, invalid readback rollback, deck and portal boundaries. Strict native passed. Live moving views remain pending.
