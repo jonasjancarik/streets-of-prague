@@ -82,6 +82,17 @@ struct Waiter {
     patience: f64,
     on: Option<Vehicle>,
 }
+/// Source stopWaiting.vehicle uses one bounded busy interval for both
+/// automatic dwell and the player's bus. The manual tram has its own timer.
+fn exchange_busy(boarding: bool, leaving: usize, elapsed: f64) -> bool {
+    (boarding || leaving != 0) && elapsed < 25.
+}
+
+fn hidden_candidate<T>(len: usize, r: &mut dyn FnMut() -> f64, mut pick: impl FnMut(usize) -> Option<T>) -> Option<T> {
+    // Even an empty Source people array consumes the forty failed draws.
+    (0..40).find_map(|_| pick((r() * len as f64) as usize))
+}
+
 struct Queue {
     stop: Stop,
     spots: Vec<Spot>,
@@ -704,18 +715,9 @@ impl State {
             let spot = q.spots[si];
             let len = crowd.waiting_len();
             let p = if hidden {
-                let mut found = None;
-                for _ in 0..40 {
-                    if len == 0 {
-                        break;
-                    }
-                    let p = crowd.waiting_at((r() * len as f64) as usize).unwrap();
-                    if p.free && offscreen(p.point[0], p.point[1]) {
-                        found = Some(p);
-                        break;
-                    }
-                }
-                found
+                hidden_candidate(len, r, |i| {
+                    crowd.waiting_at(i).filter(|p| p.free && offscreen(p.point[0], p.point[1]))
+                })
             } else {
                 crowd.waiting_people()
                     .filter(|p| {
@@ -773,7 +775,7 @@ impl State {
                 * sop_core::traffic::road_load(world_clock)
                     .unwrap_or(0.)
                     .sqrt();
-        let n = (1.5 + 0.9 * q.stop.refs.len().saturating_sub(1) as f64)
+        let n = (1.5 + 0.9 * (q.stop.refs.len() as f64 - 1.))
             * (0.6 + 6. * busy).clamp(0.6, 2.2)
             * demand
             * q.stop.many
@@ -880,9 +882,8 @@ impl State {
             let mut wi = 0;
             while wi < q.waiters.len() {
                 let x = &q.waiters[wi];
-                let valid = crowd.waiting_people().any(|p| {
-                    p.id == x.id
-                        && p.state == crowd::State::Hold
+                let valid = crowd.waiting_person(x.id).is_some_and(|p| {
+                    p.state == crowd::State::Hold
                         && p.hold.is_some_and(|h| h.serial == x.serial&&h.key==sop_core::crowd::HoldKey::ORDINARY)
                 });
                 if !valid {
@@ -894,7 +895,7 @@ impl State {
             }
             if !current {
                 for x in q.waiters.drain(..) {
-                    let p = crowd.waiting_people().find(|p| p.id == x.id);
+                    let p = crowd.waiting_person(x.id);
                     if let Some(p) = p
                         && crowd.waiting_release(
                             graph,
@@ -966,7 +967,7 @@ impl State {
                     }
                     q.leave_at = self.clock + 0.6;
                     for x in &mut q.waiters {
-                        if !a.reference.is_empty() && q.stop.refs[x.reference] == a.reference {
+                        if !a.reference.is_empty() && q.stop.refs.get(x.reference) == Some(&a.reference) {
                             x.on = Some(a.key);
                         }
                     }
@@ -1042,7 +1043,7 @@ impl State {
                         wi += 1;
                         continue;
                     }
-                    let Some(p) = crowd.waiting_people().find(|p| p.id == x.id) else {
+                    let Some(p) = crowd.waiting_person(x.id) else {
                         wi += 1;
                         continue;
                     };
@@ -1093,8 +1094,14 @@ impl State {
                     boarding = true;
                     wi += 1;
                 }
-                if self.mine.is_some_and(|m|Some(Vehicle::Bus(m.0))==q.at) && !boarding && q.leaving==0 && self.clock-q.arrived>3.{self.mine.as_mut().unwrap().1=true;}
-                if (boarding || q.leaving > 0) && self.clock - q.arrived < 25. {
+                let elapsed = self.clock - q.arrived;
+                let busy = exchange_busy(boarding, q.leaving, elapsed);
+                if let Some((id, done)) = &mut self.mine
+                    && a.key == Vehicle::Bus(*id) && !busy && elapsed > 3.
+                {
+                    *done = true;
+                }
+                if busy {
                     match a.key {
                         Vehicle::Bus(id) if self.mine.is_none_or(|m|m.0!=id)=>traffic.hold_waiting_bus(id)?,
                         Vehicle::Bus(_)=>{},
@@ -1129,7 +1136,7 @@ impl State {
             {
                 let x = q.waiters.remove(wi);
                 q.spots[x.spot].taken = false;
-                let person = crowd.waiting_people().find(|p| p.id == x.id);
+                let person = crowd.waiting_person(x.id);
                 if let Some(p) = person
                     && crowd.waiting_release(
                         graph,
@@ -1152,7 +1159,7 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let bytes=self._memory.as_ref().map_or(0,GraphMemory::bytes);
         #[cfg(not(target_arch="wasm32"))]let bytes=bytes+self.tram_memory.as_ref().map_or(0,GraphMemory::bytes);
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs.get(w.reference).map_or("",String::as_str),"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
     }
 }
 
@@ -1162,6 +1169,30 @@ const _:()=assert!(State::LAYOUT.covered_by(budget::Layout::UPPER));
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn exchange_times_out_even_with_passengers_still_approaching() {
+        for (boarding, leaving) in [(true, 0), (true, 2), (false, 1)] {
+            assert!(exchange_busy(boarding, leaving, 24.999));
+            assert!(!exchange_busy(boarding, leaving, 25.));
+            assert!(!exchange_busy(boarding, leaving, 25.001));
+        }
+        assert!(!exchange_busy(false, 0, 0.));
+    }
+
+    #[test]
+    fn hidden_recruitment_consumes_source_attempts_and_stops_at_first_match() {
+        for len in [0, 1, 4] {
+            let people = &["a", "b", "c", "d"][..len];
+            let mut draws = 0;
+            let found = hidden_candidate(len, &mut || {
+                draws += 1;
+                if draws == 3 { 0.75 } else { 0. }
+            }, |i| people.get(i).copied().filter(|s| *s == "d"));
+            assert_eq!(found, (len == 4).then_some("d"));
+            assert_eq!(draws, if len == 4 { 3 } else { 40 });
+        }
+    }
+
     #[test]
     fn door_action_uses_live_queue_before_speed_and_waits_for_completed_exchange(){
         let mut state=State::default();

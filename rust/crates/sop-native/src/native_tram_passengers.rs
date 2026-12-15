@@ -274,11 +274,12 @@ impl Passengers {
         let mut i = 0;
         while i < self.boarding.len() {
             let person = self.boarding[i];
-            let Some((_, point, state, _)) = crowd.tram_candidates().find(|p| p.0 == person) else {
+            let Some((passenger, _)) = crowd.contact_person(person) else {
                 self.boarding.remove(i);
                 continue;
             };
-            if state == PersonState::Down {
+            let point = [passenger.x, passenger.y];
+            if passenger.state == PersonState::Down {
                 self.boarding.remove(i);
                 continue;
             }

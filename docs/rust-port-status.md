@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R547 Stop exchanges and indexed passengers (15 Dec 2026)
+
+Restore stopWaiting.ts's shared 25-second busy limit for driven bus doors. Slow passengers could keep a player's bus locked after the automatic hold ended. Restore forty failed hidden recruitment draws with an empty crowd, empty-reference demand and safe unnamed line matching. Use the existing full identity index for held pedestrians and manual tram boarding instead of rescanning the crowd. TypeScript class checks covered 20 exchanges and three recruitment cases. Initial catalogue test lacked the funicular path. With the production bank all 14 checks passed including real 602 routes, 3,102 bus stops, 2,552 tram halts and three cabins. Native and shared strict passed. Integrated doors, passengers and throughput pending.
+
 ## R546 One accepted camera ground for wet streets and lighting (15 Dec 2026)
 
 Remove the second wall-clock ground spring from mirror renders and captures. Sun fits, vehicle probes, mist, precipitation and Custom overhead model selection use the accepted view ground. Metro publishes its watch centre directly, retaining both train and camera smoothing from metro.ts and main.ts. Photo keeps the actor zoom spring for lighting and uses its accepted terrain target. The Praha reset test initially expected a stale post-relocation view despite R480 clearing it. Check the stopped picture before relocation and reject stale views after acknowledgement, retaining all parking, outage and terrain checks. 34 host checks passed, one opt-in Metro network case excluded, 28 zoom/Photo checks and strict native/wasm passed. Wet, Photo and Metro integration still pending.

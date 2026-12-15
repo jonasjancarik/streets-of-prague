@@ -43,6 +43,12 @@ impl NativeCrowd {
         (0..self.waiting_len()).map(|i|self.waiting_at(i).expect("actual Crowd ordinal"))
     }
     pub(crate) fn waiting_len(&self)->usize{self.core.people().len()}
+    /// Same identity index as physical contacts. A compacted ordinal or a
+    /// reused slot must never attach an old queue entry to another walker.
+    pub(crate) fn waiting_person(&self, id: CityActorId) -> Option<Person> {
+        let i = *self.indices.get(id.slot() as usize)? as usize;
+        self.waiting_at(i).filter(|p| p.id == id)
+    }
     pub(crate) fn waiting_at(&self,i:usize)->Option<Person>{
         self.core.people().get(i).map(|a| {
             let p = a.person();
@@ -67,7 +73,7 @@ impl NativeCrowd {
         hold: crowd::Hold,
         hidden: bool,
     ) -> Result<bool, NetworkError> {
-        if !self.waiting_people().any(|p| p.id == id && p.free) {
+        if !self.waiting_person(id).is_some_and(|p| p.free) {
             return Ok(false);
         }
         let out = self.core.hold_person(id, hold, hidden)?;
@@ -329,11 +335,14 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_ne!(other, id);
+        assert!(c.waiting_person(id).is_none());
+        assert_eq!(c.waiting_person(other).unwrap().id, other);
         assert_eq!(draws, calls);
         assert_eq!(c.waiting_future(), 0);
         assert!(c.waiting_pending().is_none());
         let p = c.waiting_people().find(|p| p.id == other).unwrap();
         assert_eq!(p.state, crowd::State::Flee);
         assert!(c.retire(other));
+        assert!(c.waiting_person(other).is_none());
     }
 }
