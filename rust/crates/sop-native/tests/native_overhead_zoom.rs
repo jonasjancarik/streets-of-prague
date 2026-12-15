@@ -16,6 +16,26 @@ fn camera() -> Camera {
     }
 }
 #[test]
+fn flight_height_uses_the_lowest_crossing_only_over_an_obstacle_or_ramp() {
+    struct Crossing;
+    impl sop_core::play::Ground for Crossing {
+        fn ready(&self, x: f64, _: f64) -> bool { x >= 0. }
+        fn height(&self, x: f64, _: f64) -> f64 { assert!(x >= 0.); 2. }
+        fn solid(&self, x: f64, _: f64) -> bool { x == 0. }
+        fn each_level(&self, x: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) {
+            visit(2, 14.);
+            visit(-1, -8.);
+            visit(1, if x == 1. { 3. } else { 8. });
+        }
+    }
+    use native_overhead_zoom::flight_height;
+    assert_eq!(flight_height(&Crossing, -1., 0.), None);
+    assert_eq!(flight_height(&Crossing, 0., 0.), Some(8.));
+    assert_eq!(flight_height(&Crossing, 1., 0.), Some(3.));
+    assert_eq!(flight_height(&Crossing, 2., 0.), Some(2.));
+}
+
+#[test]
 fn continuous_source_camera_across_a_ride_flight_and_return_to_street() {
     use sop_app::overhead_zoom::Subject::*;
     let mut zoom=State::default();

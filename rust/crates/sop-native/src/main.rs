@@ -8947,10 +8947,10 @@ impl App {
             Ok(())
         } else if let Some((_, air)) = self.player_air.current() {
             let [x,y]=air.point;
-            if world.ready(x,y) {
-                let subject=Subject::Helicopter{speed:air.speed(),above_ground:air.z-world.height(x,y)};
+            if let Some(h) = native_overhead_zoom::flight_height(&world,x,y) {
+                let subject=Subject::Helicopter{speed:air.speed(),above_ground:air.z-h};
                 self.overhead_zoom.advance_scene(self.scene_epoch,subject,air.point,air.velocity,camera_dt,
-                    |x,y|world.ready(x,y).then(||world.height(x,y)))
+                    |x,y|native_overhead_zoom::flight_height(&world,x,y))
             } else { Err(native_overhead_zoom::Error::Camera) }
         } else {
             let w=&self.game.walker;

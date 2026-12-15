@@ -3,7 +3,7 @@
 //! and every actual road car; the renderer owns pipelines, targets and
 //! resize/recovery. No simulation state is mutated here; GPU resources are only
 //! prepared by `set_post_state` when Custom ambient shading is newly asked for.
-use crate::{App, Ground, GroundView, View};
+use crate::{App, GroundView, View};
 use anyhow::{Context, Result, bail};
 use sop_core::driving::Car;
 use sop_render::{
@@ -91,7 +91,7 @@ pub fn ao_option(ao: &str) -> Result<Option<u8>> {
 fn post_box(ground: &GroundView<'_>, c: &Car) -> PostBox {
     let d = c.dimensions();
     // Source: world.heightAt(x, y) + H / 2.
-    PostBox::from_map(c.x, c.y, ground.height(c.x, c.y), d.length, d.width, d.height, c.h)
+    PostBox::from_map(c.x, c.y, sop_core::support::guess(ground, c.x, c.y).1, d.length, d.width, d.height, c.h)
 }
 
 impl App {

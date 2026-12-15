@@ -69,7 +69,7 @@ impl App {
         let ground = mvp.map(|m| crate::GroundView::new(&m.world, self.streaming.as_ref()));
         // world.heightAt at the light's map point; natively None until ready.
         let height = |x: f64, y: f64| {
-            ground.as_ref().filter(|g| g.ready(x, y)).map(|g| g.height(x, y))
+            ground.as_ref().filter(|g| g.ready(x, y)).map(|g| sop_core::support::guess(g, x, y).1)
         };
         let lamps = &self.street_lamps;
         let signals = &self.signal_head_instances;

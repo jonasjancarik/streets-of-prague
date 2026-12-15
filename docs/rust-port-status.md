@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R517 Bridge-aware picture heights (15 Dec 2026)
+
+Restored tiles.ts heightAt at the helicopter and its camera lead point, vehicle motion-blur boxes and light streaks. These used terrainAt even when Source selects the lowest bridge over blocked ground or a low ramp. Reuse the shared support guess without changing tracked movement or the physics floor. All 17 zoom/input tests and strict compilation passed, including stacked decks, open flyovers and unavailable ground. GPU review remains open.
+
 ## R516 Custom overhead player detail (15 Dec 2026)
 
 Custom street models from above now select the detailed player, controlled rider and carried bag in the same near overhead view as the city. Source main.ts separates this from the street lens. The metro journey releases the detailed player, while returning to the normal overhead view restores compact poses. All 45 presentation body tests and strict native compilation passed. Normal zoom, Custom and pedestrian-height visual checks remain open.
