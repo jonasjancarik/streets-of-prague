@@ -335,7 +335,6 @@ impl State {
         // glyphs. Refuse the whole picture before touching the paid Vec.
         let room = 3 * 40 * 6 + 132 + 128 * 9 * 5 * 6;
         if !self.valid
-            || self.placement.is_some()
             || self.extent != (l.size[0], l.size[1])
             || self.vertices.len() + room > MAX_VERTICES
         {
@@ -582,6 +581,43 @@ mod tests {
         }
     }
     #[test]
+    fn placed_phone_text_and_controls_split_one_buffer_without_losing_hits() {
+        let mut s = State::new();
+        let lines = ["ČESKÝ DIALOG".into(), "Klepnutím pokračuj".into()];
+        let at = super::super::HudPlacement {
+            origin: [260., 400.],
+            scale: 1.8,
+        };
+        s.update_at(&lines, 960, 640, Some(at)).unwrap();
+        let base = s.vertices.len();
+        let cap = s.vertices.capacity();
+        let p = Picture {
+            layout: Layout::new([960, 640], 1., false).unwrap(),
+            origin: None,
+            push: [0.5, -0.5],
+            gas: false,
+            brake: false,
+            hand: false,
+            assist: false,
+            aircraft: false,
+            buttons: Buttons::default(),
+            horn: false,
+            fast: false,
+            water: false,
+            cs: true,
+        };
+        assert!(s.append_touch(p));
+        let gpu = s.vertices.len() as u32;
+        s.vertices.truncate(base);
+        assert!(gpu > base as u32);
+        assert_eq!(s.foreground_end(gpu), base as u32);
+        assert_eq!(s.foreground_end(0), 0);
+        assert_eq!(s.vertices.capacity(), cap);
+        assert!(s.status().contains_pixel(265., 405.));
+        assert_eq!(s.update_at(&lines, 960, 640, Some(at)), Ok(false));
+        assert_eq!(s.foreground_end(gpu), base as u32);
+    }
+    #[test]
     fn thumb_tail_fits_without_changing_text_offer_or_capacity() {
         let mut s = State::new();
         for size in [[360, 300], [960, 640], [1920, 1280]] {
@@ -621,6 +657,7 @@ mod tests {
                 s.vertices.truncate(base);
                 assert_eq!(s.offer(Some((0, 0.5))), None);
                 assert_eq!(s.lines().unwrap(), ["A"]);
+                assert_eq!(s.foreground_end(base as u32 + 720), base as u32 + 720);
             }
         }
     }

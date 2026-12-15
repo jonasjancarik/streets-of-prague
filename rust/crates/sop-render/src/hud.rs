@@ -297,6 +297,16 @@ impl State {
         self.status.rebuilds = self.status.rebuilds.saturating_add(1);
         Ok(true)
     }
+    // portraits.ts places dialogue above the controls. The GPU buffer
+    // retains the touch suffix after the CPU scratch vertices are truncated.
+    // Split only that picture. Other street HUDs still take one draw.
+    pub(crate) fn foreground_end(&self, count: u32) -> u32 {
+        if self.placement.is_some() {
+            count.min(self.vertices.len() as u32)
+        } else {
+            count
+        }
+    }
     pub fn vertices(&self) -> &[Vertex] {
         &self.vertices
     }

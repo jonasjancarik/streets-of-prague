@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R610 Keep mission dialogue above live touch controls and advance the displayed line (15 Dec 2026)
+
+Source portraits.ts advances on pointerup. Native now captures a tap on the published conversation ahead of steering or camera gestures. Releasing another finger, cancelling, leaving the panel or replacing the line cannot advance it. The mouse also checks the live line. English and Czech tap prompts cover the illustrated and fallback layouts. Placed text previously rejected the touch suffix. Draw the existing suffix beneath the portrait in ordinary, retained and legacy output, keeping the text and active thumb in the same prepaid vertex buffer.
+
+32 HUD and 147 native checks passed including both opt-in data cases. The first web check found a native-only helper in shared drawing. Moved the split calculation into shared HUD state and both strict checks passed. Live dialogue, mobile layout and GPU recovery still need production review. No qualification change.
+
 ## R609 Route touch through real boat controls and show live assist and flight actions (15 Dec 2026)
 
 Confirmed an inherited input gap at the TypeScript caller. With no other controller, four full thumb deflections through setupTouch (forward, left, reverse, diagonal) produced aim only. main.ts excludes boats from pedestrian aim conversion. The actual boats.ts pedal method at 1/60 s read zero move and turn and produced zero speed and yaw in all four cases. Native now supplies signed vertical and horizontal axes after the shared dead zone, preserving other devices on idle axes and the original pedal integration, water and landing checks. No actor write. Assist shows its current street limit. The helicopter action uses the ordinary 2 m surface clearance and wreck state for Jump out.

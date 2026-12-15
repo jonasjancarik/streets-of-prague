@@ -82,9 +82,35 @@ struct Finger {
     at: Point,
 }
 
+// Bind the press to the displayed owner, run and line. A second finger
+// or a delayed release after a keyboard advance cannot skip the next line.
+fn dialogue_contact<T: PartialEq>(
+    held: &mut Option<(u64, T)>,
+    id: u64,
+    phase: Phase,
+    hit: Option<T>,
+) -> Option<bool> {
+    if let Some((finger, line)) = held {
+        if *finger == id {
+            let advance = matches!(phase, Phase::End) && hit.as_ref() == Some(line);
+            if matches!(phase, Phase::End | Phase::Cancel) {
+                *held = None;
+            }
+            return Some(advance);
+        }
+        return (matches!(phase, Phase::Start) && hit.is_some()).then_some(false);
+    }
+    if matches!(phase, Phase::Start) {
+        *held = Some((id, hit?));
+        return Some(false);
+    }
+    None
+}
+
 #[derive(Default)]
 pub(super) struct State {
     enabled: bool,
+    dialogue: Option<(u64, crate::native_mission_dialog::PictureKey)>,
     buttons: Buttons,
     horn_sent: bool,
     camera: camera::Gesture,
@@ -99,6 +125,7 @@ impl State {
         self.fingers.iter().any(Option::is_some)
     }
     pub(super) fn cancel(&mut self) {
+        self.dialogue = None;
         self.camera.sync(None);
         self.published = None;
         self.buttons = Buttons::default();
@@ -616,6 +643,25 @@ impl App {
         }
         Ok(())
     }
+    pub(super) fn dialogue_hit(
+        &self,
+        [x, y]: Point,
+    ) -> Option<crate::native_mission_dialog::PictureKey> {
+        let line = self.mission_portraits.dialogue.as_ref()?;
+        let gpu = self.gpu.as_ref()?;
+        let size = self.window.as_ref()?.inner_size();
+        if (size.width, size.height) != (gpu.config.width, gpu.config.height)
+            || !self.missions.as_ref()?.picture_matches(line)
+        {
+            return None;
+        }
+        (self.mission_portraits.hit(x, y)
+            || gpu
+                .renderer
+                .hud_status()
+                .is_some_and(|hud| hud.contains_pixel(x, y)))
+        .then(|| line.clone())
+    }
     pub(super) fn street_touch_event(&mut self, id: u64, phase: Phase, at: Point) -> bool {
         if matches!(phase, Phase::Start) {
             self.settings_panel
@@ -628,6 +674,27 @@ impl App {
             self.street_touch.enabled = true;
             // Publish the actual viewport before assigning any finger to a control.
             self.refresh(0.);
+        }
+        if surface.is_some() && self.pointer_panel() == Panel::None {
+            let hit = self.dialogue_hit(at);
+            if let Some(advance) = dialogue_contact(&mut self.street_touch.dialogue, id, phase, hit)
+            {
+                if matches!(phase, Phase::Start) {
+                    self.pad.keyboard_used();
+                    self.profiler.input("touch");
+                    self.audio_gesture();
+                }
+                if advance
+                    && let Err(error) =
+                        self.mission_dialog_key(crate::native_mission_dialog::Key::Pointer)
+                {
+                    tracing::warn!(%error,"phone touch input unavailable");
+                }
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+                return true;
+            }
         }
         let fresh = matches!(phase, Phase::Start) && self.street_touch.pressed(id).is_none();
         let mut consumed = self.street_touch.update(id, phase, at);
@@ -700,6 +767,38 @@ impl App {
 mod tests {
     use super::*;
     use sop_core::driving::Controls;
+    #[test]
+    fn phone_tap_requires_same_finger_owner_and_published_line() {
+        let mut held = None;
+        let line = Some((5, 1));
+        for (phase, release, expected) in [
+            (Phase::Cancel, line, false),
+            (Phase::End, None, false),
+            (Phase::End, Some((5, 2)), false),
+            (Phase::End, Some((6, 1)), false),
+            (Phase::End, line, true),
+        ] {
+            assert_eq!(dialogue_contact(&mut held, 7, Phase::Start, None), None);
+            assert_eq!(
+                dialogue_contact(&mut held, 7, Phase::Start, line),
+                Some(false)
+            );
+            assert_eq!(
+                dialogue_contact(&mut held, 8, Phase::Start, line),
+                Some(false)
+            );
+            assert_eq!(dialogue_contact(&mut held, 8, Phase::End, line), None);
+            assert_eq!(
+                dialogue_contact(&mut held, 7, Phase::Move, None),
+                Some(false)
+            );
+            assert_eq!(
+                dialogue_contact(&mut held, 7, phase, release),
+                Some(expected)
+            );
+            assert_eq!(dialogue_contact(&mut held, 7, Phase::End, line), None);
+        }
+    }
     fn ready(seat: Seat, dpr: f64) -> State {
         let layout = Layout::new(
             [(960. * dpr) as u32, (640. * dpr) as u32],

@@ -11,6 +11,7 @@ enum Context {
     Panel(usize),
     #[default]
     Dialogue,
+    TouchDialogue,
     Transit { tram: bool, driving: bool, riding: bool },
     Job,
 }
@@ -77,6 +78,12 @@ fn mission_hint(context: Context, index: usize, source: &str, out: &mut String) 
     // X sends E and D-pad right sends J. K has no standard pad binding.
     // Copy the rest literally, even if a place name resembles a key.
     let binding = match (context, index) {
+        (Context::TouchDialogue, 13) => return out.push_str(match source {
+            "E  Next" => "Tap for more",
+            "E  Continue" => "Tap to continue",
+            "E  Dál" | "E  Pokračovat" => "Klepnutím pokračuj",
+            _ => source,
+        }),
         (Context::Dialogue, 13) | (Context::Job, 6) => ("E ", "X "),
         (Context::Job, 0 | 7) => ("J ", "DPAD> "),
         _ => return out.push_str(source),
@@ -220,8 +227,8 @@ impl Hints {
     pub fn rows<'a>(&'a mut self, source: &'a [String], using: bool, first: usize) -> &'a [String] {
         self.render(source, using, Context::Gameplay(first))
     }
-    pub fn dialogue<'a>(&'a mut self, source: &'a [String; 14], using: bool) -> &'a [String] {
-        self.render(source, using, Context::Dialogue)
+    pub fn dialogue<'a>(&'a mut self, source: &'a [String; 14], using: bool, touch: bool) -> &'a [String] {
+        self.render(source, using || touch, if touch { Context::TouchDialogue } else { Context::Dialogue })
     }
     pub fn job<'a>(&'a mut self, source: &'a [String; 8], using: bool) -> &'a [String] {
         self.render(source, using, Context::Job)
@@ -274,7 +281,7 @@ impl Hints {
                         _ => adapt(source, mapped),
                     },
                     Context::Transit{tram,driving,riding} => transit_hint(tram,driving,riding,index,source,mapped),
-                    Context::Dialogue | Context::Job => mission_hint(context, index, source, mapped),
+                    Context::Dialogue | Context::TouchDialogue | Context::Job => mission_hint(context, index, source, mapped),
                 }
             }
         }
@@ -284,6 +291,19 @@ impl Hints {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn touch_dialogue_localizes_only_the_live_footer_and_releases_to_pad() {
+        let mut h = Hints::default();
+        for (src, tap) in [("E  Next","Tap for more"), ("E  Continue","Tap to continue"),
+            ("E  Dál","Klepnutím pokračuj"), ("E  Pokračovat","Klepnutím pokračuj")] {
+            let lines = std::array::from_fn(|_| src.to_string());
+            let shown = h.dialogue(&lines, false, true);
+            assert_eq!(shown[..13],lines[..13]);
+            assert_eq!(shown[13],tap);
+            assert_eq!(h.dialogue(&lines,true,false)[13],src.replacen('E',"X",1));
+            assert_eq!(h.dialogue(&lines,false,false),lines);
+        }
+    }
     #[test]
     fn start_controls_do_not_translate_saved_places_or_map_picks() {
         let mut hints = Hints::default();
@@ -411,10 +431,10 @@ mod tests {
         lines[0] = "J Novák".into();
         for footer in ["Next", "Continue", "Dál", "Pokračovat"] {
             lines[13] = format!("E  {footer}");
-            let shown = h.dialogue(&lines, true);
+            let shown = h.dialogue(&lines, true, false);
             assert_eq!(shown[..13], lines[..13]);
             assert_eq!(shown[13], format!("X  {footer}"));
-            assert_eq!(h.dialogue(&lines, false), lines);
+            assert_eq!(h.dialogue(&lines, false, false), lines);
         }
         let mut job = std::array::from_fn(|_| "E  S AT J".to_owned());
         job[0] = "J  hledat práci".into();

@@ -730,9 +730,10 @@ impl Renderer {
             pass.set_pipeline(&source.output[index]);pass.set_bind_group(0,&target.output,&[]);pass.draw(0..3,0..1);
         }
         if let Some(map)=&self.minimap{stats.minimap_draws+=map.draw(&mut pass,output.format.format());}
+        if let Some(hud)=&self.hud {stats.hud_draws+=hud.draw_controls_behind_dialogue(&mut pass,&source.hud[index]);}
         let mission=self.mission_portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
         let portraits=self.portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
-        if let Some(hud)=&self.hud{pass.set_pipeline(&source.hud[index]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.count,0..1);stats.hud_draws+=1;}
+        if let Some(hud)=&self.hud{pass.set_pipeline(&source.hud[index]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.state.foreground_end(hud.count),0..1);stats.hud_draws+=1;}
         drop(pass);
         self.queue.submit([encoder.finish()]);
         if let(Some(p),Some(drawn))=(&self.mission_portraits,mission){p.submitted(drawn);}
@@ -2731,6 +2732,9 @@ impl Renderer {
             if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
                 stats.navigation_map_draws+=map.draw(&mut pass,output.format.format());
             }
+            if packet.overlays.hud() && let Some(hud)=&self.hud {
+                stats.hud_draws+=hud.draw_controls_behind_dialogue(&mut pass,&source.hud[index]);
+            }
             if packet.overlays.hud()&&let Some(pictures)=&self.mission_portraits{
                 mission_portraits_drawn=pictures.draw(&mut pass,output.format.format(),crate::portraits::Output::Source);
                 stats.hud_draws+=u64::from(mission_portraits_drawn.is_some());
@@ -2753,7 +2757,7 @@ impl Renderer {
             {
                 pass.set_pipeline(&source.hud[index]);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
-                pass.draw(0..hud.count, 0..1);
+                pass.draw(0..hud.state.foreground_end(hud.count), 0..1);
                 stats.hud_draws += 1;
             }
             if packet.grade.screen_fade()>0. {

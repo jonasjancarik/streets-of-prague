@@ -8781,6 +8781,7 @@ impl App {
         let result=runtime.handle_dialog(u64::from(self.scene_epoch),key);
         if matches!(key,native_mission_dialog::Key::E|native_mission_dialog::Key::Enter|native_mission_dialog::Key::Space|native_mission_dialog::Key::Pointer){
             self.mission_portraits.published=false;
+            self.mission_portraits.dialogue=None;
             if let Some(gpu)=&mut self.gpu{gpu.renderer.hide_mission_portraits();}
         }
         native_mission_host::observe(runtime,projection)?;
@@ -9837,6 +9838,7 @@ impl App {
             else if boat_near {touch_buttons.action=Some(sop_render::street_touch::Action::Enter);}
         }
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
+        self.mission_portraits.dialogue=None;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
             // the existing navigation-map pass; these are its words and keys.
@@ -9927,13 +9929,15 @@ impl App {
             gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Street,passenger_hud.decision.is_some());
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
+            self.mission_portraits.dialogue=runtime.picture_key();
+            let tap=touch_overlay.is_some() && !self.pad.using_pad();
             if let Some(stream)=&self.streaming{
                 let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
-                if let Err(error)=native_mission_portraits::present(&mut self.mission_portraits,runtime,&mut gpu.renderer,(gpu.config.width,gpu.config.height),(dpr,self.pad.using_pad()),&stream.cache,&mut self.pad_hints){
-                    gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
+                if let Err(error)=native_mission_portraits::present(&mut self.mission_portraits,runtime,&mut gpu.renderer,(gpu.config.width,gpu.config.height),(dpr,self.pad.using_pad(),tap),&stream.cache,&mut self.pad_hints){
+                    gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad(),tap),gpu.config.width,gpu.config.height);
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
-            }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
+            }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad(),tap),gpu.config.width,gpu.config.height);}
         } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs){
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
@@ -12394,8 +12398,7 @@ impl ApplicationHandler<Event> for App {
                 if self.missions.as_ref().is_some_and(|m|m.dialog_active())
                     && !self.pause_menu.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open()
                     && !self.menu_loading && !self.game.paused => {
-                let hit=self.mouse_position.zip(self.gpu.as_ref()).is_some_and(|((x,y),gpu)|
-                    self.mission_portraits.hit(x,y)||gpu.renderer.hud_status().is_some_and(|hud|hud.contains_pixel(x,y)));
+                let hit=self.mouse_position.is_some_and(|(x,y)|self.dialogue_hit([x,y]).is_some());
                 if hit && let Err(error)=self.mission_dialog_key(native_mission_dialog::Key::Pointer) {
                     tracing::warn!(%error,"phone pointer input unavailable");
                 }

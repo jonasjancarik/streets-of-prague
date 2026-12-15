@@ -68,6 +68,8 @@ pub(super) struct State {
     pub workers: usize,
     pub worker_bytes: usize,
     pub published: bool,
+    // The text fallback is actionable even when no portrait has uploaded.
+    pub dialogue: Option<PictureKey>,
 }
 impl State {
     pub(super) fn note(&mut self, message: &str) {
@@ -225,6 +227,7 @@ impl State {
     }
 
     pub(super) fn invalidate_context(&mut self) {
+        self.dialogue = None;
         self.owned = None;
         self.pending = None;
         self.published = false;
@@ -377,13 +380,13 @@ pub(super) fn present<T>(
     runtime: &crate::native_mission_runtime::NativeMissionRuntime,
     renderer: &mut sop_render::Renderer,
     extent: (u32, u32),
-    policy: (f64, bool),
+    policy: (f64, bool, bool),
     cache: &sop_world::streaming::Cache<T>,
     hints: &mut crate::native_gamepad::Hints,
 ) -> Result<()> {
     let (width, height) = extent;
-    let (dpr, using_pad) = policy;
-    let source_rows = hints.dialogue(runtime.dialog_rows(), using_pad);
+    let (dpr, using_pad, touch) = policy;
+    let source_rows = hints.dialogue(runtime.dialog_rows(), using_pad, touch);
     state.published = false;
     let Some(o) = &mut state.owned else {
         renderer.hud(source_rows, width, height);

@@ -357,6 +357,16 @@ struct Hud {
     count: u32,
     state: hud::State,
 }
+impl Hud {
+    fn draw_controls_behind_dialogue(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) -> u64 {
+        let first = self.state.foreground_end(self.count);
+        if first == self.count { return 0; }
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.draw(first..self.count, 0..1);
+        1
+    }
+}
 fn world_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -1771,6 +1781,9 @@ impl Renderer {
             if let Some(map) = &self.minimap {
                 stats.minimap_draws += map.draw(&mut pass, self.format);
             }
+            if let Some(hud) = &self.hud {
+                stats.hud_draws += hud.draw_controls_behind_dialogue(&mut pass,&hud.pipeline);
+            }
             // Picker poster under the text panel, which stays on top.
             if let Some(pictures)=&self.mission_portraits{
                 mission_portraits_drawn=pictures.draw(&mut pass,self.format,portraits::Output::Hud);
@@ -1784,7 +1797,7 @@ impl Renderer {
             if let Some(hud) = &self.hud {
                 pass.set_pipeline(&hud.pipeline);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
-                pass.draw(0..hud.count, 0..1);
+                pass.draw(0..hud.state.foreground_end(hud.count), 0..1);
                 stats.hud_draws += 1;
             }
         }
