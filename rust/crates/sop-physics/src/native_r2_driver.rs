@@ -86,6 +86,9 @@ impl<'a> ParkedProbe<'a> {
     pub fn new(car: &'a Car, height: Option<f64>) -> Self {
         Self { car, height, radius: contact_radius(car) }
     }
+    pub fn parked(owner: &'a sop_core::traffic::ParkedCar) -> Self {
+        Self { car: owner.car(), height: owner.support().height, radius: owner.contact_radius() }
+    }
     pub fn car(self) -> &'a Car { self.car }
     pub fn height(self) -> Option<f64> { self.height }
     pub fn radius(self) -> f64 { self.radius }
@@ -93,18 +96,7 @@ impl<'a> ParkedProbe<'a> {
 pub fn contact_radius(car: &Car) -> f64 {
     contact_envelope(car).0
 }
-fn contact_envelope(car: &Car) -> (f64, f64) {
-    let d = car.dimensions();
-    let r = (d.length * d.length / 4. + d.width * d.width / 4. + d.height * d.height).sqrt();
-    let spin = car.external_motion.map_or(car.w.abs(), |v| {
-        glam::DVec3::from_array(v.angular_velocity).length()
-    });
-    let speed = car.external_motion.map_or(car.speed(), |v| {
-        glam::DVec3::from_array(v.linear_velocity).length()
-    });
-    let sweep = (2.5 * speed + spin * r) / 60.;
-    (r + sweep + 0.05, sweep + 0.05)
-}
+use sop_core::driving::body_contact::contact_envelope;
 // Cheap outer bound only: every admitted pair still uses the original exact
 // radius and height test below. L1 norms enclose the corresponding Euclidean
 // norms. The deliberately loose factor2 also keeps rounding at this broad

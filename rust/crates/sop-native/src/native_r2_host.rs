@@ -1024,9 +1024,9 @@ impl App {
         for b in funicular.iter().flat_map(|f|f.bodies.iter().flatten()) {
             sweeps.mark(b.point,b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05);
         }
-        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(crate::native_physics::driver::ParkedProbe<'_>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
-            let height=support.height;
-            let probe=crate::native_physics::driver::ParkedProbe::new(car,height);
+        let relevant=|id:sop_core::city_identity::CityActorId,probe:crate::native_physics::driver::ParkedProbe<'_>,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(crate::native_physics::driver::ParkedProbe<'_>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
+            let height=probe.height();
+            let car=probe.car();
             if !sweeps.may_reach(probe) {
                 if walker_query.as_ref().map(|query|query(probe)).transpose()
                     .map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false) {
@@ -1075,7 +1075,7 @@ impl App {
                 if !v.car.external_motion.is_some_and(|m|
                     m.sleeping && m.linear_velocity == [0.;3] && m.angular_velocity == [0.;3]
                 ){return Ok(false);}
-                Ok(!relevant(id,&v.car,&v.support,motion,traffic,&props,index.as_ref())?)
+                Ok(!relevant(id,crate::native_physics::driver::ParkedProbe::new(&v.car,v.support.height),&v.support,motion,traffic,&props,index.as_ref())?)
             })?
         };
         if any_handback {
@@ -1111,7 +1111,7 @@ impl App {
                 let scan = wake_queries.as_mut().context("actual parked wake issuer")?;
                 scan(p).map_err(|e| anyhow::anyhow!("actual sleeping parked contact preflight: {e:?}"))
             };
-            if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&props,index.as_ref())})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&props,index.as_ref())})?}
+            if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),crate::native_physics::driver::ParkedProbe::parked(p),p.support(),motion,traffic,&props,index.as_ref())})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),crate::native_physics::driver::ParkedProbe::parked(p),p.support(),motion,traffic,&props,index.as_ref())})?}
         };
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
         if !registry.publish_promotions(motion,bridge,&world)?{self.physics.r2_consumer_wait(Some("actual_parked_picture_capacity"));return Ok(false);}

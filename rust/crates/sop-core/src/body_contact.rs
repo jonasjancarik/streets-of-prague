@@ -162,6 +162,21 @@ impl Car {
         self.spin = 1.5_f64.min(self.spin.max(dw.abs()));
     }
 }
+/// One Rapier R2 pre-solve. Keep the same swept bound for the live driver
+/// and immutable parked queries, including full 3D external readback.
+#[inline]
+pub fn contact_envelope(car: &Car) -> (f64, f64) {
+    let d = car.dimensions();
+    let r = (d.length * d.length / 4. + d.width * d.width / 4. + d.height * d.height).sqrt();
+    let spin = car.external_motion.map_or(car.w.abs(), |v| {
+        glam::DVec3::from_array(v.angular_velocity).length()
+    });
+    let speed = car.external_motion.map_or(car.speed(), |v| {
+        glam::DVec3::from_array(v.linear_velocity).length()
+    });
+    let sweep = (2.5 * speed + spin * r) / 60.;
+    (r + sweep + 0.05, sweep + 0.05)
+}
 pub fn validate(c: &Car) -> Result<(), Error> {
     if c.external_motion.is_some_and(|m|!m.valid_wheels()||(m.wheel_count==2&&c.travel[2..].iter().any(|v|*v!=0.))||m.wheel_count!=if c.two_wheel().is_some(){2}else{4}) {return Err(Error::Invalid); }
     if c.two_wheel().is_some() && c.physical.is_some() {

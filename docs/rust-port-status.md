@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R583 Reuse contact validation and sweep for immutable parked owners (15 Dec 2026)
+
+ParkedCar retains only its pure validation result and the exact shared swept radius, paid by the host entry size. Mutable access, stopped scene import and every transfer invalidate it. Live issuer, epoch, sequence, support, pair and wake checks stay per scan. Two Core, six road-return, three App, nine physics and 39 native tests passed with strict native/wasm checks. Isolated optimized repeated scans of 2,157 constructed Hatch/Sedan owners gave 14.97 to 1.78 µs median for these two calculations, equal sums. This excludes real registry traversal and does not establish a frame improvement. Matched production timing, handle turnover and contact checks remain.
+
 ## R582 Show actual interactions while waiting for transit (15 Dec 2026)
 
 Stop boards no longer advertise a boarding key without a usable door. English and Czech bus/tram instructions name the service, preserve release speed and combine a live vehicle entry with waiting. Station offers use the same Metro label, a bus precedes a landed helicopter and the latter precedes a tram. Parcel delivery still owns its key. Matched main.ts and cs.ts, including controller hints. Native strict Clippy and 62 focused tests passed after fixing expected Metro casing to the existing uppercase HUD. Production mixed platforms, normal overhead and street views pending.

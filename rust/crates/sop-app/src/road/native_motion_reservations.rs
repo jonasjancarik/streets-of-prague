@@ -262,7 +262,7 @@ impl NativeMotion {
         if let Some(error)=self.fatal{return Err(error);}
         if epoch==0||!ids.is_parked_pool()||!parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
         let target=parked.car();let height=parked.support().height.filter(|h|h.is_finite()).ok_or(Error::MissingBody)?;
-        body_contact::validate(target).map_err(Error::Contact)?;
+        parked.validate_contact().map_err(Error::Contact)?;
         let bits = window.map_or(u64::MAX, |w| w.candidates(target.x, target.y));
         if bits == 0 { return Ok(false); }
         let rows = ParkedWindow::indices(bits, self.loose.len()).map(|i| &self.loose[i]);
