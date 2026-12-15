@@ -1,4 +1,5 @@
 // Actual Windows generator fixtures: finite copies, no checkout/profile mutation.
+import {inventory} from './rust-house-art.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,copyFileSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -30,6 +31,22 @@ for(const encoding of ['lf','crlf']){
  writeFileSync(join(dir,'requests.json'),JSON.stringify([{role:'house',text:'84'},{role:'house',text:'3'}]));run(dir);
  assert.deepEqual(readFileSync(path),bytes,'existing whole artwork bytes changed');assert.deepEqual(JSON.parse(readFileSync(join(bank,'index.json'))).artworks.find(r=>r.key===key('84')),entry,'existing inventory entry changed');
  assert(existsSync(join(bank,key('3')+'.json')));
+ const data=join(dir,'data'),cells=join(data,'addresses');
+ mkdirSync(cells);
+ writeFileSync(join(data,'index.json'),'{}');
+ writeFileSync(join(data,'addresses.json'),JSON.stringify({cell:500,cells:['-1_0','0_0']}));
+ writeFileSync(join(cells,'-1_0.json'),JSON.stringify([[0,0,0,0,'84','3241']]));
+ writeFileSync(join(cells,'0_0.json'),JSON.stringify([[0,0,0,0,'3241','10a'],[0,0,0,0,'','3']]));
+ const report=inventory(data);
+ assert.equal(report.distinct_house_texts,4);
+ assert.deepEqual(report.requests,[{role:'house',text:'10a'},{role:'house',text:'3241'}]);
+ writeFileSync(join(dir,'requests.json'),JSON.stringify(report));run(dir);
+ assert.deepEqual(inventory(data).requests,[]);
+ assert.deepEqual(readFileSync(path),bytes);
+ writeFileSync(join(bank,key('3241')+'.json'),'{}');
+ assert.throws(()=>inventory(data),assert.AssertionError);
+ writeFileSync(join(data,'addresses.json'),JSON.stringify({cell:500,cells:['../escape']}));
+ assert.throws(()=>inventory(data),assert.AssertionError);
 }
 for(const kind of ['unknown-source','unknown-font','unknown-role','profile-regeneration']){
  const dir=make(kind);

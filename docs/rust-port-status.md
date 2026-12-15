@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R643 Cover production house labels and record the R642 journeys (15 Dec 2026)
+
+R642 576db7965 opt3 08631ce6, full 18 families and eight banks. [Ultra rain and snow](evidence/rust-rapier-r2-smoke/1797354506286-33272/result.json) passed with recovery. Reviewed overhead, street and Eye views. Crossings read clearly in rain, washed out in snow. Vehicle bands and ground-floor strips remain. R626 stays delivered.
+
+Matched rainy Lidická, DX12 Immediate 960×640, final 30 s. High / Auto averaged 110.93 / 89.87 FPS, frame p95 12.54 / 14.19 ms, 59.342 / 59.190 completed ticks/s with 1780 / 1775 solves. Simulation 5.362 / 5.691 ms per tick, sampled process CPU 17.658 / 17.900 ms per tick. Physical first/peak/end 17/67/55 and 29/60/56, parking end 20 and 22, changed/matched handles 1/460 and 2/469. First physics 28.109 / 19.908 s. Similar to R626 with different populations. Auto held for parking at tick 435 for 894 ms (R626 tick 434, 889 ms), two pending jobs at sample. No release timing claim.
+
+Anděl [pointer busy before booking](evidence/rust-rapier-r2-smoke/1797354177252-24024/result.json). [Gamepad](evidence/rust-rapier-r2-smoke/1797354308403-18988/result.json) booked and boarded, passed the former junction and travelled 841 m before missing house 3241. scripts/rust-house-art.mjs scans both address fields in all 2423 cells (174066 rows), verifies whole artwork bytes and pins, and emits generator requests. Installed 2400 additional house labels, all 4052 possible texts covered. All previous 1922 records and hashes preserved under the 8192 limit, prior index and delta in .codex-attachments/r643-art-stage. Does not cover street captions.
+
+[Replay](evidence/rust-rapier-r2-smoke/1797354703450-13456/result.json) failed the unchanged 900-tick progress limit at Radlická before that graphic. At tick 9471 it was moving again at 2.32 m/s behind a sedan by the crossing, 543.57 m total. Cause of wait unresolved. Arrival, payment and restore open. Ten Windows generator fixture runs including duplicate cells’ labels, suffixes, corrupted art and invalid path checks. No qualification change.
+
 ## R642 Restore overhead facade selection and apply roof quality to live frames (15 Dec 2026)
 
 Source main.ts uses street layout for the street lens and optional close models from above. Ordinary overhead instead follows webgpu/buildings.ts per-floor and per-column selection, 18% door branch, per-look widths and storey gradients. Restore that missing shader path, retaining precast and interwar rules and explicit close layers. One frame builder now passes the actual model decision, ground, roof detail and clutter on initial setup, captures and ordinary draws. Previously live frames omitted both roof controls. No extra binding or uniform bytes.
