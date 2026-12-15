@@ -1108,6 +1108,12 @@ impl Renderer {
             hud.state.stage_action(street_rows, cells);
         }
     }
+    /// Boarding is an entire row. Keep the adjacent service rows in place.
+    pub fn stage_boarding_action(&mut self, below: usize, line: &str) {
+        if let Some(hud) = &mut self.hud {
+            hud.state.stage_boarding(below, line);
+        }
+    }
     /// Append the Source countdown to the published offer footer. Only the
     /// small moving suffix needs a write between whole-second text changes.
     pub fn job_offer_meter(&mut self, value: Option<(usize, f64)>) {

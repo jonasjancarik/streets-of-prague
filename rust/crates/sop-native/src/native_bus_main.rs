@@ -79,7 +79,7 @@ pub struct Platform<'a> {
     pub assist: Option<(f64,i8)>,
     pub wait_scale: f64,
     pub departures: &'a crate::native_departures::State,
-    pub door: Option<sop_core::city_identity::CityActorId>,
+    pub door: Option<&'a str>,
 }
 pub struct State {
     pub owner: Option<native_buses::State>,
@@ -203,13 +203,12 @@ impl State {
         }
         if driven.is_none() && !owner.active() {
             let cs = hud.lang == sop_app::persistence::preferences::Lang::Cs;
-            let destination = platform.door.and_then(|id| owner.route_of(id)).map(|route| {
-                let line = &owner.assets.service.lines[route];
-                (line.reference.as_str(), line.destination.as_str())
-            });
-            if destination.is_some() || platform.wait_scale > 1.5 {
+            if let Some(action) = platform.door {
                 self.rows[1].clear();
-                crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, destination);
+                self.rows[1].push_str(action);
+            } else if platform.wait_scale > 1.5 {
+                self.rows[1].clear();
+                crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, None);
             }
             if let Some(sign) = owner.board.selected {
                 platform.departures.fill_board(sign, owner.shown(), cs, &mut self.rows);

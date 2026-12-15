@@ -2,6 +2,39 @@
 use winit::keyboard::KeyCode;
 use crate::native_departures::Page;
 
+
+/// Board clocks are sampled independently of actual doors. At a shared
+/// platform E considers a dwelling bus before a tram, even when the tram
+/// timetable is the one currently shown. Do not select or advance a board.
+pub(super) fn boarding_hint<'a, 'b>(
+    scratch: &'a mut String,
+    cs: bool,
+    pad: bool,
+    bus: impl FnOnce() -> Option<(&'b str, &'b str)>,
+    tram: impl FnOnce() -> Option<(&'b str, &'b str)>,
+) -> Option<&'a str> {
+    scratch.clear();
+    let route = bus().or_else(tram)?;
+    crate::native_bus_hud::departure::platform(scratch, cs, false, 1., Some(route));
+    if pad {
+        scratch.replace_range(..1, "X");
+    }
+    Some(scratch)
+}
+
+#[test]
+fn live_doors_outrank_the_sampled_timetable_and_keep_names() {
+    let mut buffer = String::with_capacity(256);
+    let first = boarding_hint(&mut buffer, false, false,
+        || Some(("123", "E   X")), || panic!("a bus already owns E"));
+    assert_eq!(first, Some("E GET ON THE 123 TO E   X"));
+    let next = boarding_hint(&mut buffer, true, true, || None, || Some(("9", "Řepy")));
+    assert_eq!(next, Some("X NASTOUPIT DO LINKY 9 SMĚR Řepy"));
+    assert!(boarding_hint(&mut buffer, true, false, || None, || None).is_none());
+    assert!(buffer.is_empty());
+    assert_eq!(buffer.capacity(), 256);
+}
+
 pub fn wait_held(brake: bool, space: bool, flight: bool) -> bool {
     brake || (space && !flight)
 }

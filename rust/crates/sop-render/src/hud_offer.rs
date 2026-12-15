@@ -175,6 +175,12 @@ impl State {
         });
     }
 
+    pub(crate) fn stage_boarding(&mut self, below: usize, line: &str) {
+        let n = line.chars().count();
+        self.next_marks.action = (below < super::MAX_ROWS && (3..=super::MAX_COLUMNS).contains(&n))
+            .then_some([below as u8, n as u8]);
+    }
+
     pub(super) fn take_marks(&mut self) {
         let next = std::mem::take(&mut self.next_marks);
         if self.marks != next {

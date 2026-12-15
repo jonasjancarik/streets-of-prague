@@ -370,7 +370,7 @@ fn build(
         let w = 12. * n as f32 + 38.;
         if expected + 18 > MAX_VERTICES || w + 24. > width as f32
             || !(text.starts_with("E ") || text.starts_with("X "))
-            || !text.chars().skip(n).take(3).eq("   ".chars()) {
+            || (text.chars().count() != n && !text.chars().skip(n).take(3).eq("   ".chars())) {
             return None;
         }
         let x = ((width as f32 - w) * 0.5).floor();
@@ -566,6 +566,19 @@ mod tests {
             assert_eq!(s.vertices().len(), original.len());
             assert!(s.vertices().iter().all(|v|v.position[1] > 0.));
         }
+    }
+
+    #[test]
+    fn boarding_line_retains_whole_destination_including_whitespace() {
+        let mut state = State::new();
+        let lines = ["TRAM 9", "ÚJEZD", "X GET ON THE 9 TO A   B", "NEXT"].map(str::to_string);
+        state.stage_boarding(1, &lines[2]);
+        assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
+        let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.5).count();
+        assert_eq!(bottom, plan(&lines[2..3],960,640).unwrap().vertices - 6 + 18);
+        assert!(state.lines().unwrap().ends_with(&lines));
+        assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
+        assert!(!state.vertices().iter().any(|v|v.position[1] < -0.5));
     }
 
     #[test]

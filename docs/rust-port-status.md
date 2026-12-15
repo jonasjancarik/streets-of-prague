@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R570 Show the reachable bus or tram independently of the timetable (15 Dec 2026)
+
+Source main.ts polls the actual door even without a departure board and gives a boardable bus priority over a tram. The native panel previously queried only its own service. Use one read-only probe in interaction order, retaining the actual pictured tram and admitted bus caption guards. The boarding key, route and headsign now follow the live door across shared stops and between board samples. Do not select or refresh the timetable to make it agree. Keep the complete localized alternative inline on compact views. 23 renderer and 35 host tests passed, including ordered lookup, key changes and stop names with spaces. Strict native and portable compilation passed. Mixed platform, Eye/overhead and frame cost checks pending.
+
 ## R569 Put nearby street actions beside the player view (15 Dec 2026)
 
 Source main.ts #act now has a bottom-centred keyboard or controller key and localized action for nearby cars, cycles, helicopters, bags and Metro. The typed prefix uses existing glyphs once, keeps shortcuts in the street panel and leaves every map/radio hit row intact. Tight screens, other overlays and near-full buffers retain the inline presentation. 22 renderer and 21 host checks passed with strict native and portable compilation. In-game Eye and overhead review pending.

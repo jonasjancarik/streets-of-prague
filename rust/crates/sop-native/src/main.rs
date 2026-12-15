@@ -1211,6 +1211,7 @@ struct App {
     stop_placement: native_stop_placement::Placement,
     departures_catalog: Option<[u8; 32]>,
     departures_encoded: usize,
+    boarding_hint: String,
     departures_hud: Vec<String>,
     departures_hud_revision: Option<u64>,
     stop_sign_source: Option<Arc<sop_world::models::stop_signs::PreparedStopSigns>>,
@@ -9524,7 +9525,12 @@ impl App {
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_hud");
         let hud_phase = native_cpu_phase("hud_prompt_sky");
-        let foot_prompt=if self.missions.as_ref().and_then(|m|m.navigation_handoff_ready())==Some(true){
+        let handoff = self.missions.as_ref().and_then(|m|m.navigation_handoff_ready())==Some(true);
+        let boarding = !handoff && self.platform_eligible() && !self.police.active()
+            && !self.game.paused && !self.metro_trip.active() && !self.player_air.pending()
+            && !self.progress.health.dead() && self.recovery.state.frozen <= 0.
+            && self.city_continuation.is_none() && !self.cycle_take.active() && !self.traffic_take.active();
+        let foot_prompt=if handoff {
             None // Source gives the parcel handoff priority over vehicle or bag offers.
         }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
@@ -9771,6 +9777,22 @@ impl App {
                 .filter(|i| i.core.phase == sop_core::inspector::Phase::Decide)
                 .map(|i| i.core.left),
         };
+        let door = if boarding {
+            native_transit_input::boarding_hint(&mut self.boarding_hint,
+                passenger_hud.lang == sop_app::persistence::preferences::Lang::Cs, passenger_hud.pad,
+                || {
+                    let owner = self.bus_service.owner.as_ref()?;
+                    let id = owner.boardable(g, self.city_traffic.as_ref()?, &gpu.renderer).ok()??;
+                    let line = owner.assets.service.lines.get(owner.route_of(id)?)?;
+                    Some((&line.reference, &line.destination))
+                },
+                || {
+                    let owner = self.tram_service.owner.as_ref()?;
+                    let actor = owner.service.actor(owner.boardable(g)?)?;
+                    let line = owner.service.line_for(actor);
+                    Some((&line.reference, line.headsign(owner.service.front(actor))))
+                })
+        } else { None };
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
@@ -9889,12 +9911,6 @@ impl App {
                 }
             }else{None};
             let riding=self.bus_service.active();
-            let door = if driven.is_none() && !riding
-                && let (Some(owner), Some(traffic)) = (&self.bus_service.owner, &self.city_traffic) {
-                // As in Status, an unavailable read-only probe cannot advertise a door.
-                // Interaction still runs its own fallible boarding and ownership checks.
-                owner.boardable(g, traffic, &gpu.renderer).ok().flatten()
-            } else { None };
             let choices=if !riding || driven.is_some(){None}else{
                 self.bus_service.owner.as_ref().zip(self.city_traffic.as_ref()).and_then(|(o,t)|native_transit_input::Choices::bus(o,t))
             };
@@ -9905,6 +9921,9 @@ impl App {
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
+                }
+                if door.is_some() {
+                    gpu.renderer.stage_boarding_action(rows.len() - 2, &rows[1]);
                 }
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
@@ -9924,10 +9943,13 @@ impl App {
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             let choices=native_transit_input::Choices::tram(&self.tram_service);
-            if let Some(rows)=self.tram_service.rows(g,passenger_hud,self.progress.wallet.balance,mission){
+            if let Some(rows)=self.tram_service.rows(door,passenger_hud,self.progress.wallet.balance,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
+                }
+                if door.is_some() {
+                    gpu.renderer.stage_boarding_action(rows.len() - 3, &rows[2]);
                 }
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
@@ -10012,7 +10034,7 @@ impl App {
                 enter_vehicle: self.options.cycles,
                 offer: if g.driving && c.overturned() {
                     Some(native_game_hud::FootPrompt::Overturned(self.driver_impact.tumbling))
-                } else { foot_prompt },
+                } else { foot_prompt.filter(|_|door.is_none()) },
                 streaming: self.streaming.is_some(),
                 view: g.view,
                 audio,
@@ -10030,7 +10052,7 @@ impl App {
                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
                 notice,
             }, self.pad.using_pad(), self.audio_preferences.help_folded());
-            let action = foot_prompt.filter(|_| phase == Phase::Active && actor == Actor::Foot)
+            let action = foot_prompt.filter(|_| door.is_none() && phase == Phase::Active && actor == Actor::Foot)
                 .map(|offer| offer.action_cells(self.pause_menu.status().language));
             let buttons=radio_car.filter(|_|notice.is_none() && phase==Phase::Active).and_then(|id|{
                 let line=rows.iter().position(|r|r.starts_with("[<][>][RADIO]")||r.starts_with("[<][>][RÁDIO]"))?;
@@ -10064,8 +10086,19 @@ impl App {
                     job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
                 }
             } else {
-                gpu.renderer.stage_foot_action(rows.len(), action);
-                gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
+                if let Some(line) = door {
+                    // A long tram can still be within reach between timetable
+                    // samples. Keep wallet, navigation and save feedback live.
+                    gpu.renderer.stage_boarding_action(rows.len(), line);
+                    let card = std::slice::from_ref(&self.boarding_hint);
+                    if gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height).is_none() {
+                        gpu.renderer.stage_foot_action(0, None);
+                        gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
+                    }
+                } else {
+                    gpu.renderer.stage_foot_action(rows.len(), action);
+                    gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
+                }
             }
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,buttons);
         }
@@ -13930,6 +13963,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         stop_placement: Default::default(),
         departures_catalog: None,
         departures_encoded: 0,
+        boarding_hint: String::with_capacity(256),
         departures_hud: Vec::with_capacity(8),
         departures_hud_revision: None,
         stop_sign_source: None,

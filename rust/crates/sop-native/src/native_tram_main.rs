@@ -286,7 +286,7 @@ impl State {
     }
     pub fn rows(
         &mut self,
-        game: &Game,
+        door: Option<&str>,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
@@ -394,11 +394,11 @@ impl State {
                 self.rows[1].push_str(" · ");
                 self.rows[1].extend(p.chars().take(6));
             }
-            let door = o.boardable(game).and_then(|id| o.service.actor(id)).map(|a| {
-                let route = o.service.line_for(a);
-                (route.reference.as_str(), route.headsign(o.service.front(a)))
-            });
-            departure::platform(&mut self.rows[2], cs, true, self.wait_scale, door);
+            if let Some(action) = door {
+                self.rows[2].push_str(action);
+            } else {
+                departure::platform(&mut self.rows[2], cs, true, self.wait_scale, None);
+            }
             if o.board.rows().is_empty() {
                 self.rows[3].push_str(if cs { "DALŠÍ PŮLHODINU NEPŘIJEDE ŽÁDNÁ TRAMVAJ" } else { "NO TRAMS DUE IN THE NEXT HALF HOUR" });
             }
