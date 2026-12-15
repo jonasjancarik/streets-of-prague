@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R556 Retain the walker marker in Photo (15 Dec 2026)
+
+Source hides the walker ring for Eye and Third. Free Photo keeps it on visible walkers, with tree-through visibility at up to 35° tilt and ordinary scene occlusion above 35°. The renderer reuses the existing 96-byte uniform and depth-read pipeline. No change to movement or support. Six renderer and six host checks, native and wasm strict passed. Actual camera and depth review pending.
+
 ## R555 Cycle and scroll the full departure board (15 Dec 2026)
 
 At a paginated bus stop R3 cycles all scheduled calls without taking over Source D-pad walking or cab doors. The published PGUP/PGDN header supports pointer presses and scrolling over the board, preserving zoom elsewhere. Sign identity, actual panel dimensions, current layout and modal state guard pointer input. Six live slots and exact departure suppression stay intact.

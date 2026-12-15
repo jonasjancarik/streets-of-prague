@@ -9518,13 +9518,13 @@ impl App {
         let pointer_panel=self.pointer_panel();
         let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
-        let walker_ring = if self.game.view == View::Overhead && !self.photo.active()
+        let walker_ring = if let Some(depth_test)=self.picture_detail().ring_depth(self.game.view)
             && bodies.frame.actors[0].visible && self.metro_trip.trip.is_none()
             && !self.menu_loading && !self.held_start_preview()
         {
             let w = &self.game.walker;
             world.ready(w.x,w.y).then(|| sop_render::navigation_indicators::WalkerRing {
-                point: [w.x,w.y], heading: w.h, perch: w.perch,
+                point: [w.x,w.y], heading: w.h, perch: w.perch, depth_test,
                 ground: self.game.walker_support.view(&world).height(w.x,w.y),
                 fog: None,
             })

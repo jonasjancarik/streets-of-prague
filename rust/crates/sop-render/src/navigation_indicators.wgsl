@@ -46,8 +46,8 @@ fn marker_vertex(vertex_id:u32,slot:u32)->Out {
  return Out(camera.view_projection*vec4(base+point,1.),vec2(0.),color);
 }
 // Walker's overhead RingGeometry(.7,.95,32). This draw uses the
-// indicator buffer on foot. Keep the legal clip range but pass every depth
-// test, including under a tree crown. Depth writes stay off for all draws.
+// indicator buffer on foot. Overhead sees through tree crowns. A tilted
+// street lens retains the projected depth. Neither writes to depth.
 fn ring_vertex(index:u32)->Out {
  let step=index%6u;
  let outer=step==1u || step==2u || step==4u;
@@ -61,7 +61,7 @@ fn ring_vertex(index:u32)->Out {
  if indicators.model[1].w>0. {
   color=mix(color,indicators.model[1].rgb,smoothstep(indicators.model[2].x,indicators.model[2].y,clip.w));
  }
- if clip.z>=0. && clip.z<=clip.w {clip.z=0.;}
+ if indicators.model[2].z==0. && clip.z>=0. && clip.z<=clip.w {clip.z=0.;}
  return Out(clip,vec2(0.),vec4(color,-.95));
 }
 @vertex fn vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) slot:u32)->Out{

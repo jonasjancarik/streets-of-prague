@@ -102,6 +102,7 @@ pub struct WalkerRing {
     pub point: [f64; 2],
     pub ground: f64,
     pub perch: f64,
+    pub depth_test: bool,
     pub heading: f64,
     pub fog: Option<crate::atmosphere::FogState>,
 }
@@ -115,6 +116,7 @@ impl WalkerRing {
             u.model[2] = [f.near as f32, f.far as f32, 0., 0.];
             if u.model[2][1] <= u.model[2][0] { return None; }
         }
+        u.model[2][2] = f32::from(self.depth_test);
         u.model.iter().flatten().all(|v| v.is_finite()).then_some(u)
     }
 }
@@ -461,13 +463,16 @@ mod tests {
     #[test]
     fn walker_ring_uses_perch_and_no_jump_height_and_preserves_fog() {
         let ring = WalkerRing {
-            point: [-48., 25.], ground: 301., perch: 1.25, heading: 0.75,
+            point: [-48., 25.], ground: 301., perch: 1.25, heading: 0.75, depth_test:false,
             fog: Some(crate::atmosphere::FogState {color:[0.5;3], near:50., far:160., enabled:true}),
         };
         let u = ring.uniform().unwrap();
         assert_eq!(u.model[0], [-48.,302.3,-25.,0.75]);
         assert_eq!(u.model[1], [0.5,0.5,0.5,1.]);
         assert_eq!(u.model[2], [50.,160.,0.,0.]);
+        let tilted = WalkerRing {depth_test:true,..ring};
+        assert_eq!(tilted.uniform().unwrap().model[2],[50.,160.,1.,0.]);
+        assert_eq!(WalkerRing {fog:None,..tilted}.uniform().unwrap().model[2],[0.,0.,1.,0.]);
         assert!(WalkerRing {ground:f64::NAN,..ring}.uniform().is_none());
         let module = wgpu::naga::front::wgsl::parse_str(SHADER)
             .unwrap_or_else(|e|panic!("{}",e.emit_to_string(SHADER)));

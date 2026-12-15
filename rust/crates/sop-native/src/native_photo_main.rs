@@ -48,6 +48,11 @@ impl Detail {
         let street=photo.map_or(view!=View::Overhead, native_photo::Free::detail);
         Self { street, models:street || (photo.is_none() && above) }
     }
+    // Native Photo opens only from overhead. The ring belongs to the
+    // walker, independent of panel visibility and Custom model detail.
+    pub(super) fn ring_depth(self,view:View)->Option<bool>{
+        (view==View::Overhead).then_some(self.street)
+    }
     pub(super) fn lanterns(self,tier:sop_app::persistence::graphics::Tier)->bool {
         use sop_app::persistence::graphics::Tier;
         self.models && !matches!(tier,Tier::Lowest|Tier::Low)
@@ -329,6 +334,7 @@ mod controller_tests {
             let photo=tilt.map(|tilt|native_photo::Free{x:0.,y:0.,height:30.,tilt,heading:0.});
             let d=Detail::new(view,photo,above);
             assert_eq!((d.street,d.models),(street,models));
+            assert_eq!(d.ring_depth(view), if view==View::Overhead {Some(street)} else {None});
             assert_eq!(blur.blur_share(true,d.street,17.),f64::from(street));
             assert_eq!(blur.blur_share(false,d.street,17.),0.);
             for tier in [Tier::Lowest,Tier::Low,Tier::Medium,Tier::High,Tier::Ultra] {
