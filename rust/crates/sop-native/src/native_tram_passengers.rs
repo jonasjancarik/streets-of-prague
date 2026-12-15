@@ -37,11 +37,35 @@ pub struct Passengers {
 fn key(p: Part) -> i64 {
     (p.x / 50.).floor() as i64 * 131072 + (p.y / 50.).floor() as i64
 }
+const MAX_ON: usize = 8;
+
+// passengers.ts filters, stable-sorts and slices at most MAX_ON people.
+// Keep exactly that prefix in the prepaid boarding list before the RNG draw.
+fn waiting_people(
+    boarding: &mut Vec<CityActorId>,
+    mid: Part,
+    candidates: impl Iterator<Item = (CityActorId, [f64; 2], PersonState, bool)>,
+) {
+    boarding.clear();
+    let mut distances = [f64::INFINITY; MAX_ON];
+    for (id, point, state, free) in candidates {
+        if !free || !matches!(state, PersonState::Walk | PersonState::Rejoin) { continue; }
+        let d = (point[0] - mid.x).hypot(point[1] - mid.y);
+        if d < 28. && d < distances[MAX_ON - 1] {
+            let at = distances.partition_point(|&old| old <= d);
+            distances.copy_within(at..MAX_ON - 1, at + 1);
+            distances[at] = d;
+            if boarding.len() == MAX_ON { boarding.pop(); }
+            boarding.insert(at, id);
+        }
+    }
+}
+
 impl Passengers {
     pub fn new(lines: &[Arc<Line>], budget: &GraphBudget) -> Result<Self> {
         let count = lines.iter().map(|l| l.halts.len()).sum::<usize>();
         let memory = budget.reserve_memory(
-            size_of::<Self>() + count * (size_of::<Stop>() + 64) + 8 * size_of::<CityActorId>(),
+            size_of::<Self>() + count * (size_of::<Stop>() + 64) + MAX_ON * size_of::<CityActorId>(),
         )?;
         let mut stops: Vec<Stop> = Vec::with_capacity(count);
         let mut grid: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
@@ -69,7 +93,7 @@ impl Passengers {
             leaving: 0,
             timer: 0.,
             spawn_t: 0.,
-            boarding: Vec::with_capacity(8),
+            boarding: Vec::with_capacity(MAX_ON),
             pending: None,
             next: None,
             at: None,
@@ -93,36 +117,32 @@ impl Passengers {
         let name=&service.lines().get(stop.route).context("actual tram mission line")?.halts.get(stop.halt).context("actual tram mission halt")?.name;
         Ok(sop_core::tram_mission::Stop{key:stop.name_key,name,point:[stop.part.x,stop.part.y]})
     }
-    fn near(&self, p: Part, r: f64) -> impl Iterator<Item = usize> + '_ {
-        // Explicit Source i/j bucket order, then original insertion order.
-        let mut found = Vec::new();
+    fn facing_stop(&self, p: Part, r: f64) -> Option<usize> {
+        // Source finds the first facing sign in i/j bucket and insertion order.
         for i in ((p.x - r) / 50.).floor() as i64..=((p.x + r) / 50.).floor() as i64 {
             for j in ((p.y - r) / 50.).floor() as i64..=((p.y + r) / 50.).floor() as i64 {
                 if let Some(row) = self.grid.get(&(i * 131072 + j)) {
                     for &n in row {
-                        let s = self.stops[n];
-                        if (s.part.x - p.x).hypot(s.part.y - p.y) <= r {
-                            found.push(n);
+                        let s = self.stops[n].part;
+                        if (s.x - p.x).hypot(s.y - p.y) <= r && (s.angle - p.angle).cos() > 0.5 {
+                            return Some(n);
                         }
                     }
                 }
             }
         }
-        found.into_iter()
+        None
     }
     pub fn at_vehicle(&self, service: &Service, id: TramId) -> Option<usize> {
         let v = service.actor(id)?;
         let front = service.path_at(v, v.station + HALF);
-        self.near(front, 9.)
-            .find(|&n| (self.stops[n].part.angle - front.angle).cos() > 0.5)
+        self.facing_stop(front, 9.)
     }
     pub fn ahead(&self, service: &Service, id: TramId) -> Option<(usize, f64)> {
         let v = service.actor(id)?;
         for d in (0..=350).step_by(10) {
             let p = service.path_at(v, v.station + HALF + d as f64);
-            if let Some(n) = self
-                .near(p, 7.)
-                .find(|&n| (self.stops[n].part.angle - p.angle).cos() > 0.5)
+            if let Some(n) = self.facing_stop(p, 7.)
             {
                 return Some((n, d as f64));
             }
@@ -166,22 +186,9 @@ impl Passengers {
         self.pending = None;
         self.leaving = 1 + (random() * 7.).floor() as usize;
         ensure!(crowd.reserve_tram_wave(self.leaving),"actual tram alighter wave capacity");
-        let mut people = crowd
-            .tram_candidates()
-            .filter(|(_, p, state, free)| {
-                *free
-                    && matches!(state, PersonState::Walk | PersonState::Rejoin)
-                    && (p[0] - mid.x).hypot(p[1] - mid.y) < 28.
-            })
-            .collect::<Vec<_>>();
-        people.sort_by(|a, b| {
-            (a.1[0] - mid.x)
-                .hypot(a.1[1] - mid.y)
-                .total_cmp(&(b.1[0] - mid.x).hypot(b.1[1] - mid.y))
-        });
-        let count = 1 + (random() * 8.).floor() as usize;
-        self.boarding.clear();
-        self.boarding.extend(people.iter().take(count).map(|p| p.0));
+        waiting_people(&mut self.boarding, mid, crowd.tram_candidates());
+        let count = 1 + (random() * MAX_ON as f64).floor() as usize;
+        self.boarding.truncate(count);
         service
             .actor_mut(id)
             .unwrap()
@@ -320,5 +327,57 @@ impl Passengers {
     }
     pub fn status(&self, service: &Service) -> serde_json::Value {
         serde_json::json!({"vehicle":self.vehicle,"doors":self.vehicle.is_some(),"on":self.on,"off":self.off,"leaving":self.leaving,"timer":self.timer,"boarding":self.boarding,"pending":self.pending.is_some(),"fixed_credit":self.step_dt,"open_capacity_wait":self.open_requested,"at":self.at.map(|n|self.name(service,n)),"next":self.next.map(|(n,d)|serde_json::json!({"name":self.name(service,n),"distance":d}))})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::city_identity::CityIds;
+
+    #[test]
+    fn boarding_prefix_matches_source_stable_sort_for_every_draw() {
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 400).unwrap();
+        let leases: Vec<_> = (0..400).map(|_| ids.allocate().unwrap()).collect();
+        let mid = Part { x: -18., y: 7., angle: 0. };
+        let mut boarding = Vec::with_capacity(MAX_ON);
+        let capacity = boarding.capacity();
+        for n in [400, 0, 3, 8, 24, 127, 399] {
+            let people = leases.iter().take(n).enumerate().map(|(i, lease)| {
+                let state = match i % 7 {
+                    0 => PersonState::Down, 1 => PersonState::Hold, 2 => PersonState::Flee,
+                    3 => PersonState::Rejoin, _ => PersonState::Walk,
+                };
+                let offset = ((i * 13) % 31) as f64;
+                (lease.id(), [mid.x + if i % 2 == 0 { offset } else { -offset }, mid.y], state, i % 11 != 0)
+            });
+            waiting_people(&mut boarding, mid, people.clone());
+            let mut reference: Vec<_> = people.filter_map(|(id, p, state, free)| {
+                let d = (p[0] - mid.x).hypot(p[1] - mid.y);
+                (free && matches!(state, PersonState::Walk | PersonState::Rejoin) && d < 28.).then_some((id, d))
+            }).collect();
+            reference.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for count in 1..=MAX_ON {
+                assert!(boarding.iter().copied().take(count).eq(reference.iter().take(count).map(|p| p.0)));
+            }
+            assert_eq!(boarding.capacity(), capacity);
+        }
+    }
+
+    #[test]
+    fn sign_search_preserves_cell_order_facing_and_both_radii() {
+        let budget = GraphBudget::new(Default::default());
+        let mut p = Passengers::new(&[], &budget).unwrap();
+        for x in [1., -2., -9., -7.] {
+            let part = Part { x, y: 0., angle: if x == -2. { std::f64::consts::PI } else { 0. } };
+            p.grid.entry(key(part)).or_default().push(p.stops.len());
+            p.stops.push(Stop { name_key: 0, route: 0, halt: 0, part });
+        }
+        let front = Part { x: 0., y: 0., angle: 0. };
+        assert_eq!(p.facing_stop(front, 9.), Some(2));
+        assert_eq!(p.facing_stop(front, 7.), Some(3));
+        assert_eq!(p.facing_stop(front, 6.), Some(0));
+        assert_eq!(p.facing_stop(front, 0.5), None);
     }
 }

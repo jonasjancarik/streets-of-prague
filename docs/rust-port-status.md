@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R678 Bound tram boarding work and integrate ordinary shift driving checks (15 Dec 2026)
+
+Manual tram boarding retains only the nearest eight eligible people in stable Source order before the same draw. Stop lookups return the first facing sign directly in cell and insertion order. The shift observer uses R607b driving inputs and neutral door batches only after observing opening. It still checks actual shut doors, distinct names, pay, counters, tick limits and the original deadlines.
+
+R607 T15 1797335282390-5232 remains failed at 2/5. In 111.6 simulated seconds after stop two, 378 advanced 37.23 m and leader 304 advanced 32.74 m. The final snapshot has two shove requests and a separate hatch blocker. It does not prove a deadlock or an inherited Source failure. No physical change. Native strict, stable prefix and sign tests, real Prague tram candidate, shift self-test and 330 input comparisons with R607b on sampled passenger states passed. Live integrated shift remains pending.
+
 ## R677 Keep radio controls and rental prices visible alongside street notices (15 Dec 2026)
 
 Source main.ts renders the station independently of notices. A fire engine's permanent tank gauge and other messages had displaced the station controls, including pointer access. Publish the exact control row with its current car and station, hide keyboard tuning and water shortcuts on touch and retain the rental price alongside notices. Existing fixed row budget covers the fully expanded station list.

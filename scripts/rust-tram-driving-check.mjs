@@ -1,6 +1,6 @@
 // Bounded ordinary F/X/Q/W/S/E on the same scheduled Source actor.
 import assert from 'node:assert/strict';
-import{beginTramShift,observeTramShift,finishTramShift,checkTramShiftCard}from'./rust-tram-shift-check.mjs';
+import{doorBatch,beginTramShift,observeTramShift,finishTramShift,checkTramShiftCard}from'./rust-tram-shift-check.mjs';
 import {passenger,rigidTrams} from './rust-tram-passenger-check.mjs';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 // Manual qualification defaults to the next actual T15 arrival. The independent all-
@@ -26,7 +26,7 @@ export async function observeTramDriving({call,step,mark,shot,id,before,initial,
  }
  const shift=tramShift?await beginTramShift({call,step,mark,shot,dialogShot:manualKind==='t3'&&s.taxi_mission?.runtime?.progress.tram_done===0}):null;
  s=await call({op:'tram',key:'doors'});let ticks=0,opened=false;
- do{check(s);opened ||= !!s.trams.runtime.passengers.doors;s=await step({},1);if(shift)observeTramShift(shift,s);ticks++;assert(ticks<2400,'actual X wave did not finish');}while(!opened||s.trams.runtime.passengers.doors||s.trams.runtime.passengers.open_capacity_wait);
+ do{check(s);opened ||= !!s.trams.runtime.passengers.doors;const batch=shift?doorBatch(opened,ticks,2400-ticks):1;s=await step({},batch);if(shift)observeTramShift(shift,s);ticks+=batch;assert(ticks<2400,'actual X wave did not finish');}while(!opened||s.trams.runtime.passengers.doors||s.trams.runtime.passengers.open_capacity_wait);
  const passengers=s.trams.runtime.passengers;assert(passengers.off>=1&&passengers.off<=7,'the actual Source alighter draw must be consumed');assert.equal(passengers.leaving,0);assert.equal(passengers.pending,false);assert.equal(s.trams.takeover_pending,false);mark('actual-tram-doors-shared-people',s);await shot('tram-driver-door-wave-eye','eye');
  const ring=s.trams.runtime.actors.find(a=>a.id===id).ring??0;s=await call({op:'tram',key:'bell'});assert.equal(s.trams.runtime.actors.find(a=>a.id===id).ring,ring+1);
  const start=check(s).station;let driveTicks=0,turn=null;
