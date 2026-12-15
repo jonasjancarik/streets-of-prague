@@ -172,7 +172,52 @@ impl Static{
 #[doc(hidden)]
 pub struct Pipeline{colour:crate::antialiasing::Pipeline,depth:wgpu::RenderPipeline}
 impl std::ops::Deref for Pipeline{type Target=wgpu::RenderPipeline;fn deref(&self)->&Self::Target{&self.colour}}
+/// Source car.ts puts body pages on LAMP_CAST_LAYER. The local depth
+/// renderer in webgpu/lampShadows.ts excludes transparent draws.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VehicleShadow { Sun, Lamp }
+impl VehicleShadow {
+    pub(crate) fn materials(self) -> std::ops::Range<usize> {
+        0..if self == Self::Lamp { 1 } else { 2 }
+    }
+}
+
+/// beacons.ts adds LED and halo meshes outside both caster sets.
+pub(crate) enum ResponderPass {
+    Body(Pipeline),
+    Light(crate::antialiasing::Pipeline),
+}
+impl ResponderPass {
+    pub(crate) fn prepare(
+        device: &wgpu::Device,
+        descriptor: &wgpu::RenderPipelineDescriptor<'_>,
+        body: Option<&std::sync::OnceLock<wgpu::RenderPipeline>>,
+    ) -> Self {
+        match body {
+            Some(depth) => Self::Body(Pipeline::vehicle(device, descriptor, Some(depth))),
+            None => Self::Light(crate::antialiasing::create(device, descriptor)),
+        }
+    }
+}
+
 impl Pipeline{
+    /// One slot per identical shadow descriptor within a single device
+    /// preparation. Colour pipelines remain independent (including MSAA
+    /// rebuilds). Only blend, colour fragment and depth state may differ:
+    /// pipeline() replaces all three for this vertex-only shadow pass.
+    pub(crate) fn vehicle(
+        device: &wgpu::Device,
+        descriptor: &wgpu::RenderPipelineDescriptor<'_>,
+        shared: Option<&std::sync::OnceLock<wgpu::RenderPipeline>>,
+    ) -> Self {
+        let Some(slot) = shared else { return Self::new(device, descriptor) };
+        debug_assert_ne!(descriptor.vertex.entry_point, Some("vs_body"));
+        let colour = crate::antialiasing::create_with_alpha(
+            device, descriptor, descriptor.multisample.alpha_to_coverage_enabled,
+        );
+        let depth = slot.get_or_init(|| pipeline(device, descriptor, None)).clone();
+        Self { colour, depth }
+    }
  pub fn new(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>)->Self{Self::with_alpha(device,descriptor,if descriptor.vertex.entry_point==Some("vs_body"){Some("fs_shadow")}else{None})}
  pub fn with_alpha(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>)->Self{Self::with_alpha_policy(device,descriptor,alpha,descriptor.multisample.alpha_to_coverage_enabled)}
  pub fn with_alpha_policy(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>,coverage:bool)->Self{Self{colour:crate::antialiasing::create_with_alpha(device,descriptor,coverage),depth:pipeline(device,descriptor,alpha)}}

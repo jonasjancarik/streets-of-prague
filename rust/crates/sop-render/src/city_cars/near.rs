@@ -954,9 +954,10 @@ fn pipelines(
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
     use crate::antialiasing::street_variants;
+    let body_depth = std::sync::OnceLock::new();
     street_variants::prepare(r, |slot| {
         let glass = slot == 1;
-        crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
+        crate::sun_shadows::Pipeline::vehicle(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
@@ -996,7 +997,7 @@ fn pipelines(
                 },
                 multiview_mask: None,
                 cache: None,
-            })
+            }, Some(&body_depth))
     }, street_variants::pop)
 }
 impl Renderer {

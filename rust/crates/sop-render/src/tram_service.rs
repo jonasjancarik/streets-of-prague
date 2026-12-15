@@ -382,9 +382,10 @@ fn pipeline(
     samples: u32,
     glass: bool,
     fleet: bool,
+    body_depth: &std::sync::OnceLock<wgpu::RenderPipeline>,
 ) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2];
-    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::vehicle(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source retained tram family"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -432,7 +433,7 @@ fn pipeline(
             },
             multiview_mask: None,
             cache: None,
-        })
+        }, (!glass).then_some(body_depth))
 }
 impl Renderer {
     pub fn tram_preparation_quote(&self,source:&PreparedTrams)->Result<PreparationQuote>{
@@ -600,9 +601,10 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(shader_for(mode)?.into()),
             });
         use crate::antialiasing::street_variants;
+        let body_depth = std::sync::OnceLock::new();
         let ([opaque, glass, fleet], workers) = street_variants::prepare(
             self,
-            |slot| pipeline(self, &module, &layout, scene.sample_count(), slot == 1, slot == 2),
+            |slot| pipeline(self, &module, &layout, scene.sample_count(), slot == 1, slot == 2, &body_depth),
             street_variants::pop,
         );
         let validation = validation.pop();

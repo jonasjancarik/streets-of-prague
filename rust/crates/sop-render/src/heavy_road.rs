@@ -206,15 +206,16 @@ impl ReadyHeavyRoad {
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
-        self.draw_inner(p, environment, Some(shared), stats)
+        self.draw_inner(p, environment, Some(shared), stats, None)
     }
-    pub(crate) fn draw_sun_shadow<'a>(
+    pub(crate) fn draw_vehicle_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         environment: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
+        pass: crate::sun_shadows::VehicleShadow,
     ) {
-        self.draw_inner(p, environment, None, stats)
+        self.draw_inner(p, environment, None, stats, Some(pass))
     }
     fn draw_inner<'a>(
         &'a self,
@@ -222,6 +223,7 @@ impl ReadyHeavyRoad {
         environment: &'a wgpu::BindGroup,
         shared: Option<&'a wgpu::BindGroup>,
         stats: &mut DrawStats,
+        shadow: Option<crate::sun_shadows::VehicleShadow>,
     ) {
         if self.frame.rows.is_empty() {
             return;
@@ -232,6 +234,7 @@ impl ReadyHeavyRoad {
             p.set_bind_group(3, s, &[]);
         }
         for glass in [false, true] {
+            if glass && shadow == Some(crate::sun_shadows::VehicleShadow::Lamp) { continue; }
             for d in 0..DRAWS {
                 if self.frame.ranges[d].is_empty() || (d < 9 && d % 3 == 2) != glass {
                     continue;
@@ -299,11 +302,11 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     samples: u32,
     glass: bool,
-    label: bool,
+    body_depth: &std::sync::OnceLock<wgpu::RenderPipeline>,
 ) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 5] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32];
-    crate::sun_shadows::Pipeline::new(
+    crate::sun_shadows::Pipeline::vehicle(
         &r.device,
         &wgpu::RenderPipelineDescriptor {
             label: Some("Source shared procedural heavy road"),
@@ -324,7 +327,7 @@ fn pipeline(
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: SCENE_FORMAT,
-                    blend: (glass || label).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -334,7 +337,7 @@ fn pipeline(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(!glass && !label),
+                depth_write_enabled: Some(!glass),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -345,8 +348,7 @@ fn pipeline(
             },
             multiview_mask: None,
             cache: None,
-        },
-    )
+        }, Some(body_depth))
 }
 fn amber_pipeline(r:&Renderer,module:&wgpu::ShaderModule,layout:&wgpu::PipelineLayout,samples:u32)->crate::antialiasing::Pipeline{
     crate::antialiasing::create(&r.device,&wgpu::RenderPipelineDescriptor{label:Some("Source Garbage four amber LEDs; no corona"),layout:Some(layout),vertex:wgpu::VertexState{module,entry_point:Some("vs_refuse_led"),compilation_options:Default::default(),buffers:&[]},fragment:Some(wgpu::FragmentState{module,entry_point:Some("fs_refuse_led"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:SCENE_FORMAT,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState{cull_mode:Some(wgpu::Face::Back),..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None})
@@ -540,12 +542,13 @@ impl Renderer {
             Body(crate::sun_shadows::Pipeline),
             Beacon(crate::antialiasing::Pipeline),
         }
+        let body_depth = std::sync::OnceLock::new();
         let (passes, workers) = street_variants::prepare(
             self,
             |slot| if slot == 2 {
                 Pass::Beacon(amber_pipeline(self, &module, &pipeline_layout, scene.sample_count()))
             } else {
-                Pass::Body(pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, false))
+                Pass::Body(pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, &body_depth))
             },
             street_variants::pop,
         );

@@ -288,22 +288,22 @@ impl Renderer {
         if let Some(p) = &self.bus_service {
             pass.set_bind_group(1, &source.empty, &[]);
             pass.set_bind_group(2, &source.empty, &[]);
-            p.draw_sun_shadow(pass, &self.car_environment()?.bind, &shared.shadow_bind, d);
+            p.draw_vehicle_shadow(pass, &self.car_environment()?.bind, &shared.shadow_bind, d, crate::sun_shadows::VehicleShadow::Lamp);
         }
         if let Some(p) = &self.heavy_road {
             pass.set_bind_group(1, &source.empty, &[]);
             pass.set_bind_group(2, &source.empty, &[]);
-            p.draw_sun_shadow(pass, &self.car_environment()?.bind, d);
+            p.draw_vehicle_shadow(pass, &self.car_environment()?.bind, d, crate::sun_shadows::VehicleShadow::Lamp);
         }
         if let Some(p) = &self.fire_service {
             pass.set_bind_group(1, &source.empty, &[]);
             pass.set_bind_group(2, &source.empty, &[]);
-            p.draw_sun_shadow(pass, &self.car_environment()?.bind, &shared.shadow_bind, d);
+            p.draw_vehicle_shadow(pass, &self.car_environment()?.bind, &shared.shadow_bind, d, crate::sun_shadows::VehicleShadow::Lamp);
         }
         if let Some(p) = &self.ambulance_service {
             pass.set_bind_group(1, &source.empty, &[]);
             pass.set_bind_group(2, &source.empty, &[]);
-            p.draw_sun_shadow(pass, &self.car_environment()?.bind, &shared.shadow_bind, d);
+            p.draw_vehicle_shadow(pass, &self.car_environment()?.bind, &shared.shadow_bind, d, crate::sun_shadows::VehicleShadow::Lamp);
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);

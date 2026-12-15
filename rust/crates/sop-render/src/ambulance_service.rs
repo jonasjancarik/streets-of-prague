@@ -71,8 +71,8 @@ pub struct ReadyAmbulances {
     bind: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
-    led: crate::sun_shadows::Pipeline,
-    halo: crate::sun_shadows::Pipeline,
+    led: crate::antialiasing::Pipeline,
+    halo: crate::antialiasing::Pipeline,
     geometry: [Vec<(Range<u32>, usize)>; 2],
     rows: Vec<Packed>,
     ids: Vec<u64>,
@@ -149,12 +149,13 @@ impl ReadyAmbulances {
             }
         }
     }
-    pub(crate) fn draw_sun_shadow<'a>(
+    pub(crate) fn draw_vehicle_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         environment: &'a wgpu::BindGroup,
         _shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
+        pass: crate::sun_shadows::VehicleShadow,
     ) {
         if self.rows.is_empty() {
             return;
@@ -162,7 +163,7 @@ impl ReadyAmbulances {
         stats.ambulance_instances += self.ids.len() as u64;
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, environment, &[]);
-        for material in 0..2 {
+        for material in pass.materials() {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if material == 0 {
                 &self.opaque
             } else {
@@ -182,20 +183,6 @@ impl ReadyAmbulances {
                             * u64::from(instances.end - instances.start)
                             / 3;
                     }
-                }
-            }
-        }
-        // Reuse the same actual body row and Source eight-lamp recipe. Hidden
-        // pulses produce no fragments; there is no second body or pose clock.
-        for (pipeline, vertices) in [(&self.led, 36), (&self.halo, 6)] {
-            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
-            for rows in &self.beacons {
-                if !rows.is_empty() {
-                    let instances = rows.start * 8..rows.end * 8;
-                    p.draw(0..vertices, instances.clone());
-                    stats.actor_draws += 1;
-                    stats.triangles +=
-                        u64::from(vertices / 3) * u64::from(instances.end - instances.start);
                 }
             }
         }
@@ -293,12 +280,13 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     samples: u32,
     kind: u8,
-) -> crate::sun_shadows::Pipeline {
+    body_depth: &std::sync::OnceLock<wgpu::RenderPipeline>,
+) -> crate::sun_shadows::ResponderPass {
     let glass = kind == 1;
     let effect = kind >= 2;
     let halo = kind == 3;
     const ATTR: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2,6=>Float32];
-    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::ResponderPass::prepare(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source complete ambulance body"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -350,7 +338,7 @@ fn pipeline(
             },
             multiview_mask: None,
             cache: None,
-        })
+        }, (!effect).then_some(body_depth))
 }
 impl Renderer {
     pub fn ambulance_gpu_bytes(&self,source:&PreparedAmbulance)->Result<crate::avatar::AvatarGpuBytes>{
@@ -596,11 +584,15 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
         use crate::antialiasing::street_variants;
-        let ([opaque, glass, led, halo], workers) = street_variants::prepare(
+        let body_depth = std::sync::OnceLock::new();
+        use crate::sun_shadows::ResponderPass::{Body, Light};
+        let (passes, workers) = street_variants::prepare(
             self,
-            |slot| pipeline(self, &shader, &layout, scene.sample_count(), slot as u8),
+            |slot| pipeline(self, &shader, &layout, scene.sample_count(), slot as u8, &body_depth),
             street_variants::pop,
         );
+        let [Body(opaque), Body(glass), Light(led), Light(halo)] = passes
+            else { unreachable!("two body and two beacon slots") };
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);

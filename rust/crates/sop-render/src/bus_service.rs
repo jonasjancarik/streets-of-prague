@@ -1,6 +1,6 @@
 //! Shared Source procedural bus geometry and bounded caption residency. The
 //! complete compressed catalogue stays CPU-owned; one binding serves all64 slots.
-crate::antialiasing::visit::fields!(ReadyBuses; opaque, glass, label; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(ReadyBuses; opaque, glass; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     Renderer,
@@ -20,6 +20,11 @@ pub const POSE_BYTES:usize=368;
 pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Arc<()>>();
 pub const PICTURE_CPU_BYTES:usize=MAX_INSTANCES*(POSE_BYTES+size_of::<Instance>())+64*1024;
 const DRAWS: usize = 8;
+fn shadow_draws(pass: crate::sun_shadows::VehicleShadow) -> impl Iterator<Item=usize> {
+    (0..DRAWS - 1).filter(move |&d| {
+        pass == crate::sun_shadows::VehicleShadow::Sun || !matches!(d, 2 | 5)
+    })
+}
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
@@ -219,7 +224,6 @@ pub struct ReadyBuses {
     roofs: wgpu::Texture,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
-    label: crate::sun_shadows::Pipeline,
     ranges: [Range<u32>; DRAWS],
     slots: [Option<usize>; RESIDENT_SETS],
     frame: Frame,
@@ -261,10 +265,8 @@ impl ReadyBuses {
                 if self.frame.ranges[d].is_empty() || (d == 2 || d == 5) != glass {
                     continue;
                 }
-                p.set_pipeline(if glass {
+                p.set_pipeline(if glass || d == 7 {
                     &self.glass
-                } else if d == 7 {
-                    &self.label
                 } else {
                     &self.opaque
                 });
@@ -276,12 +278,13 @@ impl ReadyBuses {
             }
         }
     }
-    pub(crate) fn draw_sun_shadow<'a>(
+    pub(crate) fn draw_vehicle_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         environment: &'a wgpu::BindGroup,
         _shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
+        pass: crate::sun_shadows::VehicleShadow,
     ) {
         if self.frame.rows.is_empty() {
             return;
@@ -290,15 +293,15 @@ impl ReadyBuses {
         p.set_bind_group(2, environment, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for glass in [false, true] {
-            for d in 0..DRAWS {
+        for material in pass.materials() {
+            let glass = material == 1;
+            // car.ts board() adds the last draw to the ordinary scene only.
+            for d in shadow_draws(pass) {
                 if self.frame.ranges[d].is_empty() || (d == 2 || d == 5) != glass {
                     continue;
                 }
                 p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if glass {
                     &self.glass
-                } else if d == 7 {
-                    &self.label
                 } else {
                     &self.opaque
                 }));
@@ -355,11 +358,11 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     samples: u32,
     glass: bool,
-    label: bool,
+    body_depth: &std::sync::OnceLock<wgpu::RenderPipeline>,
 ) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 5] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32];
-    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::vehicle(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source shared procedural bus"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -378,7 +381,7 @@ fn pipeline(
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: SCENE_FORMAT,
-                    blend: (glass || label).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -388,7 +391,7 @@ fn pipeline(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(!glass && !label),
+                depth_write_enabled: Some(!glass),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -399,7 +402,7 @@ fn pipeline(
             },
             multiview_mask: None,
             cache: None,
-        })
+        }, Some(body_depth))
 }
 impl Renderer {
     pub async fn prepare_buses(&self, source: &PreparedBuses) -> Result<ReadyBuses> {
@@ -628,9 +631,10 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
         use crate::antialiasing::street_variants;
-        let ([opaque, glass, label], workers) = street_variants::prepare(
+        let body_depth = std::sync::OnceLock::new();
+        let ([opaque, glass], workers) = street_variants::prepare(
             self,
-            |slot| pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, slot == 2),
+            |slot| pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, &body_depth),
             street_variants::pop,
         );
         let validation = validation.pop();
@@ -664,7 +668,6 @@ impl Renderer {
             roofs,
             opaque,
             glass,
-            label,
             ranges,
             slots: [None; RESIDENT_SETS],
             frame,
@@ -819,6 +822,53 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires a Windows DX12 GPU and FXC"]
+    fn dx12_bus_variants_share_only_the_shadow_within_one_preparation() {
+        use crate::antialiasing::street_variants;
+        use crate::test_device::{dx12, ready};
+        let r = dx12();
+        let validation = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // Exercise the actual bus pass descriptors and compiler lanes in
+        // isolation from the transport assets and the full lighting layout.
+        let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(r#"
+                @vertex fn vs_bus(@location(0) p:vec3<f32>)->@builtin(position) vec4<f32>{
+                    return vec4(p,1.);
+                }
+                @fragment fn fs_bus()->@location(0) vec4<f32>{return vec4(1.);}
+            "#.into()),
+        });
+        let layout = r.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None, bind_group_layouts: &[], immediate_size: 0,
+        });
+        let mut previous = None;
+        for samples in [1, 4] {
+            let slot = std::sync::OnceLock::new();
+            let ([body, glass], checks) = street_variants::prepare(
+                &r, |i| super::pipeline(&r, &module, &layout, samples, i == 1, &slot),
+                street_variants::pop,
+            );
+            for check in checks { ready(check).unwrap(); }
+            assert_ne!(*body, *glass);
+            assert_eq!(body.aa().samples(), samples);
+            assert_eq!(glass.aa().samples(), samples);
+            assert_eq!(body.depth_ref(), glass.depth_ref());
+            assert_ne!(previous.as_ref(), Some(body.depth_ref()));
+            previous = Some(body.depth_ref().clone());
+        }
+        assert!(ready(validation.pop()).is_none());
+    }
+    #[test]
+    fn lamp_depth_keeps_both_bus_bodies_and_driver_but_neither_glass_nor_boards() {
+        use crate::sun_shadows::VehicleShadow::{Sun,Lamp};
+        assert_eq!(super::shadow_draws(Lamp).collect::<Vec<_>>(), [0,1,3,4,6]);
+        assert_eq!(super::shadow_draws(Sun).collect::<Vec<_>>(), [0,1,2,3,4,5,6]);
+        assert_eq!(Lamp.materials(), 0..1);
+        assert_eq!(Sun.materials(), 0..2);
+    }
+
     #[test]
     fn restored_source_bus_picture_keeps_empty_line_roles_and_actual_pose(){
         use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},vehicle::{FourWheelClass,profile}};

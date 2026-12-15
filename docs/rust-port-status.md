@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R697 Share vehicle depth pipelines and separate lamp casters from sunlight (16 Dec 2026)
+
+R694 High recorded 619/438/516/755/500/369 ms in police, heavy, ambulance, fire, bus and tram GPU preparation respectively. Within each device preparation the two same-vertex, same-cull body variants now share one depth pipeline. Tram shares body with fleet, keeping two-sided glass separate. Bus captions reuse the identical blended glass colour state in their original draw order. Source car.ts puts vehicle pages on the lamp layer, webgpu/lampShadows.ts excludes transparent draws. Bus, heavy, ambulance and fire lamp depth now exclude glass, with directional glass unchanged. Separate bus boards and beacons.ts lights have neither caster flag and no longer stamp depth. All visible draws, poses and clocks remain.
+
+33 renderer checks passed including real DX12 1×/4× bus pipeline ownership with isolated shaders, actual sedan and tram data, impact device check and caster membership. Strict native and wasm passed. An initial lamp argument placement failed compilation and was fixed. Recheck full material startup spans, device recovery, day and night Eye, TPV and normal overhead on the next integrated build. No attribution of the parked white car band to these changes.
+
 ## R696 Persist player camera choices and show bus controls (15 Dec 2026)
 
 Source main.ts cameraChoice.set and streetView.ts eyesFor replace the look direction. V now cycles Third → Overhead → Eye → Third. Settings, V, number keys after fare and taxi handling, and camera-panel X share a fresh look and the canonical playerView write. Scripted camera commands remain transient. Keyboard and pad Help now describe driven bus doors when queues and identity are available. Bus and tram passengers see the four fare choices on keyboard. Czech and English controller rows follow the actual next view. Strict native, 73 focused checks and 2 additional production transit bank tests passed. The first preference test confused stored startup origin with a live edit. It now checks the live preference and separately reloads disk after a failed write. Ordinary camera cycling, fresh restart and hardware checks remain.

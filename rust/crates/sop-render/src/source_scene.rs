@@ -3142,8 +3142,8 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(c)=self.canopy.as_ref().filter(|c|c.visible){pass.set_pipeline(&source.shadow_canopy);pass.set_bind_group(1,&c.bind,&[]);pass.set_vertex_buffer(0,c.wing.slice(..));pass.draw(0..84,0..1);d.actor_draws+=1;d.triangles+=28;}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.bus_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
-  if let Some(p)=&self.heavy_road{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&mut d);}
+  if let Some(p)=&self.bus_service{p.draw_vehicle_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d, crate::sun_shadows::VehicleShadow::Sun);}
+  if let Some(p)=&self.heavy_road{p.draw_vehicle_shadow(&mut pass,&self.car_environment()?.bind,&mut d, crate::sun_shadows::VehicleShadow::Sun);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.tram_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
@@ -3155,9 +3155,9 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.police_air{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.fire_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.fire_service{p.draw_vehicle_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d, crate::sun_shadows::VehicleShadow::Sun);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.ambulance_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.ambulance_service{p.draw_vehicle_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d, crate::sun_shadows::VehicleShadow::Sun);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let (Some(p),Some(n))=(&self.formed_coupe,&self.near_city_cars)&&n.formed_coupe_active(){for glass in [false,true]{let counts=p.ready.draw_sun_shadow(&mut pass,n,glass);d.actor_draws+=counts.draws;d.triangles+=counts.triangles;}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.near_city_drivers{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));}
