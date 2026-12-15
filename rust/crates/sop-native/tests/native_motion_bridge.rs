@@ -138,11 +138,13 @@ fn actual_police_owner_enters_shared_snapshot_and_pair_without_loose_or_lease_du
     let mut contacts=native_motion_bridge::cycles::NativeCycleContacts::new(graph.budget()).unwrap();
     let mut survey=Survey(false,Default::default());
     let expected=host.pose.render_matrix_f64();
-    assert!(bridge.prepare_cycle_frame(&mut motion,&mut traffic,&mut host,&survey,&mut contacts,
-        ||panic!("unavailable support consumed the clock"),&|_|true,&|_|false).unwrap().is_none());
+    assert!(bridge.stage_picture(&motion,&mut traffic,&host,&survey).unwrap().is_none());
     survey.0=true;
     let mut consumed=0;
-    assert_eq!(bridge.prepare_cycle_frame(&mut motion,&mut traffic,&mut host,&survey,&mut contacts,
+    let staged=bridge.stage_picture(&motion,&mut traffic,&host,&survey).unwrap().unwrap();
+    let preflight=survey.1.get();
+    assert_eq!(preflight, 2*4);
+    assert_eq!(bridge.prepare_cycle_frame(staged,&mut motion,&mut traffic,&mut host,&survey,&mut contacts,
         ||{consumed+=1;Ok(Some(1./60.))},&|_|true,&|_|false).unwrap(),Some(1./60.));
     assert_eq!(consumed,1);
     // Foreground and Police preflight, foreground retention and both owner refreshes.

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R574 Reuse staged traffic transforms within one native frame (15 Dec 2026)
+
+The host used to preflight the same traffic, loose and owned supports before doors and again before riders in one refresh. Pass a single-use admission from the former to the latter. An unavailable support still returns before clocks. Loose and cycle transforms still follow animation, staged traffic publication checks IDs and classes, and new claims preflight again. Actual owner, retained support, slope sampling, traffic publication, cycle and production timetable regressions pass. Measure against R566 on the next integrated candidate.
+
 ## R573 Keep courier exchange prompts visible at street and platform (15 Dec 2026)
 
 Use the same cached near and unexchanged pickup or delivery as the Source handoff label. On foot the localized E/X line moves below the combined or standalone card, retaining the timed warning and give-up footer. At a selected bus or tram stop the exchange takes the boarding prompt slot without hiding the departures. No new interaction or proximity query. HUD and controller regressions pass. Live overlapping encounters and both camera distances remain pending.

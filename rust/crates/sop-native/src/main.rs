@@ -9337,12 +9337,13 @@ impl App {
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         let Some(mvp) = &self.mvp else { return; };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let mut staged_picture = None;
         if let Some((motion, bridge)) = &mut self.city_motion {
             let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
             if let Some(traffic) = &mut self.city_traffic {
-                match bridge.presentation_readiness_owned(motion, traffic, &bodies, &world) {
-                    Ok(native_motion_bridge::PresentationReadiness::Ready) => {}
-                    Ok(native_motion_bridge::PresentationReadiness::SupportUnavailable) => return,
+                match bridge.stage_picture(motion, traffic, &bodies, &world) {
+                    Ok(Some(ready)) => staged_picture = Some(ready),
+                    Ok(None) => return,
                     Err(error) => {
                         self.cycle_error.get_or_insert_with(||format!("owned presentation readiness: {error:?}"));
                         return;
@@ -10161,7 +10162,7 @@ impl App {
             }
         }
         let hud_phase = native_cpu_phase("hud_cycle_view");
-        if let Err(error) = self.refresh_cycle_view(camera_dt) {
+        if let Err(error) = self.refresh_cycle_view(staged_picture) {
             self.cycle_error = Some(format!("{error:#}"));
         }
         drop(hud_phase);
@@ -10279,7 +10280,7 @@ impl App {
         )?;
         Ok(())
     }
-    fn refresh_cycle_view(&mut self, _camera_dt: f64) -> Result<()> {
+    fn refresh_cycle_view(&mut self, staged: Option<native_motion_bridge::ReadyPicture>) -> Result<()> {
         if self.population_picture_held()?{return Ok(());}
         if self.city_continuation.is_some(){return Ok(());}
         let elapsed=self.game.elapsed;
@@ -10317,6 +10318,7 @@ impl App {
         #[cfg(not(feature = "rapier-physics"))]
         let owns = |_| false;
         let Some(dt) = bridge.prepare_cycle_frame(
+            staged.context("missing current vehicle picture admission")?,
             motion,
             traffic,
             &mut self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context()),

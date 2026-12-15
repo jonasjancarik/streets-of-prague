@@ -49,6 +49,14 @@ pub enum PresentationReadiness {
     Ready,
     SupportUnavailable,
 }
+/// Single-use admission to the spare traffic picture. Local to one host
+/// refresh. An early return drops it without publishing staged transforms.
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) struct ReadyPicture {
+    agents: usize,
+    loose: usize,
+}
+
 impl native_motion::FireTrafficAccess for NativeTraffic {
     fn fire_vehicle(&self,id:CityActorId)->Option<&CityVehicle>{self.vehicle(id)}
     fn release_source_fire(&mut self,id:CityActorId)->Option<CityVehicle>{NativeTraffic::release_source_fire(self,id)}
@@ -1451,14 +1459,33 @@ impl NativeMotionBridge {
         self.refresh_ready_poses(motion, traffic, host, world)
     }
 
-    /// Keep a single preflight and its consumers in one exclusive borrow.
-    /// The rider clocks affect lean and animation only. They cannot change
-    /// ownership, tile readiness or the XY footprint. Extract transforms
-    /// AFTER advancing, including the new lean. Claims still preflight anew.
+    /// Called before any door, controlled rider or ambient rider clock.
+    /// No world step, streaming publication or roster edit can intervene
+    /// between this call and prepare_cycle_frame in the same App refresh.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn stage_picture(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &impl native_motion::HostBodies,
+        world: &impl Ground,
+    ) -> Result<Option<ReadyPicture>, Error> {
+        Ok((self.presentation_readiness_owned(motion, traffic, host, world)?
+            == PresentationReadiness::Ready).then(|| ReadyPicture {
+                agents: traffic.agents().len(),
+                loose: motion.loose().len(),
+            }))
+    }
+
+    /// The intervening door and rider clocks cannot change owner, support
+    /// or XY. Re-extract loose and two-wheel poses AFTER advancing lean.
+    /// Traffic publication still checks each staged four-wheeler's ID/class.
+    /// A successful rider claim still requires its own new preflight.
     #[cfg(not(target_arch="wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_cycle_frame(
         &mut self,
+        ready: ReadyPicture,
         motion: &mut NativeMotion,
         traffic: &mut NativeTraffic,
         host: &mut impl native_motion::HostBodies,
@@ -1468,12 +1495,8 @@ impl NativeMotionBridge {
         drawn: &impl Fn(&CityVehicle) -> bool,
         owns: &impl Fn(CityActorId) -> bool,
     ) -> anyhow::Result<Option<f64>> {
-        if self.presentation_readiness_owned(motion, traffic, host, world)
-            .map_err(|e| anyhow::anyhow!("cycle presentation readiness: {e:?}"))?
-            != PresentationReadiness::Ready
-        {
-            return Ok(None);
-        }
+        anyhow::ensure!(traffic.agents().len() == ready.agents && motion.loose().len() == ready.loose,
+            "vehicle roster changed during presentation");
         let Some(dt) = clock()? else { return Ok(None) };
         self.advance_cycle_picture(traffic, motion, dt, owns, drawn)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
