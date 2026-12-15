@@ -1,8 +1,8 @@
 //! Platform reduce-motion request for Source "Use device setting" (the browser's
 //! prefers-reduced-motion). On Windows, browsers derive that media feature from
 //! the "Show animations in Windows" setting (SPI_GETCLIENTAREAANIMATION); this
-//! reads the same value. No other platform setting is read yet: None keeps the
-//! Source no-preference behavior and is reported explicitly in the panel.
+//! reads the same value. AppKit and GNOME settings queries run off the game
+//! thread. Unknown settings stay distinct from explicit animation preferences.
 
 /// Some(true) when the user asked the OS for less motion. One cheap system
 /// call, made at startup, on window focus and when the camera panel opens.
@@ -15,16 +15,184 @@ pub fn read() -> Option<bool> {
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into the provided
     // pointer, which is a live local i32; no profile update is requested.
     let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            (&raw mut animate).cast(),
-            0,
-        )
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animate).cast(), 0)
     };
     (ok != 0).then_some(animate == 0)
 }
-#[cfg(not(windows))]
-pub fn read() -> Option<bool> {
-    None
+#[derive(Default)]
+pub struct Preference {
+    pub value: Option<bool>,
+    #[cfg(any(not(windows), test))]
+    pending: Option<std::sync::mpsc::Receiver<Option<bool>>>,
+    #[cfg(any(not(windows), test))]
+    again: bool,
+}
+
+impl Preference {
+    pub fn start(runtime: &tokio::runtime::Runtime) -> Self {
+        let mut state = Self::default();
+        state.refresh(runtime);
+        state
+    }
+
+    #[cfg(windows)]
+    pub fn refresh(&mut self, _: &tokio::runtime::Runtime) {
+        self.value = read();
+    }
+
+    #[cfg(not(windows))]
+    pub fn refresh(&mut self, runtime: &tokio::runtime::Runtime) {
+        self.queue(runtime);
+    }
+
+    #[cfg(any(not(windows), test))]
+    fn queue(&mut self, runtime: &tokio::runtime::Runtime) {
+        if self.pending.is_some() {
+            self.again = true;
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.pending = Some(rx);
+        runtime.spawn_blocking(move || {
+            let _ = tx.send(desktop::read());
+        });
+    }
+
+    #[cfg(any(not(windows), test))]
+    pub fn poll(&mut self, runtime: &tokio::runtime::Runtime) {
+        let Some(rx) = &self.pending else { return };
+        let result = match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            other => other.unwrap_or(None),
+        };
+        self.pending = None;
+        if std::mem::take(&mut self.again) {
+            self.queue(runtime);
+        } else {
+            self.value = result;
+        }
+    }
+}
+
+#[cfg(any(not(windows), test))]
+mod desktop {
+    #[derive(Clone, Copy)]
+    enum Setting {
+        ReduceMotion,
+        EnableAnimations,
+    }
+    impl Setting {
+        fn parse(self, bytes: &[u8]) -> Option<bool> {
+            let on = match bytes.trim_ascii() {
+                b"true" => true,
+                b"false" => false,
+                _ => return None,
+            };
+            Some(match self {
+                Self::ReduceMotion => on,
+                Self::EnableAnimations => !on,
+            })
+        }
+    }
+
+    pub(super) fn read() -> Option<bool> {
+        use std::{
+            io::Read,
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        let (program, args, setting): (&str, &[&str], Setting) = if cfg!(target_os = "macos") {
+            (
+                "/usr/bin/osascript",
+                &[
+                    "-l",
+                    "JavaScript",
+                    "-e",
+                    "ObjC.import('AppKit'); String($.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)",
+                ],
+                Setting::ReduceMotion,
+            )
+        } else if cfg!(target_os = "linux")
+            && std::env::var("XDG_CURRENT_DESKTOP")
+                .ok()?
+                .split(':')
+                .any(|name| name.eq_ignore_ascii_case("GNOME"))
+        {
+            (
+                "/usr/bin/gsettings",
+                &["get", "org.gnome.desktop.interface", "enable-animations"],
+                Setting::EnableAnimations,
+            )
+        } else {
+            return None;
+        };
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => break,
+                Ok(Some(_)) => return None,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+        let mut bytes = Vec::new();
+        child.stdout.take()?.take(17).read_to_end(&mut bytes).ok()?;
+        if bytes.len() > 16 {
+            return None;
+        }
+        setting.parse(&bytes)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn concurrent_focus_and_panel_requests_discard_stale_results() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let mut state = super::Preference {
+            value: Some(true),
+            pending: Some(rx),
+            again: false,
+        };
+        state.queue(&runtime);
+        state.queue(&runtime);
+        state.poll(&runtime);
+        assert!(state.again);
+        tx.send(Some(false)).unwrap();
+        state.poll(&runtime);
+        assert_eq!(state.value, Some(true));
+        assert!(!state.again);
+        // No non-Windows helper applies to this test host.
+        drop(runtime);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        state.poll(&runtime);
+        assert!(state.pending.is_none());
+        assert_eq!(state.value, None);
+    }
+
+    #[test]
+    fn os_motion_requests_have_opposite_polarity_and_unknown_is_distinct() {
+        for (setting, requested) in [
+            (Setting::ReduceMotion, true),
+            (Setting::EnableAnimations, false),
+        ] {
+            assert_eq!(setting.parse(b"true\n"), Some(requested));
+            assert_eq!(setting.parse(b"false\r\n"), Some(!requested));
+            for invalid in [b"".as_slice(), b"0", b"undefined", b"true false"] {
+                assert_eq!(setting.parse(invalid), None);
+            }
+        }
+    }
 }

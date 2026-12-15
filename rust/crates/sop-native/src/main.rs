@@ -1079,7 +1079,7 @@ struct App {
     probe_request:native_car_probe::State,
     image_quality:sop_render::texture_resolution::ImageQuality,
     /// Platform reduce-motion request for Source "Use device setting".
-    reduced_motion: Option<bool>,
+    reduced_motion: native_reduced_motion::Preference,
     /// Walking-camera gate consumed by the latest on-foot Eye frame (observer).
     eye_motion: Option<bool>,
     pause_menu: native_pause_menu::Menu,
@@ -3315,7 +3315,7 @@ impl App {
         if let Some(transition) = transition {
             if transition == Transition::Opened {
                 // "Use device setting" shows the OS state the camera follows.
-                self.reduced_motion = native_reduced_motion::read();
+                self.reduced_motion.refresh(&self.runtime);
             }
             self.clear_play_input();
             self.game.paused = match transition {
@@ -3342,7 +3342,7 @@ impl App {
     fn first_person_status(&self) -> serde_json::Value {
         let prefs = self.audio_preferences.first_person();
         serde_json::json!({"fov":prefs.fov,"sensitivity":prefs.sensitivity,
-            "motion":prefs.motion.as_str(),"reduced_motion":self.reduced_motion,
+            "motion":prefs.motion.as_str(),"reduced_motion":self.reduced_motion.value,
             "walking_motion":self.walking_motion(),"eye_motion":self.eye_motion,
             "profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),
             "last":self.first_person_receipt.map(|p|format!("{p:?}")),
@@ -3355,7 +3355,7 @@ impl App {
         self.audio_preferences
             .first_person()
             .motion
-            .walking_motion(self.reduced_motion == Some(true))
+            .walking_motion(self.reduced_motion.value == Some(true))
     }
     /// Pause-menu Settings: Back returns to the menu, which keeps the pause.
     fn settings_panel_action(&mut self, action: SettingsAction) -> Result<()> {
@@ -10028,7 +10028,7 @@ impl App {
                 prefs: self.audio_preferences.first_person(),
                 profile: self.audio_preferences.profile_mode(),
                 last: self.first_person_receipt,
-                reduced_motion: self.reduced_motion,
+                reduced_motion: self.reduced_motion.value,
             });
             let hints = if pad_camera {
                 self.pad_hints.controls_card(native_photo_main::camera_pad_rows(rows, self.game.view,
@@ -12612,7 +12612,7 @@ impl ApplicationHandler<Event> for App {
                 self.input_focused = true;
                 self.observe_visibility();
                 // An OS animation change made while away applies on return.
-                self.reduced_motion = native_reduced_motion::read();
+                self.reduced_motion.refresh(&self.runtime);
             }
             WindowEvent::Focused(false) => {
                 self.input_focused = false;
@@ -13442,6 +13442,8 @@ impl ApplicationHandler<Event> for App {
         self.release_look();
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(windows))]
+        self.reduced_motion.poll(&self.runtime);
         self.check_look();
         self.idle_cursor();
         self.flush_hidden_save();
@@ -13989,6 +13991,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
     let lamp_shadows=native_lamp_shadows::State::new(options.stream&&options.source_atmosphere)?;
     let car_areas=if options.stream{native_car_environment_main::CarAreas::deferred()}else{native_car_environment_main::CarAreas::new()?};
+    let reduced_motion = native_reduced_motion::Preference::start(&runtime);
     let mut app = App {
         police:Default::default(),
         player_air:Default::default(),
@@ -14089,7 +14092,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         settings_receipt: None,
         settings_motion_blur: None,
         graphics_settings: Default::default(),population_quality,view_distance:Default::default(),probe_request:Default::default(),image_quality,
-        reduced_motion: native_reduced_motion::read(),
+        reduced_motion,
         eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),
         weather:std::cell::RefCell::new(native_weather::State::default()),

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R700 Follow desktop reduced motion in the first-person walking camera (16 Dec 2026)
+
+Source main.ts consults prefers-reduced-motion for Device gait. Native now queries AppKit NSWorkspace on macOS and GNOME enable-animations on Linux at startup, focus and camera panel entry. One bounded background read coalesces overlapping requests. Unknown stays distinct from a preference. Windows keeps its immediate system query.
+
+Strict native and 8 Windows cases passed including inverse animation polarity, stale replies and first-person settings. Real macOS and GNOME compilation, helper availability and walking transitions remain unverified. Other Linux desktops still report unknown.
+
 ## R699 Reconnect lost native sound output without rebuilding the city mixer (16 Dec 2026)
 
 CPAL invalidation now suspends the observed audio clock and reports unavailable / reconnecting in the HUD and sound settings. The retired callback hands back its unique boxed Voice. One visible retry at a time opens a fresh empty device off-thread, with three seconds between failures. Resume respects pause, visibility and sound preferences. No extra source construction or RNG draws.
