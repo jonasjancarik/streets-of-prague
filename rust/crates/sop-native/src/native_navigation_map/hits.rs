@@ -3,6 +3,85 @@
 use anyhow::Result;
 use sop_render::navigation_map::{Frame, rect};
 
+/// Source startmap sets maxBounds from the first Prague ring, padded
+/// geographically. Coordinates here are Web Mercator world fractions.
+#[derive(Clone, Copy)]
+pub(super) struct Bounds {
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+impl Bounds {
+    fn world([lon, lat]: [f64; 2]) -> [f64; 2] {
+        [
+            lon / 360.,
+            lat.to_radians().tan().asinh() / std::f64::consts::TAU,
+        ]
+    }
+
+    pub(super) fn new(ring: &[f64]) -> Self {
+        let mut lo = [180., 90.];
+        let mut hi = [-180., -90.];
+        for p in ring.as_chunks::<2>().0 {
+            for i in 0..2 {
+                lo[i] = p[i].min(lo[i]);
+                hi[i] = p[i].max(hi[i]);
+            }
+        }
+        Self {
+            lo: Self::world([lo[0] - 0.25, lo[1] - 0.15]),
+            hi: Self::world([hi[0] + 0.25, hi[1] + 0.15]),
+        }
+    }
+
+    pub(super) fn constrain(
+        self,
+        projection: &sop_world::geo::LocalProjection,
+        rect: sop_render::navigation_map::Rect,
+        centre: [f64; 2],
+        half_height: f64,
+        latitude: f64,
+    ) -> Result<([f64; 2], f64, f64)> {
+        let ll = projection.to_lon_lat(centre[0], centre[1])?;
+        let old = Self::world(ll);
+        let mut at = old;
+        let aspect = f64::from(rect.width) / f64::from(rect.height);
+        let radius = |latitude: f64| 40_075_016.685_578_49 * latitude.to_radians().cos();
+        let wanted = half_height / radius(latitude);
+        let width = (self.hi[0] - self.lo[0]) * 0.5;
+        let height = (self.hi[1] - self.lo[1]) * 0.5;
+        let h = wanted.min(width / aspect).min(height);
+        for (i, r) in [h * aspect, h].into_iter().enumerate() {
+            let a = self.lo[i] + r;
+            let b = self.hi[i] - r;
+            at[i] = if a >= b {
+                (self.lo[i] + self.hi[i]) * 0.5
+            } else {
+                old[i].clamp(a, b)
+            };
+        }
+        // Keep sub-pixel drags stable. A centre already in bounds does not
+        // need a projection round trip to apply a zoom constraint.
+        if at == old {
+            return Ok((
+                centre,
+                if h == wanted && ll[1] == latitude {
+                    half_height
+                } else {
+                    h * radius(ll[1])
+                },
+                ll[1],
+            ));
+        }
+        let lat = (at[1] * std::f64::consts::TAU).sinh().atan().to_degrees();
+        Ok((
+            projection.to_local(at[0] * 360., lat)?,
+            h * radius(lat),
+            lat,
+        ))
+    }
+}
+
 pub(super) fn zoom_centre(frame: Frame, pixel: [f64; 2], next: f64) -> Result<[f64; 2]> {
     let Some(anchor) = frame.point(pixel)? else {
         return Ok(frame.centre);
@@ -103,6 +182,43 @@ pub(super) fn distance(points: &[[f64; 2]], at: [f64; 2], r: f64) -> Option<f64>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn padded_city_limits_constrain_the_whole_view_at_each_edge() {
+        let map = sop_world::geo::LocalProjection::new([14.2, 49.9, 14.7, 50.2]).unwrap();
+        let bounds = Bounds::new(&[14.2, 49.9, 14.7, 49.9, 14.7, 50.2, 14.2, 50.2]);
+        assert_eq!(bounds.lo, Bounds::world([14.2 - 0.25, 49.9 - 0.15]));
+        assert_eq!(bounds.hi, Bounds::world([14.7 + 0.25, 50.2 + 0.15]));
+        for (w, h, dpr) in [(960, 640, 1.), (640, 960, 1.), (3440, 1440, 2.)] {
+            let r = rect(w, h, dpr).unwrap();
+            let aspect = f64::from(r.width) / f64::from(r.height);
+            for (lon, lat) in [(13., 49.), (16., 49.), (13., 51.), (16., 51.)] {
+                let centre = map.to_local(lon, lat).unwrap();
+                for extent in [235., range(r.height, dpr, 50.)[1]] {
+                    let ([x, y], size, north) =
+                        bounds.constrain(&map, r, centre, extent, 50.).unwrap();
+                    let at = Bounds::world(map.to_lon_lat(x, y).unwrap());
+                    let radius = size / (40_075_016.685_578_49 * north.to_radians().cos());
+                    for (i, half) in [aspect * radius, radius].into_iter().enumerate() {
+                        let edge = if [lon < 14., lat < 50.][i] {
+                            bounds.lo[i] + half
+                        } else {
+                            bounds.hi[i] - half
+                        };
+                        assert!((edge - at[i]).abs() < 1e-12);
+                    }
+                    if extent == 235. {
+                        assert!(
+                            (size / initial_extent(r.height, dpr, north)
+                                - extent / initial_extent(r.height, dpr, 50.))
+                            .abs()
+                                < 1e-10
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn wheel_keeps_the_street_under_the_cursor_even_for_a_burst_before_paint() {
         let mut f = Frame {

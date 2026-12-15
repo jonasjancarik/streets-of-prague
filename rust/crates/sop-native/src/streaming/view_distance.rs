@@ -8,6 +8,7 @@ pub(crate) struct State {
     pub candidate: Option<StreetView>,
     scratch: ViewTiles,
     turn: Option<ParkingTurn>,
+    joined: Option<Instant>,
     pub error: Option<&'static str>,
     pub deferred: usize,
     pub refusal_logged: bool,
@@ -56,11 +57,19 @@ impl State {
             self.turn = Some(ParkingTurn::new(now));
         }
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn offer_live_parking(&mut self, now:Instant) {
+        self.joined=Some(now);
+    }
+    pub(super) fn yield_optional(&self, now: Instant) -> bool {
+        self.joined.is_some_and(|at|now.saturating_duration_since(at)<Duration::from_secs_f64(2./60.))
+    }
     pub(crate) fn parking_home_joined(&mut self, now: Instant) {
+        if self.joined.is_some() {self.joined=Some(now);}
         if let Some(turn) = &mut self.turn { turn.since = now; }
     }
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn parking_ready(&mut self) { self.turn = None; }
+    pub(crate) fn parking_ready(&mut self) { self.turn = None; self.joined=None; }
     pub(super) fn yield_candidate(&self, tile: TileId, now: Instant) -> bool {
         self.turn.as_ref().is_some_and(|turn| turn.yields(tile, now))
     }

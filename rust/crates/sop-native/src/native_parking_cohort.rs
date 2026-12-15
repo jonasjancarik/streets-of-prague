@@ -475,4 +475,4 @@ fn parking_homes_follow_source_around_across_zero_distance_ties(){
         assert_eq!(got,wanted);
     }
 }
-fn accepted_world(tile:&PreparedTile)->bool{tile.world.source_ground&&tile.world.standing_request==sop_world::standing_trees::Request::Requested&&tile.world.standing.is_some()}
+pub(super) fn accepted_world(tile:&PreparedTile)->bool{tile.world.source_ground&&tile.world.standing_request==sop_world::standing_trees::Request::Requested&&tile.world.standing.is_some()}

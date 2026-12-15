@@ -68,6 +68,7 @@ impl Drag {
 struct Prepared {
     index: Arc<MapIndex>,
     projection: LocalProjection,
+    bounds: hits::Bounds,
     city: Outline,
     outline: Vec<Segment>,
     outside: Vec<[f32; 2]>,
@@ -87,7 +88,7 @@ impl Prepared {
         let city: Outline = serde_json::from_slice(raw)?;
         let count: usize = city.rings.iter().map(Vec::len).sum();
         ensure!(
-            city.rings.len() <= 32
+            (1..=32).contains(&city.rings.len())
                 && count <= 8192
                 && city
                     .rings
@@ -115,6 +116,7 @@ impl Prepared {
             index: index.clone(),
             outside: sop_world::geo::poster::exterior(&projection, &city.rings)?,
             projection,
+            bounds: hits::Bounds::new(&city.rings[0]),
             city,
             outline,
             roads: native_minimap::State::new()?,
@@ -285,10 +287,8 @@ impl State {
                 self.half_height=next;
             }
         }
-        let index = &self.prepared.as_ref().unwrap().index;
-        for k in 0..2 {
-            self.centre[k] =
-                self.centre[k].clamp(-index.origin[k], index.size[k] - index.origin[k]);
+        if let Some(frame)=self.frame && !out.closed {
+            self.constrain_view(frame,self.centre,self.half_height)?;
         }
         if out.closed {
             if let Some(p) = &mut self.prepared {
@@ -303,12 +303,18 @@ impl State {
         }
         Ok(out)
     }
+    fn constrain_view(&mut self, frame: Frame, centre:[f64;2], extent:f64)->Result<()> {
+        let p=self.prepared.as_ref().context("map owner absent")?;
+        let rect=sop_render::navigation_map::rect(frame.width,frame.height,frame.dpr)?;
+        (self.centre,self.half_height,self.latitude)=p.bounds.constrain(&p.projection,rect,centre,extent,self.latitude)?;
+        self.zoom_range=hits::range(rect.height,frame.dpr,self.latitude);
+        Ok(())
+    }
     pub(super) fn pan(&mut self, drag:&mut Drag,pixel:[f64;2])->bool{
         if !self.active || self.search_active(){return false;}
         let Some(frame)=self.frame else{return false;};
         let Some(centre)=drag.centre(frame,pixel) else{return false;};
-        let Some(p)=self.prepared.as_ref()else{return false;};
-        self.centre=std::array::from_fn(|i|centre[i].clamp(-p.index.origin[i],p.index.size[i]-p.index.origin[i]));
+        if self.constrain_view(frame,centre,self.half_height).is_err(){return false;}
         self.dirty=true;
         true
     }
@@ -498,7 +504,10 @@ impl State {
             }
             self.fit_on_open=false;
             self.half_height=self.half_height.clamp(self.zoom_range[0],self.zoom_range[1]);
-            self.previous_view=Some((self.centre,self.half_height/base));
+            (self.centre,self.half_height,self.latitude)=p.bounds.constrain(&p.projection,rect,self.centre,self.half_height,self.latitude)?;
+            self.zoom_range=hits::range(rect.height,scale,self.latitude);
+            let adjusted=hits::initial_extent(rect.height,scale,self.latitude);
+            self.previous_view=Some((self.centre,self.half_height/adjusted));
             p.roads.reset_scene();
             // The fallback picture must cover the whole viewport, including
             // wide windows and the far end of an already learned route.

@@ -12253,6 +12253,8 @@ impl ApplicationHandler<Event> for App {
                         stream.navigation.queue(ticket);
                     }
                     self.profiler.marker("reserved_tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
+                    #[cfg(feature="rapier-physics")]
+                    if accepted { self.parking_world_joined(ticket); }
                 }
             }
             Event::PhysicsUpgrade(done) => {

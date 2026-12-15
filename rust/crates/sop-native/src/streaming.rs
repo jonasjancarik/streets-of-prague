@@ -1018,11 +1018,15 @@ impl Streaming {
             && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
             && !self.memory.pressure() && self.parking_wire_priority().is_none();
         let now = Instant::now();
+        let optional_turn=self.view_distance.yield_optional(now);
         let mut tickets=self.cache.requests_admitted(external,|cache,ticket| {
+            let pause_candidate=self.view_distance.yield_candidate(ticket.tile, now);
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
-            if !cold && !constructor && self.view_distance.yield_candidate(ticket.tile, now)
+            if !cold && !constructor
+                && (pause_candidate || optional_turn)
                 && !physics.is_some_and(|p|p.capture_required(ticket.tile))
-                && cache.resident(ticket.tile).is_some_and(|r|!r.cpu_required() && r.cpu_rejection.is_none())
+                && cache.resident(ticket.tile).is_some_and(|r|!r.cpu_required() && r.cpu_rejection.is_none()
+                    && (!r.required() || pause_candidate))
             {
                 return false;
             }
@@ -3167,6 +3171,25 @@ mod tests {
         demand.clear();demand.extend((0..16).flat_map(|i|(0..16).map(move|j|TileId(i,j))).filter(|id|!cube.iter().any(|t|t==*id)).take(49).map(|tile|Demand{tile,priority:17,required:false,cpu_required:true,gpu_requested:false}));
         let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();assert!(cube.add(&mut demand,49).is_err());assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
 
+    }
+
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn new_live_home_gets_a_bounded_turn_between_world_pairs() {
+        let mut state=view_distance::State::default();
+        let now=Instant::now();
+        // R666 52_60 joined 6ms after tick 169, before R2 saw
+        // it. 55_55 and 56_56 occupied both slots on that redraw.
+        assert!(!state.yield_optional(now));
+        state.offer_live_parking(now);
+        assert!(state.yield_optional(now+Duration::from_millis(11)));
+        let later=now+Duration::from_millis(34);
+        assert!(!state.yield_optional(later));
+        state.parking_home_joined(later);
+        assert!(state.yield_optional(later));
+        state.parking_ready();
+        state.parking_home_joined(later);
+        assert!(!state.yield_optional(later));
     }
 
     #[cfg(feature="rapier-physics")]

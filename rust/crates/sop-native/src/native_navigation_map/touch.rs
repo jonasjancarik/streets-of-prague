@@ -152,7 +152,7 @@ impl State {
         if !self.active || self.search_active() {
             return false;
         }
-        let (Some(frame), Some(p)) = (self.frame, self.prepared.as_ref()) else {
+        let Some(frame) = self.frame else {
             return false;
         };
         // There may be many moves between published frames.
@@ -164,10 +164,7 @@ impl State {
         let Some((centre, extent)) = transform(current, from, to, factor, self.zoom_range) else {
             return false;
         };
-        self.centre = std::array::from_fn(|i| {
-            centre[i].clamp(-p.index.origin[i], p.index.size[i] - p.index.origin[i])
-        });
-        self.half_height = extent;
+        if self.constrain_view(frame,centre,extent).is_err(){return false;}
         self.fit_on_open = false;
         self.dirty = true;
         true

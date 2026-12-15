@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R668 Constrain map views to Prague and schedule live parking before optional tiles (15 Dec 2026)
+
+Source startmap.ts pads first-ring extrema by 0.25°/0.15°. Keyboard, wheel, drag and pinch now constrain the viewport in Web Mercator and preserve zoom across latitude and DPI. Destination picks still require the city and indexed coverage. Updated the far-street check to measure world distance from Lidická after recentring, and exercised panning at a scale where the map can reach beyond the index. 36 satnav checks and five interest checks passed, two opt-ins skipped. All 9,770 segments retained at 17,925 m half-height.
+
+R666 revealed a paired worker race just before a fixed parking poll. An accepted new home inside live semantic coverage now gives parking up to two tick intervals ahead of ordinary optional pages. Required CPU/GPU, captures, constructor support and paid retries retain priority. No authority, lifetime or step changes. Six native unit checks and strict native passed. Repeat High and Auto before claiming savings. Interactive map edges and resize remain open.
+
 ## R667 Promote the R666 playable preview and preserve late walking contacts (15 Dec 2026)
 
 Frozen native opt3 f96c3e6fa, SHA-256 f06774e7af20461aa91366b7da24814adacc255a420dabc1444f9f5030aefdfc. Full Prague with 18 families and eight banks. Build plus freeze 345 s. Same Lidická save, weather, constructor replay, no movement, DX12 Immediate 960×640. Last 30 s High 111.00 FPS, 12.43 ms p95, 1,782 completed steps and solves at 59.42/s. Auto 90.13 FPS, 14.11 ms p95, 1,777 at 59.25/s. Windows process CPU per completed step in adjacent sampled windows 17.81/17.95 ms vs R642 17.66/17.90. Physical four-wheelers first/peak/end 29/59/57 and 31/59/57. End parking 22 each (10 awake), handle changes 1/449 and 2/449 consecutive matches. No steady CPU gain claimed. Auto High to Ultra admits the same eight extra homes, pause 894→257 ms. Earlier parking holds 540/547 ms at steps 171/169. Auto accepted 52_60 then dispatched 55_55 and 56_56 before the parking worker acquired credit. High/Auto first physics 27.54/19.32 s vs 28.11/19.91.

@@ -198,6 +198,24 @@ impl App {
     pub(super) fn poll_parking_constructors(&mut self, epoch: u32, target: [f64; 2], night: bool) -> Result<bool> {
         self.poll_parking_work(epoch,target,night,false)
     }
+    // A tile result can land between redraw and the next R2 poll. If this
+    // exact payload is a new live parking home, give the fixed consumer
+    // first use of the shared worker. Discovery here never creates cars.
+    #[cfg(feature="rapier-physics")]
+    pub(super) fn parking_world_joined(&mut self, ticket:sop_world::streaming::Ticket) {
+        let Some(live)=&self.parking.live else {return;};
+        let Some(stream)=&self.streaming else {return;};
+        if !stream.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket
+            && r.payload.as_ref().is_some_and(native_parking_cohort::accepted_world))
+            || live.known_tiles().contains(&Some(ticket.tile)) { return; }
+        // The normal poll owns readiness and reports errors. Do not infer
+        // a new obligation from a stopped picture or incomplete view.
+        if let Ok(Some(keep))=self.parking_semantic_keep(Some(self.live_parking_target()))
+            && keep.contains(&Some(ticket.tile))
+            && let Some(stream)=&mut self.streaming {
+            stream.view_distance.offer_live_parking(std::time::Instant::now());
+        }
+    }
     /// Semantic Source around/keep, separate from CPU Worlds retained by actors.
     /// A missing camera or accepted stopped picture keeps the previous owners.
     fn parking_semantic_keep(&self,target:Option<[f64;2]>)->Result<Option<[Option<sop_world::streaming::TileId>;49]>> {

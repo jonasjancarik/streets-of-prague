@@ -84,7 +84,7 @@ fn full_city_admits_both_long_directions_and_job_streets_with_actual_worker_boun
         eprintln!("offline overview {level}: {} m, {} segments",picture.frame.half_height,picture.roads.segments.len());
         assert!(!picture.roads.segments.is_empty());
         if level == 11 {
-            assert!(picture.roads.segments.iter().any(|s|s.a[0]>7500.));
+            assert!(picture.roads.segments.iter().any(|s|picture.frame.road_centre[0]+f64::from(s.a[0])-from[0]>7500.));
             assert_eq!(map.status()["roads"]["known_tiles"],union.len());
             assert!(map.status()["roads"]["missing_tiles"].as_u64().unwrap()>0);
         }
@@ -92,6 +92,24 @@ fn full_city_admits_both_long_directions_and_job_streets_with_actual_worker_boun
     let pixel=map.picture().unwrap().frame.pixel([-4119.27,2219.78]).unwrap();
     assert!(map.pointer(pixel,&coverage,&nav,lang).unwrap());
     assert!(map.action(native_navigation_map::Action::Confirm).unwrap().goal.is_some());
+    map.reset();
+    map.open(&index,&nav,from,None,false).unwrap();
+    map.update(1,&nav,&coverage,from,0.,960,640,1.,lang).unwrap();
+    // At zoom ~11 there is room beyond the indexed city for the padded margin.
+    for _ in 0..7 { map.action(native_navigation_map::Action::ZoomOut).unwrap(); }
+    for _ in 0..45 { map.action(native_navigation_map::Action::Right).unwrap(); }
+    map.update(1,&nav,&coverage,from,0.,960,640,1.,lang).unwrap();
+    let east=map.picture().unwrap().frame;
+    assert!(east.centre[0]>index.size[0]-index.origin[0]);
+    assert!(!map.pick_centre(&coverage,&nav,lang).unwrap());
+    assert_eq!(map.note(),Some("outside"));
+    for _ in 0..5 { map.action(native_navigation_map::Action::Right).unwrap(); }
+    map.update(1,&nav,&coverage,from,0.,960,640,1.,lang).unwrap();
+    let edge=map.picture().unwrap().frame;
+    assert!((edge.centre[0]-east.centre[0]).abs()<1.);
+    map.update(1,&nav,&coverage,from,0.,1920,1280,2.,lang).unwrap();
+    let scaled=map.picture().unwrap().frame;
+    assert!((scaled.half_height-edge.half_height).abs()<0.01);
     map.reset();
     nav.reconcile_metadata(index.clone(),1,work.tiles()).unwrap();
     assert!(nav.metadata_ready());
