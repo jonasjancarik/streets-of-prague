@@ -233,6 +233,16 @@ pub fn profile_with_style(
 pub fn profiles() -> impl Iterator<Item = Profile> {
     CATALOG.iter().map(Record::owned)
 }
+/// Old saves describe six dents before the constructor picks a variant.
+/// All Source variants of each type share the outline used by Car.uncrush.
+/// Refuse an ambiguous future entry instead of drawing a second variant.
+pub fn saved_body_dimensions(key: &str) -> Option<[f64; 2]> {
+    let mut sizes = CATALOG.iter().chain(BUS_CATALOG).chain(SERVICE_CATALOG).chain(HEAVY_CATALOG)
+        .filter(|record| record.class.body_key() == key)
+        .map(|record| [record.length, record.width]);
+    let first = sizes.next()?;
+    sizes.all(|size| size == first).then_some(first)
+}
 /// Authenticate an existing borrowed body without constructing an owned profile.
 /// Live physics/presentation admission must not allocate variant or door storage.
 pub fn matches_car(car: &crate::driving::Car) -> bool {

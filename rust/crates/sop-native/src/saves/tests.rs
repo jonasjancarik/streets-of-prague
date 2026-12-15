@@ -487,6 +487,55 @@ fn source_transient_roll_and_bridge_are_omitted_while_failed_capture_preserves_l
     assert!(!session.busy());
 }
 #[test]
+fn legacy_crush_replays_source_dents_once_and_preserves_the_document() {
+    // src/car.ts Car.uncrush called directly on each TYPES outline. No
+    // constructor choice or RNG is needed to reconstruct the six positions.
+    let original = capture(&game());
+    let make = |kind: &str, values: [f64;6]| {
+        original.patched([SavePatch::set(&["car"],json!({
+            "type":kind,"paint":"#a03f3f","variant":null,"damage":8.5,
+            "broken":if matches!(kind,"bike"|"moto"){0}else{5},
+            "crush":values,"extension":{"other":77}
+        }))]).unwrap()
+    };
+    for (kind,l,w) in [
+        ("hatch",3.9,1.75),("sedan",4.6,1.82),("coupe",4.48,1.94),
+        ("estate",4.7,1.82),("suv",4.65,1.88),("van",5.2,2.),
+        ("taxi",4.6,1.82),("pickup",5.9,2.03),("police",4.7,1.84),
+        ("truck",8.,2.5),("artic",16.5,2.55),("bus",12.,2.55),
+        ("minibus",7.5,2.2),("fire",8.5,2.5),("ambulance",6.,2.1),("garbage",9.6,2.5)
+    ] {
+        let data=make(kind,[1.,2.,3.,4.,5.,6.]);
+        let before=persistence::encode(&data).unwrap();
+        let state=damage::read(&data).unwrap();
+        assert_eq!((state.version(),state.broken(),state.blows().len()),(6,5,6),"{kind}");
+        for (b,(x,z)) in state.blows().iter().zip([(l/2.,-w*0.3),(l/2.,w*0.3),(-l/2.,-w*0.3),
+            (-l/2.,w*0.3),(0.,-w/2.),(0.,w/2.)]) {
+            assert!((b.x-x).abs()<1e-12 && (b.z-z).abs()<1e-12,"{kind}");
+        }
+        let next=damage::patch(data.clone(),&state).unwrap();
+        assert_eq!(next.field_value(&["car","extension","other"]).unwrap(),Some(json!(77)));
+        assert_eq!(persistence::encode(&data).unwrap(),before);
+        let restored=damage::read(&next).unwrap();
+        assert_eq!(restored.version(),1);
+        assert_eq!(restored.blows(),state.blows());
+    }
+    for kind in ["bike","moto"] {
+        assert!(damage::read(&make(kind,[1.;6])).unwrap().undamaged());
+    }
+    let old=make("hatch",[1.,4.,0.,-1.,0.012,2.]);
+    let dents=damage::read(&old).unwrap();
+    assert_eq!(dents.version(),3);
+    for (b,(depth,radius)) in dents.blows().iter().zip([
+        (0.16,0.8230832447240535),(0.39230042390705533,1.3733065156886353),(0.3,0.78)
+    ]) {
+        assert!((b.depth-depth).abs()<2e-12 && (b.r-radius).abs()<2e-12);
+    }
+    let explicit=old.patched([SavePatch::set(&["car","blows"],json!([]))]).unwrap();
+    assert!(damage::read(&explicit).unwrap().blows().is_empty());
+    assert!(damage::read(&make("unknown",[1.;6])).is_err());
+}
+#[test]
 fn unsupported_ram_and_malformed_geometry_do_not_mutate_the_original_save() {
     let game = game();
     let root = root();

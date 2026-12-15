@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R620 Restore legacy six-point vehicle damage through Source dent rules (15 Dec 2026)
+
+The shared loader rejected six-number crush records despite main.ts and Car.uncrush supporting them. Replay positive levels in order through Core dent using the catalogue outline shared by all variants, with Source caps, no extra RNG and no effect on two-wheelers. An explicit blows array, including empty, always wins. Unknown or inconsistent body outlines fail before publication. Preserve opaque siblings and original input.
+
+Called TypeScript Car.uncrush on all 18 TYPES profiles. Native checks cover those outlines, six positions, tiny and negative levels, modern recapture and an exact Hatch reference. Strict native and shared web, 176 focused tests, 4 opt-ins and 38 save tests passed. Private filesystem fixtures used managed execution after the R619 sandbox restriction. Genuine player restore and damage visuals remain open.
+
 ## R619 Draw scraped paint and broken glazing from actual vehicle blows (15 Dec 2026)
 
 Port src/webgpu/vehicles.ts and car.ts paint displacement, impact exposure, laminated webs, frosted tempered glass and lost pieces to near and original cars, formed Coupe and Sedan, bus, heavy, medical and fire paths. Use existing eight-blow rows, local coordinates and uniform derivatives. Keep cycles, intact trim, drivers and signs separate. Account for shader text and varyings. No new damage state, draw pass or pose allocation.

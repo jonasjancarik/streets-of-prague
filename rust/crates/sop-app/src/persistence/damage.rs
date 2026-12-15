@@ -102,16 +102,28 @@ pub fn read(data: &SaveData) -> Result<DentState> {
                 .collect::<Result<Vec<_>>>()
         })
         .transpose()?;
-    if blows.is_none() {
-        ensure!(
-            car.get("crush")
-                .is_none_or(|v| v.get() == "null" || v.get() == "false"),
-            "saved legacy crush requires uncrush; original retained"
-        );
-    }
-    DentState::from_saved(prepared.as_deref(), broken as u8, ram).map_err(|e| {
+    let mut state = DentState::from_saved(prepared.as_deref(), broken as u8, ram).map_err(|e| {
         anyhow::anyhow!("saved dent geometry is unsupported: {e:?}; original retained")
-    })
+    })?;
+    // main.ts restores blows first (even an empty array), otherwise
+    // Car.uncrush replays the old six levels through the ordinary dent path.
+    if blows.is_none() && let Some(raw) = car.get("crush") {
+        let levels: [f64; 6] = serde_json::from_str(raw.get()).context("saved crush levels")?;
+        let key: String = serde_json::from_str(car.get("type").context("saved crush type")?.get())?;
+        if !matches!(key.as_str(), "bike" | "moto") {
+            let [length,width] = sop_core::vehicle::saved_body_dimensions(&key)
+                .context("saved crush body dimensions unavailable")?;
+            let (l,w) = (length / 2.,width / 2.);
+            let points = [(l,w*0.6),(l,-w*0.6),(-l,w*0.6),(-l,-w*0.6),(0.,w),(0.,-w)];
+            for (level,(along,left)) in levels.into_iter().zip(points) {
+                if level > 0. {
+                    state.dent(length,width,along,left,level.min(3.),None)
+                        .map_err(|e|anyhow::anyhow!("saved crush geometry: {e:?}"))?;
+                }
+            }
+        }
+    }
+    Ok(state)
 }
 /// Same-car source blow objects have stable slots: source deepens an existing
 /// object (nearest at cap8), and appends only below cap. Keep its opaque fields
