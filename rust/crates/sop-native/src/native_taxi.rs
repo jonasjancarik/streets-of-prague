@@ -818,6 +818,72 @@ impl App {
 }
 
 impl State {
+    fn menu_rows(&mut self, pad:bool, cs:bool) {
+        use std::fmt::Write;
+        let (choose,cancel)=if pad {("D-PAD   A","VIEW")}else{("UP/DOWN   SPACE","T")};
+        let _ = write!(
+            self.rows[0],
+            "    {choose}    {cancel} {}",
+            if cs { "Zavřít" } else { "Close" }
+        );
+        for (i, name) in [
+            if cs { "Pouliční taxi" } else { "Street taxi" },
+            "Zipp",
+            "Hopla",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let _ = write!(
+                self.rows[i + 1],
+                "{} {}  {name}   {} Kč + {} Kč/km{}",
+                if self.selected == i { ">" } else { " " },
+                if pad {' '} else {char::from(b'1'+i as u8)},
+                FIRMS[i].start(),
+                [36, 24, 26][i],
+                match (FIRMS[i].app(),cs) {
+                    (true,true)=>"  Aplikace, jede rychle",(true,false)=>"  App, drives fast",
+                    (false,true)=>"  Mávni na taxi",(false,false)=>"  Hail a passing cab",
+                }
+            );
+        }
+    }
+
+    fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64) -> &[String] {
+        use std::fmt::Write;
+        let dest = self.dest.map_or(if cs {"Kam?"}else{"Where to?"}, |i|place_name(i,cs));
+        let choose=if pad {"D-PAD  A"}else{"1-0  UP/DOWN  SPACE"};
+        let _=write!(self.rows[1],"{dest}   {choose}");
+        if self.loading {
+            self.rows[1].push_str(if cs {"   Načítání ulic"}else{"   Loading streets"});
+        }else if jam>15. {
+            self.rows[1].push_str(if cs {"   Kolona"}else{"   Stuck in traffic"});
+        }else if self.scale>1.5 {
+            let _=write!(self.rows[1],"   {:.0}× {}",self.scale.round(),if cs {"rychlost"}else{"speed"});
+        }else{
+            let _=write!(self.rows[1],"   {} {}",if pad {"LB"}else{"SHIFT"},if cs {"Zrychlit"}else{"Speed up"});
+        }
+        // Keep the whole list selectable without hiding the street ahead.
+        // Up/down follows number order, first down the left column.
+        let half = PLACES.len().div_ceil(2);
+        for row in 0..half {
+            for i in [row, row + half] {
+                if i >= PLACES.len() {
+                    continue;
+                }
+                let name = place_name(i, cs);
+                let cursor = if i == self.selected { ">" } else { " " };
+                let chosen = if self.dest == Some(i) { "*" } else { " " };
+                let _ = write!(
+                    self.rows[2 + row],
+                    "{cursor} {}{chosen} {name:<PLACE_WIDTH$}",
+                    if pad {' '}else{char::from(b'0'+((i+1)%10) as u8)}
+                );
+            }
+        }
+        &self.rows[..2 + half]
+    }
+
     pub(super) fn hud(
         &mut self,
         traffic: &NativeTraffic,
@@ -834,8 +900,7 @@ impl State {
             row.clear();
         }
         let _ = write!(self.rows[0], "TAXI   {}",sop_core::money::kc(balance,cs));
-        let choose = if pad { "D-PAD   A" } else { "UP/DOWN   SPACE" };
-        let cancel = if pad { "BACK" } else { "T" };
+        let cancel = if pad { "VIEW" } else { "T" };
         let enter = if pad { "X" } else { "E" };
         match self.phase {
             Phase::Off => {
@@ -843,32 +908,7 @@ impl State {
                 return Some(&self.rows[..2]);
             }
             Phase::Menu => {
-                let _ = write!(
-                    self.rows[0],
-                    "    {choose}    {cancel} {}",
-                    if cs { "Zavřít" } else { "Close" }
-                );
-                for (i, name) in [
-                    if cs { "Pouliční taxi" } else { "Street taxi" },
-                    "Zipp",
-                    "Hopla",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let _ = write!(
-                        self.rows[i + 1],
-                        "{} {}  {name}   {} Kč + {} Kč/km{}",
-                        if self.selected == i { ">" } else { " " },
-                        i + 1,
-                        FIRMS[i].start(),
-                        [36, 24, 26][i],
-                        match (FIRMS[i].app(),cs) {
-                            (true,true)=>"  Aplikace, jede rychle",(true,false)=>"  App, drives fast",
-                            (false,true)=>"  Mávni na taxi",(false,false)=>"  Hail a passing cab",
-                        }
-                    );
-                }
+                self.menu_rows(pad,cs);
                 return Some(&self.rows[..4]);
             }
             _ => {}
@@ -878,55 +918,19 @@ impl State {
         let c = &a.vehicle().car;
         let _ = write!(
             self.rows[0],
-            "   {}   {:.0} km/h",
+            "   {}",
             match order.firm {Firm::Street=>if cs{"Pouliční"}else{"Street"},Firm::Zipp=>"Zipp",Firm::Hopla=>"Hopla"},
-            (a.speed() * 3.6).round()
         );
         if self.riding() {
             let _ = write!(
                 self.rows[0],
-                "   {}   {enter} {}",
+                "   {:.0} KM/H   {} {}   {enter} {}",
+                (a.speed() * 3.6).round(),
+                if cs {"Taxametr"} else {"Meter"},
                 sop_core::money::kc(f64::from(order.firm.fare(self.metres).ok()?),cs),
                 if cs { "Vystoupit" } else { "Get out" }
             );
-            let dest = self
-                .dest
-                .map_or(if cs { "Kam?" } else { "Where to?" }, |i| place_name(i, cs));
-            let info = if self.loading {
-                if cs {
-                    "Načítání"
-                } else {
-                    "Loading streets"
-                }
-            } else if a.source_state().jam > 15. {
-                if cs { "Kolona" } else { "Traffic jam" }
-            } else {
-                ""
-            };
-            let _ = write!(
-                self.rows[1],
-                "{dest}   {choose}   {:.1}× {info}",
-                self.scale
-            );
-            // Keep the whole list selectable without hiding the street ahead.
-            // Up/down follows number order, first down the left column.
-            let half = PLACES.len().div_ceil(2);
-            for row in 0..half {
-                for i in [row, row + half] {
-                    if i >= PLACES.len() {
-                        continue;
-                    }
-                    let name = place_name(i, cs);
-                    let cursor = if i == self.selected { ">" } else { " " };
-                    let chosen = if self.dest == Some(i) { "*" } else { " " };
-                    let _ = write!(
-                        self.rows[2 + row],
-                        "{cursor} {}{chosen} {name:<PLACE_WIDTH$}",
-                        (i + 1) % 10
-                    );
-                }
-            }
-            Some(&self.rows[..2 + half])
+            Some(self.destination_rows(pad,cs,a.source_state().jam))
         } else {
             let dx = c.x - game.walker.x;
             let dy = c.y - game.walker.y;
@@ -983,6 +987,54 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_languages_and_devices_keep_all_taxi_choices_at_their_published_cells() {
+        let budget=sop_core::network::GraphBudget::new(Default::default());
+        let pool=sop_core::city_identity::CityIds::new(&budget,7).unwrap();
+        let lease=pool.allocate().unwrap();
+        for cs in [false,true] {
+            for pad in [false,true] {
+                let mut s=State{phase:Phase::Menu,scale:1.,..Default::default()};
+                s.menu_rows(pad,cs);
+                assert!(s.rows[0].contains(if pad {"VIEW"} else {" T "}));
+                for (i,key) in DIGITS[..3].iter().enumerate() {
+                    assert_eq!(s.rows[i+1].chars().nth(2).unwrap().is_ascii_digit(),!pad);
+                    assert_eq!(s.pointer_choice(5,2+i,4,cs),Some((*key,0)));
+                }
+                s.phase=Phase::Riding;
+                s.id=Some(lease.id());
+                s.dest=Some(0);
+                s.selected=9;
+                for (loading,jam,scale,expected) in [
+                    (true,20.,6.,if cs {"Načítání ulic"}else{"Loading streets"}),
+                    (false,15.1,6.,if cs {"Kolona"}else{"Stuck in traffic"}),
+                    (false,15.,5.6,"6×"),
+                    (false,0.,1.5,if pad {"LB"}else{"SHIFT"}),
+                ] {
+                    s.loading=loading;
+                    s.scale=scale;
+                    for row in &mut s.rows {row.clear();}
+                    let rows=s.destination_rows(pad,cs,jam);
+                    assert_eq!(rows.len(),7);
+                    assert!(rows[1].contains(expected));
+                    assert_eq!(rows[1].contains('×'),expected=="6×");
+                    assert!(rows[1].chars().count()<=64);
+                    for (i,key) in DIGITS.iter().enumerate() {
+                        let row=2+i%5;
+                        let col=PLACE_COLUMN*(i/5);
+                        let text=&s.rows[row];
+                        assert_eq!(text.chars().nth(col+2).unwrap().is_ascii_digit(),!pad);
+                        assert_eq!(text.chars().nth(col+3)==Some('*'),i==0);
+                        assert_eq!(text.chars().nth(col)==Some('>'),i==9);
+                        let name=place_name(i,cs);
+                        assert_eq!(text.chars().skip(col+5).take(name.chars().count()).collect::<String>(),name);
+                        assert_eq!(s.pointer_choice(8,row+1,col+5,cs),Some((*key,lease.id().encoded())));
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn list_navigation_wraps_without_booking_or_walking() {
         for (phase, count) in [(Phase::Menu, 3), (Phase::Riding, 10)] {

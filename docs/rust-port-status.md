@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R559 Read the fare and taxi controls on either device (15 Dec 2026)
+
+Taxi now uses the same View control as Source and the help screen. Pad lists hide keyboard numbers without moving the pointer targets. The speedometer appears after boarding. The meter, destination, selected row, street loading, traffic jam and accelerated time use distinct feedback. Normal speed shows the actual LB or Shift shortcut.
+
+Native strict and 18 focused checks passed including both languages, both devices, three firms and ten destinations with actual cell mapping. No change to pickup, routes or physics. Real taxi travel and input acceptance remain open.
+
 ## R558 Select vegetation at the Source camera focus (15 Dec 2026)
 
 Tilted Photo now selects trees, litter, grass and hedge patches around the requested ground point. Camera projection, lighting and material fading retain the actual eye. Custom overhead keeps furniture detail separate from street hedge leaves. Both Eye and Third use the Source horizontal cone, including the side-plane margin and steep-pitch fallback. Per-tile 6 m selection skips pose repacking when the chosen crowns are unchanged.
