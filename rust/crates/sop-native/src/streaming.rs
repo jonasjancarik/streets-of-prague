@@ -131,6 +131,9 @@ pub struct Streaming {
     local_mist:std::cell::RefCell<local_mist::State>,
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
     passenger_ahead:PassengerAhead,
+    platform_origin:Option<[f64;2]>,
+    platform_tiles:Option<sop_world::streaming::NearbyTiles>,
+    platform_missing:Option<TileId>,
     rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
     constructor_required:bool,
@@ -353,7 +356,7 @@ impl Streaming {
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.rider_support=None;self.clear_parking_source_claims();}
+    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
@@ -748,6 +751,9 @@ impl Streaming {
             crowd_fences:Default::default(),
             local_mist:std::cell::RefCell::new(local_mist::State::new()?),
             passenger_ahead:PassengerAhead::default(),
+            platform_origin:None,
+            platform_tiles:None,
+            platform_missing:None,
             rider_support:None,
             constructor_tickets:[None;CPU_WORLDS],
             constructor_required:true,
@@ -1343,6 +1349,7 @@ impl Streaming {
                 }
             }
             self.passenger_ahead.request(&mut demand);
+            self.platform_demand(&mut demand);
             // main.ts awaits loadNow(380) before constructor RNG. This is a CPU
             // World obligation, independent of the current lens and GPU tier.
             if let Some(target)=self.load_now_target {
@@ -2766,6 +2773,17 @@ mod tests {
         assert!(cache.owns_temporary_gpu(&authentic));assert_eq!(foreign.gpu_limit(),128);
     }
 
+    #[test]
+    fn watching_keeps_the_platform_set_without_a_corridor_to_the_vehicle() {
+        let map=test_coverage(16,16,250.);
+        let tiles=passenger_ahead::platform_tiles(&map,[750.,750.]).unwrap();
+        let mut keys:Vec<_>=tiles.entries().iter().map(|&(_,tile)|tile).collect();
+        keys.sort();
+        assert_eq!(keys,[TileId(2,2),TileId(2,3),TileId(3,2),TileId(3,3)]);
+        let centred=passenger_ahead::platform_tiles(&map,[875.,875.]).unwrap();
+        assert_eq!(centred.entries().len(),5);
+        assert!(centred.entries().iter().all(|(distance,_)|*distance<=160.));
+    }
     #[test]
     fn fast_passenger_route_preserves_support_and_reaches_round_corners() {
         let map=test_coverage(80,80,60.);

@@ -240,6 +240,7 @@ impl Streaming {
         }
         for r in self.cache.residents() {
             if demand.is_none() && r.required()
+                || (r.gpu_bytes!=0 && self.retains_platform(r.ticket.tile))
                 || self.view_distance.recovering(r.ticket)
                 || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
                     && keep_overhead_page(&self.coverage,overhead,r.ticket.tile)?
@@ -610,7 +611,7 @@ impl Streaming {
         let mut keep=[None;49];let mut len=0;
         for resident in self.cache.residents().filter(|r|r.payload.is_some()) {
             let id=resident.ticket.tile;
-            let mut wanted=protected.contains(id);
+            let mut wanted=protected.contains(id)||self.retains_platform(id);
             for &(point,radius) in circles { wanted|=self.coverage.source_keeps_tile(id,point,radius)?; }
             if wanted { anyhow::ensure!(len<keep.len(),"Source parking semantic keep exceeds existing49 World owners");keep[len]=Some(id);len+=1; }
         }

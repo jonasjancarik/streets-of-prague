@@ -116,6 +116,33 @@ impl State {
         Ok(())
     }
 
+    /// A platform observer follows the actual scheduled actor. Only a
+    /// distant switch (including the return) cuts instead of panning. Seed
+    /// camGround from terrain, then apply the usual surface spring once.
+    /// No camera history is published if either sample is missing.
+    pub fn advance_waiting(
+        &mut self,
+        epoch: u32,
+        subject: Subject,
+        [actor,velocity]: [[f64;2];2],
+        dt:f64,
+        terrain:impl FnOnce(f64,f64)->Option<f64>,
+        floor:impl Fn(f64,f64)->Option<f64>,
+    )->Result<bool,Error>{
+        let mut next=*self;
+        let (_,lead)=subject.target(self.factor)?;
+        let x=actor[0]+lead*velocity[0];
+        let y=actor[1]+lead*velocity[1];
+        let distance=|[a,b]:[f64;2]| (a-x).powi(2)+(b-y).powi(2);
+        if next.viewpoint(epoch).is_some_and(|(p,_)|distance(p)>250.*250.) {
+            let z=terrain(x,y).filter(|v|v.is_finite()).ok_or(Error::Camera)?;
+            next.centre=Some([x,y,z]);
+        }
+        next.advance_scene(epoch,subject,actor,velocity,dt,floor)?;
+        let (p,_)=next.viewpoint(epoch).ok_or(Error::Camera)?;
+        *self=next;
+        Ok(distance(p)<25.)
+    }
     pub fn viewpoint(&self, epoch:u32) -> Option<([f64;2], f64)> {
         let (_,height)=self.drive.filter(|(e,_)|*e==epoch)?;
         let [x,y,_]=self.centre?;

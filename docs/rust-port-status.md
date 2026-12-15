@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R554 Follow live arrivals from the platform (15 Dec 2026)
+
+The opt-in --watch-transit switch exposes Source's developer setting (off by default). Hold Space while stationary overhead to follow the first live tram or bus due on your side of the stop. The camera pans nearby and cuts over 250 m, using real terrain before publishing the new view. Already loaded platform tiles within the Source 160 m query retain their CPU, drawing and parking roles through the return to within 5 m. No actor, boarding or clock changes. Real arrival, device appearance and cost remain open.
+
 ## R553 Place transit signs on the Source street surface (15 Dec 2026)
 
 Metro entrance, bus and tram sign placement now follows untracked heightAt. A reachable low bridge or blocked base selects the lowest bridge, while an open street beneath a high deck keeps its own terrain. The physical case and its rendering share the original rest point through detachment. Tests cover multiple levels, the exact 1.5 m boundary, changed ground, displaced keys and two actual stop impacts. This vertical correction makes no claim about the separate horizontal Metro entrance overlaps.

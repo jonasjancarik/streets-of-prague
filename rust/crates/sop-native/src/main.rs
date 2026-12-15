@@ -344,6 +344,7 @@ mod native_tram_environment;
 mod native_tram_assets;
 mod native_tram_main;
 mod native_transit_input;
+mod native_waiting_view;
 mod native_fares;
 mod native_ticket_notice;
 mod native_interaction;
@@ -410,6 +411,9 @@ struct Options {
     /// Source ?headingup experiment. Turn the overhead map with the vehicle.
     #[arg(long,alias="headingup")]
     heading_up:bool,
+    /// Source developer switch. Hold Space overhead to watch a live arrival.
+    #[arg(long)]
+    watch_transit:bool,
     #[arg(long, default_value = "../public/data/ujezd_now")]
     data: String,
     /// Existing explicit address lookup provider; switchable without a rebuild.
@@ -992,6 +996,7 @@ struct App {
     terraces: sop_world::terraces::Terraces,
     birds: sop_core::birds::Birds,
     overhead_zoom: native_overhead_zoom::State,
+    waiting_view:native_waiting_view::Watch,
     compass: sop_app::overhead_zoom::Compass,
     overhead_zoom_error: Option<native_overhead_zoom::Error>,
     pointer:native_pointer::State,
@@ -2859,6 +2864,7 @@ impl App {
         self.departures.reset_scene();
         self.stop_bank.reset_scene();
         self.stop_placement.reset_scene();
+        self.waiting_view=Default::default();
         self.funicular.reset_scene(epoch);self.ferries.reset_scene(epoch);self.boats.reset_scene(epoch);
         self.stop_waiting.reset_scene(epoch);
         if let Some(metro) = &mut self.metro
@@ -9057,6 +9063,8 @@ impl App {
         }
         use sop_app::overhead_zoom::Subject;
         let metro_watch=self.metro_trip.trip.is_some();
+        let watching=self.approaching();
+        if metro_watch || self.player_air.active(){self.waiting_view=Default::default();}
         let turning=self.options.heading_up && self.game.view==View::Overhead && !metro_watch
             && !self.player_air.active() && !self.photo.active();
         let driving_subject=if turning {Subject::CentredDrive} else {Subject::Drive};
@@ -9095,8 +9103,13 @@ impl App {
                 let terrain=world.terrain_height(point[0],point[1]);
                 support.height.filter(|z|terrain-z>sop_core::support::CLIMB).map(|z|terrain.max(z))
             }else{None};
-            self.overhead_zoom.advance_scene(self.scene_epoch,subject,point,velocity,camera_dt,
-                |x,y|above.or_else(||world.ready(x,y).then(||view.height(x,y))))
+            let floor=|x,y|above.or_else(||world.ready(x,y).then(||view.height(x,y)));
+            if watching.is_some() || self.waiting_view.platform.is_some(){
+                let follow=native_waiting_view::Follow{subject,point,velocity,target:watching};
+                self.waiting_view.step(&mut self.overhead_zoom,self.scene_epoch,follow,camera_dt,&world,floor)
+            }else{
+                self.overhead_zoom.advance_scene(self.scene_epoch,subject,point,velocity,camera_dt,floor)
+            }
         };
         self.overhead_zoom_error=overhead.err();
         if self.overhead_zoom_error.is_some() && self.game.view==View::Overhead && !self.photo.active(){
@@ -10382,6 +10395,9 @@ impl App {
     // validation. No event/tick/refresh can intervene between this and fallback.
     fn append_command_validation(&self,value:&mut serde_json::Value){
         value["trams"] = self.tram_status();
+        if self.options.watch_transit {
+            value["waiting_view"]=serde_json::json!({"origin":self.waiting_view.platform,"approaching":self.waiting_view.target,"missing":self.waiting_view.missing});
+        }
         if let Some(stream)=&self.streaming{value["passenger_path"]=stream.passenger_path_status();}
         value["taxi"] = self.taxi.status(self.city_traffic.as_ref());
         value["buses"] = self.bus_status();
@@ -12544,6 +12560,7 @@ impl ApplicationHandler<Event> for App {
                 let world_phase=stream_phase("stream_world");
                 let overhead_load=match self.source_overhead_load(){Ok(v)=>v,Err(e)=>{self.fail(event_loop,format!("Source overhead keep: {e:#}"));return;}};
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
+                    if let Err(error)=stream.retain_platform(self.waiting_view){self.fail(event_loop,format!("waiting platform retention: {error:#}"));return;}
                     let eye = photo_interest.map(|p|p.eye).or_else(||self
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
@@ -13682,6 +13699,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         terraces: Default::default(),
         birds: Default::default(),
         overhead_zoom: Default::default(),
+        waiting_view:Default::default(),
         compass: Default::default(),
         overhead_zoom_error: None,
         pointer:Default::default(),
