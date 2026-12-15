@@ -343,10 +343,9 @@ impl native_police::arrest::Transitions for Transitions<'_> {
                     .hurt_with_random(game, progress, random, outcome.hurt_points)
                     .map_err(|_| NetworkError::Invalid("arrest actual leave health"))?;
             }
-            if self.recovery.wasted != wasted
-                && let Some(i) = self.inspector
-            {
-                i.wasted();
+            if self.recovery.wasted != wasted {
+                if let Some(i) = self.inspector { i.wasted(); }
+                self.book_ui.wasted(self.book_lang);
             }
             *self.camera_shake = self.camera_shake.max(outcome.shake);
             outcome.after_hurt(game);

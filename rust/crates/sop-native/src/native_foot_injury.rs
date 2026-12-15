@@ -107,15 +107,14 @@ impl RecoveryEffects for Effects<'_> {
                     .checked_add(1)
                     .context("killed count exhausted")?;
             }
-            // Inspector.wasted already cleared the debt. The native walker and
-            // wasted banner are published from the committed game/recovery state.
+            Action::ShowWastedBanner => app.ticket_notice.wasted(app.pause_menu.status().language),
+            // Inspector.wasted already cleared the debt.
             Action::MissionWasted { active: false }
             | Action::ClearBoat { active: false }
             | Action::ResetInspector { active: false }
             | Action::PoliceForgive { live: false }
             | Action::ClearInspectorOwed
-            | Action::ShowWalker
-            | Action::ShowWastedBanner => {}
+            | Action::ShowWalker => {}
             _ => anyhow::bail!("unexpected activity during foot recovery: {action:?}"),
         }
         Ok(())
@@ -179,7 +178,7 @@ pub(super) fn contact<H: crate::native_motion::HostBodies>(
         random,
         &mut |action, _, draw| {
             match action {
-                Action::MissionWasted { active: true } | Action::ExitCar => {
+                Action::MissionWasted { active: true } | Action::ExitCar | Action::ShowWastedBanner => {
                     if let Err(error) = interrupt(action, bodies, draw) {
                         failure = Some(error);
                         return Err(NetworkError::Invalid("contact recovery callback"));
@@ -202,8 +201,7 @@ pub(super) fn contact<H: crate::native_motion::HostBodies>(
                 | Action::ResetInspector { active: false }
                 | Action::PoliceForgive { live: false }
                 | Action::ClearInspectorOwed
-                | Action::ShowWalker
-                | Action::ShowWastedBanner => {}
+                | Action::ShowWalker => {}
                 _ => return Err(NetworkError::Invalid("conflicting walker injury activity")),
             }
             Ok(())
@@ -280,9 +278,14 @@ mod tests {
                 points,
                 &mut || rng.draw(),
                 |action, b, _| {
+                    actions.push(action);
+                    if matches!(action, Action::ShowWastedBanner) {
+                        assert!(!b.game().driving);
+                        assert_eq!(b.game().walker.down, 99.);
+                        return Ok(());
+                    }
                     assert!(b.game().driving);
                     assert_eq!(b.game().walker.down, 0.);
-                    actions.push(action);
                     if matches!(action, Action::ExitCar) {
                         b.base.arrest_cancel(&mut motion, None).unwrap();
                         let receipt = b.base.arrest_leave(&mut motion, &Flat, None, None).unwrap();
@@ -298,7 +301,7 @@ mod tests {
         }
         assert!(matches!(
             actions.as_slice(),
-            [Action::MissionWasted { active: true }, Action::ExitCar]
+            [Action::MissionWasted { active: true }, Action::ExitCar, Action::ShowWastedBanner]
         ));
         let game = bodies.game();
         assert!(!game.driving);
@@ -323,6 +326,7 @@ mod tests {
             let mut rng = SessionRandom::default();
             let mut expected = SessionRandom::default();
             let mut interrupted = 0;
+            let mut banners = 0;
             for points in [20., 80., 30.] {
                 contact(
                     Contact {
@@ -337,6 +341,11 @@ mod tests {
                     points,
                     &mut || rng.draw(),
                     |action, b, draw| {
+                        if matches!(action, Action::ShowWastedBanner) {
+                            assert_eq!(b.game().walker.down, 99.);
+                            banners += 1;
+                            return Ok(());
+                        }
                         assert!(matches!(action, Action::MissionWasted { active: true }));
                         assert_eq!(b.game().walker.down, 0.);
                         assert_eq!(draw(), expected.draw());
@@ -350,6 +359,7 @@ mod tests {
                     assert_eq!(inspector.core.owed, sop_core::money::FINE_LATE);
                 }
             }
+            assert_eq!(banners, 1);
             assert_eq!(interrupted, usize::from(mission));
             let walker = &bodies.game().walker;
             assert_eq!(

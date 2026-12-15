@@ -3685,6 +3685,19 @@ impl App {
             }
         }
     }
+    fn place_point(&self) -> [f64; 2] {
+        if let Some((_,s)) = self.player_air.current() { s.point }
+        else if self.game.driving { [self.game.car.x,self.game.car.y] }
+        else { [self.game.walker.x,self.game.walker.y] }
+    }
+    // Source samples districts after banner expiry and before new satnav
+    // notices. A redraw or an unfinished city prefix earns no extra time.
+    fn step_district(&mut self, dt: f64) {
+        let place_point = self.place_point();
+        let underground = matches!(self.metro_trip.phase(),Some(native_metro_trip::Phase::Ride | native_metro_trip::Phase::Arriving));
+        self.car_areas.update_title(dt, place_point, self.ticket_notice.message().is_some(), underground,
+            || self.streaming.as_ref().and_then(|s| s.country_place(place_point)));
+    }
     fn finish_spatial_frame(&mut self, real_dt: f64) -> Result<()> {
         if self.started.is_some() && self.streaming.is_some() && real_dt > 0.
             && self.ambience.finish_frame(real_dt)? && self.options.player_helicopters
@@ -3751,7 +3764,10 @@ impl App {
         }
         if self.metro_trip.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
-            self.input=Default::default();self.tick_metro_trip(dt)?;let actual_dt=if self.game.paused{0.}else{dt.min(0.05)};self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(actual_dt,actual_dt)?;return Ok(true);
+            self.input=Default::default();self.tick_metro_trip(dt)?;
+            let actual_dt=if self.game.paused{0.}else{dt.min(0.05)};
+            if !self.suspended && !self.occluded {self.step_district(actual_dt);}
+            self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(actual_dt,actual_dt)?;return Ok(true);
         }
         if self.options.rapier_r1 && self.game.paused {
             native_physics_main::clock::FixedClock::scripted(dt)?;
@@ -4135,7 +4151,6 @@ impl App {
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
-        self.ticket_notice.advance(dt);
         }
         if self.recovery.state.wasted_t>0.||self.police.active(){self.tram_interrupt();}
         self.police.on_wasted(self.recovery.wasted);
@@ -4250,6 +4265,8 @@ impl App {
         }
         if !self.tram_service.world_step {
             self.step_navigation_indicators(dt);
+            self.ticket_notice.advance(dt);
+            self.step_district(dt);
             self.update_satnav(dt);
         }
         // A missing city graph/GPU bank may hold that phase, but cannot swallow
@@ -4614,7 +4631,7 @@ impl App {
                         Action::HelicopterToWalker(t)=>{let game=host.game_mut();[game.walker.x,game.walker.y]=[t.east,t.north];game.walker.end_flight();game.walker.z=0.;game.walker.perch=0.;game.walker_support.place(&world,t.east,t.north,t.level.unwrap_or(0));game.walker_support.height=Some(t.height);},Action::ClearHelicopter=>clear_air=true,Action::SyncWalker=>{},
                         Action::ExitCar=>{host.base.arrest_cancel(motion,permit.as_mut()).map_err(|_|NetworkError::Invalid("aircraft real boarding cancel"))?;if host.game().driving{let receipt=host.base.arrest_leave(motion,&world,None,permit.as_mut()).map_err(|_|NetworkError::Invalid("aircraft actual car exit"))?;if let native_motion::Key::City(id)=receipt.key{native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,id,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet).map_err(|_|NetworkError::Invalid("aircraft rental return"))?;}
                         if let Some(outcome)=receipt.outcome{outcome.after_hurt(host.game_mut());}}},
-                        Action::ShowWalker|Action::ShowWastedBanner=>{},Action::Knock{east,north}=>host.game_mut().walker.knock(east,north),Action::Down(t)=>host.game_mut().walker.down=t,Action::ResetInspector{active}=>{if active{self.police.inspector.as_mut().ok_or(NetworkError::Invalid("aircraft inspector owner"))?.wasted();}},Action::ClearInspectorOwed=>{if let Some(i)=self.police.inspector.as_mut(){i.core.owed=0.;}},Action::PoliceForgive{live}=>{if live{host.police.as_deref_mut().ok_or(NetworkError::Invalid("aircraft Police owner"))?.forgive()?;}},_=>return Err(NetworkError::Invalid("aircraft unqualified recovery activity")),
+                        Action::ShowWalker=>{},Action::ShowWastedBanner=>self.ticket_notice.wasted(self.pause_menu.status().language),Action::Knock{east,north}=>host.game_mut().walker.knock(east,north),Action::Down(t)=>host.game_mut().walker.down=t,Action::ResetInspector{active}=>{if active{self.police.inspector.as_mut().ok_or(NetworkError::Invalid("aircraft inspector owner"))?.wasted();}},Action::ClearInspectorOwed=>{if let Some(i)=self.police.inspector.as_mut(){i.core.owed=0.;}},Action::PoliceForgive{live}=>{if live{host.police.as_deref_mut().ok_or(NetworkError::Invalid("aircraft Police owner"))?.forgive()?;}},_=>return Err(NetworkError::Invalid("aircraft unqualified recovery activity")),
                     }Ok(())
                 })?;
                 Ok(HealthResult::Ready{clear_air})
@@ -4745,7 +4762,8 @@ impl App {
                                                 if let Some(outcome)=receipt.outcome{*transitions.camera_shake=transitions.camera_shake.max(outcome.shake);outcome.after_hurt(host.game_mut());}
                                             }
                                         }
-                                        Action::ShowWalker|Action::ShowWastedBanner=>{},
+                                        Action::ShowWalker=>{},
+                                        Action::ShowWastedBanner=>transitions.book_ui.wasted(transitions.book_lang),
                                         Action::Knock{east,north}=>host.game_mut().walker.knock(east,north),
                                         Action::Down(t)=>host.game_mut().walker.down=t,
                                         Action::ResetInspector{active}=>{if active{transitions.inspector.as_mut().ok_or(NetworkError::Invalid("shot actual inspector"))?.wasted();}},
@@ -4778,6 +4796,10 @@ impl App {
                     }
                     let permit=if let native_motion::Key::City(id)=host.controlled_key(){Some(native_player_vehicle::ScriptReturn::new(bridge.pre_snapshot_return(motion,u64::from(self.scene_epoch),stamp,id).map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual pre-snapshot return"))?,u64::from(self.scene_epoch),stamp))}else{None};
                     let result=arrest.begin(police,host,traffic,motion,&environment,&mut self.progress,u64::from(self.scene_epoch),permit,person,tackled,&mut transitions,&mut||random());
+                    if result.is_ok() {
+                        let fare = transitions.inspector.as_ref().and_then(|i| i.arrest_fare_paid());
+                        transitions.book_ui.busted(fare, transitions.book_lang);
+                    }
                     if result.is_ok()&&arrest.active(){
                         if let Some(tram)=&mut self.tram_service.owner{tram.interrupted();}
                         if let Some(bus)=&mut self.bus_service.owner{bus.interrupted(traffic)?;}
@@ -5410,6 +5432,10 @@ impl App {
                 recovery:&mut self.recovery,health:&mut self.progress.health,bodies,inspector,
                 wasted_seen:&mut self.police.wasted_seen,mission,arrest:arrest_active,
             },points,draw,|action,bodies,draw|{
+                if matches!(action,sop_app::recovery::Action::ShowWastedBanner) {
+                    notice.wasted(self.pause_menu.status().language);
+                    return Ok(());
+                }
                 if matches!(action,sop_app::recovery::Action::ExitCar) {
                     bodies.base.arrest_cancel(motion,None).map_err(|e|anyhow::anyhow!("recovery boarding cancel {e:?}"))?;
                     let receipt=bodies.base.arrest_leave(motion,&world,None,None).map_err(|e|anyhow::anyhow!("recovery car exit {e:?}"))?;
@@ -9106,6 +9132,7 @@ impl App {
         match self.prepare_civilian_donors(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.cycle_error=Some(format!("actual donor preparation: {error:#}"));if self.crowd_visuals.as_ref().is_some_and(|view|view.donors.is_some()){return;}}}
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_map");
+        let place_point = self.place_point();
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
         if self.started.is_some() && !self.start.holds() && !self.menu_loading
@@ -9322,14 +9349,6 @@ impl App {
         let transit_quality=self.model_quality();
         if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         self.car_areas.begin();
-        let place_point = if let Some((_,s)) = self.player_air.current() { s.point }
-            else if self.game.driving { [self.game.car.x,self.game.car.y] }
-            else { [self.game.walker.x,self.game.walker.y] };
-        let underground = matches!(self.metro_trip.phase(),Some(native_metro_trip::Phase::Ride | native_metro_trip::Phase::Arriving));
-        let busy = self.ticket_notice.message().is_some() || self.recovery.state.wasted_t>0.
-            || self.police.active() || self.missions.as_ref().is_some_and(|m|m.dialog_active() || m.snapshot().note_left>0.);
-        self.car_areas.update_title(camera_dt,place_point,busy,underground,
-            ||self.streaming.as_ref().and_then(|s|s.country_place(place_point)));
         // Source main applies this horizontal jitter only to the overhead camera.
         // Its visual randomness is independent from gameplay/session draws.
         if camera_dt > 0. {
@@ -9696,7 +9715,7 @@ impl App {
         let notice=self.ticket_notice.picture();
         gpu.renderer.district_title(if self.game.paused || self.photo.active() {None}
             else if notice.is_some() {notice}
-            else if busy || self.metro_trip.active() {None}
+            else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
             else {self.car_areas.title()});
         gpu.renderer.cinema_bars(self.crash_camera.bars(camera_dt,self.game.driving&&self.game.view!=View::Overhead&&!self.photo.active()));
         gpu.renderer.source_page_view_with_overhead(page_view, overhead);

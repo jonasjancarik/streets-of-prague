@@ -687,6 +687,7 @@ impl App {
         // observes the final actor once, after bannerT and the whole ride.
         self.step_navigation_indicators(frame.steps.real_dt);
         self.ticket_notice.advance(frame.steps.real_dt);
+        self.step_district(frame.steps.real_dt);
         self.update_satnav(frame.steps.real_dt);
         self.tram_service.completed_frames += 1;
         self.tram_service.hold = None;

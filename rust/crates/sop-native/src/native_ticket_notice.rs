@@ -6,6 +6,24 @@ use sop_core::money::{PidRide, PidState, TicketKind};
 
 pub(crate) use crate::native_banner::TicketNotice;
 impl TicketNotice {
+    pub fn wasted(&mut self, lang: Lang) {
+        self.show(if lang == Lang::Cs { "Zabit" } else { "Wasted" });
+        self.style = Banner::Alert;
+        self.left = 3.5;
+    }
+    pub fn busted(&mut self, fare: Option<f64>, lang: Lang) {
+        use std::fmt::Write;
+        let cs = lang == Lang::Cs;
+        if let Some(paid) = fare {
+            self.show(if cs { "Zatčení · pokuta za jízdu bez jízdenky: " }
+                else { "Busted · fine for riding without a ticket: " });
+            write!(self.text, "{}", sop_core::money::kc(paid, cs)).unwrap();
+        } else {
+            self.show(if cs { "Dostali tě" } else { "Busted" });
+        }
+        self.style = Banner::Alert;
+        self.left = 3.5;
+    }
     pub fn job(&mut self, event: Option<crate::native_mission_runtime::JobBanner>, lang: Lang) {
         use crate::native_mission_hud::{failure, title};
         use crate::native_mission_runtime::JobBanner;
@@ -178,6 +196,50 @@ impl TicketNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_waits_for_the_actual_alert_then_uses_its_own_six_seconds() {
+        let mut areas=crate::native_car_environment::CarAreas::new().unwrap();
+        let mut alert=crate::native_ticket_notice::TicketNotice::default();
+        alert.wasted(sop_app::persistence::preferences::Lang::En);
+        for half in 1..=7 {
+            for _ in 0..8 {
+                areas.update_title(0.,[0.,0.],true,false,||panic!("redraw"));
+            }
+            alert.advance(0.5);
+            areas.update_title(0.5,[0.,0.],alert.message().is_some(),false,||Some("Újezd"));
+            assert_eq!(areas.title().is_some(),half==7);
+        }
+        assert_eq!(areas.title().unwrap().text(),"Újezd");
+        areas.update_title(5.5,[0.,0.],false,false,||Some("Újezd"));
+        assert!(areas.title().unwrap().alpha>0.);
+        areas.update_title(0.5,[0.,0.],false,false,||Some("Újezd"));
+        assert!(areas.title().is_none());
+    }
+    #[test]
+    fn recovery_alerts_replace_earlier_messages_and_distinguish_zero_fares() {
+        let mut n = TicketNotice::default();
+        for (lang, wasted, busted, fare) in [
+            (Lang::Cs,"Zabit","Dostali tě","Zatčení · pokuta za jízdu bez jízdenky: "),
+            (Lang::En,"Wasted","Busted","Busted · fine for riding without a ticket: ")
+        ] {
+            n.show("earlier");
+            n.wasted(lang);
+            assert_eq!(n.picture().unwrap().text(), wasted);
+            assert_eq!(n.style, Banner::Alert);
+            n.advance(3.);
+            assert_eq!(n.picture().unwrap().alpha, 0.5);
+            for paid in [0., 12., sop_core::money::FINE_LATE] {
+                n.busted(Some(paid), lang);
+                assert_eq!(n.picture().unwrap().text(), format!("{fare}{}", sop_core::money::kc(paid,lang==Lang::Cs)));
+                assert_eq!(n.style, Banner::Alert);
+            }
+            n.busted(None, lang);
+            assert_eq!(n.message(),Some(busted));
+            n.advance(3.5);
+            assert!(n.message().is_none());
+        }
+    }
 
     #[test]
     fn job_notifications_keep_source_titles_amounts_and_alert_order() {

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R694 Present recovery and arrest alerts on the completed frame (15 Dec 2026)
+
+Wire the Source 3.5 s Wasted and Busted alerts through actual fatal injury and successful arrest, including the inspector’s existing paid amount (zero distinct from no fine). No new deductions or recovery draws. District sampling now follows banner expiry on completed unscaled frames, before satnav. Held retries and redraws no longer advance the title clock. A separate six-second job card cannot postpone the next district.
+
+30 focused checks passed including fatal driver exit order, foot contact draws, late debt, EN/CZ notices and delayed district expiry. One optional tram bank fixture ignored. Native strict passed after sharing the actual player point with HUD geography. Live recovery and arrest still open.
+
 ## R693 Route phone clicks through the published gameplay pointer (15 Dec 2026)
 
 Source portraits.ts advances on pointerup. Both desktop and scripted pointer releases now use the same visible dialogue, current scene and line, physical cursor and viewport checks as the phone hit surface. No camera-drag coordinates or duplicate window release. Clear the old portrait hit extension on layout change before replacement quads. Retain the touch finger guard and movement keys.
