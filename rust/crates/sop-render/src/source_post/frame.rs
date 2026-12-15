@@ -148,10 +148,15 @@ pub struct PostOther {
 /// not the player's own; ties keep the caller's order (stable JS sort). The
 /// caller offers Source `allCars()` in its order: loose (incl. a parked
 /// original), Traffic, police, fire engines, ambulances.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NearestOthers {
-    list: [Option<(f64, Option<u64>, PostOther)>; OTHERS],
+#[derive(Clone, Copy, Debug)]
+pub struct NearestOthers<T = PostOther> {
+    list: [Option<(f64, Option<u64>, T)>; OTHERS],
     offered: u32,
+}
+impl<T: Copy> Default for NearestOthers<T> {
+    fn default() -> Self {
+        Self { list: [None; OTHERS], offered: 0 }
+    }
 }
 impl NearestOthers {
     /// `dx`,`dy`: map offset from the player's vehicle; `vx`,`vy`: map velocity.
@@ -177,6 +182,21 @@ impl NearestOthers {
     /// Same Source selection/order, with fallible authenticated support. A
     /// refused selected recipe never displaces a previously accepted row.
     pub fn try_offer_keyed<E>(&mut self,key:Option<u64>,dx:f64,dy:f64,vx:f64,vy:f64,other:impl FnOnce()->std::result::Result<PostOther,E>)->std::result::Result<(),E>{
+        self.insert(key, [dx,dy], [vx,vy], |_| false, other)
+    }
+}
+impl<T: Copy> NearestOthers<T> {
+    /// Rank borrowed bodies before sampling the final four. When providers
+    /// split a single Source array, compare its original order on exact ties.
+    pub fn offer_ordered(&mut self, key: Option<u64>, delta: [f64;2], velocity: [f64;2],
+        value: T, before: impl FnMut(T) -> bool) {
+        let result: std::result::Result<(),std::convert::Infallible> =
+            self.insert(key, delta, velocity, before, || Ok(value));
+        if let Err(never) = result { match never {} }
+    }
+    fn insert<E>(&mut self, key: Option<u64>, [dx,dy]: [f64;2], [vx,vy]: [f64;2],
+        mut before: impl FnMut(T) -> bool, other: impl FnOnce() -> std::result::Result<T,E>)
+        -> std::result::Result<(),E> {
         self.offered = self.offered.saturating_add(1);
         let far = dx * dx + dy * dy;
         if !(vx * vx + vy * vy > UNDER_WAY_SQ && far < BLUR_NEAR * BLUR_NEAR) {
@@ -185,8 +205,8 @@ impl NearestOthers {
         if key.is_some() && self.list.iter().flatten().any(|(_, k, _)| *k == key) {
             return Ok(());
         }
-        // Stable insertion: an equal distance goes after those already kept.
-        let Some(at) = (0..OTHERS).find(|&i| self.list[i].is_none_or(|(d, _, _)| far < d)) else {
+        // Stable insertion unless the incoming row was earlier in Source.
+        let Some(at) = (0..OTHERS).find(|&i| self.list[i].is_none_or(|(d, _, row)| far < d || (far == d && before(row)))) else {
             return Ok(());
         };
         let selected=other()?;
@@ -194,7 +214,7 @@ impl NearestOthers {
         self.list[at] = Some((far, key, selected));
         Ok(())
     }
-    pub fn others(&self) -> [Option<PostOther>; OTHERS] {
+    pub fn others(&self) -> [Option<T>; OTHERS] {
         self.list.map(|e| e.map(|(_, _, o)| o))
     }
     /// How many bodies were offered this frame (status/diagnostics only).

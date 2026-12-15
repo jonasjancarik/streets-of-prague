@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R686 Preserve Source vehicle order before sampling motion blur (15 Dec 2026)
+
+Rank borrowed vehicles before requesting terrain height for the final four. On equal distances use the actual loose append order across Original and Motion. Foreign or unavailable membership keeps provider order. Traffic and responders retain the stable Source suffix. No added GPU resources.
+
+The actual main.ts BLUR_NEAR block and the native test selected 0,1,2,3 then 1,2,0,3 after reappend, with four samples each. Shared selected-support refusal and both strict targets passed. Moving Eye and overhead review pending.
+
 ## R685 Resolve traffic route targets only for admitted physical vehicles (15 Dec 2026)
 
 Borrow the unchanged traffic controller through primary admission and the full contact closure, including streaming overflow. Only successful selections read motion intent. Taxi road sampling stays after closure. The shared default remains a resolved intent and the compact snapshot must fit its existing charge.

@@ -88,6 +88,12 @@ pub fn ao_option(ao: &str) -> Result<Option<u8>> {
     })
 }
 
+fn earlier_loose(scope: Option<&sop_core::city_identity::SourceLooseScope>, a: &Car, b: &Car) -> bool {
+    let Some(scope) = scope else { return false };
+    matches!((scope.position(a.source_loose()),scope.position(b.source_loose())),
+        (Ok(Some(first)),Ok(Some(second))) if first < second)
+}
+
 fn post_box(ground: &GroundView<'_>, c: &Car) -> PostBox {
     let d = c.dimensions();
     // Source: world.heightAt(x, y) + H / 2.
@@ -188,53 +194,60 @@ impl App {
         let blur = settings.blur_share(true, self.render_detail(), speed);
         let mvp = self.mvp.as_ref().context("post ground owner absent")?;
         let ground = GroundView::new(&mvp.world, self.streaming.as_ref());
-        let near = if blur > 0.001 { self.post_others(&ground, me) } else { NearestOthers::default() };
-        Ok(PostScene::driving(night, wet, blur, post_box(&ground, me), speed, near.others()))
+        let player = post_box(&ground, me);
+        let others = if blur > 0.001 {
+            self.post_others(me).others().map(|row| row.map(|c| PostOther {
+                body: post_box(&ground, c),
+                going: [c.vx, 0., -c.vy],
+            }))
+        } else {
+            Default::default()
+        };
+        Ok(PostScene::driving(night, wet, blur, player, speed, others))
     }
-    /// Source main.ts `allCars()` in its order: loose (the parked original Hatch
-    /// after a city-car takeover, then loose/parked city bodies), Traffic,
-    /// police, fire engines, ambulances. Every owner is read only; the player's
-    /// own body (by address and by city identity) is never a candidate.
-    fn post_others(&self, ground: &GroundView<'_>, me: &Car) -> NearestOthers {
+    /// allCars() starts with loose. The original Hatch and Motion share
+    /// that array in Source, even when a takeover splits the host owners.
+    fn post_others<'a>(&'a self, me: &Car) -> NearestOthers<&'a Car> {
         let mine = self.player_vehicle.city_id().map(|id| id.encoded());
         let mut near = NearestOthers::default();
-        let mut offer = |key: Option<u64>, c: &Car| {
+        let scope = std::cell::OnceCell::new();
+        let mut offer = |key: Option<u64>, c: &'a Car, loose: bool| {
             if std::ptr::eq(c, me) || (key.is_some() && key == mine) {
                 return;
             }
-            near.offer_keyed(key, c.x - me.x, c.y - me.y, c.vx, c.vy, || PostOther {
-                body: post_box(ground, c),
-                going: [c.vx, 0., -c.vy],
+            near.offer_ordered(key, [c.x - me.x, c.y - me.y], [c.vx, c.vy], c, |previous| {
+                loose && earlier_loose(scope.get_or_init(||
+                    self.city_ids.as_ref()?.source_loose_scope().ok()).as_ref(), c, previous)
             });
         };
         if let Some(parked) = self.player_vehicle.parked() {
-            offer(None, &parked.car);
+            offer(None, &parked.car, true);
         }
         if let Some((motion, _)) = &self.city_motion {
             for loose in motion.loose() {
                 let v = loose.vehicle();
-                offer(Some(v.id().encoded()), &v.car);
+                offer(Some(v.id().encoded()), &v.car, true);
             }
         }
         if let Some(traffic) = &self.city_traffic {
             for agent in traffic.agents() {
                 let v = agent.vehicle();
-                offer(Some(v.id().encoded()), &v.car);
+                offer(Some(v.id().encoded()), &v.car, false);
             }
         }
         if let Some(police) = &self.police.owner {
             for chase in police.cars() {
-                offer(Some(chase.vehicle.id().encoded()), &chase.vehicle.car);
+                offer(Some(chase.vehicle.id().encoded()), &chase.vehicle.car, false);
             }
         }
         if let Some(fire) = &self.fire.owner {
             for rig in fire.rigs() {
-                offer(Some(rig.vehicle.id().encoded()), &rig.vehicle.car);
+                offer(Some(rig.vehicle.id().encoded()), &rig.vehicle.car, false);
             }
         }
         if let Some(medical) = &self.medical.owner {
             for rig in medical.rigs() {
-                offer(Some(rig.vehicle.id().encoded()), &rig.vehicle.car);
+                offer(Some(rig.vehicle.id().encoded()), &rig.vehicle.car, false);
             }
         }
         near
@@ -262,5 +275,45 @@ impl App {
                     .map(|t| sop_render::source_post::ambient_target_bytes([t.extent().width(), t.extent().height()])),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{city_identity::CityIds,network::GraphBudget,vehicle::{self,FourWheelClass}};
+
+    #[test]
+    fn loose_ties_follow_splices_and_only_final_bodies_request_support() {
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget,16).unwrap();
+        let scope = ids.source_loose_scope().unwrap();
+        let mut cars: Vec<_> = (0..10).map(|_| {
+            let profile = vehicle::profile(FourWheelClass::Hatch,None).unwrap();
+            let mut car = Car::from_profile(profile,0.,0.,0.).unwrap();
+            car.append_source_loose(&ids).unwrap();
+            car
+        }).collect();
+        let sample = |cars: &[Car]| {
+            let mut near = NearestOthers::default();
+            for (index,car) in cars.iter().enumerate().rev() {
+                let x = index.max(2) as f64;
+                near.offer_ordered(Some(index as u64), [x,0.], [2.,0.], car,
+                    |old| earlier_loose(Some(&scope),car,old));
+            }
+            // Traffic follows loose on a tie, even with no loose ordinal.
+            near.offer_ordered(Some(11),[3.,0.],[2.,0.],&cars[9], |_| false);
+            let mut sampled = 0;
+            let order = near.others().map(|row| {
+                sampled += 1;
+                cars.iter().position(|v| std::ptr::eq(v,row.unwrap())).unwrap()
+            });
+            assert_eq!(sampled,4);
+            order
+        };
+        assert_eq!(sample(&cars),[0,1,2,3]);
+        cars[0].remove_source_loose();
+        cars[0].reappend_source_loose().unwrap();
+        assert_eq!(sample(&cars),[1,2,0,3]);
     }
 }
