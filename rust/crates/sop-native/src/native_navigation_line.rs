@@ -71,7 +71,10 @@ impl State {
         self.visible = false;
         let Some(way) = way else { return Ok(()) };
         self.drive = matches!(way, Way::Drive(_));
-        if self.stamp == Some((owner, plan, terrain)) {
+        // Elevation affects the driving ribbon only. The minimap polyline
+        // belongs to the path, and a walking path has no ground ribbon.
+        let same_plan = self.stamp.is_some_and(|(o, p, _)| (o, p) == (owner, plan));
+        if same_plan && (!self.drive || self.stamp == Some((owner, plan, terrain))) {
             self.visible = true;
             return Ok(());
         }
@@ -96,20 +99,22 @@ impl State {
         let s = &mut r.stage;
         s.vertices.clear();
         s.indices.clear();
-        s.map.clear();
-        s.origin = way.line().pts()[0];
-        for (i, pair) in way.line().pts().windows(2).enumerate() {
-            s.map.push(RouteSegment {
-                a: [
-                    (pair[0][0] - s.origin[0]) as f32,
-                    (pair[0][1] - s.origin[1]) as f32,
-                ],
-                b: [
-                    (pair[1][0] - s.origin[0]) as f32,
-                    (pair[1][1] - s.origin[1]) as f32,
-                ],
-                stations: [way.line().cum()[i] as f32, way.line().cum()[i + 1] as f32],
-            });
+        if !same_plan {
+            s.map.clear();
+            s.origin = way.line().pts()[0];
+            for (i, pair) in way.line().pts().windows(2).enumerate() {
+                s.map.push(RouteSegment {
+                    a: [
+                        (pair[0][0] - s.origin[0]) as f32,
+                        (pair[0][1] - s.origin[1]) as f32,
+                    ],
+                    b: [
+                        (pair[1][0] - s.origin[0]) as f32,
+                        (pair[1][1] - s.origin[1]) as f32,
+                    ],
+                    stations: [way.line().cum()[i] as f32, way.line().cum()[i + 1] as f32],
+                });
+            }
         }
         let mut missing = 0;
         let mut samples = 0;
@@ -163,7 +168,14 @@ impl State {
             indices: &s.indices,
         }
         .validate()?;
-        std::mem::swap(&mut r.front, &mut r.stage);
+        if same_plan {
+            // Commit the new terrain only after validation. The retained
+            // minimap values never left the front bank.
+            std::mem::swap(&mut r.front.vertices, &mut s.vertices);
+            std::mem::swap(&mut r.front.indices, &mut s.indices);
+        } else {
+            std::mem::swap(&mut r.front, &mut r.stage);
+        }
         self.samples = samples;
         self.omitted_samples = omitted_samples;
         self.missing = missing;
@@ -187,10 +199,10 @@ impl State {
     }
     pub fn minimap(&self, me: [f64; 2], station: f64, job: bool) -> Option<Route<'_>> {
         let r = self.resources.as_ref()?;
-        let (owner, _, _) = self.stamp?;
+        let (owner, plan, _) = self.stamp?;
         self.visible.then_some(Route {
             owner,
-            revision: self.revision,
+            revision: plan,
             segments: &r.front.map,
             offset: [me[0] - r.front.origin[0], me[1] - r.front.origin[1]],
             station,

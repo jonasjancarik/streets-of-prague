@@ -137,6 +137,26 @@ impl Builder<'_> {
         Ok(())
     }
 }
+/// Last picture accepted by this renderer. A new GPU starts empty. A
+/// resized surface needs a new projection even between Source looks.
+#[cfg(not(target_arch="wasm32"))]
+#[derive(Default)]
+pub struct Publication(Option<(u64, u64, u32, u32)>);
+
+#[cfg(not(target_arch="wasm32"))]
+impl Publication {
+    pub fn update(&mut self, map: &State, extent: [u32; 2], show: bool,
+        publish: impl FnOnce(Option<Frame>) -> Result<()>) -> Result<()> {
+        let frame = show.then(||map.frame(extent[0],extent[1])).flatten();
+        let next = frame.map(|f|(map.status.revision, map.status.looks, f.width, f.height));
+        if next != self.0 {
+            publish(frame)?;
+            self.0 = next;
+        }
+        Ok(())
+    }
+}
+
 pub struct State {
     segments: Vec<Segment>,
     staging: Vec<Tagged>,
@@ -149,6 +169,8 @@ pub struct State {
     pub dots:Vec<sop_render::minimap::Dot>,
     #[cfg(not(target_arch="wasm32"))]
     pub job:bool,
+    #[cfg(not(target_arch="wasm32"))]
+    route: Option<(u64, f64)>,
     clock: f64,
     wait: f64,
     built_at: f64,
@@ -176,6 +198,8 @@ impl State {
             dots:reserved(sop_render::minimap::MAX_DOTS)?,
             #[cfg(not(target_arch="wasm32"))]
             job:false,
+            #[cfg(not(target_arch="wasm32"))]
+            route:None,
             clock: 0.,
             wait: 0.,
             built_at: f64::NEG_INFINITY,
@@ -188,7 +212,7 @@ impl State {
         self.actor = None;
         self.goal = None;
         #[cfg(not(target_arch="wasm32"))]
-        {self.dots.clear();self.job=false;}
+        {self.dots.clear();self.job=false;self.route=None;}
         self.segments.clear();
         self.ends = [0; 3];
         self.wait = 0.;
@@ -362,6 +386,14 @@ impl State {
         }
         Ok(())
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn sample_route(&mut self, plan: u64, station: f64, drawn: bool) {
+        self.route = drawn.then_some((plan, station));
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn route_station(&self, plan: u64) -> Option<f64> {
+        self.route.filter(|(p,_)|*p==plan).map(|(_,s)|s)
+    }
     pub fn sampled_actor(&self)->Option<Actor>{self.actor}
     pub fn status(&self) -> Status {
         self.status
@@ -387,6 +419,38 @@ mod tests {
         assert_eq!(poster_group("trunk_link", false), Some(2));
         assert_eq!(poster_group("service", false), Some(0));
         assert_eq!(poster_group("motorway", true), None);
+    }
+    #[test]
+    fn route_progress_uses_the_same_look_as_the_actor_and_replays_on_gpu_recovery() {
+        let mut map=State::new().unwrap();
+        let actor=Actor{x:100.,y:100.,h:0.};
+        let roads=|_p,_r,_b:&mut Builder<'_>|Ok(KnownRoads{known_tiles:1,missing_tiles:0});
+        let mut gpu=Publication::default();
+        let mut uploads=0;
+        for i in 0..120 {
+            if map.update(1./120.,true,actor,1,1.,roads).unwrap() {
+                map.sample_route(2, f64::from(i), true);
+            }
+            gpu.update(&map,[960,640],true,|f|{
+                assert!(f.is_some());
+                assert_eq!(map.route_station(2),Some(f64::from(i)));
+                uploads+=1;
+                Ok(())
+            }).unwrap();
+        }
+        assert_eq!(uploads,map.status.looks);
+        assert!(uploads < 15);
+        assert_eq!(map.route_station(3),None);
+        assert!(gpu.update(&map,[1200,900],true,|_|anyhow::bail!("device lost")).is_err());
+        for stamp in [&mut gpu,&mut Publication::default()] {
+            let mut shown=Vec::new();
+            for show in [true,true,false,false,true] {
+                stamp.update(&map,[1200,900],show,|f|{shown.push(f.is_some());Ok(())}).unwrap();
+            }
+            assert_eq!(shown,[true,false,true]);
+        }
+        map.reset_scene();
+        assert_eq!(map.route_station(2),None);
     }
     #[test]
     fn city_marks_share_look_and_recentre_without_retaining_a_stale_job(){

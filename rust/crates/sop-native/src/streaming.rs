@@ -448,15 +448,15 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) {
-        self.update_navigation_with_interests(epoch,from,goal,None,&[],runtime,proxy)
+        self.update_navigation_with_interests(epoch,from,goal,false,None,&[],runtime,proxy)
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn update_navigation_with_interests(&mut self,epoch:u64,from:[f64;2],goal:Option<[f64;2]>,mission:Option<[f64;2]>,extra:&[TileId],runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>){
+    pub fn update_navigation_with_interests(&mut self,epoch:u64,from:[f64;2],goal:Option<[f64;2]>,pending_pick:bool,mission:Option<[f64;2]>,extra:&[TileId],runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>){
         // The real Main scene epoch is also the regular Source replacement
         // epoch; navigation goal readiness is not its identity authority.
         self.source_epoch=epoch;
         self.route_request=goal.or(mission).map(|goal|crate::native_route_interest::Interest{epoch,from,goal});
-        let a=self.route_interest.reconcile(&self.coverage,goal.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
+        let a=self.route_interest.reconcile_goal(&self.coverage,goal.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}),pending_pick);
         let b=self.mission_interest.reconcile(&self.coverage,mission.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
         if self.route_epoch.is_some_and(|old|old!=epoch){self.navigation.cancel_metadata();self.route_epoch=None;}
         let changed=match(a,b){(Ok(a),Ok(b))=>a||b,(Err(error),_)|(_,Err(error))=>{self.route_interest_error=Some(error);self.route_error=Some(format!("navigation interest: {error:?}"));return;}};

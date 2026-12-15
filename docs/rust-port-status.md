@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R661 Synchronize minimap route progress and load exact map tap streets (15 Dec 2026)
+
+Publish actor, dots, target and path progress at the same Source look. Replay on extent change, visibility or GPU replacement. Keep the 2D route across terrain joins, rebuilding only the 3D ribbon and preserving real gaps. Pending map taps in one tile can require different street sets. Include exact tap coordinates while pending, retaining normal tile reuse for moving targets.
+
+Repaired stale satnav test module imports and replaced its inadequate 35 m setup with the actual route planner. Same Petřínská name, coordinate and domain checks passed. Same-tile regression demonstrates the previous missing rows. Strict native, shared Wasm and focused minimap, satnav and metadata checks passed including real Vyšehrad to Letná (98 tiles). Public tile-service opt-in unrun. Large corridors and full city GPU checks remain open.
+
 ## R660 Keep Photo minute restoration from charging a week of bike rental (15 Dec 2026)
 
 Plan 042 inherited clock defect. photo.ts restores the probe's HH:mm through testkit.time. Running the actual TypeScript Clock, probe/time bodies and BikeShare against both Prague plans at Wednesday 12:34:56.75, preview 14:05, restore, then +0.5 s yielded 604743.75 billed seconds. With full funds the totals went from 39 and 1 Kč to 3500 and 10080 Kč. This isolates a Source accounting defect, not evidence of a particular player's loss. Preserve the exact minute and pause contract. Translate only active rentals' private charge anchors by the same discarded fraction, keeping real week rollover, unbilled elapsed time, due balances, public receipts and normal charge order. Prevent entry mid-city continuation. Browser runtime deferred.

@@ -11,13 +11,15 @@ mod native_navigation_line;
 mod native_map_search;
 #[path = "../src/native_navigation_map.rs"]
 mod native_navigation_map;
+#[path = "../src/native_route_interest.rs"]
+mod native_route_interest;
 #[path = "../src/native_satnav.rs"]
 mod native_satnav;
 #[path = "../src/navigation.rs"]
 mod navigation;
 use sop_world::{
     MapIndex,
-    streaming::{Coverage, NearbyTiles},
+    streaming::Coverage,
 };
 use std::{path::Path, sync::Arc};
 
@@ -76,10 +78,13 @@ fn actual_praha_map_pending_then_named_pick_and_same_domain_load() {
             .unwrap()
             .closed
     );
-    let mut near = NearbyTiles::new(4096).unwrap();
-    coverage.around(goal, 35., &mut near).unwrap();
-    let wanted = near.entries().iter().map(|(_, id)| *id).collect::<Vec<_>>();
-    nav.reconcile_metadata(index.clone(), 1, &wanted).unwrap();
+    // Use the same corridor as the city host. The map's pick radius
+    // depends on CSS scale, so a fixed 35 m ring can miss a required tile.
+    let mut planner = native_route_interest::Planner::new().unwrap();
+    planner.reconcile_goal(&coverage, Some(native_route_interest::Interest {
+        epoch: 1, from: me, goal: map.interest().unwrap(),
+    }), true).unwrap();
+    nav.reconcile_metadata(index.clone(), 1, planner.tiles()).unwrap();
     while let Some(w) = nav.next_metadata_work().unwrap() {
         let raw = std::fs::read(root.join(w.path())).unwrap();
         nav.complete_metadata(w.prepare(raw)).unwrap();
@@ -191,7 +196,20 @@ fn route_uses_actual_level_height_and_never_joins_unready_gap() {
     let revision = g.revision;
     s.update(budget, 1, 1, 1, Some(&way), &Terrain).unwrap();
     assert_eq!(s.geometry().unwrap().revision, revision);
-    s.update(budget, 1, 1, 1, None, &Terrain).unwrap();
+    let map = s.minimap([10., 4.], 2., false).unwrap();
+    let identity = (map.revision, map.segments.as_ptr(), map.offset);
+    s.update(budget, 1, 1, 2, Some(&way), &Terrain).unwrap();
+    assert_ne!(s.geometry().unwrap().revision, revision);
+    let joined = s.minimap([10., 4.], 3., true).unwrap();
+    assert_eq!((joined.revision, joined.segments.as_ptr(), joined.offset), identity);
+    assert_eq!(joined.station, 3.);
+    assert!(joined.job);
+    s.update(budget, 1, 2, 2, Some(&way), &Terrain).unwrap();
+    let new = s.minimap([10., 4.], 0., false).unwrap();
+    assert_ne!(new.revision, identity.0);
+    assert_eq!(new.offset, identity.2);
+    s.update(budget, 1, 2, 2, None, &Terrain).unwrap();
+    assert!(s.minimap([10., 4.], 0., false).is_none());
     assert!(s.geometry().is_none());
     s.reset();
     assert_eq!(budget.usage().bytes, before);

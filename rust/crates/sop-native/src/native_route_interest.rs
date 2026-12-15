@@ -36,6 +36,7 @@ struct Key {
     epoch: u64,
     from: TileId,
     goal: TileId,
+    pick: Option<[u64; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -102,6 +103,18 @@ impl Planner {
         coverage: &Coverage,
         interest: Option<Interest>,
     ) -> Result<bool, Error> {
+        self.reconcile_goal(coverage, interest, false)
+    }
+
+    /// The paused map waits for the streets around a particular tap.
+    /// Two taps in the same tile can have different 500 m neighbourhoods.
+    /// Keep tile-based reuse for continuously moving actors and job targets.
+    pub fn reconcile_goal(
+        &mut self,
+        coverage: &Coverage,
+        interest: Option<Interest>,
+        pending_pick: bool,
+    ) -> Result<bool, Error> {
         let Some(interest) = interest else {
             let changed = self.len != 0;
             self.key = None;
@@ -124,6 +137,7 @@ impl Planner {
                 epoch: interest.epoch,
                 from: coverage.at(interest.from).ok_or(Error::OutsideCoverage)?,
                 goal: coverage.at(interest.goal).ok_or(Error::OutsideCoverage)?,
+                pick: pending_pick.then(|| interest.goal.map(f64::to_bits)),
             })
         })();
         let key = match key {

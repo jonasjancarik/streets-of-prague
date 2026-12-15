@@ -1,6 +1,9 @@
 //! Actual N/pointer map choice; no actor, route query side effects or clock.
+#[path = "native_navigation_map/hits.rs"]
 mod hits;
+#[path = "native_navigation_map/tiles.rs"]
 mod tiles;
+#[path = "native_navigation_map/touch.rs"]
 mod touch;
 use crate::{native_minimap, navigation::Navigation};
 use anyhow::{Context, Result, ensure};

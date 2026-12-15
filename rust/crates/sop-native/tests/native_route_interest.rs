@@ -65,6 +65,27 @@ fn route(from: [f64; 2], goal: [f64; 2]) -> Option<Interest> {
 }
 
 #[test]
+fn pending_map_taps_within_one_tile_cover_the_exact_new_streets_once() {
+    let coverage = map(20, 12, None);
+    let mut p = Planner::new().unwrap();
+    let from = [625., 625.];
+    let a = [2501., 501.];
+    let b = [2749., 749.];
+    assert_eq!(coverage.at(a), coverage.at(b));
+    let mut near = NearbyTiles::new(128).unwrap();
+    coverage.around(b, 500., &mut near).unwrap();
+    p.reconcile(&coverage, route(from, a)).unwrap();
+    assert!(near.entries().iter().any(|(_, id)| !p.tiles().contains(id)));
+    assert!(p.reconcile_goal(&coverage, route(from, b), true).unwrap());
+    assert!(near.entries().iter().all(|(_, id)| p.tiles().contains(id)));
+    let builds = p.status().rebuilds;
+    assert!(!p.reconcile_goal(&coverage, route(from, b), true).unwrap());
+    assert_eq!(p.status().rebuilds, builds);
+    assert!(p.reconcile_goal(&coverage, route(from, a), true).unwrap());
+    assert!(p.reconcile_goal(&coverage, route(from, b), true).unwrap());
+}
+
+#[test]
 fn complete_segment_and_endpoint_candidates_in_stable_source_order() {
     let coverage = map(20, 12, None);
     let mut p = Planner::new().unwrap();

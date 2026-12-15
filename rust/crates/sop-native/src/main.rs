@@ -838,6 +838,7 @@ struct Gpu {
     // Drain the single pending presentation wait before renderer teardown.
     surface: native_surface::Surface,
     renderer: Renderer,
+    minimap_publication: native_minimap::Publication,
     config: wgpu::SurfaceConfiguration,
     depth: Option<wgpu::TextureView>,
     source_target: Option<ReadySourceTarget>,
@@ -1383,6 +1384,7 @@ impl App {
                     let police=self.police.owner.iter().flat_map(|o|o.cars())
                         .map(|p|[p.vehicle.car.x,p.vehicle.car.y]);
                     self.minimap.sample_dots(police,self.missions.as_ref().and_then(|m|m.target()),self.satnav.job())?;
+                    self.minimap.sample_route(self.satnav.plan_serial(),self.satnav.station(),self.satnav.drawn().is_some());
                 }
                 Ok(sampled)
             });
@@ -1393,11 +1395,14 @@ impl App {
             }
         }
         if let Some(gpu) = &mut self.gpu
-            && let Err(error) = gpu.renderer.update_minimap_marks(
-                self.minimap.layer(),
-                show.then(|| self.minimap.frame(gpu.config.width, gpu.config.height)).flatten(),
-                self.minimap.sampled_actor().and_then(|a|self.navigation_line.minimap([a.x,a.y],self.satnav.station(),self.satnav.job())),self.minimap.job,&self.minimap.dots,
-            )
+            && let Err(error) = gpu.minimap_publication.update(
+                &self.minimap, [gpu.config.width, gpu.config.height], show, |frame| {
+                    let route = self.minimap.route_station(self.satnav.plan_serial()).and_then(|station| {
+                        let a = self.minimap.sampled_actor()?;
+                        self.navigation_line.minimap([a.x,a.y], station, self.minimap.job)
+                    });
+                    gpu.renderer.update_minimap_marks(self.minimap.layer(),frame,route,self.minimap.job,&self.minimap.dots)
+                })
         {
             self.minimap_error = Some(format!("{error:#}"));
         }
@@ -7088,6 +7093,7 @@ impl App {
                 let (parking_picture_cpu, parking_picture_gpu) = city_picture_recovery.take()
                     .map(native_parking_picture::Recovery::into_loans).unwrap_or_default();
                 Ok(Gpu {
+                    minimap_publication: Default::default(),
                     renderer,
                     surface,
                     config,
@@ -12757,7 +12763,7 @@ impl ApplicationHandler<Event> for App {
                         self.fail(event_loop,format!("city metadata interest: {error:#}"));return;
                     }};
                     let interests=if let Some(metadata)=&mut self.police.metadata{match metadata.join_city(&extra[..len]){Ok(tiles)=>tiles,Err(error)=>{self.fail(event_loop,format!("Police city metadata: {error:?}"));return;}}}else{&extra[..len]};
-                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),interests,&self.runtime,&self.proxy);}
+                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.navigation_map.active() && self.navigation_map.pending(),self.missions.as_ref().and_then(|m|m.target()),interests,&self.runtime,&self.proxy);}
                 }
                 let photo_interest=match self.photo.streaming(self.scene_epoch) {
                     Ok(interest)=>interest,
