@@ -66,7 +66,7 @@ impl crate::App {
     /// What the car materials hear this picture (live and photo alike). It
     /// never fails the picture: an error is kept for status.
     pub(crate) fn refresh_car_environment(&mut self) {
-        let street_view = self.render_detail();
+        let street_view = self.render_models();
         let weather = self.progress.weather.conditions();
         let Some(gpu) = self.gpu.as_mut() else {
             return;
@@ -76,7 +76,7 @@ impl crate::App {
             .stage_car_environment(sop_render::car_environment::EnvironmentFrame {
                 // graphics.ts wantStrips(look), from the same accepted input.
                 strips_wanted: self.graphics_settings.inputs().look,
-                // car.ts CAR_STREET: CarPool.render's streetView (not overhead).
+                // main.ts passes fromStreet to CarPool, including Custom models from above.
                 street_view,
                 wet: weather.wet.clamp(0., 1.) as f32,
                 snow: weather.cover.clamp(0., 1.) as f32,

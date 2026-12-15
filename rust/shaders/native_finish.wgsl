@@ -5,7 +5,7 @@
  var diffuse=vec3(.022,.032,.040);
  if(kind==10.){
   diffuse=input.color.rgb*.79;
-  if(frame.parameters.y>.5){diffuse=mix(diffuse,grime(diffuse,f,length(abs(dx.xy)+abs(dy.xy))),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
+  if((u32(frame.parameters.z)&2u)==0u){diffuse=mix(diffuse,grime(diffuse,f,length(abs(dx.xy)+abs(dy.xy))),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
  }else if(kind==14.){diffuse=mix(vec3(luma(input.color.rgb)),vec3(.66,.65,.60),.55);}
  else if(kind==16.){diffuse=select(vec3(.046,.070,.083),vec3(.16,.21,.24),floor(input.detail.x+.5)==125.);}
  diffuse=diffuse*(input.detail.y*mix(1.,.84,frame.parameters.x));
@@ -13,7 +13,7 @@
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  var glow=vec3(0.);if(kind==7.||kind==16.){
   let view=normalize(camera.eye.xyz-input.world);let ray=reflect(-view,n);let style=floor(f.w);let zone=select(select(select(1.,3.,style==4.),2.,style==3.),0.,style==1.);
-  let height=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);let street=textureSampleLevel(strips,strip_sampler,vec2(atan2(ray.z,ray.x)/6.283185307179586+.5,1.-(zone+clamp(height,.01,.99))/7.),1.5);
+  let height=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);var street=vec4(0.);if((u32(frame.parameters.z)&2u)==0u){street=textureSampleLevel(strips,strip_sampler,vec2(atan2(ray.z,ray.x)/6.283185307179586+.5,1.-(zone+clamp(height,.01,.99))/7.),1.5);}
   let fresnel=pow(1.-abs(dot(view,n)),4.)*.48+.10;let reflection=street.rgb*street.a*fresnel*(1.-smoothstep(.42,.77,ray.y))*(1.-light.control.w*.8);
   glow=window_glow(input,f,b,diffuse,nw,dwx,dwy,dx.x,dy.x)*.72+reflection;
  }

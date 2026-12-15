@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R645 Separate overhead facade quality, street reflections and room controls (15 Dec 2026)
+
+Source buildings.ts streetGlassLight follows STRIPS_ON for four glass kinds. Lowest now skips strip sampling. Custom models from above use the street car environment. The R642 overhead bit also suppressed grime on infill and masonry. Use separate flags for grime, rooms and layout, and retain Source stone slope .41 independently of non-stone relief as streetWallNormal does.
+
+Strict native and shared checks passed, five renderer tests, two DX12 runs and 16 material integration tests including actual recovery. Final masonry slope change rechecked with assembled shaders and six atlas tests. Device material tests preceded that last slope change. R645 hardware results copied to r645-hardware.log after an accidental reuse of the R642b scratch filename overwrote its timing output. R642 recorded results and gameplay receipts remain. Lowest, ordinary and detailed overhead, Eye and device recovery in production open.
+
 ## R644 Reuse authenticated bus stop geometry across parking jobs (15 Dec 2026)
 
 Parking jobs were decoding the entire Prague bus timetable for each new home. Keep one paid immutable stop-zone table. Each worker reads the current source, checks the same map, memory ledger and full SHA-256, and uses the original parse on any miss. Absence, cancellation, publication and traffic ordering remain independent. Pressure or insufficient spare worker room drops the optional owner. Worker loans stay charged through the last reference.

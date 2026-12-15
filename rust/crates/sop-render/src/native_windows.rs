@@ -16,8 +16,7 @@ pub const WGSL: &str = include_str!("../../../shaders/native_windows.wgsl");
 pub fn sun_shader()->String{
     // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
-    let source=WGSL.replace("frame.parameters.z>.5","(u32(frame.parameters.z)&1u)!=0u");
-    crate::sun_shadows::material_shader(&source)
+    crate::sun_shadows::material_shader(WGSL)
 }
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
@@ -840,6 +839,7 @@ mod material_control_tests{
             view=view.with_ground_controls(c);
             view.set_flag(1,room>0.);
             assert_eq!(view.parameters[2],after.parameters[2]+4.);
+            assert_eq!(view.parameters[2] as u32 & 2 == 0, look);
             view.set_flag(4,false);
             assert_eq!(bytemuck::bytes_of(&view),bytemuck::bytes_of(&after));
         }}}

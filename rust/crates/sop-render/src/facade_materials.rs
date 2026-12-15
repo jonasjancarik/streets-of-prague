@@ -30,8 +30,7 @@ pub(crate) fn shader(slots: &[usize]) -> String {
         match *slot {
             METALS => code.push_str(include_str!("../../../shaders/native_metals.wgsl")),
             FINISH => code.push_str(
-                &include_str!("../../../shaders/native_finish.wgsl")
-                    .replace("frame.parameters.y>.5", "frame.parameters.z<1.5"),
+                include_str!("../../../shaders/native_finish.wgsl"),
             ),
             PAINT => code.push_str(include_str!("../../../shaders/native_paint.wgsl")),
             _ => unreachable!(),

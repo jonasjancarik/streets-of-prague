@@ -23,9 +23,9 @@ pub fn shader() -> String {
     format!(
         "{}\n{}",
         &source[..at],
+        // streetWallNormal uses a constant plaster slope for masonry,
+        // like reveals and plinths. Close relief scales non-stone only.
         include_str!("../../../shaders/native_masonry.wgsl")
-            .replace("frame.parameters.y>.5","frame.parameters.z<1.5")
-            .replace("(sample.gb-vec2(.5))*.41","(sample.gb-vec2(.5))*(frame.parameters.y*.41)")
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
