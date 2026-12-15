@@ -1303,6 +1303,16 @@ impl Scene {
     pub fn r2_contacts(&self) -> impl Iterator<Item = &actors::Contact> {
         self.r2.iter().flat_map(|r| r.proxies.contacts())
     }
+    pub fn r2_tram_overlap(&self,epoch:u32,id:sop_core::trams::TramId,source:Option<sop_core::city_identity::CityActorId>)->Option<sop_core::driving::body_contact::Contact>{
+        let r=self.r2.as_ref()?;
+        if !r.pending || u64::from(epoch)!=self.epoch {return None;}
+        let collider=match source {
+            None=>r.hatch.as_ref()?.collider(),
+            Some(key)=>r.owned.as_ref().filter(|v|v.id==key).map(|v|v.hatch.collider())
+                .or_else(||r.riders.bodies().find(|(k,_)|*k==key).map(|(_,b)|b.collider))?,
+        };
+        r.proxies.tram_overlap(&self.backend,collider,epoch,id)
+    }
     pub fn r2_tram_covers(&self,epoch:u32,id:sop_core::trams::TramId,roots:[[f64;2];3],velocity:[f64;2])->bool{
         self.r2.as_ref().is_some_and(|r|r.pending&&u64::from(epoch)==self.epoch&&
             r.proxies.snapshots().filter_map(|s|if let actors::Key::Tram(key)=s.key{(key.epoch()==epoch&&key.id()==id&&

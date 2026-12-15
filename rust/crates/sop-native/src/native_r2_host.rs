@@ -65,12 +65,18 @@ pub struct TramContactsCell<'a,'b>(pub &'a std::cell::RefCell<&'b mut State>);
 impl crate::native_motion::trams::RigidContacts for TramContactsCell<'_,'_>{
     fn stamp(&self)->std::result::Result<(u64,u64),crate::native_motion::Error>{TramContacts(&self.0.borrow()).stamp()}
     fn covers(&self,epoch:u32,body:&crate::native_motion::trams::TramBody)->bool{TramContacts(&self.0.borrow()).covers(epoch,body)}
+    fn shove_overlap(&self,epoch:u32,id:sop_core::trams::TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
+        TramContacts(&self.0.borrow()).shove_overlap(epoch,id,car)
+    }
     fn contact(&self,epoch:u32,id:sop_core::trams::TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{TramContacts(&self.0.borrow()).contact(epoch,id,car)}
 }
 impl crate::native_motion::trams::RigidContacts for TramContacts<'_>{
     fn stamp(&self)->std::result::Result<(u64,u64),crate::native_motion::Error>{self.0.r2_contacts_stamp().map_err(|_|crate::native_motion::Error::Sequence)}
     fn covers(&self,epoch:u32,body:&crate::native_motion::trams::TramBody)->bool{
         self.0.r2_tram_covers(epoch,body.key.id(),std::array::from_fn(|i|body.circles[i*7+3]),body.velocity)
+    }
+    fn shove_overlap(&self,epoch:u32,id:sop_core::trams::TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
+        self.0.r2_tram_overlap(epoch,id,match car{Key::Foreground=>None,Key::City(id)=>Some(id)})
     }
     fn contact(&self,epoch:u32,id:sop_core::trams::TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
         let source=match car{Key::Foreground=>None,Key::City(id)=>Some(id)};

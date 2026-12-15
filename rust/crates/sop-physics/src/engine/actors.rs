@@ -769,6 +769,28 @@ impl Proxies {
         }
         Ok(true)
     }
+    // A separating or stationary overlap can have zero normal impulse.
+    // Source still permits an already requested tram shove. Query only the
+    // sealed Rapier pair, without manufacturing an impact in contacts().
+    pub(super) fn tram_overlap(
+        &self, b:&Backend, car:ColliderHandle, epoch:u32, id:sop_core::trams::TramId,
+    )->Option<sop_core::driving::body_contact::Contact>{
+        if !self.pending {return None;}
+        self.slots[..self.used_end].iter().flatten().filter_map(|s|{
+            let Key::Tram(key)=s.source.key else{return None};
+            if key.epoch()!=epoch || key.id()!=id {return None;}
+            let rail=s.body.collider;
+            let pair=b.world.narrow_phase.contact_pair(rail,car)?;
+            let (m,p)=pair.find_deepest_contact()?;
+            if !p.dist.is_finite() || p.dist>=0. {return None;}
+            let first=pair.collider1==rail;
+            let n=m.data.normal*if first {1.} else {-1.};
+            let at=b.world.colliders[rail].position().transform_point(if first {p.local_p1} else {p.local_p2});
+            Some((p.dist,sop_core::driving::body_contact::Contact{
+                hit:0.,point:[at.x,-at.z],normal:[n.x,-n.z],impulse:false,
+            }))
+        }).min_by(|a,b|a.0.total_cmp(&b.0)).map(|(_,touch)|touch)
+    }
     pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
         self.slots[..self.used_end].iter().flatten().map(|s| &s.source)
     }
@@ -961,18 +983,27 @@ mod tests {
         let mut malformed=group;malformed[2].key=group[1].key;
         let mut input=Inputs::default();assert_eq!(input.push_tram_group(malformed),Err(Error::ForeignSource));assert_eq!(input.len(),0);
         input.push_tram_group(group).unwrap();assert_eq!(input.push_tram_group(group),Err(Error::ForeignSource));assert_eq!(input.len(),3);
-        let run=|speed:f64|{
+        let run=|speed:f64, gap:f64|{
             let mut input=Inputs::default();input.push_tram_group(group.map(|mut row|{row.velocity=[speed,0.,0.];row})).unwrap();
             let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
-            let car=sop_core::driving::Car::new(0.,0.,0.);let d=car.dimensions();let x=sop_core::trams::STEP+sop_core::trams::SECTION/2.+d.length/2.-0.1;
+            let car=sop_core::driving::Car::new(0.,0.,0.);let d=car.dimensions();let x=sop_core::trams::STEP+sop_core::trams::SECTION/2.+d.length/2.+gap;
             let(body,collider)=b.world.insert(RigidBodyBuilder::dynamic().translation(Vector::new(x,1.4,0.)),ColliderBuilder::cuboid(d.length/2.,d.height/2.,d.width/2.).mass(car.mass()));
             proxies.before(&mut b,&input).unwrap();let v=b.world.bodies[body].linvel();let w=b.world.bodies[body].angvel();b.step();proxies.restore_frozen_sources(&mut b).unwrap();proxies.after(&b,collider,v,w).unwrap();
             for slot in proxies.slots.iter().flatten(){assert_eq!(b.world.bodies[slot.body.body].position(),&slot.source.pose());assert_eq!(b.world.bodies[slot.body.body].linvel().x,speed);assert_eq!(b.world.colliders[slot.body.collider].position(),&(slot.source.pose()* *b.world.colliders[slot.body.collider].position_wrt_parent().unwrap()));}
             let hit=proxies.contacts().copied().max_by(|a,b|a.closing_speed.total_cmp(&b.closing_speed));
             if let Some(hit)=hit{assert!(matches!(hit.key,Key::Tram(key)if key.id()==full_id&&key.epoch()==7&&key.part()==2));}assert!(b.finite());
-            (b.world.bodies[body].linvel().x,hit)
+            let touch=proxies.tram_overlap(&b,collider,7,full_id);
+            assert!(proxies.tram_overlap(&b,collider,8,full_id).is_none());
+            assert!(proxies.tram_overlap(&b,collider,7,sop_core::trams::TramId(17)).is_none());
+            (b.world.bodies[body].linvel().x,hit,touch)
         };
-        let(moving,hit)=run(10.);let hit=hit.expect("actual moving tram must emit its solved normal receipt");let(stationary,_)=run(0.);
+        let(moving,hit,_)=run(10.,-0.1);let hit=hit.expect("actual moving tram must emit its solved normal receipt");
+        let(stationary,_,touch)=run(0.,-0.1);
+        let touch=touch.expect("stationary solver overlap");
+        assert!(!touch.impulse && touch.hit==0. && touch.normal[0]>0.99);
+        assert!(run(-1.,-0.1).2.is_some());
+        assert!(run(0.,0.001).2.is_none());
+        assert!(run(0.,0.5).2.is_none());
         assert!(hit.closing_speed>9.&&glam::DVec3::from_array(hit.impulse).length()>0.);assert!(moving>stationary+1.);
     }
     #[test]

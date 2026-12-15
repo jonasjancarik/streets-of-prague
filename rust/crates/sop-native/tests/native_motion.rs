@@ -1130,14 +1130,20 @@ fn only_actual_driven_tram_releases_report_at_the_transferred_body() {
         fn stamp(&self)->Result<(u64,u64),Error>{Ok((7,1))}
         fn covers(&self,epoch:u32,body:&TramBody)->bool{epoch==7&&body.key.id()==TramId(401)}
         fn contact(&self,_:u32,_:TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
-            matches!(car,Key::City(_)).then_some(sop_core::driving::body_contact::Contact{
+            (self.0>=0. && matches!(car,Key::City(_))).then_some(sop_core::driving::body_contact::Contact{
                 hit:self.0,point:[3.,0.],normal:[1.,0.],impulse:true
+            })
+        }
+        fn shove_overlap(&self,_:u32,_:TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
+            (self.0 == -1. && matches!(car,Key::City(_))).then_some(sop_core::driving::body_contact::Contact{
+                hit:0.,point:[3.,0.],normal:[1.,0.],impulse:false
             })
         }
     }
     for (riding,driving,hit,shove) in [
         (false,false,5.,false),(true,false,5.,false),(true,true,0.9,false),
-        (true,true,1.,false),(true,true,0.,true),(true,true,9.,true)
+        (true,true,1.,false),(true,true,0.,true),(true,true,9.,true),
+        (true,true,-1.,true),(true,true,-1.,false),(true,true,-2.,true)
     ] {
         let (graph,_batch,_ids,mut traffic,id)=setup();
         let car=&mut traffic.vehicle_mut(id).unwrap().car;
@@ -1171,9 +1177,14 @@ fn only_actual_driven_tram_releases_report_at_the_transferred_body() {
                 assert_eq!(at,before);
                 count+=1;Ok(())
             }).unwrap();
-        assert_eq!(effect.0,hit>=1.||shove);
+        assert_eq!(effect.0,hit>=1.||(shove&&hit>=-1.));
         assert_eq!(count,usize::from(effect.0&&driving&&riding));
-        assert_eq!(motion.tram_events().len(),usize::from(effect.0&&hit>0.));
+        assert_eq!(motion.tram_events().len(),usize::from(effect.0));
+        if let Some(event)=motion.tram_events().first(){
+            assert_eq!(event.rigid_shove,shove);
+            assert_eq!(event.contact.hit,hit.max(0.));
+            if hit<0. {assert!(!event.contact.impulse);}
+        }
     }
 }
 

@@ -47,6 +47,8 @@ pub trait RigidContacts {
     fn stamp(&self) -> Result<(u64, u64), Error>;
     fn covers(&self, epoch: u32, body: &TramBody) -> bool;
     fn contact(&self, epoch: u32, id: TramId, car: Key) -> Option<body_contact::Contact>;
+    /// Strict penetration from the same solve, for a requested shove only.
+    fn shove_overlap(&self, _epoch:u32, _id:TramId, _car:Key)->Option<body_contact::Contact>{None}
 }
 #[derive(Clone, Copy)]
 pub struct Frame<'a> {
@@ -367,6 +369,7 @@ impl NativeMotion {
             }
             return Ok(());
         }
+        let shove = t.shove[..t.shove_count].contains(&Some(car_key(key)));
         let rigid_contact = if let Some(motion) = car.external_motion {
             let rigid = frame.rigid.ok_or(Error::Provider)?;
             let stamp=rigid.stamp()?;
@@ -374,7 +377,9 @@ impl NativeMotion {
                 tracing::error!(?key,tram=?t.key.id(),?stamp,car_owner=motion.owner,car_sequence=motion.sequence,epoch=frame.epoch,"tram car receipt phase mismatch");
                 return Err(Error::Sequence);
             }
-            let contact=rigid.contact(frame.epoch,t.key.id(),key);
+            let contact=rigid.contact(frame.epoch,t.key.id(),key).or_else(|| {
+                if shove {rigid.shove_overlap(frame.epoch,t.key.id(),key)} else {None}
+            });
             // Source's 22m near query is broadphase only. Neither its circles
             // nor the sole rigid solve found contact: no rail body is needed
             // for this unrelated candidate. Actual Source or solved contacts
@@ -398,7 +403,6 @@ impl NativeMotion {
         };
         let loose = city.and_then(|id| self.index(id));
         let is_traffic = host.body(key).is_none() && loose.is_none();
-        let shove = t.shove[..t.shove_count].contains(&Some(car_key(key)));
         let d = (car.x - t.point[0]).hypot(car.y - t.point[1]);
         let closing = ((t.velocity[0] - car.vx) * (car.x - t.point[0])
             + (t.velocity[1] - car.vy) * (car.y - t.point[1]))
@@ -498,7 +502,9 @@ impl NativeMotion {
             car.tip_cycle(car.x - contact.point[0], car.y - contact.point[1])
                 .map_err(|_| Error::Provider)?;
         }
-        let rigid_shove = rigid_contact.is_some() && contact.hit > 0. && shove;
+        // car.ts collideBodies returns a truthy 0.001 for separating
+        // penetration. Preserve the shove decision and actual measured speed.
+        let rigid_shove = rigid_contact.is_some() && shove;
         if contact.hit > 0. && shove && rigid_contact.is_none() {
             let ang = t.parts[2].angle;
             let right = [ang.sin(), -ang.cos()];
@@ -509,7 +515,7 @@ impl NativeMotion {
             }
         }
         let mass = 30000f64.max(car.mass());
-        if contact.hit > 0. {
+        if contact.hit > 0. || rigid_shove {
             self.tram_events.push(Contact {
                 tram: t.key.clone(),
                 car: key,

@@ -5281,6 +5281,7 @@ impl App {
                 if hit.controlled_hit>6.{self.camera_shake=(self.camera_shake+hit.controlled_hit*0.04).min(1.2);self.haptics.crash(hit.controlled_hit,self.audio_preferences.haptics(),&mut self.pad_device);}
             }
             if receipt.updated{for hit in motion.tram_events(){
+                if hit.contact.hit==0. {continue;} // stationary shove carries no crash
                 if hit.controlled&&hit.contact.hit>6.{self.camera_shake=(self.camera_shake+hit.contact.hit*0.04).min(1.2);self.haptics.crash(hit.contact.hit,self.audio_preferences.haptics(),&mut self.pad_device);}
                 if let Some(sound)=&mut self.sound{let l=native_player_air_main::listener(&self.player_air,bodies.game(),self.camera,foreground_key);let car=match hit.car{native_motion::Key::Foreground=>hatch_key,native_motion::Key::City(id)=>id.encoded()};sound.crash(audio::CrashInput{a:car,b:None,speed:hit.contact.hit,kind:audio::CrashKind::Tram,x:hit.contact.point[0],y:hit.contact.point[1],mass:hit.mass},audio::CrashListener{x:l.x,y:l.y,occupied:l.occupied.map(|c|c.key),right:l.right});}
             }}

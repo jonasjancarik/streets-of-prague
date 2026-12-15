@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R531 Tram contact at rest (15 Dec 2026)
+
+The TypeScript car and tram callers keep the requested 1.2 m/s lateral shove on stationary or separating penetration. Native lost that decision when Rapier reported zero closing speed or no normal impulse. A requested shove now consults the sealed three-part contact pair for strict overlap when the impulse record is absent. It keeps the actual measured speed and changes velocity on the same body without a second solve or crash sound.
+
+Five TypeScript cases, production 15T contact and separation, Újezd loose bicycle and takeover, three host release/coverage checks and native/wasm strict checks passed. The first bicycle assertion incorrectly compared the chassis origin with the centre of mass. Both Rapier velocities now have independent assertions alongside the pose, wheel and sequence checks. The R520 shift timeout remains open. Its endpoint alone cannot establish cause.
+
 ## R530 Street startup and material mips (15 Dec 2026)
 
 The native device now shares its linear and sRGB mip programs across material uploads. Each upload keeps its own buffers and the device rebuild creates fresh programs. Local cold startup decodes fence atlases and standing trees alongside GPU work when the measured remainder of the existing materials reservation covers their 64 MiB envelope. Wood uses its prepaid worker. Retained and serial paths remain available.

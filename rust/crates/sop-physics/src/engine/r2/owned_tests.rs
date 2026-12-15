@@ -617,7 +617,147 @@ fn ridden_vehicle_home(car:Car){ridden_vehicle_home_impl(car,false);}
 fn real_home_two_city_controls_exchange_without_recreating_bodies(){
     ridden_vehicle_home_impl(Car::new(1.8,-184.,std::f64::consts::FRAC_PI_2),true);
 }
-fn ridden_vehicle_home_impl(car:Car,exchange:bool){
+#[test]
+#[ignore = "requires the production tram bank and Ujezd tile"]
+fn tram_shove_reads_back_loose_bicycle_in_the_same_step() {
+    use crate::native_physics::{driver::Intent, ridden};
+    use sop_core::trams::{SECTION, STEP, TramId};
+    let (mut scene, tile, _) = ridden_home_scene();
+    let budget = GraphBudget::new(Default::default());
+    let ids = CityIds::new(&budget, 4).unwrap();
+    let mut hatch = Car::new(1., -179., std::f64::consts::FRAC_PI_2);
+    let mut hs = Support::default();
+    hs.track(&*tile.world, hatch.x, hatch.y);
+    let mut bs = Support::default();
+    bs.track(&*tile.world, 1.8, -184.);
+    let car = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, 1.8, -184., 0.).unwrap();
+    let mut bike = CityVehicle::from_restored_cycle(&budget, &ids, car, bs, "#12AbEF").unwrap();
+    bike.publish_source_loose().unwrap();
+    let id = bike.id();
+    let trees = Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());
+    let hm = pose(&hatch, &hs, &tile.world);
+    let bm = pose(&bike.car, &bike.support, &tile.world);
+    let public = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let bank = std::env::var_os("SOP_NATIVE_TRAM_BANK").unwrap();
+    let models = sop_world::models::tram_service::PreparedTrams::decode(
+        &std::fs::read(bank).unwrap(),
+        &std::fs::read(public.join("trams.glb")).unwrap(),
+        &std::fs::read(public.join("car-drivers.glb")).unwrap(),
+    )
+    .unwrap();
+    let model = &models.metadata.kinds[0];
+    let bottom = model
+        .sections
+        .iter()
+        .map(|s| s.layout["bottom"].as_f64().unwrap())
+        .fold(f64::INFINITY, f64::min);
+    let roof = model
+        .sections
+        .iter()
+        .map(|s| s.layout["roof"].as_f64().unwrap())
+        .fold(f64::NEG_INFINITY, f64::max);
+    let tid = TramId(445);
+    let nose = bike.car.x - bike.car.dimensions().length / 2. + 0.10;
+    let mut input = Inputs::default();
+    input
+        .push_tram_group(std::array::from_fn(|part| actors::Snapshot {
+            key: actors::Key::Tram(actors::TramKey::for_prepared_actor(1, tid, part).unwrap()),
+            primitive: actors::Primitive::Box {
+                half: [SECTION / 2., (roof - bottom) / 2., 1.25],
+                offset: [0., (roof + bottom) / 2., 0.],
+            },
+            matrix: glam::DMat4::from_translation(glam::dvec3(
+                nose - SECTION / 2. - (2 - part) as f64 * STEP,
+                bm[3][1],
+                bm[3][2],
+            ))
+            .to_cols_array_2d(),
+            velocity: [0.; 3],
+            angular_velocity: [0.; 3],
+            mass: 0.,
+        }))
+        .unwrap();
+    let intent = Some(Intent::SourceLoose);
+    let mut prepared = ridden::empty_prepared();
+    prepared[0] = Some(ridden::Prepared {
+        vehicle: &bike,
+        matrix: bm,
+        intent,
+    });
+    scene.set_r2_ridden_footprints(&prepared).unwrap();
+    assert_eq!(
+        scene
+            .prepare_r2_trunks_ridden(1, Some(&trees), &hatch, hm, &input, None, &prepared)
+            .unwrap(),
+        None
+    );
+    scene.prepare_r2(1, &hatch, hm, &input).unwrap();
+    scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
+    let h = scene
+        .r2
+        .as_ref()
+        .unwrap()
+        .riders
+        .slots
+        .iter()
+        .flatten()
+        .next()
+        .unwrap()
+        .bike
+        .body();
+    let mut bodies = ridden::empty_inputs();
+    bodies[0] = Some(ridden::Input {
+        vehicle: &mut bike,
+        matrix: bm,
+        intent,
+    });
+    scene
+        .run_r2_pair_ridden(
+            1,
+            &mut hatch,
+            None,
+            None,
+            &input,
+            Default::default(),
+            &mut bodies,
+        )
+        .unwrap();
+    assert!(scene.r2_tram_overlap(1, tid, Some(id)).is_some());
+    assert!(scene.r2_tram_overlap(1, tid, None).is_none());
+    let p = *scene.backend.world.bodies[h].position();
+    let prior = bike.car.external_motion.unwrap();
+    // Bike::readback publishes velocity at the chassis origin. Angular
+    // motion makes it different from the linear velocity at centre of mass.
+    let com = scene.backend.world.bodies[h].linvel();
+    let delta = 1.2 + prior.linear_velocity[1];
+    assert!(delta > 0.);
+    for _ in 0..2 {
+        scene
+            .r2_tram_shove(Some(id), &mut bike.car, [0., -1.])
+            .unwrap();
+        let body = &scene.backend.world.bodies[h];
+        let motion = bike.car.external_motion.unwrap();
+        assert_eq!(body.position(), &p);
+        assert_eq!(scene.steps(), 1);
+        assert_eq!(motion.sequence, prior.sequence);
+        assert_eq!(motion.wheel_rotation, prior.wheel_rotation);
+        let v = body.velocity_at_point(p.translation);
+        assert!((body.linvel().z - com.z - delta).abs() < 1e-10);
+        assert!((v.z - 1.2).abs() < 1e-10);
+        assert!((motion.linear_velocity[1] + v.z).abs() < 1e-10);
+        assert!((bike.car.vy + v.z).abs() < 1e-10);
+    }
+    scene.take_r2_prop_impacts(1).unwrap();
+    scene.take_r2_npc_prop_impacts(1).unwrap();
+    scene.acknowledge_r2(1).unwrap();
+    assert!(scene.r2_tram_overlap(1, tid, Some(id)).is_none());
+    assert!(
+        scene
+            .r2_tram_shove(Some(id), &mut bike.car, [0., -1.])
+            .is_err()
+    );
+}
+fn ridden_home_scene()->(Scene,sop_world::tile_job::PreparedTile,Ticket){
     let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
@@ -626,6 +766,10 @@ fn ridden_vehicle_home_impl(car:Car,exchange:bool){
     let mut scene=Scene::new(1,map,assets,Limits{shape_bytes:63*1024*1024,..Default::default()}).unwrap();
     let ticket=Ticket{tile:TileId(2,1),generation:1};scene.expect(1,ticket).unwrap();
     scene.install(1,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
+    (scene,tile,ticket)
+}
+fn ridden_vehicle_home_impl(car:Car,exchange:bool){
+    let (mut scene,tile,ticket)=ridden_home_scene();
     let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,4).unwrap();
     let mut hatch=Car::new(1.,-179.,std::f64::consts::FRAC_PI_2);let mut hs=Support::default();hs.track(&*tile.world,hatch.x,hatch.y);
     let mut bs=Support::default();bs.track(&*tile.world,1.8,-184.);
