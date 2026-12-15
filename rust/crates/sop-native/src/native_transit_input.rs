@@ -100,6 +100,14 @@ pub fn wait_movement(game: &sop_core::play::Game, input: sop_core::driving::Cont
     }
 }
 
+/// main.ts StopBoard.update uses the walker's location even on a bus,
+/// taxi, boat or funicular. A passenger may pass a sign without gaining
+/// any right to interact with it. Keep the input gate separate.
+pub(super) fn sample_board(game: &sop_core::play::Game, tram: bool, aircraft: bool) -> bool {
+    !tram && !game.driving && !aircraft && game.walker.flight.is_none()
+        && game.walker_support.level != Some(sop_core::support::ROOFTOP)
+}
+
 impl crate::App {
     pub(super) fn transit_on_foot(&self) -> bool {
         !self.game.driving && !self.player_air.active() && !self.tram_service.active()
@@ -314,6 +322,22 @@ mod tests {
 
     fn wait_scale(previous: f64, dt: f64, eta: Option<f64>, coming: bool, held: bool, movement: f64) -> f64 {
         wait_frame(previous, dt, eta, coming, held, movement).0
+    }
+
+    #[test]
+    fn board_sampling_follows_the_walker_without_requiring_a_foot_prompt() {
+        let mut game = sop_core::play::Game::default();
+        for driving in [false, true] {
+            game.driving = driving;
+            for tram in [false, true] {
+                for aircraft in [false, true] {
+                    assert_eq!(sample_board(&game, tram, aircraft), !(driving || tram || aircraft));
+                }
+            }
+        }
+        game.walker_support.level = Some(sop_core::support::ROOFTOP);
+        game.driving = false;
+        assert!(!sample_board(&game, false, false));
     }
 
     #[test]

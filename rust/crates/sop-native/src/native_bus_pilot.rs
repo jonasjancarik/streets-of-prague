@@ -150,20 +150,7 @@ impl State {
         let dispatch = self.pilot.as_mut().unwrap();
         let service = &self.assets.service;
         if dispatch.sequence != Some(life.sequence()) {
-            let platform = self
-                .board
-                .selected
-                .and_then(|sign| stops?.stops.get(sign))
-                .and_then(|s| s.lines.first())
-                .and_then(|c| {
-                    service
-                        .lines
-                        .get(c.line)?
-                        .stops
-                        .get(c.halt)?
-                        .platform
-                        .as_deref()
-                });
+            let platform = self.board.pilot_platform(stops, &service.lines);
             dispatch.pilot.begin(
                 life.clock(),
                 |owner| {

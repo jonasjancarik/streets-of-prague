@@ -5577,7 +5577,9 @@ impl App {
                     avoid: &mut dyn FnMut(f64,f64)->bool, protected: usize,
                     phase: Option<(&native_traffic::CityLife, [f64; 2])>| {
                     let result = if let Some((life, centre)) = phase {
-                        bus.dispatch(life, centre, self.departures.prepared.as_ref().map(|p| &p.stops),
+                        let stops = if bodies.game().driving || self.player_air.active() { None }
+                            else { self.departures.prepared.as_ref().map(|p| &p.stops) };
+                        bus.dispatch(life, centre, stops,
                             t, &stream.navigation, &stream.coverage, &world, &gpu.renderer, rng, avoid, protected)
                     } else {
                         bus.refill(t, &stream.navigation, &stream.coverage, &world, &gpu.renderer,

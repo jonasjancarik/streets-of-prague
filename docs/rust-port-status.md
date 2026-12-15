@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R586 Retain the Source bus sign through board changes and gate scheduled pickup while driving (15 Dec 2026)
+
+Separated StopBoard sampling from boarding input. Native reads the walker position before passenger alighting and samples signs on bus and other non-tram rides. The scheduled pilot now uses the last BusStops.at result across tram priority and suppresses it immediately in a car or aircraft. This follows main.ts board.update and the separate lifeT busStop caller. No extra sign lookup or actor authority.
+
+The Hájová catalogue/116-lane test for trip 227_111_260615 exercised an upstream retry through a hidden board, cancellation on a new lookup 16 m away and vehicle suppression using a test-only placed sign. 31 focused native checks and strict native/Wasm checks passed. Live placement, scheduled boarding and dispatch under streaming are open. The ordinary waiting bus path still queries roads around the walker and needs the Source line-point search and distance bounds.
+
 ## R585 Apply Source sunlight to tile rows and standing seams (15 Dec 2026)
 
 Port src/webgpu/buildings.ts row relief, seam light and shadow, near tile variation and distant mean to shared roof materials. Survey landmarks now use Source staggered clay/slate selection with the linear palette, excluding plain and custom surfaces. Preserve coverage, cutaway, weather, noise bindings and detail switches. Ten shader/renderer checks, strict native/wasm and real DX12 readback of 16 relief, seam and finite orientation values passed. Preserve R474 equipment and shell evidence. Reopen pitched appearance for normal overhead, Eye, weather and device recovery on the next player. No new qualification.

@@ -27,7 +27,7 @@ fn hajova_real_trip_uses_graph_lane_and_matches_platform_across_clock_seek() {
         &|| false,
     )
     .unwrap();
-    let stops = Stops::prepare(&service.routes);
+    let mut stops = Stops::prepare(&service.routes);
     let catalogue = service.routes.pilot.as_ref().unwrap();
     let trip = &catalogue.trips()[0];
     assert_eq!(trip.id, "227_111_260615");
@@ -37,6 +37,8 @@ fn hajova_real_trip_uses_graph_lane_and_matches_platform_across_clock_seek() {
         .iter()
         .position(|s| s.platform.as_deref() == Some(halt.platform.as_str()))
         .unwrap();
+    // Board-only fixture. Supply the sign as placed, without certifying placement.
+    stops.stops[sign].placed = true;
     let at = &stops.stops[sign];
     let mut pilot = Pilot::new(catalogue);
     let now = halt.arrival;
@@ -93,6 +95,32 @@ fn hajova_real_trip_uses_graph_lane_and_matches_platform_across_clock_seek() {
     pilot.resolve(Some((id, run.along))).unwrap();
     assert_eq!(ids.available(), 1023);
     let mut board = board::Board::new();
+    // A tram temporarily takes over the HUD. The next life callback still
+    // needs the upstream retry for the player's bus platform. Driving gates
+    // the same sign immediately, even before the next 250 ms sample.
+    for (eligible, point, retained) in [
+        (true, [at.x, at.y], true),
+        (false, [at.x, at.y], true),
+        (true, [at.x + 16., at.y], false),
+    ] {
+        board.update(0.25, point, eligible, &stops, &service.lines, &traffic,
+            &|actor| (actor == id).then_some(route), now,
+            &|actor| (actor == id).then_some((offer.schedule, trip))).unwrap();
+        assert_eq!(board.selected, (eligible && retained).then_some(sign));
+        assert_eq!(board.pilot_platform(None, &service.lines), None);
+        let platform = board.pilot_platform(Some(&stops), &service.lines);
+        assert_eq!(platform, retained.then_some(halt.platform.as_str()));
+        let mut probe = Pilot::<u32>::new(catalogue);
+        probe.begin(now, |_| panic!(), |x, y| (x - at.x).hypot(y - at.y) < 330., platform).unwrap();
+        let initial = probe.next_request().unwrap();
+        assert_eq!(initial.schedule.key, offer.schedule.key);
+        probe.resolve(None).unwrap();
+        let retry = probe.next_request().filter(|q| q.schedule.key == initial.schedule.key);
+        assert_eq!(retry.is_some(), retained);
+        if let Some(q) = retry {
+            assert!(q.along < initial.along);
+        }
+    }
     while pilot.next_request().is_some() {
         pilot.resolve(None).unwrap();
     }

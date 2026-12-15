@@ -37,6 +37,18 @@ impl Board {
             spots: Vec::with_capacity(8192),
         }
     }
+    // Source main.ts lifeT reads busStop, not the HUD's currently visible
+    // board. Tram priority suppresses BusStops.at without losing the sign.
+    // The host withholds stops immediately in a car or aircraft.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn pilot_platform<'a>(
+        &self,
+        stops: Option<&Stops>,
+        lines: &'a [Arc<Line>],
+    ) -> Option<&'a str> {
+        let call = stops?.stops.get(self.keep?)?.lines.first()?;
+        lines.get(call.line)?.stops.get(call.halt)?.platform.as_deref()
+    }
     fn send_due(&mut self) -> bool {
         self.send_left -= BoardClock::PERIOD;
         if self.send_left > 0. || self.due.iter().any(|d| d.mine) {

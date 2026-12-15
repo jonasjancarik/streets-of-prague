@@ -395,15 +395,53 @@ impl App {
         }
         Ok(())
     }
-    /// Source board update/send/watch BEFORE scale selection, once per real frame.
+    // Source samples both kinds of stop before BusRide.watch can cause
+    // alighting. Only the tram board can suppress a bus sign on that sample.
+    pub(super) fn bus_board_frame(&mut self, dt: f64, at: [f64; 2], eligible: bool) -> Result<()> {
+        let (Some(owner), Some(traffic), Some(stream), Some(mvp), Some(gpu)) = (
+            &mut self.bus_service.owner,
+            &mut self.city_traffic,
+            &self.streaming,
+            &self.mvp,
+            &self.gpu,
+        ) else {
+            return Ok(());
+        };
+        let world = GroundView::new(&mvp.world, Some(stream));
+        if let Some(prepared) = &self.departures.prepared {
+            let send = owner.update_board(
+                dt,
+                at,
+                eligible,
+                self.progress.clock.t,
+                &prepared.stops,
+                traffic,
+            )?;
+            if send && owner.can_select(&gpu.renderer) {
+                let edges =
+                    stream
+                        .navigation
+                        .traffic_edges(&stream.coverage, at, &mut self.city_nearby)?;
+                let radius = self.overhead_zoom.offscreen_radius(
+                    self.camera.context("bus waiting camera")?.fov,
+                    self.window.as_ref().map_or(1., |w| {
+                        let s = w.inner_size();
+                        s.width.max(1) as f64 / s.height.max(1) as f64
+                    }),
+                )?;
+                let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,self.camera.unwrap(),radius);
+                crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,centre,radius,&mut||self.random.draw())?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn bus_begin_frame(
         &mut self,
         real_dt: f64,
-        tram_priority: bool,
         ahead:&mut crate::streaming::PassengerAhead,
     ) -> Result<Option<sop_core::trams::WorldSteps>> {
         let dt = if self.game.paused { 0. } else { real_dt };
-        let was_active = self.bus_service.active();
         let mut service_lost=false;
         let leave = if let (Some(owner), Some(traffic)) =
             (&mut self.bus_service.owner, &self.city_traffic)
@@ -430,43 +468,12 @@ impl App {
             self.bus_alight()?;
             if service_lost&&!self.bus_service.active(){self.ticket_notice.bus_lost(self.pause_menu.status().language);}
         }
-        let eligible = !was_active && !tram_priority && self.platform_eligible();
-        let (Some(owner), Some(traffic), Some(stream), Some(mvp), Some(gpu)) = (
-            &mut self.bus_service.owner,
-            &mut self.city_traffic,
-            &self.streaming,
-            &self.mvp,
-            &self.gpu,
+        let (Some(owner), Some(traffic), Some(stream), Some(mvp)) = (
+            &mut self.bus_service.owner, &self.city_traffic, &self.streaming, &self.mvp,
         ) else {
             return Ok(None);
         };
         let world = GroundView::new(&mvp.world, Some(stream));
-        if let Some(prepared) = &self.departures.prepared {
-            let send = owner.update_board(
-                dt,
-                [self.game.walker.x, self.game.walker.y],
-                eligible,
-                self.progress.clock.t,
-                &prepared.stops,
-                traffic,
-            )?;
-            if send && owner.can_select(&gpu.renderer) {
-                let at = [self.game.walker.x, self.game.walker.y];
-                let edges =
-                    stream
-                        .navigation
-                        .traffic_edges(&stream.coverage, at, &mut self.city_nearby)?;
-                let radius = self.overhead_zoom.offscreen_radius(
-                    self.camera.context("bus waiting camera")?.fov,
-                    self.window.as_ref().map_or(1., |w| {
-                        let s = w.inner_size();
-                        s.width.max(1) as f64 / s.height.max(1) as f64
-                    }),
-                )?;
-                let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,self.camera.unwrap(),radius);
-                crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,centre,radius,&mut||self.random.draw())?;
-            }
-        }
         self.bus_service.pid.update(dt);
         if !owner.active() {
             return Ok(None);
