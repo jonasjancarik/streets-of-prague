@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R537 Immediate recovery after falls and street contacts (15 Dec 2026)
+
+The native walker now interrupts jobs and offers at fatal impact on landings, controlled exits, cycle falls and city walker contacts. The tram exit and ordinary exit paths share the live recovery handler. The borrowed city tail uses the same owners and session stream before its death knock and debt reset. Nine focused checks including real hospital data, 36 player ownership and throw tests and strict native checks passed. Integrated active-job failure and restore are pending. Fire and arrest callbacks are separate paths.
+
 ## R536 Ticket and inspection controls (15 Dec 2026)
 
 Tram, bus, ferry and funicular fares now share Source B and 1–4 dispatch. During an inspection the tram no longer leaks fare digits to camera shortcuts. Native pointers can buy via visible fares or pay via the B label, including the Metro street notice. A matching release, live owner, current layout and full price are required. The first implementation exceeded the 256-byte pointer budget, so mutually exclusive street and fare controls now share storage. Strict native and 34 focused checks passed including real Praha Metro and tram publication. Integrated pointer spending, expiry and genuine inspector encounters remain open.

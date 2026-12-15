@@ -1,9 +1,7 @@
 //! Source main.ts getOff(true) -> fallOut. Read the actual cab speed and
 //! middle-section angle before leaving. Apply only after landing is committed.
-use anyhow::{Context as _, Result, ensure};
-use sop_app::recovery::{
-    Action, Capabilities, Context, HospitalTarget, RecoveryEffects, RecoveryState, TeleportOutcome,
-};
+use anyhow::{Result,ensure};
+use sop_app::recovery::{Context,Capabilities};
 
 pub(super) struct Fall {
     velocity: [f64; 2],
@@ -28,74 +26,12 @@ impl Fall {
         game.walker.knock(self.velocity[0], self.velocity[1]);
     }
 
-    pub(super) fn preflight(&self, app: &crate::App) -> Result<(Context, Capabilities)> {
-        let context = Context {
-            mission: app.missions.as_ref().is_some_and(|m| m.snapshot().state != sop_core::taxi_mission::State::Idle),
-            inspector: app.police.inspector.is_some(),
-            police: app.police.owner.is_some(),
-            car: app.game.driving,
-            arrest: app.police.active(),
-            bus: app.bus_service.active(),
-            boat: app.boats.active(),
-            funicular: app.funicular.active(),
-            ferry: app.ferries.active(),
-            helicopter: None,
-        };
-        let caps = Capabilities { mission: true, inspector: true, police: true, ..Default::default() };
-        ensure!(!app.player_air.active() && context.qualify(caps).is_ok(), "conflicting tram exit owner");
-        Ok((context, caps))
-    }
-
     pub(super) fn apply(self, app: &mut crate::App, (context,caps): (Context,Capabilities)) -> Result<()> {
         ensure!(!app.tram_service.active(), "tram must release rider before fall");
         self.knock(&mut app.game);
-        let mut state = app.recovery.state;
-        let result = state.hurt_owner(&mut Effects(app), |e| &mut e.0.progress.health, self.points, context, caps);
-        app.recovery.state = state;
-        result?;
+        crate::native_foot_injury::apply(app,self.points,(context,caps))?;
         app.camera_shake = app.camera_shake.max(0.6);
         Ok(())
-    }
-}
-
-struct Effects<'a>(&'a mut crate::App);
-impl RecoveryEffects for Effects<'_> {
-    type Error = anyhow::Error;
-    fn random(&mut self) -> f64 {
-        self.0.random.draw()
-    }
-    fn emit(&mut self, action: Action, _: RecoveryState) -> Result<()> {
-        let app = &mut *self.0;
-        match action {
-            Action::MissionWasted { active: true } => {
-                app.mission_action(crate::native_mission_host::Action::Interrupted(true))?;
-            }
-            Action::Knock { east, north } => app.game.walker.knock(east, north),
-            Action::Down(t) => app.game.walker.down = t,
-            Action::ResetInspector { active: true } => {
-                app.police.inspector.as_mut().context("missing tram inspector")?.wasted();
-            }
-            Action::PoliceForgive { live: true } => {
-                app.police.owner.as_mut().context("missing tram police")?.wanted.forgive();
-            }
-            Action::IncrementWasted => {
-                app.recovery.wasted = app.recovery.wasted.checked_add(1).context("wasted count exhausted")?;
-                app.police.wasted_seen = Some(app.recovery.wasted);
-            }
-            Action::TelemetryKilled => {
-                app.recovery.killed_events = app.recovery.killed_events.checked_add(1).context("killed count exhausted")?;
-            }
-            // Inspector.wasted already cleared the debt. The native walker and
-            // wasted banner are published from the committed game/recovery state.
-            Action::MissionWasted { active: false } | Action::ClearBoat { active: false }
-            | Action::ResetInspector { active: false } | Action::PoliceForgive { live: false }
-            | Action::ClearInspectorOwed | Action::ShowWalker | Action::ShowWastedBanner => {}
-            _ => anyhow::bail!("unexpected activity during tram exit: {action:?}"),
-        }
-        Ok(())
-    }
-    fn teleport(&mut self, _: HospitalTarget, _: RecoveryState) -> Result<TeleportOutcome> {
-        anyhow::bail!("hospital transfer belongs to the later recovery tick")
     }
 }
 

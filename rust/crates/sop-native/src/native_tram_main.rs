@@ -730,7 +730,7 @@ impl App {
         }
         let actor = owner.ride.actual(&owner.service)?;
         let fall = native_tram_exit::Fall::prepare(manual_exit && owner.driving(), actor.speed, exit.angle)?
-            .map(|hit| hit.preflight(self).map(|admission| (hit, admission))).transpose()?;
+            .map(|hit| crate::native_foot_injury::preflight(self).map(|admission| (hit, admission))).transpose()?;
         let landing = native_tram_service::Landing {
             tram: actor.id,
             route: actor.line,

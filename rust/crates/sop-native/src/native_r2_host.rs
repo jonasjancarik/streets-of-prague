@@ -798,8 +798,7 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
         )?;
         app.r2_person_stamp = Some(stamp);
         if hurt > 0. {
-            app.recovery
-                .hurt(&mut app.game, &mut app.progress, &mut app.random, hurt)?;
+            app.hurt_on_foot(hurt)?;
             app.camera_shake=app.camera_shake.max(0.6);
         }
     }

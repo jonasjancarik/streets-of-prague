@@ -350,6 +350,7 @@ mod native_interaction;
 mod native_passenger_hud;
 mod native_tram_driver_main;
 mod native_tram_exit;
+mod native_foot_injury;
 mod native_bus_assets;
 mod native_bus_board;
 mod native_bus_captions;
@@ -1601,12 +1602,7 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("cabin interaction: {e:?}"))?;
             if let native_player_vehicle::CabinAction::ImmediateExit(outcome) = action {
                 if outcome.hurt_points > 0. {
-                    self.recovery.hurt(
-                        &mut self.game,
-                        &mut self.progress,
-                        &mut self.random,
-                        outcome.hurt_points,
-                    )?;
+                    self.hurt_on_foot(outcome.hurt_points)?;
                 }
                 self.camera_shake = self.camera_shake.max(outcome.shake);
                 outcome.after_hurt(&mut self.game);
@@ -1824,12 +1820,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("cycle exit: {e:?}"))?;
         native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
         if outcome.hurt_points > 0. {
-            self.recovery.hurt(
-                &mut self.game,
-                &mut self.progress,
-                &mut self.random,
-                outcome.hurt_points,
-            )?;
+            self.hurt_on_foot(outcome.hurt_points)?;
         }
         self.camera_shake = self.camera_shake.max(outcome.shake);
         outcome.after_hurt(&mut self.game);
@@ -4041,20 +4032,15 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("cycle fall: {e:?}"))?;
             native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
             if outcome.hurt_points > 0. {
-                self.recovery.hurt(
-                    &mut self.game,
-                    &mut self.progress,
-                    &mut self.random,
-                    outcome.hurt_points,
-                )?;
+                self.hurt_on_foot(outcome.hurt_points)?;
             }
             self.camera_shake = self.camera_shake.max(outcome.shake);
             outcome.after_hurt(&mut self.game);
             self.controlled_appearance = None;
             self.foreground_bodies = None;
         }
-        self.recovery
-            .landing(&mut self.game, &mut self.progress, &mut self.random)?;
+        self.hurt_on_foot(self.game.player_outcomes.hurt_points)?;
+        let world=GroundView::new(&mvp.world,self.streaming.as_ref());
         let w = &self.game.walker;
         let metres = (w.x - foot_before[0]).hypot(w.y - foot_before[1]);
         if let Some(contact) =
@@ -5317,7 +5303,7 @@ impl App {
         }
         // Crash listeners observe the mounted actor above. Only now publish the
         // source throw transition, returning that same body to the loose owner.
-        if !fires_resume&&!population_resume&&self.player_vehicle.contact_throw_required(&self.game) {
+        let thrown=if !fires_resume&&!population_resume&&self.player_vehicle.contact_throw_required(&self.game) {
             let outcome = self
                 .player_vehicle
                 .quick_exit(
@@ -5328,16 +5314,55 @@ impl App {
                 )
                 .map_err(|e| anyhow::anyhow!("cycle contact throw: {e:?}"))?;
             native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
-            if outcome.hurt_points > 0. {
-                self.recovery.hurt(
-                    &mut self.game,
-                    &mut self.progress,
-                    &mut self.random,
-                    outcome.hurt_points,
-                )?;
+            Some(outcome)
+        }else{None};
+        let arrest_active=self.police.active();
+        let mut random = || self.random.draw();
+        let mut base_bodies=self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
+        let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
+        let mut hurt_walker = |points:f64,
+            bodies:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,
+            crowd:Option<&mut native_crowd::NativeCrowd>,traffic:&mut native_traffic::NativeTraffic,
+            motion:&mut native_motion::NativeMotion,physics:&mut native_physics_main::State,
+            inspector:Option<&mut native_police::inspector::Inspector>,draw:&mut dyn FnMut()->f64|->Result<()> {
+            let mission=self.missions.as_ref().is_some_and(|m|m.snapshot().state!=sop_core::taxi_mission::State::Idle);
+            let mut crowd=crowd;
+            native_foot_injury::contact(native_foot_injury::Contact{
+                recovery:&mut self.recovery,health:&mut self.progress.health,bodies,inspector,
+                wasted_seen:&mut self.police.wasted_seen,mission,arrest:arrest_active,
+            },points,draw,|bodies,draw|{
+                let figures=self.people_visuals.as_ref().map(|p|&p.assets.figures)
+                    .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures)).context("contact mission figures")?;
+                let physics=std::cell::RefCell::new(&mut *physics);
+                let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
+                let (mut jobs,retired,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),
+                    self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&physics,&job_offscreen);
+                let mode=native_mission_carry::mode(bodies.game());
+                let frame=native_mission_host::Frame {
+                    epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,
+                    crowd:crowd.as_deref_mut().context("contact mission crowd")?,bodies,traffic,motion,
+                    model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),
+                    places:self.mission_places.as_ref().context("contact mission places")?,
+                    wardrobe,random:draw,busy:false,handoff_blocked:false,allowed:true,
+                    parked:self.parking.live.as_deref_mut(),retired,retired_parked,
+                    tram:self.tram_service.mission(self.scene_epoch)?,placement:None,
+                    fire:jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs),
+                };
+                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),
+                    self.missions.as_mut().context("contact mission")?,
+                    self.mission_progress.as_mut().context("contact mission progress")?,frame,&mut self.progress.wallet,
+                    native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode},
+                    native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{
+                        navigation:&stream.navigation,coverage:&stream.coverage}})?;
+                Ok(())
+            })
+        };
+        if let Some(outcome)=thrown{
+            if outcome.hurt_points>0. {
+                hurt_walker(outcome.hurt_points,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),&mut random)?;
             }
             self.camera_shake = self.camera_shake.max(outcome.shake);
-            outcome.after_hurt(&mut self.game);
+            outcome.after_hurt(bodies.game_mut());
             self.controlled_appearance = None;
             self.foreground_bodies = None;
         }
@@ -5345,19 +5370,15 @@ impl App {
         if !fires_resume&&!population_resume&&self.options.rapier_r2 {
             let stamp=self.physics.r2_contacts_stamp()?;
             if self.r2_person_stamp!=Some(stamp){
-                let mut random=||self.random.draw();
-                let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),Some(traffic),&mut self.game,&mut random)?;
+                let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),Some(traffic),bodies.game_mut(),&mut random)?;
                 self.r2_person_stamp=Some(stamp);
                 if hurt>0.{
-                    self.recovery.hurt(&mut self.game,&mut self.progress,&mut self.random,hurt)?;
+                    hurt_walker(hurt,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),&mut random)?;
                     self.camera_shake=self.camera_shake.max(0.6);
                 }
             }
         }
-        let mut random = || self.random.draw();
         drop(subphase);
-        let mut base_bodies=self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
-        let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
         if !fires_resume&&!population_resume&&let Some((crowd, contacts)) = self.city_crowd.as_mut().zip(self.person_contacts.as_mut())
         {
             contacts.set_bus_passenger(self.bus_service.owner.as_ref().and_then(|o|o.ride.vehicle));
@@ -5381,14 +5402,7 @@ impl App {
             for event in contacts.events() {
                 match *event {
                     native_person_contacts::Event::PlayerHurt { points } => {
-                        let wasted=self.recovery.wasted;
-                        self.recovery.hurt_with_random(
-                            bodies.game_mut(),
-                            &mut self.progress,
-                            &mut random,
-                            points,
-                        )?;
-                        if self.recovery.wasted!=wasted && let Some(police)=bodies.police.as_mut(){police.wanted.forgive();if let Some(i)=&mut self.police.inspector{i.wasted();}}
+                        hurt_walker(points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),&mut random)?;
                     }
                     native_person_contacts::Event::Shake { amount } => self.camera_shake = amount,
                     native_person_contacts::Event::PersonCrash {

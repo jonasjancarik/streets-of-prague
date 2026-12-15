@@ -1,6 +1,6 @@
-//! Actual on-foot injury/recovery adapter. The current host admits no live
-//! missions/transit/responders. Their active contexts need separate handlers.
-use anyhow::{Result, bail};
+//! Health and hospital transitions. The isolated foreground path is also
+//! exercised by the player fixtures. Live exits use native_foot_injury.
+use anyhow::Result;
 use sop_app::{
     progress::Progress,
     recovery::{
@@ -158,6 +158,7 @@ impl Recovery {
         outcome.map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(ctl)
     }
+    #[cfg(test)]
     pub fn landing(
         &mut self,
         game: &mut Game,
@@ -169,10 +170,11 @@ impl Recovery {
             return Ok(());
         }
         if game.driving {
-            bail!("landing injury cannot come from an occupied car");
+            anyhow::bail!("landing injury cannot come from an occupied car");
         }
         self.hurt(game, progress, random, points)
     }
+    #[cfg(test)]
     pub fn hurt(
         &mut self,
         game: &mut Game,
