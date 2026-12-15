@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R699 Reconnect lost native sound output without rebuilding the city mixer (16 Dec 2026)
+
+CPAL invalidation now suspends the observed audio clock and reports unavailable / reconnecting in the HUD and sound settings. The retired callback hands back its unique boxed Voice. One visible retry at a time opens a fresh empty device off-thread, with three seconds between failures. Resume respects pause, visibility and sound preferences. No extra source construction or RNG draws.
+
+Strict native passed. The opt0 scratch run reproduced the known 512 KiB context stack abort after the PCM tests. Project opt1 passed all 38 selected cases including that unchanged limit, 128 KiB publication, loss before first sample, same graph and exact continuation at 44.1 kHz. Actual disconnect, changed sample rate, pause and shutdown during retries remain unqualified.
+
 ## R698 Drain profile operations before the final save and surface failed writes (16 Dec 2026)
 
 Closing while listing saved games or deleting a manual slot waits through the matching completion and any successor refresh before requesting the final save. A failed deletion, committed import or export cancels closing and keeps the actual failure visible. Repeated close requests cannot start a second final write. Final cancellation no longer retires shared-bike loading or discards navigation requests. Listing, deletion and save workers now report an unwind instead of stranding the owner. Prior document and slot survive failed writes.

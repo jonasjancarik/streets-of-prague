@@ -52,6 +52,7 @@ pub enum Output {
     Ready,
     AwaitingGesture,
     Loading,
+    Reconnecting,
     Error,
 }
 #[derive(Clone, Copy)]
@@ -303,6 +304,7 @@ impl Panel {
                 Output::AwaitingGesture => 1,
                 Output::Loading => 2,
                 Output::Error => 3,
+                Output::Reconnecting => 4,
             },
             save,
             apply_failed: if station_row { self.station_save.is_some_and(|r| r.is_err()) } else { s.last.is_some_and(|r| {
@@ -335,6 +337,7 @@ impl Panel {
         } else {
             match s.output {
                 Output::Ready => "SOUND OUTPUT READY",
+                Output::Reconnecting => "RECONNECTING SOUND OUTPUT",
                 Output::AwaitingGesture => "PRESS A KEY TO START SOUND",
                 Output::Loading => "SOUND IS LOADING",
                 Output::Error => unreachable!(),
@@ -439,6 +442,7 @@ fn text(lang: Lang, en: &str) -> &str {
         "OFF" => "Vypnuto",
         "OF" => "z",
         "SETTINGS" => "nastavení",
+        "RECONNECTING SOUND OUTPUT" => "Obnovuji zvukový výstup",
         "COULD NOT START SOUND" => "Zvuk se nepodařilo spustit",
         "SOUND MUTED FOR THIS RUN" => "Zvuk je pro tuto hru ztlumený",
         "SOUND OFF" => "Zvuk vypnutý",
@@ -725,6 +729,10 @@ mod tests {
         });
         assert_eq!(rows[1], "COULD NOT START SOUND");
         assert!(!rows.iter().any(|l| l.contains("private")));
+        assert_eq!(
+            p.rows(Snapshot { output: Output::Reconnecting, ..s })[1],
+            "RECONNECTING SOUND OUTPUT"
+        );
         assert_eq!(
             p.rows(Snapshot {
                 effective_on: false,

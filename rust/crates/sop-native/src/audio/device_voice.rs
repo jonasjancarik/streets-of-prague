@@ -3,13 +3,38 @@
 //! wrapper preserves static dispatch and allocates nothing while sampling.
 use super::Voice;
 use rodio::Source;
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-struct DeviceVoice(Box<Voice>);
+type ReturnSlot = Arc<Mutex<Option<Box<Voice>>>>;
+struct Published {
+    voice: Option<Box<Voice>>,
+    returned: ReturnSlot,
+}
+impl Drop for Published {
+    fn drop(&mut self) {
+        // The host can only read through Arc::get_mut after our last reference
+        // is gone. No waiting or allocation, even on the driver thread.
+        *self.returned.try_lock().expect("exclusive producer") = self.voice.take();
+    }
+}
+struct DeviceVoice(Box<Published>);
+impl DeviceVoice {
+    fn new(voice: Box<Voice>, returned: ReturnSlot) -> Self {
+        Self(Box::new(Published {
+            voice: Some(voice),
+            returned,
+        }))
+    }
+}
 
 #[inline(never)]
-pub(super) fn publish(mixer: &rodio::mixer::Mixer, voice: Box<Voice>) {
-    add(mixer, DeviceVoice(voice));
+pub(super) fn publish(mixer: &rodio::mixer::Mixer, voice: Box<Voice>) -> ReturnSlot {
+    let returned = ReturnSlot::default();
+    add(mixer, DeviceVoice::new(voice, returned.clone()));
+    returned
 }
 fn add(mixer: &rodio::mixer::Mixer, voice: DeviceVoice) {
     mixer.add(voice);
@@ -18,25 +43,25 @@ impl Iterator for DeviceVoice {
     type Item = f32;
     #[inline]
     fn next(&mut self) -> Option<f32> {
-        self.0.next()
+        self.0.voice.as_mut().unwrap().next()
     }
 }
 impl Source for DeviceVoice {
     #[inline]
     fn current_span_len(&self) -> Option<usize> {
-        self.0.current_span_len()
+        self.0.voice.as_ref().unwrap().current_span_len()
     }
     #[inline]
     fn channels(&self) -> rodio::ChannelCount {
-        self.0.channels()
+        self.0.voice.as_ref().unwrap().channels()
     }
     #[inline]
     fn sample_rate(&self) -> rodio::SampleRate {
-        self.0.sample_rate()
+        self.0.voice.as_ref().unwrap().sample_rate()
     }
     #[inline]
     fn total_duration(&self) -> Option<Duration> {
-        self.0.total_duration()
+        self.0.voice.as_ref().unwrap().total_duration()
     }
 }
 
@@ -134,6 +159,34 @@ mod tests {
     }
 
     #[test]
+    fn retired_output_returns_the_same_graph_once_and_continues_pcm() {
+        let (_sound, voice) = prepared();
+        let (_control, reference) = prepared();
+        let mixer = || rodio::mixer::mixer(2.try_into().unwrap(), 44100.try_into().unwrap());
+        let (control, mut expected) = mixer();
+        control.add(reference);
+        let mut voice = Box::new(voice);
+        let address = std::ptr::from_ref(&*voice);
+        for count in [0, 8192, 4096] {
+            let (sink, mut actual) = mixer();
+            let mut slot = publish(&sink, voice);
+            for _ in 0..count {
+                assert_eq!(
+                    actual.next().unwrap().to_bits(),
+                    expected.next().unwrap().to_bits()
+                );
+            }
+            assert!(Arc::get_mut(&mut slot).is_none());
+            drop(actual);
+            drop(sink);
+            let returned = Arc::get_mut(&mut slot).unwrap().get_mut().unwrap();
+            voice = returned.take().unwrap();
+            assert_eq!(address, std::ptr::from_ref(&*voice));
+            assert!(returned.is_none());
+        }
+    }
+
+    #[test]
     fn heap_publication_fits_small_stack_and_preserves_exact_source_pcm() {
         use std::mem::size_of;
         assert_eq!(size_of::<DeviceVoice>(), size_of::<usize>());
@@ -150,7 +203,7 @@ mod tests {
             let (_sound, voice) = prepared();
             // Construct on the calling thread, as production does before add.
             // The test thread receives only the true retained heap owner.
-            let device = DeviceVoice(Box::new(voice));
+            let device = DeviceVoice::new(Box::new(voice), ReturnSlot::default());
             let mut actual = std::thread::Builder::new()
                 .name("audio-publication-128k".into())
                 .stack_size(128 * 1024)

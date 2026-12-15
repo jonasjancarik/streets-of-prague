@@ -3075,7 +3075,7 @@ impl App {
             }
             ContextRequest::Resume | ContextRequest::Suspend => {
                 if let Some(sound) = &self.sound {
-                    let running = request == ContextRequest::Resume;
+                    let running = request == ContextRequest::Resume && sound.output_online();
                     // The native software callback clock is applied synchronously;
                     // this does not claim an OS device-interruption notification.
                     sound.sync_source_state(self.audio_gate(running), self.metro_trip.active());
@@ -3162,6 +3162,7 @@ impl App {
                 }
             };
             if let Some(sound) = &self.sound {
+                let running = running && sound.output_online();
                 // The module has already attempted the ordered master command.
                 // Apply actual software-context and producer flags without an
                 // extra master/quiet target, including after a reported Full.
@@ -3510,6 +3511,15 @@ impl App {
     }
     fn sync_audio_state(&mut self) {
         let hidden = self.visibility.hidden();
+        let mut recovered = false;
+        if let Some(sound) = &mut self.sound {
+            let was_online = sound.output_online();
+            sound.poll_output(&self.runtime, !hidden && !self.exit_requested);
+            if was_online && !sound.output_online() {
+                assert!(self.audio_clock.observe(sop_app::sound::ContextState::NotRunning));
+            }
+            recovered = !was_online && sound.output_online();
+        }
         if hidden != self.audio_hidden {
             self.audio_hidden = hidden;
             self.audio_request(self.audio_clock.visibility_changed(hidden));
@@ -3518,6 +3528,9 @@ impl App {
         let paused = if self.exit_requested {self.game.paused} else {self.photo.original_paused().unwrap_or(self.game.paused)};
         let request = self.audio_clock.sync_game_pause(paused, hidden);
         self.audio_request(request);
+        if recovered && !paused && !hidden && !self.audio_clock.running() {
+            self.audio_request(self.audio_clock.hold(false, hidden));
+        }
         if let Some(sound) = &self.sound {
             sound.update(&self.game, self.input);
             sound.set_state(self.audio_gate(self.audio_clock.running()), self.metro_trip.active());
@@ -10028,6 +10041,8 @@ impl App {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
                 Output::Error
+            } else if self.sound.as_ref().is_some_and(|s| !s.output_online()) {
+                Output::Reconnecting
             } else if self.sound.is_some() {
                 Output::Ready
             } else if self.audio_pending.is_some() {
@@ -10200,7 +10215,7 @@ impl App {
             };
             let audio = if self.options.mute || !self.audio_preferences.effective_on() {
                 Audio::Muted
-            } else if self.audio_error.is_some() {
+            } else if self.audio_error.is_some() || self.sound.as_ref().is_some_and(|s| !s.output_online()) {
                 Audio::Unavailable
             } else if self.sound.is_some() {
                 Audio::Ready
@@ -11650,7 +11665,7 @@ impl App {
             };
             native_follow::overhead_eye_blocked(c,top)
         });
-        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.startup_pending(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
+        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"output_online":self.sound.as_ref().is_some_and(|s|s.output_online()),"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.startup_pending(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
         if let (Some(timing),Some(started))=(status_timing,status_projection_at){timing.projection=Some(started.elapsed());}
         value
     }

@@ -467,7 +467,7 @@ impl Default for Parameters {
 )]
 pub struct Sound {
     // None only while the private context is prepared, before sink publication.
-    _sink: Option<rodio::MixerDeviceSink>,
+    _sink: Option<Box<output::Output>>,
     pub parameters: Arc<Parameters>,
     pub events: OneShots,
     foreground: foreground::Foreground,
@@ -493,6 +493,16 @@ pub struct Sound {
     reason = "Source event API awaits integration-owner main wiring"
 )]
 impl Sound {
+    pub fn output_online(&self) -> bool {
+        self._sink.as_ref().is_none_or(|s| s.online())
+    }
+
+    pub fn poll_output(&mut self, runtime: &tokio::runtime::Runtime, visible: bool) {
+        if let Some(output) = &mut self._sink {
+            output.poll(runtime, visible);
+        }
+    }
+
     pub fn clock_frames(&self) -> u64 {
         self.mix.clock_frames()
     }
@@ -513,7 +523,7 @@ impl Sound {
                 .all(|v| v.is_finite() && (0.0..=2.0).contains(v)),
             "invalid source mixer settings"
         );
-        let sink = rodio::DeviceSinkBuilder::open_default_sink()?;
+        let sink = output::Device::open()?;
         let (mut sound, voice, owner) = Self::prepare_context(
             clips,
             volumes,
@@ -523,8 +533,7 @@ impl Sound {
             None::<fn(RadioConstruction<'_>) -> Result<RadioAttachment>>,
         )?;
         debug_assert!(owner.is_none());
-        sound._sink = Some(sink);
-        device_voice::publish(sound._sink.as_ref().unwrap().mixer(), voice);
+        sound._sink = Some(output::Output::new(sink, voice));
         Ok(sound)
     }
     /// Opt-in controlled or live radio attachment. The supplied typed factory
@@ -549,7 +558,7 @@ impl Sound {
                 .all(|v| v.is_finite() && (0.0..=2.0).contains(v)),
             "invalid source mixer settings"
         );
-        let sink = rodio::DeviceSinkBuilder::open_default_sink()?;
+        let sink = output::Device::open()?;
         let (mut sound, voice, owner) = Self::prepare_context(
             clips,
             volumes,
@@ -558,8 +567,7 @@ impl Sound {
             Self::initial_random(),
             Some(factory),
         )?;
-        sound._sink = Some(sink);
-        device_voice::publish(sound._sink.as_ref().unwrap().mixer(), voice);
+        sound._sink = Some(output::Output::new(sink, voice));
         Ok((
             sound,
             owner.expect("opt-in factory constructed actual owner"),
@@ -998,6 +1006,8 @@ impl Parameters {
 
 #[path = "audio/device_voice.rs"]
 mod device_voice;
+#[path = "audio/output.rs"]
+mod output;
 
 pub struct Voice {
     clips: Arc<Vec<Clip>>,
