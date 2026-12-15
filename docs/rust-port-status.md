@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R677 Keep radio controls and rental prices visible alongside street notices (15 Dec 2026)
+
+Source main.ts renders the station independently of notices. A fire engine's permanent tank gauge and other messages had displaced the station controls, including pointer access. Publish the exact control row with its current car and station, hide keyboard tuning and water shortcuts on touch and retain the rental price alongside notices. Existing fixed row budget covers the fully expanded station list.
+
+15 HUD integration checks and 28 native module checks passed including both languages, keyboard, touch and pad at maximum rows, station hit testing and allocation checks. Native strict passed. Live fire engine, control layout at both zooms and device checks pending.
+
 ## R676 Prepare Castle, light effects, bins and fire pipelines in bounded DX12 batches (15 Dec 2026)
 
 Twelve independent pipelines across four families now use the existing prepaid DX12 compiler lanes. Original slot order, per-thread error scopes, device acknowledgements and sequential fallback remain. R666 Auto inclusive startup spans were 221 ms for post and shadows including Castle, 325 ms for effects and 2,250 ms for retained actors. These spans include unrelated work.

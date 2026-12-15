@@ -10182,14 +10182,14 @@ impl App {
             };
             let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
             let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
-            let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad()));
+            let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),touch_hints));
             let notice=fire_notice.or(notice).or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed)).or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language));
             if self.game_hud.stations().is_some_and(|s|Some(s.owner)!=radio_car ||
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
                 self.game_hud.show_stations(None);
             }
             self.game_hud.touch_hints(touch_hints,idle_work);
-            let rows = self.game_hud.picture_rows(Input {
+            let (rows,radio_row) = self.game_hud.street_picture(Input {
                 lang: self.pause_menu.status().language,
                 area:self.streaming.as_ref().and_then(|s|s.country_place(place_point)).unwrap_or(&mvp.world.index.area),
                 phase,
@@ -10222,11 +10222,10 @@ impl App {
             }, self.pad.using_pad(), self.audio_preferences.help_folded());
             let action = foot_prompt.filter(|_| door.is_none() && phase == Phase::Active && actor == Actor::Foot)
                 .map(|offer| offer.action_cells(self.pause_menu.status().language));
-            let buttons=radio_car.filter(|_|notice.is_none() && phase==Phase::Active).and_then(|id|{
-                let line=rows.iter().position(|r|r.starts_with("[<][>][RADIO]")||r.starts_with("[<][>][RÁDIO]"))?;
-                Some((line,id,self.radio.as_ref()?.station_index()))
-            });
             let first=rows.len();
+            let buttons=radio_car.filter(|_|phase==Phase::Active).and_then(|id|{
+                Some((radio_row?,id,self.radio.as_ref()?.station_index()))
+            });
             let rows=self.satnav.rows(rows,self.pause_menu.status().language);
             let nav=native_pointer::nav_rows(first,rows);
             let mut weather=self.weather.borrow_mut();

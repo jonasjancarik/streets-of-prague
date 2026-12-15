@@ -355,6 +355,7 @@ pub struct State {
     touch: bool,
     touch_jobs: bool,
     picture_count: usize,
+    radio_row: Option<usize>,
     search_started: Option<std::time::Duration>,
 }
 impl Default for State {
@@ -371,6 +372,7 @@ impl Default for State {
             touch: false,
             touch_jobs: false,
             picture_count: 0,
+            radio_row: None,
             search_started: None,
         }
     }
@@ -381,6 +383,10 @@ fn replace_hint(line: &mut String, key: &str, button: &str) {
     }
 }
 impl State {
+    pub fn street_picture(&mut self, input: Input<'_>, pad: bool, folded: bool) -> (&[String], Option<usize>) {
+        self.picture_rows(input, pad, folded);
+        (&self.picture[..self.picture_count], self.radio_row)
+    }
     pub fn stations(&self)->Option<StationList>{self.stations}
     pub fn touch_hints(&mut self, touch:bool, idle_work:bool) {
         let jobs=touch && idle_work;
@@ -557,10 +563,22 @@ impl State {
             }
             count += 1;
         }
-        if !self.lines[7].is_empty() {
+        // A banner (including the permanent fire tank readout) never owns
+        // the radio controls or the current bike's rental clock.
+        if k.notice.is_some() {
+            self.picture[count].push_str(&self.lines[7]);
+            count += 1;
+        }
+        self.radio_row = (k.actor == Actor::Car && k.rental.is_none()
+            && !matches!(k.radio, RadioKey::Unavailable(_))).then_some(count);
+        if k.rental.is_some() || k.actor == Actor::Car {
             let line = &mut self.picture[count];
-            line.push_str(&self.lines[7]);
-            if pad && k.notice.is_none() && k.rental.is_none() && k.actor == Actor::Car {
+            if k.notice.is_some() {
+                Self::write_rental_or_radio(line, &k);
+            } else {
+                line.push_str(&self.lines[7]);
+            }
+            if (pad || touch) && k.rental.is_none() && k.actor == Actor::Car {
                 let shortcut = match k.radio {
                     RadioKey::Station(..) => Some((t("   SHIFT R PREV", "   SHIFT R PŘEDCHOZÍ"),
                                                    t("   LB L3 PREV", "   LB L3 PŘEDCHOZÍ"))),
@@ -570,12 +588,11 @@ impl State {
                 };
                 if let Some((key, button)) = shortcut && line.ends_with(key) {
                     line.truncate(line.len() - key.len());
-                    line.push_str(button);
+                    if pad { line.push_str(button); }
                 }
             }
             count += 1;
-            if k.notice.is_none() && k.rental.is_none() && k.actor==Actor::Car
-                && !matches!(k.radio,RadioKey::Unavailable(_)) && let Some(list)=self.stations {
+            if self.radio_row.is_some() && let Some(list)=self.stations {
                 count+=list.append(&mut self.picture[count..],cs);
             }
         }
@@ -604,6 +621,60 @@ impl State {
         }
         self.picture_count = count;
         &self.picture[..count]
+    }
+    fn write_rental_or_radio(line: &mut String, k: &Key) {
+        let cs = k.lang == Lang::Cs;
+        let t = |en, cz| if cs { cz } else { en };
+        if let Some((name, minutes, paid, parked)) = k.rental {
+            let paid=sop_core::money::kc(f64::from_bits(paid.0),cs);
+            if parked {
+                if cs {
+                    write!(
+                        line,
+                        "KOLO {name} MÁŠ STÁLE PŮJČENÉ: {minutes} MIN, ZATÍM {paid}"
+                    )
+                    .unwrap()
+                } else {
+                    write!(
+                        line,
+                        "YOUR {name} BIKE IS STILL RENTED: {minutes} MIN, {paid} SO FAR"
+                    )
+                    .unwrap()
+                }
+            } else if cs {
+                write!(line, "KOLO {name}: {minutes} MIN, ZATÍM {paid}").unwrap()
+            } else {
+                write!(
+                    line,
+                    "{name} BIKE: {minutes} MIN, {paid} SO FAR"
+                )
+                .unwrap()
+            }
+        } else if k.actor == Actor::Car {
+            match k.radio {
+                RadioKey::Unavailable(_) => {
+                    line.push_str(t("RADIO UNAVAILABLE", "RÁDIO NEDOSTUPNÉ"))
+                }
+                RadioKey::Failed => {
+                    line.push_str(t("[<][>][RADIO] [FAILED]   R NEXT", "[<][>][RÁDIO] [SELHALO]   R DALŠÍ"))
+                }
+                RadioKey::Off => {
+                    line.push_str(t("[<][>][RADIO] [OFF]   R NEXT", "[<][>][RÁDIO] [VYPNUTÉ]   R DALŠÍ"))
+                }
+                RadioKey::Station(name, loading) => write!(
+                    line,
+                    "[<][>][{}] [{name}{}]   SHIFT R {}",
+                    t("RADIO", "RÁDIO"),
+                    if loading {
+                        t(" LOADING", " NAČÍTÁNÍ")
+                    } else {
+                        ""
+                    },
+                    t("PREV", "PŘEDCHOZÍ")
+                )
+                .unwrap(),
+            }
+        }
     }
     pub fn rows(&mut self, input: Input<'_>) -> &[String] {
         let k = Key {
@@ -841,55 +912,8 @@ impl State {
         }
         if let Some(notice) = k.notice {
             write!(self.lines[7], "{notice}").unwrap();
-        } else if let Some((name, minutes, paid, parked)) = k.rental {
-            let paid=sop_core::money::kc(f64::from_bits(paid.0),cs);
-            if parked {
-                if cs {
-                    write!(
-                        self.lines[7],
-                        "KOLO {name} MÁŠ STÁLE PŮJČENÉ: {minutes} MIN, ZATÍM {paid}"
-                    )
-                    .unwrap()
-                } else {
-                    write!(
-                        self.lines[7],
-                        "YOUR {name} BIKE IS STILL RENTED: {minutes} MIN, {paid} SO FAR"
-                    )
-                    .unwrap()
-                }
-            } else if cs {
-                write!(self.lines[7], "KOLO {name}: {minutes} MIN, ZATÍM {paid}").unwrap()
-            } else {
-                write!(
-                    self.lines[7],
-                    "{name} BIKE: {minutes} MIN, {paid} SO FAR"
-                )
-                .unwrap()
-            }
-        } else if k.actor == Actor::Car {
-            match k.radio {
-                RadioKey::Unavailable(_) => {
-                    self.lines[7].push_str(t("RADIO UNAVAILABLE", "RÁDIO NEDOSTUPNÉ"))
-                }
-                RadioKey::Failed => {
-                    self.lines[7].push_str(t("[<][>][RADIO] [FAILED]   R NEXT", "[<][>][RÁDIO] [SELHALO]   R DALŠÍ"))
-                }
-                RadioKey::Off => {
-                    self.lines[7].push_str(t("[<][>][RADIO] [OFF]   R NEXT", "[<][>][RÁDIO] [VYPNUTÉ]   R DALŠÍ"))
-                }
-                RadioKey::Station(name, loading) => write!(
-                    self.lines[7],
-                    "[<][>][{}] [{name}{}]   SHIFT R {}",
-                    t("RADIO", "RÁDIO"),
-                    if loading {
-                        t(" LOADING", " NAČÍTÁNÍ")
-                    } else {
-                        ""
-                    },
-                    t("PREV", "PŘEDCHOZÍ")
-                )
-                .unwrap(),
-            }
+        } else {
+            Self::write_rental_or_radio(&mut self.lines[7], &k);
         }
         for line in &mut self.lines {
             if let Some((byte, _)) = line.char_indices().nth(WIDTH) {
@@ -1000,6 +1024,30 @@ mod tests {
             day: 1, hour: 10, minute: 3, rounded_money: 123., hp: None, save: Save::Ready,
             radio: Radio::Off, rental: None, notice: Some("TRANSFER"),
         };
+        for lang in [Lang::En, Lang::Cs] {
+            let fire = Input { actor: Actor::Car, fire_engine: true, lang,
+                notice: Some("[<][>][RADIO] WATER"), phase: Phase::Paused, audio: Audio::Muted,
+                lane_assist: Some((50., 1)), radio: Radio::Station { name: "Radio Beat", loading: true }, ..input };
+            state.show_stations(Some(StationList { owner: 7, policy: Policy { allowed: [true;10], ..Default::default() } }));
+            for (touch,pad) in [(true,false),(false,true),(false,false)] {
+                state.touch_hints(touch,false);
+                let rows = state.picture_rows(fire,pad,false);
+                assert_eq!(rows.len(), ROWS + STATION_ROWS);
+                assert_eq!(rows[5], "[<][>][RADIO] WATER");
+                assert!(rows[6].contains("RADIO BEAT"));
+                assert_eq!(rows[6].contains("SHIFT R"), !touch && !pad);
+                assert_eq!(rows[6].contains("LB L3"), pad);
+                assert!(rows[7].starts_with('['));
+                assert_eq!(state.radio_row, Some(6));
+            }
+            let bike = Input { actor: Actor::Bike, lang,
+                rental: Some(Rental { name: "Rekola", seconds: 75., paid: 30., parked: false }), ..input };
+            let rows = state.picture_rows(bike,false,false);
+            assert_eq!(rows[3], "TRANSFER");
+            assert!(rows[4].contains("REKOLA"));
+            assert_eq!(state.radio_row, None);
+            state.show_stations(None);
+        }
         state.touch_hints(true,true);
         let touch=state.picture_rows(input,false,true);
         assert_eq!(touch[2],"Tap here: look for work");
