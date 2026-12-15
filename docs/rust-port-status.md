@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R552 Stream the actual fast passenger route (15 Dec 2026)
+
+Taxi, tram and bus fast travel now contribute their existing 60 m readiness probes to optional CPU tile demand. At 20 m/s the check reaches 480 m around bends, beyond the former 240 m taxi and 180 m tram hints. The bus host previously contributed only a spawn point here. The first blocked tile gets an immediate demand refresh. Repeated probes coalesce, preserving required actor, GPU and support roles. Speculative retention is bounded independently of readiness and never suppresses a probe. No change to world speed, RNG, contacts or readiness decisions. Live long rides and streaming cost remain open.
+
 ## R551 Live parking checks for standing transit posts (15 Dec 2026)
 
 Source parking and pavement departures now query the same placed bus and tram positions as physical admission. The last displayed square excludes off-view stops. A detached post no longer contributes a second upright obstacle to parking. Its contacts stay with Rapier. Live jobs prepay the actual platform count and revalidate the point/radius snapshot before publishing. Initial parking still precedes stop creation. The real Zborovská catalogue case covers page edges, ordered membership, detachment and a refused physical owner. Live parking turnover and clearance await integration.

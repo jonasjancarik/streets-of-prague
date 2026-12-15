@@ -401,6 +401,7 @@ impl App {
         &mut self,
         real_dt: f64,
         tram_priority: bool,
+        ahead:&mut crate::streaming::PassengerAhead,
     ) -> Result<Option<sop_core::trams::WorldSteps>> {
         let dt = if self.game.paused { 0. } else { real_dt };
         let was_active = self.bus_service.active();
@@ -473,7 +474,7 @@ impl App {
         }
         let scale = owner.ride.speed_up(
             traffic.core_traffic(), dt, self.input.run,
-            &mut |x, y| stream.coverage.at([x, y]).is_some() && world.ready(x, y),
+            &mut |x, y| ahead.probe(&stream.coverage,[x,y],||world.ready(x,y)).unwrap_or(false),
         )?;
         Ok(Some(sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused)?))
     }

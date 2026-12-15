@@ -1,4 +1,6 @@
 //! Native workers and bounded installation; shared cache owns readiness.
+mod passenger_ahead;
+pub(crate) use passenger_ahead::PassengerAhead;
 mod ground_spacing;
 mod gpu_profile;
 pub(crate) mod view_distance;
@@ -128,6 +130,7 @@ pub struct Streaming {
     crowd_fences:crowd_fences::Field,
     local_mist:std::cell::RefCell<local_mist::State>,
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
+    passenger_ahead:PassengerAhead,
     rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
     constructor_required:bool,
@@ -350,7 +353,7 @@ impl Streaming {
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;self.clear_parking_source_claims();}
+    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.rider_support=None;self.clear_parking_source_claims();}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
@@ -744,6 +747,7 @@ impl Streaming {
             shadow_interest:std::sync::Mutex::new(None),
             crowd_fences:Default::default(),
             local_mist:std::cell::RefCell::new(local_mist::State::new()?),
+            passenger_ahead:PassengerAhead::default(),
             rider_support:None,
             constructor_tickets:[None;CPU_WORLDS],
             constructor_required:true,
@@ -1338,6 +1342,7 @@ impl Streaming {
                     demand.push(sop_world::streaming::Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});
                 }
             }
+            self.passenger_ahead.request(&mut demand);
             // main.ts awaits loadNow(380) before constructor RNG. This is a CPU
             // World obligation, independent of the current lens and GPU tier.
             if let Some(target)=self.load_now_target {
@@ -2761,6 +2766,41 @@ mod tests {
         assert!(cache.owns_temporary_gpu(&authentic));assert_eq!(foreign.gpu_limit(),128);
     }
 
+    #[test]
+    fn fast_passenger_route_preserves_support_and_reaches_round_corners() {
+        let map=test_coverage(80,80,60.);
+        let mut path=PassengerAhead::default();
+        let mut demand=vec![sop_world::streaming::Demand{tile:TileId(1,1),priority:3,required:true,cpu_required:true,gpu_requested:true}];
+        let mut samples=0;
+        // A 20 m/s taxi, bus or tram checks 480 m. Curve east and then
+        // north off the three-second straight velocity prediction.
+        for point in [[90.,90.],[149.,90.],[209.,90.],[269.,90.],[269.,150.],[269.,210.],[269.,270.],[269.,330.],[269.,390.]] {
+            let ready=point[1]<390.;
+            assert_eq!(path.probe(&map,point,||{samples+=1;ready}),Some(ready));
+        }
+        assert_eq!(path.probe(&map,[90.,90.],||true),Some(true));
+        assert_eq!(path.probe(&map,[-60.,90.],||panic!("outside coverage")),None);
+        assert_eq!(samples,9);
+        path.request(&mut demand);
+        path.request(&mut demand);
+        assert_eq!(demand.len(),9);
+        assert!(demand[0].required&&demand[0].cpu_required&&demand[0].gpu_requested);
+        assert_eq!(demand[0].priority,3);
+        assert_eq!(demand[1].tile,TileId(4,6));
+        assert!(demand[1..].iter().all(|d|!d.required&&!d.cpu_required&&!d.gpu_requested));
+        // Even when speculative retention is full, the actual blocker wins.
+        for n in 10..70 {
+            let ready=n<69;
+            assert_eq!(path.probe(&map,[90.,n as f64*60.+5.],||ready),Some(ready));
+        }
+        demand.clear();
+        path.request(&mut demand);
+        assert_eq!(demand.len(),33);
+        assert_eq!(demand[0].tile,TileId(1,69));
+        demand.clear();
+        PassengerAhead::default().request(&mut demand);
+        assert!(demand.is_empty());
+    }
     fn test_coverage(cols:u32,rows:u32,tile:f64)->Coverage{Coverage::new(&test_index(cols,rows,tile))}
     fn test_index(cols: u32, rows: u32, tile: f64) -> MapIndex {
         let tiles: Vec<_> = (0..cols)

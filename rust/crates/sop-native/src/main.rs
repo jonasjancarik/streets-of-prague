@@ -10382,6 +10382,7 @@ impl App {
     // validation. No event/tick/refresh can intervene between this and fallback.
     fn append_command_validation(&self,value:&mut serde_json::Value){
         value["trams"] = self.tram_status();
+        if let Some(stream)=&self.streaming{value["passenger_path"]=stream.passenger_path_status();}
         value["taxi"] = self.taxi.status(self.city_traffic.as_ref());
         value["buses"] = self.bus_status();
         value["police"]=self.police_status();value["player_air"]=self.player_air_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["fire"]=self.fire_status();

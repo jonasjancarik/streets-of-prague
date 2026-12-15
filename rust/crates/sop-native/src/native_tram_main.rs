@@ -497,7 +497,8 @@ impl App {
             let movement = crate::native_transit_input::wait_movement(
                 &self.game, self.input, self.transit_on_foot(),
             );
-            let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt})?;
+            let mut ahead=crate::streaming::PassengerAhead::default();
+            let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt},&mut ahead)?;
             if self.taxi.preparing(){self.tram_service.hold=Some("taxi_spawn_support");return Ok(false);}
             let stream=self.streaming.as_ref().unwrap();
             let world=GroundView::new(&self.mvp.as_ref().unwrap().world,Some(stream));
@@ -514,11 +515,12 @@ impl App {
                 real_dt,
                 self.game.paused,
                 self.input.run,
-                &mut |p| Ok(stream.coverage.at(p).is_some() && world.ready(p[0], p[1])),
+                &mut |p| Ok(ahead.probe(&stream.coverage,p,||world.ready(p[0],p[1])).unwrap_or(false)),
             )?
             }else{sop_core::trams::WorldSteps::new(real_dt,1.,self.game.paused)?};
             let tram_priority=self.tram_service.active()||self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
-            let bus_steps=self.bus_begin_frame(real_dt,tram_priority)?;
+            let bus_steps=self.bus_begin_frame(real_dt,tram_priority,&mut ahead)?;
+            self.streaming.as_mut().unwrap().passenger_path(ahead);
             let tram_eta = self.tram_service.owner.as_ref()
                 .and_then(|o| o.board.selected().map(|_| o.board.mine));
             let board_eta = tram_eta.or_else(|| self.bus_service.owner.as_ref()

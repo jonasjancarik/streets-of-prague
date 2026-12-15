@@ -653,7 +653,7 @@ impl App {
         Ok(())
     }
     // Exactly once before a new transit frame, never on a retained physics step.
-    pub(super) fn taxi_frame(&mut self, dt: f64) -> Result<Option<f64>> {
+    pub(super) fn taxi_frame(&mut self, dt: f64, ahead:&mut crate::streaming::PassengerAhead) -> Result<Option<f64>> {
         if dt <= 0. {
             return Ok(None);
         }
@@ -801,7 +801,7 @@ impl App {
             let mut d = 0.;
             while d <= 150_f64.max(a.speed() * 24.) {
                 let p = a.route().lookahead(d).p;
-                if stream.coverage.at([p.x, p.y]).is_some() && !world.ready(p.x, p.y) {
+                if ahead.probe(&stream.coverage,[p.x,p.y],||world.ready(p.x,p.y))==Some(false) {
                     self.taxi.loading = true;
                     break;
                 }
