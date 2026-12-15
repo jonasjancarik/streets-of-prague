@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R683 Match Source junction sampling and retain first published street signs (15 Dec 2026)
+
+Source streetCorner with the StreetNames implementation returned West at 4 m despite East being first in the file, and no junction with a remote namesake node. Use the same sampled 3×3 street cells and local edges. Charge actual sampling, candidate ordering and junction searches. Exact plaque ties retain publication order across camera changes and device recovery. Clear obsolete page masks on renderer loss.
+
+The public oversized-neighbor fixture failed its count assertion against installed data (52 vs 49). Kept its exact limits and added the installed utility inventory separately. Both passed with all road fields and orders compared, along with four other world checks, 19 native checks and native/wasm strict. All 140 modeled style-0 walls on 56_57 prepared with unchanged house and street lists. Work accounting changed from 88,820,910 to 72,181,973 units across those walls, not a timing result. Live page handoff and recovery still open.
+
 ## R682 Resolve house numbers in Source grid order and scope facade reads to mounts (15 Dec 2026)
 
 A four-ray wall across x=64 returned B,C,D,A in src/rayGrid.ts. Rust previously tried file order A,B,C,D before reserving free doors. Resolve by first shared 64 m cell and input ordinal, including negative cells and reverse spans. Read only the wall's padded address cells for door mounts and junction tiles for street mounts. Retain the original road order, charge address ordering scratch and update retained bytes incrementally.

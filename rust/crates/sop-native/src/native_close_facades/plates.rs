@@ -12,13 +12,14 @@ struct Choice<'a> {
     key: &'a str,
     rank: (f64, f32, f32),
     owner: (Ticket, u32, usize),
+    published: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Corners<'a>(Vec<Choice<'a>>);
 
 impl<'a> Corners<'a> {
-    pub(super) fn select(selected: &'a [Arc<Complete>]) -> Self {
+    pub(super) fn select(selected: &'a [Arc<Complete>], rows: &[super::Row]) -> Self {
         let count = selected
             .iter()
             .map(|c| c.labels.streets.len())
@@ -27,12 +28,15 @@ impl<'a> Corners<'a> {
         let mut corners = Self(Vec::with_capacity(count));
         for c in selected {
             let k = &c.primary.key;
+            let published = rows.iter().find(|r| r.key == *k)
+                .and_then(|r| r.plate_order).unwrap_or(u64::MAX);
             for (i, p) in c.labels.streets.iter().enumerate() {
                 let [x, _, z] = c.primary.facade.complete().plate_mounts()[p.mount];
                 corners.offer(Choice {
                     key: &p.key,
                     rank: (p.distance, x, z),
                     owner: (k.ticket, k.wall, i),
+                    published,
                 });
             }
         }
@@ -41,7 +45,7 @@ impl<'a> Corners<'a> {
 
     fn offer(&mut self, choice: Choice<'a>) {
         if let Some(old) = self.0.iter_mut().find(|c| c.key == choice.key) {
-            if choice.rank < old.rank || (choice.rank == old.rank && choice.owner < old.owner) {
+            if choice.rank < old.rank || (choice.rank == old.rank && choice.published < old.published) {
                 *old = choice;
             }
         } else {
@@ -81,12 +85,14 @@ mod tests {
         let mut corners = Corners::default();
         let badge = |rank, owner| Choice {
             key: "corner",
+            published: u64::MAX,
             rank,
             owner,
         };
         corners.offer(badge((9., 1., 0.), (a, 1, 0)));
         corners.offer(Choice {
             key: "other",
+            published: u64::MAX,
             rank: (8., 4., 3.),
             owner: (a, 1, 1),
         });
@@ -101,6 +107,14 @@ mod tests {
         assert_eq!(corners.mask(b, 9, &old), 0);
         assert_eq!(corners.mask(a, 2, &old), 0);
         assert_eq!(corners.mask(a, 1, &old), 2);
+        assert_eq!(corners.mask(b, 9, &[]), 1);
+        // Camera distance and the ticket's lexical order cannot displace
+        // a previously published offer of exactly the same rank.
+        corners.offer(badge((8., 8., 7.), (a, 1, 0)));
+        assert_eq!(corners.mask(b, 9, &[]), 1);
+        corners.offer(Choice { published: 12, ..badge((8., 8., 7.), (a, 1, 0)) });
+        corners.offer(Choice { published: 9, ..badge((8., 8., 7.), (b, 9, 0)) });
+        corners.offer(Choice { published: 12, ..badge((8., 8., 7.), (a, 1, 0)) });
         assert_eq!(corners.mask(b, 9, &[]), 1);
         let mut retired = Corners::default();
         retired.offer(badge((9., 1., 0.), (a, 1, 0)));

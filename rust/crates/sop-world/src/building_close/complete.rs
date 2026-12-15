@@ -69,9 +69,7 @@ pub async fn prepare_complete_bounded(
         + caption_work
         + input.order_work()
         + input.addresses.len() * wall.input.len()
-        + 2 * input.roads.len()
-            * input.roads.len()
-            * primary.facade.complete().plate_mounts().len();
+        + labels.junction_work;
     ensure!(
         primary.work + label_work <= WORK,
         "close complete source/label work"

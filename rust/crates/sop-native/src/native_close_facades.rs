@@ -99,6 +99,9 @@ struct Row {
     attempted: bool,
     visible: bool,
     plate_mask: u8,
+    // Source's stable sort retains the earlier offer on an exact tie.
+    // Device recovery keeps its order, actual removal ends the offer.
+    plate_order: Option<u64>,
     error: Option<String>,
     cpu: usize,
 }
@@ -272,8 +275,10 @@ impl State {
     }
     pub fn reset_render(&mut self) {
         self.gpu_wait = None;
+        self.live_plates.clear();
         for r in &mut self.rows {
             r.visible = false;
+            r.plate_mask = 0;
         }
     }
     pub fn finish(
@@ -521,6 +526,7 @@ impl State {
                         attempted: existing.is_some(),
                         visible: false,
                         plate_mask: 0,
+                        plate_order: None,
                         error: None,
                         cpu: existing.map_or(0, |c| {
                             c.retained_bytes + 2 * std::mem::size_of::<usize>() + 64
@@ -618,7 +624,7 @@ impl State {
             })
             .collect::<Vec<_>>();
         let (selected, deferred) = admission::select(candidates, &supported,&supported_boards,physics.board_capacity());
-        let corners = plates::Corners::select(&selected);
+        let corners = plates::Corners::select(&selected, &self.rows);
         self.admission_deferred = deferred;
         physics.plan_step_sources(epoch,selected.iter().flat_map(|c|c.flights.iter().map(Arc::as_ref)).chain(supported.iter().map(Arc::as_ref)))?;
         let mut planned_boards=supported_boards.clone();
@@ -783,6 +789,8 @@ impl State {
                 self.backpressure = Some("prior street plate page retirement");
                 continue;
             }
+            // Reserve enough publication ordinals before any GPU commit.
+            self.serial.checked_add(proposed.len() as u64).context("street plate order overflow")?;
             if !cache.add_fine_gpu_bytes(ticket, expected) {
                 self.gpu_wait.get_or_insert((ticket, expected));
                 self.backpressure = Some("shared close GPU overlap budget");
@@ -884,10 +892,19 @@ impl State {
                 cache.release_fine_gpu_bytes(ticket, old),
                 "close replaced GPU accounting"
             );
+            for c in &proposed {
+                if !c.labels.streets.is_empty()
+                    && let Some(row) = self.rows.iter_mut().find(|r| r.key == c.primary.key)
+                    && row.plate_order.is_none() {
+                    self.serial += 1;
+                    row.plate_order = Some(self.serial);
+                }
+            }
             for row in &mut self.rows {
                 if row.key.ticket == ticket {
                     let published = proposed.iter().zip(&groups).find(|(c,_)| c.primary.key == row.key);
                     row.visible = published.is_some();
+                    if !row.visible { row.plate_order = None; }
                     row.plate_mask = published.map_or(0,|(_,g)|g.plate_mask);
                 }
             }

@@ -285,7 +285,8 @@ pub(super) async fn fetch(
                 && a.5.len() <= 32),
         "address actual data validity"
     );
-    admit(&mut peak, bytes + hashes.capacity() + addresses.len() * size_of::<usize>() + SCRATCH)?;
+    admit(&mut peak, bytes + hashes.capacity() + (addresses.len() * size_of::<usize>())
+        .max(roads.len() * size_of::<([i32;2],usize)>()) + SCRATCH)?;
     Ok(Inputs {
         addresses,
         roads,

@@ -150,6 +150,31 @@ fn cells(
     }
     Ok(())
 }
+/// First cell in streetCorner's 3×3 walk containing any sampled segment
+/// of this edge. The caller retains edge order within that cell.
+pub fn first_neighbour_cell(
+    point: Point,
+    path: &[Point],
+    limit: usize,
+) -> Result<(Option<[i32; 2]>, usize), NetworkError> {
+    coordinate(point)?;
+    let center = cell(point);
+    let mut work = Work::new(limit);
+    let mut first = None;
+    for pair in path.windows(2) {
+        work.charge(1)?;
+        cells(pair[0], pair[1], &mut work, |key| {
+            if key[0].abs_diff(center[0]) <= 1
+                && key[1].abs_diff(center[1]) <= 1
+                && first.is_none_or(|old| key < old)
+            {
+                first = Some(key);
+            }
+            Ok(())
+        })?;
+    }
+    Ok((first, work.used))
+}
 /// In-place bounded heapsort: every key comparison/swap is charged before work.
 /// Original input/segment serials form the tie key, preserving Source order.
 fn sort<T, K: Ord>(

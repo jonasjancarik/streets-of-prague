@@ -54,6 +54,7 @@ pub struct StreetOffer {
     pub distance: f64,
 }
 pub struct Resolved {
+    pub(super) junction_work: usize,
     pub houses: Vec<House>,
     pub streets: Vec<StreetOffer>,
 }
@@ -87,16 +88,11 @@ impl Inputs {
                 .len()
                 .saturating_mul(geometry.door_plates().len() + 1)
                 .saturating_add(self.order_work())
-                + self
-                    .roads
-                    .len()
-                    .saturating_mul(self.roads.len())
-                    .saturating_mul(2)
-                    .saturating_mul(geometry.plate_mounts().len())
                 <= WORK,
             "actual address/junction work admission"
         );
         let mut out = Resolved {
+            junction_work: 0,
             houses: Vec::new(),
             streets: Vec::new(),
         };
@@ -168,7 +164,7 @@ impl Inputs {
             if !(2. ..=4.).contains(&above) {
                 continue;
             }
-            if let Some((name, key, distance)) = self.corner(x, -z, nx, -nz)? {
+            if let Some((name, key, distance)) = self.corner(x, -z, nx, -nz, &mut out.junction_work)? {
                 out.streets.push(StreetOffer {
                     vertices: 0,
                     chunks: 0..0,
@@ -182,14 +178,26 @@ impl Inputs {
         }
         Ok(out)
     }
-    fn corner(&self, x: f64, y: f64, nx: f64, ny: f64) -> Result<Option<(String, String, f64)>> {
+    fn corner(&self, x: f64, y: f64, nx: f64, ny: f64, work: &mut usize) -> Result<Option<(String, String, f64)>> {
+        let mut nearby = Vec::new();
+        context_charge(work, self.roads.len())?;
+        nearby.try_reserve_exact(self.roads.len())?;
+        ensure!(nearby.capacity() == self.roads.len(), "junction cell scratch");
+        for (i, edge) in self.roads.iter().enumerate() {
+            ensure!(edge.pts.len() >= 2, "real street junction points");
+            let (cell, used) = sop_core::street_names::first_neighbour_cell(
+                [x,y], &edge.pts, WORK - *work,
+            )?;
+            context_charge(work, used)?;
+            if let Some(cell) = cell { nearby.push((cell, i)); }
+        }
+        let count = nearby.len();
+        context_charge(work, count * (2 + 2 * count.max(1).ilog2() as usize))?;
+        nearby.sort_unstable();
         let mut best = None::<(String, String, f64)>;
-        for e in &self.roads {
+        for &(_, ordinal) in &nearby {
+            let e = &self.roads[ordinal];
             let name = e.name.as_ref().context("filtered real named road")?;
-            ensure!(
-                e.pts.len() >= 2 && e.pts.iter().flatten().all(|p| p.is_finite()),
-                "real street junction points"
-            );
             for start in [true, false] {
                 let (node, first, next) = if start {
                     (&e.u, e.pts[0], e.pts[1])
@@ -218,14 +226,16 @@ impl Inputs {
                 {
                     continue;
                 }
-                if self.roads.iter().any(|other| {
+                context_charge(work, count)?;
+                if nearby.iter().any(|&(_, i)| {
+                    let other = &self.roads[i];
                     other.name.as_ref().is_some_and(|n| n != name)
                         && (other.u.as_ref() == Some(node) || other.v.as_ref() == Some(node))
                 }) {
-                    let q = (dy.atan2(dx) / std::f64::consts::FRAC_PI_2 + 0.5).floor();
+                    let q = (dy.atan2(dx) / std::f64::consts::FRAC_PI_2 + 0.5).floor() as i32;
                     best = Some((
                         name.clone(),
-                        format!("{node}|{name}|{q}|{}", lateral.signum()),
+                        format!("{node}|{name}|{q}|{}", if lateral == 0. { 0 } else { lateral.signum() as i32 }),
                         d,
                     ));
                 }

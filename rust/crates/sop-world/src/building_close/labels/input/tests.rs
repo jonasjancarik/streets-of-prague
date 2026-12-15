@@ -42,6 +42,31 @@ fn mount_selection_reads_only_needed_files_and_all_cross_boundary_address_cells(
         "addresses/1_-1.json","addresses/1_0.json"]);
 }
 
+#[test]
+fn street_corner_uses_source_sampled_cell_order_and_only_local_junctions() {
+    let edge = |name:&str, pts:[[f64;2];2]| -> Street {
+        serde_json::from_value(serde_json::json!({"id":name,"name":name,
+            "pts":pts,"u":"junction","v":name,"width":5.,"hw":"residential"})).unwrap()
+    };
+    let mut input = Inputs {
+        addresses:vec![], roads:vec![edge("East",[[0.,0.],[22.,0.]]),
+            edge("Remote",[[100.,100.],[120.,100.]])],
+        bytes:0,peak_bytes:0,tile_json_bytes:0,road_json_bytes:0,digest:[0;32],
+    };
+    let mut work=0;
+    assert!(input.corner(0.,4.,0.,-1.,&mut work).unwrap().is_none());
+    input.roads.push(edge("West",[[0.,0.],[-22.,0.]]));
+    for _ in 0..2 {
+        // Literal streetCorner(new StreetNames(edges),0,4,0,-1).
+        assert_eq!(input.corner(0.,4.,0.,-1.,&mut work).unwrap(),
+            Some(("West".into(),"junction|West|2|-1".into(),4.)));
+        input.roads.reverse();
+    }
+    assert!(work > 0);
+    work = super::super::WORK - input.roads.len();
+    assert!(input.corner(0.,4.,0.,-1.,&mut work).is_err());
+}
+
 fn index() -> Arc<MapIndex> {
     Arc::new(
         MapIndex::decode(include_bytes!(
@@ -124,8 +149,17 @@ fn road_projection_preserves_authentication_order_filter_and_preallocation_refus
 #[test]
 #[ignore = "actual immutable Praha JSON via SOP_NATIVE_DATA; no World/graphics build"]
 fn actual_praha_oversized_neighbors_keep_complete_original_road_projection() {
-    let root =
-        std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").expect("actual Praha data"));
+    compare_praha_projection("SOP_NATIVE_DATA", 49, 379794);
+}
+
+#[test]
+#[ignore = "installed Praha tile set including utility data via SOP_INSTALLED_PRAHA"]
+fn installed_praha_utility_neighbors_keep_complete_original_road_projection() {
+    compare_praha_projection("SOP_INSTALLED_PRAHA", 52, 380846);
+}
+
+fn compare_praha_projection(variable: &str, count: usize, largest: u64) {
+    let root = std::path::PathBuf::from(std::env::var_os(variable).expect("actual Praha data"));
     let map = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
     assert_eq!(map.area, "praha");
     let mut found = 0;
@@ -175,6 +209,6 @@ fn actual_praha_oversized_neighbors_keep_complete_original_road_projection() {
             serde_json::json!({"tile":[id.0,id.1],"raw":raw.len(),"roads_json":road_bytes,"eligible":actual.len(),"retained":retained(&Vec::new(),&actual),"peak_bound":peak})
         );
     }
-    assert_eq!(found, 49);
-    assert_eq!(max, 379794);
+    assert_eq!(found, count);
+    assert_eq!(max, largest);
 }
