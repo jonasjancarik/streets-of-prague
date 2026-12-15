@@ -113,6 +113,15 @@ pub(super) enum Controls {
     Street(Street),
     Fare(native_fares::Card),
 }
+// The poster owns its own multi-touch gesture. This HUD can retain either
+// a mouse map drag or a single pressed touch target, never both.
+#[derive(Default)]
+enum Capture {
+    #[default]
+    None,
+    Map(native_navigation_map::Drag),
+    Touch(u64,Target),
+}
 #[derive(Default)]
 pub(super) struct State {
     pub controls:Option<Controls>,
@@ -121,7 +130,7 @@ pub(super) struct State {
     layout: Option<sop_render::HudLayout>,
     position: Option<[f64; 2]>,
     pressed: Option<Target>,
-    map_drag: Option<native_navigation_map::Drag>,
+    capture: Capture,
 }
 impl State {
     pub(super) fn map_position(&self)->Option<[f64;2]>{self.position}
@@ -129,12 +138,20 @@ impl State {
         let pressed = self.pressed.take();
         pressed.filter(|_| pressed == target)
     }
+    // Touch ownership is separate from the mouse cursor. A release must
+    // still pass the ordinary live panel, row, command and witness checks.
+    fn finish_touch(&mut self,id:u64,cancel:bool) -> Option<Target> {
+        let Capture::Touch(finger,target)=self.capture else{return None;};
+        if finger!=id {return None;}
+        self.capture=Capture::None;
+        (!cancel).then_some(target)
+    }
     pub fn invalidate(&mut self) {
         self.layout = None;
         self.job = None;
         self.controls=None;
         self.pressed = None;
-        self.map_drag = None;
+        self.capture = Capture::None;
     }
     pub fn cancel(&mut self) {
         self.invalidate();
@@ -145,7 +162,7 @@ impl State {
         // The corner map has its own rendered frame, independent of HUD text.
         if panel != self.panel || (layout.is_none() && panel != Panel::None) {
             self.pressed = None;
-            self.map_drag = None;
+            self.capture = Capture::None;
         }
         self.panel = panel;
         self.job=None;
@@ -586,6 +603,60 @@ impl App {
         self.native_key(event_loop, key, ElementState::Released, false, false);
         if !matches!(key,KeyCode::KeyJ|KeyCode::KeyK){self.clear_play_input();}
     }
+    /// Raw touch is not guaranteed to be translated to a mouse by the OS.
+    /// Map pan/pinch, camera, pedals and dialogue keep their own contacts.
+    pub(super) fn hud_touch(&mut self, id:u64, phase:sop_app::mvp::TouchPhase,
+        [x,y]:[f64;2], event_loop:&ActiveEventLoop) -> Result<bool> {
+        use sop_app::mvp::TouchPhase as Phase;
+        let input=if matches!(self.pointer.capture,Capture::Touch(finger,_) if finger==id) {
+            if !matches!(phase,Phase::End|Phase::Cancel) {return Ok(true);}
+            let Some(target)=self.pointer.finish_touch(id,matches!(phase,Phase::Cancel)) else{return Ok(true);};
+            if self.pointer.pressed.is_some() || self.pointer_target(x,y)!=Some(target){return Ok(true);}
+            self.pointer.pressed=Some(target);
+            PointerInput::Release
+        } else {
+            if !matches!(phase,Phase::Start) || self.suspended || self.occluded
+                || self.pointer.pressed.is_some() || self.navigation_map.touching() {return Ok(false);}
+            let panel=self.pointer_panel();
+            if !matches!(panel,Panel::None|Panel::Busy|Panel::Taxi) {
+                let saves_changed=panel==Panel::Saves && self.saved_games.pointer_takeover();
+                if self.pad.using_pad() || saves_changed {
+                    // Pad-only cards have different actions and glyph positions.
+                    // Paint the pointer controls before accepting any selection.
+                    self.pad.keyboard_used();
+                    self.pointer.invalidate();
+                    self.audio_gesture();
+                    if let Some(window)=&self.window {window.request_redraw();}
+                    return Ok(true);
+                }
+            }
+            let target=self.pointer_target(x,y);
+            if self.navigation_map.active() && !self.navigation_map.search_active()
+                && target.is_none_or(|t|t.key==KeyCode::Space) {return Ok(false);}
+            if target.is_none() && self.metro_hit(x,y).is_none() && self.current_transit_pick(x,y).is_none() {
+                return Ok(false);
+            }
+            if matches!(self.pointer.capture,Capture::Touch(..)){return Ok(true);}
+            self.profiler.input("touch");
+            PointerInput::Press
+        };
+        let cursor=self.pointer.position.replace([x,y]);
+        // Metro and departure buttons act immediately on press. Other HUD
+        // controls keep their normal release semantics, including purchases.
+        let result=self.pointer_input(input,event_loop);
+        self.pointer.position=cursor;
+        if matches!(input,PointerInput::Press) {
+            self.pointer.capture=self.pointer.pressed.take().map_or(Capture::None,|target|Capture::Touch(id,target));
+            if let Capture::Touch(_,target)=self.pointer.capture
+                && target.item.is_some() && target.panel!=Panel::None && self.pointer.layout.is_none() {
+                // A tap can end before the next redraw. Republish the focused
+                // row now so release still validates the current target.
+                self.refresh(0.);
+            }
+        }
+        if let Some(window)=&self.window {window.request_redraw();}
+        result.map(|_|true)
+    }
     pub(super) fn pointer_input(
         &mut self,
         input: PointerInput,
@@ -616,7 +687,7 @@ impl App {
                     self.pointer.invalidate();
                 }
                 self.pointer.position = Some([x, y]);
-                if let Some(drag)=self.pointer.map_drag.as_mut()
+                if let Capture::Map(drag)=&mut self.pointer.capture
                     && self.navigation_map.pan(drag,[x,y]) && let Some(w)=&self.window {
                     // Redraw publishes the latest centre once for the whole mouse batch.
                     w.request_redraw();
@@ -638,7 +709,7 @@ impl App {
             }
             PointerInput::Press => {
                 self.pointer.pressed = None;
-                self.pointer.map_drag = None;
+                self.pointer.capture = Capture::None;
                 if modal {
                     self.clear_play_input();
                     self.pad.keyboard_used();
@@ -659,8 +730,8 @@ impl App {
                         self.audio_gesture();
                     }
                     if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
-                        self.pointer.map_drag=self.navigation_map.picture()
-                            .and_then(|p|native_navigation_map::Drag::begin(p.frame,[x,y]));
+                        self.pointer.capture=self.navigation_map.picture()
+                            .and_then(|p|native_navigation_map::Drag::begin(p.frame,[x,y])).map_or(Capture::None,Capture::Map);
                     }
                     self.pointer.pressed = Some(target);
                 } else if self.metro_pointer_ready(){
@@ -687,7 +758,10 @@ impl App {
                     .pointer
                     .position
                     .and_then(|[x, y]| self.pointer_target(x, y));
-                let moved=self.pointer.map_drag.take().is_some_and(|drag|drag.moved());
+                let moved=if let Capture::Map(drag)=self.pointer.capture {
+                    self.pointer.capture=Capture::None;
+                    drag.moved()
+                }else{false};
                 if let Some(target) = self.pointer.release(target) && !moved {
                     if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
                         if let Some([x, y]) = self.pointer.position {
@@ -997,6 +1071,27 @@ mod tests {
         state.pressed=Some(map);
         state.cancel();
         assert_eq!(state.release(Some(map)),None);
+    }
+    #[test]
+    fn finger_release_cannot_confirm_a_replaced_or_cancelled_panel() {
+        let a=Target{panel:Panel::Saves,item:Some(3),key:KeyCode::Enter,witness:4};
+        let mut state=State {capture:Capture::Touch(8,a),..Default::default()};
+        assert_eq!(state.finish_touch(1,false),None);
+        assert_eq!(state.release(Some(a)),None);
+        assert_eq!(state.finish_touch(8,false),Some(a));
+        assert_eq!(state.finish_touch(8,false),None);
+        state.capture=Capture::Touch(8,a);
+        assert_eq!(state.finish_touch(8,true),None);
+        assert_eq!(state.finish_touch(8,false),None);
+        state.capture=Capture::Touch(8,a);
+        state.invalidate();
+        assert_eq!(state.finish_touch(8,false),None);
+        state.capture=Capture::Touch(8,a);
+        state.publish(Panel::Busy,None);
+        assert_eq!(state.finish_touch(8,false),None);
+        state.capture=Capture::Touch(8,a);
+        state.pressed=state.finish_touch(8,false);
+        assert_eq!(state.release(Some(Target{witness:5,..a})),None);
     }
     #[test]
     fn published_pointer_requires_same_control_and_rejects_stale_capture() {

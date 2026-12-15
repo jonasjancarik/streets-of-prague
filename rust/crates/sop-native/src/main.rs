@@ -10911,7 +10911,7 @@ impl App {
             if !self.options.scripted || !x.is_finite() || !y.is_finite(){
                 return serde_json::json!({"error":"street_touch needs scripted mode and finite physical coordinates"});
             }
-            let consumed=self.street_touch_event(id,phase,[x,y]);
+            let consumed=self.street_touch_event(id,phase,[x,y],event_loop);
             let mut value=self.execute_command(Command::Status,event_loop);
             value["touch_consumed"]=consumed.into();
             return value;
@@ -12339,7 +12339,7 @@ impl ApplicationHandler<Event> for App {
                 _ => {}
             }
         }
-        if self.street_touch_window(&event) || self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
+        if self.street_touch_window(&event,event_loop) || self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
         if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {

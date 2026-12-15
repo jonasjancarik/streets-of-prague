@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R611 Route native finger input to live HUD actions and page Metro station lists (15 Dec 2026)
+
+Raw window touches and scripted contacts now reach the same published targets. Metro fares, tabs, trips and skips use Source metro.ts pointerdown. Other row actions validate the finger, current control and owner on release. Map gestures remain separate. Switching from pad-only cards publishes clickable labels before selection. Short Metro lists have native previous and next page controls so a finger can reach stations outside the visible window without purchasing or starting travel. Browser rows unchanged.
+
+The initial separate touch record exceeded the 256-byte pointer owner bound. Sharing the exclusive map drag slot with touch capture preserves the bound. Strict native and web checks passed. 139 focused cases passed including the real Prague network in both directions across all lines at eight rows, with station hits, eligibility, stale frames and balance checked. Device taps, mixed input, visual checks and the outstanding inspector journey remain open.
+
 ## R610 Keep mission dialogue above live touch controls and advance the displayed line (15 Dec 2026)
 
 Source portraits.ts advances on pointerup. Native now captures a tap on the published conversation ahead of steering or camera gestures. Releasing another finger, cancelling, leaving the panel or replacing the line cannot advance it. The mouse also checks the live line. English and Czech tap prompts cover the illustrated and fallback layouts. Placed text previously rejected the touch suffix. Draw the existing suffix beneath the portrait in ordinary, retained and legacy output, keeping the text and active thumb in the same prepaid vertex buffer.

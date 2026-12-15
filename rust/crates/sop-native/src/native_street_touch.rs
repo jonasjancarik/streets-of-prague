@@ -6,7 +6,7 @@ use crate::native_fares::Seat as Fare;
 use crate::{App, native_pointer::Panel};
 use sop_app::{mvp::TouchPhase as Phase, touch::Raw};
 use sop_render::street_touch::{Action, Buttons, Layout, Picture, Point, Target};
-use winit::keyboard::KeyCode;
+use winit::{event_loop::ActiveEventLoop, keyboard::KeyCode};
 pub(super) fn buttons(
     surface: Option<Surface>,
     prompt: Option<crate::native_game_hud::FootPrompt>,
@@ -662,7 +662,13 @@ impl App {
                 .is_some_and(|hud| hud.contains_pixel(x, y)))
         .then(|| line.clone())
     }
-    pub(super) fn street_touch_event(&mut self, id: u64, phase: Phase, at: Point) -> bool {
+    pub(super) fn street_touch_event(
+        &mut self,
+        id: u64,
+        phase: Phase,
+        at: Point,
+        event_loop: &ActiveEventLoop,
+    ) -> bool {
         if matches!(phase, Phase::Start) {
             self.settings_panel
                 .expose_touch_drive(self.audio_preferences.touch_stick());
@@ -734,8 +740,18 @@ impl App {
             self.audio_gesture();
         }
         consumed
+            || self
+                .hud_touch(id, phase, at, event_loop)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error,"HUD touch action unavailable");
+                    true
+                })
     }
-    pub(super) fn street_touch_window(&mut self, event: &WindowEvent) -> bool {
+    pub(super) fn street_touch_window(
+        &mut self,
+        event: &WindowEvent,
+        event_loop: &ActiveEventLoop,
+    ) -> bool {
         match event {
             WindowEvent::Touch(t) => {
                 let phase = match t.phase {
@@ -744,7 +760,7 @@ impl App {
                     TouchPhase::Ended => Phase::End,
                     TouchPhase::Cancelled => Phase::Cancel,
                 };
-                self.street_touch_event(t.id, phase, [t.location.x, t.location.y])
+                self.street_touch_event(t.id, phase, [t.location.x, t.location.y], event_loop)
             }
             WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. }

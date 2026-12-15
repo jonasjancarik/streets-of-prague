@@ -93,7 +93,7 @@ fn station_window(count:usize, selected:usize, room:usize)->std::ops::Range<usiz
 
 #[cfg(not(target_arch="wasm32"))]
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) enum Hit { Back, Fare(usize), Tab(usize), Go(usize), Skip }
+pub(super) enum Hit { Back, Fare(usize), Tab(usize), Go(usize), Page(bool), Skip }
 
 #[cfg(not(target_arch="wasm32"))]
 fn tab_at(col:usize,pad:bool,selected:usize,labels:impl Iterator<Item=usize>)->Option<usize>{
@@ -133,6 +133,9 @@ impl State {
                 }
                 let stops=&lines.get(k.tab)?.stops;
                 let range=station_window(stops.len(),k.sel,k.room.saturating_sub(first+3));
+                if row+2==self.rows.len() && range.len()<stops.len() {
+                    return match col {0..=2=>Some(Hit::Page(false)),4..=6=>Some(Hit::Page(true)),_=>None};
+                }
                 let i=range.into_iter().nth(row.checked_sub(first+1)?)?;
                 let station=p.network.stations().iter().position(|t|t.name==stops[i].name)?;
                 (Some(station)!=self.from && p.catalogue.stations()[station].on_map).then_some(Hit::Go(i))
@@ -153,6 +156,22 @@ impl State {
                 self.tab=i;
                 self.sel=0;
                 self.row_key=None;
+                None
+            }
+            Hit::Page(next)=>{
+                let k=self.row_key?;
+                if k.phase!=Some(Phase::Pick) || k.tab!=self.tab || k.sel!=self.sel {return None;}
+                let count=self.prepared.as_ref()?.network.lines().get(self.tab)?.stops.len();
+                let first=1+usize::from(k.note.is_some())+usize::from(k.failed_ticket.is_some())+usize::from(k.hold.is_some());
+                let visible=station_window(count,k.sel,k.room.saturating_sub(first+3));
+                // Page by one visible list. Preserve the centred window even at
+                // the truncated ends, with no gaps and no trip or random draw.
+                let n=visible.len();
+                let left=if next {visible.end.min(count-n)} else {visible.start.saturating_sub(n)};
+                if n>0 && left!=visible.start {
+                    self.sel=left+n/2;
+                    self.row_key=None;
+                }
                 None
             }
             Hit::Go(i)=>{
@@ -833,6 +852,7 @@ impl State {
                     tab.push_str(&s.name);
                 }
                 let range=station_window(stops.len(),self.sel,room.saturating_sub(self.rows.len()+2));
+                let paged=!cfg!(target_arch="wasm32") && range.len()<stops.len();
                 for i in range {
                     let s=&stops[i];
                     let station=p.network.stations().iter().position(|t|t.name==s.name).unwrap();
@@ -853,7 +873,8 @@ impl State {
                         note
                     ));
                 }
-                self.rows.push(
+                let prefix=if paged {"[<] [>] "}else{""};
+                self.rows.push(format!("{prefix}{}",
                     if pad {
                         if cs { "DPAD/LS stanice - A/X jet - B zpět" }
                         else { "DPAD/LS station - A/X go - B back" }
@@ -862,8 +883,7 @@ impl State {
                     } else {
                         "W/S station - E go - Esc back"
                     }
-                    .into(),
-                );
+                ));
             }
             Phase::Ride | Phase::Arriving => {
                 let t = self.trip.as_ref().unwrap();
@@ -993,6 +1013,33 @@ mod fare_tests {
                 let hit=(col..rows[1].chars().count()).find_map(|x|state.hit(&rows,1,x).filter(|v|*v==Hit::Tab(tab))).unwrap();
                 assert!(state.action(hit).is_none());
                 assert_eq!((state.tab,state.sel),(tab,0));
+                for next in [true,false] {
+                    let mut seen=vec![false;line.stops.len()];
+                    for _ in 0..=line.stops.len() {
+                        let rows=state.visible_rows(lang,&progress.wallet,pad,8).unwrap().to_vec();
+                        let selected=state.sel;
+                        for (row,i) in station_window(line.stops.len(),selected,4).enumerate() {
+                            let name=&line.stops[i].name;
+                            let text=&rows[row+2][2..];
+                            assert!(text==name || text.strip_prefix(name).is_some_and(|rest|rest.starts_with(' ')));
+                            let id=station(name);
+                            let can=id!=from&&data.catalogue.stations()[id].on_map;
+                            assert_eq!(state.hit(&rows,row+2,3),can.then_some(Hit::Go(i)));
+                            seen[i]=true;
+                        }
+                        let footer=rows.len()-2;
+                        assert!(rows[footer].starts_with("[<] [>] "));
+                        assert_eq!(state.hit(&rows,footer,3),None);
+                        let hit=state.hit(&rows,footer,if next{5}else{1}).unwrap();
+                        assert_eq!(hit,Hit::Page(next));
+                        assert!(state.action(hit).is_none());
+                        if selected==state.sel {break;}
+                        assert_eq!(state.hit(&rows,footer,1),None);
+                    }
+                    assert!(seen.into_iter().all(|v|v));
+                    assert_eq!(state.phase(),Some(Phase::Pick));
+                    assert_eq!(progress.wallet.balance,initial-46.);
+                }
                 for (i,s) in line.stops.iter().enumerate(){
                     state.sel=i;
                     let rows=state.visible_rows(lang,&progress.wallet,pad,12).unwrap().to_vec();
