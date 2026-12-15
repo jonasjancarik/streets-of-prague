@@ -88,7 +88,7 @@ impl OwnedPreparation {
             for p in &self.recipes{check()?;if p.is_depth_reader()||rows.iter().any(|r|p.same_raw(&r.old)){continue;}let new=if soft==self.from_soft{p.prepare_samples(&self.device,to)?.context("Source colour recipe absent")?}else{p.prepare_filter(&self.device,to,soft)?};rows.push(Row{old:p.raw_clone(),new});}
             check()?;
             let volume=self.volume.as_ref().map(|p|p.prepare(to,soft)).transpose()?;
-            let probe=self.probe.as_ref().map(|p|p.prepare_owned(&self.device,&self.recipes,soft)).transpose()?;
+            let probe=self.probe.as_ref().map(|p|p.prepare_owned(&self.recipes)).transpose()?;
             check()?;
             let post=self.post.quality(to,self.request.post,self.request.ambient).await?;
             let river=self.river.as_ref().map(|p|p.prepare(&self.device,to)).transpose()?;

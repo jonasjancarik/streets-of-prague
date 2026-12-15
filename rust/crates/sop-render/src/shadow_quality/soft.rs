@@ -274,7 +274,15 @@ pub(crate) fn adapt<'a>(source: Cow<'a, str>, soft: bool) -> Result<Cow<'a, str>
             .find("\n}")
             .context("Source sun filter end")?
         + 2;
-    let filter=format!("{}\n{}\nfn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{{if(SOURCE_SUN_SOFT_FILTER){{return source_sun_visibility_soft(world,normal);}}return source_sun_visibility_high(world,normal);}}",source[helper..end].replacen("fn source_sun_visibility(","fn source_sun_visibility_high(",1),FILTER.replacen("fn source_sun_visibility(","fn source_sun_visibility_soft(",1));
+    // Native receivers share the already bound sun control word, so switching
+    // presets need not rebuild every colour and reflection pipeline. Keep
+    // the authored specialization for legacy enabled (1) and WebGPU.
+    let choice = if cfg!(target_arch = "wasm32") {
+        "SOURCE_SUN_SOFT_FILTER"
+    } else {
+        "(source_sun_shadow.control.w > 2.5 || (source_sun_shadow.control.w == 1. && SOURCE_SUN_SOFT_FILTER))"
+    };
+    let filter=format!("{}\n{}\nfn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{{if({choice}){{return source_sun_visibility_soft(world,normal);}}return source_sun_visibility_high(world,normal);}}",source[helper..end].replacen("fn source_sun_visibility(","fn source_sun_visibility_high(",1),FILTER.replacen("fn source_sun_visibility(","fn source_sun_visibility_soft(",1));
     let filter_bytes=filter.len();
     edits.push((helper, filter));
     // The helper replacement precedes fragment entries in every assembled Source

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R544 Switch native sun filters without recompiling unchanged pipelines (15 Dec 2026)
+
+R541 Auto held roughly two process CPU cores through the High→Ultra preparation, including 26–58 s after tile jobs finished. Both tiers used four samples. The worker recreated world and probe pipelines for a shadow boolean. R544 publishes native High/Ultra with the existing 80-byte sun matrix and invalidates retained maps on a control change. Same-sample colour pipelines and one-sample probe handles retain ownership and identity checks. AA changes, map replacement, queue fences and browser specialization stay intact.
+
+Nine renderer checks and native and wasm strict checks passed. The first DX12 fixture used a false-literal offset for the shorter true branch and failed validation. Fixed its reference assembly and validation reporting. DX12/FXC compared the real receiver against both prior specialized shaders on a depth edge. High→Ultra→High matched all 16,384 bytes per frame, the modes differed, and disabled was fully lit. Two specialized compiles took 68.25 ms versus 22.73 ms for one shared pipeline in that test. Actual cold cost, frame budget and integrated tier switching still require measurement.
+
 ## R543 Keyboard focus and walking around stationary traffic (15 Dec 2026)
 
 Source releases held actions on blur. Windows and X11 replay down events on focus gain. Native now filters those before dispatch, clears the physical key set and modifiers on loss, and accepts repeats only after a genuine press. Releases still pass. Sixty focused tests and strict native checks passed. Live OS switching remains open.

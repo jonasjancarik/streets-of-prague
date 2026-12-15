@@ -298,13 +298,18 @@ impl Pipeline {
         }
         let recipe=self.recipe.as_ref().context("installed Source colour pipeline has no compatible AA recipe")?;
         // A one-sample primary already owns the exact colour pipeline
-        // required by its probe. Never reuse across an AA or filter change.
+        // required by its probe. Sample count changes still require a new PSO.
         if self.samples==samples {return Ok(Some(self.raw_clone()));}
         Ok(Some(recipe.prepare(device,samples,self.soft)))
     }
     pub(crate) fn prepare_filter(&self,device:&wgpu::Device,samples:u32,soft:bool)->Result<wgpu::RenderPipeline>{
         ensure!(self.world&&matches!(samples,1|4),"actual Source filter colour/sample role");
-        Ok(self.recipe.as_ref().context("installed Source colour pipeline has no filter recipe")?.prepare(device,samples,Some(soft)))
+        let recipe = self.recipe.as_ref().context("installed Source colour pipeline has no filter recipe")?;
+        #[cfg(not(target_arch="wasm32"))]
+        if self.samples == samples {
+            return Ok(self.raw_clone());
+        }
+        Ok(recipe.prepare(device,samples,Some(soft)))
     }
     pub(crate) fn filter_recorded(&self)->bool{!self.world||self.recipe.is_some()}
     pub(crate) fn publish_filter(&mut self,candidate:wgpu::RenderPipeline,soft:bool){self.raw=candidate;self.soft=Some(soft);}

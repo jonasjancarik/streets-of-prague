@@ -25,12 +25,18 @@ pub struct Input {
     pub interest:Interest,
     pub(crate) caster:crate::CameraUniform,
 }
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) fn filter_mode(soft: bool) -> f32 {
+    if soft { 3. } else { 2. }
+}
+
 // main.ts fits the camera every frame but refreshes the map on a wall
 // clock or after moving over five metres. Keep the accepted receiver
 // matrix paired with its depth texture even when the sun moves meanwhile.
 pub(crate) fn retain_map(previous: &Input, next: &Input, every_frame: bool) -> bool {
     !every_frame
         && previous.owner_epoch == next.owner_epoch
+        && previous.uniform.control == next.uniform.control
         && previous.people_simple == next.people_simple
         && previous.coverage_ready == next.coverage_ready
         && (0. ..24.).contains(&(next.milliseconds - previous.milliseconds))
@@ -46,6 +52,9 @@ fn source_shadow_refresh_keeps_the_accepted_matrix_until_due() {
     next.camera.eye[0] = 5.;
     next.milliseconds = 123.999;
     assert!(retain_map(&old, &next, false));
+    let mut changed = next;
+    changed.uniform.control[3] = 3.;
+    assert!(!retain_map(&old, &changed, false));
     assert!(!retain_map(&old, &next, true));
     for milliseconds in [99., 124., 185.] {
         assert!(!retain_map(&old, &Input { milliseconds, ..next }, false));

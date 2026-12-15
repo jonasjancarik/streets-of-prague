@@ -3077,6 +3077,10 @@ impl Renderer {
   let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
   let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;encoder.clear_buffer(&maps.uniform,0,None);return Ok(());};
   input.uniform.control[2]=maps.blur/maps.size as f32;
+  // Zero is still the cleared fallback. Publish the filter with the same
+  // matrix, bias and texel radius for main, mirror and car probe receivers.
+  #[cfg(not(target_arch="wasm32"))]
+  { input.uniform.control[3]=crate::sun_shadows::filter_mode(self.shadow_quality.soft); }
   // Source PEOPLE_SHADOWS.street follows model detail even when figures
   // are enlarged for an overhead camera (Custom above or tilted Photo).
   input.people_simple=packet.people_simple&&!self.world_view.0;

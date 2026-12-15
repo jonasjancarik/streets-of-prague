@@ -63,6 +63,8 @@ pub(crate) const MAX_SOURCE_BYTES:usize=soft::MAX_SOURCE_BYTES;
 /// Extra same-view binding metadata; no image/texel/Queue allocation.
 pub const PORTABLE_BINDING_CPU_BYTES:usize=portable::RETAINED_CPU_BYTES;
 mod soft;
+#[cfg(all(test, target_os = "windows"))]
+mod filter_tests;
 pub(crate) mod portable;
 mod resources;
 pub use resources::{Inputs,Resources};
