@@ -10,7 +10,7 @@
  // these base triangles after their complete paid packet publishes.
  let modules=b>.5;
  var diffuse=input.color.rgb*(.77+.06*vnoise(f.xy*vec2(.9,.6)));
- if(modules){diffuse=module_at(input,f,b,dx,dy);}
+ if(modules){diffuse=module_at(input,f,b,dx,dy,false);}
  diffuse=grime(diffuse,f,width)*mix(1.,.84,frame.parameters.x);
  let n=normalize(input.geometry_normal);let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);

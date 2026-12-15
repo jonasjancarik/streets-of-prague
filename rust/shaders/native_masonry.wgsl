@@ -8,7 +8,7 @@ fn masonry_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{let qy=p.y/size.y;let q
 @fragment fn fs_masonry(input:Output)->@location(0) vec4<f32>{
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let info=input.detail;let layer=floor(info.x+.5);
  let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let width=length(abs(dx.xy)+abs(dy.xy));
- var wall=module_at(input,f,b,dx,dy);let stone=input.color.rgb*.79;let bay=f.z/b;
+ var wall=module_at(input,f,b,dx,dy,true);let stone=input.color.rgb*.79;let bay=f.z/b;
  if(layer>=0.&&floor(f.w)!=3.){
   let mw=min(f_street_width(u32(layer)),bay);let raw_u=(fract(f.x/bay)-.5)*bay/mw+.5;
   let st=storey(f);let ground=f.y<st.x;let v=1.-fract(select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),ground));

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R642 Restore overhead facade selection and apply roof quality to live frames (15 Dec 2026)
+
+Source main.ts uses street layout for the street lens and optional close models from above. Ordinary overhead instead follows webgpu/buildings.ts per-floor and per-column selection, 18% door branch, per-look widths and storey gradients. Restore that missing shader path, retaining precast and interwar rules and explicit close layers. One frame builder now passes the actual model decision, ground, roof detail and clutter on initial setup, captures and ordinary draws. Previously live frames omitted both roof controls. No extra binding or uniform bytes.
+
+Projected the R626 rain Eye stripes onto wall 4614 in 52_61. That frame had zero published close walls. The two sampled frontages each have one foreground shell, so overlapping close geometry does not explain that image. Night banding remains unresolved. The DX12 FXC selector fixture using the same wall and actual tables returned street layer 78 at 2 m and overhead 81 at 1.9 m. Panel and interwar returned 32 and 113. Five renderer tests, two device tests and eleven material checks passed after fixing a reserved WGSL name. Normal overhead, Eye, live quality and recovery checks pending.
+
 ## R641 Keep unrelated sleeping bodies at rest through tree changes (15 Dec 2026)
 
 Prague 52_60 reproduced an unrelated sleeping body waking when one tree refined its ground. Tree falls and ground changes used to wake the entire Scene. Rapier handles previous support through its modified and removed contact graph. A new overlap needs earlier attention. A raised fixture with only automatic waking registered contact but zero impulse and stayed embedded. Wake sleeping dynamic bodies within the new wood bounds plus prediction margin before publishing a tree or shifting it. No sleep command, shape reduction or tick change. Compare the full standing recipe and inherit its runtime once per ticket, retaining owner and ordinal checks for every live tree.

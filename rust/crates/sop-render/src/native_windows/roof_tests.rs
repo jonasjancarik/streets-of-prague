@@ -62,9 +62,44 @@ fn check(){
     out_rows[3]=vec4(lm_down(vec3(0.,1.,0.)),lm_down(vec3(0.,1.,0.0001)));
 }
 "#;
+    let code = format!("fn lm_down({common}{body}");
+    let expected = [
+        0.38, 0.94348, 1.24, 1.0132, 1., 0.94852, 0.8, 1.0132, 1.3, 0.72, 0.72, 1.3, 0., 1., 0., 1.,
+    ];
+    check_rows(&r, &code, expected, false);
+
+    // Zborovská 52_61, wall 4614. Feed the deployed selector the actual
+    // packed look, 23 m face and eight bays, then check panel and interwar.
+    let section = |a:&str,b:&str| &super::WGSL[super::WGSL.find(a).unwrap()..super::WGSL.find(b).unwrap()];
+    let functions = section("fn modulo(", "fn shutter_at(");
+    let atlas = section("struct FacadeTables", "fn module_at(")
+        .replace("@group(1) @binding(10)", "@group(0) @binding(1)");
+    let cases = r#"
+@group(0) @binding(0) var<storage,read_write> out_rows:array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn check(){
+    let wall=vec4(1.28605,3.29782,22.9893,598.4375/32768.);
+    let cell=vec2(0.);
+    out_rows[0]=vec4(module_layout(wall,8.,cell,-1.,true,false),module_layout(wall,8.,cell,79.,true,true).x);
+    out_rows[1]=vec4(module_layout(wall,8.,cell,-1.,false,false),module_layout(wall,8.,vec2(1.,0.),-1.,false,false).x);
+    let upper=vec4(wall.x,6.,wall.zw);
+    out_rows[2]=vec4(module_layout(upper,8.,cell,-1.,false,false),module_layout(upper,8.,vec2(4.,0.),-1.,false,false).x);
+    let panel=vec4(0.,1.,18.,3.+3.5/32768.);
+    let interwar=vec4(0.,7.,19.,2.+13.5/32768.);
+    out_rows[3]=vec4(module_layout(panel,5.,cell,-1.,false,false).xy,module_layout(interwar,5.,cell,-1.,false,false).xy);
+}
+"#;
+    let height = 3.7*(18.*0.45/31.+0.8);
+    check_rows(&r, &format!("{functions}{atlas}{cases}"), [
+        78.,2.,4.4,79., 81.,1.9,height,82., 76.,1.9,height,76., 32.,3.6,113.,3.8,
+    ], true);
+}
+
+fn check_rows(r:&crate::Renderer, code:&str, expected:[f32;16], atlas:bool) {
+    use wgpu::util::DeviceExt;
     let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Source roof slope check"),
-        source: wgpu::ShaderSource::Wgsl(format!("fn lm_down({common}{body}").into()),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
     });
     let pipeline = r
         .device
@@ -87,13 +122,18 @@ fn check(){
     };
     let results = buffer(U::STORAGE | U::COPY_SRC);
     let read = buffer(U::MAP_READ | U::COPY_DST);
+    let tables = r.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+        label:Some("Source facade table fixture"),
+        contents:bytemuck::cast_slice(&crate::facade_tables::TABLES),
+        usage:U::UNIFORM,
+    });
     let group = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: results.as_entire_binding(),
-        }],
+        entries: &[
+            wgpu::BindGroupEntry{binding:0,resource:results.as_entire_binding()},
+            wgpu::BindGroupEntry{binding:1,resource:tables.as_entire_binding()},
+        ][..if atlas {2} else {1}],
     });
     let mut encoder = r.device.create_command_encoder(&Default::default());
     {
@@ -111,11 +151,8 @@ fn check(){
             timeout: Some(Duration::from_secs(30)),
         })
         .unwrap();
-    // Source rowRelief/Mean for facing=-0.6, onto=0.8 and facing=0.8, onto=0.6.
-    let expected = [
-        0.38, 0.94348, 1.24, 1.0132, 1., 0.94852, 0.8, 1.0132, 1.3, 0.72, 0.72, 1.3, 0., 1., 0., 1.,
-    ];
     let bytes = read.slice(..).get_mapped_range().unwrap();
+    eprintln!("Source material table={atlas} {:?}", bytemuck::cast_slice::<u8,f32>(&bytes));
     for (got, want) in bytemuck::cast_slice::<u8, f32>(&bytes).iter().zip(expected) {
         assert!((got - want).abs() < 2e-5, "{got} != {want}");
     }

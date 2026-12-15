@@ -6240,7 +6240,7 @@ impl App {
         let material_controls=self.graphics_settings.ground();
         // Owned accepted descriptor: the Send task must not borrow the App.
         // Keep roof/clutter/canopy from the same candidate snapshot.
-        let roof_quality={let q=self.graphics_settings.inputs();(q.roofs,q.clutter,q.canopy)};
+        let roof_quality={let q=self.graphics_settings.inputs();(q.roofs,q.clutter,self.render_models())};
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -6665,7 +6665,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
-                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(roof_quality.0,roof_quality.1);
+                    let packet=packet.with_building_view(material_controls,roof_quality.0,roof_quality.1,roof_quality.2);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(
@@ -7438,7 +7438,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=self.cutaway_packet(packet)?.with_ground_materials(self.graphics_settings.ground()).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
+            let packet=self.cutaway_packet(packet)?.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter,self.render_models());
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;
@@ -13113,7 +13113,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_ground_materials(self.graphics_settings.ground())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
+                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter,self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));

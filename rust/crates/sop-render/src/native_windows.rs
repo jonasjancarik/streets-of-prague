@@ -14,7 +14,7 @@ use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = include_str!("../../../shaders/native_windows.wgsl");
 pub fn sun_shader()->String{
-    // High remains the exact old0/1 float; bit1 only stores look-disabled.
+    // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
     let source=WGSL.replace("frame.parameters.z>.5","(u32(frame.parameters.z)&1u)!=0u");
     crate::sun_shadows::material_shader(&source)
@@ -43,9 +43,12 @@ pub struct WindowUniform {
     parameters: [f32; 4],
 }
 impl WindowUniform{
+    fn set_flag(&mut self, bit:u8, on:bool) {
+        self.parameters[2]=f32::from((self.parameters[2] as u8 & !bit) | if on {bit} else {0});
+    }
     fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
         self.parameters[1]=f32::from(c.close_relief);
-        self.parameters[2]=f32::from((self.parameters[2] as u8&1)|if c.look{0}else{2});self
+        self.set_flag(2,!c.look);self
     }
 }
 impl NativeWindowFrame {
@@ -65,7 +68,8 @@ impl NativeWindowFrame {
     pub(crate) fn with_ground_controls(mut self,c:sop_world::ground_quality::Controls)->Self{
         self.stone=self.stone.with_look(c.look);self.uniform=self.uniform.with_ground_controls(c);self
     }
-    pub(crate) fn set_roof_quality(&mut self,detail:bool,clutter:bool){self.uniform.parameters[2]=f32::from((self.uniform.parameters[2] as u8&2)|u8::from(detail));self.roof_weather[1]=f32::from(!detail);self.roof_weather[2]=f32::from(!clutter);}
+    pub(crate) fn set_roof_quality(&mut self,detail:bool,clutter:bool){self.uniform.set_flag(1,detail);self.roof_weather[1]=f32::from(!detail);self.roof_weather[2]=f32::from(!clutter);}
+    pub(crate) fn set_street_facades(&mut self, models:bool){self.uniform.set_flag(4,!models);}
     pub(crate) fn set_roof_snow(&mut self,snow:f64)->Result<()>{ensure!((0. ..=1.).contains(&snow),"actual Source roof snow");self.roof_weather[0]=snow as f32;Ok(())}
     pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
         self.uniform.parameters[3] = input.bare();
@@ -831,6 +835,13 @@ mod material_control_tests{
             assert_eq!(after.parameters[2] as u32&1,room as u32);
             assert_eq!(after.parameters[2]<1.5,look);assert_eq!(after.parameters[1]>0.5,close);
             if look&&close{assert_eq!(bytemuck::bytes_of(&after),bytemuck::bytes_of(&before));}
+            let mut view=after;
+            view.set_flag(4,true);
+            view=view.with_ground_controls(c);
+            view.set_flag(1,room>0.);
+            assert_eq!(view.parameters[2],after.parameters[2]+4.);
+            view.set_flag(4,false);
+            assert_eq!(bytemuck::bytes_of(&view),bytemuck::bytes_of(&after));
         }}}
     }
 }

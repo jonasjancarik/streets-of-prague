@@ -86,7 +86,7 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  // real producer exclusions, including bare plaster above a gable's last row.
  let modules=input.geometry_normal.y<=.15&&b>.5&&!(input.detail.w<0.&&f.y<storey(f).x);
  var diffuse=input.color.rgb;
- if(modules){diffuse=module_at(input,f,b,dx,dy);}
+ if(modules){diffuse=module_at(input,f,b,dx,dy,false);}
  diffuse=roof_clutter_colour(diffuse,input.world,normalize(input.geometry_normal),input.facade);
  let n=normalize(input.geometry_normal);let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);

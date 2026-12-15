@@ -167,11 +167,32 @@ fn street_layer(f:vec4<f32>,b:f32,cell:vec2<f32>)->f32{
  let role=select(select(3.,2.,cell.y==1.),select(0.,1.,accent),cell.y==0.||look==8.);
  return f_elevation(u32(look*10.+modulo(comp,2.)*4.+role));
 }
-fn module_at(input:Output,f:vec4<f32>,b:f32,dx:vec4<f32>,dy:vec4<f32>)->vec3<f32>{
+// Source webgpu/buildings.ts facadeModules without an explicit close layer.
+// Ordinary overhead varies a building by floor, or by column on panel looks.
+fn overhead_layer(f:vec4<f32>,cell:vec2<f32>)->f32{
+ let seed=seed_of(f)*97.;let look=look_of(f);
+ if(f.y<storey(f).x){
+  let r=hash_of(seed,cell.x);
+  if(r<.18){return f_door(u32(look*3.+floor(r/.18*3.)));}
+  return f_wall(u32(look*4.+floor(hash_of(cell.x,seed)*4.)));
+ }
+ let key=select(cell.y+7.,cell.x+50.,look==3.||look==10.);
+ return f_up(u32(look*6.+floor(hash_of(seed,key)*6.)));
+}
+fn module_layout(f:vec4<f32>,b:f32,cell:vec2<f32>,specified:f32,street:bool,close_layer:bool)->vec3<f32>{
+ let look=look_of(f);let st=storey(f);var layer=specified;
+ if(!close_layer||specified<0.){
+  if(close_layer||street||floor(f.w)==3.||look==13.){layer=street_layer(f,b,cell);}
+  else{layer=overhead_layer(f,cell);}
+ }
+ let width=select(f_mod(u32(look)),f_street_width(u32(layer)),street||look==13.);
+ return vec3(layer,min(f.z/b,width),select(st.y,st.x,street&&f.y<st.x));
+}
+fn module_at(input:Output,f:vec4<f32>,b:f32,dx:vec4<f32>,dy:vec4<f32>,close_layer:bool)->vec3<f32>{
  let st=storey(f);let q=vec2(f.x/f.z*b,select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),f.y<st.x));let cell=floor(q);let uv=fract(q);let bay=f.z/b;
- let specified=floor(input.detail.x+.5);var layer=specified;if(specified<0.){layer=street_layer(f,b,cell);}
- let mw=min(bay,f_street_width(u32(layer)));let edge=select(.016,.001,floor(f.w)==3.);
- let u=clamp((uv.x-.5)*bay/mw+.5,edge,1.-edge);let k=vec2(1./mw,1./select(st.y,st.x,f.y<st.x));
+ let layout_data=module_layout(f,b,cell,floor(input.detail.x+.5),(u32(frame.parameters.z)&4u)==0u,close_layer);
+ let layer=layout_data.x;let mw=layout_data.y;let edge=select(.016,.001,floor(f.w)==3.);
+ let u=clamp((uv.x-.5)*bay/mw+.5,edge,1.-edge);let k=vec2(1./mw,1./layout_data.z);
  let tm=textureSampleGrad(facade_atlas,facade_sampler,vec2(u,1.-uv.y),i32(layer),dx.xy*k,dy.xy*k);let t=tm.rgb;let base=input.color.rgb;
  let two=modulo(floor(fract(f.w)*2048.),2.);let plaster=mix(base,mix(base,vec3(.85,.79,.67),.6),tm.a*two);
  let hi=max(t.r,max(t.g,t.b));let sat=(hi-min(t.r,min(t.g,t.b)))/max(hi,.001);var result=mix(t,t*plaster/.55,1.-smoothstep(.08,.2,sat));
@@ -222,7 +243,7 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
 @fragment fn fs_windows(input:Output)->@location(0) vec4<f32>{
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let kind=floor(input.detail.z+.5);
  let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let dwx=dpdxCoarse(input.world);let dwy=-dpdyCoarse(input.world);
- var diffuse=module_at(input,f,b,dx,dy);if(kind==1.){diffuse=cloth_at(diffuse,input,f,b);}
+ var diffuse=module_at(input,f,b,dx,dy,true);if(kind==1.){diffuse=cloth_at(diffuse,input,f,b);}
  diffuse=diffuse*(input.detail.y*mix(1.,.84,frame.parameters.x));
  let n=normalize(input.geometry_normal);let slope=(scan(f,input.detail).gb-vec2(.5))*(frame.parameters.y*.16);let tangent=vec3(n.z,0.,-n.x);
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);

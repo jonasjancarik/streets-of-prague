@@ -427,6 +427,13 @@ impl SourceFramePacket {
     /// Same accepted Source roof controls; the existing16B roof weather owner
     /// is shared by raw IPR, OSM, optional clutter and SurveyRoof landmarks.
     pub fn with_native_roof_quality(mut self,detail:bool,clutter:bool)->Self{if let Some(w)=&mut self.native_windows{w.set_roof_quality(detail,clutter);}self}
+    /// Street models include the optional close overhead view. Keep the
+    /// material flags together on initial, live and captured frames.
+    pub fn with_building_view(self,ground:sop_world::ground_quality::Controls,roofs:bool,clutter:bool,models:bool)->Self{
+        let mut frame=self.with_ground_materials(ground).with_native_roof_quality(roofs,clutter);
+        if let Some(w)=&mut frame.native_windows{w.set_street_facades(models);}
+        frame
+    }
     pub fn with_native_roof_snow(mut self,snow:f64)->Result<Self>{if let Some(w)=&mut self.native_windows{w.set_roof_snow(snow)?;}Ok(self)}
     pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
         self.native_windows = Some(crate::native_windows::NativeWindowFrame::new(
