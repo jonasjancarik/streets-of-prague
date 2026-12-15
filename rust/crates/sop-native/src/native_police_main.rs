@@ -636,6 +636,7 @@ impl App {
             return Ok(());
         }
         let peers = self.street_lamps.peer_view(self.scene_epoch, self.source_cutaway_picture().cut_option());
+        let ear = self.source_listener();
         self.police.air_spot=None;
         self.police.fade.target(
             self.police.arrest.as_ref().is_some_and(|s| s.fade),
@@ -677,8 +678,7 @@ impl App {
             self.audio_events.doors_at(
                 n,
                 [c.vehicle.car.x, c.vehicle.car.y],
-                &self.game,
-                self.camera,
+                ear,
                 self.sound.as_mut(),
             );
         }

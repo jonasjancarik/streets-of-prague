@@ -8,6 +8,42 @@ use sop_app::sound::{
 use sop_core::{Camera, play::Game};
 use std::collections::VecDeque;
 const HISTORY: usize = 64;
+
+// Source px/py and Sound.right. Camera rotation controls stereo only in
+// street views. The listener remains at the actor even with a chase camera.
+pub fn listener(game: &Game, camera: Option<Camera>, key: u64, aircraft: Option<[f64;2]>) -> audio::PassingListener {
+    let (x, y) = if let Some([x,y]) = aircraft {
+        (x,y)
+    } else if game.driving {
+        (game.car.x, game.car.y)
+    } else {
+        (game.walker.x, game.walker.y)
+    };
+    let right = (game.view != sop_core::play::View::Overhead)
+        .then_some(camera)
+        .flatten()
+        .and_then(|camera| {
+            let forward = glam::DVec3::from(camera.target) - glam::DVec3::from(camera.eye);
+            let right = forward
+                .cross(glam::DVec3::from(camera.up))
+                .try_normalize()?;
+            Some(EarRight {
+                x: right.x,
+                z: right.z,
+            })
+        });
+    audio::PassingListener {
+        x,
+        y,
+        occupied: (game.driving && aircraft.is_none()).then_some(audio::PassingOccupied {
+            key,
+            vx: game.car.vx,
+            vy: game.car.vy,
+        }),
+        right,
+    }
+}
+
 #[cfg(feature="rapier-physics")]
 fn sweep_sound(material:crate::native_physics::foot_bin::Material)->audio::CrashKind{
     use crate::native_physics::foot_bin::Material;
@@ -153,7 +189,10 @@ impl Events {
             sound.begin_epoch(self.epoch());
         }
     }
-    pub fn before_walk(&mut self, active: bool) {
+    pub fn begin_foot_view(&mut self, game: &Game, walking_eye: bool, arrested: bool) {
+        self.before_walk(walking_eye && !arrested && !game.boarding.active() && game.walker.down <= 0.);
+    }
+    fn before_walk(&mut self, active: bool) {
         if !active && self.gait_active {
             self.gait.reset();
         }
@@ -319,39 +358,20 @@ impl Events {
             TyreSurface::Pavement => audio::Surface::Pavement,
         })
     }
-    pub fn doors(
-        &mut self,
-        count: u8,
-        game: &Game,
-        camera: Option<Camera>,
-        sound: Option<&mut audio::Sound>,
-    ) {
-        self.doors_at(count, [game.car.x, game.car.y], game, camera, sound);
+    #[cfg(test)]
+    fn doors(&mut self, count: u8, game: &Game, camera: Option<Camera>, sound: Option<&mut audio::Sound>) {
+        self.doors_at(count, [game.car.x, game.car.y], listener(game, camera, self.car_key(), None), sound);
     }
-    /// Same source listener/spatial/sequence for an actual non-Game car.
-    #[allow(
-        dead_code,
-        reason = "Host routes actual loose/parked Car.swing notifications"
-    )]
     pub fn doors_at(
         &mut self,
         count: u8,
         source: [f64; 2],
-        game: &Game,
-        camera: Option<Camera>,
+        ear: audio::PassingListener,
         mut sound: Option<&mut audio::Sound>,
     ) {
-        let (east, north) = if game.driving {
-            (game.car.x, game.car.y)
-        } else {
-            (game.walker.x, game.walker.y)
-        };
-        let right = camera.and_then(|c| {
-            let f = glam::DVec3::from(c.target) - glam::DVec3::from(c.eye);
-            let r = f.cross(glam::DVec3::from(c.up)).try_normalize()?;
-            Some(EarRight { x: r.x, z: r.z })
-        });
-        let spatial = DoorSpatial::from_positions(Listener { east, north, right }, source);
+        let spatial = DoorSpatial::from_positions(Listener {
+            east: ear.x, north: ear.y, right: ear.right,
+        }, source);
         // swing_doors returns a COUNT, not a bitmask or manufactured door IDs.
         for _ in 0..count {
             self.sequence = self
@@ -1061,7 +1081,7 @@ mod tests {
         game.walker.x = 1.;
         game.walker.y = 2.;
         let mut events = Events::default();
-        events.doors_at(2, [4., 6.], &game, None, None);
+        events.doors_at(2, [4., 6.], listener(&game, None, 2, None), None);
         assert_eq!(events.total, 2);
         assert_eq!(events.recent.len(), 2);
         for (i, e) in events.recent.iter().enumerate() {
@@ -1069,9 +1089,45 @@ mod tests {
             assert_eq!([e.spatial.east, e.spatial.north], [3., 4.]);
             assert_eq!(e.stamp.sequence, i as u64 + 1);
         }
-        events.doors_at(0, [4., 6.], &game, None, None);
+        events.doors_at(0, [4., 6.], listener(&game, None, 2, None), None);
         assert_eq!(events.total, 2);
     }
+    #[test]
+    fn rides_and_arrest_clear_gait_before_walker_distance_or_landing() {
+        let mut events = Events::default();
+        let mut game = Game::default();
+        for (eye, arrested, down) in [(false,false,0.), (true,true,0.), (true,false,1.)] {
+            game.walker.down = 0.;
+            events.begin_foot_view(&game, true, false);
+            events.walk_contact(0.05, 0.3, false);
+            assert!(events.gait.strength > 0.);
+            events.walk_contact(0.4, 0., true);
+            game.walker.down = down;
+            events.begin_foot_view(&game, eye, arrested);
+            assert!(!events.gait_active());
+            assert_eq!(events.walk_contact(0.05, 35., false), None);
+            assert_eq!(events.gait.strength, 0.);
+            game.walker.down = 0.;
+            events.begin_foot_view(&game, true, false);
+            assert_eq!(events.walk_contact(0.05, 0., false), None);
+        }
+    }
+
+    #[test]
+    fn overhead_and_free_camera_doors_use_world_pan_and_aircraft_position() {
+        let mut game = Game::default();
+        let camera = Camera {eye:[1.,2.,3.], target:[1.,2.,0.], up:[0.,1.,0.], fov:55., near:0.1};
+        let mut events = Events::default();
+        for (view, cam) in [(sop_core::play::View::Overhead, Some(camera)), (sop_core::play::View::Third,None)] {
+            game.view = view;
+            let ear = listener(&game, cam, 2, Some([17., 34.]));
+            events.doors_at(1, [20.,38.], ear, None);
+            let d = events.recent.back().unwrap().spatial;
+            assert_eq!([d.east, d.north, d.distance], [3.,4.,5.]);
+            assert_eq!(d.right, None);
+        }
+    }
+
     #[test]
     fn shut_count_is_not_a_mask_and_listener_is_actor_not_camera_eye() {
         let mut game = Game::default();

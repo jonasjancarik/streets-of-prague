@@ -1294,36 +1294,6 @@ fn valid_controls(input: &Controls) -> bool {
             .aim
             .is_none_or(|a| a.h.is_finite() && a.mag.is_finite() && (0. ..=1.).contains(&a.mag))
 }
-fn traffic_listener(game: &Game, camera: Option<Camera>, key: u64) -> audio::PassingListener {
-    let (x, y) = if game.driving {
-        (game.car.x, game.car.y)
-    } else {
-        (game.walker.x, game.walker.y)
-    };
-    let right = (game.view != View::Overhead)
-        .then_some(camera)
-        .flatten()
-        .and_then(|camera| {
-            let forward = glam::DVec3::from(camera.target) - glam::DVec3::from(camera.eye);
-            let right = forward
-                .cross(glam::DVec3::from(camera.up))
-                .try_normalize()?;
-            Some(sop_app::sound::EarRight {
-                x: right.x,
-                z: right.z,
-            })
-        });
-    audio::PassingListener {
-        x,
-        y,
-        occupied: game.driving.then_some(audio::PassingOccupied {
-            key,
-            vx: game.car.vx,
-            vy: game.car.vy,
-        }),
-        right,
-    }
-}
 // The retained HUD has Czech precomposed glyphs; one scalar is one cell.
 fn departure_hud_line(value: &str) -> String {
     let mut out = String::with_capacity(64);
@@ -3541,6 +3511,10 @@ impl App {
         // Browser audioGate() gates haptics with the same page state.
         self.sync_haptics();
     }
+    fn source_listener(&self) -> audio::PassingListener {
+        let camera = self.camera.filter(|_| !self.photo.active() && !self.metro_trip.active());
+        native_player_air_main::listener(&self.player_air, &self.game, camera, self.car_key())
+    }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
         let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
@@ -3550,8 +3524,7 @@ impl App {
         });
         let aloft=match aircraft_audio{None=>Some(0.),Some(Some((_,aloft)))=>Some(aloft),Some(None)=>None};
         let key = self.car_key();
-        let mut listener = native_player_air_main::listener(&self.player_air,&self.game, self.camera, key);
-        if self.metro_trip.active(){listener.right=None;}
+        let listener = self.source_listener();
         if let Some(aloft)=aloft {self.police_sirens(listener,aloft);}
         self.police_rotors(listener);
         if let (Some(owner),Some(sound),Some(aloft))=(&mut self.tram_service.owner,&mut self.sound,aloft){
@@ -3834,11 +3807,9 @@ impl App {
         let play_options=if self.options.rapier_r2 && self.player_air.flight_body().is_some() {
             sop_core::play::PlayOptions{external_walker_motion:true,..play_options}
         }else{play_options};
-        let foot_view = self.game.view == View::Eye
-            && !self.game.boarding.active()
-            && !self.game.driving
-            && self.game.walker.down <= 0.;
-        self.audio_events.before_walk(foot_view);
+        // A passenger's hidden Walker can travel a full route. Never feed
+        // that distance into the first-person gait or the next landing.
+        self.audio_events.begin_foot_view(&self.game, self.walking_eye(), self.police.active());
         let foot_before = [self.game.walker.x, self.game.walker.y];
         if let Some((motion, _)) = &self.city_motion {
             self.player_vehicle
@@ -3899,7 +3870,7 @@ impl App {
             && !self.game.boarding.active() && !play_options.external_walker_motion
             && self.game.walker.vx.hypot(self.game.walker.vy)>native_physics::foot_bin::CASTOR_KICK
         {
-            let listener=traffic_listener(&self.game,self.camera,self.car_key());
+            let listener=native_player_air_main::listener(&self.player_air,&self.game,self.camera,self.car_key());
             let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
             let mut particles=self.fire.particles.as_deref_mut();
             let events=&mut self.audio_events;
@@ -3918,7 +3889,7 @@ impl App {
         let recoil=if self.options.rapier_r2 {
             let active=!self.game.driving && !self.game.boarding.active() && !play_options.external_walker_motion
                 && self.game.walker.down<=0. && self.game.walker.flight.is_none() && self.game.walker.z<0.5;
-            let listener=traffic_listener(&self.game,self.camera,self.car_key());
+            let listener=native_player_air_main::listener(&self.player_air,&self.game,self.camera,self.car_key());
             let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
             let response=self.physics.take_foot_sweep(u64::from(self.scene_epoch),|hit|{
                 if active{
@@ -9372,16 +9343,14 @@ impl App {
                 }
             }
         }
-        self.audio_events
-            .doors(shut, &self.game, self.camera, self.sound.as_mut());
+        let door_ear = self.source_listener();
+        self.audio_events.doors_at(shut, [self.game.car.x, self.game.car.y], door_ear, self.sound.as_mut());
         let door_result = (|| -> Result<()> {
             {
-                let game = &self.game;
                 let events = &mut self.audio_events;
                 let sound = &mut self.sound;
-                let camera = self.camera;
                 let mut notify = |e: native_motion::DoorShut| {
-                    events.doors_at(e.count, [e.x, e.y], game, camera, sound.as_mut());
+                    events.doors_at(e.count, [e.x, e.y], door_ear, sound.as_mut());
                 };
                 self.player_vehicle
                     .advance_parked_doors(camera_dt, &mut notify)
@@ -9485,7 +9454,7 @@ impl App {
                 return;
             }
         }
-        let sample = (self.game.view == View::Eye
+        let sample = (!self.photo.active() && walking_eye
             && self.audio_events.gait_active()
             && self.game.walker.flight.is_none())
         .then(|| {

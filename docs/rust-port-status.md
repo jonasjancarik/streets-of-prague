@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R575 Match the audio listener and walking gait to the occupied view (15 Dec 2026)
+
+Source main.ts footView excludes passengers, aircraft and arrest before gait.advance. Native previously filtered several rides only after advancing. Clear the stride and landing state before that distance can count and suppress passage sampling in Photo. Doors, loose cars, patrols and initial R2 contacts now use the same actor or aircraft position and camera pan as the vehicle mix, with world pan in overhead and free camera views. Weather graph, contact ordering, gait transition, door and traffic callback checks pass. Live output and wider producer acceptance remain open.
+
 ## R574 Reuse staged traffic transforms within one native frame (15 Dec 2026)
 
 The host used to preflight the same traffic, loose and owned supports before doors and again before riders in one refresh. Pass a single-use admission from the former to the latter. An unavailable support still returns before clocks. Loose and cycle transforms still follow animation, staged traffic publication checks IDs and classes, and new claims preflight again. Actual owner, retained support, slope sampling, traffic publication, cycle and production timetable regressions pass. Measure against R566 on the next integrated candidate.

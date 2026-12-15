@@ -378,7 +378,9 @@ pub(super) fn contacts(
     state.contacts_finished = Some(stamp);
     Ok(())
 }
-pub(crate) fn listener(state:&State,game:&Game,camera:Option<Camera>,key:u64)->audio::PassingListener{let mut listener=traffic_listener(game,camera,key);if let Some((_,air))=state.current(){listener.x=air.point[0];listener.y=air.point[1];listener.occupied=None;}listener}
+pub(crate) fn listener(state:&State,game:&Game,camera:Option<Camera>,key:u64)->audio::PassingListener{
+    native_audio::listener(game, camera, key, state.current().map(|(_,air)| air.point))
+}
 /// The same Source landed E exit is used by ordinary boarding and arrest.
 /// Pure readiness failure retains the actual aircraft and hidden Walker.
 pub(crate) fn landed_exit(

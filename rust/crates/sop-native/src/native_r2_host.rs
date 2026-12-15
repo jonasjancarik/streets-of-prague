@@ -780,7 +780,7 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
     let stamp = app.physics.r2_contacts_stamp()?;
     if app.city_motion.as_ref().is_some_and(|m|m.0.has_external_contacts()&&m.0.initial_external_ready()){
         let hatch_key=app.hatch_key();let foreground_key=app.car_key();
-        let listener=crate::traffic_listener(&app.game,app.camera,foreground_key);
+        let listener=crate::native_player_air_main::listener(&app.player_air,&app.game,app.camera,foreground_key);
         let mvp=app.mvp.as_ref().context("R2 initial pair World absent")?;
         let world=GroundView::new(&mvp.world,app.streaming.as_ref());
         let motion=&mut app.city_motion.as_mut().unwrap().0;
