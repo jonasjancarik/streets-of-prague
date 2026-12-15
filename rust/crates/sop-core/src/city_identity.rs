@@ -155,6 +155,14 @@ impl CityIds {
     pub fn namespace_slot_state(&self,slot:u32)->Option<(u32,bool)>{
         self.0.state.lock().expect("city identity lock").slots.get(slot as usize).map(|s|(s.generation,s.live))
     }
+    /// Resolve a current-namespace reference only while its full lease is live.
+    /// The caller must discard encoded references when replacing the issuer.
+    pub fn resolve_live(&self, key: u64) -> Option<CityActorId> {
+        let slot = (key as u32).checked_sub(3)?;
+        let (generation, live) = self.namespace_slot_state(slot)?;
+        let id = CityActorId { slot, generation };
+        (live && id.encoded() == key).then_some(id)
+    }
     pub fn is_live(&self, id: CityActorId) -> bool {
         self.0.state
             .lock()

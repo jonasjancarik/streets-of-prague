@@ -2786,6 +2786,13 @@ impl App {
             std::mem::replace(&mut self.shared_bikes,shared_bikes),
             retired_parking,
         );
+        // Parking can keep the issuer across loads. Only a genuinely new
+        // namespace can recycle an identical slot AND generation.
+        if let Some(previous) = &retired.0
+            && self.city_ids.as_ref().is_none_or(|ids| !ids.same_namespace(previous))
+            && let Some(live) = &mut self.radio {
+            live.detach_car_namespace();
+        }
         if let Some((crowd,contacts,people))=startup_contacts{self.city_crowd=Some(crowd);self.cycle_contacts=Some(contacts);self.person_contacts=Some(people);}
         if let Some((_,random))=startup_random{self.random=random;}
         // Source load creates a new Bags owner; saves do not persist a carried
@@ -3581,8 +3588,13 @@ impl App {
             frame.wet = Some(self.progress.weather.conditions().wet);
             self.audio_events.foreground = Some(sound.foreground(frame));
         }
+        let want = running && !self.metro_trip.active() && self.game.driving && self.game.car.two_wheel().is_none();
+        let hatch = self.hatch_key();
+        if want && let Some(live) = &mut self.radio {
+            live.prepare_car(key, |k| k == hatch || self.city_ids.as_ref().is_some_and(|ids| ids.resolve_live(k).is_some()));
+        }
         self.radio_frame_command(audio::RadioCommand::Update {
-            want: running && !self.metro_trip.active() && self.game.driving && self.game.car.two_wheel().is_none(),
+            want,
             owner: self.game.driving.then_some(audio::RadioCar {
                 key,
                 remembered: self
@@ -3624,14 +3636,19 @@ impl App {
                         })?;
                     }
                     if let Some(expected) = linger {
-                        traffic.frozen_cars_near(foot, 30., &mut |key| {
-                            let encoded = match key {
-                                native_traffic::BodyKey::Foreground => self.hatch_key(),
+                        // main.ts checks the previous car itself, regardless of spatial hash membership.
+                        let body = if expected == hatch {
+                            Some(native_traffic::BodyKey::Foreground)
+                        } else {
+                            self.city_ids.as_ref().and_then(|ids| ids.resolve_live(expected)).map(native_traffic::BodyKey::City)
+                        };
+                        if let Some(body) = body && let Some(car) = current(body)? {
+                            let encoded = match body {
+                                native_traffic::BodyKey::Foreground => hatch,
                                 native_traffic::BodyKey::City(id) => id.encoded(),
                             };
-                            if encoded == expected && let Some(car) = current(key)? { near_linger = native_audio::radio_warm::lingering(expected, encoded, car, foot); }
-                            Ok(())
-                        })?;
+                            near_linger = native_audio::radio_warm::lingering(expected, encoded, car, foot);
+                        }
                     }
                     Ok(())
                 })())

@@ -722,6 +722,15 @@ impl Controller {
     pub fn allows_station(&self, index: i32) -> bool {
         self.policy.allows(index)
     }
+    /// Retire the host's whole car namespace between commands. Keep the two
+    /// previous references distinct until the normal Update and Warm actions
+    /// release them. Neither token is a car in the replacement namespace.
+    pub fn detach_car_namespace(&mut self, retired_owner: u64, retired_linger: u64) {
+        assert_ne!(retired_owner, retired_linger);
+        if let Some(owner) = &mut self.owner { owner.key = retired_owner; }
+        if let Some(linger) = &mut self.linger { linger.key = retired_linger; }
+        self.revision = self.revision.saturating_add(1);
+    }
     pub fn owner(&self) -> Option<Owner> {
         self.owner
     }

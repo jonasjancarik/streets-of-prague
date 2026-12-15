@@ -240,6 +240,56 @@ fn complete_owned_feed_reaches_actual_voice_then_hold_mute_and_cancel_preserve_s
     server.join().unwrap();
 }
 #[test]
+fn station_memory_survives_transfer_but_not_retirement_or_namespace_reuse() {
+    use sop_core::{city_identity::CityIds, network::{GraphBudget, GraphLimits}};
+    let budget = GraphBudget::new(GraphLimits::default());
+    let city = CityIds::new(&budget, 3).unwrap();
+    let lease = city.allocate().unwrap();
+    let key = lease.id().encoded();
+    assert_eq!(city.resolve_live(key), Some(lease.id()));
+    for token in [0, 1, 2, u64::MAX] { assert!(city.resolve_live(token).is_none()); }
+    let pool = http::Pool::owned_loopback(&["127.0.0.1:19".parse().unwrap()]).unwrap();
+    let mut store = Store::default();
+    let (mut radio, mut sound, voice) = boot(&store, pool, None);
+    radio.apply(Command::SetStreaming(false), &mut sound, &mut store).unwrap();
+    let enter = |key, index| Command::Update {
+        want: true, owner: Some(Car { key, remembered: Some(index) })
+    };
+    radio.apply(enter(key, 0), &mut sound, &mut store).unwrap();
+    let second = city.allocate().unwrap();
+    radio.apply(enter(second.id().encoded(), 1), &mut sound, &mut store).unwrap();
+    assert_eq!(radio.lingering().unwrap().key, key);
+    let next = CityIds::new(&budget, 3).unwrap();
+    let replacement = next.allocate().unwrap();
+    assert_eq!(replacement.id().encoded(), key);
+    let random = sound.random;
+    radio.detach_car_namespace();
+    assert_eq!(sound.random, random);
+    assert_eq!(radio.remembered(key), None);
+    assert_eq!(radio.remembered(second.id().encoded()), None);
+    assert_eq!(radio.lingering().unwrap().index, 0);
+    radio.apply(enter(key, 2), &mut sound, &mut store).unwrap();
+    assert_eq!(radio.remembered(key), Some(2));
+    assert_eq!(radio.lingering().unwrap().index, 1);
+    let retired = next.allocate().unwrap();
+    let old = retired.id().encoded();
+    drop(retired);
+    let fresh = next.allocate().unwrap();
+    assert_ne!(fresh.id().encoded(), old);
+    assert!(next.resolve_live(old).is_none());
+    radio.cars.resize(MAX_CARS, Car { key: old, remembered: Some(0) });
+    radio.prepare_car(fresh.id().encoded(), |_| true);
+    assert_eq!(radio.cars.len(), MAX_CARS);
+    radio.prepare_car(fresh.id().encoded(), |k| next.resolve_live(k).is_some());
+    assert_eq!(radio.cars.len(), 1);
+    assert_eq!(radio.remembered(key), Some(2));
+    radio.apply(enter(fresh.id().encoded(), 1), &mut sound, &mut store).unwrap();
+    assert_eq!(radio.remembered(fresh.id().encoded()), Some(1));
+    drop(voice);
+    radio.retire(sound).run();
+}
+
+#[test]
 fn pool_refusal_precedes_source_rng_car_or_store_and_user_storage_failure_keeps_memory() {
     let address = "127.0.0.1:19".parse().unwrap();
     let pool = http::Pool::owned_loopback(&[address]).unwrap();

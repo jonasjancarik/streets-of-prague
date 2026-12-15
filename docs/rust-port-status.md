@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R675 Retire stale radio ownership and follow the actual car after exit (15 Dec 2026)
+
+Source keeps a direct car reference after exit. Resolve its full live ID across transfer and parking, with the original 30 m gap check independent of the hash. At the 1,025-record limit the host reclaims expired IDs while retaining current and lingering owners. Replacing the city identity issuer detaches both references and clears its station records, preserving normal audio transitions and RNG. Reusing the issuer keeps live stations.
+
+18 radio and parking tests passed including loopback MP3 voice, capacity, same numeric ID in a replacement city, recycled slots and host refusal. Strict native and wasm passed. Real device, save reload and sustained traffic checks remain open.
+
 ## R674 Buffer nearby radio stations for parked cars and respect Photo time (15 Dec 2026)
 
 Source main.ts checks both moving and resting cars for radio.warm. Native audio now borrows the current parked body by full ID when no active owner resolves it. The lookup never promotes a vehicle. Provider errors withhold Warm. Timers use the original pause state during Photo.

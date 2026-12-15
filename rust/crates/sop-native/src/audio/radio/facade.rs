@@ -196,6 +196,10 @@ impl Owner {
     pub(super) fn fill_test_queue(&self) {
         self.control.fill_test_queue();
     }
+    pub(super) fn detach_car_namespace(&mut self) {
+        // Native foreground keys end in 2. City keys start at slot + 3.
+        self.controller.detach_car_namespace(0, 1);
+    }
     pub fn controller(&self) -> &source::Controller {
         &self.controller
     }

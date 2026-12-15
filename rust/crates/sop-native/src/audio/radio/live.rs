@@ -278,6 +278,19 @@ impl Session {
                     .and_then(|c| c.remembered)
             })
     }
+    pub fn detach_car_namespace(&mut self) {
+        self.source.detach_car_namespace();
+        self.cars.clear();
+    }
+    /// Reclaim only dead car records, and only under admission pressure.
+    /// Existing owners and lingering audio keep their normal Source lifetime.
+    pub fn prepare_car(&mut self, key: u64, live: impl Fn(u64) -> bool) {
+        if self.cars.len() < MAX_CARS || self.source.controller().owner().is_some_and(|o| o.key == key)
+            || self.cars.iter().any(|c| c.key == key) { return; }
+        let owner = self.source.controller().owner().map(|o| o.key);
+        let linger = self.lingering().map(|o| o.key);
+        self.cars.retain(|c| Some(c.key) == owner || Some(c.key) == linger || live(c.key));
+    }
     pub fn forget_car(&mut self, key: u64) -> bool {
         let c = self.source.controller();
         if c.owner().is_some_and(|c| c.key == key) || c.lingering().is_some_and(|c| c.key == key) {
