@@ -1,23 +1,25 @@
-fn lm_hash12(p:vec2<f32>)->f32{var p3=fract(vec3(p.x,p.y,p.x)*.1031);p3+=vec3(dot(p3,p3.yzx+vec3(33.33)));return fract((p3.x+p3.y)*p3.z);}
 fn lm_noise(p:vec2<f32>)->f32{let i=floor(p);let f=p-i;return textureSampleLevel(source_noise,noise_sampler,((i-256.*floor(i/256.))+f*f*(vec2(3.)-2.*f)+vec2(.5))/256.,0.).r;}
-fn lm_fbm(p0:vec2<f32>)->f32{var p=p0;var a=.5;var s=0.;for(var i=0;i<4;i++){s+=a*lm_noise(p);p=p*2.03+vec2(11.7);a*=.5;}return s;}
-fn lm_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;let row=floor(q.y);q.x+=step(1.,row-2.*floor(row/2.))*.5;let c=floor(q);let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),lm_hash12(c));}
-fn lm_width(p:vec2<f32>)->f32{return length(abs(dpdxCoarse(p))+abs(dpdyCoarse(p)));}
-fn lm_mottle(q:vec2<f32>,w:f32,row_map:f32)->f32{let fine=(lm_noise(vec2(q.x/1.4,q.y/.6)+vec2(3.7))-.5)*.2;let broad=(lm_noise(vec2(q.x/4.5,q.y/1.8)+vec2(11.3))-.5)*.16;return 1.+fine*(1.-smoothstep(row_map*1.2,row_map*2.6,w))+broad;}
-fn lm_slate(c0:vec3<f32>,wp:vec2<f32>,n:vec3<f32>)->vec3<f32>{
- let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0001));let across=vec2(-down.y,down.x);let size=vec2(.3,.22);let q=vec2(dot(wp,across),dot(wp,down)/max(n.y,.3));let b=lm_blocks(q,size);let row=fract(q.y/size.y);let row_tone=.96+.08*lm_hash12(vec2(floor(q.y/size.y),4.7));var t=c0*(.9+.2*b.y);t*=mix(vec3(1.07,.95,.86),vec3(.95,1.,1.05),fract(b.y*7.3));t*=(.8+.25*smoothstep(0.,.4,row))*row_tone;t=mix(t*.72,t,smoothstep(0.,.012,b.x));let mean=c0*vec3(.98,.945,.925);let rows=mean*(.8+.25*smoothstep(0.,.4,row))*row_tone;let row_map=max(n.y,.3)*size.y;let w=lm_width(wp);let tiles_seen=1.-smoothstep(size.x*.25,size.x*.7,w);let rows_seen=1.-smoothstep(row_map*.3,row_map*.7,w);var c=mix(mean*.99,mix(rows,t,tiles_seen),rows_seen)*lm_mottle(q,w,row_map);c*=.88+.24*lm_fbm(wp*.22);return mix(c,c*vec3(.86,.9,.8),smoothstep(.62,.75,lm_fbm(wp*.09+vec2(4.)))*.7);
-}
-fn lm_beaver_end(x:f32)->f32{let u=fract(x)*2.-1.;return 1.-.32*(1.-sqrt(max(0.,1.-u*u)));}
-fn lm_beaver(c0:vec3<f32>,wp:vec2<f32>,n:vec3<f32>)->vec3<f32>{
- let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0001));let q=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3))/vec2(.18,.3);let row=floor(q.y);let fy=fract(q.y);let top=step(fy,lm_beaver_end(q.x));let under=(1.-top)*step(fy,lm_beaver_end(q.x+.5));let x=q.x+.5*(1.-top);let col=floor(x);let fx=fract(x);let h=lm_hash12(vec2(col,row*2.+1.-top));let weather_patch=lm_noise(vec2(col,row)*.23);let row_tone=.96+.08*lm_hash12(vec2(row,4.7));var t=c0*(.8+.28*h)*(1.08-.28*smoothstep(.55,.85,weather_patch));t*=mix(vec3(1.06,.97,.9),vec3(.9,.94,1.),fract(h*7.3));t*=(.9+.14*smoothstep(0.,.6,fy))*row_tone;t*=mix(1.,mix(.45,.72,under),1.-top);t*=mix(.62,1.,smoothstep(0.,.05,min(fx,1.-fx)));let mean=c0*vec3(.93,.905,.9);let a=1.-clamp((1.-fy)/.32,0.,1.);let gap=1.-sqrt(max(0.,1.-a*a));let rows=mean*(.9+.14*smoothstep(0.,.6,fy))*(1.-.42*gap)*row_tone;let row_map=max(n.y,.3)*.3;let w=lm_width(wp);let tiles_seen=1.-smoothstep(.045,.126,w);let rows_seen=1.-smoothstep(row_map*.3,row_map*.7,w);var c=mix(mean*.99*.971,mix(rows,t,tiles_seen),rows_seen)*lm_mottle(q*vec2(.18,.3),w,row_map);c*=.9+.2*lm_fbm(wp*.22);return mix(c,c*vec3(.86,.9,.8),smoothstep(.62,.75,lm_fbm(wp*.09+vec2(4.)))*.7);
-}
-
 struct RoofWeather{value:vec4<f32>};
 @group(1)@binding(11)var<uniform>roof_weather:RoofWeather;
 fn rc_detail(p:vec2<f32>,size:f32)->f32{return 1.-smoothstep(size*.2,size*.7,lm_width(p));}
 fn rc_thin(dist:f32,width:f32,w:f32,period:f32)->f32{let ww=max(w*.75,width);return(1.-smoothstep(ww*.35,ww,dist))*width/ww*(1.-smoothstep(period*.3,period*.6,w));}
-fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32)->vec3<f32>{
- let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0001));let a=dot(wp,vec2(-down.y,down.x))/.6;let b=dot(wp,down)/2.4;let seam=fract(a);let pan=fract(sin(floor(a)*12.9898)*43758.5453);let sheet=fract(sin(floor(a)*78.233+floor(b)*37.719)*43758.5453);var tone=c*(.92+.09*pan);tone=mix(tone,tone*1.12,step(.93,sheet)*step(sheet,.97)*(1.-copper));tone=mix(tone,tone*vec3(1.02,.8,.62),step(.97,sheet)*(1.-copper));var t=tone*(1.+.07*(1.-smoothstep(0.,.035,seam))-.06*smoothstep(.94,1.,seam));t=mix(t,t*vec3(.82,1.1,1.02)+vec3(.02,.06,.05),copper*smoothstep(.45,.8,lm_fbm(wp*.25))*.7);let w=lm_width(wp);let lines=mix(c,tone,rc_detail(wp,.6))*(1.-.25*rc_thin(min(seam,1.-seam)*.6,.03,w,.6));return mix(lines,t,rc_detail(wp,.3))*(.95+.1*lm_fbm(wp*.04));
+fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32,w:f32)->vec3<f32>{
+ let down=lm_down(n);
+ let across=vec2(-down.y,down.x);
+ let a=dot(wp,across)/.6;
+ let b=dot(wp,down)/2.4;
+ let seam=fract(a);
+ let pan=fract(sin(floor(a)*12.9898)*43758.5453);
+ let sheet=fract(sin(floor(a)*78.233+floor(b)*37.719)*43758.5453);
+ var tone=c*(.92+.09*pan);
+ tone=mix(tone,tone*1.12,step(.93,sheet)*step(sheet,.97)*(1.-copper));
+ tone=mix(tone,tone*vec3(1.02,.8,.62),step(.97,sheet)*(1.-copper));
+ let rib=dot(light.sun.xyz,vec3(across.x,0.,-across.y));
+ var t=tone*(1.+.07*(1.-smoothstep(0.,.035,seam))-.06*smoothstep(.94,1.,seam));
+ t*=lm_seam(seam,rib);
+ t=mix(t,t*vec3(.82,1.1,1.02)+vec3(.02,.06,.05),copper*smoothstep(.45,.8,lm_fbm(wp*.25))*.7);
+ let lines=mix(c,tone,1.-smoothstep(.12,.42,w))*(1.-.25*rc_thin(min(seam,1.-seam)*.6,.03,w,.6));
+ return mix(lines,t,1.-smoothstep(.06,.21,w))*(.95+.1*lm_fbm(wp*.04));
 }
 fn rc_seed(c:vec3<f32>)->f32{let k=floor(c*255.+vec3(.5));return lm_hash12(k.xy+k.z*vec2(.37,1.71));}
 fn rc_weather(c0:vec3<f32>,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,more:f32)->vec3<f32>{let seed=rc_seed(base);let age=.25+.75*smoothstep(.2,.9,fract(seed*7.3+vnoise(wp*.02)*.35));let flat=smoothstep(.85,.97,n.y);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0000001));let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down));let north=.5+.5*down.y;let d=rc_detail(wp,.3);let clump=fbm2(wp*.35+vec2(seed*40.));let moss=smoothstep(.5-.13*more,.72,clump+(north-.5)*(.18+.12*more))*mix(age,1.,.4*more)*mix(.9,.2,flat)*d;var c=mix(c0,c0*vec3(.62,.82,.42)+vec3(.01,.03,0.),moss*(.75+.13*more));let streak=smoothstep(.5,.85,vnoise(vec2(s.x*2.2+seed*50.,s.y*.1)));c*=1.-streak*.22*age*(1.-flat)*d;return c*(1.-.1*flat*age*smoothstep(.5,.8,fbm2(wp*.12+vec2(seed*9.))));}
@@ -55,7 +57,7 @@ fn rc_lines(c0:vec3<f32>,f:vec4<f32>,n:vec3<f32>,w:f32)->vec3<f32>{
  return c;
 }
 fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->vec3<f32>{
- let wp=vec2(world.x,-world.z);var c=base;var weather=true;
+ let wp=vec2(world.x,-world.z);let w=lm_width(wp);var c=base;var weather=true;
  if n.y>.15 {
   if abs(f.w-10.)<.5{c=rc_roof_window(f);weather=false;}
   else if roof_weather.value.y<.5{if n.y>.97&&(f.w<.5||f.w>4.5){
@@ -64,8 +66,8 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
    if m>5.5&&m<7.5{rb*=min(1.,.17/max(rc_luma(rb),.01));}if m<7.5{rb=mix(vec3(rc_luma(rb)),rb,.75);}
    if m>11.5&&m<12.5{c=rc_fan(rb,f,wp);}else if m>9.5{c=rc_glass(rb,wp,q);}else if m>8.5{c=rc_paving(rb,wp);}else if m>7.5{c=rc_planted(rb,wp);}else if m>5.5&&m<6.5{c=rc_membrane(rb,wp,q,seed);}else if m>4.5&&m<5.5{c=rc_bitumen(rb,wp,q,seed);}else{c=rc_flat(rb,wp,q,seed);}c=rc_weather(c,rb,wp,n,0.);weather=false;
   }else if f.w>12.5&&f.w<13.5{c=rc_solar(f,wp);weather=false;}
-  else if f.w>2.5&&f.w<4.5{c=rc_sheet(c,wp,n,step(3.5,f.w));}
-  else if f.w>1.5&&f.w<2.5{c=lm_slate(c,wp,n);}else if (f.w>.5&&f.w<1.5)||max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>.08{c=lm_beaver(c,wp,n);}else{c=lm_slate(c,wp,n);}
+  else if f.w>2.5&&f.w<4.5{c=rc_sheet(c,wp,n,step(3.5,f.w),w);}
+  else if f.w>1.5&&f.w<2.5{c=lm_tiles(c,wp,n,w,true);}else if (f.w>.5&&f.w<1.5)||max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>=.08{c=lm_beaver(c,wp,n,w);}else{c=lm_tiles(c,wp,n,w,true);}
   if weather{c=rc_weather(c,base,wp,n,select(0.,1.,f.w>.5&&f.w<1.5&&roof_weather.value.z<.5));}
   if n.y>=.5&&abs(f.w-10.)>=.5{c=rc_lines(c,f,n,lm_width(wp));}
   if n.y<.5&&f.z>.1{c=mix(c,vec3(.74,.72,.68),rc_mansard(f,.08));c=mix(c,vec3(.16,.19,.23),rc_mansard(f,0.));}

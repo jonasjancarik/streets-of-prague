@@ -36,6 +36,7 @@ pub fn shader() -> Result<String> {
             "out.view_depth=out.clip.w;return out;",
             "out.landmark_uv=landmark_uv;out.view_depth=out.clip.w;return out;",
         );
+    source.push_str(crate::native_windows::ROOF_TILES);
     source.push_str(include_str!("../../../../shaders/native_landmarks.wgsl"));
     Ok(source)
 }

@@ -22,7 +22,14 @@ pub fn sun_shader()->String{
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
 pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
-pub fn roof_shader()->Result<String>{let s=sun_shader();let tail=include_str!("../../../shaders/native_roof_clutter.wgsl");ensure!(3*(s.len()+tail.len()+1)<=256*1024,"roof clutter material assembly allowance");Ok(format!("{s}\n{tail}"))}
+pub(crate) const ROOF_TILES: &str = include_str!("../../../shaders/roof_tiles.wgsl");
+pub fn roof_shader() -> Result<String> {
+    let source = sun_shader();
+    let tail = include_str!("../../../shaders/native_roof_clutter.wgsl");
+    ensure!(3 * (source.len() + ROOF_TILES.len() + tail.len() + 2) <= 256 * 1024,
+        "roof clutter material assembly allowance");
+    Ok(format!("{source}\n{ROOF_TILES}\n{tail}"))
+}
 #[derive(Clone, Copy, Debug)]
 pub struct NativeWindowFrame {
     roof_weather:[f32;4],
@@ -805,6 +812,10 @@ impl crate::Renderer {
         self.retained_native_window_buffer_bytes() + self.retained_native_window_texture_bytes()
     }
 }
+
+#[cfg(all(test, not(target_arch="wasm32")))]
+#[path = "native_windows/roof_tests.rs"]
+mod roof_tests;
 
 #[cfg(test)]
 mod material_control_tests{

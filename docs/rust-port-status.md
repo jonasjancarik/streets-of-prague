@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R585 Apply Source sunlight to tile rows and standing seams (15 Dec 2026)
+
+Port src/webgpu/buildings.ts row relief, seam light and shadow, near tile variation and distant mean to shared roof materials. Survey landmarks now use Source staggered clay/slate selection with the linear palette, excluding plain and custom surfaces. Preserve coverage, cutaway, weather, noise bindings and detail switches. Ten shader/renderer checks, strict native/wasm and real DX12 readback of 16 relief, seam and finite orientation values passed. Preserve R474 equipment and shell evidence. Reopen pitched appearance for normal overhead, Eye, weather and device recovery on the next player. No new qualification.
+
 ## R584 Balance HDR scene pipelines across existing DX12 workers (15 Dec 2026)
 
 The R566 High HDR scene stage took 1.844 s. Schedule the sixteen independent color recipes through the bounded shared compiler instead of assigning geometry and materials to two fixed groups. Preserve serial fallback order, depth and blend state, optional actor families, thread-local errors and owner-thread buffer creation. Seven renderer and six Source scene checks passed, including Send and 1x/4x requirements, with native and wasm strict checks. Actual adapter timings, images and recovery pending.
