@@ -7,6 +7,8 @@ mod notice;
 mod district;
 #[path="hud_feedback.rs"]
 mod feedback;
+#[path="hud_offer.rs"]
+mod offer;
 pub use feedback::Feedback;
 use crate::car_environment::frame::titles::Title;
 use crate::navigation_indicators::destinations::Edge;
@@ -146,6 +148,7 @@ pub(crate) struct State {
     transit: bool,
     placement:Option<HudPlacement>,
     status: HudStatus,
+    offer: Option<(usize, u32, u32)>,
 }
 impl State {
     pub fn new() -> Self {
@@ -162,6 +165,7 @@ impl State {
             transit: false,
             placement:None,
             status: HudStatus::default(),
+            offer: None,
         }
     }
     pub fn edges(&mut self,edges:[Option<Edge>;2]){
@@ -182,6 +186,7 @@ impl State {
     pub fn invalidate(&mut self) {
         self.valid = false;
         self.vertices.clear();
+        self.offer = None;
         self.status.vertices = 0;
         self.status.rows = 0;
         self.status.columns = 0;
@@ -241,6 +246,7 @@ impl State {
             }
         };
         let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
+        self.offer = None;
         build(&mut self.vertices, lines, width, height, &plan, transit,bars);
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}

@@ -1095,6 +1095,23 @@ impl Renderer {
     pub fn cinema_bars(&mut self,fraction:f32){
         if let Some(hud)=&mut self.hud{hud.state.cinema(fraction);}
     }
+    /// Append the Source countdown to the published offer footer. Only the
+    /// small moving suffix needs a write between whole-second text changes.
+    pub fn job_offer_meter(&mut self, value: Option<(usize, f64)>) {
+        let Some(hud) = &mut self.hud else { return };
+        let start = hud.state.offer(value);
+        let vertices = hud.state.vertices();
+        hud.count = vertices.len() as u32;
+        if let Some(first) = start {
+            let data = bytemuck::cast_slice(&vertices[first..]);
+            self.queue.write_buffer(&hud.vertices, (first * std::mem::size_of::<Vertex>()) as u64, data);
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += data.len() as u64;
+                u.1 += 1;
+            }
+        }
+    }
     pub fn gameplay_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32) {
         let _ = self.update_labelled_hud(heading, lines, width, height, false);
     }

@@ -10055,6 +10055,9 @@ impl App {
             }
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,buttons);
         }
+        gpu.renderer.job_offer_meter(job_card.and_then(|card| {
+            card.offer_meter(self.missions.as_ref()?.snapshot().offer_left)
+        }));
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);
         self.pointer.job=job_card;

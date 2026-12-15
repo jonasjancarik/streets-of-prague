@@ -38,6 +38,10 @@ pub(super) struct JobCard {
     revision:u64,
 }
 impl JobCard {
+    pub fn offer_meter(self, remaining: Option<f64>) -> Option<(usize, f64)> {
+        let row = self.first + self.count.checked_sub(1)?;
+        Some((row, remaining? / 20.)) // missions.ts OFFER in simulation seconds
+    }
     pub fn published(renderer:&sop_render::Renderer,rows:&[String],offset:usize,id:Option<(u64,bool)>)->Option<Self>{
         let id=id?;
         let visible=renderer.hud_lines()?;
@@ -958,6 +962,9 @@ mod tests {
             let card=JobCard{id:(13,false),first,count:8,revision:6};
             let compact=JobCard{count:3,..card};
             assert!(compact.hit(first+3,0,"E EXIT").is_none());
+            assert_eq!(compact.offer_meter(Some(10.)), Some((first+2, 0.5)));
+            assert_eq!(card.offer_meter(Some(20.)), Some((first+7, 1.)));
+            assert_eq!(card.offer_meter(None), None);
             assert_eq!(compact.hit(first+2,18,"J take the job - K another one").unwrap().key,KeyCode::KeyK);
             for line in ["J take the job - K another one - 9 s","DPAD> vzít práci - K jinou - 15 s"] {
                 let k=line.split_once(" - K ").unwrap().0.chars().count()+3;

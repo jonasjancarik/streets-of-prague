@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R564 Show the time left to accept a job (15 Dec 2026)
+
+Source’s shrinking offer strip now follows the live 20-second offer on ordinary, tram and bus cards. A two-pixel strip fits the existing glyph gap. Only 12 vertices change at pixel boundaries, preserving the layout revision and the accept/decline targets. 15 renderer and 23 host checks passed with strict native and shared wasm. Visual and ordinary job acceptance remain pending.
+
 ## R563 Follow the Source water arc through the full hose spray (15 Dec 2026)
 
 The native hose had carried the legacy fixed-size dots and two unrelated sprite draws per drop. WebGPU uses the spray material. Each drop now keeps its four Source cosmetic draws and immutable launch data. The GPU computes the 0.4 s flight, expanding size, fade and fogged exposure. No change to physical simulation or water delivery. Shader validation, nine host tests including the 1,536-drop limit and strict native/wasm passed. Street and overhead device review of flowing water remain open.
