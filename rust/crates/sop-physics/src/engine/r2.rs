@@ -105,7 +105,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + actors::contact_capacity::police_phase_bytes() // actual Source AI next-controls/readback table
         + 2*actors::CAPACITY*32 // retained and transactional native fall queue
         + actors::CAPACITY*64 // additional cold swept trunk bounds
-        + (actors::CAPACITY+2)*128 // presolve dynamic pair motion and fence blows
+        + (actors::CAPACITY+2)*(128+size_of::<backend::FixingBounds>()) // motion, fence blows and fixing bounds
         + 512
         + super::trunks::Trunks::scratch_bytes()
         + super::trunks::Trunks::records_bytes().saturating_sub(128*1024) // old host category, actual larger Native bank remainder
@@ -1062,9 +1062,9 @@ impl Scene {
             if let(Some((car,_)),Some(body))=(original.as_mut(),chassis){self.shatter_shelters_body(car,None,body)?;}
             if let(Some((id,car,_)),Some(body))=(owned.as_mut(),peer){self.shatter_shelters_body(car,Some(*id),body)?;}
             for p in ridden.iter_mut().flatten(){let id=p.vehicle.id();let body=r.riders.bodies().find(|(actual,_)|*actual==id).ok_or(Error::ForeignSource)?.1;self.shatter_shelters_body(&mut p.vehicle.car,Some(id),body)?;}
+            type Dynamic=(Option<sop_core::city_identity::CityActorId>,Body,super::prop_impacts::Motion,f64,backend::FixingBounds);
             const {
-                type MotionRow=Option<(Option<sop_core::city_identity::CityActorId>,Body,super::prop_impacts::Motion,f64)>;
-                assert!(size_of::<MotionRow>()+size_of::<super::fences::Blows>()<=128);
+                assert!(size_of::<Option<Dynamic>>()+size_of::<super::fences::Blows>()<=128+size_of::<backend::FixingBounds>());
                 assert!(super::ridden::CAPACITY<=actors::CAPACITY);
             }
             let mut fence_a=super::fences::Blows::default();
@@ -1085,11 +1085,11 @@ impl Scene {
                 let b = &self.backend.world.bodies[p.body];
                 (b.linvel(), b.angvel())
             });
-            let mut dynamic=[None;actors::CAPACITY+2];
+            let mut dynamic:[Option<Dynamic>;actors::CAPACITY+2]=[None;actors::CAPACITY+2];
             let mut n=0;
-            if let Some((car,_))=original.as_ref(){dynamic[n]=Some((None,chassis.unwrap(),am.unwrap(),car.mass()));n+=1;}
-            if let Some((id,c,_))=owned.as_ref(){dynamic[n]=Some((Some(*id),peer.unwrap(),bm.unwrap(),c.mass()));n+=1;}
-            for (id,body) in r.riders.bodies(){dynamic[n]=Some((Some(id),body,super::prop_impacts::Motion::sample(&self.backend,body)?,ridden.iter().flatten().find(|p|p.vehicle.id()==id).ok_or(Error::ForeignSource)?.vehicle.car.mass()));n+=1;}
+            if let Some((car,_))=original.as_ref(){dynamic[n]=Some((None,chassis.unwrap(),am.unwrap(),car.mass(),self.backend.fixing_bounds(chassis.unwrap())?));n+=1;}
+            if let Some((id,c,_))=owned.as_ref(){dynamic[n]=Some((Some(*id),peer.unwrap(),bm.unwrap(),c.mass(),self.backend.fixing_bounds(peer.unwrap())?));n+=1;}
+            for (id,body) in r.riders.bodies(){dynamic[n]=Some((Some(id),body,super::prop_impacts::Motion::sample(&self.backend,body)?,ridden.iter().flatten().find(|p|p.vehicle.id()==id).ok_or(Error::ForeignSource)?.vehicle.car.mass(),self.backend.fixing_bounds(body)?));n+=1;}
             dynamic[..n].sort_unstable_by_key(|v|v.as_ref().unwrap().0.map_or(0,|id|id.encoded()));
             self.knocks.clear();
             for prop in &mut self.props {
@@ -1097,7 +1097,10 @@ impl Scene {
                     continue;
                 }
                 let mut best = None;
-                for (id, body, _, _) in dynamic[..n].iter().flatten().copied() {
+                let bounds=self.backend.fixing_bounds(prop.body)?;
+                for (id, body, _, _, area) in dynamic[..n].iter().flatten() {
+                    if !area.overlaps(bounds){continue;}
+                    let (id,body)=(*id,*body);
                     if let Some(hit) = if matches!(prop.source,PropSource::Sign(..)){super::sign_posts::standing_contact(&self.backend,body,prop)?}else if matches!(prop.source,PropSource::Lamp(..)){super::lamp_posts::standing_contact(&self.backend,body,prop)?}else if matches!(prop.source,PropSource::Pole(..)){super::wire_poles::standing_contact(&self.backend,body,prop)?}else{self.backend.standing_contact(body,prop.body).map_err(|_|Error::BackendAt("standing prop witness"))?}
                     {
                         let b = &self.backend.world.bodies[body.body];
@@ -1131,11 +1134,10 @@ impl Scene {
             if !self.backend.finite() {
                 return Err(Error::BackendAt("nonfinite solved world"));
             }
-            for i in 0..n{let (source,body,motion,_)=dynamic[i].unwrap();let b=&self.backend.world.bodies[body.body];
+            for i in 0..n{let (source,body,motion,_,_)=dynamic[i].unwrap();
                 // Presolve motion, not post-solve velocity, owns impact evidence.
-                let (v,w)=motion.components();r.proxies.after_from(&self.backend,source,body.collider,v,w).map_err(|e|e.at("actor contact readback"))?;
-                for peer in dynamic.iter().take(n).skip(i+1).flatten(){r.proxies.dynamic_pair_from(&self.backend,source,peer.0.ok_or(Error::ForeignSource)?,body,peer.1,motion,peer.2,peer.3)?;}
-                let _=b;
+                let (v,w)=motion.components();let pairs=r.proxies.after_from(&self.backend,source,body.collider,v,w).map_err(|e|e.at("actor contact readback"))?;
+                for peer in dynamic.iter().take(n).skip(i+1).flatten(){if !pairs.may_contain(peer.1.collider){continue;}r.proxies.dynamic_pair_from(&self.backend,source,peer.0.ok_or(Error::ForeignSource)?,body,peer.1,motion,peer.2,peer.3)?;}
             }
             if r.proxies.contacts().any(|c|!r.contact_budget.contains(c.source,c.key)){return Err(Error::BackendAt("unreserved sparse contact pair"));}
             r.riders.publish(&self.backend,ridden,epoch)?;
@@ -1178,10 +1180,13 @@ impl Scene {
                 None
             };
             for (slot,p) in ridden.iter_mut().flatten().enumerate(){
-                let id=p.vehicle.id();let (_,body,am,_)=dynamic[..n].iter().flatten().find(|v|v.0==Some(id)).copied().ok_or(Error::ForeignSource)?;
+                let id=p.vehicle.id();let (_,body,am,_,_)=dynamic[..n].iter().flatten().find(|v|v.0==Some(id)).copied().ok_or(Error::ForeignSource)?;
                 let mut prop_wall=None;
                 let mut board_wall:Option<motion::Impact>=None;
+                let pairs=self.backend.contact_candidates(body.collider);
                 for(i,prop)in self.props.iter_mut().enumerate(){
+                    // A broken fixing can own an event even without a solver impulse.
+                    if prop.pending_fixing.is_none()&&!pairs.may_contain(prop.body.collider){continue;}
                     if matches!(prop.source,PropSource::Sign(..)){if let Some(hit)=super::sign_posts::contact(&mut self.backend,&mut self.sign_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Lamp(..)){if let Some(hit)=super::lamp_posts::contact(&mut self.backend,&mut self.lamp_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Board(_)){
                         if let Some(hit)=super::boards::contact(&mut self.backend,&mut self.board_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?
                             && board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}
@@ -1241,7 +1246,9 @@ impl Scene {
         fence:super::fences::Blows,
     ) -> Result<native_car::Step, Error> {
         let mut wall: Option<motion::Impact> = None;
+        let pairs=self.backend.contact_candidates(chassis.collider);
         for (i, prop) in self.props.iter_mut().enumerate() {
+            if prop.pending_fixing.is_none()&&!pairs.may_contain(prop.body.collider){continue;}
             if matches!(prop.source,PropSource::Sign(..)){if let Some(hit)=super::sign_posts::contact(&mut self.backend,&mut self.sign_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}
             if matches!(prop.source,PropSource::Lamp(..)){if let Some(hit)=super::lamp_posts::contact(&mut self.backend,&mut self.lamp_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}
             if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}

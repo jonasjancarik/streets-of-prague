@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R639 Filter disjoint street objects and reuse Rapier’s solved contact graph (15 Dec 2026)
+
+Before the solve, bound each rotated collider at its current parent transform and keep the prediction margin on both sides. Only disjoint horizontal bounds skip the original fixing witness. Afterward each chassis reads Rapier’s actual contact neighbours into a 64-bit filter. Slot aliases fall through to the exact handle query. Pending fixing notices still run without a solver pair. No body, simulation step, or event ordering change. The additional 35,968 bytes are prepaid. Prague’s production union uses 19,660,172 of 19,922,944 record bytes.
+
+With 64 bodies and 128 props the exact fixing calls fell from 8,192 to 38 with the same 30 ordered hits. Four real solves needed 76–86 of 12,224 exact pair queries and retained all 38–43 pairs each. Focused physical coverage includes wet and dry Anděl turns, real boards, signs, lamps, wires, parked handback and rail banks. Native and shared wasm strict checks passed. These are query counts. Full player timing, impact journeys and release gates remain open.
+
 ## R638 Compile metal, finish and paint together on the window layout (15 Dec 2026)
 
 R626 fixed High spent 3243 ms in the inclusive lamps and facades stage. Three identical preparation paths now share window shader input, module, layout and one bounded submission. Retain all three original entry points, individually typed owners, generation increments, AA and probe recipes. The existing DX12 worker budget compiles individual pipelines. Each material can still prepare separately if the combined bank fails.

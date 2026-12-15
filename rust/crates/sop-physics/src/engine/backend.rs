@@ -5,6 +5,9 @@ use rapier3d_f64::{
     prelude::*,
 };
 
+mod candidates;
+pub(super) use candidates::{Bounds as FixingBounds,Candidates};
+
 pub(super) const DT: f64 = 1. / 60.;
 /// Pinned Rapier0.36.1 contact_clustering.rs admits255 actual points per
 /// merged solver manifold. A solver contact ID names one of those points,

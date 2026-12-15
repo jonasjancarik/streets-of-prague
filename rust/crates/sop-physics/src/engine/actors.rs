@@ -639,13 +639,15 @@ impl Proxies {
         before_velocity: Vector,
         before_omega: Vector,
     ) -> Result<(), Error> {
-        self.after_from(b,None,collider,before_velocity,before_omega)
+        self.after_from(b,None,collider,before_velocity,before_omega).map(|_|())
     }
     pub fn after_from(
         &mut self,b:&Backend,source:Option<CityActorId>,collider:ColliderHandle,
         before_velocity:Vector,before_omega:Vector,
-    )->Result<(),Error>{
+    )->Result<super::backend::Candidates,Error>{
+        let candidates=b.contact_candidates(collider);
         for slot in self.slots[..self.used_end].iter().flatten() {
+            if !candidates.may_contain(slot.body.collider){continue;}
             let Some(pair) = b
                 .world
                 .narrow_phase
@@ -729,7 +731,7 @@ impl Proxies {
             }
         }
         self.pending = true;
-        Ok(())
+        Ok(candidates)
     }
     /// The actual two dynamic chassis share the same solve. Retain normal
     /// gameplay evidence without relaying a second physical impulse.
