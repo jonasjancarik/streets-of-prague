@@ -145,7 +145,12 @@ impl App {
             *slot.value.lock().unwrap()=Some(result);
         });
         self.graphics_settings.automatic.request=Some(request);self.graphics_settings.preparing();
-        self.sync_view_distance();self.sync_car_probe_interest();Ok(())
+        self.sync_view_distance();self.sync_car_probe_interest();
+        if self.parking.live.is_some() && self.parking_requested() && !self.settings_panel.is_open()
+            && let Some(stream) = &mut self.streaming {
+            stream.view_distance.offer_parking_turn(Instant::now());
+        }
+        Ok(())
     }
     pub(crate) fn poll_auto_quality(&mut self){
         if self.graphics_settings.automatic.hint_visible&&self.settings_panel.is_open(){self.graphics_settings.automatic.hint=false;}

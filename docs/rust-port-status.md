@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R648 Give resident parking work a turn before Auto expands the street view (15 Dec 2026)
+
+Both R626 and R642 Auto paused about 0.89 s at the initial upshift. R642 started 49_57 and 50_58 just after step 435. Two World workers ran about 0.48 s while live parking needed the same lane. Seven of the next eight homes were already resident. On an automatic street expansion, only pages newly appended by that candidate now yield for up to two 60 Hz intervals. A joined current home renews the opportunity until parking publishes. No extra worker, changed membership or early readiness. Prior demand, capture, CPU support, constructors and paid retries keep priority. Recheck timing, eight homes and Ultra publication on matched Auto alongside fixed High.
+
+Strict native passed. The broad host run passed 102 with two opt-in fixtures ignored and one stale 54_58 bill. A separate same-input build with just the R636 drape changes reversed measured 257286 vs 262704 indices, 96144 vertex capacity in both, 4686256 B IR in both and 21518096 vs 21571796 B total. Updated the exact bill, chunk, World and IR assertions. Both the zero-headroom capture and Auto expansion passed on rerun. No current optimized performance or qualification claim.
+
 ## R647 Brake physical following traffic for stopped queues (15 Dec 2026)
 
 The Source driver caps its target by the selected gap then directly advances by speed × dt. Rapier converts the request to pedals. Two real finite bodies on the same road exposed a snow collision on Vrchlického at solve 753 (SUV 1.94 m/s), with a hatch stopping only 0.037 m clear. This is a physical adaptation. No claim of a TypeScript collision. Use the existing hired braking envelope for the selected vehicle/player ahead of ordinary light four-wheel traffic too. No change to route, signal, RNG, queue/ignore decisions, reverse or contact response.

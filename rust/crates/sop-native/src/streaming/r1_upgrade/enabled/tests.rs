@@ -168,8 +168,11 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     let border = joined_border_invoice(&candidate);
     let candidate_indices = candidate.chunks.iter().map(|c| c.indices.len()).sum::<usize>();
     let candidate_world=Arc::downgrade(&candidate.world);
+    let world_bytes = candidate.world.retained_bytes().unwrap();
+    let chunk_bytes = candidate.chunks.iter().map(|c| c.retained_bytes()).sum::<usize>();
     let source=candidate.physics.as_ref().unwrap().as_ref().unwrap();
     let cooked=crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::for_source(source),||false).unwrap();
+    let source_ir = source.retained_bytes();
     // Exact R282 failure-current baseline: selected54_58 was not installed.
     let shape=(200_547_772usize+cooked.stats().shape_reservation_bytes).saturating_sub(201_326_592);
     assert!(shape>0);
@@ -204,10 +207,19 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     eprintln!("ACTUAL_JOINED_CAPTURE loan={loan} shape={shape} queue={RETIRE_CPU} next={remainder} exact_staging_spare={spare} no_live_refund=true billed={billed}");
     // The render-only road junction pass splits 90 triangles on 54_58.
     // These cuts reuse existing vertices. The border invoice above is unchanged.
-    assert_eq!(candidate_indices, 257_286);
+    // Same 54_58 capture with only the R636 drape seam pass reverted
+    // has 257286 indices, 5259480 chunk bytes and a 21518096 B bill.
+    // The shared cuts add 1806 triangles, with unchanged vertex capacity.
+    let seam_indices = 1806 * 3;
+    assert_eq!(candidate_indices, 257_286 + seam_indices);
+    assert_eq!(chunk_bytes, 5_259_480 + seam_indices * size_of::<u32>());
+    assert_eq!(world_bytes, 5_867_663 + 18_384);
+    assert_eq!(source_ir, 4_686_256);
     let junction = 90 * std::mem::size_of::<[u32; 3]>();
-    assert_eq!(billed, 21_453_210 + junction);
-    assert_eq!(billed.checked_sub(border + junction), Some(21_412_026), "exact R282 base plus border and junction geometry");
+    let seam_delta = 53_700;
+    assert_eq!(billed, 21_518_096 + seam_delta);
+    assert_eq!(billed.checked_sub(border + junction + seam_delta), Some(21_475_832),
+        "current base without the 2 cm border, junction and drape cuts");
 }
 #[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){

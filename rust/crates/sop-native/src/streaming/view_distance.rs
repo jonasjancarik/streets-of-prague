@@ -7,6 +7,7 @@ pub(crate) struct State {
     pub current: Option<StreetView>,
     pub candidate: Option<StreetView>,
     scratch: ViewTiles,
+    turn: Option<ParkingTurn>,
     pub error: Option<&'static str>,
     pub deferred: usize,
     pub refusal_logged: bool,
@@ -19,7 +20,71 @@ pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<ViewTiles>()
     + 49 * std::mem::size_of::<Option<TileId>>()
     + super::probe_interest::TILES * std::mem::size_of::<Option<TileId>>();
+
+// Auto can expand the parking circle on the redraw immediately before
+// R2 asks for its first resident home. Leave that constructor a turn before
+// starting long builds for newly appended candidate pages. The rows stay
+// queued, paid and subject to the normal complete draw/readiness checks.
+struct ParkingTurn {
+    since: Instant,
+    pages: [TileId; sop_world::streaming::MAX_VIEW_SCAN],
+    len: usize,
+}
+
+impl ParkingTurn {
+    fn new(now: Instant) -> Self {
+        Self { since: now, pages: [TileId(0,0); sop_world::streaming::MAX_VIEW_SCAN], len: 0 }
+    }
+    fn record(&mut self, added: &[Demand]) {
+        self.len = added.len().min(self.pages.len());
+        for (page, row) in self.pages.iter_mut().zip(added) {
+            *page = row.tile;
+        }
+    }
+    fn yields(&self, tile: TileId, now: Instant) -> bool {
+        // A paused host or missing dependency must never need a fixed
+        // tick to release the queue. Only a joined home renews this turn.
+        now.saturating_duration_since(self.since) < Duration::from_secs_f64(2. / 60.)
+            && self.pages[..self.len].contains(&tile)
+    }
+}
 impl State {
+    pub(crate) fn offer_parking_turn(&mut self, now: Instant) {
+        if let (Some(current), Some(candidate)) = (self.current, self.candidate)
+            && candidate.distance > current.distance
+        {
+            self.turn = Some(ParkingTurn::new(now));
+        }
+    }
+    pub(crate) fn parking_home_joined(&mut self, now: Instant) {
+        if let Some(turn) = &mut self.turn { turn.since = now; }
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn parking_ready(&mut self) { self.turn = None; }
+    pub(super) fn yield_candidate(&self, tile: TileId, now: Instant) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.yields(tile, now))
+    }
+}
+impl State {
+    pub(super) fn add_candidate(&mut self, coverage: &Coverage, demand: &mut Vec<Demand>, limit: usize) {
+        let previous = demand.len();
+        if let Some(view) = self.candidate
+            && State::add(
+                coverage,
+                view,
+                &mut self.scratch,
+                demand,
+                limit,
+            )
+            .is_err()
+        {
+            self.error =
+                Some("complete candidate view/actor union exceeds existing Cache admission");
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.record(&demand[previous..]);
+        }
+    }
     pub(super) fn recovering(&self, ticket: Ticket) -> bool {
         self.recovery.contains(ticket)
     }
@@ -116,6 +181,7 @@ impl Streaming {
             if distance(previous_current) != distance(current)
                 || distance(previous_candidate) != distance(candidate)
             {
+                self.view_distance.turn = None;
                 self.last_demand = None;
             }
         }
@@ -128,6 +194,7 @@ impl Streaming {
             + usize::from(self.view_distance.candidate.is_some());
         let probe = self.probe_tiles().ok().flatten();
         self.view_distance.error = None;
+        if let Some(turn) = &mut self.view_distance.turn { turn.len = 0; }
         if count == 0 && probe.is_none() {
             return Ok(None);
         }
@@ -214,19 +281,7 @@ impl Streaming {
                 Some("complete current view/actor union exceeds existing Cache admission");
             return Ok(memory);
         }
-        if let Some(view) = self.view_distance.candidate
-            && State::add(
-                &self.coverage,
-                view,
-                &mut self.view_distance.scratch,
-                demand,
-                self.cache.tile_limit(),
-            )
-            .is_err()
-        {
-            self.view_distance.error =
-                Some("complete candidate view/actor union exceeds existing Cache admission");
-        }
+        self.view_distance.add_candidate(&self.coverage, demand, self.cache.tile_limit());
         // Exactly Cache::reconcile's duplicate merge and ranking, in the paid
         // Vec before its BTreeMap allocation. Complete mandatory/cone demand
         // is checked again by the final independent render/receiver plan.

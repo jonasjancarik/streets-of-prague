@@ -1000,8 +1000,15 @@ impl Streaming {
         let mut pairable=self.signs_requested && self.source.inner.dynamic_country().is_none()
             && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
             && !self.memory.pressure() && self.parking_wire_priority().is_none();
+        let now = Instant::now();
         let mut tickets=self.cache.requests_admitted(external,|cache,ticket| {
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
+            if !cold && !constructor && self.view_distance.yield_candidate(ticket.tile, now)
+                && !physics.is_some_and(|p|p.capture_required(ticket.tile))
+                && cache.resident(ticket.tile).is_some_and(|r|!r.cpu_required() && r.cpu_rejection.is_none())
+            {
+                return false;
+            }
             let worker_budget=if constructor&&!physics.is_some_and(|p|p.capture_required(ticket.tile)){constructor_budget}else{worker_budget};
             if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()&&!r.cpu_required()) {return false;}
             if !physics.is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)&&!self.signs_requested{
@@ -3143,6 +3150,51 @@ mod tests {
         demand.clear();demand.extend((0..16).flat_map(|i|(0..16).map(move|j|TileId(i,j))).filter(|id|!cube.iter().any(|t|t==*id)).take(49).map(|tile|Demand{tile,priority:17,required:false,cpu_required:true,gpu_requested:false}));
         let before=demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>();assert!(cube.add(&mut demand,49).is_err());assert_eq!(demand.iter().map(|r|(r.tile,r.priority,r.required,r.cpu_required,r.gpu_requested)).collect::<Vec<_>>(),before);
 
+    }
+
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn auto_expansion_reserves_a_bounded_parking_turn_only_for_added_pages() {
+        let index = test_index(16, 16, 250.);
+        let coverage = Coverage::new(&index);
+        let view = |distance| sop_world::streaming::StreetView::new(
+            [1125.,1125.], [1.,0.], 55., 1.5, distance, 250., [0.,0.]
+        ).unwrap();
+        let mut state = view_distance::State::default();
+        state.current = Some(view(500));
+        state.candidate = Some(view(700));
+        let now = Instant::now();
+        state.offer_parking_turn(now);
+        let mut rows = Vec::with_capacity(128);
+        view_distance::State::add(&coverage, view(500), &mut Default::default(), &mut rows, 49).unwrap();
+        let before = rows.len();
+        state.add_candidate(&coverage, &mut rows, 49);
+        assert!(state.error.is_none() && rows.len() > before);
+        assert!(rows[..before].iter().all(|d| !state.yield_candidate(d.tile, now)));
+        assert!(rows[before..].iter().all(|d| state.yield_candidate(d.tile, now)));
+        let page = rows[before].tile;
+        let later = now + Duration::from_millis(34);
+        assert!(!state.yield_candidate(page, later));
+        state.parking_home_joined(later);
+        assert!(state.yield_candidate(page, later));
+        // A newly discovered constructor or current view already claiming
+        // this tile on replan must immediately take it out of the wait set.
+        state.add_candidate(&coverage, &mut rows, 49);
+        assert!(!state.yield_candidate(page, later));
+        rows.truncate(before);
+        state.add_candidate(&coverage, &mut rows, 49);
+        assert!(state.yield_candidate(page, later));
+        state.parking_ready();
+        state.parking_home_joined(later);
+        assert!(!state.yield_candidate(page, later));
+        for candidate in [None, Some(view(300)), Some(view(500))] {
+            state.candidate = candidate;
+            state.offer_parking_turn(later);
+            state.candidate = Some(view(700));
+            rows.truncate(before);
+            state.add_candidate(&coverage, &mut rows, 49);
+            assert!(!state.yield_candidate(page, later));
+        }
     }
 
     #[test]

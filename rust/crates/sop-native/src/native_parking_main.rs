@@ -293,7 +293,11 @@ impl App {
         let census=self.parking.live.as_ref().unwrap().census();
         if !self.prepare_parking_picture_census(census)?{return Ok(false);}
         let target=self.live_parking_target();
-        self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)
+        let ready = self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)?;
+        if ready && let Some(stream) = &mut self.streaming {
+            stream.view_distance.parking_ready();
+        }
+        Ok(ready)
     }
     /// Service the existing required-World priority before waiting for R1 to
     /// become ready. A paused parking Work still owns the shared worker slot;
@@ -457,7 +461,7 @@ impl App {
         });
     }
     pub(super) fn parking_finished(&mut self, mut result: ResultKind) -> Result<()> {
-        let (Some(stream), Some(cohort), Some(source)) = (&self.streaming, &mut self.parking.cold, &self.parking.placement) else { return Ok(()); };
+        let (Some(stream), Some(cohort), Some(source)) = (&mut self.streaming, &mut self.parking.cold, &self.parking.placement) else { return Ok(()); };
         // An already queued completion may outlive cancel/reset or a newer
         // constructor. Reject it before consulting CURRENT placement/Worlds.
         if !cohort.owns_pending(result.key(),stream.index()){return Ok(());}
@@ -471,6 +475,9 @@ impl App {
             self.parking.zones = Some(zones);
         }
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
+        if current == Some(true) && self.parking.live_mode {
+            stream.view_distance.parking_home_joined(std::time::Instant::now());
+        }
         // A measured loan increase need not wait for the next redraw/input.
         // Leave priority, stale homes and pressure to the regular poll path.
         if let Some((ticket, _)) = cohort.pending_cpu_request()
