@@ -41,6 +41,24 @@ fn help_fold_uses_its_own_source_key_across_restarts() {
     assert!(!loaded(restored.store.inner).help_folded());
 }
 #[test]
+fn explicit_camera_choices_round_trip_and_failed_edits_keep_the_previous_disk_choice() {
+    use preferences::SourceView;
+    use sop_core::play::View;
+    let mut session = loaded(Store::default());
+    for (view, key) in [(View::Overhead, "overhead"), (View::Eye, "first"), (View::Third, "third")] {
+        assert_eq!(session.set_view(SourceView::from_native(view)), Persistence::Stored);
+        assert_eq!(session.store.inner.map["playerView"], key);
+        session = loaded(session.store.inner);
+        assert_eq!(session.startup_view(), Some(view));
+    }
+    session.store.inner.write_fail.insert("playerView".into());
+    assert_eq!(session.set_view(SourceView::First), Persistence::Failed);
+    // startup_view deliberately reports only values read at startup.
+    assert_eq!(session.prefs.view, SourceView::First);
+    assert_eq!(loaded(session.store.inner).startup_view(), Some(View::Third));
+}
+
+#[test]
 fn settings_rows_use_source_minimap_view_keys_and_keep_crash_value() {
     use preferences::SourceView;
     use sop_core::play::View;

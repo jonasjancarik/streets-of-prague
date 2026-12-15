@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R696 Persist player camera choices and show bus controls (15 Dec 2026)
+
+Source main.ts cameraChoice.set and streetView.ts eyesFor replace the look direction. V now cycles Third → Overhead → Eye → Third. Settings, V, number keys after fare and taxi handling, and camera-panel X share a fresh look and the canonical playerView write. Scripted camera commands remain transient. Keyboard and pad Help now describe driven bus doors when queues and identity are available. Bus and tram passengers see the four fare choices on keyboard. Czech and English controller rows follow the actual next view. Strict native, 73 focused checks and 2 additional production transit bank tests passed. The first preference test confused stored startup origin with a live edit. It now checks the live preference and separately reloads disk after a failed write. Ordinary camera cycling, fresh restart and hardware checks remain.
+
+R695 timing clarification from R694 frames. 326/349 ms was the interval between ticks 1 and 2. First-frame simulation took 30.85/28.02 ms and redraw 48.41/45.08 ms. During the gap 50/54 frames held fixed steps with up to two required tiles missing. Preview description corrected in r694-timing-clarification.json and the active manifest. Original promotion record preserved.
+
 ## R695 Promote R694 and retain prepared tiles through the initial resume (15 Dec 2026)
 
 Promoted R694 748113606 opt3 00e08079 through native-playable-build.json, retaining R666. Full production DX12. In r694-playable-batch, High and Auto rainy Lidická at 960×640 Immediate averaged 113.20/91.57 FPS, p95 12.34/13.96 ms, 59.30/59.27 completed ticks per second (nearby CPU 17.77/17.55 ms per tick). Physical cars peaked at 58/59, parking at 24/24 with two handle changes in 461 comparisons each. R666 early parking waits 540/547 ms fell to 91/90 ms. First physics 26.96/19.83 s vs 27.54/19.32 s, first tick 326/349 ms. Eight tile hits each but seven repeated builds remain. The initial candidate auto write set menu_loading and discarded staged work. R695 keeps those loans for the same unpublished scene only. Actual cache refund, manual replacement, pressure, expiry and worker checks pass (37), strict native clean. Recheck reuse in the next build.

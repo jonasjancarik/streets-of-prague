@@ -10,9 +10,10 @@ use winit::{
 };
 pub(super) fn next_view(view: View) -> View {
     match view {
-        View::Third => View::Eye,
-        View::Eye => View::Overhead,
-        View::Overhead => View::Third,
+        // main.ts KeyV and the Settings choice list use this same order.
+        View::Third => View::Overhead,
+        View::Overhead => View::Eye,
+        View::Eye => View::Third,
     }
 }
 
@@ -21,14 +22,14 @@ pub(super) fn camera_pad_rows(
 ) -> [&str; crate::native_first_person_settings::ROWS] {
     let mut hints = std::array::from_fn(|i| rows[i].as_str());
     hints[2] = match (cs, view) {
-        (false, View::Third) => "THIRD PERSON | X FIRST PERSON",
-        (false, View::Eye) => "FIRST PERSON | X OVERHEAD",
-        (false, View::Overhead) if photo => "OVERHEAD | X THIRD PERSON | Y PHOTO",
-        (false, View::Overhead) => "OVERHEAD | X THIRD PERSON",
-        (true, View::Third) => "TŘETÍ OSOBA | X PRVNÍ OSOBA",
-        (true, View::Eye) => "PRVNÍ OSOBA | X SHORA",
-        (true, View::Overhead) if photo => "SHORA | X TŘETÍ OSOBA | Y FOTO",
-        (true, View::Overhead) => "SHORA | X TŘETÍ OSOBA",
+        (false, View::Third) => "THIRD PERSON | X OVERHEAD",
+        (false, View::Eye) => "FIRST PERSON | X THIRD PERSON",
+        (false, View::Overhead) if photo => "OVERHEAD | X FIRST PERSON | Y PHOTO",
+        (false, View::Overhead) => "OVERHEAD | X FIRST PERSON",
+        (true, View::Third) => "TŘETÍ OSOBA | X SHORA",
+        (true, View::Eye) => "PRVNÍ OSOBA | X TŘETÍ OSOBA",
+        (true, View::Overhead) if photo => "SHORA | X PRVNÍ OSOBA | Y FOTO",
+        (true, View::Overhead) => "SHORA | X PRVNÍ OSOBA",
     };
     hints[8] = if cs { "DPAD/LS VÝBĚR A ÚPRAVA" } else { "DPAD/LS SELECT AND ADJUST" };
     hints[9] = if cs { "B ZPĚT" } else { "B BACK" };
@@ -145,8 +146,8 @@ impl App {
     pub(super) fn camera_panel_pad(&mut self, button: u32, focused: bool) -> Result<()> {
         if !self.camera_panel_ready(focused) { return Ok(()); }
         match button {
-            2 => {
-                self.game.view = next_view(self.game.view);
+            2 if self.settings_view_available() => {
+                self.select_player_view(next_view(self.game.view));
                 self.pointer.invalidate();
                 self.refresh(0.);
             }
@@ -352,13 +353,21 @@ mod controller_tests {
         let rows: [String; ROWS] = std::array::from_fn(|i| format!("setting {i}"));
         for cs in [false, true] {
             let mut view = View::Third;
-            for expected in [View::Eye, View::Overhead, View::Third] {
+            for expected in [View::Overhead, View::Eye, View::Third] {
                 for available in [true, false] {
                     let hints = camera_pad_rows(&rows, view, cs, available);
                     assert!(hints.iter().all(|l| l.chars().count() <= WIDTH));
                     assert_eq!(&hints[3..8], &rows[3..8]);
                     assert_eq!(hints[2].contains("Y "), available && view == View::Overhead);
-                    assert!(hints[2].contains("X "));
+                    let label = match (cs, expected) {
+                        (false, View::Third) => "X THIRD PERSON",
+                        (false, View::Eye) => "X FIRST PERSON",
+                        (false, View::Overhead) => "X OVERHEAD",
+                        (true, View::Third) => "X TŘETÍ OSOBA",
+                        (true, View::Eye) => "X PRVNÍ OSOBA",
+                        (true, View::Overhead) => "X SHORA",
+                    };
+                    assert!(hints[2].contains(label));
                 }
                 view = next_view(view);
                 assert_eq!(view, expected);

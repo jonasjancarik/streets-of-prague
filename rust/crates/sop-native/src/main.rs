@@ -3392,11 +3392,7 @@ impl App {
             }
             Action::Edit(Edit::View(view)) => {
                 let native = view.native_view().context("settings offered an unsupported view")?;
-                // Same camera change as the native view keys, then Source's
-                // caught playerView write (memory-first; failure is reported).
-                self.game.view = native;
-                self.game.camera.fresh = true;
-                self.settings_receipt = Some(self.audio_preferences.set_view(view));
+                self.select_player_view(native);
             }
             Action::Edit(Edit::Tunnels(mode))=>{self.settings_receipt=Some(self.audio_preferences.set_tunnel_view(mode));}
             Action::Edit(Edit::Minimap(on)) => {
@@ -3423,6 +3419,13 @@ impl App {
         Ok(())
     }
     /// Another owner holds the camera (Metro trip, navigation map, flight).
+    // Only explicit player choices write playerView. Scripted captures and
+    // temporary Photo/ride cameras must leave the startup preference alone.
+    fn select_player_view(&mut self, view: View) {
+        self.native_follow.select_view(&mut self.game, view);
+        self.settings_receipt = Some(self.audio_preferences.set_view(
+            sop_app::persistence::preferences::SourceView::from_native(view)));
+    }
     fn settings_view_available(&self) -> bool {
         !self.metro_trip.active() && !self.navigation_map.active()
             && !self.player_air.active() && !self.player_air.pending()
@@ -8712,16 +8715,15 @@ impl App {
                     self.settings_receipt = Some(self.audio_preferences.toggle_help());
                 }
                 KeyCode::KeyG => self.cycle_graphics(),
-                KeyCode::KeyV if self.settings_view_available() && !self.game.paused => {
-                    let view=native_photo_main::next_view(self.game.view);
-                    self.game.view=view;
-                    self.game.camera.fresh=true;
-                    self.settings_receipt=Some(self.audio_preferences.set_view(
-                        sop_app::persistence::preferences::SourceView::from_native(view)));
+                KeyCode::KeyV | KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3
+                    if self.settings_view_available() && !self.game.paused => {
+                    self.select_player_view(match key {
+                        KeyCode::Digit1 => View::Third,
+                        KeyCode::Digit2 => View::Overhead,
+                        KeyCode::Digit3 => View::Eye,
+                        _ => native_photo_main::next_view(self.game.view),
+                    });
                 }
-                KeyCode::Digit1 => self.game.view = View::Third,
-                KeyCode::Digit2 => self.game.view = View::Overhead,
-                KeyCode::Digit3 => self.game.view = View::Eye,
                 KeyCode::KeyC => {
                     self.game.orbit_yaw = 0.;
                     self.game.orbit_pitch = 0.;
@@ -9683,7 +9685,7 @@ impl App {
             })
         } else { None };
         let ready_goals=goals.map(|g|g.filter(|d|world.ready(d.at[0],-d.at[2])));
-        let pad_camera = self.pad.using_pad() && self.first_person_settings.is_open()
+        let pad_camera = self.pad.using_pad() && self.settings_view_available() && self.first_person_settings.is_open()
             && self.camera_panel_ready(self.input_focused || self.options.scripted);
         let pad_photo = pad_camera && self.photo_scene_available();
         let mut pointer_layout=None;

@@ -124,6 +124,9 @@ impl Panel {
                         if self.beacon {
                             lines[6] = t("R3 LIGHTS / SIREN / OFF", "R3 MAJÁKY / SIRÉNA / VYPNOUT");
                         }
+                        if self.bus_doors {
+                            lines[6] = t("R3 DOORS AT BUS STOP SIGN", "R3 DVEŘE U OZNAČNÍKU ZASTÁVKY");
+                        }
                         if c.mode == Mode::Fire {
                             lines[8] = t("HOLD RB WATER CANNON", "DRŽET RB VODNÍ DĚLO");
                         }
@@ -160,7 +163,7 @@ mod tests {
             for mode in [Mode::Foot, Mode::Car, Mode::Fire, Mode::Bike, Mode::Moto, Mode::Boat,
                 Mode::Tram, Mode::TramDriver, Mode::Bus, Mode::Ferry, Mode::Funicular, Mode::TaxiBooking, Mode::Taxi, Mode::Helicopter] {
                 panel.open(true, Context { mode, lang, streaming: true, jobs: mode == Mode::Foot,
-                    photo: true, radio: mode == Mode::Car }, matches!(mode, Mode::Car | Mode::Fire));
+                    photo: true, radio: mode == Mode::Car }, matches!(mode, Mode::Car | Mode::Fire), false);
                 assert_eq!(panel.pad_shortcut(2), Some(KeyCode::KeyC));
                 assert_eq!(panel.pad_shortcut(3), Some(KeyCode::KeyW));
                 let rows = hints.controls_card(panel.pad_lines());

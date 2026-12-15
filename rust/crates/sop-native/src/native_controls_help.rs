@@ -15,6 +15,7 @@ pub struct Panel {
     prior_pause: bool,
     page: Page,
     beacon: bool,
+    bus_doors: bool,
     context: Option<Context>,
     lines: [String; ROWS],
 }
@@ -25,6 +26,7 @@ impl Default for Panel {
             prior_pause: false,
             page: Page::Controls,
             beacon: false,
+            bus_doors: false,
             context: None,
             lines: std::array::from_fn(|_| String::with_capacity(96)),
         }
@@ -34,7 +36,8 @@ impl Panel {
     pub fn is_open(&self) -> bool {
         self.open
     }
-    pub fn open(&mut self, paused: bool, context: Context, beacon:bool) {
+    fn open(&mut self, paused: bool, context: Context, beacon:bool, bus_doors:bool) {
+        self.bus_doors = bus_doors && context.mode == Mode::Car && !beacon;
         self.prior_pause = paused;
         self.page = Page::Controls;
         self.context = Some(context);
@@ -110,6 +113,13 @@ impl Panel {
             Mode::Taxi => t("E GET OUT", "E VYSTOUPIT"),
             _ => t("E ENTER / EXIT / INTERACT WHEN NEARBY", "E NASTOUPIT / VYSTOUPIT / PŘEDAT ZBLÍZKA"),
         });
+        if self.bus_doors {
+            self.lines[4].clear();
+            self.lines[4].push_str(t(
+                "E GET OUT    X OPEN / CLOSE DOORS AT A BUS STOP SIGN",
+                "E VYSTOUPIT    X OTEVŘÍT / ZAVŘÍT DVEŘE U OZNAČNÍKU",
+            ));
+        }
         if matches!(context.mode, Mode::Car | Mode::Fire) && context.streaming {
             self.lines[5].push_str(t(
                 "HOLD SHIFT: LANE ASSIST; A / D PICK NEXT TURN",
@@ -167,7 +177,10 @@ impl Panel {
             } else {
                 t("E REQUEST STOP / GET OFF   B BUY A TICKET", "E POŽÁDAT O ZASTAVENÍ / VYSTOUPIT   B JÍZDENKA")
             });
-            self.lines[5].push_str(t("F TAKE OVER AS DRIVER", "F PŘEVZÍT ŘÍZENÍ"));
+            self.lines[5].push_str(t(
+                "F TAKE OVER AS DRIVER    1-4 TICKET CHOICES WHEN ASKED",
+                "F PŘEVZÍT ŘÍZENÍ    1-4 VOLBA JÍZDENKY PŘI VÝZVĚ",
+            ));
         }
         if context.jobs && !matches!(context.mode, Mode::Tram | Mode::Bus) {
             self.lines[9].push_str(t(
@@ -234,7 +247,7 @@ impl Panel {
             return;
         };
         if self.page == Page::Credits {
-            self.open(self.prior_pause, context, self.beacon);
+            self.open(self.prior_pause, context, self.beacon, self.bus_doors);
             return;
         }
         self.page = Page::Credits;
@@ -254,11 +267,11 @@ impl Panel {
     }
     pub fn toggle_services(&mut self){
         let Some(context)=self.context else{return;};
-        if self.page==Page::Services {self.open(self.prior_pause,context,self.beacon);return;}
+        if self.page==Page::Services {self.open(self.prior_pause,context,self.beacon,self.bus_doors);return;}
         self.page=Page::Services;
         for (line,text) in self.lines.iter_mut().zip(crate::native_web_services::rows(context.lang)){line.clear();line.push_str(text);}
     }
-    pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context,self.beacon);}}
+    pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context,self.beacon,self.bus_doors);}}
     pub fn accepts_link(&self,destination:Option<sop_app::credits::Destination>)->bool {
         use sop_app::credits::Destination;
         match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::PublishedGame)=>self.updates_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
@@ -418,7 +431,10 @@ impl crate::App {
                 &&(sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)
                     ||sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)
                     ||sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car));
-            self.controls_help.open(self.game.paused, context,beacon);
+            let doors = self.options.stop_waiting && self.game.driving
+                && self.player_vehicle.city_id().is_some()
+                && sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car);
+            self.controls_help.open(self.game.paused, context, beacon, doors);
             self.game.paused = true;
         } else {
             return Ok(());
@@ -433,16 +449,34 @@ impl crate::App {
 mod service_tests {
     use super::*;
     #[test]
+    fn driver_door_hints_survive_help_pages_without_leaking_to_the_next_vehicle() {
+        let mut panel = Panel::default();
+        for lang in [Lang::Cs, Lang::En] {
+            let context = Context {lang, mode:Mode::Car, jobs:true, streaming:true, photo:true, radio:true};
+            for doors in [true, false] {
+                panel.open(false, context, false, doors);
+                panel.toggle_services();
+                panel.show_controls();
+                assert_eq!(panel.rows()[4].contains("X "), doors);
+                assert_eq!(panel.pad_lines()[6].contains("R3 "), doors);
+                assert!(panel.rows()[5].contains("SHIFT"));
+                assert!(panel.pad_lines()[5].contains("LB "));
+                assert!(panel.rows().iter().all(|l| l.len() <= 96 && l.chars().count() <= 64));
+            }
+        }
+    }
+    #[test]
     fn transit_help_distinguishes_driving_and_passenger_controls() {
         let mut panel=Panel::default();
         let capacity=panel.lines.iter().map(String::capacity).sum::<usize>();
         for lang in [Lang::Cs,Lang::En] {
             for mode in [Mode::Bus,Mode::Tram,Mode::TramDriver] {
                 let driver=mode==Mode::TramDriver;
-                panel.open(false,Context{lang,mode,jobs:true,streaming:true,photo:true,radio:false},false);
+                panel.open(false,Context{lang,mode,jobs:true,streaming:true,photo:true,radio:false},false,false);
                 assert_eq!(panel.lines[4].contains("X "),driver);
                 assert_eq!(panel.lines[9].contains("J "),driver);
                 assert_eq!(panel.lines[5].starts_with("F "),!driver);
+                assert_eq!(panel.lines[5].contains("1-4"),!driver);
                 assert!(panel.lines[0].ends_with(&mode.title(lang).to_uppercase()));
                 assert!(panel.lines.iter().all(|l|l.chars().count()<=64));
                 assert_eq!(panel.lines.iter().map(String::capacity).sum::<usize>(),capacity);
@@ -453,7 +487,7 @@ mod service_tests {
     fn service_page_preserves_the_original_pause_and_owns_only_its_shortcuts(){
         for prior in [false,true] {for lang in [Lang::En,Lang::Cs] {
             let mut panel=Panel::default();
-            panel.open(prior,Context{mode:Mode::Foot,lang,streaming:true,photo:true,jobs:true,radio:false},false);
+            panel.open(prior,Context{mode:Mode::Foot,lang,streaming:true,photo:true,jobs:true,radio:false},false,false);
             let retained=panel.lines.iter().map(String::capacity).sum::<usize>();
             assert!(panel.pointer_footer(1).unwrap().contains("W "));
             panel.toggle_services();assert!(panel.services_open());assert!(!panel.credits_open());

@@ -12,6 +12,24 @@ use sop_core::{
 const MAX_PROBES: usize = 256;
 const MAX_RADIUS: f64 = 20.;
 
+#[test]
+fn view_choices_replace_free_look_without_turning_or_moving_the_player() {
+    let mut follow = NativeFollow::new(1).unwrap();
+    let mut game = Game::default();
+    let start = (game.walker.x, game.walker.y, game.walker.h);
+    for view in [View::Overhead, View::Eye, View::Third] {
+        game.orbit(1.2, -0.5);
+        game.camera.fresh = false;
+        follow.looked();
+        follow.select_view(&mut game, view);
+        assert_eq!(game.view, view);
+        assert!(game.camera.fresh);
+        assert_eq!([game.orbit_yaw, game.orbit_pitch], [0., 0.]);
+        assert_eq!(follow.state.eyes.still, None);
+        assert_eq!((game.walker.x, game.walker.y, game.walker.h), start);
+    }
+}
+
 /// Source main.ts carried actors outside the player's own vehicle.
 /// Taxi.seat updates the walker and consequently stays on the shoulder path.
 pub enum Transit<'a> {
@@ -83,6 +101,16 @@ impl NativeFollow {
         next.state.object = object;
         *self = next;
         Ok(())
+    }
+    /// cameraChoice.set replaces eyesFor(choice), including its absent still
+    /// timer. The previous free look must not steer the next walking step.
+    pub fn select_view(&mut self, game: &mut Game, view: View) {
+        game.view = view;
+        game.camera.fresh = true;
+        game.orbit_yaw = 0.;
+        game.orbit_pitch = 0.;
+        self.state.eyes = host::Eyes { yaw: 0., pitch: 0., still: None };
+        self.state.angles = Some([0., 0.]);
     }
     pub fn looked(&mut self) {
         self.state.eyes.still = Some(0.);
