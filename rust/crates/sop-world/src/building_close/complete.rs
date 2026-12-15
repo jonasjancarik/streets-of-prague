@@ -56,7 +56,8 @@ pub async fn prepare_complete_bounded(
         .iter()
         .find(|w| w.id == primary.key.wall)
         .context("close source wall")?;
-    let input = labels::Inputs::fetch(assets, &world.index, primary.key.ticket.tile).await?;
+    let input = labels::Inputs::for_wall(assets, &world.index, primary.key.ticket.tile,
+        wall, primary.facade.complete()).await?;
     ensure!(!cancelled(), "close labels cancelled");
     let mut labels = input.resolve(wall, primary.facade.complete(), |x, y| world.ground(x, y))?;
     let (caption_bytes, caption_work) =
@@ -66,6 +67,7 @@ pub async fn prepare_complete_bounded(
     ensure!(!cancelled(), "close label artwork cancelled");
     let label_work = draw.work
         + caption_work
+        + input.order_work()
         + input.addresses.len() * wall.input.len()
         + 2 * input.roads.len()
             * input.roads.len()

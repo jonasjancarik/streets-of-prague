@@ -1,5 +1,47 @@
 use super::*;
 
+#[test]
+fn first_shared_cell_matches_source_ray_grid_before_free_door_selection() {
+    // rayGrid.ts on the z=63 wall returns B,C,D,A. D starts in cell 1
+    // but its far endpoint enters cell 0. All four compete for one door.
+    let rows = [(69.,56.,69.,70.), (62.,56.,65.,68.), (60.,58.,66.,74.),
+        (68.,54.,60.,78.), (99.,56.,64.,70.)].map(|(x,z,px,pz)|
+            Address(x,-z,px,-pz,String::new(),String::new()));
+    for offset in [0., -128., 64.] {
+        let shifted = rows.each_ref().map(|a|
+            Address(a.0+offset,a.1-offset,a.2+offset,a.3-offset,String::new(),String::new()));
+        let o = offset as f32;
+        assert_eq!(super::super::address_order(&shifted, [[57.+o,0.,63.+o],[75.+o,4.,63.+o]]).unwrap(), [1,2,3,0]);
+    }
+}
+
+#[test]
+fn mount_selection_reads_only_needed_files_and_all_cross_boundary_address_cells() {
+    use std::{cell::RefCell, task::{Context as Task, Poll, Waker}};
+    struct Files(RefCell<Vec<String>>);
+    impl AssetSource for Files {
+        async fn read(&self, path: &str) -> Result<Vec<u8>> {
+            self.0.borrow_mut().push(path.into());
+            match path {
+                "addresses.json" => Ok(br#"{"cell":100,"cells":["1_0","0_0","0_0","0_-1","1_-1","2_0"]}"#.to_vec()),
+                _ if path.starts_with("addresses/") => Ok(b"[]".to_vec()),
+                _ => anyhow::bail!("unexpected read"),
+            }
+        }
+    }
+    let map = index();
+    let tile = map.tile_ids().next().unwrap();
+    let files = Files(RefCell::default());
+    for bounds in [None, Some([[80.,-2.],[84.,2.]])] {
+        let task = fetch(&files, &map, tile, bounds, false);
+        let Poll::Ready(result) = std::pin::pin!(task).poll(&mut Task::from_waker(Waker::noop())) else {panic!() };
+        assert_eq!(result.unwrap().tile_json_bytes,0);
+        if bounds.is_none() { assert!(files.0.borrow().is_empty()); }
+    }
+    assert_eq!(files.0.into_inner(), ["addresses.json","addresses/0_-1.json","addresses/0_0.json",
+        "addresses/1_-1.json","addresses/1_0.json"]);
+}
+
 fn index() -> Arc<MapIndex> {
     Arc::new(
         MapIndex::decode(include_bytes!(

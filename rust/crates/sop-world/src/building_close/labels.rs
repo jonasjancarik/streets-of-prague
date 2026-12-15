@@ -1,5 +1,29 @@
 //! Actual address rays and named-junction offers. A mount alone is not a label.
 use super::*;
+
+// RayGrid.hits visits x then z cells, then insertion order within each cell.
+// An eligible ray starts inside the padded box. The first common cell is
+// the componentwise maximum of the two lower bounds, even for rays that
+// run backwards across a grid line. Never expand a long ray into buckets.
+fn address_order(addresses: &[Address], b: [[f32; 3]; 2]) -> Result<Vec<usize>> {
+    let x0 = f64::from(b[0][0]) - 20.;
+    let z0 = f64::from(b[0][2]) - 20.;
+    let x1 = f64::from(b[1][0]) + 20.;
+    let z1 = f64::from(b[1][2]) + 20.;
+    let mut order = Vec::new();
+    order.try_reserve_exact(addresses.len())?;
+    ensure!(order.capacity() == addresses.len(), "address order scratch");
+    order.extend(addresses.iter().enumerate().filter_map(|(i,a)| {
+        (a.0 >= x0 && a.0 <= x1 && -a.1 >= z0 && -a.1 <= z1).then_some(i)
+    }));
+    order.sort_unstable_by_key(|&i| {
+        let a = &addresses[i];
+        let first = |lo:f64, p:f64, q:f64| (lo.max(p.min(q)) / 64.).floor() as i64;
+        (first(x0,a.0,a.2), first(z0,-a.1,-a.3), i)
+    });
+    Ok(order)
+}
+
 use crate::{AssetSource, building_stone::CompleteFacade, roads::Street, streaming::TileId};
 #[derive(serde::Deserialize)]
 pub struct Address(pub f64, pub f64, pub f64, pub f64, pub String, pub String);
@@ -34,7 +58,24 @@ pub struct Resolved {
     pub streets: Vec<StreetOffer>,
 }
 impl Inputs {
-    pub async fn fetch(source: &impl AssetSource, index: &Arc<MapIndex>, id: TileId) -> Result<Self> { input::fetch(source,index,id).await }
+    pub async fn fetch(source: &impl AssetSource, index: &Arc<MapIndex>, id: TileId) -> Result<Self> {
+        let x = f64::from(id.0) * index.tile - index.origin[0];
+        let y = f64::from(id.1) * index.tile - index.origin[1];
+        input::fetch(source, index, id, Some([[x,y],[x+index.tile,y+index.tile]]), true).await
+    }
+    pub(super) async fn for_wall(source: &impl AssetSource, index: &Arc<MapIndex>, id: TileId,
+        wall: &Wall, geometry: &CompleteFacade) -> Result<Self> {
+        let [lo, hi] = wall.bounds;
+        let bounds = (!geometry.door_plates().is_empty()).then_some([
+            [f64::from(lo[0]), -f64::from(hi[2])],
+            [f64::from(hi[0]), -f64::from(lo[2])],
+        ]);
+        input::fetch(source, index, id, bounds, !geometry.plate_mounts().is_empty()).await
+    }
+    pub(super) fn order_work(&self) -> usize {
+        let n = self.addresses.len();
+        n.saturating_mul(2 + 2 * n.max(1).ilog2() as usize)
+    }
     pub fn resolve(
         &self,
         w: &Wall,
@@ -45,6 +86,7 @@ impl Inputs {
             self.addresses
                 .len()
                 .saturating_mul(geometry.door_plates().len() + 1)
+                .saturating_add(self.order_work())
                 + self
                     .roads
                     .len()
@@ -63,16 +105,11 @@ impl Inputs {
         let [nx, _, nz] = w.normal.map(f64::from);
         let mx = (f64::from(b[0][0]) + f64::from(b[1][0])) * 0.5;
         let mz = (f64::from(b[0][2]) + f64::from(b[1][2])) * 0.5;
-        for address in &self.addresses {
+        for ordinal in address_order(&self.addresses, b)? {
+            if free.is_empty() { break; }
+            let address = &self.addresses[ordinal];
             let x = address.0;
             let z = -address.1;
-            if x < f64::from(b[0][0]) - 20.
-                || x > f64::from(b[1][0]) + 20.
-                || z < f64::from(b[0][2]) - 20.
-                || z > f64::from(b[1][2]) + 20.
-            {
-                continue;
-            }
             let dx = address.2 - x;
             let dz = -address.3 - z;
             let length = dx.hypot(dz);

@@ -126,7 +126,8 @@ fn append_roads(
     let decode =
         3 * (capacity(drive.0) + capacity(walk.0)) * size_of::<Street>() + payload * 16 + SCRATCH;
     let escape = 3 * capacity((roads.len() + drive.0 + walk.0).min(8192)) * size_of::<Street>();
-    admit(peak, extra + retained(addresses, roads) + decode + escape)?;
+    let mut bytes = retained(addresses, roads);
+    admit(peak, extra + bytes + decode + escape)?;
     for rows in [h.drive, h.walk] {
         let next: Vec<Street> = serde_json::from_str(rows.get())?;
         for edge in next {
@@ -145,15 +146,14 @@ fn append_roads(
             } else {
                 roads.capacity()
             };
+            bytes += (grow - roads.capacity()) * size_of::<Street>() + street_bytes(&edge);
             ensure!(
-                retained(addresses, roads)
-                    + (grow - roads.capacity()) * size_of::<Street>()
-                    + street_bytes(&edge)
-                    <= RETAINED_BYTES,
+                bytes <= RETAINED_BYTES,
                 "actual labels retained input envelope"
             );
             if grow > roads.capacity() {
                 roads.try_reserve_exact(grow - roads.len())?;
+                ensure!(roads.capacity() == grow, "actual junction capacity");
             }
             roads.push(edge);
         }
@@ -164,6 +164,8 @@ pub(super) async fn fetch(
     source: &impl AssetSource,
     index: &Arc<MapIndex>,
     id: TileId,
+    address_bounds: Option<[[f64; 2]; 2]>,
+    junctions: bool,
 ) -> Result<Inputs> {
     #[derive(Deserialize)]
     struct Manifest {
@@ -172,33 +174,45 @@ pub(super) async fn fetch(
     }
     let mut peak = 0;
     let mut hashes = Vec::new();
-    let raw = source.read("addresses.json").await?;
-    ensure!(raw.len() <= 64 * 1024, "address manifest byte bound");
-    admit(&mut peak, raw.capacity() + raw.len() * 32 + SCRATCH)?;
-    hashes.extend(crate::asset_hash::sha256(&raw));
-    let manifest: Manifest = serde_json::from_slice(&raw)?;
-    ensure!(
-        manifest.cell.is_finite() && manifest.cell >= 100. && manifest.cells.len() <= 4096,
-        "actual address cell envelope"
-    );
-    drop(raw);
-    let manifest_bytes = size_of::<Manifest>()
-        + manifest.cells.capacity() * size_of::<String>()
-        + manifest.cells.iter().map(String::capacity).sum::<usize>();
-    let x = f64::from(id.0) * index.tile - index.origin[0];
-    let y = f64::from(id.1) * index.tile - index.origin[1];
     let mut addresses = Vec::new();
     let mut roads = Vec::new();
-    for cx in ((x - 20.) / manifest.cell).floor() as i32
-        ..=((x + index.tile + 20.) / manifest.cell).floor() as i32
-    {
-        for cy in ((y - 20.) / manifest.cell).floor() as i32
-            ..=((y + index.tile + 20.) / manifest.cell).floor() as i32
-        {
-            let key = format!("{cx}_{cy}");
-            if !manifest.cells.contains(&key) {
-                continue;
+    if let Some([[x, y], [x1, y1]]) = address_bounds {
+        ensure!([x,y,x1,y1].into_iter().all(f64::is_finite)
+            && x <= x1 && y <= y1, "invalid address bounds");
+        let raw = source.read("addresses.json").await?;
+        ensure!(raw.len() <= 64 * 1024, "address manifest byte bound");
+        admit(&mut peak, raw.capacity() + raw.len() * 32 + SCRATCH)?;
+        hashes.extend(crate::asset_hash::sha256(&raw));
+        let manifest: Manifest = serde_json::from_slice(&raw)?;
+        ensure!(
+            manifest.cell.is_finite() && manifest.cell >= 100. && manifest.cells.len() <= 4096,
+            "actual address cell envelope"
+        );
+        drop(raw);
+        let manifest_bytes = size_of::<Manifest>()
+            + manifest.cells.capacity() * size_of::<String>()
+            + manifest.cells.iter().map(String::capacity).sum::<usize>();
+        let cells = |a:f64,b:f64| ((a-20.)/manifest.cell).floor() as i32
+            ..=((b+20.)/manifest.cell).floor() as i32;
+        let xs = cells(x,x1);
+        let ys = cells(y,y1);
+        // Visit only published cells. Keep Source cx/cy order even on a
+        // long wall, without iterating an untrusted coordinate rectangle.
+        let mut selected = Vec::new();
+        selected.try_reserve_exact(manifest.cells.len())?;
+        let manifest_bytes = manifest_bytes + selected.capacity() * size_of::<(i32,i32)>();
+        admit(&mut peak, manifest_bytes + hashes.capacity() + SCRATCH)?;
+        for key in &manifest.cells {
+            let Some((a,b)) = key.split_once('_') else { continue };
+            let (Ok(cx),Ok(cy)) = (a.parse::<i32>(),b.parse::<i32>()) else { continue };
+            if xs.contains(&cx) && ys.contains(&cy) && *key == format!("{cx}_{cy}") {
+                selected.push((cx,cy));
             }
+        }
+        selected.sort_unstable();
+        selected.dedup();
+        for (cx, cy) in selected {
+            let key = format!("{cx}_{cy}");
             let raw = source.read(&format!("addresses/{key}.json")).await?;
             ensure!(raw.len() <= 512 * 1024, "actual address cell byte bound");
             admit(
@@ -239,7 +253,7 @@ pub(super) async fn fetch(
     }
     let mut tile_json_bytes = 0;
     let mut road_json_bytes = 0;
-    for tile in index.local_tile_ids(id) {
+    for tile in junctions.then(||index.local_tile_ids(id)).into_iter().flatten() {
         if (i64::from(tile.0) - i64::from(id.0)).abs() > 1
             || (i64::from(tile.1) - i64::from(id.1)).abs() > 1
         {
@@ -252,7 +266,7 @@ pub(super) async fn fetch(
             raw.len() <= TILE_INPUT_BYTES,
             "close real junction metadata bytes"
         );
-        let extra = manifest_bytes + hashes.capacity() + raw.capacity();
+        let extra = hashes.capacity() + raw.capacity();
         road_json_bytes +=
             append_roads(&raw, index, tile, &addresses, &mut roads, extra, &mut peak)?;
         tile_json_bytes += raw.len();
@@ -271,6 +285,7 @@ pub(super) async fn fetch(
                 && a.5.len() <= 32),
         "address actual data validity"
     );
+    admit(&mut peak, bytes + hashes.capacity() + addresses.len() * size_of::<usize>() + SCRATCH)?;
     Ok(Inputs {
         addresses,
         roads,

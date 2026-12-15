@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R682 Resolve house numbers in Source grid order and scope facade reads to mounts (15 Dec 2026)
+
+A four-ray wall across x=64 returned B,C,D,A in src/rayGrid.ts. Rust previously tried file order A,B,C,D before reserving free doors. Resolve by first shared 64 m cell and input ordinal, including negative cells and reverse spans. Read only the wall's padded address cells for door mounts and junction tiles for street mounts. Retain the original road order, charge address ordering scratch and update retained bytes incrementally.
+
+Native and wasm strict passed. Five focused checks including 49 oversized Prague neighbors passed. Long caption lacked artwork under public data and passed with the installed production bank. Tile 56_57 style 0 prepared all 140 modeled walls, two street clusters and six house clusters in the preflight inventory. 19 Source absent walls stayed absent. Live visual and streaming timing checks pending.
+
 ## R681 Make street save and retry prompts actionable by mouse and touch (15 Dec 2026)
 
 Street save, repeat and retry labels now route matching pointer releases through manual_save_key, including the existing retained-frame guard. Only the displayed action span is active. Recheck live status, language, scene, fold, writer availability and row before release. Held driving inputs need no reset.
