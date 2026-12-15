@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R655 Repeat street and river names along visible map lines (15 Dec 2026)
+
+Native postermap.ts line labels now use clipped tile runs, measured text, 250 CSS px spacing, wider gaps for long labels, curvature checks, half-spacing repeat exclusion and a centre fallback on short local lines. No midpoint-only viewport rejection. Keep the original street geometry for nameAt, share uncut paths and account clipped paths, trials and collision work within existing worker limits. Exact MapLibre overscale, shaping and multi-tile equivalence remain open.
+
+Matched OpenFreeMap 20261214_190122_pt Smíchov 14/8847/5551 at 768² showed 50 → 56 labels across the same 1,001 features. Reviewed the genuine raster including repeated Lidická and Plzeňská, district and attribution. First test fixture lacked Regular pages 32 and 33. Load every requested page as in production. Eight checks including actual tile, glyphs and hit names passed, strict native and Web compilation passed. Verify close pans, live search and both map contexts.
+
 ## R654 Keep live weather and map requests on successful provider replies (15 Dec 2026)
 
 Source liveweather.ts checks response.ok. A final redirect could supply valid JSON to Native even with redirect following disabled. Require 2xx for weather, address lookup, poster data and HTTP assets, retaining typed optional asset 404s. The ten-minute refresh now follows a monotonic interval, skips callbacks hidden through resume and keeps 45-minute freshness on civil time.

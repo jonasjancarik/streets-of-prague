@@ -121,7 +121,7 @@ impl Plan {
 #[derive(Default)]
 pub struct Names {
     streets: Vec<(Box<str>, std::sync::Arc<[Point]>)>,
-    water_bytes: usize,
+    label_path_bytes: usize,
     places: Vec<(Box<str>, Point)>,
     bytes: usize,
 }
@@ -267,12 +267,12 @@ mod tests {
         let base = std::env::var("SOP_TEST_POSTER_TILE")
             .unwrap()
             .replace("14-8847-5551.pbf", "");
-        for (face, stack) in STACKS.iter().enumerate() {
-            for page in 0..2 {
-                let bytes =
-                    std::fs::read(format!("{base}{}-{page}.pbf", stack.to_lowercase())).unwrap();
-                fonts.decode(face, page, &bytes).unwrap();
-            }
+        // Use the production request list, including punctuation and
+        // symbols outside the first two pages. Every page remains required.
+        for &(face, page) in &pages {
+            let stack = STACKS[face].to_lowercase();
+            let bytes = std::fs::read(format!("{base}{stack}-{page}.pbf")).unwrap();
+            fonts.decode(face, page, &bytes).unwrap();
         }
         assert!(pages.iter().all(|&(f, p)| fonts.loaded(f, p)));
         eprintln!("Preloaded font charge {}", fonts.retained_bytes());

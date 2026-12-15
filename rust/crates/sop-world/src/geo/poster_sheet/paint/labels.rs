@@ -138,6 +138,7 @@ pub(in crate::geo::poster_sheet) struct Candidate {
     area: Option<String>,
     centre: Point,
     path: Option<std::sync::Arc<[Point]>>,
+    continued: bool,
     room: f64,
     size: f64,
     face: usize,
@@ -174,6 +175,85 @@ impl<'a> Cursor<'a> {
         }
         None
     }
+}
+// MapLibre symbol_layout clips before getAnchors. A tile buffer may hold
+// joined geometry for picking, but cannot emit another tile's labels.
+fn clipped(a: Point, b: Point, extent: f64) -> Option<(Point, Point)> {
+    let (mut lo, mut hi) = (0f64, 1f64);
+    for i in 0..2 {
+        let d = b[i] - a[i];
+        if d == 0. {
+            if !(0. ..=extent).contains(&a[i]) {
+                return None;
+            }
+            continue;
+        }
+        let (p, q) = (-a[i] / d, (extent - a[i]) / d);
+        lo = lo.max(p.min(q));
+        hi = hi.min(p.max(q));
+    }
+    if lo >= hi {
+        return None;
+    }
+    let at = |t: f64| std::array::from_fn(|i| (a[i] + t * (b[i] - a[i])).clamp(0., extent));
+    Some((
+        if lo == 0. { a } else { at(lo) },
+        if hi == 1. { b } else { at(hi) },
+    ))
+}
+
+fn runs(
+    path: &[Point],
+    extent: f64,
+    mut visit: impl FnMut(&mut [Point]) -> Result<()>,
+) -> Result<()> {
+    let mut line = Vec::new();
+    for pair in path.windows(2) {
+        let Some((a, b)) = clipped(pair[0], pair[1], extent) else {
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        if line.last() != Some(&a) {
+            if !line.is_empty() {
+                visit(&mut line)?;
+                line.clear();
+            }
+            line.push(a);
+        }
+        line.push(b);
+    }
+    if !line.is_empty() {
+        visit(&mut line)?;
+    }
+    Ok(())
+}
+
+// Source postermap.ts uses line placement with the style default of
+// 250 CSS pixels. Derive spacing after shaping, in poster pixel units.
+fn stations(
+    room: f64,
+    width: f64,
+    em: f64,
+    dpr: f64,
+    continued: bool,
+) -> impl Iterator<Item = f64> {
+    let base = 250. * dpr;
+    let spacing = base.max(width + base * 0.25);
+    let half = width * 0.5;
+    let offset = if continued {
+        spacing * 0.5
+    } else {
+        (half + 2. * em) % spacing
+    };
+    let start = if offset < half {
+        offset + spacing
+    } else {
+        offset
+    };
+    std::iter::successors(Some(start), move |s| Some(*s + spacing))
+        .take_while(move |s| *s + half <= room)
 }
 pub(in crate::geo::poster_sheet) fn collect(
     labels: &mut Vec<Candidate>,
@@ -214,60 +294,84 @@ pub(in crate::geo::poster_sheet) fn collect(
                 _ => continue,
             };
             for mut path in f.geometry {
-                for p in &mut path {
-                    *p = plan.pixel(key, [p[0] / extent, p[1] / extent])?;
-                }
-                if face == 0 {
-                    names.add_street(name, &path)?;
-                    if z < 14. {
-                        continue;
+                let project = |points: &mut [Point]| -> Result<()> {
+                    for p in points {
+                        *p = plan.pixel(key, [p[0] / extent, p[1] / extent])?;
+                    }
+                    Ok(())
+                };
+                let inside = |p: &Point| p.iter().all(|v| (0. ..=extent).contains(v));
+                let uncut = path.iter().all(inside);
+                let mut offer =
+                    |line: &mut [Point], names: &mut super::super::Names| -> Result<()> {
+                        let Some(&first) = line.first() else {
+                            return Ok(());
+                        };
+                        let continued = first.into_iter().any(|v| v == 0. || v == extent);
+                        project(line)?;
+                        if face == 0 && uncut {
+                            names.add_street(name, line)?;
+                        }
+                        if face == 0 && z < 14. {
+                            return Ok(());
+                        }
+                        // A long street may be visible even when both endpoints
+                        // and its midpoint are outside the current viewport.
+                        if plan.view.size.into_iter().enumerate().any(|(i, max)| {
+                            line.iter().all(|p| p[i] < 0.)
+                                || line.iter().all(|p| p[i] >= f64::from(max))
+                        }) {
+                            return Ok(());
+                        }
+                        let room = if face == 1 {
+                            f64::INFINITY
+                        } else {
+                            line.windows(2).map(segment).sum()
+                        };
+                        if room <= 0. {
+                            return Ok(());
+                        }
+                        ensure!(labels.len() < 16384, "poster labels bound");
+                        labels.push(Candidate {
+                            area: (face == 1 && !matches!(prop("class"), Some("city" | "town")))
+                                .then(|| name.to_owned()),
+                            text: if face == 1 {
+                                name.to_uppercase()
+                            } else {
+                                name.to_owned()
+                            },
+                            centre: line[0],
+                            continued,
+                            path: match face {
+                                1 => None,
+                                0 if uncut => Some(names.streets.last().unwrap().1.clone()),
+                                _ => {
+                                    names.label_path_bytes +=
+                                        std::mem::size_of_val(line) + 2 * size_of::<usize>();
+                                    ensure!(
+                                        names.label_path_bytes <= 2 * 1024 * 1024,
+                                        "poster clipped label path budget"
+                                    );
+                                    Some(std::sync::Arc::from(&*line))
+                                }
+                            },
+                            room,
+                            size: size * plan.view.dpr,
+                            face,
+                        });
+                        Ok(())
+                    };
+                if uncut || face == 1 {
+                    offer(&mut path, names)?;
+                } else {
+                    if face != 0 || z >= 14. {
+                        runs(&path, extent, |line| offer(line, names))?;
+                    }
+                    if face == 0 {
+                        project(&mut path)?;
+                        names.add_street(name, &path)?;
                     }
                 }
-                let (centre, room) = if face == 1 {
-                    let Some(&c) = path.first() else {
-                        continue;
-                    };
-                    (c, f64::INFINITY)
-                } else {
-                    let total: f64 = path.windows(2).map(segment).sum();
-                    let Some((v, _)) = Cursor::new(&path).sample(total * 0.5) else {
-                        continue;
-                    };
-                    (v, total)
-                };
-                if centre
-                    .iter()
-                    .zip(plan.view.size)
-                    .any(|(&n, max)| n < 0. || n >= f64::from(max))
-                {
-                    continue;
-                }
-                ensure!(labels.len() < 16384, "poster labels bound");
-                labels.push(Candidate {
-                    area: (face == 1 && !matches!(prop("class"), Some("city" | "town")))
-                        .then(|| name.to_owned()),
-                    text: if face == 1 {
-                        name.to_uppercase()
-                    } else {
-                        name.to_owned()
-                    },
-                    centre,
-                    path: match face {
-                        0 => Some(names.streets.last().unwrap().1.clone()),
-                        2 => {
-                            names.water_bytes += std::mem::size_of_val(path.as_slice());
-                            ensure!(
-                                names.water_bytes <= 2 * 1024 * 1024,
-                                "poster water path budget"
-                            );
-                            Some(path.into())
-                        }
-                        _ => None,
-                    },
-                    room,
-                    size: size * plan.view.dpr,
-                    face,
-                });
             }
         }
     }
@@ -285,14 +389,21 @@ struct Layout<'a> {
     scale: f64,
 }
 impl Fonts {
-    fn layout<'a>(&'a self, l: &'a Candidate) -> Option<Layout<'a>> {
+    fn measure(&self, l: &Candidate, s: &str) -> Option<f64> {
         let font = &self.0[l.face];
         let gap = [0., 0.12, 0.3][l.face] * l.size;
         let scale = l.size / 24.;
-        let measure = |s: &str| {
-            s.chars()
-                .try_fold(-gap, |w, ch| Some(w + font.get(&ch)?.advance * scale + gap))
-        };
+        s.chars()
+            .try_fold(-gap, |w, ch| Some(w + font.get(&ch)?.advance * scale + gap))
+    }
+    fn layout<'a>(&'a self, l: &'a Candidate) -> Option<Layout<'a>> {
+        self.layout_at(l, l.room * 0.5)
+    }
+    fn layout_at<'a>(&'a self, l: &'a Candidate, station: f64) -> Option<Layout<'a>> {
+        let font = &self.0[l.face];
+        let gap = [0., 0.12, 0.3][l.face] * l.size;
+        let scale = l.size / 24.;
+        let measure = |s: &str| self.measure(l, s);
         let full = measure(&l.text)?;
         if full <= 0. || full > l.room {
             return None;
@@ -300,10 +411,10 @@ impl Fonts {
         let mut glyphs = Vec::with_capacity(l.text.len());
         let mut width = full;
         if let Some(path) = l.path.as_deref() {
-            let (_, axis) = Cursor::new(path).sample(l.room * 0.5)?;
+            let (_, axis) = Cursor::new(path).sample(station)?;
             let reverse = axis[0] < 0. || (axis[0] == 0. && axis[1] > 0.);
             let mut cursor = Cursor::new(path);
-            let mut pen = (l.room - full) * 0.5;
+            let mut pen = station - full * 0.5;
             let mut previous: Option<Point> = None;
             let mut chars = l.text.chars();
             while let Some(ch) = if reverse {
@@ -487,6 +598,7 @@ pub(in crate::geo::poster_sheet) fn draw(
             area: None,
             centre: [0., top + h * (i as f64 + 0.5)],
             path: None,
+            continued: false,
             room: f64::INFINITY,
             size,
             face: 0,
@@ -507,29 +619,69 @@ pub(in crate::geo::poster_sheet) fn draw(
     }
     occupied.push(([left, top, canvas.width as f64, canvas.height as f64], ""));
     for l in labels.iter() {
-        let Some(layout) = fonts.layout(l) else {
+        let mut place = |layout: Layout<'_>, canvas: &mut Canvas| -> Result<()> {
+            canvas.spend(occupied.len())?;
+            let [x, y, r, b] = layout.bounds();
+            if x < 0. || y < 0. || r >= canvas.width as f64 || b >= canvas.height as f64 {
+                return Ok(());
+            }
+            if occupied.iter().any(|([p, q, u, v], s)| {
+                let repeat = 125. * dpr;
+                if *s == l.text
+                    && l.path.is_some()
+                    && ((r + x - u - p) * 0.5).hypot((b + y - v - q) * 0.5) < repeat
+                {
+                    return true;
+                }
+                let pad = if *s == l.text && l.path.is_none() {
+                    200. * dpr
+                } else {
+                    0.
+                };
+                r + pad > *p && x - pad < *u && b + pad > *q && y - pad < *v
+            }) {
+                return Ok(());
+            }
+            ensure!(occupied.len() < 4096, "poster label count");
+            if let Some(area) = &l.area {
+                names.places.push((area.as_str().into(), l.centre));
+            }
+            occupied.push(([x, y, r, b], &l.text));
+            let paper = [236, 228, 214];
+            match l.face {
+                0 => layout.paint(canvas, [62, 50, 44], [255, 250, 240], 1.4 * dpr)?,
+                1 => layout.paint(canvas, INK, paper, 2. * dpr)?,
+                _ => layout.paint(canvas, paper, paper, 0.)?,
+            }
+            Ok(())
+        };
+        let Some(path) = l.path.as_deref() else {
+            if let Some(layout) = fonts.layout(l) {
+                place(layout, canvas)?;
+            }
             continue;
         };
-        let [x, y, r, b] = layout.bounds();
-        if x < 0. || y < 0. || r >= canvas.width as f64 || b >= canvas.height as f64 {
+        let Some(width) = fonts.measure(l, &l.text) else {
+            continue;
+        };
+        if width <= 0. || width > l.room {
             continue;
         }
-        if occupied.iter().any(|([p, q, u, v], s)| {
-            let pad = if *s == l.text { 200. * dpr } else { 0. };
-            r + pad > *p && x - pad < *u && b + pad > *q && y - pad < *v
-        }) {
-            continue;
+        let mut shaped = false;
+        for station in stations(l.room, width, l.size, dpr, l.continued) {
+            canvas.spend(2 * path.len() + l.text.len())?;
+            if let Some(layout) = fonts.layout_at(l, station) {
+                shaped = true;
+                place(layout, canvas)?;
+            }
         }
-        ensure!(occupied.len() < 4096, "poster label count");
-        if let Some(area) = &l.area {
-            names.places.push((area.as_str().into(), l.centre));
-        }
-        occupied.push(([x, y, r, b], &l.text));
-        let paper = [236, 228, 214];
-        match l.face {
-            0 => layout.paint(canvas, [62, 50, 44], [255, 250, 240], 1.4 * dpr)?,
-            1 => layout.paint(canvas, INK, paper, 2. * dpr)?,
-            _ => layout.paint(canvas, paper, paper, 0.)?,
+        // Short, non-continuing lines get a centre attempt if the junction
+        // offset could not fit or every candidate straddled a sharp corner.
+        if !shaped && !l.continued {
+            canvas.spend(2 * path.len() + l.text.len())?;
+            if let Some(layout) = fonts.layout(l) {
+                place(layout, canvas)?;
+            }
         }
     }
     Ok(occupied.len() - 1)
@@ -575,10 +727,45 @@ mod tests {
             area: None,
             centre: [0., 0.],
             path: Some(path.into()),
+            continued: false,
             room: path.windows(2).map(segment).sum(),
             size: 10.,
             face: 0,
         }
+    }
+    #[test]
+    fn long_streets_repeat_in_css_space_and_short_lines_avoid_junctions() {
+        let f = fonts();
+        let road = street(&[[-100., 40.], [1600., 40.]]);
+        let width = f.measure(&road, &road.text).unwrap();
+        let at = stations(road.room, width, 10., 1., false).collect::<Vec<_>>();
+        assert_eq!(at, [45., 295., 545., 795., 1045., 1295., 1545.]);
+        assert_eq!(
+            stations(900., 100., 20., 2., true).collect::<Vec<_>>(),
+            [250., 750.]
+        );
+        assert_eq!(
+            stations(700., 210., 10., 1., false).collect::<Vec<_>>(),
+            [125., 397.5]
+        );
+        let visible = f.layout_at(&road, at[1]).unwrap().bounds();
+        assert!(visible[0] > 0. && visible[2] < 320.);
+        assert!(f.layout(&road).unwrap().bounds()[0] > 320.);
+        assert_eq!(stations(55., width, 10., 1., false).count(), 0);
+        assert!(f.layout(&street(&[[1., 5.], [56., 5.]])).is_some());
+    }
+    #[test]
+    fn buffered_lines_reenter_without_bridging_across_the_tile() {
+        let mut lines = Vec::new();
+        runs(&[[-5., 3.], [12., 3.], [12., 8.], [-5., 8.]], 10., |p| {
+            lines.push(p.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            lines,
+            [vec![[0., 3.], [10., 3.]], vec![[10., 8.], [0., 8.]]]
+        );
     }
     #[test]
     fn curved_road_reads_upright_in_both_vertex_orders_and_rejects_corner() {
