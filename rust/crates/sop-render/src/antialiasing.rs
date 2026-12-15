@@ -17,7 +17,7 @@ pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
 pub use transaction::{Candidate, Invoice,OwnedPreparation,OwnedInvoice,OwnedPrepared,OwnedAcknowledgement,OwnedCandidate,OwnedRetirement,OwnedPublication};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use transaction::Configuration;
-/// Existing complete Source vectors: eight fence designs, sixteen tram-surface
+/// Existing complete Source vectors: five pipelines for eight fence designs, sixteen tram-surface
 /// variants and (Native only) thirteen authenticated civilian sibling owners.
 /// Constructors reserve/check these exact capacities; the typed donor count
 /// includes its optional inline slots just like the primary Renderer census.
@@ -25,7 +25,7 @@ pub(crate) use transaction::Configuration;
 const DONOR_HEAP_PIPELINE_SLOTS:usize=crate::city_avatars::DONOR_HEAP_PIPELINE_SLOTS;
 #[cfg(target_arch="wasm32")]
 const DONOR_HEAP_PIPELINE_SLOTS:usize=0;
-pub const HEAP_PIPELINE_SLOTS: usize = 8 + 16 + DONOR_HEAP_PIPELINE_SLOTS;
+pub const HEAP_PIPELINE_SLOTS: usize = crate::mapped_fences::PIPELINE_COUNT + 16 + DONOR_HEAP_PIPELINE_SLOTS;
 pub const PIPELINE_CPU_DELTA: usize =
     std::mem::size_of::<Pipeline>() - std::mem::size_of::<wgpu::RenderPipeline>()
     +std::mem::align_of::<u64>().saturating_sub(std::mem::align_of::<Pipeline>());
@@ -109,8 +109,8 @@ mod tests {
             }
             let donors=reserved::<crate::city_avatars::ReadyCityAvatars>(crate::city_avatars::DONORS-1);
             assert_eq!(donors,crate::city_avatars::DONOR_HEAP_PIPELINE_SLOTS);
-            assert_eq!(HEAP_PIPELINE_SLOTS,reserved::<crate::sun_shadows::Pipeline>(8)+reserved::<Pipeline>(16)+donors);
-            assert_eq!(HEAP_PIPELINE_SLOTS,115,"24 surface +13*7 real donor owner slots");
+            assert_eq!(HEAP_PIPELINE_SLOTS,reserved::<crate::sun_shadows::Pipeline>(5)+reserved::<Pipeline>(16)+donors);
+            assert_eq!(HEAP_PIPELINE_SLOTS,112,"21 surface +13*7 real donor owner slots");
             // The complete installed Renderer no longer embeds every recipe's
             // descriptor arrays in its constructor or async-return value.
             assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());

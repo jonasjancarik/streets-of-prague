@@ -1,5 +1,27 @@
 //! Immutable Source fence/hedge pages and the shared original photographed kit.
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
+// Separate textures, uniforms, filtering and draw order for all designs.
+// The first four share their vertex, culling, alpha and shadow descriptors.
+const SLOT: [usize; 8] = [0, 0, 0, 0, 1, 2, 3, 4];
+const DESIGN: [usize; 5] = [0, 4, 5, 6, 7];
+pub(crate) const PIPELINE_COUNT: usize = DESIGN.len();
+
+#[test]
+fn shared_fence_slots_preserve_every_design_descriptor() {
+    for samples in [1, 4] {
+        let state = |kind| (
+            match kind { 7 => (88, true), 6 => (36, false), _ => (32, false) },
+            matches!(kind, 4 | 7), kind == 5 && samples > 1, kind == 5,
+        );
+        for (kind, &slot) in SLOT.iter().enumerate() {
+            assert_eq!(state(kind), state(DESIGN[slot]));
+            for (other, &other_slot) in SLOT.iter().enumerate() {
+                assert_eq!(slot == other_slot, state(kind) == state(other));
+            }
+        }
+    }
+}
+
 mod filtering;
 mod fallen;
 pub mod assets;
@@ -109,7 +131,7 @@ impl Ready {
         q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<Ticket,crate::pages::Page>,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
-       for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[part.kind].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));pass.draw(0..part.count,0..part.instances);stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
+       for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[SLOT[part.kind]].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));pass.draw(0..part.count,0..part.instances);stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -146,7 +168,7 @@ impl Ready {
                     stats.omitted_street_part(u64::from(part.count)*u64::from(part.instances)/3);
                     continue;
                 }
-                pass.set_pipeline(&self.pipelines[kind]);
+                pass.set_pipeline(&self.pipelines[SLOT[kind]]);
                 pass.set_bind_group(1, &self.binds[kind], &[]);
                 pass.set_vertex_buffer(0, part.vertices.slice(..));
                 pass.draw(0..part.count, 0..part.instances);
@@ -312,9 +334,9 @@ impl crate::Renderer {
         let mut materials = Vec::new();
         let mut binds = Vec::new();
         let mut pipelines = Vec::new();
-        ensure!(source.chains.len()==8,"complete Source fence AA recipe census");
-        pipelines.try_reserve_exact(source.chains.len())?;
-        ensure!(pipelines.capacity()==source.chains.len(),"Source fence pipeline capacity invoice");
+        ensure!(source.chains.len()==SLOT.len(),"complete Source fence AA recipe census");
+        pipelines.try_reserve_exact(PIPELINE_COUNT)?;
+        ensure!(pipelines.capacity()==PIPELINE_COUNT,"Source fence pipeline capacity invoice");
         let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
@@ -422,14 +444,16 @@ impl crate::Renderer {
             }));
             textures.push(texture);
             materials.push(material);
-            let attrs = if kind == 7 {
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x3].to_vec()
-            } else if kind == 6 {
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32].to_vec()
-            } else {
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2].to_vec()
+        }
+        use crate::antialiasing::street_variants;
+        let base = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
+        let skin = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32];
+        let leaf = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x3];
+        let (compiled, workers) = street_variants::prepare::<PIPELINE_COUNT, _, _>(self, |slot| {
+            let kind = DESIGN[slot];
+            let attrs: &[wgpu::VertexAttribute] = match kind {
+                7 => &leaf, 6 => &skin, _ => &base,
             };
-            pipelines.push(
                 crate::sun_shadows::Pipeline::with_alpha_policy(&self.device,&wgpu::RenderPipelineDescriptor {
                         label: Some("Source fence view/hedge leaf pipeline"),
                         layout: Some(&pipeline_layout),
@@ -452,7 +476,7 @@ impl crate::Renderer {
                                     32
                                 },
                                 step_mode: if kind==7 {wgpu::VertexStepMode::Instance}else{wgpu::VertexStepMode::Vertex},
-                                attributes: &attrs,
+                                attributes: attrs,
                             })],
                         },
                         fragment: Some(wgpu::FragmentState {
@@ -487,9 +511,9 @@ impl crate::Renderer {
                         },
                         multiview_mask: None,
                         cache: None,
-                    },Some("fs_fence_shadow"),kind==5),
-            );
-        }
+                    },Some("fs_fence_shadow"),kind==5)
+        }, street_variants::pop);
+        pipelines.extend(compiled);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -499,6 +523,7 @@ impl crate::Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "fence GPU preparation: {validation:?} {oom:?}"

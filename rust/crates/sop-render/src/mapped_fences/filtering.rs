@@ -11,7 +11,8 @@ impl Ready {
         ensure!(
             self.binds.len() == self._textures.len()
                 && self.binds.len() == self._materials.len()
-                && self.binds.len() == self.pipelines.len(),
+                && self.binds.len() == SLOT.len()
+                && self.pipelines.len() == PIPELINE_COUNT,
             "Source fence filtering owners"
         );
         let mut binds = Vec::new();
@@ -54,7 +55,7 @@ impl Ready {
             }));
             binds.push(d.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Source fence filtering candidate"),
-                layout: &self.pipelines[kind].get_bind_group_layout(1),
+                layout: &self.pipelines[SLOT[kind]].get_bind_group_layout(1),
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,

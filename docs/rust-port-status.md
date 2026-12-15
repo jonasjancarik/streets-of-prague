@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R581 Share identical fence pipelines and compile unique variants together (15 Dec 2026)
+
+Eight photographed fence/hedge designs keep separate materials, textures, filtering and draw order. Four base designs share identical color and sun depth state, reducing eight pipeline pairs to five. Use existing scoped DX12 compiler lanes with worker error checks, serial elsewhere. Filtering and shadow draws resolve the same slots. AA heap census 115 to 112. Strict native/wasm Clippy, eight focused renderer checks and two production atlas/shader checks passed. Separate ignored DX12 shadow filter probe excluded. Measure startup and verify imagery on the next integrated build.
+
 ## R580 Hold recovered frames for visible street pages (15 Dec 2026)
 
 Retain up to 49 exact previously visible page tickets across device retirement, including Overhead. At the final extraction boundary wait for still-requested required or retained street images to regain real Coarse/Fine or owned fallback coverage. Normal uploads and Scene publication continue. No new demand, optional detail barrier or change to physics. The view state budget includes the fixed ticket set. Strict native Clippy and 42 focused checks passed, including repeated render resets, stale tickets and CPU-only, required and optional roles. The first fixture incorrectly attempted GPU publication for a CPU-only page and was corrected to exercise a real role change after loss. First-frame production capture, optional detail and broader moving weather checks remain open.
