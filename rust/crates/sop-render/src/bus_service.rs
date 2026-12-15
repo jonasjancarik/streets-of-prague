@@ -663,34 +663,19 @@ impl Renderer {
                 label: Some("Source bus body/doors/captions"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
-        let opaque = pipeline(
+        use crate::antialiasing::street_variants;
+        let ([opaque, glass, label], workers) = street_variants::prepare(
             self,
-            &module,
-            &pipeline_layout,
-            scene.sample_count(),
-            false,
-            false,
-        );
-        let glass = pipeline(
-            self,
-            &module,
-            &pipeline_layout,
-            scene.sample_count(),
-            true,
-            false,
-        );
-        let label = pipeline(
-            self,
-            &module,
-            &pipeline_layout,
-            scene.sample_count(),
-            false,
-            true,
+            |slot| pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, slot == 2),
+            street_variants::pop,
         );
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
         crate::gpu_ready::wait(&self.device,&self.queue,submit,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"complete Source bus GPU acknowledgement").await?;
+        for errors in workers {
+            errors.await?;
+        }
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("bus GPU preparation: {e}")
         }

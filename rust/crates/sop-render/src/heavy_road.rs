@@ -535,21 +535,11 @@ impl Renderer {
                 label: Some("Source heavy bodies/doors/dents/cab"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
-        let opaque = pipeline(
+        use crate::antialiasing::street_variants;
+        let ([opaque, glass], workers) = street_variants::prepare(
             self,
-            &module,
-            &pipeline_layout,
-            scene.sample_count(),
-            false,
-            false,
-        );
-        let glass = pipeline(
-            self,
-            &module,
-            &pipeline_layout,
-            scene.sample_count(),
-            true,
-            false,
+            |slot| pipeline(self, &module, &pipeline_layout, scene.sample_count(), slot == 1, false),
+            street_variants::pop,
         );
         let amber_led=amber_pipeline(self,&module,&pipeline_layout,scene.sample_count());
         let validation = validation.pop();
@@ -559,6 +549,9 @@ impl Renderer {
             submission_index: Some(submit),
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
+        for errors in workers {
+            errors.await?;
+        }
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("heavy GPU preparation: {e}");
         }

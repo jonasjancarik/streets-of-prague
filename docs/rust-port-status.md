@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R568 Compile service and transit material variants together (15 Dec 2026)
+
+R566 cold High/Auto CPU spans measured 2.28/1.32 s for initial responders and 2.17/1.52 s for transport. The eight vehicle families now prepare independent material pipelines using the existing funded DX12 lanes, retaining the original slot order and single-owner publication after queue and worker error checks. Other backends and wasm retain serial construction. Seven focused tests including the canonical tram anchor bank and strict native and portable compilation passed. Startup, restore and recovery timings and live GPU validation await the next integrated build.
+
 ## R567 Use paid static collider capacity for dense tram districts (15 Dec 2026)
 
 R566 opt3 03f8152b (a9a25f000) stays frozen. R520 remains delivered. Full Praha 18/8 summer 1797315648520-37960 passed the guide walk, reset and fresh restore. Wet 1797315848801-36500 passed driving, braking, map, Photo, F5, menu and fresh restore. Reviewed both at eye height and overhead. Line 9 tram 304 in 1797315268201-22384 took the passenger, ticket and manual shift. The 620-sign bank reported three visible platforms. At Národní divadlo the open doors held at tick 15239 for 15 s with zero missing tiles and “complete bench transaction refused: Limit”. Different route from R541. No shift, payout, platform or promotion pass.

@@ -287,8 +287,12 @@ impl Renderer {
                 label: Some("authentic funicular materials"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });
-        let opaque = pipeline(self, &module, &layout, scene.sample_count(), false);
-        let glass = pipeline(self, &module, &layout, scene.sample_count(), true);
+        use crate::antialiasing::street_variants;
+        let ([opaque, glass], workers) = street_variants::prepare(
+            self,
+            |slot| pipeline(self, &module, &layout, scene.sample_count(), slot == 1),
+            street_variants::pop,
+        );
         // wgpu scopes are a LIFO stack; create both pop futures before waiting.
         let oom = oom.pop();
         let validation = validation.pop();
@@ -297,6 +301,9 @@ impl Renderer {
             submission_index: Some(submitted),
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
+        for errors in workers {
+            errors.await?;
+        }
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("funicular GPU preparation: {e}")
         }

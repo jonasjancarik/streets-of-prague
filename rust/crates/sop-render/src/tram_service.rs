@@ -637,9 +637,12 @@ impl Renderer {
                 label: Some("Source tram moving parts/materials"),
                 source: wgpu::ShaderSource::Wgsl(shader_for(mode)?.into()),
             });
-        let opaque = pipeline(self, &module, &layout, scene.sample_count(), false, false);
-        let glass = pipeline(self, &module, &layout, scene.sample_count(), true, false);
-        let fleet = pipeline(self, &module, &layout, scene.sample_count(), false, true);
+        use crate::antialiasing::street_variants;
+        let ([opaque, glass, fleet], workers) = street_variants::prepare(
+            self,
+            |slot| pipeline(self, &module, &layout, scene.sample_count(), slot == 1, slot == 2),
+            street_variants::pop,
+        );
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -647,6 +650,9 @@ impl Renderer {
             submission_index: Some(submit),
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
+        for errors in workers {
+            errors.await?;
+        }
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("tram GPU preparation: {e}")
         }

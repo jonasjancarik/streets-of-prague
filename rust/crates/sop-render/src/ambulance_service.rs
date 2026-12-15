@@ -594,10 +594,12 @@ impl Renderer {
                 label: Some("actual Source ambulance materials/wheels"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
-        let opaque = pipeline(self, &shader, &layout, scene.sample_count(), 0);
-        let glass = pipeline(self, &shader, &layout, scene.sample_count(), 1);
-        let led = pipeline(self, &shader, &layout, scene.sample_count(), 2);
-        let halo = pipeline(self, &shader, &layout, scene.sample_count(), 3);
+        use crate::antialiasing::street_variants;
+        let ([opaque, glass, led, halo], workers) = street_variants::prepare(
+            self,
+            |slot| pipeline(self, &shader, &layout, scene.sample_count(), slot as u8),
+            street_variants::pop,
+        );
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -605,6 +607,9 @@ impl Renderer {
             submission_index: Some(submit),
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
+        for errors in workers {
+            errors.await?;
+        }
         if let Some(e) = validation.await.or(oom.await) {
             anyhow::bail!("ambulance GPU preparation: {e}");
         }
