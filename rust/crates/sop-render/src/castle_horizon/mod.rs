@@ -325,7 +325,8 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(WGSL.into()),
             });
         let attributes = wgpu::vertex_attr_array![0=>Sint16x4,1=>Unorm16x2,2=>Uint32];
-        let pipelines = std::array::from_fn(|i| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |i| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some(if i == 0 {
                         "castle Source ordered alpha"
@@ -383,7 +384,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -400,6 +401,7 @@ impl Renderer {
         let validation = validation.await;
         let oom = oom.await;
         ack?;
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "castle GPU preparation {validation:?} {oom:?}"

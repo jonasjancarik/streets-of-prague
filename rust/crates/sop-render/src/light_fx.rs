@@ -210,7 +210,8 @@ impl crate::Renderer {
             });
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
         let pose = wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4];
-        let pipelines = std::array::from_fn(|kind| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |kind| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source LightFx additive order6"),
                     layout: Some(&pl),
@@ -282,7 +283,7 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -302,6 +303,7 @@ impl crate::Renderer {
             self.device.destroy();
             return Err(error);
         }
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "Source LightFx GPU preparation {validation:?} {oom:?}"

@@ -167,7 +167,8 @@ impl Renderer {
                 label: Some("Source smoke fire water"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             },self.shadow_quality());
-        let pipelines = std::array::from_fn(|kind| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |kind| {
             let additive = wgpu::BlendState {
                 color: wgpu::BlendComponent {
                     src_factor: wgpu::BlendFactor::One,
@@ -223,7 +224,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -234,6 +235,7 @@ impl Renderer {
         if let Some(error) = validation.await.or(oom.await) {
             anyhow::bail!("Source fire puff GPU preparation: {error}");
         }
+        for errors in workers { errors.await?; }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         Ok(ReadyParticles {

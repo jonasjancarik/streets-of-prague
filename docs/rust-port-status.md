@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R676 Prepare Castle, light effects, bins and fire pipelines in bounded DX12 batches (15 Dec 2026)
+
+Twelve independent pipelines across four families now use the existing prepaid DX12 compiler lanes. Original slot order, per-thread error scopes, device acknowledgements and sequential fallback remain. R666 Auto inclusive startup spans were 221 ms for post and shadows including Castle, 325 ms for effects and 2,250 ms for retained actors. These spans include unrelated work.
+
+14 focused checks passed including real bin atlas, shader validation and ordered worker fallback. Native and wasm strict passed. No startup gain claimed until matched profiles and full recovery.
+
 ## R675 Retire stale radio ownership and follow the actual car after exit (15 Dec 2026)
 
 Source keeps a direct car reference after exit. Resolve its full live ID across transfer and parking, with the original 30 m gap check independent of the hash. At the 1,025-record limit the host reclaims expired IDs while retaining current and lingering owners. Replacing the city identity issuer detaches both references and clears its station records, preserving normal audio transitions and RNG. Reusing the issuer keeps live stations.

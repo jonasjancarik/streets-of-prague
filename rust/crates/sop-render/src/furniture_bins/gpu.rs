@@ -198,7 +198,8 @@ impl Renderer {
                 label: Some("source bins standard/wear NativeSunHemi"),
                 source: wgpu::ShaderSource::Wgsl(shader(scene.profile()).into()),
             },self.shadow_quality());
-        let pipelines = std::array::from_fn(|i| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |i| {
             const STREET: [wgpu::VertexAttribute; 4] =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
             const OVERVIEW: [wgpu::VertexAttribute; 3] =
@@ -244,7 +245,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let paving=paving::upload(&self.device);
         let vertices = [
             self.device
@@ -271,6 +272,7 @@ impl Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers { errors.await?; }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         ensure!(
