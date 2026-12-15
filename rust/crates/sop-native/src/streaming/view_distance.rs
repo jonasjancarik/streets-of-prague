@@ -11,6 +11,9 @@ pub(crate) struct State {
     pub deferred: usize,
     pub refusal_logged: bool,
     recovery: recovery::Recovery,
+    // Independent of street hysteresis. Overhead pages also have a visible
+    // image to restore. The fixed headers are included in CPU_BYTES.
+    first_picture: Option<recovery::Recovery>,
 }
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<ViewTiles>()
@@ -85,16 +88,30 @@ impl State {
 }
 impl Streaming {
     pub(crate) fn retain_street_history(&mut self, renderer: &Renderer) {
+        let picture = self.view_distance.first_picture.get_or_insert_default();
+        picture.retain(|t| self.cache.resident(t.tile).is_some_and(|r| r.ticket == t));
         let recovery = &mut self.view_distance.recovery;
         recovery.retain(|t| self.cache.resident(t.tile).is_some_and(|r| r.ticket == t));
         for r in self.cache.residents() {
             let shown = self.upgrades.fallback_ticket(&self.cache, r.ticket).unwrap_or(r.ticket);
+            if renderer.source_view_page_drawn(shown) {
+                picture.record(r.ticket);
+            }
             if renderer.source_primary_history(shown) {
                 recovery.record(r.ticket);
             }
         }
         recovery.follow(self.view_distance.current);
     }
+    /// Called only at the end of full extraction. Keep pumping normal upload,
+    /// physics, camera and Scene publication while the new device catches up.
+    pub(crate) fn recovered_picture_ready(&mut self) -> bool {
+        let Some(picture) = &self.view_distance.first_picture else { return true };
+        let ready = picture.ready(&self.cache, &self.view_distance.recovery, |t| self.coarse_image_ready(t));
+        if ready { self.view_distance.first_picture = None; }
+        ready
+    }
+
     pub(crate) fn source_parking_views(&self)->[Option<StreetView>;2] {
         [self.view_distance.current,self.view_distance.candidate]
     }

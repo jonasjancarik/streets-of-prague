@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R580 Hold recovered frames for visible street pages (15 Dec 2026)
+
+Retain up to 49 exact previously visible page tickets across device retirement, including Overhead. At the final extraction boundary wait for still-requested required or retained street images to regain real Coarse/Fine or owned fallback coverage. Normal uploads and Scene publication continue. No new demand, optional detail barrier or change to physics. The view state budget includes the fixed ticket set. Strict native Clippy and 42 focused checks passed, including repeated render resets, stale tickets and CPU-only, required and optional roles. The first fixture incorrectly attempted GPU publication for a CPU-only page and was corrected to exercise a real role change after loss. First-frame production capture, optional detail and broader moving weather checks remain open.
+
 ## R579 Share paid Terrarium pages across countryside jobs (15 Dec 2026)
 
 A live dynamic map now shares four independently locked elevation pages across generators. Coordinates and zoom must match, every caller retains its worker budget, and failed or cancelled loads cannot publish. Reserve the 1 MiB sample storage plus headers from the map cache only when a maximum worker still fits. Bootstrap and tighter budgets retain generator-local behavior. Actual west page 12/2211/1387 measured 750.675 ms fetch/decode then 69.1 µs identical read in the focused host. Concurrent sharing, replacement, cancellation, refusal and release checks pass. No whole-journey speed claim.
