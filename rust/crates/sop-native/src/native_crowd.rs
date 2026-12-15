@@ -843,19 +843,7 @@ impl NativeCrowd {
                 velocities: Some(&self.velocities),
                 foreground: host.map_or_else(|| Some([game.car.vx, game.car.vy]), |h| h.original),
             };
-            let player = (eye_gait_active
-                && game.view == View::Eye
-                && !game.driving
-                && game.walker.flight.is_none()
-                && game.walker.z < 0.5
-                && game.walker.perch < 0.4)
-                .then_some(PlayerFoot {
-                    x: game.walker.x,
-                    y: game.walker.y,
-                    vx: game.walker.vx,
-                    vy: game.walker.vy,
-                    height: game.walker_support.height.unwrap_or(0.),
-                });
+            let player = walking_player(game, eye_gait_active);
             self.held_ids.clear();
             self.held_ids.extend(self.core.people().iter().zip(&self.held).filter(|(_,held)|**held).map(|(p,_)|p.id()));
             self.held_ids.sort_unstable_by_key(|id| id.encoded());
@@ -1091,9 +1079,47 @@ fn source_support_ready(ground:&impl Ground,point:[f64;2],coverage:Option<&sop_w
     }
     true
 }
+/// main.ts passes the walking-eye decision from before movement into
+/// Crowd.update. Only the flight and ground clearances use the new pose.
+fn walking_player(game: &Game, eye_gait_active: bool) -> Option<PlayerFoot> {
+    let w = &game.walker;
+    (eye_gait_active && game.view == View::Eye && !game.driving
+        && w.flight.is_none() && w.z < 0.5 && w.perch < 0.4)
+        .then_some(PlayerFoot {
+            x: w.x, y: w.y, vx: w.vx, vy: w.vy,
+            height: game.walker_support.height.unwrap_or(0.),
+        })
+}
+
 #[cfg(test)]
 mod road_tests {
     use super::*;
+    #[test]
+    fn hidden_eye_passengers_do_not_claim_shoulder_room() {
+        let mut game = Game::default();
+        game.view = View::Eye;
+        game.driving = false;
+        game.walker_support.height = Some(12.);
+        game.walker.vx = 2.;
+        game.walker.vy = -1.;
+        assert!(walking_player(&game, false).is_none());
+        let foot = walking_player(&game, true).unwrap();
+        assert_eq!([foot.vx, foot.vy, foot.height], [2., -1., 12.]);
+        for (z, perch, present) in [(0.499, 0.399, true), (0.5, 0., false), (0., 0.4, false)] {
+            game.walker.z = z;
+            game.walker.perch = perch;
+            assert_eq!(walking_player(&game, true).is_some(), present);
+        }
+        game.walker.perch = 0.;
+        game.driving = true;
+        assert!(walking_player(&game, true).is_none());
+        game.driving = false;
+        for view in [View::Overhead, View::Third] {
+            game.view = view;
+            assert!(walking_player(&game, true).is_none());
+        }
+    }
+
     #[test]
     fn complete_owner_region_avoids_nine_point_checks_and_unknown_falls_back() {
         struct Probe(bool, std::cell::Cell<u32>);

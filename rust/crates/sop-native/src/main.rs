@@ -5070,10 +5070,9 @@ impl App {
                 } else {
                     1.
                 },
-                bodies.game().view == View::Eye
-                    && !bodies.game().boarding.active()
-                    && !bodies.game().driving
-                    && bodies.game().walker.down <= 0.,
+                // Same pre-movement footView as gait, including muted play
+                // and held city continuations. Eye alone includes passengers.
+                self.audio_events.gait_active(),
                 &mut random,
                 &mut |x, y| !offscreen(x, y),
             )?;

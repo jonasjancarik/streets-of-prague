@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R600 Use the walking gait for pedestrian avoidance on foot and aboard (15 Dec 2026)
+
+Source passes the pre-movement footView to Crowd.update. Native had rebuilt it from Eye, boarding, driving and down state, allowing the hidden walker in a passenger seat or under arrest to claim shoulder room. Use the same fixed-step gait decision as footsteps even when muted and across held phases, then check current flight, perch and jump height. Physical bodies, contact membership and transport seating are unchanged.
+
+Strict native and 57 focused tests passed including gait reset on rides/arrest, clearance boundaries, first-person and other views. A live Eye boarding, ride and return to walking through a crowd remains unverified.
+
 ## R599 Restore pavement driving and responder order in the traffic snapshot (15 Dec 2026)
 
 Native now gathers current pavement cars once after the last pre-Traffic crowd changes. Ordinary pavement walkers and held queues use the Source open 12 m square, with carriageway queues always present. One ordered pass replaces queue-by-crowd searches. The snapshot keeps full identities, support and contact ownership. A compact membership filter skips impossible duplicate comparisons and checks every possible match by full ID, including large parked namespaces.
