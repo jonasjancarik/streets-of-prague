@@ -287,24 +287,7 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         if count > 128 {
             return Err(NetworkError::Limit("fire whole source region"));
         }
-        let mut ready = true;
-        let mut waits = self.waits.borrow_mut();
-        for x in first.0..=last.0 {
-            for y in first.1..=last.1 {
-                let tile = TileId(x, y);
-                if !self.stream.cache.playable(tile) {
-                    ready = false;
-                    if waits.target.is_none() {
-                        let index = self.stream.index();
-                        waits.target = Some([
-                            (f64::from(x) + 0.5) * index.tile - index.origin[0],
-                            (f64::from(y) + 0.5) * index.tile - index.origin[1],
-                        ]);
-                    }
-                }
-            }
-        }
-        Ok(ready)
+        Ok(self.stream.service_scope(first, last, &mut self.waits.borrow_mut().target))
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         let mut waits = self.waits.borrow_mut();

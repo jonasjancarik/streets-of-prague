@@ -7,7 +7,7 @@ use sop_core::{
     network::NetworkError,
     traffic::{SpawnCandidate, SpawnSampler},
 };
-use sop_world::streaming::{NearbyTiles, TemporaryCpu, TileId};
+use sop_world::streaming::{NearbyTiles, TemporaryCpu};
 use std::{
     cell::RefCell,
     sync::{
@@ -213,23 +213,7 @@ impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
                 "actual Refuse chosen Source tile envelope",
             ));
         }
-        let mut ready = true;
-        let mut waits = self.waits.borrow_mut();
-        for x in lo.0..=hi.0 {
-            for y in lo.1..=hi.1 {
-                if !self.stream.cache.playable(TileId(x, y)) {
-                    ready = false;
-                    if waits.target.is_none() {
-                        let map = self.stream.index();
-                        waits.target = Some([
-                            (f64::from(x) + 0.5) * map.tile - map.origin[0],
-                            (f64::from(y) + 0.5) * map.tile - map.origin[1],
-                        ]);
-                    }
-                }
-            }
-        }
-        Ok(ready)
+        Ok(self.stream.service_scope(lo, hi, &mut self.waits.borrow_mut().target))
     }
     fn tram_near(&self, p: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         match self

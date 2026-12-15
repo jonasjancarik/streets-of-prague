@@ -36,6 +36,7 @@ mod lamp_shadows;
 mod landmarks;
 mod worker_pool;
 mod support_residency;
+mod service_support;
 mod cold_donors;
 pub(crate) use cold_donors::Finished as ColdDonor;
 pub(crate) use r1_upgrade::Finished as UpgradeFinished;
