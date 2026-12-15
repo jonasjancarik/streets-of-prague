@@ -19,6 +19,9 @@ use std::{
 #[path = "traffic_control_tests.rs"]
 mod traffic_control_tests;
 
+#[path = "traffic_queue_tests.rs"]
+mod traffic_queue_tests;
+
 #[path = "traffic_retreat_tests.rs"]
 mod traffic_retreat_tests;
 

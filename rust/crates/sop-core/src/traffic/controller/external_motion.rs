@@ -161,20 +161,20 @@ fn passenger_taxi_yields_to_crossing_rear_before_lane_entry() {
 // The physical brake transmits about 0.62 of the nominal deceleration.
 // Leave room for tyre slip and pedal response. Only count escape speed
 // along our heading, so a stopped or crossing vehicle gets the full gap.
-pub(super) fn taxi_approach(gap: f64, forward: f64, buffer: f64) -> f64 {
+pub(super) fn physical_approach(gap: f64, forward: f64, buffer: f64) -> f64 {
     let distance = (gap - buffer).max(0.);
     (forward.max(0.).powi(2) + 2. * 3.8 * distance).sqrt()
 }
 
 #[cfg(test)]
 #[test]
-fn taxi_brakes_before_reaching_a_stopped_crossing_car() {
+fn physical_drivers_brake_before_reaching_a_stopped_crossing_car() {
     // At 11 m/s Source's app following curve still requests acceleration
     // with 13 metres left. A physical cab needs to be braking already.
-    assert!(taxi_approach(13., 0., 0.8) < 11.);
-    assert_eq!(taxi_approach(13., -1., 0.8), taxi_approach(13., 0., 0.8));
-    assert!(taxi_approach(13., 9., 0.8) > 11.);
-    assert_eq!(taxi_approach(0.7, 0., 0.8), 0.);
+    assert!(physical_approach(13., 0., 0.8) < 11.);
+    assert_eq!(physical_approach(13., -1., 0.8), physical_approach(13., 0., 0.8));
+    assert!(physical_approach(13., 9., 0.8) > 11.);
+    assert_eq!(physical_approach(0.7, 0., 0.8), 0.);
 }
 
 // A route may join twin lanes with a straight transverse connector narrower
@@ -320,7 +320,7 @@ mod junction_tests {
         for speed in [0.,2.,8.] {
             let mut last = 0.;
             for gap in 0..=40 {
-                let allowed = taxi_approach(f64::from(gap),speed,0.8);
+                let allowed = physical_approach(f64::from(gap),speed,0.8);
                 assert!(allowed >= last);
                 last = allowed;
             }

@@ -1338,11 +1338,13 @@ fn step(
     }
     let heavy_reference = external_motion::heavy_reference(&a.vehicle.car);
     let heavy = heavy_reference.is_some();
-    if migrated && a.controller.taxi.is_some() && retreat==0.
-        && let Some(o)=blocker {
+    if migrated && retreat==0.
+        && let Some(o)=blocker
+        && (a.controller.taxi.is_some() || (!heavy && a.vehicle.car.four_wheel().is_some()
+            && matches!(o.kind, ObstacleKind::Car | ObstacleKind::Player))) {
         // Keep Source's obstacle selection, signal, passing and honk decisions.
         // Translate its forward request to the physical chassis's braking range.
-        target=target.min(external_motion::taxi_approach(gap,o.vx*fx+o.vy*fy,if app{0.8}else{1.5}));
+        target=target.min(external_motion::physical_approach(gap,o.vx*fx+o.vy*fy,if app{0.8}else{1.5}));
     }
     if crossing_brake && retreat == 0. {
         target = 0.;

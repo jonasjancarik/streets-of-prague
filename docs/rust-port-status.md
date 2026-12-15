@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R647 Brake physical following traffic for stopped queues (15 Dec 2026)
+
+The Source driver caps its target by the selected gap then directly advances by speed × dt. Rapier converts the request to pedals. Two real finite bodies on the same road exposed a snow collision on Vrchlického at solve 753 (SUV 1.94 m/s), with a hatch stopping only 0.037 m clear. This is a physical adaptation. No claim of a TypeScript collision. Use the existing hired braking envelope for the selected vehicle/player ahead of ordinary light four-wheel traffic too. No change to route, signal, RNG, queue/ignore decisions, reverse or contact response.
+
+Twelve fixed-input pairs on Drtinova and Vrchlického, hatch, SUV and unhired taxi, dry/wet/snow. Both retain their handles, come to rest, restart and clear 4 m with no contacts. Minimum sampled clearance 1.52 m, snowy SUV 1.56 m on Vrchlického. Initial fixture sampled before settling, corrected the held lead interval before comparison. Nine physics and nine controller tests passed, including heavy, reverse, both turns, hiring and actual Anděl junction. Strict native/shared passed. No Radlická arrival or city-wide wreck attribution.
+
 ## R646 Show fire engine controls and wait for rollover settlement (15 Dec 2026)
 
 Source main.ts identifies the fire engine separately from other beacon cars. Restore the on-road water control in both languages and both keyboard and controller layouts. Retain the dedicated touch button and active assistance status. A tumbling vehicle no longer offers the settled rollover message. The exit prompt waits for the physical state.
