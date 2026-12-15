@@ -13,7 +13,7 @@ pub use gamepad::{Context, Raw};
 pub use haptics::{BlastSink, Haptics, Kind as HapticKind};
 pub use hints::Hints;
 #[derive(Default)]
-pub struct State(gamepad::State);
+pub struct State(gamepad::State, Option<usize>);
 impl Deref for State {
     type Target = gamepad::State;
     fn deref(&self) -> &Self::Target {
@@ -26,6 +26,21 @@ impl DerefMut for State {
     }
 }
 impl State {
+    // While an incomplete Source frame is retained its controls cannot
+    // change. Sample only a fresh B edge from the same focused device.
+    pub fn exit_back(&mut self, raw: Option<Raw>, focused: bool) -> bool {
+        let armed = self.1.take();
+        let Some(sample) = raw.filter(|r| focused && r.valid()) else { return false };
+        if sample.buttons & 2 == 0 {
+            self.1 = Some(sample.id);
+            return false;
+        }
+        armed == Some(sample.id)
+    }
+    pub fn focus_lost(&mut self) {
+        self.1 = None;
+        self.0.focus_lost();
+    }
     pub fn poll(
         &mut self,
         raw: Option<Raw>,
@@ -34,6 +49,7 @@ impl State {
         street: bool,
         dt: f64,
     ) -> Frame {
+        self.exit_back(raw, focused);
         let connected = self.0.connected().is_some();
         let frame = self.0.poll_context(raw, focused, context, street, dt);
         if connected && self.0.connected().is_none() {
@@ -124,6 +140,35 @@ mod tests {
             buttons: bits,
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn retained_exit_requires_fresh_back_and_does_not_change_live_controls() {
+        let mut pad = State::default();
+        let down = buttons(2);
+        let up = buttons(0);
+        let driving = Some(Raw { id:4, buttons: 2 | 8 | 128, triggers:[0.,0.8], ..Default::default() });
+        pad.poll(driving, true, Context::Gameplay, true, 0.016);
+        assert!(pad.key_down(KeyCode::KeyQ));
+        assert!(!pad.exit_back(down, true));
+        for broken in [None, Some(Raw {id: 5, buttons: 2,..Default::default()}),
+            Some(Raw {id:4, buttons:2, axes:[f64::NAN;4],..Default::default()})] {
+            assert!(!pad.exit_back(up, true));
+            assert!(!pad.exit_back(broken, true));
+            assert!(!pad.exit_back(down, true));
+        }
+        assert!(!pad.exit_back(up, true));
+        assert!(!pad.exit_back(down, false));
+        assert!(!pad.exit_back(down, true));
+        assert!(!pad.exit_back(up, true));
+        assert!(pad.exit_back(down, true));
+        assert!(!pad.exit_back(down, true));
+        assert!(pad.key_down(KeyCode::KeyQ));
+        assert_eq!(pad.controls.throttle,0.8);
+        pad.focus_lost();
+        let f = pad.poll(driving, true, Context::Gameplay, true, 0.016);
+        assert!(!f.changes().any(|e|e.down));
+        assert_eq!(pad.controls.throttle,0.);
     }
 
     #[test]

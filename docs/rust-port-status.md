@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R684 Support controller cancellation while shutdown awaits a Source frame (15 Dec 2026)
+
+Before the final write, the retained-frame exit wait now accepts a fresh B edge on the same focused pad. Preserve held gameplay controls until cancellation, then rearm on release. No cancellation once the final writer owns the save. The street HUD localizes Back and hides unavailable map and job shortcuts on the save line. Expose a manual save rectangle only when the ordinary pointer resolver accepts it.
+
+Native strict and 39 checks passed. Prepared the existing wet observer to compare a clicked save with the explicit slot and reload that actual clicked slot in menu and fresh process. Execution and physical pad checks pending.
+
 ## R683 Match Source junction sampling and retain first published street signs (15 Dec 2026)
 
 Source streetCorner with the StreetNames implementation returned West at 4 m despite East being first in the file, and no junction with a remote namesake node. Use the same sampled 3×3 street cells and local edges. Charge actual sampling, candidate ordering and junction searches. Exact plaque ties retain publication order across camera changes and device recovery. Clear obsolete page masks on renderer loss.

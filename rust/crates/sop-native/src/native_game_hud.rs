@@ -525,7 +525,7 @@ impl State {
             }
         }
         self.picture[2].push_str(&self.lines[6]);
-        if self.touch_jobs && k.jobs_available && !pad {
+        if self.touch_jobs && k.jobs_available && !pad && k.save != Save::FinishingExit {
             let line=&mut self.picture[2];
             if folded && k.save==Save::Ready {line.clear();}
             else if let Some(at)=line.rfind("   J ") {line.truncate(at);}
@@ -536,9 +536,9 @@ impl State {
         }
         if pad {
             // Save is the second pause row. L3 opens the map only after
-            // Menu (during gameplay L3 tunes the radio). Exit cancellation
-            // still needs the window's Escape key while the writer drains.
+            // Menu (during gameplay L3 tunes the radio).
             let shortcuts = &mut self.picture[2];
+            if k.save == Save::FinishingExit { replace_hint(shortcuts, "ESC ", "B "); }
             replace_hint(shortcuts, "F5 ", "MENU ");
             if k.map_available {
                 replace_hint(shortcuts, "   N ", " MENU>L3 ");
@@ -908,10 +908,10 @@ impl State {
             write!(self.lines[5], "   {} {hp}%", t("HP", "ZDRAVÍ")).unwrap();
         }
         self.lines[6].push_str(k.save.label(cs));
-        if k.map_available {
+        if k.map_available && k.save != Save::FinishingExit {
             self.lines[6].push_str(t("   N MAP", "   N MAPA"));
         }
-        if k.jobs_available {
+        if k.jobs_available && k.save != Save::FinishingExit {
             self.lines[6].push_str(t("   J JOBS", "   J ZAKÁZKY"));
         }
         if let Some(notice) = k.notice {
@@ -1074,6 +1074,14 @@ mod tests {
         assert!(state.picture_rows(car,true,false)[1].contains("LB ASSIST"));
         state.touch_hints(false,false);
         assert!(state.picture_rows(car,false,false)[1].contains("SHIFT ASSIST"));
+        for lang in [Lang::En, Lang::Cs] {
+            let finishing = Input { lang, save:Save::FinishingExit, ..input };
+            for pad in [false,true] {
+                let row = &state.picture_rows(finishing,pad,true)[2];
+                assert_eq!(row, &Save::FinishingExit.label(lang==Lang::Cs)
+                    .replace("ESC ", if pad {"B "} else {"ESC "}));
+            }
+        }
         let expanded = state.picture_rows(input, false, false).to_vec();
         assert!(expanded[1].contains("H HIDE"));
         let folded = state.picture_rows(input, false, true);

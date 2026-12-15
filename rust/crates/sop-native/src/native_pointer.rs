@@ -1143,6 +1143,21 @@ impl App {
                     | WindowEvent::Touch(_)
             )
     }
+    // Expose the actual on-screen command only if the ordinary pointer
+    // resolver would accept its centre in this frame.
+    fn street_save_rect(&self) -> Option<[f64;4]> {
+        let Controls::Street(street) = self.pointer.controls? else { return None };
+        let row = usize::from(street.hints?.0) + 2;
+        let renderer = &self.gpu.as_ref()?.renderer;
+        let line = renderer.hud_lines()?.get(row)?;
+        let label = native_game_hud::Save::from_message(&self.saves.message)
+            .label(self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs);
+        let (prefix, _) = label.split_once("F5 ")?;
+        if !line.starts_with(label) { return None; }
+        let rect = renderer.hud_layout()?.span_rect(row, prefix.chars().count(), label.chars().count())?;
+        let target = self.pointer_target((rect[0]+rect[2])/2., (rect[1]+rect[3])/2.)?;
+        (target.key == KeyCode::F5 && target.item == Some(row)).then_some(rect)
+    }
     pub(super) fn pointer_status(&self) -> serde_json::Value {
         let current = self.pointer_panel();
         let layout = self.pointer.layout.filter(|l| {
@@ -1180,7 +1195,7 @@ impl App {
             }
             serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"key":target.map(|t|format!("{:?}",t.key)),"decrease":if arrows{span(n.saturating_sub(7),n.saturating_sub(4))}else{None},"increase":if arrows{span(n.saturating_sub(3),n)}else{None},"shortcuts":shortcuts})
         }).collect();
-        serde_json::json!({"panel":current,"layout":layout,"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
+        serde_json::json!({"panel":current,"layout":layout,"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }
 }
 

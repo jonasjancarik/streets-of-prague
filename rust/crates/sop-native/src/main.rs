@@ -5893,6 +5893,9 @@ impl App {
             tracing::info!(epoch, "cancelled pending Source exit");
             self.saves.message = "EXIT CANCELLED".into();
             self.clear_play_input();
+            // The retained frame did not consume normal gameplay edges.
+            // Suppress any held fare, jump or pedal on the first resumed read.
+            self.pad.focus_lost();
         }
     }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
@@ -8744,7 +8747,10 @@ impl App {
         focused: bool,
         dt: f64,
     ) {
-        if self.exit_after_source.is_some() { return; }
+        if self.exit_after_source.is_some() {
+            if self.pad.exit_back(raw, focused) { self.cancel_source_exit(); }
+            return;
+        }
         let start = self.start.screen.is_open();
         let photo = self.photo.active();
         let other_panel = start || photo || self.navigation_map.active() || self.pause_menu.is_open()
