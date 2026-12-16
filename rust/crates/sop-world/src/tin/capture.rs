@@ -133,22 +133,26 @@ impl Tin {
     pub(crate) fn terrain_source(
         &self,
         reference: f64,
+        underpass: Option<&crate::bridge_walk::Fit>,
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         ensure!(reference.is_finite(), "invalid TIN source reference");
         for (tri, &label) in self.triangles.iter().zip(&self.labels) {
-            let mut points = tri.map(|v| {
-                let p = self.file.xy[v as usize];
-                [
-                    self.file.r#box[0] + p[0],
-                    self.file.r#box[1] + p[1],
-                    self.height(v, label, label) - reference,
-                ]
-            });
+            let mut points = tri.map(|v| self.ground_vertex(v,label,reference,underpass));
             points.swap(1, 2);
             emit(points)?;
         }
         Ok(())
+    }
+    // Clip the roadway against exactly the same corrected planes as R1
+    // terrain. Shared corners may have different heights on the water side.
+    pub(super) fn ground_vertex(&self, v:u32, label:u8, reference:f64,
+        underpass:Option<&crate::bridge_walk::Fit>) -> [f64;3] {
+        let p = self.file.xy[v as usize];
+        let x = self.file.r#box[0] + p[0];
+        let y = self.file.r#box[1] + p[1];
+        let h = self.height(v,label,label)-reference;
+        [x,y,crate::bridge_walk::after_grade(underpass,[x,y],Some(label),reference,h)]
     }
 }
 

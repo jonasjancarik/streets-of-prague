@@ -1,8 +1,8 @@
-//! Actual map/bridgeWalk.ts compilation and scalar wrapper. Preparation does not
-//! certify effective tile selection, stream lifetime, handrail or native inputs.
+//! Source map/bridgeWalk.ts compilation and ground sampling.
 use crate::{road_height::Side, source_math::hypot2};
 use serde::{Deserialize, Serialize};
 use sop_core::network::RawStreetEdge;
+pub(crate) mod rails;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -87,6 +87,89 @@ fn eligible(e: &RawStreetEdge) -> Option<(f64, f64)> {
     let b = landing(&e.v)?;
     (!e.bridge && !e.tunnel && e.level.unwrap_or(0) == 0 && e.pts.len() >= 2).then_some((a, b))
 }
+/// Source tiles.ts selects the lower walk only on a bridge page. Borrow
+/// the decoded paths directly, without copying the complete graph per tile.
+pub(crate) fn for_tile(tile: &crate::TileMetadata) -> Result<Option<Box<Fit>>, PrepareError> {
+    if !tile
+        .structures
+        .iter()
+        .any(|s| s.kind == crate::levels::Kind::Bridge)
+        || !tile
+            .walk
+            .iter()
+            .any(|e| [e.u.as_deref(), e.v.as_deref()].contains(&Some("1238413407")))
+    {
+        return Ok(None);
+    }
+    let limits = Limits::default();
+    let mut work = 0;
+    let mut capacity = 0;
+    let mut scratch = 0;
+    add(&mut work, tile.walk.len(), limits.edges)?;
+    let ways = tile.walk.iter().map(|e| {
+        let u = e.u.as_deref()?;
+        let v = e.v.as_deref()?;
+        if e.bridge || e.tunnel || e.level.unwrap_or(0) != 0 || e.pts.len() < 2 {
+            return None;
+        }
+        Some(Way {
+            u,
+            v,
+            hw: &e.hw,
+            pts: &e.pts,
+            width: e.width.unwrap_or(f64::NAN),
+            z: landing(u)?,
+            end: landing(v)?,
+        })
+    });
+    for e in ways.clone().flatten() {
+        add(&mut work, e.pts.len(), limits.work)?;
+        add(&mut capacity, e.pts.len() - 1, limits.segments)?;
+        scratch = scratch.max(e.pts.len() - 1);
+        if !scalar(e.width) || e.pts.iter().flatten().any(|v| !scalar(*v)) {
+            return Err(PrepareError::Invalid);
+        }
+    }
+    build(
+        ways,
+        limits,
+        std::mem::size_of::<Fit>(),
+        work,
+        capacity,
+        scratch,
+    )
+    .map(|p| p.map(Box::new))
+}
+struct Way<'a> {
+    u: &'a str,
+    v: &'a str,
+    hw: &'a str,
+    pts: &'a [[f64; 2]],
+    width: f64,
+    z: f64,
+    end: f64,
+}
+/// After road grades, before the carriageway drop. The native sampler's
+/// omitted side already denotes Source false. Keep water on its own bank.
+#[inline]
+pub(crate) fn after_grade(
+    fit: Option<&Fit>,
+    point: [f64; 2],
+    side: Option<u8>,
+    reference: f64,
+    h: f64,
+) -> f64 {
+    let Some(fit) = fit else { return h };
+    sample(
+        Some(fit),
+        point[0],
+        point[1],
+        side.map(Side::Label),
+        reference,
+        |_, _, _| Ok::<_, ()>(h),
+    )
+    .unwrap_or(f64::NAN)
+}
 fn scalar(v: f64) -> bool {
     v.is_finite() && v.abs() <= 1e6
 }
@@ -164,6 +247,27 @@ pub fn compile(ways: &[RawStreetEdge], limits: Limits) -> Result<Option<Fit>, Pr
     {
         return Ok(None);
     }
+    let rows = ways.iter().map(|e| {
+        eligible(e).map(|(z, end)| Way {
+            u: &e.u,
+            v: &e.v,
+            hw: &e.hw,
+            pts: &e.pts,
+            width: e.width,
+            z,
+            end,
+        })
+    });
+    build(rows, limits, bytes, work, capacity, scratch)
+}
+fn build<'a>(
+    ways: impl Iterator<Item = Option<Way<'a>>>,
+    limits: Limits,
+    mut bytes: usize,
+    mut work: usize,
+    capacity: usize,
+    scratch: usize,
+) -> Result<Option<Fit>, PrepareError> {
     add(
         &mut bytes,
         capacity
@@ -192,9 +296,10 @@ pub fn compile(ways: &[RawStreetEdge], limits: Limits) -> Result<Option<Fit>, Pr
     ];
     for e in ways {
         add(&mut work, 1, limits.work)?;
-        let Some((z, end)) = eligible(e) else {
+        let Some(e) = e else {
             continue;
         };
+        let (z, end) = (e.z, e.end);
         let half = (e.width / 2.).clamp(1., 2.);
         lengths.clear();
         let mut total = 0.;
@@ -227,7 +332,7 @@ pub fn compile(ways: &[RawStreetEdge], limits: Limits) -> Result<Option<Fit>, Pr
                 dz: (end - z) * d / total,
                 half,
                 rail: if e.hw == "steps" {
-                    rail(&e.u, &e.v) - rail(&e.v, &e.u)
+                    rail(e.u, e.v) - rail(e.v, e.u)
                 } else {
                     0
                 },

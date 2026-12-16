@@ -76,7 +76,8 @@ fn kernel<T,E:std::fmt::Debug>(r:std::result::Result<T,g::Error<E>>)->Result<T>{
 // Exact Source magistrala.ts gradeBoxes insertion order/union; not road polygons.
 fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
     let rows=&world.tiles[0].metadata.magistrala;ensure!(rows.len()<=65_536,"ground grade count");
-    let bound=rows.len().checked_mul(std::mem::size_of::<(i64,[f64;4])>()+32).context("ground grade allocation bound")?;
+    let extra=usize::from(world.underpass.is_some());
+    let bound=rows.len().checked_mul(std::mem::size_of::<(i64,[f64;4])>()+32).and_then(|n|n.checked_add(extra*32)).context("ground grade allocation bound")?;
     ensure!(bound<=available,"ground grade actual phase");let mut grouped=Vec::<(i64,[f64;4])>::new();grouped.try_reserve_exact(rows.len())?;let mut work=0u64;
     for p in rows.iter().filter(|p|p[0]==0.){
         let pad=p[1]+3.;let b=[p[2].min(p[6])-pad,p[3].min(p[7])-pad,p[2].max(p[6])+pad,p[3].max(p[7])+pad];
@@ -84,7 +85,9 @@ fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
         let mut found=false;for (k,old) in &mut grouped{work+=1;ensure!(work<=SOURCE_GROUND_WORK,"ground grade work limit");if *k==key{*old=[old[0].min(b[0]),old[1].min(b[1]),old[2].max(b[2]),old[3].max(b[3])];found=true;break;}}
         if !found{grouped.push((key,b));}
     }
-    let mut out=Vec::new();out.try_reserve_exact(grouped.len())?;out.extend(grouped.into_iter().map(|(_,b)|b));Ok((out,work))
+    let mut out=Vec::new();out.try_reserve_exact(grouped.len()+extra)?;out.extend(grouped.into_iter().map(|(_,b)|b));
+    if let Some(fit)=&world.underpass{out.push(fit.bounds());}
+    Ok((out,work))
 }
 // Source's existing default flat8 partition is only a local mask traversal
 // seed, never a floor/physical/render publication. Actual requested2/4 finish

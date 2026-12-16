@@ -147,6 +147,7 @@ pub struct World {
     tin: Option<crate::tin::Tin>,
     levels: Vec<crate::levels::Level>,
     grades: crate::levels::Grades,
+    underpass: Option<Box<crate::bridge_walk::Fit>>,
     roofs: crate::roof_surface::RoofSurface,
     water: Vec<crate::water_surface::WaterSurface>,
     carriageway: Option<crate::carriageway::Mask>,
@@ -374,6 +375,10 @@ impl World {
                 })
                 .collect::<Result<Vec<_>>>()?
         };
+        let underpass = if perimeter { None } else {
+            crate::bridge_walk::for_tile(&tiles[0].metadata)
+                .map_err(|e| anyhow::anyhow!("Source bridge walk: {e:?}"))?
+        };
         let grades = crate::levels::Grades::new(if perimeter {
             &[]
         } else {
@@ -479,6 +484,7 @@ impl World {
             height,
             perimeter,
             terrain_samplers,
+            underpass,
             tin: surfaces.tin,
             levels: surfaces.levels,
             grades,
@@ -1171,6 +1177,11 @@ impl World {
                 world.surface_triangles += mesh.vertices.len() / 3;
                 physics::append(&mut world.mesh, mesh, captured,render_profile)?;
             }
+            if source_ground && let Some(fit)=world.underpass.as_deref() {
+                let rails=crate::bridge_walk::rails::prepare(fit, world.index.reference(), source_cancel)?;
+                world.surface_triangles+=rails.vertices.len()/3;
+                physics::append(&mut world.mesh,rails,captured,render_profile)?;
+            }
         }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
         for (a, b) in if perimeter {
@@ -1238,7 +1249,7 @@ impl World {
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         if let Some(tin)=&self.tin {
-            return tin.surface_source(p,lift,self.index.reference(),emit);
+            return tin.surface_source(p,lift,self.index.reference(),self.underpass.as_deref(),emit);
         }
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
@@ -1503,7 +1514,8 @@ impl World {
             .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
     }
     fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
-        weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,||self.raw_ground_on(x,y,side),[x,y],side,self.index.reference())
+        let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,||self.raw_ground_on(x,y,side),[x,y],side,self.index.reference());
+        crate::bridge_walk::after_grade(self.underpass.as_deref(),[x,y],side,self.index.reference(),h)
     }
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
@@ -1969,6 +1981,7 @@ impl World {
                 .sum(),
             self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
             self.grades.retained_bytes(),
+            self.underpass.as_deref().map_or(0,crate::bridge_walk::Fit::retained_bytes),
             self.roofs.retained_bytes(),
             self.water.capacity() * std::mem::size_of::<crate::water_surface::WaterSurface>(),
             self.water

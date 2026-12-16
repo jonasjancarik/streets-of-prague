@@ -497,7 +497,7 @@ impl Tin {
         lift: f64,
         reference: f64,
     ) -> Result<()> {
-        self.surface_source(subject, lift, reference, &mut |triangle| {
+        self.surface_source(subject, lift, reference, None, &mut |triangle| {
             ensure!(
                 mesh.vertices.len() + 3
                     <= MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
@@ -516,6 +516,7 @@ impl Tin {
         subject: [[f64; 2]; 3],
         lift: f64,
         reference: f64,
+        underpass: Option<&crate::bridge_walk::Fit>,
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         use crate::bounded::{clip, cross};
@@ -591,7 +592,7 @@ impl Tin {
                 continue;
             }
             let label = self.labels[t];
-            let hs = tri.map(|v| self.height(v, label, label) - reference);
+            let hs = tri.map(|v| self.ground_vertex(v, label, reference, underpass)[2]);
             let at = |q: [f64; 2]| {
                 let h = (cross(q, p[1], p[2]) * hs[0]
                     + cross(p[0], q, p[2]) * hs[1]
@@ -755,7 +756,7 @@ impl Tin {
     }
     pub fn mesh(&self, reference: f64) -> Mesh {
         let mut mesh = Mesh::default();
-        self.terrain_source(reference, &mut |points| {
+        self.terrain_source(reference, None, &mut |points| {
             mesh.triangle(
                 points.map(|p| sop_core::render_position(p[0], p[1], p[2])),
                 [crate::linear(145), crate::linear(158), crate::linear(122)],

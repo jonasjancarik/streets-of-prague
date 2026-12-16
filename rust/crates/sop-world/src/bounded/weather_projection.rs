@@ -76,6 +76,7 @@ pub struct WeatherProjection {
     samplers: Vec<Sampler>,
     tin: Option<Tin>,
     grades: Grades,
+    underpass: Option<Box<crate::bridge_walk::Fit>>,
     water: Vec<WaterSurface>,
 }
 impl World {
@@ -104,6 +105,7 @@ impl World {
             samplers: self.terrain_samplers,
             tin: self.tin,
             grades: self.grades,
+            underpass: self.underpass,
             water: self.water,
         };
         Ok(out)
@@ -128,7 +130,7 @@ impl WeatherProjection {
             .then(|| self.water[0].at(point[0], point[1]))
     }
     fn ground(&self, point: [f64; 2], side: Option<u8>) -> f64 {
-        base(
+        let h = base(
             self.perimeter,
             &self.grades,
             || &self.parts,
@@ -149,7 +151,8 @@ impl WeatherProjection {
             point,
             side,
             self.reference,
-        )
+        );
+        crate::bridge_walk::after_grade(self.underpass.as_deref(), point, side, self.reference, h)
     }
     pub fn weather_terrain(&self, point: [f64; 2], on_water: bool) -> Option<f64> {
         // Match World's lamp_terrain proof BEFORE choosing the water side,
@@ -185,6 +188,7 @@ impl WeatherProjection {
             self.samplers.capacity() * size_of::<Sampler>(),
             self.samplers.iter().map(Sampler::retained_bytes).sum(),
             self.tin.as_ref().map_or(0, Tin::retained_bytes),
+            self.underpass.as_deref().map_or(0, crate::bridge_walk::Fit::retained_bytes),
             self.grades
                 .retained_bytes()
                 .checked_sub(size_of::<Grades>())

@@ -572,6 +572,10 @@ fn normalize(v: [f64; 3]) -> [f64; 3] {
 }
 
 /// CylinderGeometry(radiusTop, radiusBottom, height, radial, 1), closed, r187.
+pub(crate) fn closed_tube(radius: f64, length: f64) -> impl Iterator<Item=([f32;3],[f32;3])> {
+    let g = cylinder(radius, radius, length);
+    g.positions.into_iter().zip(g.normals)
+}
 fn cylinder(top: f64, bottom: f64, height: f64) -> Geometry {
     const RADIAL: usize = 8;
     let half = height / 2.;

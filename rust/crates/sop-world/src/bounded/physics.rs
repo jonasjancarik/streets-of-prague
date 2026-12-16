@@ -500,7 +500,7 @@ impl World {
     /// raw_ground_on's legacy outside-world zero for a captured source face.
     pub(super) fn capture_base_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         let tile = &self.tiles[0];
-        self.grades.sample(
+        let h = self.grades.sample(
             &tile.metadata.magistrala,
             || {
                 if let Some(tin)=&self.tin
@@ -522,7 +522,8 @@ impl World {
             0,
             side,
             self.index.reference(),
-        )
+        );
+        crate::bridge_walk::after_grade(self.underpass.as_deref(), [x,y], side, self.index.reference(), h)
     }
     pub(crate) fn capture_height(&self, x: f64, y: f64) -> f64 {
         self.capture_base_on(x, y, None)
@@ -641,7 +642,7 @@ impl World {
         let terrain_prepare_work=terrain_mask.work();
         // Real source input-growth bound + one existing8MiB mask, paid beside
         // current output meshes before any optional refinement allocation.
-        let fixed=crate::streaming::checked_bytes([top_features.capacity()*std::mem::size_of::<u32>(),cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},if coordinates{kerb_render::BYTES}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
+        let fixed=crate::streaming::checked_bytes([top_features.capacity()*std::mem::size_of::<u32>(),cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{(self.tiles[0].metadata.magistrala.len()+usize::from(self.underpass.is_some()))*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},if coordinates{kerb_render::BYTES}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
         let mut witness=crate::physics_source::render_ground::Builder::new(work_limit,if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice},witness_enabled);
         if coordinates&&witness_enabled{witness.feature_input_work((3*k.lines.len()+k.lines.iter().map(|l|l.points.len().saturating_sub(1)).sum::<usize>()) as u64,cancel)?;}
         let mut render_work=0u64;
@@ -656,7 +657,7 @@ impl World {
             terrain_picture.surface(self,[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]]],0.,cut,cancel,&mut render_work,&mut terrain_source)?;
             terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,&mut render_work,&mut terrain_source)?;
         } else if let Some(tin)=&self.tin {
-            tin.terrain_source(self.index.reference(),&mut terrain_source)?;
+            tin.terrain_source(self.index.reference(),self.underpass.as_deref(),&mut terrain_source)?;
         } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
@@ -867,6 +868,86 @@ impl World {
 
 #[cfg(test)]
 mod coverage_tests {
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn stefanik_lower_walk_is_shared_by_live_capture_and_weather() -> Result<()> {
+        let files = Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let id = crate::streaming::TileId(58,67);
+        let tile = ready(TileBytes::fetch(&files,&index,id))?.with_source_ground()
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_spacing(crate::ground_quality::Spacing{fine:2.,flat:8.})?
+            .build_r1(index.clone(),Some(sources),None,||false)?;
+        let ir=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("missing R1")?;
+        assert!(!ir.layers().is_empty());
+        let w=tile.world.clone();
+        let fit=w.underpass.as_deref().context("missing surveyed walk")?;
+        // Intersect genuine ground layers at the surveyed centre lines,
+        // ignoring the bridge deck overhead. Never use a height callback as
+        // a substitute for the physical triangle actually sent to Rapier.
+        let mut lower_crossings=0;
+        for s in fit.segments(){
+            let q=[s.x+s.dx/2.,s.y+s.dy/2.];
+            let mut hits=Vec::new();
+            for layer in ir.layers().iter().filter(|l|matches!(l.kind(),Kind::Road|Kind::Terrain|Kind::SurveyedStair|Kind::Kerb)){
+                let o=layer.origin();
+                for tri in layer.triangles(){
+                    let v=tri.map(|i|layer.positions()[i as usize]);
+                    let [a,b,c]=v.map(|p|[p[0]+o[0],p[1]+o[1]]);
+                    let det=crate::bounded::cross(a,b,c);
+                    if det.abs()<1e-10{continue;}
+                    let weights=[crate::bounded::cross(q,b,c),crate::bounded::cross(a,q,c),crate::bounded::cross(a,b,q)].map(|n|n/det);
+                    if weights.iter().all(|n|*n>=-1e-8){
+                        hits.push((layer.kind(),(0..3).map(|k|weights[k]*v[k][2]).sum::<f64>()+index.reference()));
+                    }
+                }
+            }
+            eprintln!("bridge walk midpoint {q:?} expected {} raw {} physical {hits:?}",s.z+s.dz/2.,w.raw_ground_on(q[0],q[1],None)+index.reference());
+            assert_eq!(hits.len(),1,"one ground owner at {q:?}");
+            // These two sidewalk points were carried up to the roadway by
+            // the raw TIN. Check separation from the upper stair landings.
+            if s.z.max(s.z+s.dz)<=187.15 && w.raw_ground_on(q[0],q[1],None)+index.reference()>191.2 {
+                assert_eq!(hits[0].0,Kind::Road);
+                assert!((186.7..=187.15).contains(&hits[0].1));
+                lower_crossings+=1;
+            }
+        }
+        assert_eq!(lower_crossings,2);
+        // map/stairs.ts bridgeStairRails on this file via three.toNonIndexed.
+        let rails=crate::bridge_walk::rails::prepare(fit,index.reference(),None)?;
+        assert_eq!(rails.vertices.len(),2496);
+        let digest=|normal:bool|crate::asset_hash::sha256(&rails.vertices.iter()
+            .flat_map(|v|if normal {v.normal} else {v.position}).flat_map(f32::to_le_bytes).collect::<Vec<_>>());
+        assert_eq!(digest(false),[53,227,31,9,220,107,221,45,23,156,110,70,1,165,161,158,226,207,39,183,3,164,74,126,26,99,79,57,72,255,191,170]);
+        assert_eq!(digest(true),[101,17,73,91,198,205,160,105,145,96,149,17,240,197,48,171,11,202,236,98,16,208,7,35,154,190,64,60,254,27,62,8]);
+        assert!(tile.chunks.iter().flat_map(|c|&c.vertices).any(|v|v.position==rails.vertices[0].position && v.color==rails.vertices[0].color));
+        drop(tile);
+        let edges=w.tiles[0].metadata.walk.iter().map(crate::roads::Street::graph_edge).collect::<Result<Vec<_>>>()?;
+        let raw=crate::bridge_walk::compile(&edges,Default::default()).unwrap().unwrap();
+        assert_eq!(fit.bounds(), raw.bounds());
+        assert_eq!(serde_json::to_vec(fit.segments())?,serde_json::to_vec(raw.segments())?);
+        let [x,y]=[-2758.6,3729.49];
+        let reference=index.reference();
+        let lower=187.-reference;
+        let water=w.raw_ground_on(x,y,Some(1));
+        eprintln!("Štefánik segments {} raw {} corrected {} water {}",fit.segments().len(),
+            w.raw_ground_on(x,y,None)+reference,w.capture_base_on(x,y,None)+reference,water+reference);
+        assert_eq!(w.base_ground_on(x,y,None),lower);
+        assert_eq!(w.capture_base_on(x,y,None),lower);
+        assert_eq!(w.capture_height(x,y),w.ground_on(x,y,None));
+        assert_eq!(w.capture_base_on(x,y,Some(1)),water);
+        for s in fit.segments(){
+            let p=[s.x+s.dx/2.,s.y+s.dy/2.];
+            assert_eq!(w.capture_base_on(p[0],p[1],None),w.base_ground_on(p[0],p[1],None));
+        }
+        let weather=Arc::try_unwrap(w).ok().context("shared tile after release")?.into_weather_projection()?;
+        assert!(weather.owns(&index,id));
+        assert_eq!(weather.weather_terrain([x,y],false),Some(lower));
+        assert_eq!(weather.weather_terrain([x,y],true),Some(water));
+        Ok(())
+    }
     use super::super::bridge_source_tests::{Files, ready};
     use super::*;
     use crate::{AssetSource, tile_job::TileBytes};

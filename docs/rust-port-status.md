@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R787 Restore the lower walk beneath Štefánikův most (16 Dec 2026)
+
+Porting omission at 58_67. Source tiles.ts and tileWorker.ts apply bridgeWalk after grades, before kerbs. Retain the same nine segments for world, ground refinement and weather. R1 terrain and roads use the same corrected TIN planes per label. Three visual handrails match all 2,496 TypeScript expanded positions and normals. Actual High 2/8 m tile passed all nine midpoint ownership checks. Two lower road hits measure 187.016 and 186.927 m Bpv versus raw TIN 192.637 and 192.815. Continuous Source targets 186.844 and 186.925 leave 17.2 and 0.2 cm interpolation differences. Water unchanged at the west landing. Ten world checks and both strict targets passed. Rapier traversal, step transitions and Eye/overhead inspection still required.
+
 ## R786 Validate and apply matched station and bridge files (16 Dec 2026)
 
 Shared readers check both versions, area, build and complete geometry before returning a preview. Paid tile application retags drive and walk spans, selects replacement deck polygons and tracks, removes approach pads and restores ground and structure lattices in Source order. Road patches use the existing survey reader. Seven checks passed including real raw preview layers, 3 patches, 8 spans, 14 station tiles, stale rejection and synthetic matched lattice edits. Both strict targets passed. No live overlay enabled. Host admission, consistency across worker inputs and survey sampling remain open.
