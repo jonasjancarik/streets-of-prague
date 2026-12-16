@@ -192,7 +192,7 @@ impl App {
         let map = Arc::clone(stream.index());
         let mut state = stream.spray.take().unwrap();
         let result = (|| -> Result<()> {
-            let now = self.weather.borrow().time;
+            let now = self.weather.borrow().spray_steps.time();
             if state.epoch != self.scene_epoch || !state.map.ptr_eq(&Arc::downgrade(&map)) {
                 state.ring.reset(now);
                 state.tracks.reset();

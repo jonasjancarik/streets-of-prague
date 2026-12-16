@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R837 Advance spray and tyre marks with ride and wait speed (16 Dec 2026)
+
+Separated the tyre clock from real atmospheric time. The completed transit frame supplies its original speed multiplier independent of CrashCam and Rapier rounding. Held pictures keep accepted ages. Added a fast wait emission regression. Native and shared strict checks plus native/world test compilation passed. Compare accelerated wet and snowy trips, GPU recovery and ordinary tyre evidence.
+
 ## R836 Release held tram bells with touch capture (16 Dec 2026)
 
 Touch bell now holds the cab HUD and crowd pulse until the last release, cancellation or surface loss. The actual tram rings on press, without a second car-horn press. Keyboard and controller ownership survive a concurrent touch release. Added touch capture regression. Strict native and test compilation passed. Retest combined inputs, focus and tram journeys. Separate touch Back on road requires a compliant physical recovery transition.

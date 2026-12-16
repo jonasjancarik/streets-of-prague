@@ -690,7 +690,7 @@ impl App {
             }
         }
         self.update_weather_conditions(frame.weather_dt, frame.steps.real_dt)?;
-        self.weather.borrow_mut().advance(frame.steps.real_dt)?;
+        self.weather.borrow_mut().advance_ride(frame.steps.real_dt, frame.steps.scale)?;
         // main.ts checks the wallet after the last scaled step, before
         // ride.watch or inspections, including on foot and in a driver's cab.
         if !self.game.paused { self.progress.observe_ticket(); }

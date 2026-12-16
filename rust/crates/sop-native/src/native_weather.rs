@@ -74,8 +74,14 @@ impl std::ops::Deref for State {
 impl std::ops::DerefMut for State { fn deref_mut(&mut self)->&mut Self::Target { &mut self.picture } }
 impl State {
     pub fn advance(&mut self, dt: f64) -> Result<()> {
-        self.picture.advance(dt)?;
-        self.spray_steps.record(self.picture.time, dt)
+        self.advance_ride(dt, 1.)
+    }
+
+    pub fn advance_ride(&mut self, dt: f64, scale: f64) -> Result<()> {
+        // Atmospheric time stays real while the tyres follow accelerated
+        // travel, including fast waits on foot. Holds spend neither twice.
+        self.spray_steps.advance(dt, scale)?;
+        self.picture.advance(dt)
     }
 
     pub fn reset_phase(&mut self) {

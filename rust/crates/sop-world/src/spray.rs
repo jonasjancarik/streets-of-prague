@@ -25,7 +25,7 @@ pub struct Emitter<K> {
     pub two: bool,
     pub bike: bool,
 }
-/// Accepted weather steps since the last published vehicle picture. Keep the
+/// Accepted tyre-effect steps since the last published vehicle picture. Keep the
 /// supplied durations: subtracting absolute clocks can shift a fractional drop
 /// across the emission threshold. Held pictures neither consume nor reset this.
 #[derive(Default)]
@@ -40,14 +40,29 @@ impl PictureSteps {
         *self = Self { start: now, end: now, elapsed: 0. };
     }
 
+    pub fn time(&self) -> f64 {
+        self.end
+    }
+
+    /// main.ts skids and spray use dt * scale. The simulation also applies
+    /// CrashCam and fixed-step scheduling, neither belongs in particle ages.
+    pub fn advance(&mut self, real: f64, scale: f64) -> Result<()> {
+        ensure!((0. ..=0.05).contains(&real) && (1. ..=12.).contains(&scale),
+            "Source spray ride clock");
+        let dt = real * scale;
+        let now = self.end + dt;
+        ensure!(now.is_finite() && (self.elapsed + dt).is_finite(), "Source spray clock overflow");
+        self.end = now;
+        self.elapsed += dt;
+        Ok(())
+    }
+
     pub fn record(&mut self, now: f64, dt: f64) -> Result<()> {
         ensure!(
             now.is_finite() && (0. ..=0.05).contains(&dt) && self.end + dt == now,
             "Source spray weather step discontinuity"
         );
-        self.end = now;
-        self.elapsed += dt;
-        Ok(())
+        self.advance(dt, 1.)
     }
 }
 
@@ -280,6 +295,25 @@ impl<K: Copy + Eq> State<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_wait_uses_the_unquantized_ride_clock_once() {
+        let mut steps = PictureSteps::default();
+        let dt = 1. / 60.;
+        steps.advance(dt, 12.).unwrap();
+        steps.advance(0., 12.).unwrap();
+        assert!(steps.advance(dt, 12.01).is_err());
+        let now = steps.time();
+        assert_eq!(now, dt * 12.);
+        let mut ring = State::new(1, 7).unwrap();
+        let mut reference = State::new(1, 7).unwrap();
+        reference.update(dt * 12., 1., 1., &[car(1)]).unwrap();
+        ring.update_steps(&mut steps, now, 1., 1., &[car(1)]).unwrap();
+        assert!(ring.emitted > 0);
+        assert_eq!((ring.emitted,ring.hash(),ring.rng),(reference.emitted,reference.hash(),reference.rng));
+        steps.record(now + dt, dt).unwrap();
+        assert_eq!(steps.time(), now + dt);
+    }
 
     #[test]
     fn held_steps_are_spent_once_and_survive_rejected_publication() {
