@@ -10,6 +10,8 @@ struct In {
     @location(1) uv: vec4f,
     @location(2) info: vec4f,
     @location(3) mode: u32,
+    @location(4) previous: f32,
+    @location(5) amount: f32,
 };
 struct Out {
     @builtin(position) pos: vec4f,
@@ -17,11 +19,12 @@ struct Out {
     @location(1) @interpolate(flat) uv: vec4f,
     @location(2) @interpolate(flat) info: vec4f,
     @location(3) @interpolate(flat) mode: u32,
+    @location(4) @interpolate(flat) transition: vec2f,
 };
 @vertex fn vs_main(@builtin(vertex_index) v:u32, data:In)->Out {
     let extra = select(vec2(0.), 0.02*data.info.z/data.info.xy, data.mode==1u);
     let p = mix(-extra, vec2(1.)+extra, vec2(f32(v&1u),f32(v>>1u)));
-    return Out(vec4(mix(data.rect.xy,data.rect.zw,p),0.,1.),p,data.uv,data.info,data.mode);
+    return Out(vec4(mix(data.rect.xy,data.rect.zw,p),0.,1.),p,data.uv,data.info,data.mode,vec2(data.previous,data.amount));
 }
 fn encode(v:vec3f)->vec3f {
     return select(12.92*v,1.055*pow(v,vec3(1./2.4))-.055,v>vec3(.0031308));
@@ -74,10 +77,10 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
         let d=.005*t/size;
         let edge=max(max(face(p+vec2(d.x,0.),i.uv).a,face(p-vec2(d.x,0.),i.uv).a),face(p-vec2(0.,d.y),i.uv).a);
         let shadow=.55*face(p-.012*t/size,i.uv).a;
-        return output(mix(mix(ink,paper,edge),encode(tex.rgb),tex.a),max(max(tex.a,edge),shadow));
+        return output(mix(mix(ink,paper,edge),encode(tex.rgb),tex.a),i.info.w*max(max(tex.a,edge),shadow));
     }
     if i.mode==2u {
-        let top=.78-.0699268*(p.x-.5)*size.x/size.y;
+        let top=.78+t-.0699268*(p.x-.5)*size.x/size.y;
         let stripe=.783-.0699268*p.x*size.x/size.y;
         if p.y>top {
             let r=length(fract((p-vec2(0.,top))*size/(.009*size.y))-.5);
@@ -85,14 +88,51 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
             return output(mix(vec3(200.,36.,29.)/255.,ink,dots),1.);
         }
         if p.y>top-.02 { return output(ink,1.); }
-        if abs(p.y-stripe)<.007 {return output(paper,1.);}
+        if p.x<i.info.w && abs(p.y-stripe)<.007 {return output(paper,1.);}
         discard;
     }
-    let light=i.mode%4u;
-    let season=(i.mode/4u)%4u;
-    let kind=i.mode/16u-1u;
     let uv=mix(i.uv.xy,i.uv.zw,p);
-    var c=encode(textureSampleLevel(skyline,filtered,vec2(fract(uv.x),uv.y),0.).rgb);
+    let sky=encode(textureSampleLevel(skyline,filtered,vec2(fract(uv.x),uv.y),0.).rgb);
+    let previous=u32(i.transition.x);
+    let amount=i.transition.y;
+    var c=filteredSky(sky,i.mode);
+    var disc=sun(i.mode);
+    if amount<1. {
+        c=mix(filteredSky(sky,previous),c,amount);
+        disc=mix(sun(previous),disc,amount);
+    }
+    let upright=size.x<.8*size.y;
+    if !upright && disc.w>0. {
+        let r=disc.z*size.y*.5;
+        let center=vec2((1.-disc.x)*size.x-r,disc.y*size.y+r);
+        if distance(p*size,center)<r {
+            let normal=i.mode%4u==0u || i.mode%4u==3u;
+            c=mix(c,select(min(c/(1.-paper),vec3(1.)),paper,normal),disc.w);
+        }
+    }
+    let current=weather(c,i.mode/16u-1u,p*size,p.y,t);
+    if amount<1. {
+        c=mix(weather(c,previous/16u-1u,p*size,p.y,t),current,amount);
+    } else {c=current;}
+    let x=p.x+i.info.w;
+    var wedge=x<.46-.1*p.y;
+    if size.x<=1.5*size.y {wedge=x<.56-.1*p.y;}
+    if size.y<=500. && size.x>=size.y {wedge=x<.64-.08*p.y;}
+    if upright {wedge=p.y<.76-.16*x;}
+    return output(select(c,mix(c,ink,.93),wedge),1.);
+}
+fn sun(mode:u32)->vec4f {
+    let light=mode%4u;
+    let kind=mode/16u-1u;
+    let disc=array(vec3(.30,.07,.15),vec3(.16,.03,.12),vec3(.09,.05,.19),vec3(.12,.06,.09))[light];
+    let alpha=select(1.,.92,light==0u || light==3u);
+    return vec4(disc,select(select(0.,alpha,kind==0u),.45,kind==4u));
+}
+fn filteredSky(sky:vec3f,mode:u32)->vec3f {
+    let light=mode%4u;
+    let season=(mode/4u)%4u;
+    let kind=mode/16u-1u;
+    var c=sky;
     if light==0u {c=sat(hue(c,16.),.85)*1.3;}
     if light==1u {c=sat(sepia(c,.45),.7)*1.55;}
     if light==3u {c=hue(c*.45,-10.);}
@@ -104,20 +144,5 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
     if season==0u {c=sat(hue(c,12.),.85)*1.08;}
     if season==2u {c=sat(sepia(c,.3),.85);}
     if season==3u {c=sat(c,.3)*.85;}
-    let upright=size.x<.8*size.y;
-    if !upright && (kind==0u || kind==4u) {
-        let disc=array(vec3(.30,.07,.15),vec3(.16,.03,.12),vec3(.09,.05,.19),vec3(.12,.06,.09))[light];
-        let r=disc.z*size.y*.5;
-        let center=vec2((1.-disc.x)*size.x-r,disc.y*size.y+r);
-        if distance(p*size,center)<r {
-            let normal=light==0u || light==3u;
-            c=mix(c,select(min(c/(1.-paper),vec3(1.)),paper,normal),select(select(1.,.92,normal),.45,kind==4u));
-        }
-    }
-    c=weather(c,kind,p*size,p.y,t);
-    var wedge=p.x<.46-.1*p.y;
-    if size.x<=1.5*size.y {wedge=p.x<.56-.1*p.y;}
-    if size.y<=500. && size.x>=size.y {wedge=p.x<.64-.08*p.y;}
-    if upright {wedge=p.y<.76-.16*p.x;}
-    return output(select(c,mix(c,ink,.93),wedge),1.);
+    return c;
 }

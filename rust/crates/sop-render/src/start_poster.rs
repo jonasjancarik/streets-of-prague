@@ -273,6 +273,66 @@ pub struct Picture {
     pub weather: Kind,
     pub season: Name,
     pub seconds: f32,
+    pub reduced_motion: bool,
+}
+
+// Solve CSS cubic-bezier time (x) before evaluating progress (y).
+fn ease(t: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
+    if !(0.0..1.0).contains(&t) || t == 0. {
+        return t.clamp(0., 1.);
+    }
+    let curve = |u: f32, a: f32, b: f32| 3. * u * (1. - u) * ((1. - u) * a + u * b) + u * u * u;
+    let (mut lo, mut hi) = (0., 1.);
+    for _ in 0..18 {
+        let mid = (lo + hi) * 0.5;
+        if curve(mid, x1, x2) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    curve((lo + hi) * 0.5, y1, y2)
+}
+fn alternate(t: f32, duration: f32) -> f32 {
+    let u = (t / duration).rem_euclid(2.);
+    ease(1. - (1. - u).abs(), [0.42, 0., 0.58, 1.])
+}
+
+#[derive(Default)]
+struct Motion {
+    start: Option<f32>,
+    from: u32,
+    to: u32,
+    changed: f32,
+}
+impl Motion {
+    fn frame(&mut self, pick: Pick, mut picture: Picture) -> [Instance; 5] {
+        let now = picture.seconds;
+        picture.seconds = (now - *self.start.get_or_insert(now)).max(0.);
+        let mut rows = pick.rows(picture);
+        let mode = rows[0].mode;
+        if self.to == 0 || picture.reduced_motion {
+            self.from = mode;
+            self.to = mode;
+        } else if mode != self.to {
+            // A rapid second choice starts from the dominant visible look.
+            if self.amount(now) >= 0.5 {
+                self.from = self.to;
+            }
+            self.to = mode;
+            self.changed = now;
+        }
+        rows[0].slope = self.from as f32;
+        rows[0].shear = self.amount(now);
+        rows
+    }
+    fn amount(&self, now: f32) -> f32 {
+        if self.from == self.to {
+            1.
+        } else {
+            ease((now - self.changed) / 0.8, [0.25, 0.1, 0.25, 1.])
+        }
+    }
 }
 impl Pick {
     fn sky_rect(self, w: f32, h: f32, pan: f32) -> [f32; 4] {
@@ -295,12 +355,23 @@ impl Pick {
     }
     pub(crate) fn rows(self, p: Picture) -> [Instance; 5] {
         let [w, h] = p.extent.map(|n| n.max(1) as f32);
-        let t = p.seconds;
-        let pan = 0.0216 * w * (t * std::f32::consts::PI / 36.).cos();
+        let t = if p.reduced_motion { 0. } else { p.seconds };
+        let intro = |delay: f32, duration: f32| {
+            if p.reduced_motion {
+                1.
+            } else {
+                ease((t - delay) / duration, [0.2, 0.8, 0.2, 1.])
+            }
+        };
+        let pan = if p.reduced_motion {
+            0.
+        } else {
+            0.0216 * w * (1. - 2. * alternate(t, 36.))
+        };
         let sky = Instance {
             rect: [-1., 1., 1., -1.],
             uv: self.sky_rect(w, h, pan),
-            color: [w, h, t, 0.],
+            color: [w, h, t, 0.4 * (1. - intro(0., 0.7))],
             mode: 0,
             slope: 0.,
             shear: 0.,
@@ -336,8 +407,13 @@ impl Pick {
             let (iw, ih) = CAST[self.faces[i]].size;
             let fh = height * [0.84, 1., 0.9][i];
             let fw = fh * iw as f32 / ih as f32;
-            let breath = ((t + [2., 5., 1.][i]) * std::f32::consts::PI / [7., 8.5, 6.2][i]).cos();
-            let bottom = (0.91 - 0.006 * (1. - breath)) * h;
+            let breath = if p.reduced_motion {
+                0.
+            } else {
+                alternate(t + [2., 5., 1.][i], [7., 8.5, 6.2][i])
+            };
+            let rise = 0.24 * (1. - intro([0.3, 0.45, 0.6][i], 0.9));
+            let bottom = (0.91 + rise - 0.012 * breath) * h;
             let r = &mut rows[slot];
             if (i == 0 && pair) || (i == 2 && upright) {
                 r.rect = [0.; 4];
@@ -357,10 +433,20 @@ impl Pick {
                 (x + iw as f32 - 0.5) / 1800.,
                 (ih as f32 - 0.5) / 1000.,
             ];
-            r.color = [fw, fh, h, 0.];
+            r.color = [
+                fw,
+                fh,
+                h,
+                if p.reduced_motion {
+                    1.
+                } else {
+                    ease(t / 0.4, [0.25, 0.1, 0.25, 1.])
+                },
+            ];
             right -= fw - 0.04 * h;
         }
         rows[4].mode = 2;
+        rows[4].color = [w, h, 0.4 * (1. - intro(0.1, 0.7)), 1.2 * intro(0.35, 0.8)];
         rows
     }
 }
@@ -397,6 +483,7 @@ pub(crate) struct Bank {
     line: u32,
     ready: Arc<AtomicBool>,
     last: Option<[Instance; 5]>,
+    motion: Motion,
     queue: wgpu::Queue,
     loan: Arc<Loan>,
 }
@@ -462,7 +549,7 @@ impl Bank {
             return;
         }
         let Some(picture) = picture else { return };
-        let rows = self.pick.rows(picture);
+        let rows = self.motion.frame(self.pick, picture);
         if self.last.as_ref() == Some(&rows) {
             self.inner.show();
             return;
@@ -509,6 +596,7 @@ impl crate::Renderer {
             line: 0,
             ready: Arc::new(AtomicBool::new(true)),
             last: None,
+            motion: Motion::default(),
             queue: self.queue.clone(),
             loan: Arc::new(Loan {
                 _cpu: cpu,

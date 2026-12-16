@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R780 Animate the Source launch illustration from first visible frame (16 Dec 2026)
+
+The illustrated menu now starts its timed wedge, stripe, band, cast entrance, skyline pan and breathing on the first uploaded picture. The weather, hour and season transition over 800 ms including sun position and opacity. Reduced motion freezes the composition. These are presentation clocks only. Five renderer tests passed including all 26 assets, shader validation and five real DX12 readbacks with full refund. Inspected the entrance and weather blend. Native and shared wasm release Clippy passed. The filters crossfade rendered looks and a rapid reversal uses the dominant endpoint, so exact CSS interpolation is unverified. Title, early loading and live menu review remain.
+
 ## R779 Pair independent native transport GPU banks before first solve (16 Dec 2026)
 
 R773 fixed High spent 1.74 s in its longest transport extraction and Auto 1.10 s. Pair bus with funicular and ferry with river boats only on four-lane DX12 with both current CPU banks present. Each pair retains the two original two-variant groups, device scopes, bank checks and one attempt per renderer. Both return before main-thread installation. Unavailable companions retain ordinary preparation. Service clocks, population, ownership and simulation are unchanged. Strict native passed, 24 focused tests passed with two opt-ins ignored. Reran the two conditional funicular cases with actual production bank supplied. Paired GPU overlap, recovery and effect on startup still need the integrated player.

@@ -122,18 +122,14 @@ impl App {
             Time::Night => Light::Night,
             Time::Now => anyhow::bail!("unresolved Prague poster hour"),
         };
-        let seconds = if self.reduced_motion.value == Some(true) {
-            0.
-        } else {
-            self.launched.elapsed().as_secs_f32()
-        };
         let show = !self.start.place.map_up() && !self.start.screen.picker_open();
         gpu.renderer.update_start_poster(show.then_some(Picture {
             extent: [gpu.config.width, gpu.config.height],
             light,
             weather,
             season,
-            seconds,
+            seconds: self.launched.elapsed().as_secs_f32(),
+            reduced_motion: self.reduced_motion.value == Some(true),
         }));
         Ok(())
     }

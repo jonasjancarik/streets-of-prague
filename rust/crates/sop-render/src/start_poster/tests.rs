@@ -55,23 +55,66 @@ fn dx12_start_poster_upload_display_and_release() {
     );
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut previous = None;
-    for (name, width, height, light, weather, season) in [
-        ("day", 1280, 720, Light::Midday, Kind::Clear, Name::Summer),
-        ("rain", 960, 640, Light::Night, Kind::Rain, Name::Autumn),
-        ("snow", 512, 896, Light::Morning, Kind::Snow, Name::Winter),
+    for (name, width, height, light, weather, season, seconds) in [
+        (
+            "rise",
+            1280,
+            720,
+            Light::Midday,
+            Kind::Clear,
+            Name::Summer,
+            0.52,
+        ),
+        (
+            "day",
+            1280,
+            720,
+            Light::Midday,
+            Kind::Clear,
+            Name::Summer,
+            4.,
+        ),
+        (
+            "transition",
+            960,
+            640,
+            Light::Night,
+            Kind::Rain,
+            Name::Autumn,
+            5.2,
+        ),
+        ("rain", 960, 640, Light::Night, Kind::Rain, Name::Autumn, 7.),
+        (
+            "snow",
+            512,
+            896,
+            Light::Morning,
+            Kind::Snow,
+            Name::Winter,
+            9.,
+        ),
     ] {
         let extent = wgpu::Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         };
-        r.update_start_poster(Some(Picture {
+        let frame = Picture {
             extent: [width, height],
             light,
             weather,
             season,
-            seconds: 4.,
-        }));
+            seconds,
+            reduced_motion: name == "snow",
+        };
+        if matches!(name, "rise" | "transition") {
+            r.update_start_poster(Some(Picture {
+                seconds: seconds.floor(),
+                ..frame
+            }));
+            wait(&r);
+        }
+        r.update_start_poster(Some(frame));
         let texture = r.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: extent,
@@ -135,7 +178,7 @@ fn dx12_start_poster_upload_display_and_release() {
                 .unwrap();
         }
     }
-    assert_eq!(r.start_poster_status().unwrap().drawn_source, 3);
+    assert_eq!(r.start_poster_status().unwrap().drawn_source, 5);
     r.update_start_poster(None);
     assert_eq!(r.start_poster_status().unwrap().quads, 0);
     r.release_start_poster();
@@ -167,6 +210,7 @@ fn cast_with_source_exclusion_and_responsive_poster() {
                 weather: Kind::Storm,
                 season: Name::Winter,
                 seconds: 0.,
+                reduced_motion: false,
             });
             assert_eq!(rows.iter().filter(|r| r.mode == 1).count(), n);
             assert!(rows[0].uv.iter().all(|v| v.is_finite()));
@@ -178,6 +222,47 @@ fn cast_with_source_exclusion_and_responsive_poster() {
             }
         }
     }
+}
+
+#[test]
+fn cold_entrance_starts_at_first_display_and_motion_preference_freezes_all_rows() {
+    let pick = Pick {
+        sky: 0,
+        faces: [0, 6, 9],
+    };
+    let mut m = Motion::default();
+    let mut p = Picture {
+        extent: [1280, 720],
+        light: Light::Midday,
+        season: Name::Summer,
+        weather: Kind::Clear,
+        seconds: 26.,
+        reduced_motion: false,
+    };
+    let first = m.frame(pick, p);
+    assert_eq!(first[0].color[3], 0.4);
+    assert_eq!(first[4].color[3], 0.);
+    p.seconds += 2.;
+    let up = m.frame(pick, p);
+    assert_eq!(up[0].color[3], 0.);
+    assert_eq!(up[4].color[3], 1.2);
+    for i in 1..4 {
+        assert!(up[i].rect[1] > first[i].rect[1] + 0.4);
+    }
+    p.weather = Kind::Snow;
+    let change = m.frame(pick, p);
+    assert_eq!(change[0].slope, up[0].mode as f32);
+    assert_eq!(change[0].shear, 0.);
+    p.seconds += 0.4;
+    assert!((m.frame(pick, p)[0].shear - 0.8024).abs() < 0.001);
+    p.seconds += 0.41;
+    assert_eq!(m.frame(pick, p)[0].shear, 1.);
+    p.reduced_motion = true;
+    let still = m.frame(pick, p);
+    p.seconds += 36.;
+    assert_eq!(still, m.frame(pick, p));
+    assert_eq!(still[4].color[2], 0.);
+    assert_eq!(still[0].color[3], 0.);
 }
 
 #[test]
