@@ -37,9 +37,8 @@ impl crate::streaming::Streaming {
     /// Only actual dependencies of the36x36 samples and their Source3x3 roof
     /// cohort. Stable tile order prevents unrelated cache insertion/rehashing
     /// from invalidating the current local exposure texture.
-    fn precipitation_owners(&self,eye:[f64;3])->Result<[Option<std::sync::Weak<sop_world::bounded::World>>;49]>{
+    fn precipitation_owners(&self,origin:[f64;2])->Result<[Option<std::sync::Weak<sop_world::bounded::World>>;49]>{
         let mut owners=std::array::from_fn(|_|None);
-        let origin=[(eye[0]/8.).floor()*8.-36.,(eye[2]/8.).floor()*8.-36.];
         let Some(lo)=self.coverage.at([origin[0]+1.,-origin[1]-71.])else{return Ok(owners);};
         let Some(hi)=self.coverage.at([origin[0]+71.,-origin[1]-1.])else{return Ok(owners);};
         let limits=self.index().grid_limits();
@@ -154,18 +153,17 @@ impl App {
         let street = self.render_life_size() && !self.metro_trip.active();
         let mut state = self.weather.borrow_mut();
         if street && (conditions.rain > 0.01 || conditions.snow > 0.01) {
-            let owners=if let Some(stream)=&self.streaming{stream.precipitation_owners(camera.eye)?}else{std::array::from_fn(|_|None)};
+            let owners=if let Some(stream)=&self.streaming{stream.precipitation_owners(state.sample_origin(camera.eye))?}else{std::array::from_fn(|_|None)};
             let changed = state.owners.iter().zip(&owners).any(|(a, b)| match (a, b) {
                 (Some(a), Some(b)) => !std::sync::Weak::ptr_eq(a, b),
                 (None, None) => false,
                 _ => true,
             });
+            let revision = u64::from(self.scene_epoch);
             if changed {
                 state.owners = owners;
-                state.reset_cover();
+                state.refresh_owners(camera.eye,revision);
             }
-            // reset_cover uses an unavailable revision; publication serial is monotonic.
-            let revision = self.scene_epoch as u64;
             state.update_cover(camera.eye, revision, |x, y| {
                 self.streaming.as_ref()?.precipitation_top(x, y)
             })?;

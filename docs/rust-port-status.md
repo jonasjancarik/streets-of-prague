@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R846 Keep complete rain and snow cover across nearby roof refreshes (16 Dec 2026)
+
+Native authenticates the 36 by 36 square currently sampled even while the camera crosses a snap boundary. Changed owners restart unfinished strips while nearby rain, snow and umbrellas retain the complete previous exposure map. Missing rows cannot publish. Large jumps and scene resets still withdraw coverage. Added moving-eye, changed-owner, unavailable-row and teleport cases. Native and shared strict checks plus native/app test code passed with inherited warnings. Retest precipitation continuity and shelter through streaming and reset.
+
 ## R845 Admit dense R1 tile output against the actual worker loan (16 Dec 2026)
 
 Retain 96 MiB as an ordinary target. Chimneys, land, mapped fences, static trams and lamp rails use available paid worker space through publication. Debit the full input reserve and live donor overlap before checking the final output. Existing same-cache replacement pays actual retained bytes. Historical oversize facade fixture now requires crossing the target and continuing through geometry comparisons. Native and wasm strict checks and native/world test code passed with inherited warnings. Earlier oversize refusal evidence no longer characterizes admission. Recheck dense pages, donor pinning, cancellation, replacements and pressure.

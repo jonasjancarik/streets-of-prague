@@ -63,6 +63,25 @@ impl State {
         self.revision = u64::MAX;
         self.pending = true;
     }
+    fn snapped(eye:[f64;3])->[f64;2] {
+        [(eye[0]/8.).floor()*8.-36., (eye[2]/8.).floor()*8.-36.]
+    }
+    fn distant(a:[f64;2],b:[f64;2])->bool {
+        (a[0]-b[0]).abs()>=36. || (a[1]-b[1]).abs()>=36.
+    }
+    /// Authenticate the square being sampled. A small camera move during a
+    /// nine-frame refresh does not change the remaining rows' world positions.
+    pub fn sample_origin(&self,eye:[f64;3])->[f64;2] {
+        let origin=Self::snapped(eye);
+        if self.row==CELLS || Self::distant(origin,self.target) {origin} else {self.target}
+    }
+    /// A roof replacement invalidates only the unfinished rows. Unlike a
+    /// teleport, it leaves a complete nearby exposure map usable meanwhile.
+    pub fn refresh_owners(&mut self,eye:[f64;3],revision:u64) {
+        self.target=self.sample_origin(eye);
+        self.revision=revision;
+        self.row=0;
+    }
     /// Actual Source 36x36/2m, 4 rows per accepted picture preparation. A failed
     /// sample never publishes a partial square or invents an open roof.
     pub fn update_cover(
@@ -72,17 +91,11 @@ impl State {
         mut top: impl FnMut(f64, f64) -> Option<f64>,
     ) -> Result<()> {
         ensure!(eye.into_iter().all(f64::is_finite), "weather finite eye");
-        let origin = [
-            (eye[0] / 8.).floor() * 8. - 36.,
-            (eye[2] / 8.).floor() * 8. - 36.,
-        ];
-        if (origin[0] - self.cover[0]).abs() >= 36. || (origin[1] - self.cover[1]).abs() >= 36. {
-            self.cover[3] = 0.;
+        let origin=Self::snapped(eye);
+        if Self::distant(origin,[self.cover[0],self.cover[1]]) {
+            self.cover[3]=0.;
         }
-        if self.row == CELLS
-            || (origin[0] - self.target[0]).abs() >= 36.
-            || (origin[1] - self.target[1]).abs() >= 36.
-        {
+        if self.row==CELLS || Self::distant(origin,self.target) {
             if self.target == origin && self.revision == revision && self.cover[3] > 0. {
                 self.pending = false;
                 return Ok(());
@@ -98,7 +111,8 @@ impl State {
                 let z = self.target[1] + (self.row as f64 + 0.5) * 2.;
                 self.samples = self.samples.saturating_add(1);
                 let Some(h) = top(x, -z).filter(|h| h.is_finite()) else {
-                    self.cover[3] = 0.;
+                    // No new square can be published. Keep the last complete
+                    // one only within the half-span checked above.
                     self.pending = true;
                     self.row = CELLS;
                     self.revision = u64::MAX;
@@ -127,6 +141,33 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn owner_change_restarts_only_the_unpublished_rows() {
+        let mut s=State::default();
+        let eye=[0.,2.,0.];
+        for _ in 0..9 {s.update_cover(eye,1,|_,_|Some(7.)).unwrap();}
+        let old=s.pixels;
+        let next=[8.,2.,0.];
+        s.update_cover(next,1,|_,_|Some(12.)).unwrap();
+        let moving=[16.,2.,0.];
+        assert_eq!(s.sample_origin(moving),[-28.,-36.]);
+        s.refresh_owners(moving,1);
+        for _ in 0..8 {
+            s.update_cover(moving,1,|_,_|Some(1.)).unwrap();
+            assert!(s.umbrella_sheltered(0.,0.,5.));
+            assert_eq!(s.pixels,old);
+        }
+        s.update_cover(moving,1,|_,_|Some(1.)).unwrap();
+        assert_eq!(s.cover,[-28.,-36.,72.,1.]);
+        assert_eq!(s.published,2);
+        assert!(s.pixels.chunks_exact(4).all(|p|p==[64,16,0,0]));
+        s.update_cover(moving,1,|_,_|None).unwrap();
+        assert!(s.pending);
+        assert_eq!(s.cover[3],1.);
+        s.refresh_owners([80.,2.,0.],1);
+        s.update_cover([80.,2.,0.],1,|_,_|None).unwrap();
+        assert_eq!(s.cover[3],0.);
+    }
     #[test]
     fn complete_cover_and_missing_never_publish_open_roof() {
         let mut s = State::default();
