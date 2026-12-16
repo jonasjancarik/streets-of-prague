@@ -458,6 +458,15 @@ struct Options {
     /// Source ?guide=off hides the steering forecast without changing input.
     #[arg(long, default_value = "on", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
     guide: bool,
+    /// Source graphics preset for this session. Keeps the stored preset intact.
+    #[arg(long,value_parser=parse_graphics_choice)]
+    graphics:Option<sop_app::persistence::graphics::Choice>,
+    /// Source water override for this launch.
+    #[arg(long,value_parser=clap::builder::BoolishValueParser::new())]
+    water:Option<bool>,
+    /// Source roof clutter override, retained across preset and device changes.
+    #[arg(long,value_parser=clap::builder::BoolishValueParser::new())]
+    clutter:Option<bool>,
     /// Source ?dpr: fix the world pixel ratio for this run, leaving HUD/input alone.
     #[arg(long)]
     dpr:Option<f64>,
@@ -708,7 +717,16 @@ struct Options {
     diagnostic_stall_ms: u64,
 }
 
+fn parse_graphics_choice(value:&str)->Result<sop_app::persistence::graphics::Choice,String>{
+    sop_app::persistence::graphics::Choice::parse(value)
+        .ok_or_else(||"expected auto, ultra, high, medium, low, lowest or custom".to_owned())
+}
 impl Options {
+    fn drawn_graphics(&self,inputs:&sop_app::persistence::graphics::Effective)->sop_app::persistence::graphics::Effective{
+        let mut drawn=*inputs;
+        drawn.clutter=self.clutter.unwrap_or(inputs.clutter);
+        drawn
+    }
     /// Resolve BEFORE any asset, World/IR, Scene or actor planning. The two
     /// existing flags remain the only dispatch consumed by those real owners.
     fn resolve_road_physics(&mut self,compiled:bool)->Result<()>{
@@ -6606,7 +6624,7 @@ impl App {
         let material_controls=self.graphics_settings.ground();
         // Owned accepted descriptor: the Send task must not borrow the App.
         // Keep roof/clutter/canopy from the same candidate snapshot.
-        let roof_quality={let q=self.graphics_settings.inputs();(q.roofs,q.clutter,self.render_models())};
+        let roof_quality={let q=self.options.drawn_graphics(self.graphics_settings.inputs());(q.roofs,q.clutter,self.render_models())};
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -7812,7 +7830,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=self.cutaway_packet(packet)?.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter,self.render_models());
+            let packet=self.cutaway_packet(packet)?.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models());
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;
@@ -12875,7 +12893,7 @@ impl ApplicationHandler<Event> for App {
                     // Retry at normal publication if the early sample has no room.
                     if stream.bind_memory(&adapter).is_ok(){
                         stream.refresh_memory(&adapter,self.audio_preferences.graphics().choice,
-                            self.graphics_settings.inputs(),self.image_quality.half(),self.audio_preferences.streaming_memory,Instant::now());
+                            &self.options.drawn_graphics(self.graphics_settings.inputs()),self.image_quality.half(),self.audio_preferences.streaming_memory,Instant::now());
                         if let Err(e)=stream.queue_cold_view(point){self.fail(event_loop,format!("cold view: {e:#}"));return;}
                     }
                 }
@@ -13172,7 +13190,7 @@ impl ApplicationHandler<Event> for App {
                 if self.options.rapier_r2 && !self.manual_quality_pending() && !self.auto_quality_pending()
                     && let (Some(stream),Some(gpu))=(&mut self.streaming,&self.gpu) {
                     stream.refresh_memory(&gpu.renderer.adapter,self.audio_preferences.graphics().choice,
-                        self.graphics_settings.inputs(),self.image_quality.half(),self.audio_preferences.streaming_memory,Instant::now());
+                        &self.options.drawn_graphics(self.graphics_settings.inputs()),self.image_quality.half(),self.audio_preferences.streaming_memory,Instant::now());
                 }
                 if let Some(event)=self.take_auto_deferred(){self.user_event(event_loop,event);return;}
                 let now = Instant::now();
@@ -13685,7 +13703,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter,self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
+                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -14466,7 +14484,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let progress =
         options.launch.new_game(civil_now, options.source_atmosphere)?;
     let saves = saves::Session::new(if source_anywhere{None}else{options.save_dir.clone()});
-    let audio_preferences = native_audio_preferences::Session::load(
+    let mut audio_preferences = native_audio_preferences::Session::load(
         options.save_dir.as_deref(),
         options.mute,
         sop_app::persistence::preferences::LoadContext {
@@ -14479,6 +14497,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             },
         },
     );
+    audio_preferences.launch_graphics(options.graphics,options.water);
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
     let population_quality=native_population_quality::State::new(audio_preferences.graphics(),options.crowd_factor,options.crowd_room)?;
     let audio_clock = sop_app::sound::SourceContextClock::new(audio_preferences.audio().on);
@@ -15050,6 +15069,17 @@ mod startup_tests {
         assert!(parse("--anywhere=NaN,14").is_err());
     }
 
+    #[test]
+    fn launch_graphics_override_memory_inputs_without_mutating_the_preset(){
+        use sop_app::persistence::graphics::{Tier,Choice};
+        let options=Options::try_parse_from(["sop-native","--graphics=high","--clutter=off","--water=on"]).unwrap();
+        assert_eq!(options.graphics,Some(Choice::High));
+        assert_eq!(options.water,Some(true));
+        let high=Tier::High.settings();
+        assert!(high.clutter);
+        assert!(!options.drawn_graphics(&high).clutter);
+        assert!(Options::try_parse_from(["sop-native","--graphics=unknown"]).is_err());
+    }
     #[test]
     fn streamed_launcher_default_does_not_override_saved_location() {
         let options = Options::try_parse_from([

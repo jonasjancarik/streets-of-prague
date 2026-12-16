@@ -398,6 +398,9 @@ where
     }
     /// Stored Source graphics keys (`graphics`, `graphicsCustom`,
     /// `reflections`, `water`) as Source reads them.
+    pub fn launch_graphics(&mut self,choice:Option<sop_app::persistence::graphics::Choice>,water:Option<bool>){
+        self.prefs.graphics.apply_launch(choice,water);
+    }
     pub fn graphics(&self) -> &sop_app::persistence::graphics::GraphicsPrefs {
         &self.prefs.graphics
     }

@@ -250,7 +250,7 @@ impl App {
                             self.graphics_settings.read_inputs(Ok(request.inputs));self.graphics_settings.accepted();
                             self.admit_auto_policy(request.inputs.tier);
                             self.streaming.as_mut().unwrap().set_ground_spacing((spacing!=sop_world::ground_quality::Spacing::default()).then_some(spacing)).expect("validated Source spacing");
-                            self.streaming.as_mut().unwrap().set_roof_clutter(request.inputs.clutter);
+                            self.streaming.as_mut().unwrap().set_roof_clutter(self.options.clutter.unwrap_or(request.inputs.clutter));
                             self.street_lamps.input=None;request.published=true;Ok(Some(request))
                         }
                     }

@@ -226,7 +226,7 @@ impl App {
                 let spacing=sop_app::ground_controls::from_effective(&r.inputs).expect("validated ground").spacing();
                 let stream=self.streaming.as_mut().unwrap();
                 if let Err(e)=stream.set_ground_spacing((r.prefs.choice==Choice::Custom||spacing!=Spacing::default()).then_some(spacing)){self.graphics_settings.refuse(row,&e);return None;}
-                stream.set_roof_clutter(r.inputs.clutter);
+                stream.set_roof_clutter(self.options.clutter.unwrap_or(r.inputs.clutter));
                 self.graphics_settings.manual.request=Some(r);self.graphics_settings.preparing();
                 self.sync_view_distance();self.sync_car_probe_interest();
             }

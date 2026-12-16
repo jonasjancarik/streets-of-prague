@@ -227,8 +227,8 @@ pub struct GraphicsPrefs {
     /// Process-session only, admitted by the actual live resource owner. Never
     /// a Source storage key; restart still uses autoStart and captured textures.
     runtime_auto:Option<RuntimeAuto>,
-    /// Source savedChoice: the stored `graphics`, else Auto (a Rust host has
-    /// no `?graphics`). An unknown stored value reads Auto and stays on disk.
+    /// Source savedChoice: launch override, stored graphics, then Auto.
+    /// An unknown stored value stays on disk.
     pub choice: Choice,
     /// Source `custom` as the game holds it (loadCustom: Ultra's settings,
     /// then the saved ones, street checked), encoded; None until there is one.
@@ -451,6 +451,19 @@ impl GraphicsPrefs {
         let choice=next.choice;
         *self=next;
         if store.set_item("graphics",choice.as_str()).is_ok(){PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
+    /// Apply constructor arguments before any resource owners capture their tier.
+    /// No settings write occurs until an explicit edit in this session.
+    pub fn apply_launch(&mut self, choice:Option<Choice>, water:Option<bool>) {
+        if let Some(choice)=choice {
+            self.choice=choice;
+            self.runtime_auto=None;
+            if choice==Choice::Custom && self.custom.is_none(){
+                self.custom=Some(custom_from(Tier::Ultra));
+            }
+        }
+        if let Some(on)=water {self.water=Some(on);}
+        self.refresh();
     }
     pub fn load(store: &impl Storage) -> Self {
         let choice = read(store, "graphics")

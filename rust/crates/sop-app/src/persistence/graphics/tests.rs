@@ -707,3 +707,21 @@ fn editing_a_preset_restores_the_stored_custom_union_before_changing_one_chip() 
     assert_eq!(loaded.effective().unwrap(),Effective{post:false,..custom});
     assert!(loaded.custom().unwrap().contains("\"future\":23"));
 }
+
+#[test]
+fn launch_graphics_are_session_only_and_custom_starts_from_ultra() {
+    let saved=store(&[("graphics","lowest"),("water","off")]);
+    let mut prefs=GraphicsPrefs::load(&saved);
+    prefs.apply_launch(Some(Choice::Custom),Some(true));
+    assert_eq!(prefs.custom(),Some(custom_from(Tier::Ultra).as_str()));
+    assert!(prefs.water_effective());
+    assert_eq!(GraphicsPrefs::load(&saved).choice,Choice::Lowest);
+    assert!(!GraphicsPrefs::load(&saved).water());
+    assert!(saved.log.is_empty());
+    let saved=store(&[("graphics","high"),("graphicsCustom",r#"{"crowd":0.6,"future":7}"#)]);
+    let mut prefs=GraphicsPrefs::load(&saved);
+    let custom=prefs.custom().unwrap().to_owned();
+    prefs.apply_launch(Some(Choice::Custom),None);
+    assert_eq!(prefs.effective().unwrap().crowd,0.6);
+    assert_eq!(prefs.custom(),Some(custom.as_str()));
+}
