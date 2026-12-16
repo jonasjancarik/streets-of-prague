@@ -170,6 +170,19 @@ pub(crate) struct State {
     wait: Option<&'static str>,
     required_credit_wait: Option<Ticket>,
 }
+// Capture retains collision IR for later use. Only scene tickets cook it
+// here. As at publication, recheck the live footprint after demand changes.
+#[cfg(feature="rapier-physics")]
+fn companion_span(scene: bool, capture: bool, expected: bool, required: bool) -> Option<&'static str> {
+    if scene || expected || required {
+        None
+    } else if capture {
+        Some("r1_cook_beside_retained_ir")
+    } else {
+        Some("r1_cook_beside_visual")
+    }
+}
+
 impl State {
     pub(crate) fn scripted_first_error(&self)->Option<&str>{self.error.as_deref()}
     pub(crate) fn hold_source_retirement(&mut self){self.wait=Some("Source parked semantic retirement acknowledgement");}
@@ -251,13 +264,11 @@ impl State {
     fn preempt_for_required_cpu(&self,needed:bool)->bool{
         needed&&self.joined_optional_candidate()
     }
-    // A render-only replacement cannot publish a Scene chunk. Check the
-    // current footprint too, in case this ticket became required mid-decode.
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn separate_from_cook(&self, physics:&Physics)->bool {
-        self.pending.as_ref().is_some_and(|p|
-            source_priority::optional_source(p.key.scene,p.key.capture)
-            && !p.scene_expected && !physics.capture_required(p.key.replacement.old().tile))
+    pub(crate) fn companion_cook_span(&self, physics:&Physics)->Option<&'static str> {
+        let p = self.pending.as_ref()?;
+        companion_span(p.key.scene, p.key.capture, p.scene_expected,
+            physics.capture_required(p.key.replacement.old().tile))
     }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())

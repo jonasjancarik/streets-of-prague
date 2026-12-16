@@ -1662,13 +1662,13 @@ impl Streaming {
             let work = {
                 let available = other < self.cache.job_limit().min(2) && !self.r1_worker_lent()
                     && self.worker_pool.optional_jobs() == 0 && self.physics_jobs.is_empty();
-                let beside_visual = available && self.upgrades.separate_from_cook(p)
-                    && worker_pool::companion_cook(&self.cache,self.memory.collision_cpu_target(),other);
+                let beside_visual = self.upgrades.companion_cook_span(p).filter(|_| available
+                    && worker_pool::companion_cook(&self.cache,self.memory.collision_cpu_target(),other));
                 // Keep the replacement's worker loan exclusive even while
                 // its CPU task is finished and the upload is still pending.
-                if beside_visual {
+                if let Some(span) = beside_visual {
                     let work=p.plan_stream_cook(&self.cache,true,None)?;
-                    if work.is_some(){self.source.trace.span("r1_cook_beside_visual",Instant::now(),None);}
+                    if work.is_some(){self.source.trace.span(span,Instant::now(),None);}
                     work
                 } else {
                     p.plan_stream_cook(&self.cache,available && !self.upgrades.active(),self.worker_pool.credit())?

@@ -1,4 +1,16 @@
 use super::*;
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn retained_ir_allows_an_independent_cook_only_outside_the_scene() {
+    assert_eq!(companion_span(false, false, false, false), Some("r1_cook_beside_visual"));
+    assert_eq!(companion_span(false, true, false, false), Some("r1_cook_beside_retained_ir"));
+    for capture in [false, true] {
+        for flags in 1..8 {
+            assert_eq!(companion_span(flags & 1 != 0, capture, flags & 2 != 0, flags & 4 != 0), None);
+        }
+    }
+}
 use sop_world::{
     AssetSource,
     streaming::{Budget, Demand, TileId},
@@ -170,6 +182,13 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     let candidate_world=Arc::downgrade(&candidate.world);
     let world_bytes = candidate.world.retained_bytes().unwrap();
     let chunk_bytes = candidate.chunks.iter().map(|c| c.retained_bytes()).sum::<usize>();
+    let land = candidate.land_use.as_ref().unwrap().as_ref().unwrap();
+    let layer_bytes = |layer: usize| land.parts.iter()
+        .filter(|p| usize::from(p.layer) == layer)
+        .map(|p| p.retained_bytes()).sum::<usize>();
+    let wear = layer_bytes(sop_world::land_use::STREET_WEAR);
+    let shade = layer_bytes(sop_world::land_use::WALL_SHADE);
+    assert_eq!((wear, shade, land.heap_bytes()), (183_860, 144_368, 696_508));
     let source=candidate.physics.as_ref().unwrap().as_ref().unwrap();
     let cooked=crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::for_source(source),||false).unwrap();
     let source_ir = source.retained_bytes();
@@ -211,14 +230,18 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     // has 257286 indices, 5259480 chunk bytes and a 21518096 B bill.
     // The shared cuts add 1806 triangles, with unchanged vertex capacity.
     let seam_indices = 1806 * 3;
-    assert_eq!(candidate_indices, 257_286 + seam_indices);
-    assert_eq!(chunk_bytes, 5_259_480 + seam_indices * size_of::<u32>());
-    assert_eq!(world_bytes, 5_867_663 + 18_384);
-    assert_eq!(source_ir, 4_686_256);
+    // R763 full production 54_58 vs R648. Nine more indices, unchanged
+    // vertex capacity. Price the two new ground layers independently.
+    let added_indices = 3 * 3;
+    assert_eq!(candidate_indices, 257_286 + seam_indices + added_indices);
+    assert_eq!(chunk_bytes, 5_259_480 + (seam_indices + added_indices) * size_of::<u32>());
+    assert_eq!(world_bytes, 5_867_663 + 18_384 + 50);
+    assert_eq!(source_ir, 4_686_256 + 16_128);
     let junction = 90 * std::mem::size_of::<[u32; 3]>();
     let seam_delta = 53_700;
-    assert_eq!(billed, 21_518_096 + seam_delta);
-    assert_eq!(billed.checked_sub(border + junction + seam_delta), Some(21_475_832),
+    let current_delta = wear + shade + added_indices * size_of::<u32>() + 50 + 16_128 + 2_680;
+    assert_eq!(billed, 21_518_096 + seam_delta + current_delta);
+    assert_eq!(billed.checked_sub(border + junction + seam_delta + current_delta), Some(21_475_832),
         "current base without the 2 cm border, junction and drape cuts");
 }
 #[test]

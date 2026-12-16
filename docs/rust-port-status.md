@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R763 Allow a required collision cook beside an independent retained-IR rebuild (16 Dec 2026)
+
+R753 High recorded 358.75 ms across 73 r1_source_or_bin intervals during the 488 ms first gap. A 54_59 rebuild overlapped those waits, but the trace does not establish causality. A replacement that retains collision IR without cooking it now permits a separately funded required cook outside its footprint. Keep live demand, Scene expectation, stale publication, job and headroom guards. Trace the new case separately. Production Clippy passed. First run 76 passed, two opt-in fixtures ignored, one stale 54_58 exact size assertion after the zero-headroom checks. A standalone full tile measured 262713 indices, 4702384 B IR and 21918918 B retained including 328228 B street wear and shade. Reconciled exact checks without changing limits. All 33 focused reruns passed. No timing improvement claimed pending matched High and Auto.
+
 ## R762 Use one platform and clock sample for live and scheduled buses (16 Dec 2026)
 
 Source board.buses uses the sign retained by BusStops.at for both sets of rows. Native separately queried the walker after stepping, losing the timetable where a retained sign remained within 15 m but outside fresh 9 m reach. Live hosts now reuse the board sample before simulation. Standalone timetable scenes keep their own timer. Nine checks passed including 227_111_260615 at Hájová on 116 real lane references and the isolated 64-shard PID edition. The board fixture marks a sign placed, checks a tram interruption, return at 12 m, release at 16 m, zero-time repaint and time seek. No live placement or boarding claim. The 602-line player edition has no timetable shards and is unchanged. Native and wasm strict passed.
