@@ -44,14 +44,6 @@ pub struct Builder<'a> {
     work: usize,
     roads: usize,
 }
-fn poster_group(highway: &str, tunnel: bool) -> Option<usize> {
-    if tunnel { return None; }
-    Some(match highway.strip_suffix("_link").unwrap_or(highway) {
-        "motorway" | "trunk" => 2,
-        "primary" | "secondary" | "tertiary" => 1,
-        _ => 0,
-    })
-}
 impl Builder<'_> {
     fn charge(&mut self, n: usize) -> Result<()> {
         self.work = self
@@ -74,12 +66,6 @@ impl Builder<'_> {
         }
     }
     pub fn add(&mut self, edge: &DriveEdge) -> Result<()> {
-        self.add_with_style(edge, false)
-    }
-    pub fn add_poster(&mut self, edge: &DriveEdge) -> Result<()> {
-        self.add_with_style(edge, true)
-    }
-    fn add_with_style(&mut self, edge: &DriveEdge, poster: bool) -> Result<()> {
         self.inputs += 1;
         ensure!(self.inputs <= MAX_INPUTS, "minimap receipt input budget");
         let serial = edge.serial().0;
@@ -95,15 +81,10 @@ impl Builder<'_> {
         }
         ensure!(self.roads < MAX_ROADS, "minimap unique road budget");
         let raw = edge.raw();
-        let group = if poster {
-            let Some(group) = poster_group(&raw.hw, raw.tunnel) else { return Ok(()); };
-            group
-        } else {
-            match raw.hw.as_str() {
+        let group = match raw.hw.as_str() {
                 "motorway" | "trunk" | "primary" | "motorway_link" | "trunk_link" | "primary_link" => 2,
                 "secondary" | "tertiary" | "secondary_link" | "tertiary_link" => 1,
                 _ => 0,
-            }
         };
         let segments = raw.pts.len().saturating_sub(1);
         self.charge(raw.pts.len() + segments)?;
@@ -425,13 +406,6 @@ impl State {
 #[cfg(all(test,not(target_arch="wasm32")))]
 mod tests {
     use super::*;
-    #[test]
-    fn poster_classifies_primary_as_main_and_omits_tunnels() {
-        assert_eq!(poster_group("primary_link", false), Some(1));
-        assert_eq!(poster_group("trunk_link", false), Some(2));
-        assert_eq!(poster_group("service", false), Some(0));
-        assert_eq!(poster_group("motorway", true), None);
-    }
     #[test]
     fn route_progress_uses_the_same_look_as_the_actor_and_replays_on_gpu_recovery() {
         let mut map=State::new().unwrap();

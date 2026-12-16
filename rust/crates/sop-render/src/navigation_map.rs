@@ -107,6 +107,28 @@ pub struct Picture<'a> {
     pub show_actor: bool,
 }
 
+/// Offline city roads page independently of the circular neighbourhood mask.
+pub const MAX_ROAD_SEGMENTS: usize = 1 << 21;
+const PAGE: usize = crate::minimap::MAX_SEGMENTS;
+const PAGE_BYTES: usize = PAGE * size_of::<Segment>();
+fn road_pages(start: u32, end: u32) -> impl Iterator<Item=(usize,std::ops::Range<u32>)> {
+    let mut first=start as usize;
+    std::iter::from_fn(move || {
+        if first>=end as usize {return None}
+        let page=first/PAGE;
+        let stop=(end as usize).min((page+1)*PAGE);
+        let range=(first%PAGE) as u32..(stop-page*PAGE) as u32;
+        first=stop;
+        Some((page,range))
+    })
+}
+#[test]
+fn road_groups_cross_pages_without_repeating_the_join() {
+    let n=PAGE as u32;
+    assert_eq!(road_pages(n-1,2*n+3).collect::<Vec<_>>(),[(0,n-1..n),(1,0..n),(2,0..3)]);
+    assert_eq!(road_pages(n,n).count(),0);
+    assert_eq!(road_pages(0,n).collect::<Vec<_>>(),[(0,0..n)]);
+}
 const MAX_OUTLINE: usize = 4096;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -127,6 +149,8 @@ pub(crate) struct Gpu {
     ready: bool,
     show_actor: bool,
     roads: wgpu::Buffer,
+    extra: Vec<(wgpu::Buffer, sop_world::streaming::TemporaryGpu)>,
+    writing: Option<((u64,u64), usize)>,
     outline: wgpu::Buffer,
     uniforms: [wgpu::Buffer; LAYERS],
     binds: [wgpu::BindGroup; LAYERS],
@@ -145,6 +169,7 @@ pub(crate) struct Gpu {
 pub struct Status {
     pub visible: bool,
     pub roads: u32,
+    pub pending_road_page: Option<usize>,
     pub outline: u32,
     pub outside_triangles: u32,
     pub buffer_bytes: u64,
@@ -328,6 +353,8 @@ impl Gpu {
             ready: false,
             show_actor: false,
             roads,
+            extra: Vec::new(),
+            writing: None,
             outline,
             uniforms,
             binds,
@@ -343,6 +370,18 @@ impl Gpu {
             uploads: 0,
         }
     }
+    fn release_pages(&mut self, queue: &wgpu::Queue) {
+        if !self.extra.is_empty() {
+            // wgpu retains submitted resources internally. Only transfer
+            // the accounting leases across the queue callback boundary.
+            for (_, loan) in self.extra.drain(..) {
+                queue.on_submitted_work_done(move || drop(loan));
+            }
+        }
+        self.uploaded = None;
+        self.writing = None;
+        self.ends = [0; 3];
+    }
     pub fn update(
         &mut self,
         device: &wgpu::Device,
@@ -355,7 +394,10 @@ impl Gpu {
                 self.poster = surface(device, [1, 1]);
                 self.binds = bind(device, &self.layout, &self.uniforms, &self.poster);
             }
-            self.credit = None;
+            self.release_pages(queue);
+            if let Some(old) = self.credit.take() {
+                queue.on_submitted_work_done(move || drop(old));
+            }
             self.sheet = Weak::new();
             self.ready = false;
             self.frame = None;
@@ -366,10 +408,17 @@ impl Gpu {
         let view = p.frame.poster_view()?;
         let zoom = poster::zoom(view.pixels_per_metre / view.dpr, p.latitude);
         ensure!((9. ..=18.5).contains(&zoom), "Source map zoom range");
-        let roads_changed = self.uploaded != Some((p.frame.owner, p.roads.revision));
+        if self.extra.first().is_some_and(|(_,loan)| !cache.owns_temporary_gpu(loan)) {
+            self.release_pages(queue);
+        }
+        let key = (p.frame.owner, p.roads.revision);
+        let roads_changed = self.uploaded != Some(key);
         let outline_changed = self.outline_owner != Some(p.frame.owner);
-        if roads_changed {
-            p.roads.validate()?;
+        if roads_changed && self.writing.is_none_or(|(k,_)| k != key) {
+            p.roads.validate_layout(MAX_ROAD_SEGMENTS)?;
+            self.writing = Some((key, 0));
+            self.uploaded = None;
+            self.ends = [0; 3];
         }
         if outline_changed {
             ensure!(
@@ -389,16 +438,36 @@ impl Gpu {
             );
         }
         let (mut bytes, mut calls) = (0, 0);
-        if self.uploaded != Some((p.frame.owner, p.roads.revision)) {
-            if !p.roads.segments.is_empty() {
-                let raw = bytemuck::cast_slice(p.roads.segments);
-                queue.write_buffer(&self.roads, 0, raw);
+        if let Some((_, mut next)) = self.writing {
+            // At most four 1 MiB writes per update. A pressure hold keeps
+            // the poster/outline live and retries the exact unpaid page.
+            for page in p.roads.segments.chunks(PAGE).skip(next).take(4) {
+                Layer::validate_points(page)?;
+                if next > self.extra.len() {
+                    let Some(credit) = cache.reserve_temporary_gpu(PAGE_BYTES) else { break };
+                    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("city map additional roads"),
+                        size: PAGE_BYTES as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    self.extra.push((buffer, credit));
+                }
+                let buffer = if next == 0 { &self.roads } else { &self.extra[next-1].0 };
+                let raw = bytemuck::cast_slice(page);
+                queue.write_buffer(buffer, 0, raw);
                 bytes += raw.len() as u64;
                 calls += 1;
+                next += 1;
             }
-            self.ends = p.roads.ends;
-            self.uploaded = Some((p.frame.owner, p.roads.revision));
-            self.uploads += 1;
+            if next * PAGE >= p.roads.segments.len() {
+                self.ends = p.roads.ends;
+                self.uploaded = Some(key);
+                self.uploads += 1;
+                self.writing = None;
+            } else {
+                self.writing = Some((key, next));
+            }
         }
         if self.outline_owner != Some(p.frame.owner) {
             if !p.outline.is_empty() {
@@ -441,7 +510,9 @@ impl Gpu {
                     };
                     self.poster = surface(device, [w, h]);
                     self.binds = bind(device, &self.layout, &self.uniforms, &self.poster);
-                    self.credit = Some(charge);
+                    if let Some(old) = self.credit.replace(charge) {
+                        queue.on_submitted_work_done(move || drop(old));
+                    }
                 }
                 queue.write_texture(
                     self.poster.as_image_copy(),
@@ -528,15 +599,19 @@ impl Gpu {
         pass.draw(0..4, 0..1);
         let mut draws = 1;
         pass.set_pipeline(&self.pipelines[i][1]);
-        pass.set_vertex_buffer(0, self.roads.slice(..));
         let mut start = 0;
         for group in 0..if self.ready { 0 } else { 3 } {
             let end = self.ends[group];
             if end > start {
                 for style in &self.binds[2 * group..2 * group + 2] {
                     pass.set_bind_group(0, style, &[]);
-                    pass.draw(0..4, start..end);
-                    draws += 1;
+                    // Complete the casing across all pages before the fill.
+                    for (page, range) in road_pages(start,end) {
+                        let buffer = if page == 0 { &self.roads } else { &self.extra[page-1].0 };
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..4, range);
+                        draws += 1;
+                    }
                 }
             }
             start = end;
@@ -567,9 +642,10 @@ impl Gpu {
             vector_ready: self.ready,
             texture_bytes: u64::from(self.poster.width()) * u64::from(self.poster.height()) * 4,
             roads: self.ends[2],
+            pending_road_page: self.writing.map(|(_,page)| page),
             outline: self.outline_count,
             outside_triangles: self.outside_count / 3,
-            buffer_bytes: self.roads.size()
+            buffer_bytes: self.roads.size() + (self.extra.len() * PAGE_BYTES) as u64
                 + self.outline.size()
                 + self.uniforms.iter().map(wgpu::Buffer::size).sum::<u64>(),
             uploads: self.uploads,

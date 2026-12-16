@@ -213,10 +213,9 @@ impl Navigation {
     /// Order only learned receipts, retaining the same source distance and
     /// i/j ties. Count missing indexed tiles without materializing the grid.
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn overview_edges(
+    pub(crate) fn overview_tiles(
         &self, index: &sop_world::MapIndex, centre: [f64;2], half: [f64;2],
         scratch: &mut Vec<TileId>,
-        mut add: impl FnMut(&sop_core::network::DriveEdge) -> anyhow::Result<()>,
     ) -> anyhow::Result<KnownRoads> {
         anyhow::ensure!(centre.into_iter().all(f64::is_finite)
             && half.into_iter().all(|n| n.is_finite() && n>0.)
@@ -235,10 +234,24 @@ impl Navigation {
             let t=TileId(row[0] as i32,row[1] as i32);
             if inside(t) && !self.tiles.contains_key(&t) {missing_tiles+=1;}
         }
-        for &t in scratch.iter() {
-            for edge in self.tiles[&t].batches.0.edges() {add(edge)?;}
-        }
         Ok(KnownRoads{known_tiles:scratch.len(),missing_tiles})
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn overview_batch(&self, tile: TileId) -> anyhow::Result<&[Arc<sop_core::network::DriveEdge>]> {
+        self.receipt(tile).map(|pair|pair.0.edges()).ok_or_else(||anyhow::anyhow!("map receipt retired"))
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn local_map_tiles(&self, coverage: &Coverage, centre: [f64;2], radius:f64,
+        nearby: &mut NearbyTiles, scratch:&mut Vec<TileId>) -> anyhow::Result<KnownRoads> {
+        coverage.around(centre,radius,nearby)?;
+        scratch.clear();
+        for &(_,tile) in nearby.entries() {
+            if self.receipt(tile).is_some(){
+                anyhow::ensure!(scratch.len()<scratch.capacity(),"local map receipts");
+                scratch.push(tile);
+            }
+        }
+        Ok(KnownRoads { known_tiles:scratch.len(),missing_tiles:nearby.entries().len()-scratch.len() })
     }
     /// Sync-only actual learned receipts, in Coverage/Source tile and edge order.
     /// No missing tile becomes empty and no Arc or graph owner is fabricated.

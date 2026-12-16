@@ -137,8 +137,12 @@ impl Frame {
 }
 impl Layer<'_> {
     pub(crate) fn validate(self) -> Result<()> {
+        self.validate_layout(MAX_SEGMENTS)?;
+        Self::validate_points(self.segments)
+    }
+    pub(crate) fn validate_layout(self, limit: usize) -> Result<()> {
         ensure!(
-            self.segments.len() <= MAX_SEGMENTS,
+            self.segments.len() <= limit,
             "minimap segment budget"
         );
         ensure!(
@@ -147,8 +151,11 @@ impl Layer<'_> {
                 && self.ends[2] as usize == self.segments.len(),
             "minimap road groups"
         );
+        Ok(())
+    }
+    pub(crate) fn validate_points(segments: &[Segment]) -> Result<()> {
         ensure!(
-            self.segments
+            segments
                 .iter()
                 .all(|s| s.a.iter().chain(&s.b).all(|p| p.is_finite())),
             "minimap street point"

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R892 Page the offline city map from paid learned roads (16 Dec 2026)
+
+The full map now counts and fills stable road groups from the learned graph in bounded slices. Revision changes cancel borrowed work. The exact segment arrays and duplicate table use Graph credit. Cache-funded GPU pages upload four MiB per update and complete the entire casing before the fill. Queue completion releases page and old sheet credit. A pressure hold keeps the vector poster and selection available. Limits of two million receipt entries and segments remain. Strict native and web checks and native/render test compilation passed with inherited warnings. Recheck full-city zoom, rapid pan, offline coverage and device loss before relying on old map results.
+
 ## R891 Keep dense directions through search, progress and minimap display (16 Dec 2026)
 
 Native and shared walking and driving now use actual paid search allocations through the existing 65536-point planner ceiling. Gameplay bypasses diagnostic serialization while scripted replies keep their limit. Progress uses the indexed station window. Both map banks grow against Graph credit, with the web reservation and shared GPU layout aligned. Metro and map transitions withdraw the corner frame without advancing its clock. Extended the dense route and visibility regressions. Native and wasm strict checks and native, render and core test compilation passed with inherited test warnings. Recheck dense routes, map transitions and GPU pressure before using older display evidence.

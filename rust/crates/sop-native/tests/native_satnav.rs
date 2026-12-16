@@ -79,7 +79,10 @@ fn full_city_admits_both_long_directions_and_job_streets_with_actual_worker_boun
     map.open(&index,&nav,from,None,false).unwrap();
     for level in 0..=11 {
         if level>0 { map.action(native_navigation_map::Action::ZoomOut).unwrap(); }
-        map.update(1,&nav,&coverage,from,0.,960,640,1.,lang).unwrap();
+        for _ in 0..64 {
+            map.update(1,&nav,&coverage,from,0.,960,640,1.,lang).unwrap();
+            if map.status()["roads"]["ready"] == true { break; }
+        }
         let picture=map.picture().unwrap();
         eprintln!("offline overview {level}: {} m, {} segments",picture.frame.half_height,picture.roads.segments.len());
         assert!(!picture.roads.segments.is_empty());

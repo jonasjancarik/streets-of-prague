@@ -5,7 +5,9 @@ mod hits;
 mod tiles;
 #[path = "native_navigation_map/touch.rs"]
 mod touch;
-use crate::{native_minimap, navigation::Navigation};
+#[path = "native_navigation_map/roads.rs"]
+mod roads;
+use crate::navigation::Navigation;
 use anyhow::{Context, Result, ensure};
 use sop_app::persistence::preferences::Lang;
 use sop_core::{network::GraphMemory, satnav::Goal};
@@ -72,7 +74,7 @@ struct Prepared {
     city: Outline,
     outline: Vec<Segment>,
     outside: Vec<[f32; 2]>,
-    roads: native_minimap::State,
+    roads: roads::Roads,
     nearby: NearbyTiles,
     overview: Vec<sop_world::streaming::TileId>,
     _memory: GraphMemory,
@@ -119,7 +121,7 @@ impl Prepared {
             bounds: hits::Bounds::new(&city.rings[0]),
             city,
             outline,
-            roads: native_minimap::State::new()?,
+            roads: roads::Roads::default(),
             nearby: NearbyTiles::new(4096)?,
             _memory: memory,
             search: Default::default(),
@@ -132,7 +134,7 @@ impl Prepared {
     }
     fn retained_bytes(&self) -> usize {
         size_of::<Self>()
-            + self.roads.retained_bytes()
+            + self.roads.bytes()
             + self.nearby.retained_bytes()
             + self.overview.capacity()*size_of::<sop_world::streaming::TileId>()
             + self.outside.capacity() * size_of::<[f32; 2]>()
@@ -293,6 +295,7 @@ impl State {
         if out.closed {
             if let Some(p) = &mut self.prepared {
                 p.search.close();
+                p.roads.clear();
             }
             self.active = false;
             self.cancel_touch();
@@ -501,7 +504,7 @@ impl State {
             self.resolve_pick(nav, coverage, lang)?;
         }
         let p = self.prepared.as_mut().context("map owner absent")?;
-        if self.dirty || self.revision != Some(nav.revision()) || self.frame.is_some_and(|f|(f.width,f.height,f.dpr)!=(width,height,dpr.clamp(0.5,2.))) {
+        if self.dirty || p.roads.retry() || self.revision != Some(nav.revision()) || self.frame.is_some_and(|f|(f.width,f.height,f.dpr)!=(width,height,dpr.clamp(0.5,2.))) {
             let scale = dpr.clamp(0.5, 2.);
             let rect = sop_render::navigation_map::rect(width, height, scale)?;
             if self.fit_on_open && self.fit_city && let Some((centre,_))=self.previous_view {
@@ -527,35 +530,28 @@ impl State {
             self.zoom_range=hits::range(rect.height,scale,self.latitude);
             let adjusted=hits::initial_extent(rect.height,scale,self.latitude);
             self.previous_view=Some((self.centre,self.half_height/adjusted));
-            p.roads.reset_scene();
+
             // The fallback picture must cover the whole viewport, including
             // wide windows and the far end of an already learned route.
             let metres = 2.*self.half_height/f64::from(rect.height);
             let margin = 16.*f64::from(scale)*metres;
             let half = [0.5*f64::from(rect.width)*metres+margin,self.half_height+margin];
             let radius = half[0].hypot(half[1]);
-            p.roads.update(
-                1. / 12.,
-                true,
-                native_minimap::Actor {
-                    x: self.centre[0],
-                    y: self.centre[1],
-                    h: 0.,
-                },
-                nav.drive.count(),
-                dpr,
-                |centre, _, builder| {
-                    if radius > 5000. {
-                        nav.overview_edges(&p.index,centre,half,&mut p.overview,|edge|builder.add_poster(edge))
-                    } else {
-                        nav.minimap_edges(coverage,centre,radius,&mut p.nearby,|edge|builder.add_poster(edge))
-                    }
-                },
-            )?;
+            let known = if radius > 5000. {
+                nav.overview_tiles(&p.index,self.centre,half,&mut p.overview)
+            } else {
+                nav.local_map_tiles(coverage,self.centre,radius,&mut p.nearby,&mut p.overview)
+            };
+            if let Err(e) = known.and_then(|k| p.roads.start(nav, &p.overview, k)) {
+                p.roads.defer(e);
+            }
             self.revision = Some(nav.revision());
             self.dirty = false;
         }
-        let offset = p.roads.frame(width, height).map_or([0.; 2], |f| f.offset);
+        // Keep the vector poster and selection live under graph pressure.
+        if let Err(e) = p.roads.step(nav, &p.overview, self.centre) {
+            p.roads.defer(e);
+        }
         self.frame = Some(
             Frame {
                 owner,
@@ -564,10 +560,7 @@ impl State {
                 dpr: dpr.clamp(0.5, 2.),
                 centre: self.centre,
                 half_height: self.half_height,
-                road_centre: [
-                    self.centre[0] - f64::from(offset[0]),
-                    self.centre[1] - f64::from(offset[1]),
-                ],
+                road_centre: self.centre,
                 me,
                 heading,
                 selected: self
@@ -592,11 +585,7 @@ impl State {
             frame: self.frame?,
             show_actor:!self.start,
             sheet:self.frame.and_then(|f|f.poster_view().ok()).and_then(|v|self.maps.ready(v)),
-            roads: p.roads.layer().unwrap_or(sop_render::minimap::Layer {
-                revision: 0,
-                segments: &[],
-                ends: [0; 3],
-            }),
+            roads: p.roads.layer(),
             outline: &p.outline,
             outside: &p.outside,
             latitude: self.latitude,
@@ -736,7 +725,7 @@ impl State {
     }
     fn ready_poster(&self)->bool{self.picture().is_some_and(|p|p.sheet.is_some())}
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":self.ready_poster(),"vector_poster":self.maps.status(),"search":self.search().map(|s|s.status())})
+        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status),"road_error":self.prepared.as_ref().and_then(|p|p.roads.error.as_deref()),"reserved_bytes":self.prepared.as_ref().map_or(0,|p|BYTES+p.roads.bytes()),"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":self.ready_poster(),"vector_poster":self.maps.status(),"search":self.search().map(|s|s.status())})
     }
 }
 
