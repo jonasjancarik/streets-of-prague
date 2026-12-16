@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R824 Integrate wet quay and weir mirrors and simplified water shading (16 Dec 2026)
+
+Implemented the Source effects-off mottling, sky and lamp response on quiet and open water. Solid bank layers retain draw order and geometry, binding the actual target ground mirror through their own MSAA pipeline. Added puddle ripples, slant sheen, street snow tint, excavation handling and linear exposure-correct shoreline shade. Status observes renderer readiness. Five targeted CPU checks including both assembled shaders, depth entry points, seasonal material and land validation passed with strict native and wasm plus native/render test compilation. Recheck cutaways, lamps, water settings, weather and all AA and recovery paths before using prior evidence.
+
 ## R823 Restore seasonal grass flowers and blade detail (16 Dec 2026)
 
 Integrated groundSeason.ts drying including --straw, shared park tint for close blades, and webgpu.ts directional tufts, daisies, dandelions and distant drifts across the five grass materials. The existing uniform now also carries blossom. Restored flowerbed detail attenuation. Strict native and wasm plus native/render test compilation passed. The assembled land shader passed CPU validation before the final flowerbed multiplier edit. Recheck spring and July across overhead and street views, recovery, pitch and beds.

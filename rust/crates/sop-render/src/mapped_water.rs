@@ -7,7 +7,7 @@ pub const FRAME_BYTES:u64=80;
 /// Additional current16B + candidate16B settings and actual16B Queue staging, prepaid
 /// from the existing World tile GPU envelope before family allocation.
 pub const QUALITY_GPU_ALLOWANCE_BYTES:u64=48;
-pub fn shader() -> Result<String> {
+fn ground_prefix(extra: &str) -> Result<String> {
     let source = crate::native_asphalt::shader()?;
     let at = source
         .find("@fragment fn fs_asphalt")
@@ -15,7 +15,16 @@ pub fn shader() -> Result<String> {
     let mut s = source[..at].to_owned();
     let o = s.find("struct Output").context("water output")?;
     let end = o + s[o..].find("};").context("water output end")?;
-    s.insert_str(end, "@location(6) scalar:f32,");
+    s.insert_str(end, extra);
+    Ok(s)
+}
+fn bank_shader() -> Result<String> {
+    let mut s = crate::source_mirror::ground_shader(&ground_prefix("@location(6) bank:vec2<f32>,")?)?;
+    s.push_str(include_str!("../../../shaders/mapped_bank.wgsl"));
+    Ok(s)
+}
+pub fn shader() -> Result<String> {
+    let mut s = ground_prefix("@location(6) scalar:f32,")?;
     s.push_str(crate::sky_textures::WGSL);
     s.push_str(crate::sky_composition::WGSL);
     // Same skyAt kernel as the dome and detailed-car coat. Keep the actual
@@ -41,6 +50,22 @@ mod tests {
         raw.vertices.pop();assert!(super::validate_boundary(&raw).is_err());raw.vertices.push(vertex(f32::NAN));assert!(super::validate_boundary(&raw).is_err());
     }
     #[test]
+    fn solid_bank_uses_ground_mirror() {
+        let bank = super::bank_shader().unwrap();
+        assert!(bank.contains("textureSampleLevel(ground_mirror_map"));
+        assert!(bank.contains("source_wet_mirror(i.world,shine)*shine"));
+        assert!(!bank.contains("var river_models"));
+        let m = wgpu::naga::front::wgsl::parse_str(&bank)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&bank)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        ).validate(&m).unwrap();
+        for entry in ["vs_bank", "fs_bank"] {
+            assert!(m.entry_points.iter().any(|e| e.name == entry));
+        }
+    }
+    #[test]
     fn water_complete_shader() {
         let s = super::shader().unwrap();
         assert_eq!(s.matches("fn source_sky_at(").count(),1);
@@ -53,6 +78,11 @@ mod tests {
         )
         .validate(&m)
         .unwrap();
+        for entry in ["vs_water", "fs_water", "vs_water_depth", "fs_water_depth"] {
+            assert!(m.entry_points.iter().any(|e| e.name == entry));
+        }
+        assert!(s.contains("abs(water_frame.settings.y)"));
+        assert!(s.contains("source_ground_lit(c,facing,i.world,.35)+light.sky_ref.rgb*.35"));
         let (_,ty)=m.types.iter().find(|(_,t)|t.name.as_deref()==Some("WaterFrame")).expect("actual water frame type");
         let wgpu::naga::TypeInner::Struct{span,..}=ty.inner else{panic!("actual water frame struct")};
         assert_eq!(u64::from(span),super::FRAME_BYTES);
@@ -166,7 +196,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     source: Weak<assets::Prepared>,
-    pipelines: [crate::antialiasing::Pipeline; 2],
+    pipelines: [crate::antialiasing::Pipeline; 3],
     depth: [crate::antialiasing::Pipeline; 2],
     asphalt: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
@@ -199,10 +229,12 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
+    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure: f32) {
+        input.values[4][1] = exposure;
         q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
         self.quality_queued.store(if input.water_enabled(){2}else{1},std::sync::atomic::Ordering::Relaxed);
     }
+    #[allow(clippy::too_many_arguments, reason="Borrow the same target-specific wet mirror as the adjacent ground draws")]
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
@@ -210,6 +242,7 @@ impl Ready {
         camera: [[f32; 4]; 4],
         input: Input,
         paired: bool,
+        ground: (&'a wgpu::BindGroup, bool),
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         // Source opaque ground layers precede its transparent shoreline skirts.
@@ -239,12 +272,21 @@ impl Ready {
                     if (part.kind == Kind::ShoreShade) != shade {
                         continue;
                     }
-                    p.set_pipeline(&self.pipelines[usize::from(shade)]);
+                    let solid = matches!(part.kind, Kind::Rim | Kind::Weir | Kind::WeirFoam);
+                    let slot = if solid { 2 } else { usize::from(shade) };
+                    p.set_pipeline(&self.pipelines[slot]);
                     p.set_bind_group(1, &self.asphalt, &[]);
-                    p.set_bind_group(2, &part.bind, &[]);
+                    let instance = if solid {
+                        p.set_bind_group(2, ground.0, &[]);
+                        stats.ground_mirror_binds += u64::from(ground.1);
+                        part.kind as u32
+                    } else {
+                        p.set_bind_group(2, &part.bind, &[]);
+                        0
+                    };
                     p.set_vertex_buffer(0, part.vertices.slice(..));
                     p.set_index_buffer(part.indices.slice(..), part.index_format);
-                    p.draw_indexed(0..part.count, 0, 0..1);
+                    p.draw_indexed(0..part.count, 0, instance..instance+1);
                     stats.mapped_water_draws += 1;
                     stats.mapped_water_open_draws += u64::from(part.kind == Kind::Open);
                     stats.mapped_water_quiet_draws += u64::from(part.kind == Kind::Quiet);
@@ -306,6 +348,7 @@ impl crate::Renderer {
     ) -> Result<()> {
         crate::source_shaders::require_world_extension(&self.device)?;
         ensure!(self.mapped_water.is_none(), "water already prepared");
+        self.ensure_ground_mirror().await?;
         let shared = self
             .shared_atmosphere
             .as_ref()
@@ -318,6 +361,8 @@ impl crate::Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let code=shader()?;
+        let bank_code = bank_shader()?;
+        let ground_layout = self.ground_mirror_layout()?;
         let bank_picture=self.picture(source.pixels(),[assets::WIDTH,assets::HEIGHT],false)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -391,6 +436,18 @@ impl crate::Renderer {
                 label: Some("Source mapped water/waves/banks"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
+        let bank_module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+            label: Some("Source solid river banks and weirs"),
+            source: wgpu::ShaderSource::Wgsl(bank_code.into()),
+        },self.shadow_quality());
+        let bank_layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Source wet ground at mapped water"),
+            bind_group_layouts: &[
+                Some(&self.camera_layout), Some(&asphalt.layout),
+                Some(ground_layout), Some(&shared.layout),
+            ],
+            immediate_size: 0,
+        });
         let pl = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -405,15 +462,17 @@ impl crate::Renderer {
             });
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         use crate::antialiasing::street_variants;
-        let ([surface,shore,base,front_depth],workers)=street_variants::prepare(self,|slot|{
-            if slot<2{
+        let ([surface,shore,base,front_depth,bank],workers)=street_variants::prepare(self,|slot|{
+            if slot<2 || slot==4 {
+            let solid = slot==4;
+            let material = if solid { &bank_module } else { &module };
             let shade=slot==1;
             crate::antialiasing::create_world(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source water/shore ordered picture"),
-                    layout: Some(&pl),
+                    layout: Some(if solid { &bank_layout } else { &pl }),
                     vertex: wgpu::VertexState {
-                        module: &module,
-                        entry_point: Some("vs_water"),
+                        module: material,
+                        entry_point: Some(if solid { "vs_bank" } else { "vs_water" }),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: 16,
@@ -422,8 +481,8 @@ impl crate::Renderer {
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &module,
-                        entry_point: Some("fs_water"),
+                        module: material,
+                        entry_point: Some(if solid { "fs_bank" } else { "fs_water" }),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
@@ -498,7 +557,7 @@ impl crate::Renderer {
                 })
             }
         },street_variants::pop);
-        let pipelines=[surface,shore];
+        let pipelines=[surface,shore,bank];
         let depth=[base,front_depth];
         let asphalt_bind = asphalt.bind.clone();
         let v = validation.pop();

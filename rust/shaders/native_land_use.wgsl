@@ -75,7 +75,8 @@ fn land_surface(i:Output,front:bool)->vec4<f32>{let id=u32(land_layer.properties
     if land_layer.properties.x==255. {
         // webgpu/soft.ts. Linearized display colour (.08,.07,.06),
         // squared interpolated alpha, no weather lighting or fog.
-        if !front || source_cut_hidden(i.world) {discard;}
+        let dig=source_dig();
+        if !front || source_cut_hidden(i.world) || distance(i.world.xz,dig.xy)<dig.z {discard;}
         let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
         return vec4(colour,i.lay*i.lay*land_layer.colour_alpha.a);
     }

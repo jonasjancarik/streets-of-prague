@@ -1949,7 +1949,7 @@ impl Renderer {
         };
         // Every Source ground material binds the ground hook at group 2: this
         // target's drawn mirror, or the "off" binding (Source MIRROR = 0).
-        let ground_bind = if asphalt.is_some() || land_use.is_some() || packet.charles_stone.is_some() {
+        let ground_bind = if water.is_some() || asphalt.is_some() || land_use.is_some() || packet.charles_stone.is_some() {
             let g = self.ground_mirror.as_ref().context("Source ground materials without their mirror hook")?;
             Some(mirror.map_or(&g.off, |(_, t, _, _)| &t.ground))
         } else {
@@ -1971,7 +1971,7 @@ impl Renderer {
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
         // "off" once), and the river camera only when it draws: its own buffer.
         let mut river_upload=(0u64,0u64);
@@ -2437,7 +2437,7 @@ impl Renderer {
                 if packet.charles_statues.0!=0{self.charles_statues.as_ref().unwrap().draw(&mut pass,crate::charles_statues::Pass{camera:&self.bind,atmosphere:&self.shared_atmosphere.as_ref().unwrap().bind,matrix:camera.view_projection,samples:source.samples,mask:packet.charles_statues.0,detail:packet.charles_statues.1},&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,source.samples,false,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-                if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
+                if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
                     kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Station)));

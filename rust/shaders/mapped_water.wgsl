@@ -23,8 +23,53 @@ fn water_shine(w:vec3<f32>,p:vec2<f32>,s:vec2<f32>,time:f32,quiet:bool,lamps:vec
 // waterShine's `model`: RIVER_MIRROR.matrix, offset by the slope, read only
 // inside the picture; clamped to its own edge texels (LinearFilter, clamp).
 fn water_models(w:vec3<f32>,s:vec2<f32>)->vec4<f32>{if(river_mirror.control.x<.5){return vec4(0.);}let projected=river_mirror.matrix*vec4(w,1.);if(projected.w<=0.){return vec4(0.);}let uv=projected.xy/projected.w+vec2(s.x+s.y*.27,s.y)*vec2(.2,.145);if(!(uv.x>0.&&uv.y>0.&&uv.x<1.&&uv.y<1.)){return vec4(0.);}let rect=river_mirror.control.yz;let edge=vec2(river_mirror.control.w*.5);return textureSampleLevel(river_models,bank_sampler,clamp(uv*rect,edge,rect-edge),0.);}
-fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.,q.y-2.*floor(q.y/2.))*.5;let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),road_hash(floor(q)));}
-@fragment fn fs_water(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let kind=u32(water_layer.properties.x);let p=vec2(i.world.x,-i.world.z);let t=asphalt_frame.control.x;let cut=water_frame.cut;let clipped=cut.w>0.&&distance(i.world.xz,cut.xz)<cut.w&&i.world.y>cut.y;var result=vec4(0.);if(kind<=1u){let quiet=kind==1u;let flat=pow(1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.),3.)*.9+.05;var c=water_linear(vec3(77.,118.,128.)/255.);c*=vec3(.56,.69,.63)*(.85+.3*road_fbm2(p*vec2(.05,.012)+vec2(0.,t*.03)));c*=1.-flat*.9;c*=source_ground_relief(p);let slope=water_slope(p,t,quiet);let n=water_normal(slope);let facing=select(-n,n,front);let l=source_lamp_light(i.world+vec3(slope.x,0.,slope.y)*6.,facing,false);result=source_apply_fog(vec4(max(source_ground_unlit(c,facing,i.world)+c*l+water_shine(i.world,p,slope,t,quiet,l),vec3(0.)),1.),i.view_depth);}else if(kind==2u){result=vec4(.08,.07,.06,i.scalar*i.scalar*.35);}else{let q=water_turn(p,-i.scalar);var c=water_linear(vec3(154.,151.,141.)/255.);if(kind==3u){c=water_linear(vec3(124.,119.,108.)/255.);let d=water_detail(q,.4);var stone=c*.95;if(d>0.){let b=water_blocks(q,vec2(.6,.4));stone=mix(stone,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=stone*(.93+.14*road_fbm(q*.15));}else if(kind==4u){let b=water_blocks(q,vec2(3.,2.4));let d=1.-smoothstep(.2,.7,length(fwidth(p)));c*=(.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*d+1.-d);}else{c=water_linear(vec3(223.,230.,226.)/255.);}let w=asphalt_frame.weather;let paved=kind==3u||kind==4u;if(paved&&asphalt_frame.control.z>.5){let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;c*=(1.-grit.x*.22)*(1.-grit.y*.12*water_detail(p,.6));}var wet=w.x;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}var shine=0.;c*=source_ground_relief(p);if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-puddle*.35;}}if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);c=mix(c,vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.)),cover);shine*=1.-cover;}let n=select(vec3(0.,-1.,0.),vec3(0.,1.,0.),front);let lit=source_ground_lit(c,n,i.world,shine)+light.sky_ref.rgb*shine;result=source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);}if(clipped){discard;}return result;}
+// webgpu.ts pWater and groundGraph. With waves disabled the river
+// retains its animated mottling and a constant sky/lamp reflection.
+fn water_base(p:vec2<f32>,t:f32,view_y:f32)->vec3<f32>{
+    var c=water_linear(vec3(77.,118.,128.)/255.);
+    let drift=p*vec2(.05,.012)+vec2(0.,t*.03);
+    let detail=water_detail(p,.5);
+    if(water_frame.settings.x>.5){
+        let flat=pow(1.-max(view_y,0.),3.)*.9+.05;
+        c*=vec3(.56,.69,.63)*(.85+.3*road_fbm2(drift));
+        c*=1.-flat*.9;
+    }else{
+        c*=.88+.2*road_fbm(drift);
+        if(detail>0.){
+            let streak=road_fbm(p*vec2(.5,.09)+vec2(t*.02,t*.12));
+            c+=vec3(smoothstep(.72,.8,streak)*.1*detail);
+        }
+    }
+    return c*source_ground_relief(p);
+}
+@fragment fn fs_water(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+    let kind=u32(water_layer.properties.x);
+    let cut=water_frame.cut;
+    let clipped=cut.w>0.&&distance(i.world.xz,cut.xz)<cut.w&&i.world.y>cut.y;
+    // Source webgpu/soft.ts applies exposure before blending the shore.
+    let shade=water_linear(vec3(.08,.07,.06))/max(abs(water_frame.settings.y),.001);
+    var result=vec4(shade,i.scalar*i.scalar*.35);
+    if(kind<=1u){
+        let p=vec2(i.world.x,-i.world.z);
+        let t=asphalt_frame.control.x;
+        let quiet=kind==1u;
+        let c=source_dig_colour(water_base(p,t,normalize(asphalt_frame.eye.xyz-i.world).y),i.world,true);
+        let slope=water_slope(p,t,quiet);
+        let n=water_normal(slope);
+        let facing=select(-n,n,front);
+        var lit=vec3(0.);
+        if(water_frame.settings.x>.5){
+            let l=source_lamp_light(i.world+vec3(slope.x,0.,slope.y)*6.,facing,false);
+            lit=source_ground_unlit(c,facing,i.world)+c*l+water_shine(i.world,p,slope,t,quiet,l);
+        }else{
+            lit=source_ground_lit(c,facing,i.world,.35)+light.sky_ref.rgb*.35;
+        }
+        result=source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+    }
+    let dig=source_dig();
+    if(clipped||(kind==2u&&distance(i.world.xz,dig.xy)<dig.z)){discard;}
+    return result;
+}
 
 // The exact Source street depth translation; never changes colour/support geometry.
 @vertex fn vs_water_depth(@location(0) position:vec3<f32>,@location(1) scalar:f32)->Output{var o:Output;o.world=position-vec3(0.,.3,0.);o.normal=vec3(0.,1.,0.);o.color=vec3(1.);o.clip=camera.view_projection*vec4(o.world,1.);o.view_depth=o.clip.w;o.scalar=scalar;return o;}
