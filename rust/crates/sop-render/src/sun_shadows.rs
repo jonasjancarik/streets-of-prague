@@ -222,9 +222,69 @@ impl Pipeline{
  pub fn with_alpha(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>)->Self{Self::with_alpha_policy(device,descriptor,alpha,descriptor.multisample.alpha_to_coverage_enabled)}
  pub fn with_alpha_policy(device:&wgpu::Device,descriptor:&wgpu::RenderPipelineDescriptor<'_>,alpha:Option<&str>,coverage:bool)->Self{Self{colour:crate::antialiasing::create_with_alpha(device,descriptor,coverage),depth:pipeline(device,descriptor,alpha)}}
  pub fn depth_ref(&self)->&wgpu::RenderPipeline{&self.depth}
- pub(crate) fn fixed_samples(mut self)->Self{self.colour=crate::antialiasing::fixed(self.colour);self}
+    /// One scene descriptor and its always single-sampled reflection. The
+    /// shadow descriptor already resets multisampling. Keep separate owners
+    /// for AA changes even when both colour slots initially use one handle.
+    pub(crate) fn with_reflection(
+        device: &wgpu::Device,
+        descriptor: &wgpu::RenderPipelineDescriptor<'_>,
+    ) -> [Self; 2] {
+        let scene = Self::new(device, descriptor);
+        let colour = if descriptor.multisample.count == 1 {
+            crate::antialiasing::fixed(scene.colour.clone())
+        } else {
+            let mut single = descriptor.clone();
+            single.multisample.count = 1;
+            crate::antialiasing::create_fixed(device, &single)
+        };
+        let depth = scene.depth.clone();
+        [scene, Self { colour, depth }]
+    }
  pub(crate) fn aa(&self)->&crate::antialiasing::Pipeline{&self.colour}
  pub(crate) fn aa_mut(&mut self)->&mut crate::antialiasing::Pipeline{&mut self.colour}
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+#[ignore = "requires a Windows DX12 GPU and FXC"]
+fn dx12_reflection_keeps_one_sample_and_the_same_caster_after_aa_changes() {
+    use crate::test_device::{dx12, ready};
+    let r = dx12();
+    let d = &r.device;
+    let check = d.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(r#"
+            @vertex fn vs_main() -> @builtin(position) vec4<f32> { return vec4(0.,0.,0.,1.); }
+            @fragment fn fs_main() -> @location(0) vec4<f32> { return vec4(1.); }
+        "#.into()),
+    });
+    let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None, bind_group_layouts: &[], immediate_size: 0,
+    });
+    for count in [1,4] {
+        let [mut scene, fixed] = Pipeline::with_reflection(d, &wgpu::RenderPipelineDescriptor {
+            label: None, layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"),
+                compilation_options: Default::default(), buffers: &[] },
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(crate::source_scene::SCENE_FORMAT.into())] }),
+            primitive: Default::default(), depth_stencil: None,
+            multisample: wgpu::MultisampleState { count, ..Default::default() },
+            multiview_mask: None, cache: None,
+        });
+        assert_eq!(scene.depth_ref(),fixed.depth_ref());
+        assert_eq!(scene.aa().same_raw(fixed.aa()),count==1);
+        assert!(fixed.aa().prepare_samples(d,4).unwrap().is_none());
+        let next = 5-count;
+        let new = scene.aa().prepare_samples(d,next).unwrap().unwrap();
+        scene.aa_mut().publish_samples(new,next);
+        assert_eq!(scene.aa().samples(),next);
+        assert_eq!(fixed.aa().samples(),1);
+        assert_eq!(scene.depth_ref(),fixed.depth_ref());
+    }
+    assert!(ready(check.pop()).is_none());
 }
 
 pub(crate) const FENCE_SHADOW:&str="@fragment fn fs_fence_shadow(i:Out){let k=material.kind.x;if(k==4u&&textureSample(picture,picture_sampler,i.uv).a<.5){discard;}}";

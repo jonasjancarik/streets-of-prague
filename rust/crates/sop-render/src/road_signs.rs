@@ -464,7 +464,7 @@ impl Renderer {
         let attributes =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
         let pipeline = |count| {
-            crate::sun_shadows::Pipeline::new(
+            crate::sun_shadows::Pipeline::with_reflection(
                 &self.device,
                 &wgpu::RenderPipelineDescriptor {
                     label: Some("Source standing signs and same rigid shadows"),
@@ -518,7 +518,7 @@ impl Renderer {
             models,
             model_bind,
             material,
-            pipelines: [pipeline(samples), pipeline(1).fixed_samples()],
+            pipelines: pipeline(samples),
             pages: Vec::with_capacity(PAGES),
             actors: Vec::with_capacity(ACTORS),
             traffic: None,

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R724 Reuse identical shadow passes for signs and Charles Bridge reflections (16 Dec 2026)
+
+Sun depth resets multisampling. Sign, arch and both statue cull variants now share that depth handle with their single-sample reflection slot. At 1× those slots and both bridge stone sides also reuse the corresponding colour handle, retaining independent live AA ownership. Four fewer pipeline creations at 4× and ten fewer at 1× across those families. No measured latency claim.
+
+11 renderer checks and the separate DX12 FXC test passed, including live sample changes in both directions. Strict native and shared checks passed. Actual bridge, signs, recovery and matched timings outstanding.
+
 ## R723 Drive service LEDs and light pools from one animation clock (16 Dec 2026)
 
 Source main.ts uses time.value for both beacons.draw and lamps.update. Native now uses the same elapsed picture time as streaks and wind, independent of civil time changes. One shared strobe and reach table drives all four services and both sides of each lamp. No changes to timetables, weather forecasts or movement.

@@ -479,15 +479,14 @@ impl crate::charles_programs::Compiler {
                     cache: None,
                 })
         });
-        Ok(Programs { layout,
-            setts_pipeline,
-            pipelines: [
-                [
-                    pipeline(self.samples, false),
-                    pipeline(self.samples, true),
-                ],
-                [crate::antialiasing::fixed(pipeline(1, false)), crate::antialiasing::fixed(pipeline(1, true))],
-            ],
+        let scene = [pipeline(self.samples, false), pipeline(self.samples, true)];
+        let mirror = if self.samples == 1 {
+            scene.clone()
+        } else {
+            [pipeline(1, false), pipeline(1, true)]
+        };
+        Ok(Programs { layout, setts_pipeline,
+            pipelines: [scene, mirror.map(crate::antialiasing::fixed)],
         })
     }
 }

@@ -371,7 +371,7 @@ impl Renderer {
             let attrs =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
             let pipeline = |count| {
-                crate::sun_shadows::Pipeline::new(
+                crate::sun_shadows::Pipeline::with_reflection(
                     &self.device,
                     &wgpu::RenderPipelineDescriptor {
                         label: Some("Charles double side Standard and sun depth"),
@@ -416,7 +416,7 @@ impl Renderer {
                     },
                 )
             };
-            let pipelines = [pipeline(samples), pipeline(1).fixed_samples()];
+            let pipelines = pipeline(samples);
             Ok(Ready {
                 source: Arc::downgrade(source),
                 asset: source.identity(),

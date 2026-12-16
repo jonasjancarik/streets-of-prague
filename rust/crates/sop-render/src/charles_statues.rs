@@ -534,7 +534,7 @@ impl crate::charles_programs::Compiler {
         let attrs =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
         let pipeline = |count, cull| {
-            crate::sun_shadows::Pipeline::new(
+            crate::sun_shadows::Pipeline::with_reflection(
                 &self.device,
                 &wgpu::RenderPipelineDescriptor {
                     label: Some("Charles statues double side Standard and sun depth"),
@@ -580,11 +580,8 @@ impl crate::charles_programs::Compiler {
             )
         };
         let pipelines = [
-            [
-                pipeline(self.samples, Some(wgpu::Face::Back)),
-                pipeline(1, Some(wgpu::Face::Back)).fixed_samples(),
-            ],
-            [pipeline(self.samples, None), pipeline(1, None).fixed_samples()],
+            pipeline(self.samples, Some(wgpu::Face::Back)),
+            pipeline(self.samples, None),
         ];
         Ok(Programs { layout, empty_layout,
             pipelines,
