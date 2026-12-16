@@ -24,7 +24,7 @@ struct City<'a> {
 }
 impl Habitat for City<'_> {
     fn ground(&self, p: DVec2) -> f64 {
-        self.world.ground(p.x, p.y)
+        sop_core::support::guess(&self.world, p.x, p.y).1
     }
     fn water(&self, p: DVec2) -> bool {
         self.world.water_at(p.x, p.y) == Some(true)

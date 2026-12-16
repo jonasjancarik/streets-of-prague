@@ -496,11 +496,7 @@ impl State {
                 if !ground.ready(h.point[0], h.point[1]) {
                     continue;
                 }
-                let height = if h.bridge {
-                    ground.height(h.point[0], h.point[1])
-                } else {
-                    ground.terrain_height(h.point[0], h.point[1])
-                };
+                let height = sop_world::traffic_signs::post::signal_height(ground, h.point, h.bridge);
                 if !height.is_finite() {
                     continue;
                 }
@@ -526,11 +522,7 @@ impl State {
                 self.dirty = true;
                 continue;
             }
-            let current_height = if h.bridge {
-                ground.height(h.point[0], h.point[1])
-            } else {
-                ground.terrain_height(h.point[0], h.point[1])
-            };
+            let current_height = sop_world::traffic_signs::post::signal_height(ground, h.point, h.bridge);
             // A changed/retired CPU surface invalidates the cached placement;
             // never display a remembered finite matrix over unavailable data.
             if !current_height.is_finite() || current_height != root[3][1] {

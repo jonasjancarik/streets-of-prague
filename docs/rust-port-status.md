@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R882 Select Source surfaces for signal posts and street wildlife (16 Dec 2026)
+
+Shared bridge selection now drives both standing signal bodies and refreshed heads. Ordinary heads stay on terrain. Native birds and terrace placements follow the untracked surface rule. Strict native and wasm checks plus native and world test code passed with inherited test warnings. Repeat deck, flyover, water and streaming journeys before relying on earlier placement evidence.
+
 ## R881 Sample the camera shake pair before choosing a crash angle (16 Dec 2026)
 
 Live shake and crash angles now share a launch-randomized camera stream independent of the seeded city. Draw the Source x/z pair on every advancing picture before crash angle selection, including zero-amplitude frames. Retained pictures reuse their pair and scripted pictures retain deterministic generation. Overhead application stays after unshaken scene extraction. Native strict and test compilation passed. Recheck crash choices, camera transitions and retained frames.

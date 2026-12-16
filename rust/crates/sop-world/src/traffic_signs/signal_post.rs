@@ -2,6 +2,16 @@
 //! authoritative body belongs to the existing sign-post transaction.
 use super::*;
 
+/// Source main.ts only allows bridge heads to select an elevated surface.
+/// Use the same rule for the standing collider and every visual refresh.
+pub fn signal_height(ground: &impl sop_core::play::Ground, [x, y]: [f64; 2], bridge: bool) -> f64 {
+    if bridge {
+        sop_core::support::guess(ground, x, y).1
+    } else {
+        ground.terrain_height(x, y)
+    }
+}
+
 impl Post {
     pub fn signal_id(&self) -> Option<u32> {
         match self.key.part {
@@ -39,11 +49,7 @@ impl Post {
             x >= b[0] && y >= b[1] && x < b[2] && y < b[3],
             "signal pole world bounds"
         );
-        let z = if bridge {
-            world.ground(x, y)
-        } else {
-            sop_core::play::Ground::terrain_height(world.as_ref(), x, y)
-        };
+        let z = signal_height(world.as_ref(), [x, y], bridge);
         ensure!(z.is_finite(), "signal pole ground");
         let root = [x, z, -y];
         let result = Arc::new(Self {

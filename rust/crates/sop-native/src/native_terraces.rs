@@ -33,7 +33,7 @@ impl Site for GroundView<'_> {
             && self.water_at(x, y) != Some(true)
     }
     fn ground(&self, x: f64, y: f64) -> f64 {
-        GroundView::ground(self, x, y)
+        sop_core::support::guess(self, x, y).1
     }
 }
 impl App {

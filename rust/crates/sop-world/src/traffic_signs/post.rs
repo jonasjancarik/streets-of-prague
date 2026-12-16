@@ -128,7 +128,7 @@ fn spec(receipt: &Prepared, part: Part) -> Result<Spec<'_>> {
 mod stop;
 #[path = "signal_post.rs"]
 mod signal;
-pub use signal::SignalPole;
+pub use signal::{SignalPole, signal_height};
 impl Post {
     pub fn selected_legs(receipt: &Prepared, part: Part) -> Result<([[f64; 3]; 2], usize)> {
         let s = spec(receipt, part)?;
