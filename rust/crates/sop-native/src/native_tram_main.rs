@@ -71,12 +71,36 @@ impl Work {
     }
 }
 struct BoardFrame {
+    input: Controls,
     real_dt: f64,
     coming: bool,
     movement: f64,
     held: bool,
     search: Option<native_buses::waiting::Search>,
 }
+// Transfer the one-shot edge to the admitted Source frame. A later
+// key or touch while waiting for roads belongs to the next frame.
+fn sample_controls(live: &mut Controls) -> Controls {
+    let sampled = *live;
+    live.jump = false;
+    sampled
+}
+
+#[test]
+fn waiting_keeps_sampled_controls_and_the_next_jump_separate() {
+    let mut live = Controls { jump: true, run: true, throttle: 1., ..Default::default() };
+    let mut frame = sample_controls(&mut live);
+    assert!(!live.jump && live.run);
+    live.run = false;
+    live.throttle = -1.;
+    live.jump = true;
+    assert!(frame.run && frame.jump && frame.throttle == 1.);
+    frame.jump = false;
+    let next = sample_controls(&mut live);
+    assert!(next.jump && !next.run && next.throttle == -1.);
+    assert!(!sample_controls(&mut live).jump && !frame.jump);
+}
+
 struct TransitFrame {
     weather_dt: f64,
     steps: sop_core::trams::WorldSteps,
@@ -532,6 +556,7 @@ impl App {
                         self.input.handbrake, self.keys.contains(&KeyCode::Space)||self.street_touch.waiting(), self.game.walker.flight.is_some(),
                     ),
                     search: self.bus_board_frame(dt, board_at, eligible && !tram)?,
+                    input: sample_controls(&mut self.input),
                 }
             };
             if let Some(search) = &mut sample.search {
@@ -547,26 +572,27 @@ impl App {
                 }
                 sample.search = None;
             }
-            let BoardFrame { real_dt, coming, movement, held, .. } = sample;
+            let BoardFrame { real_dt, coming, movement, held, mut input, .. } = sample;
             let dt = if self.game.paused { 0. } else { real_dt };
             let mut ahead=crate::streaming::PassengerAhead::default();
-            let taxi_scale=self.taxi_frame(dt,&mut ahead)?;
+            let taxi_scale=self.taxi_frame(dt,input.run,&mut ahead)?;
             if self.taxi.preparing(){
                 self.tram_service.sampled = Some(sample);
                 self.tram_service.hold=Some("taxi_spawn_support");
                 return Ok(false);
             }
+            if self.taxi.riding() { input.jump = false; }
             let stream=self.streaming.as_ref().unwrap();
             let world=GroundView::new(&self.mvp.as_ref().unwrap().world,Some(stream));
             let tram_steps=if let Some(owner)=self.tram_service.owner.as_mut(){
             owner.frame_steps(
                 real_dt,
                 self.game.paused,
-                self.input.run,
+                input.run,
                 &mut |p| Ok(ahead.probe(&stream.coverage,p,||world.ready(p[0],p[1])).unwrap_or(false)),
             )?
             }else{sop_core::trams::WorldSteps::new(real_dt,1.,self.game.paused)?};
-            let bus_steps=self.bus_begin_frame(real_dt,&mut ahead)?;
+            let bus_steps=self.bus_begin_frame(real_dt,input.run,&mut ahead)?;
             self.streaming.as_mut().unwrap().passenger_path(ahead);
             let tram_eta = self.tram_service.owner.as_ref()
                 .and_then(|o| o.board.selected().map(|_| o.board.mine));
@@ -588,8 +614,8 @@ impl App {
             } else {
                 sop_core::trams::WorldSteps::new(real_dt, self.tram_service.wait_scale, self.game.paused)?
             };
-            let steps=self.funicular_frame_steps(real_dt,steps)?;
-            let steps=self.ferry_frame_steps(real_dt,steps)?;
+            let steps=self.funicular_frame_steps(real_dt,input.run,steps)?;
+            let steps=self.ferry_frame_steps(real_dt,input.run,steps)?;
             // main.ts samples CrashCam after choosing the ride scale. Advance
             // only on admission, once across all retained city continuations.
             let weather_dt = steps.real_dt * steps.scale;
@@ -604,7 +630,7 @@ impl App {
                 weather_dt,
                 steps,
                 next: 0,
-                input: self.input,
+                input,
             });
         }
         if self.game.paused
@@ -652,7 +678,6 @@ impl App {
                 Ok(true) => {
                     frame.next += 1;
                     frame.input.jump = false;
-                    self.input.jump = false;
                     self.tram_service.completed_world_steps += 1;
                     self.tram_service.completed_world_time += frame.steps.dt;
                 }

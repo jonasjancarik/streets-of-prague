@@ -260,7 +260,7 @@ impl State {
     }
     pub fn commit_takeover(&mut self,drive:sop_core::trams::manual::Drive,start:f64)->Result<()>{
         let id=self.ride.vehicle.context("actual tram takeover ride")?;self.service.takeover(id,drive,start)?;
-        self.ride.destination=None;self.ride.scale=1.;self.pid.leave();self.takeovers+=1;Ok(())
+        self.ride.destination=None;self.ride.scale=1.;self.ride.waiting=false;self.pid.leave();self.takeovers+=1;Ok(())
     }
     pub fn key(&self, id: TramId) -> Option<Key> {
         self.service
@@ -450,7 +450,7 @@ impl State {
         ensure!(self.real_frames < u64::MAX, "tram real frame sequence");
         let dt = if held { 0. } else { real_dt };
         let mut ride = self.ride;
-        let scale = if self.driving(){ride.scale=1.;1.}else if self.active() {
+        let scale = if self.active() {
             ride.speed_up(&self.service, dt, fast, loaded)?
         } else {
             1.

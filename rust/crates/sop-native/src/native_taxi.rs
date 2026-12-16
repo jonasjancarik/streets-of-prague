@@ -689,7 +689,7 @@ impl App {
         Ok(())
     }
     // Exactly once before a new transit frame, never on a retained physics step.
-    pub(super) fn taxi_frame(&mut self, dt: f64, ahead:&mut crate::streaming::PassengerAhead) -> Result<Option<f64>> {
+    pub(super) fn taxi_frame(&mut self, dt: f64, fast: bool, ahead:&mut crate::streaming::PassengerAhead) -> Result<Option<f64>> {
         if dt <= 0. {
             return Ok(None);
         }
@@ -830,7 +830,7 @@ impl App {
             }
             return Ok(None);
         }
-        let want = self.input.run || self.taxi.dest.is_some() && (!order.final_stop || left > 200.);
+        let want = fast || self.taxi.dest.is_some() && (!order.final_stop || left > 200.);
         let stream = self.streaming.as_ref().unwrap();
         let world = GroundView::new(&self.mvp.as_ref().unwrap().world, Some(stream));
         self.taxi.loading = false;

@@ -289,7 +289,7 @@ impl App {
             );
             self.tram_service.wait_scale = scale;
             self.tram_service.waiting_for_tram = false;
-            self.taxi_frame(dt, &mut crate::streaming::PassengerAhead::default())?;
+            self.taxi_frame(dt, false, &mut crate::streaming::PassengerAhead::default())?;
             self.update_weather_conditions(dt * scale, dt)?;
             self.weather.borrow_mut().advance(dt)?;
         }

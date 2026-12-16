@@ -3813,6 +3813,9 @@ impl App {
             } else {
                 (self.tick_world_step(dt)?,dt.min(0.05))
             };
+            // The transit path already moves the edge into BoardFrame at
+            // sampling. Only a completed direct step consumes it here.
+            if done { self.input.jump = false; }
             if done && !self.game.paused { self.finish_spatial_frame(real_dt)?; }
             // Includes the clock change made by Metro.update before the
             // Source HUD calls ticketLeft. Held world prefixes do not expire it.
@@ -11324,7 +11327,6 @@ impl App {
                         }
                         Ok(_) => {}
                     }
-                    self.input.jump = false;
                     self.maybe_autosave();
                     let phase_at=Instant::now();self.refresh(dt);refresh_wall+=phase_at.elapsed();
                     let phase_at=Instant::now();self.update_audio_frame(dt);audio_wall+=phase_at.elapsed();
@@ -11790,7 +11792,6 @@ impl App {
                         if let Err(e) = self.tick_game(dt) {
                             error = Some(format!("{e:#}"));
                         }
-                        self.input.jump = false;
                         audio_dt = Some(dt);
                     } else {
                         error = Some("streamed ground is preparing".into());
@@ -13344,12 +13345,10 @@ impl ApplicationHandler<Event> for App {
                         .as_ref()
                         .is_none_or(|s| s.can_tick_with_options(&self.game, self.play_options()))
                     && self.mvp.is_some()
+                    && let Err(e) = self.tick_game(dt)
                 {
-                    if let Err(e) = self.tick_game(dt) {
-                        self.fail(event_loop, format!("native player step: {e:#}"));
-                        return;
-                    }
-                    self.input.jump = false;
+                    self.fail(event_loop, format!("native player step: {e:#}"));
+                    return;
                 }
                 sample.simulation_ms = elapsed(sim_clock);
                 self.maybe_autosave();

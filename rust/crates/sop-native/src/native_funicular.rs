@@ -400,6 +400,7 @@ impl App {
     pub(super) fn funicular_frame_steps(
         &mut self,
         dt: f64,
+        fast: bool,
         steps: sop_core::trams::WorldSteps,
     ) -> Result<sop_core::trams::WorldSteps> {
         if !self.funicular.active() {
@@ -410,7 +411,7 @@ impl App {
             "one actual active ride authority"
         );
         let real = if self.game.paused { 0. } else { dt };
-        let scale = self.funicular.owner.speed_up(real, self.input.run);
+        let scale = self.funicular.owner.speed_up(real, fast);
         sop_core::trams::WorldSteps::new(dt, scale, self.game.paused).map_err(Into::into)
     }
     pub(super) fn finish_funicular_frame(&mut self) -> Result<()> {

@@ -500,6 +500,7 @@ impl App {
     pub(super) fn bus_begin_frame(
         &mut self,
         real_dt: f64,
+        fast: bool,
         ahead:&mut crate::streaming::PassengerAhead,
     ) -> Result<Option<sop_core::trams::WorldSteps>> {
         let dt = if self.game.paused { 0. } else { real_dt };
@@ -539,7 +540,7 @@ impl App {
             return Ok(None);
         }
         let scale = owner.ride.speed_up(
-            traffic.core_traffic(), dt, self.input.run,
+            traffic.core_traffic(), dt, fast,
             &mut |x, y| ahead.probe(&stream.coverage,[x,y],||world.ready(x,y)).unwrap_or(false),
         )?;
         Ok(Some(sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused)?))

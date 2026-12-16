@@ -162,9 +162,7 @@ impl App {
         // from observing its real resources and releasing its own wait.
         if self.retained_r2_frame() {
             self.physics.realtime_steps(elapsed, true)?;
-            if !lifecycle_held && self.tick_game(native_physics_main::DT)? {
-                self.input.jump = false;
-            }
+            if !lifecycle_held { self.tick_game(native_physics_main::DT)?; }
             return Ok(());
         }
         // Metro.update consumes real frame time. Feeding the street clock
@@ -194,7 +192,6 @@ impl App {
                 self.physics.discard_planned(count - i);
                 break;
             }
-            self.input.jump = false;
         }
         Ok(())
     }

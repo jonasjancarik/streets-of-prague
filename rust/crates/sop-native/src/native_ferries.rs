@@ -558,6 +558,7 @@ impl App {
     pub(super) fn ferry_frame_steps(
         &mut self,
         dt: f64,
+        fast: bool,
         steps: sop_core::trams::WorldSteps,
     ) -> Result<sop_core::trams::WorldSteps> {
         if !self.ferries.active() {
@@ -573,7 +574,7 @@ impl App {
             .owner
             .as_mut()
             .unwrap()
-            .speed_up(real, self.input.run)
+            .speed_up(real, fast)
             .map_err(|e| anyhow::anyhow!("ferry fast ride: {e:?}"))?;
         sop_core::trams::WorldSteps::new(dt, scale, self.game.paused).map_err(Into::into)
     }

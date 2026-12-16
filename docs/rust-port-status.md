@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R825 Keep sampled travel controls through retained Source frames (16 Dec 2026)
+
+Integrated the original input sample across road lookup, taxi preparation and fixed-step continuations. All five fast ride decisions see the sampled run control. A jump belongs to the sampled frame once and a later press survives into the next sample. Direct steps consume it on completion. Manual tram control cancels passenger loading and speed-up. Native and wasm strict checks plus core/native test code passed. Recheck input and hold evidence with live keyboard, touch and pad across support, focus and takeover.
+
 ## R824 Integrate wet quay and weir mirrors and simplified water shading (16 Dec 2026)
 
 Implemented the Source effects-off mottling, sky and lamp response on quiet and open water. Solid bank layers retain draw order and geometry, binding the actual target ground mirror through their own MSAA pipeline. Added puddle ripples, slant sheen, street snow tint, excavation handling and linear exposure-correct shoreline shade. Status observes renderer readiness. Five targeted CPU checks including both assembled shaders, depth entry points, seasonal material and land validation passed with strict native and wasm plus native/render test compilation. Recheck cutaways, lamps, water settings, weather and all AA and recovery paths before using prior evidence.

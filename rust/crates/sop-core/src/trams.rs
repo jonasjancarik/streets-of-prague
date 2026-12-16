@@ -1424,6 +1424,11 @@ impl Ride {
             return Err(NetworkError::Invalid("tram ride real frame"));
         }
         let v = self.actual(service)?;
+        if v.manual.is_some() {
+            self.waiting = false;
+            self.scale = 1.;
+            return Ok(self.scale);
+        }
         let want = hold
             || self.destination.is_some()
                 && !self.arrived(service)?
