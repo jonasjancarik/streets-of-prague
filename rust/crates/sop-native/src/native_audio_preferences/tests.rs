@@ -871,3 +871,29 @@ fn real_storage_faults_are_independent_and_parameter_effect_survives_failed_writ
     assert!(s.diagnostics().read_failures >= 4);
     assert_eq!(std::fs::read(blocked).unwrap(), b"original");
 }
+
+#[test]
+fn language_and_camera_launch_overrides_leave_the_profile_untouched() {
+    use preferences::Lang;
+    use sop_core::play::View;
+    let host = LoadContext { host_language: "cs-CZ", ..context() };
+    let p = Session::from_store(Store::default(), ProfileMode::Ready, None, false, host);
+    assert_eq!(p.startup_language(), Lang::Cs);
+    let mut store = Store::default();
+    store.map.insert("lang".into(), "en".into());
+    store.map.insert("playerView".into(), "overhead".into());
+    for (tps, expected) in [(true, View::Third), (false, View::Eye)] {
+        let start = LoadContext {
+            lang_query: Some("cs"),
+            view_flags: ViewFlags { tps, fps: true, vr: false },
+            ..context()
+        };
+        let session = Session::from_store(store, ProfileMode::Ready, None, false, start);
+        assert_eq!(session.startup_view(), Some(expected));
+        assert_eq!(session.startup_language(), Lang::Cs);
+        store = session.store.inner;
+    }
+    let restored = loaded(store);
+    assert_eq!(restored.startup_language(), Lang::En);
+    assert_eq!(restored.startup_view(), Some(View::Overhead));
+}

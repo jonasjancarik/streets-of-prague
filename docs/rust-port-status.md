@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R860 Honor host display language and explicit startup view (16 Dec 2026)
+
+Launch preferences now choose --lang before storage before Windows UI language, macOS preferred language or Unix message locale. The host consumes the same resolved choice across menus. --tps and --fps precede stored view without editing the profile. Native TPV remains the default. Reuses locked Windows and Apple bindings. Windows native and Wasm checks passed, macOS and Linux compilation, locale behavior, camera and profile checks remain open.
+
 ## R859 Start native games with Source weather and calendar choices (16 Dec 2026)
 
 Native Source starts draw an independent automatic forecast instead of fixed clear seed 11. Clear remains the unlinked start-screen selection. Integrated --date, --season, --time, --day, --night, --weather and --money through direct and held new games, timetable constructors, saved-game precedence and parking. Night parking now follows the sampled world setting through tile turnover. Sunday time overflow wraps to the valid weekly interval. Recheck earlier deterministic startup, weather, schedule and parking evidence. No gameplay qualification.

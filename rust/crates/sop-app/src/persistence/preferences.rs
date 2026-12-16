@@ -302,11 +302,10 @@ impl Preferences {
     pub fn handling(&self) -> Handling {
         Handling::Physical
     }
-    /// Source initialView for a Rust host start: only an explicitly stored camera
-    /// replaces the host's TPV default; an imported VR intent keeps TPV. Query
-    /// flags are applied by the host's own options, not reinterpreted here.
+    /// Source initialView applies a launch override before stored choices.
+    /// The host keeps its default for missing, edited or unsupported views.
     pub fn startup_view(&self) -> Option<View> {
-        (self.view_origin == ViewOrigin::Stored)
+        matches!(self.view_origin, ViewOrigin::Stored | ViewOrigin::Query)
             .then(|| self.view.native_view())
             .flatten()
     }

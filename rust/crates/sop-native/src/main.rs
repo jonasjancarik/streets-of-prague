@@ -21,6 +21,7 @@ mod audio;
 mod benchmark;
 mod civil_time;
 mod native_launch;
+mod native_locale;
 mod lighting;
 mod native_ambience;
 mod native_built_up;
@@ -431,6 +432,15 @@ use winit::{
 struct Options {
     #[command(flatten)]
     launch: native_launch::Launch,
+    /// Source language override for this launch (cs or en).
+    #[arg(long)]
+    lang: Option<String>,
+    /// Source third-person camera override. Takes precedence over --fps.
+    #[arg(long)]
+    tps: bool,
+    /// Source first-person camera override.
+    #[arg(long)]
+    fps: bool,
     /// Source ?touch. Show touch controls from launch, also usable with the mouse.
     #[arg(long)]
     touch: bool,
@@ -14312,9 +14322,13 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         options.save_dir.as_deref(),
         options.mute,
         sop_app::persistence::preferences::LoadContext {
-            lang_query: None,
-            host_language: "en",
-            view_flags: Default::default(),
+            lang_query: options.lang.as_deref(),
+            host_language: &native_locale::display_language(),
+            view_flags: sop_app::persistence::preferences::ViewFlags {
+                vr: false,
+                tps: options.tps,
+                fps: options.fps,
+            },
         },
     );
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
@@ -14618,7 +14632,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         ready_ms: None,
         frame_times: Vec::new(),
     };
-    let language = native_pause_menu::language::read(app.audio_preferences.radio_store());
+    let language = app.audio_preferences.startup_language();
     app.pause_menu.set_language(language);
     app.saved_games.set_language(language);
     app.audio_settings.set_language(language);
@@ -14629,7 +14643,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         app.settings_panel.expose_touch_drive(app.audio_preferences.touch_stick());
     }
     app.transfer.set_language(language);
-    // Source initialView: an explicitly stored camera choice; otherwise the
+    // Source initialView: an explicit launch or stored camera choice; otherwise the
     // native TPV default remains (ViewOrigin::SourceDefault / imported VR).
     if let Some(view) = app.audio_preferences.startup_view() {
         app.game.view = view;

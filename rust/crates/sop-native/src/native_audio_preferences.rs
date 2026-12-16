@@ -473,8 +473,10 @@ where
         let outcome = self.prefs.edit(PreferenceEdit::View(view), &mut self.store);
         self.persistence(outcome)
     }
-    /// Source initialView for a native start: only an explicitly stored camera
-    /// replaces the native TPV default; an imported VR intent keeps TPV.
+    pub fn startup_language(&self) -> preferences::Lang {
+        self.prefs.lang
+    }
+    /// A launch or profile camera replaces TPV. An imported VR intent keeps TPV.
     pub fn startup_view(&self) -> Option<sop_core::play::View> {
         self.prefs.startup_view()
     }
