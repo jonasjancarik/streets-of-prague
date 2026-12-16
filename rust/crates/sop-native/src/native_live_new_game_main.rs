@@ -107,6 +107,7 @@ impl App {
             Some(native_start_place::draw_entropy()),
             startup_position(&self.options.at, None),
         );
+        place.resolve_locations(self.options.location.resolve(Some(&mvp.world.index))?);
         place.resolve_random(mvp.world.index.bbox_wgs84)?;
         let choice = if place.link().is_some() {
             sop_app::start::Place::Link

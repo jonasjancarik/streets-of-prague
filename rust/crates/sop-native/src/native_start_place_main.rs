@@ -31,7 +31,7 @@ impl App {
     /// The screen's opening place: the link, else a random street (a gate on
     /// the host's own start when places cannot be offered).
     pub(super) fn start_open_place(&self) -> Place {
-        if self.start.place.link().is_some() {
+        if self.start.place.link().is_some() || self.options.location.linked() {
             Place::Link
         } else if self.place_supported() {
             Place::Random

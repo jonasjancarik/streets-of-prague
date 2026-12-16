@@ -116,6 +116,7 @@ mod native_start_screen_main;
 mod native_live_new_game;
 mod native_live_new_game_main;
 mod native_start_place;
+mod native_start_location;
 mod native_start_place_main;
 mod native_character;
 mod native_character_main;
@@ -432,6 +433,8 @@ use winit::{
 struct Options {
     #[command(flatten)]
     launch: native_launch::Launch,
+    #[command(flatten)]
+    location: native_start_location::Location,
     /// Source language override for this launch (cs or en).
     #[arg(long)]
     lang: Option<String>,
@@ -749,6 +752,7 @@ enum Event {
     Loaded(Arc<Scene>),
     LoadedMvp(
         Arc<Mvp>,
+        native_start_location::Targets,
         Vec<audio::Clip>,
         Option<Box<sop_world::tile_job::PreparedTile>>,
         Option<saves::restore::Resume>,
@@ -12359,6 +12363,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::LoadedMvp(
                 mvp,
+                locations,
                 clips,
                 seed,
                 resume,
@@ -12374,6 +12379,7 @@ impl ApplicationHandler<Event> for App {
                 metro_source,
                 street_lamp_source,
             ) => {
+                self.start.place.resolve_locations(locations);
                 self.terraces=terraces;
                 // The new scene cancels unpublished warming. An in-flight CPU
                 // decode keeps its loan. Paid Renderer resources stay owned and
@@ -12494,7 +12500,8 @@ impl ApplicationHandler<Event> for App {
                         Ok(None) => {},
                         Err(error) => {self.fail(event_loop,format!("initial Source references: {error:#}"));return;}
                     }
-                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
+                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target))
+                        .or_else(|| locations.initial(self.start.screen.is_open()));
                     // Source randomStart: where the loader seeded this map (same pure draw).
                     let at = match at {
                         None if resume.is_none() => match self.start.place.resolve_random(mvp.world.index.bbox_wgs84) {
@@ -14136,6 +14143,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let place_entropy = (start_screen_wanted && streamed && !foundation).then(native_start_place::draw_entropy);
     // Without a link the map loads round this launch's random street, as Source does.
     let random_seed = place_entropy.filter(|_| options.at.is_empty());
+    let location = options.location;
     runtime.spawn(async move {
         let result: Result<Event> = async {
             if foundation {
@@ -14158,9 +14166,11 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 } else {
                     None
                 };
-                let start = match (&resume, random_seed) {
+                let locations = location.resolve(launch_index.as_deref())?;
+                let start = match (&resume, locations.initial(start_screen_wanted), random_seed) {
+                    (None, Some(at), _) => at,
                     // The same pure draw the App resolves at LoadedMvp.
-                    (None, Some(entropy)) => {
+                    (None, None, Some(entropy)) => {
                         let index = launch_index.as_ref().context("random launch index")?;
                         native_start_place::random_local(index.bbox_wgs84, entropy)?.map_or(start, |(_, at)| at)
                     }
@@ -14289,6 +14299,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 }
                 Ok(Event::LoadedMvp(
                     Arc::new(mvp),
+                    locations,
                     clips,
                     seed,
                     resume,

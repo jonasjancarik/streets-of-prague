@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R861 Resolve geographic start links and named Prague places (16 Dec 2026)
+
+Native --start=longitude,latitude and --place use the selected map projection and Source ten named sites. The asynchronous loader passes resolved targets to the held menu and startup, with saved-game priority, map selection, country coverage and centre fallback for outside links. A fresh game resolves against its actual map. No position edits to live bodies. Verify all places, linked versus random, country, save Continue and map retargeting.
+
 ## R860 Honor host display language and explicit startup view (16 Dec 2026)
 
 Launch preferences now choose --lang before storage before Windows UI language, macOS preferred language or Unix message locale. The host consumes the same resolved choice across menus. --tps and --fps precede stored view without editing the profile. Native TPV remains the default. Reuses locked Windows and Apple bindings. Windows native and Wasm checks passed, macOS and Linux compilation, locale behavior, camera and profile checks remain open.

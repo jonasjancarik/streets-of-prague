@@ -93,6 +93,7 @@ pub const ROWS: usize = 8;
 pub struct State {
     entropy: Option<u64>,
     link: Option<[f64; 2]>,
+    named: Option<[f64; 2]>,
     random: Option<(RandomStart, [f64; 2])>,
     /// The index had no bounds: random street and map are withdrawn.
     unprojected: bool,
@@ -121,6 +122,12 @@ impl State {
             rows: std::mem::take(&mut self.rows),
             ..Self::default()
         };
+    }
+    pub(super) fn resolve_locations(&mut self, locations: crate::native_start_location::Targets) {
+        self.link = self.link.or(locations.link);
+        // With no link the named testkit location replaces initialStart.
+        // With a link, switching away must use the actual random draw.
+        self.named = locations.named.filter(|_| self.link.is_none());
     }
     /// Whether the screen may offer the random street and the map.
     pub fn offered(&self) -> bool {
@@ -161,7 +168,7 @@ impl State {
     pub fn target(&self, place: Place) -> Option<[f64; 2]> {
         match place {
             Place::Link => self.link,
-            Place::Random => self.random.map(|r| r.1),
+            Place::Random => self.named.or_else(|| self.random.map(|r| r.1)),
             Place::Map => self.spot.as_ref().map(|s| s.point),
             Place::Default => None,
         }
@@ -245,6 +252,7 @@ impl State {
             })),
             "unprojected": self.unprojected,
             "link": self.link,
+            "named": self.named,
             "spot": self.spot,
             "map": self.map,
             "retargets": self.retargets,
