@@ -668,6 +668,37 @@ impl App {
         };
         lights.finish_at(on, street, self.street_lamps.pools.len(), self.street_lamps.glows.len(),
             |_, point| env.terrain(point))?;
+        // Source main.ts builds each service list in order, appending its
+        // controlled car last. Keep this order even at the shared lamp cap.
+        if on>0.005 {
+            use crate::native_vehicle_lights::Bar;
+            let own=self.player_vehicle.city_id().filter(|_|self.game.driving)
+                .and_then(|id|Bar::own(&self.game.car).map(|bar|(id.encoded(),bar)));
+            let time=self.progress.clock.t;
+            let placed=self.street_lamps.pools.len();
+            let mut add=|id,bar|lights.spill(id,bar,time,placed,|point|env.terrain(point));
+            if let Some(owner)=self.police.owner.as_ref(){
+                for chase in owner.cars().iter().filter(|c|!c.calm&&!c.wrecked){
+                    add(chase.vehicle.id().encoded(),Bar::Police)?;
+                }
+            }
+            if let Some((id,Bar::Police))=own{add(id,Bar::Police)?;}
+            if let Some(owner)=self.fire.owner.as_ref(){
+                for rig in owner.rigs().iter().filter(|r|!r.policy.wrecked){
+                    add(rig.vehicle.id().encoded(),Bar::Fire)?;
+                }
+            }
+            if let Some((id,Bar::Fire))=own{add(id,Bar::Fire)?;}
+            if let Some(owner)=self.medical.owner.as_ref(){
+                for rig in owner.rigs().iter().filter(|r|!r.policy.wrecked){
+                    add(rig.vehicle.id().encoded(),Bar::Ambulance)?;
+                }
+            }
+            if let Some((id,Bar::Ambulance))=own{add(id,Bar::Ambulance)?;}
+            if let Some(owner)=self.refuse.owner.as_ref(){
+                for id in owner.lit_ids(){add(id,Bar::Refuse)?;}
+            }
+        }
         self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
         self.update_tram_lights()

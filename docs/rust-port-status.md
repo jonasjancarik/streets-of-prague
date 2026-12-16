@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R721 Cast service roof lights onto the native street (16 Dec 2026)
+
+Native previously drew the roof LEDs without the lamps.ts road pools. Source-order police, fire, ambulance and refuse pairs now follow the same service lists, controlled car switches, flash phases, reach and residual glow. They use the actual pictured body, local road layers, owner exclusion and existing bounded bank after tails and before tram lights. No new actor state or simulation work.
+
+19 native and five renderer checks passed including real vehicle classes, missing identity, deck split, paired retry, clipping and shader validation. Strict native and shared web checks passed. Live service lighting remains unverified. Retired 66 superseded scratch test executables verified against their compiler arguments and source, recovering 0.72 GiB.
+
 ## R720 Sample the road layer independently at each vehicle lamp (16 Dec 2026)
 
 Source lamps.ts compares carZ to terrain at each pool origin. Native now samples the actual front or surviving offset optic and each rear separately before packing. Missing or invalid ground withdraws that body's partial pools and owner indices, marks it pending and permits a complete retry. Body supports, shadow identities and physical state are unchanged.

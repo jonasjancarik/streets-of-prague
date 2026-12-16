@@ -140,6 +140,7 @@ pub struct Status {
     pub parked: usize,
     pub pending: usize,
     pub pools: usize,
+    pub beacon_pools: usize,
     pub glows: usize,
     pub high: usize,
     pub clipped_pools: usize,
@@ -545,8 +546,113 @@ impl State {
         Ok(())
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Bar { Police, Fire, Ambulance, Refuse }
+impl Bar {
+    pub fn own(car: &Car) -> Option<Self> {
+        use sop_core::traffic::CityVehicle;
+        if car.burnt == Some(true) || car.beacon == Some(sop_core::driving::Beacon::Off) {return None;}
+        if CityVehicle::supported_police_body(car) {Some(Self::Police)}
+        else if CityVehicle::supported_fire_body(car) {Some(Self::Fire)}
+        else if CityVehicle::supported_ambulance_body(car) {Some(Self::Ambulance)}
+        else {None}
+    }
+    fn recipe(self) -> (f64,f32) {
+        match self {Self::Police=>(1.4,19.),Self::Fire=>(1.2,24.),Self::Ambulance=>(1.6,18.),Self::Refuse=>(1.,14.)}
+    }
+    pub fn flash(self,time:f64)->[f32;2] {
+        let p=(time*self.recipe().0)%1.;
+        let on=|q:f64| f32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);
+        [on(p),on(p-0.5)]
+    }
+}
+
+impl State {
+    // lamps.ts flashing follows all tail lights, including when a loose car's
+    // own headlamps are off. Match only a car in this accepted picture.
+    pub fn spill(&mut self, id:u64, bar:Bar, time:f64, static_count:usize,
+        mut terrain:impl FnMut([f64;2])->Option<f64>) -> Result<()> {
+        ensure!(static_count<=MAX_POOLS && time.is_finite(),"service light frame");
+        let Ok(i)=self.ids.binary_search_by_key(&id,|&ordinal|match self.bodies[usize::from(ordinal)].key {
+            Key::Original=>2,Key::City(key)=>key.encoded()
+        }) else {return Ok(())};
+        let ordinal=self.ids[i];
+        let b=&self.bodies[usize::from(ordinal)];
+        if b.key==Key::Original {return Ok(())}
+        let room=MAX_POOLS-static_count-self.pools.len();
+        let (_,reach)=bar.recipe();
+        let (sin,cos)=b.heading.sin_cos();
+        let mut pair=[None,None];
+        for (i,lit) in bar.flash(time).into_iter().take(room).enumerate() {
+            let side=if i==0 {0.5} else {-0.5};
+            let p=[b.point[0]-sin*side*b.width,b.point[1]+cos*side*b.width];
+            let Some(z)=terrain(p).filter(|z|z.is_finite()) else {self.pending();return Ok(())};
+            let rgb=match (bar,i) {
+                (Bar::Ambulance,0)=>[1.,0.045,0.065],
+                (Bar::Refuse,_)=>[1.,0.55,0.1],
+                _=>[0.12,0.38,1.],
+            };
+            let gain=0.12+1.9*f64::from(lit);
+            pair[i]=Some(Pool{
+                at:[p[0] as f32,-p[1] as f32,b.ground as f32,if b.ground-z>4. {2.}else{0.}],
+                shape:[1.,-0.,reach,reach],
+                colour:[(rgb[0]*gain)as f32,(rgb[1]*gain)as f32,(rgb[2]*gain)as f32,(b.height+0.25)as f32],
+            });
+        }
+        self.status.clipped_pools+=2usize.saturating_sub(room);
+        for pool in pair.into_iter().flatten(){
+            self.status.high+=usize::from(pool.at[3]==2.);
+            self.status.beacon_pools+=1;
+            self.pools.push(pool);self.pool_owners.push(ordinal);
+        }
+        self.status.pools=self.pools.len();
+        Ok(())
+    }
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn service_spill_tracks_real_owner_strobe_sides_and_full_bank() {
+        use sop_core::{vehicle::{self,FourWheelClass::*},driving::Beacon};
+        let budget=sop_core::network::GraphBudget::new(Default::default());
+        let ids=sop_core::city_identity::CityIds::new(&budget,2).unwrap();
+        let lease=ids.allocate().unwrap();
+        let id=lease.id();
+        let mut s=State::new(true).unwrap();
+        for (class,bar,reach,rate,left,right) in [
+            (Police,Bar::Police,19.,1.4,[0.12,0.38,1.],[0.12,0.38,1.]),
+            (Fire,Bar::Fire,24.,1.2,[0.12,0.38,1.],[0.12,0.38,1.]),
+            (Ambulance,Bar::Ambulance,18.,1.6,[1.,0.045,0.065],[0.12,0.38,1.]),
+            (Garbage,Bar::Refuse,14.,1.,[1.,0.55,0.1],[1.,0.55,0.1]),
+        ] {
+            let mut c=Car::from_profile(vehicle::profile(class,None).unwrap(),10.,20.,0.).unwrap();
+            assert!(Bar::own(&c)==(class!=Garbage).then_some(bar));
+            c.beacon=Some(Beacon::Off);assert!(Bar::own(&c).is_none());
+            c.beacon=None;c.burnt=Some(true);assert!(Bar::own(&c).is_none());c.burnt=None;
+            let mut b=body(&c,None,Mode::Loose,false);b.key=Key::City(id);
+            let half=b.width/2.;let height=b.height+0.25;
+            for (phase,gains) in [(0.,[2.02,0.12]),(0.14,[0.12,0.12]),(0.26,[2.02,0.12]),(0.51,[0.12,2.02]),(0.8,[0.12,2.02])] {
+                s.begin();s.push(b).unwrap();s.finish(1.,false,0,0).unwrap();
+                s.spill(ids.allocate().unwrap().id().encoded(),bar,0.,0,|_|panic!()).unwrap();
+                s.spill(id.encoded(),bar,phase/rate,0,|p|(p[1]>20.).then_some(7.)).unwrap();
+                assert_eq!((s.status.pending,s.pools.len()),(1,0));
+                s.spill(id.encoded(),bar,phase/rate,0,|p|Some(if p[1]>20.{7.}else{8.})).unwrap();
+                assert_eq!((s.status.beacon_pools,s.status.high,s.status.pools),(2,1,2));
+                for (i,rgb) in [left,right].into_iter().enumerate(){
+                    let p=&s.pools[i];assert_eq!(s.pool_owner(i).unwrap(),Key::City(id));
+                    assert_eq!(p.at,[10.,-(20.+if i==0{half}else{-half})as f32,12.,if i==0{2.}else{0.}]);
+                    assert_eq!(p.shape,[1.,0.,reach,reach]);
+                    assert_eq!(p.colour[3],height as f32);
+                    assert_eq!(p.colour[..3],rgb.map(|v|(v*gains[i])as f32));
+                }
+            }
+            s.begin();s.push(b).unwrap();s.finish(1.,false,MAX_POOLS-1,0).unwrap();
+            s.spill(id.encoded(),bar,0.,MAX_POOLS-1,|p|{assert!(p[1]>20.);Some(8.)}).unwrap();
+            s.spill(id.encoded(),bar,0.,MAX_POOLS-1,|_|panic!()).unwrap();
+            assert_eq!((s.status.pools,s.status.clipped_pools),(1,3));
+        }
+    }
+
     use super::*;
 
     #[test]

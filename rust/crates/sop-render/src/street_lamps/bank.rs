@@ -799,12 +799,7 @@ impl Renderer {
             "finite vehicle lights"
         );
         ensure!(
-            pools.iter().all(|p| [1., 3.].contains(&p.at[3])
-                && p.shape[2] > 0.
-                && p.shape[2] <= 32.
-                && p.shape[3] > 0.
-                && p.shape[3] <= 8.
-                && p.colour.iter().all(|v| (0. ..=8.).contains(v)))
+            pools.iter().all(vehicle_pool)
                 && glows.iter().all(|g| g.at[3] > 0.
                     && g.at[3] <= 4.
                     && g.colour.iter().all(|v| (0. ..=2.).contains(v))),
@@ -922,6 +917,27 @@ impl Renderer{
 }
 
 pub fn police_searchlight_pool(spot:crate::police_air::Spot)->Result<Pool>{ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite),"Source searchlight actual pose");fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}let out=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,(spot.origin[2]-spot.target[2])as f32]};ensure!(out.at.into_iter().chain(out.shape).chain(out.colour).all(f32::is_finite),"Source searchlight f32");Ok(out)}
+
+fn vehicle_pool(p:&Pool)->bool {
+    let [x,y,length,width]=p.shape;
+    let valid=match p.at[3] {
+        1. | 3. => length>0. && length<=32. && width>0. && width<=8.,
+        0. | 2. => x==1. && y==0. && length==width && [14.,18.,19.,24.].contains(&length)
+            && p.colour[3]>0. && p.colour[..3].iter().all(|v| *v<=2.02),
+        _=>false,
+    };
+    valid && p.colour.iter().all(|v|(0. ..=8.).contains(v))
+}
+
+#[test]
+fn roof_spill_is_radial_and_does_not_expand_beam_limits(){
+    let mut p=Pool{at:[0.,0.,0.,2.],shape:[1.,0.,24.,24.],colour:[0.12,0.38,2.02,2.]};
+    assert!(vehicle_pool(&p));
+    for kind in [1.,3.,4.,8.] {p.at[3]=kind;assert!(!vehicle_pool(&p));}
+    p.at[3]=0.;
+    for shape in [[1.,0.,14.,14.],[1.,0.,18.,18.],[1.,0.,19.,19.]] {p.shape=shape;assert!(vehicle_pool(&p));}
+    for shape in [[1.,0.,24.,14.],[1.,0.,25.,25.],[0.,1.,18.,18.]] {p.shape=shape;assert!(!vehicle_pool(&p));}
+}
 
 fn pool_shader() -> String { format!("{}\n{}",include_str!("pools.wgsl"),include_str!("shadow_cover.wgsl")) }
 
