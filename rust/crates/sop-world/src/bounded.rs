@@ -139,6 +139,9 @@ pub struct World {
     pub structure_triangles: usize,
     pub bounds: [f64; 4],
     cells: Vec<u8>,
+    // Source worker grid before panel contacts and model substitution.
+    // Only tiles where the two masks may differ need a separate bitset.
+    placement: Vec<u64>,
     fence_only:Vec<u64>,
     isolated:crate::tile_grid::reach::Islands,
     base_grid_digest:[u8;32],
@@ -485,6 +488,7 @@ impl World {
             bounds,
             standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
+            placement: Vec::new(),
             fence_only:Vec::new(),
             isolated:Default::default(),
             base_grid_digest:[0;32],
@@ -818,6 +822,40 @@ impl World {
                 let walls = if stroke_walls { tile.metadata.walls.as_slice() } else { &[] };
                 let stats = crate::tile_grid::paint_detail(geo, &mut world.cells, outlines.as_ref(), walls,
                     &tile.metadata.sheds, passages, available, &|| source_cancel.is_some_and(|f| f()))?;
+                if let Some(o) = outlines.as_ref()
+                    && (!tile.metadata.fences.is_empty() || !world.landmarks.replacements.is_empty())
+                {
+                    let words = world.cells.len().div_ceil(64);
+                    let spare = available.checked_sub(words * size_of::<u64>())
+                        .context("Source placement grid credit")?;
+                    world.placement.try_reserve_exact(words)?;
+                    ensure!(world.placement.capacity() == words, "Source placement grid allocation");
+                    world.placement.resize(words, 0);
+                    // tiles.ts givesWay affects the visual extrusion, never
+                    // the worker's outlines. Repaint only when a model owns
+                    // cells, using the same walls, sheds and black passages.
+                    let mut original = Vec::new();
+                    let source = if world.landmarks.replacements.is_empty() {
+                        &world.cells
+                    } else {
+                        let scratch = spare.checked_sub(world.cells.len())
+                            .context("Source placement canvas credit")?;
+                        original.try_reserve_exact(world.cells.len())?;
+                        ensure!(original.capacity() == world.cells.len(), "Source placement canvas allocation");
+                        original.resize(world.cells.len(), 0);
+                        let uncut = crate::landmarks::Outcome::default();
+                        let source = crate::tile_grid::Outlines {
+                            tile: o.tile, landmarks: &uncut, sources: o.sources, shelter_rows: o.shelter_rows,
+                        };
+                        crate::tile_grid::paint_detail(geo, &mut original, Some(&source), walls,
+                            &tile.metadata.sheds, passages, scratch, &||source_cancel.is_some_and(|f| f()))?;
+                        &original
+                    };
+                    for (word, group) in world.placement.iter_mut().zip(source.chunks(64)) {
+                        *word = group.iter().enumerate().fold(0, |bits, (i, &v)|
+                            bits | (u64::from(v != 0) << i));
+                    }
+                }
                 if stats.peak > 0 {
                     world.sheds.mask_phase = world.sheds.mask_phase.max(
                         held.checked_add(stats.peak).context("shed mask phase")?);
@@ -1154,7 +1192,7 @@ impl World {
                     .filter(|e| !sop_core::network::no_strolling(&e.hw)));
                 world.isolated = crate::tile_grid::reach::prepare(bounds,
                     streets.map(|e| e.pts.as_slice()),
-                    |i| world.cells[i] == 0 || world.fence_raster_at(i),
+                    |i| !world.placement_at(i),
                     available, &|| source_cancel.is_some_and(|f| f()))?;
             }
             let bores = if let Some(index)=captured_bores.take(){index}else{world.tunnel_index()?};
@@ -1750,9 +1788,25 @@ impl World {
     /// lattice used by the actual f64 ground producer. This does not certify
     /// playable support outside a current tile/collider footprint.
     pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
-    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.isolated.contains(x,y)||self.pristine_base_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
+    pub(crate) fn placement_at(&self, index: usize) -> bool {
+        // Steps stamp 255 after both rasters. Model triangles and legacy
+        // fence strokes stamp 1 and belong only to the contact mask.
+        self.cells[index] == 255 || self.placement.get(index / 64)
+            .map_or_else(|| self.cells[index] != 0, |word| word & (1 << (index % 64)) != 0)
+    }
+    fn placement_blocked(&self, x: f64, y: f64) -> bool {
+        if self.placement.is_empty() {
+            return self.pristine_base_blocked(x,y);
+        }
+        !(x>=self.bounds[0] && y>=self.bounds[1] && x<self.bounds[2] && y<self.bounds[3])
+            || self.base_index(x,y).is_none_or(|i| self.placement_at(i))
+    }
+    pub(crate) fn placement_raw(&self, x: f64, y: f64, furniture: u8) -> u8 {
+        self.tile_cell(x,y,Some(self.placement_blocked(x,y)),true,furniture)
+    }
+    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.isolated.contains(x,y)||self.placement_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
     pub(crate) fn parking_base_blocked(&self, x: f64, y: f64) -> bool {
-        self.isolated.contains(x,y)||self.base_blocked(x, y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))
+        self.isolated.contains(x,y)||self.placement_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))
     }
     pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
     pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
@@ -1786,8 +1840,8 @@ impl World {
     /// tiles.ts grid.at, for readers with no level. Standing sections are
     /// tested separately by Crowd.blocked at the actual radius and height.
     /// Never use this projection for level-aware movement or Rapier contacts.
-    pub fn crowd_grid_at(&self, x: f64, y: f64, base: Option<bool>, furniture: u8) -> u8 {
-        let raw = self.tile_cell(x,y,base,true,furniture);
+    pub fn crowd_grid_at(&self, x: f64, y: f64, furniture: u8) -> u8 {
+        let raw = self.placement_raw(x,y,furniture);
         if raw == 0 || self.levels.is_empty() || self.tiles.len() != 1 {
             return raw;
         }
@@ -2065,7 +2119,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
-            self.cells.capacity(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
+            self.cells.capacity(),self.placement.capacity()*size_of::<u64>(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
             self.passages.retained_bytes(),
             self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
             self.standing_error.as_ref().map_or(0,String::capacity),
@@ -2152,7 +2206,7 @@ fn crowd_decks_use_only_positive_masked_cells() {
 }
 impl sop_core::play::Ground for World {
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
-        Some(self.crowd_grid_at(x,y,None,0))
+        Some(self.crowd_grid_at(x,y,0))
     }
     fn ready_region(&self,bounds:[[f64;2];2])->bool {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R871 Separate Source placement outlines from physical landmark substitutions (16 Dec 2026)
+
+Source placement now retains packed pre-fence coverage where legacy panel strokes or authored models differ. Model tiles repaint complete surveyed outlines with passages under worker credit. Steps remain shared. Parking, street flood and crowd placement consume this view. Neighbor readiness and physical replacement masks remain in force. Added whole-cell baseline comparison. Strict native/wasm and native/world test compilation passed. Repeat old-town and dense parking evidence including seeded arrivals.
+
 ## R870 Restore drawn vehicle order before spray and skid emission (16 Dec 2026)
 
 Native gathers the accepted visible fleet once into paid storage and orders controlled, loose by authentic append, traffic by agent, then police, fire and medical before both tyre effects. Ordered wheel histories and lazy ground lookup preserve real supports. Standalone unbound loose or unmatched traffic retain picture order within their group. Native strict and test code checks passed. Repeat mixed-fleet effects and pressure after stabilization.

@@ -143,7 +143,7 @@ impl<'a> Page<'a> {
             "parking current solid owner"
         );
         Ok(self.contains(point) && (self.furnished(point) || self.pristine.map_or_else(
-            ||self.world.tile_cell(point[0],point[1],None,false,0)!=0,
+            ||self.world.placement_raw(point[0],point[1],0)!=0,
             |p|p.blocked(self.world,point[0],point[1]))))
     }
     pub fn drive(self) -> &'a [RawStreetEdge] {

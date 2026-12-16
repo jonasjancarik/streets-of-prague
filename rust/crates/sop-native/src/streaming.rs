@@ -2728,13 +2728,13 @@ impl Ground for Streaming {
     }
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
         let (id, world)=self.resident_world(x,y)?;
-        let base=match self.landmark_base_cell_in(id,x,y) {
-            landmarks::BaseCell::Unready => return None,
-            landmarks::BaseCell::Unchanged => None,
-            landmarks::BaseCell::Authored(blocked) => Some(blocked),
-        };
+        // Keep the cross-tile readiness barrier. Authored triangle deltas
+        // affect physical contacts, not tiles.ts worker outlines.
+        if matches!(self.landmark_base_cell_in(id,x,y), landmarks::BaseCell::Unready) {
+            return None;
+        }
         let furniture = self.benches.crowd_cell(&self.cache, id, x, y);
-        Some(world.crowd_grid_at(x,y,base,furniture))
+        Some(world.crowd_grid_at(x,y,furniture))
     }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.standing_fence(x,y,radius,up,include)

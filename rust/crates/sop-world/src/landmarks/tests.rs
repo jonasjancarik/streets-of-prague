@@ -409,6 +409,13 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
         .build_r1(index.clone(), Some(sources), Some(catalogue), || false)
         .unwrap();
     let m = &world.tiles[0].metadata;
+    // Substituting models changes authored contacts, never the independent
+    // tiles.ts worker footprints used for flood, parking and crowd placement.
+    assert_eq!(baseline.world.landmark_base_grid().len(), world.landmark_base_grid().len());
+    for cell in 0..world.landmark_base_grid().len() {
+        assert_eq!(baseline.world.placement_at(cell), world.placement_at(cell),
+            "model substitution changed Source placement at {cell}");
+    }
     let mut outside = [0usize; 2];
     let mut inside = [0usize; 2];
     let mut kept_other_rows = 0;
