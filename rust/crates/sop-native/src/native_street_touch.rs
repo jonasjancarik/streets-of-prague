@@ -313,7 +313,7 @@ impl State {
         self.down(Action::HoldWait)
     }
     pub(super) fn horn(&self) -> bool {
-        self.down(Action::Horn)
+        self.down(Action::Horn) || self.down(Action::Bell)
     }
     fn down(&self, a: Action) -> bool {
         self.fingers
@@ -629,6 +629,12 @@ impl App {
         let down = self.street_touch.horn() && self.street_touch.published == self.touch_surface();
         if self.street_touch.horn_sent != down {
             self.street_touch.horn_sent = down;
+            // Bell presses already incremented the actual tram ring in
+            // street_button. An ordinary car press here would clear its
+            // crowd pulse. Both controls release on the last captured up.
+            if down && self.street_touch.down(Action::Bell) {
+                return;
+            }
             if !self.keyboard_keys.contains(&KeyCode::KeyQ) && !self.pad.key_down(KeyCode::KeyQ) {
                 self.horn_input(down);
             }
@@ -1102,6 +1108,24 @@ mod tests {
             }
         }
         assert!(!buttons(s, None, None, false, false, None).jump);
+    }
+    #[test]
+    fn bell_holds_the_shared_horn_until_release_or_surface_loss() {
+        let mut s = ready(Seat::Tram, 1.);
+        for end in [Phase::End, Phase::Cancel] {
+            s.buttons = buttons(s.published, None, None, false, false, None);
+            assert!(s.update(5, Phase::Start, [780., 460.]));
+            assert_eq!(s.pressed(5), Some(Action::Bell));
+            assert!(s.horn());
+            s.update(5, Phase::Move, [890., 410.]);
+            assert!(s.horn());
+            s.update(5, end, [0.; 2]);
+            assert!(!s.horn());
+        }
+        s.update(5, Phase::Start, [780., 460.]);
+        assert!(s.horn());
+        s.sync(None);
+        assert!(!s.horn());
     }
     #[test]
     fn captured_horn_contacts_release_independently_and_cannot_slide_into_exit() {

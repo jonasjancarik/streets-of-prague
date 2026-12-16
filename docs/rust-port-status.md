@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R836 Release held tram bells with touch capture (16 Dec 2026)
+
+Touch bell now holds the cab HUD and crowd pulse until the last release, cancellation or surface loss. The actual tram rings on press, without a second car-horn press. Keyboard and controller ownership survive a concurrent touch release. Added touch capture regression. Strict native and test compilation passed. Retest combined inputs, focus and tram journeys. Separate touch Back on road requires a compliant physical recovery transition.
+
 ## R835 Use Source pixel ownership at half metre boundaries (16 Dec 2026)
 
 Streamed steps, barrier stamps, movement, parking and fence-only queries now reverse the floored Canvas row. Partial southern rows share an origin with landmark triangle masks, partial solids and alias lookups. Native and shared strict checks plus native/world test compilation passed. New deterministic lattice comparison compiled. Existing boundary-sensitive grid, spawn, fence and journey results require recheck.
