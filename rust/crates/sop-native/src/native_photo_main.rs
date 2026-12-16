@@ -27,6 +27,15 @@ impl Surface<'_> {
     pub fn follow(&mut self,subject:Subject,[point,velocity]:[[f64;2];2],dt:f64,
         floor:impl Fn(f64,f64)->Option<f64>,mapped:impl Fn([f64;2])->bool)->Result<(),ZoomError>{
         let epoch=self.epoch;
+        // main.ts still eases height before free overrides camPos. A Photo
+        // drag awaiting its terrain must not pull the last picture off axis.
+        if self.photo.active() && let Some((centre,_))=self.zoom.viewpoint(epoch) {
+            let ground=self.zoom.view_ground(epoch);
+            return self.zoom.advance_scene(epoch,subject,centre,[0.;2],dt,|_,_|ground);
+        }
+        if dt==0. && self.photo.returning(epoch) && self.zoom.viewpoint(epoch).is_some(){
+            return Ok(());
+        }
         *self.missing=None;
         if !self.photo.returning(epoch) {
             return self.zoom.advance_scene(epoch,subject,point,velocity,dt,floor);
@@ -364,6 +373,28 @@ mod controller_tests {
     use crate::native_first_person_settings::{ROWS, WIDTH};
 
     #[test]
+    fn preview_eases_the_gameplay_radius_without_moving_the_free_camera() {
+        for paused in [true,false] {
+            let mut zoom=Zoom::default();
+            zoom.advance_scene(1,Subject::Foot,[0.;2],[0.;2],0.,|_,_|Some(10.)).unwrap();
+            let mut photo=native_photo::State::default();
+            photo.enter(1,zoom.scene_frame().unwrap(),0.,paused).unwrap();
+            photo.orbit(1,0.,60.).unwrap();
+            let shot=photo.frame(1,|_,_|Some(30.)).unwrap().unwrap();
+            zoom.cut_centre(1,[shot.target[0],-shot.target[2]],Some(shot.target[1])).unwrap();
+            let dt=if photo.running_preview(1){0.05}else{0.};
+            let mut missing=None;
+            let mut s=Surface{zoom:&mut zoom,epoch:1,photo:&mut photo,missing:&mut missing};
+            s.follow(Subject::Drive(10.),[[7.,8.],[10.,0.]],dt,|_,_|panic!(),|_|panic!()).unwrap();
+            // Preserve main.ts multiplication order, including rounding.
+            let h=if paused {100.}else{100.+(154.-100.)*(0.05*1.6)};
+            assert_eq!(zoom.viewpoint(1),Some(([0.;2],h)));
+            assert_eq!(zoom.view_ground(1),Some(30.));
+            assert_eq!(photo.frame(1,|_,_|Some(30.)).unwrap().unwrap().eye,shot.eye);
+        }
+    }
+
+    #[test]
     fn photo_returns_from_last_real_target_with_no_lens_shake_or_orbit_height() {
         let mut zoom=Zoom::default();
         let actor=[0.;2];
@@ -386,6 +417,7 @@ mod controller_tests {
         let mut s=Surface{zoom:&mut zoom,epoch:1,photo:&mut photo,missing:&mut missing};
         let motion=[actor,actor];
         assert!(s.follow(Subject::Foot,motion,0.05,|_,_|None,|_|true).is_err());
+        s.follow(Subject::Foot,motion,0.,|_,_|panic!(),|_|panic!()).unwrap();
         assert!((s.missing.unwrap()[0]-0.8*x).abs()<1e-10);
         assert_eq!(s.zoom.viewpoint(1),Some(([x,-neg_y],100.)));
         s.follow(Subject::Foot,motion,0.05,|_,_|Some(10.),|_|true).unwrap();

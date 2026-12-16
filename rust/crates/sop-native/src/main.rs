@@ -9312,6 +9312,9 @@ impl App {
             self.photo.end_return();
         }
         let mapped=|p|self.streaming.as_ref().is_some_and(|s|s.coverage.at(p).is_some());
+        let surface_dt=if self.photo.running_preview(self.scene_epoch) && !self.suspended && !self.occluded {
+            dt.min(0.05)
+        }else{camera_dt};
         let mut surface=native_photo_main::Surface{zoom:&mut self.overhead_zoom,epoch:self.scene_epoch,
             photo:&mut self.photo,missing:&mut self.waiting_view.missing};
         let overhead = if self.metro_trip.trip.is_some() {
@@ -9320,7 +9323,7 @@ impl App {
             let [x,y]=air.point;
             if let Some(h) = native_overhead_zoom::flight_height(&world,x,y) {
                 let subject=Subject::Helicopter{speed:air.speed(),above_ground:air.z-h};
-                surface.follow(subject,[air.point,air.velocity],camera_dt,
+                surface.follow(subject,[air.point,air.velocity],surface_dt,
                     |x,y|native_overhead_zoom::flight_height(&world,x,y),mapped)
             } else { Err(native_overhead_zoom::Error::Camera) }
         } else {
@@ -9353,7 +9356,7 @@ impl App {
                 let follow=native_waiting_view::Follow{subject,point,velocity,target:watching};
                 self.waiting_view.step(&mut self.overhead_zoom,self.scene_epoch,follow,camera_dt,&world,floor)
             }else{
-                surface.follow(subject,[point,velocity],camera_dt,floor,mapped)
+                surface.follow(subject,[point,velocity],surface_dt,floor,mapped)
             }
         };
         self.overhead_zoom_error=overhead.err();

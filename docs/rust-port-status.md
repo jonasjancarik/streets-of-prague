@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R761 Ease the city view radius behind an active Photo preview (16 Dec 2026)
+
+main.ts pauses gameplay through testkit.paused but continues the camera height spring. A running native preview now eases the city radius using the real subject speed and zoom while the free orbit and its accepted terrain stay fixed. Settings pause, occlusion and suspension hold it. Zero-time redraws keep pending return terrain requests. A test initially assumed decimal 104.32 exactly, while Source and Rust both yield 104.32000000000001. Exact Source operation order now passes with 24 related checks. Native and wasm strict passed. Integrated Photo verification remains open.
+
 ## R760 Pan back from the last rendered Photo target (16 Dec 2026)
 
 Source testkit.view0 starts before horizontal shake. main.ts carries free camPos and camGround into the next overhead follow. Native now enters from the accepted spring and returns from the last rendered target even if a newer drag is awaiting terrain. Orbit height stays independent. A missing mapped sample uses the existing camera tile request and preserves the previous picture. A coverage hole cuts the camera to real actor support instead of waiting for a nonexistent tile. One shared test and 16 native checks passed, including incomplete pans, zoom, both Praha metro directions and platform return. Native strict passed. Live long pans, coverage edges, camera easing during Photo pause and export review remain open.

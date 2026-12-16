@@ -347,6 +347,9 @@ impl State {
     }
     pub(super) fn returning(&self,epoch:u32)->bool { self.returning==Some(epoch) }
     pub(super) fn end_return(&mut self) {self.returning=None;}
+    pub(super) fn running_preview(&self,epoch:u32)->bool {
+        self.session.is_some_and(|s|s.epoch==epoch && !s.was.paused)
+    }
     pub fn hide(&mut self, epoch: u32) -> Result<(), Error> {
         let s = self.session(epoch)?;
         s.hidden = !s.hidden;
