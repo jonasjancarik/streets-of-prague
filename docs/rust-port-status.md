@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R808 Restore fare frame ordering and Metro save lifecycle (16 Dec 2026)
+
+Integrated wallet, autosave and PID clocks before fresh surface boarding samples and in Metro. Metro arrival now gates profile capture, supports deferred exit and retains save feedback, modal input and narration after boarding terrain retires. Added footer revision regression coverage. Strict native and Wasm checks passed. Recheck previous save timing and transit HUD evidence with fare boundaries, mid-arrival F5, exit cancellation and station retirement. No runtime qualification.
+
 ## R807 Share projection slices and transfer dense shade and tram worker loans (16 Dec 2026)
 
 Native contact shade now uses cooperative cancellation and continuation across ground indexing, clipping and compaction. Its retained output transfers directly out of the paid worker loan. Each rail and bed can retain up to its own 8 MiB preparation envelope, with a 1 MiB pair target and unchanged geometry and GPU guards. Added bitwise shade comparison, full-ledger publication and two dense layer tests. Strict Windows native check and targeted test code compilation passed. Recheck dense pages, preemption, device reset and camera views. No execution.

@@ -272,6 +272,10 @@ impl App {
         } else {
             dt
         };
+        ensure!(dt.is_finite() && (0. ..=0.05).contains(&dt),"Metro real dt");
+        if dt > 0. {
+            self.begin_passenger_frame(dt)?;
+        }
         let mvp = self.mvp.as_ref().context("Metro actual world absent")?;
         let stream = self
             .streaming
@@ -280,7 +284,7 @@ impl App {
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let result = (|| -> Result<bool> {
             // Main applies the one weather tail after Metro changes the clock.
-            if let Some(station) = self.metro_trip.tick(&mut self.progress, &world, dt)? {
+            if let Some(station) = self.metro_trip.tick_after_wallet(&mut self.progress, &world, dt)? {
                 self.ticket_notice.metro_station(station);
             }
             self.ticket_notice.advance(dt);
@@ -364,6 +368,26 @@ impl App {
             }
         }
     }
+    pub(super) fn metro_save_footer(&self) -> Option<&'static str> {
+        let lang=self.pause_menu.status().language;
+        let cs=lang==sop_app::persistence::preferences::Lang::Cs;
+        let pad=self.pad.using_pad();
+        if self.exit_after_source==Some(self.scene_epoch) {
+            Some(match (cs,pad) {
+                (true,true)=>"Dokončuji uložení - B zrušit odchod",
+                (false,true)=>"Finishing save - B cancel exit",
+                _=>crate::native_game_hud::Save::FinishingExit.label(cs),
+            })
+        } else if self.manual_after_source==Some(self.scene_epoch) {
+            Some(crate::native_game_hud::Save::Queued.label(cs))
+        } else {
+            use crate::native_game_hud::Save;
+            match Save::from_message(&self.saves.message) {
+                status @ (Save::StorageFull|Save::Failed|Save::Saving|Save::Disabled)=>Some(status.label(cs)),
+                _=>None,
+            }
+        }
+    }
     pub(super) fn refresh_metro_picture(&mut self, advance_camera: bool, dt: f64) -> Result<()> {
         if advance_camera
             && self.metro_trip.trip.is_some()
@@ -399,15 +423,6 @@ impl App {
         if gpu.renderer.metro_ride_admission(&p.geometry).is_ok() {
             gpu.renderer
                 .update_metro_ride(&p.geometry, self.metro_trip.frame()?)?;
-        }
-        if self.metro_trip.active()
-            && !self.pause_menu.is_open()
-            && !self.audio_settings.is_open()
-            && !self.first_person_settings.is_open()
-            && !self.saved_games.is_open()
-        {
-            let rows = self.metro_trip.visible_rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad(), (gpu.config.height.saturating_sub(16)/20) as usize)?;
-            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         Ok(())
     }

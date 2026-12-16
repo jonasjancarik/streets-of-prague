@@ -410,7 +410,6 @@ impl App {
             "one actual active ride authority"
         );
         let real = if self.game.paused { 0. } else { dt };
-        self.funicular.pid.update(real);
         let scale = self.funicular.owner.speed_up(real, self.input.run);
         sop_core::trams::WorldSteps::new(dt, scale, self.game.paused).map_err(Into::into)
     }

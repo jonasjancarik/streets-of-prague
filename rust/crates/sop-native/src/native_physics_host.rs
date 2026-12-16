@@ -149,6 +149,13 @@ impl App {
     }
     pub(super) fn advance_r1_frame(&mut self, elapsed: f64) -> Result<()> {
         let lifecycle_held = self.fixed_frame_held();
+        if self.exit_after_source.is_some() && self.metro_trip.arrival.is_some() {
+            // Arrival may still be waiting for its real street, crowd and
+            // collision cohort. Finish that transaction before capturing.
+            self.physics.realtime_steps(elapsed, true)?;
+            if !lifecycle_held { self.tick_metro_trip(0.)?; }
+            return Ok(());
+        }
         // A retained Source phase owns an existing fixed credit. It may be
         // waiting for new support/pictures that temporarily invalidate Scene
         // readiness. Fresh-clock admission must not prevent that same phase

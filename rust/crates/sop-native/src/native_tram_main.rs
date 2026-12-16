@@ -512,6 +512,7 @@ impl App {
                 sample
             } else {
                 let dt = if self.game.paused { 0. } else { real_dt };
+                self.begin_passenger_frame(dt)?;
                 let board_at = [self.game.walker.x, self.game.walker.y];
                 let eligible = crate::native_transit_input::sample_board(
                     &self.game, self.tram_service.active(), self.player_air.active(),
@@ -590,12 +591,6 @@ impl App {
             let steps=self.ferry_frame_steps(real_dt,steps)?;
             #[cfg(feature="rapier-physics")]
             let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps,self.crash_scale)?}else{steps};
-            // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
-            self.progress.wallet.update(steps.real_dt);
-            if let Some(owner)=&mut self.tram_service.owner{owner.begin_real_frame(steps.real_dt)?;}
-            if self.saves.enabled() {
-                self.saves.interval += steps.real_dt;
-            }
             self.tram_service.frame = Some(TransitFrame {
                 steps,
                 next: 0,

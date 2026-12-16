@@ -568,7 +568,6 @@ impl App {
             "one actual active ride authority"
         );
         let real = if self.game.paused { 0. } else { dt };
-        self.ferries.pid.update(real);
         let scale = self
             .ferries
             .owner

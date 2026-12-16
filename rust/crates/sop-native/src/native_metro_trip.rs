@@ -71,6 +71,7 @@ impl Note {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RowKey {
+    footer: Option<&'static str>,
     room:usize,
     progress:u8,
     pad: bool,
@@ -636,7 +637,14 @@ impl State {
         self.rides_begun += 1;
         Ok(())
     }
+    #[cfg(any(target_arch="wasm32",test))]
     pub fn tick(&mut self, progress: &mut Progress, world: &impl Ground, dt: f64) -> Result<Option<&str>> {
+        if !self.active() {return Ok(None);}
+        ensure!(dt.is_finite() && (0. ..=0.05).contains(&dt),"Metro real dt");
+        progress.wallet.update(dt);
+        self.tick_after_wallet(progress,world,dt)
+    }
+    pub(super) fn tick_after_wallet(&mut self, progress: &mut Progress, world: &impl Ground, dt: f64) -> Result<Option<&str>> {
         if !self.active() {
             return Ok(None);
         }
@@ -644,8 +652,6 @@ impl State {
             dt.is_finite() && (0. ..=0.05).contains(&dt),
             "Metro real dt"
         );
-        // Source wallet HUD clock is outside simulate; job/actor/life clocks are not.
-        progress.wallet.update(dt);
         progress.observe_ticket();
         if self.phase == Some(Phase::Ride) {
             let trip = self.trip.as_mut().unwrap();
@@ -774,7 +780,11 @@ impl State {
     pub fn rows(&mut self,lang:Lang,wallet:&Wallet,pad:bool)->Result<&[String]>{
         self.visible_rows(lang,wallet,pad,32)
     }
+    #[cfg(any(target_arch="wasm32",test))]
     pub fn visible_rows(&mut self,lang:Lang,wallet:&Wallet,pad:bool,room:usize)->Result<&[String]>{
+        self.rows_with_status(lang,wallet,pad,room,None)
+    }
+    pub(super) fn rows_with_status(&mut self,lang:Lang,wallet:&Wallet,pad:bool,room:usize,footer:Option<&'static str>)->Result<&[String]>{
         let room=room.clamp(8,32);
         if !self.active() {
             self.rows.clear();
@@ -794,6 +804,7 @@ impl State {
         });
         let percent=self.trip.as_ref().map_or(0,|t| (100.*t.elapsed()/t.total()).clamp(0.,100.) as u8);
         let key = RowKey {
+            footer,
             room,progress:percent,pad,
             phase: self.phase,
             lang,
@@ -990,7 +1001,9 @@ impl State {
             }
         }
         self.rows.push(
-            if pad {
+            if let Some(status)=footer {
+                status
+            } else if pad {
                 if cs { "MENU nabídka" } else { "MENU pause" }
             } else if cs {
                 "P nabídka - F5 uložit"
@@ -1070,6 +1083,11 @@ mod fare_tests {
             }
         }
         let rows=state.visible_rows(Lang::Cs,&progress.wallet,false,16).unwrap().to_vec();
+        let saving=state.rows_with_status(Lang::Cs,&progress.wallet,false,16,Some("Saving")).unwrap().to_vec();
+        assert_eq!(saving.last().unwrap(),"Saving");
+        assert_eq!(state.hit(&rows,0,1),None);
+        assert_eq!(state.hit(&saving,0,1),Some(Hit::Back));
+        assert_eq!(state.visible_rows(Lang::Cs,&progress.wallet,false,16).unwrap(),rows);
         assert_eq!(state.hit(&rows,0,1),Some(Hit::Back));
         for i in 0..5 {assert_eq!(state.hit(&rows,i+2,1),Some(Hit::Fare(i)));}
         let key=state.action(Hit::Fare(1)).unwrap();

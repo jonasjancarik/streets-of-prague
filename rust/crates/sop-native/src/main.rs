@@ -1975,6 +1975,7 @@ impl App {
     // continuation. A paused frame cannot finish any of them until resume.
     fn profile_frame_pending(&self) -> bool {
         self.retained_r2_frame() || self.city_continuation.is_some()
+            || self.metro_trip.arrival.is_some()
             || self.player_air.pending() || self.medical.pending()
             || self.fire.pending() || self.refuse.pending()
     }
@@ -5928,7 +5929,8 @@ impl App {
     // and capture exactly once at the first complete frame in this scene.
     fn manual_save_key(&mut self) {
         if !self.options.scripted && self.saves.enabled() && !self.saves.busy()
-            && self.retained_r2_frame() && !self.fixed_frame_held()
+            && (self.retained_r2_frame() || self.metro_trip.arrival.is_some()) && !self.fixed_frame_held()
+            && self.options.rapier_r1
             && self.started.is_some() && self.player_settled() && !self.player_air.active()
             && !self.start.holds() && !self.exit_requested && self.exit_after_source.is_none()
             && !self.transfer.busy() && !self.transfer.is_open() && self.saved_io.is_none()
@@ -5964,6 +5966,21 @@ impl App {
             self.manual_after_source = None;
             self.begin_manual_save();
         }
+    }
+    // main.ts updates the wallet, captures the five-second slot, then
+    // advances PID, trips and the world. Only a fresh frame owns this edge.
+    fn begin_passenger_frame(&mut self, dt:f64) -> Result<()> {
+        anyhow::ensure!(dt.is_finite() && (0. ..=0.25).contains(&dt),"invalid passenger frame");
+        self.progress.wallet.update(dt);
+        if self.saves.enabled() && dt>0. {
+            self.saves.interval += dt;
+            if self.saves.interval > 5. { self.maybe_autosave(); }
+        }
+        if let Some(owner)=&mut self.tram_service.owner {owner.begin_real_frame(dt)?;}
+        if self.bus_service.owner.is_some() {self.bus_service.pid.update(dt);}
+        if self.ferries.active() {self.ferries.pid.update(dt);}
+        if self.funicular.active() {self.funicular.pid.update(dt);}
+        Ok(())
     }
     fn maybe_autosave(&mut self) {
         self.flush_hidden_save();
@@ -6034,11 +6051,11 @@ impl App {
         // Keep its inputs and resource owners until the ordinary scheduler
         // releases it. Scripted clocks cannot advance from redraw.
         if !self.exit_requested && !self.options.scripted && self.options.rapier_r1
-            && self.retained_r2_frame() && !self.fixed_frame_held()
+            && (self.retained_r2_frame() || self.metro_trip.arrival.is_some()) && !self.fixed_frame_held()
             && self.started.is_some() && self.saves.enabled() && !self.start.holds()
             && !self.options.foundation && !self.transfer.busy() && !self.transfer.is_open()
             && self.saved_io.is_none() && !self.player_air.active()
-            && !self.photo.active() && !self.metro_trip.active() && !self.navigation_map.active()
+            && !self.photo.active() && (!self.metro_trip.active() || self.metro_trip.arrival.is_some()) && !self.navigation_map.active()
             && self.player_settled()
         {
             tracing::info!(epoch=self.scene_epoch, elapsed=self.game.elapsed,
@@ -9288,6 +9305,91 @@ impl App {
         }
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_camera");
+        let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
+        let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
+        let pad_camera = self.pad.using_pad() && self.settings_view_available() && self.first_person_settings.is_open()
+            && self.camera_panel_ready(self.input_focused || self.options.scripted);
+        let pad_photo = pad_camera && self.photo_scene_available();
+        let metro_footer=self.metro_trip.active().then(||self.metro_save_footer()).flatten();
+        // Both views must paint the same modal rows and hit regions, even
+        // after streaming retires the station where the passenger boarded.
+        let modal=self.controls_help.is_open() || self.navigation_map.active() || self.photo.active()
+            || self.transfer.is_open() || self.first_person_settings.is_open() || self.audio_settings.is_open()
+            || settings_now.is_some() || self.saved_games.is_open() || self.weather.borrow().open || self.pause_menu.is_open();
+        macro_rules! paint_modal {
+            ($gpu:ident,$layout:ident) => {{
+                let clock=&self.progress.clock;
+                if self.controls_help.is_open() {
+                    let rows = if self.pad.using_pad() {
+                        self.pad_hints.controls_card(self.controls_help.pad_lines())
+                    } else {
+                        self.controls_help.rows()
+                    };
+                    // The pad card has different glyph positions and actions. A
+                    // pointer takeover must first paint the clickable keyboard rows.
+                    $layout = $gpu.renderer.hud_with_layout(rows, $gpu.config.width, $gpu.config.height)
+                        .filter(|_| !self.pad.using_pad());
+                } else if self.navigation_map.active() {
+                    let rows=self.navigation_map.rows(self.pause_menu.status().language,map_walking,self.pad.using_pad());$layout=$gpu.renderer.hud_with_layout(rows,$gpu.config.width,$gpu.config.height);
+                } else if self.photo.active() {
+                    let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),self.photo_error.as_deref());
+                    $layout=$gpu.renderer.hud_with_layout(rows,$gpu.config.width,$gpu.config.height);
+                } else if self.transfer.is_open() {
+                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(self.transfer.rows(),self.pad.using_pad(),12), $gpu.config.width, $gpu.config.height);
+                } else if self.first_person_settings.is_open() {
+                    let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
+                        prefs: self.audio_preferences.first_person(),
+                        profile: self.audio_preferences.profile_mode(),
+                        last: self.first_person_receipt,
+                        reduced_motion: self.reduced_motion.value,
+                    });
+                    let hints = if pad_camera {
+                        self.pad_hints.controls_card(native_photo_main::camera_pad_rows(rows, self.game.view,
+                            self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs, pad_photo))
+                    } else {
+                        self.pad_hints.panel(rows, self.pad.using_pad(), 8)
+                    };
+                    $layout=$gpu.renderer.hud_with_layout(hints, $gpu.config.width, $gpu.config.height);
+                } else if self.audio_settings.is_open() {
+                    use native_audio_settings::{Output, Snapshot};
+                    let output = if self.audio_error.is_some() {
+                        Output::Error
+                    } else if self.sound.as_ref().is_some_and(|s| !s.output_online()) {
+                        Output::Reconnecting
+                    } else if self.sound.is_some() {
+                        Output::Ready
+                    } else if self.audio_pending.is_some() {
+                        Output::AwaitingGesture
+                    } else {
+                        Output::Loading
+                    };
+                    let rows = self.audio_settings.rows(Snapshot {
+                        prefs: self.audio_preferences.audio(),
+                        effective_on: self.audio_preferences.effective_on(),
+                        output,
+                        profile: self.audio_preferences.profile_mode(),
+                        last: self.audio_preference_receipt,
+                    });
+                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),12), $gpu.config.width, $gpu.config.height);
+                } else if let Some(snapshot) = settings_now {
+                    let rows = self.settings_panel.rows(snapshot);
+                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),0), $gpu.config.width, $gpu.config.height);
+                } else if self.saved_games.is_open() {
+                    self.saved_games.sync_controller(self.pad.using_pad(), saved_snapshot);
+                    let rows = self
+                        .saved_games
+                        .rows(saved_snapshot, self.launched.elapsed());
+                    // This panel renders its own localized device hints. Leave save text intact.
+                    $layout=$gpu.renderer.hud_with_layout(rows, $gpu.config.width, $gpu.config.height);
+                } else if self.weather.borrow().open {
+                    let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);$layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),10),$gpu.config.width,$gpu.config.height);
+                } else if self.pause_menu.is_open() {
+                    let rows = self.pause_menu.rows(pause_snapshot);
+                    $layout=$gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), $gpu.config.width, $gpu.config.height)
+                        .filter(|_| !self.pad.using_pad());
+                }
+            }};
+        }
         let tram_detail=self.render_models();
         let Some(mvp) = &self.mvp else {
             return;
@@ -9302,6 +9404,34 @@ impl App {
         if self.metro_trip.trip.is_some() && !world.ready(self.game.walker.x,self.game.walker.y) {
             let dt=if self.game.paused||self.suspended||self.occluded {0.}else{dt};
             if let Err(e)=self.refresh_metro_picture(true,dt){self.metro_trip.gpu_error=Some(format!("{e:#}"));}
+            let panel=self.pointer_panel();
+            let lang=self.pause_menu.status().language;
+            let gpu=self.gpu.as_mut().unwrap();
+            let mut layout=None;
+            if modal {
+                paint_modal!(gpu,layout);
+            } else {
+                match self.metro_trip.rows_with_status(lang,&self.progress.wallet,self.pad.using_pad(),
+                    (gpu.config.height.saturating_sub(16)/20) as usize,metro_footer) {
+                    Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
+                    Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
+                }
+            }
+            self.pointer.publish(panel,layout);
+            self.pointer.publish_corners(None);
+            self.pointer.job=None;
+            self.pointer.controls=None;
+            self.transit_card=None;
+            self.live_status.language(lang);
+            if self.live_status.begin(self.input_focused && !self.options.scripted
+                && !self.suspended && !self.occluded && !self.exit_requested) {
+                let visible=gpu.renderer.hud_lines().unwrap_or_default();
+                if modal {
+                    self.live_status.panel(panel,false,visible);
+                } else {
+                    self.live_status.transit(&self.metro_trip,None,None,visible);
+                }
+            }
             if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source Metro cutaway proof held");}
             return;
         }
@@ -9768,7 +9898,6 @@ impl App {
                 && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready())
         });
         // Settings rows read the owners' readiness; built only while open.
-        let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_hud");
         let hud_phase = native_cpu_phase("hud_prompt_sky");
@@ -9790,7 +9919,6 @@ impl App {
         let touch_taxi=(touch_foot && self.options.rapier_r2 && self.city_traffic.is_some()
             && (self.options.buses||self.options.trams||self.options.funiculars||self.options.ferries))
             .then(||self.taxi.busy());
-        let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
         let goals=self.road_goals(&world);
         let walker_ring = if let Some(depth_test)=self.picture_detail().ring_depth(self.game.view)
             && bodies.frame.actors[0].visible && self.metro_trip.trip.is_none()
@@ -9804,9 +9932,6 @@ impl App {
             })
         } else { None };
         let ready_goals=goals.map(|g|g.filter(|d|world.ready(d.at[0],-d.at[2])));
-        let pad_camera = self.pad.using_pad() && self.settings_view_available() && self.first_person_settings.is_open()
-            && self.camera_panel_ready(self.input_focused || self.options.scripted);
-        let pad_photo = pad_camera && self.photo_scene_available();
         let mut pointer_layout=None;
         let mut job_card=None;
         let mut street=None;
@@ -10125,77 +10250,11 @@ impl App {
                 gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height)
             };
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
-        } else if self.controls_help.is_open() {
-            let rows = if self.pad.using_pad() {
-                self.pad_hints.controls_card(self.controls_help.pad_lines())
-            } else {
-                self.controls_help.rows()
-            };
-            // The pad card has different glyph positions and actions. A
-            // pointer takeover must first paint the clickable keyboard rows.
-            pointer_layout = gpu.renderer.hud_with_layout(rows, gpu.config.width, gpu.config.height)
-                .filter(|_| !self.pad.using_pad());
-        } else if self.navigation_map.active() {
-            let rows=self.navigation_map.rows(self.pause_menu.status().language,map_walking,self.pad.using_pad());pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
-        } else if self.photo.active() {
-            let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),self.photo_error.as_deref());
-            pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
-        } else if self.transfer.is_open() {
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(self.transfer.rows(),self.pad.using_pad(),12), gpu.config.width, gpu.config.height);
-        } else if self.first_person_settings.is_open() {
-            let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
-                prefs: self.audio_preferences.first_person(),
-                profile: self.audio_preferences.profile_mode(),
-                last: self.first_person_receipt,
-                reduced_motion: self.reduced_motion.value,
-            });
-            let hints = if pad_camera {
-                self.pad_hints.controls_card(native_photo_main::camera_pad_rows(rows, self.game.view,
-                    self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs, pad_photo))
-            } else {
-                self.pad_hints.panel(rows, self.pad.using_pad(), 8)
-            };
-            pointer_layout=gpu.renderer.hud_with_layout(hints, gpu.config.width, gpu.config.height);
-        } else if self.audio_settings.is_open() {
-            use native_audio_settings::{Output, Snapshot};
-            let output = if self.audio_error.is_some() {
-                Output::Error
-            } else if self.sound.as_ref().is_some_and(|s| !s.output_online()) {
-                Output::Reconnecting
-            } else if self.sound.is_some() {
-                Output::Ready
-            } else if self.audio_pending.is_some() {
-                Output::AwaitingGesture
-            } else {
-                Output::Loading
-            };
-            let rows = self.audio_settings.rows(Snapshot {
-                prefs: self.audio_preferences.audio(),
-                effective_on: self.audio_preferences.effective_on(),
-                output,
-                profile: self.audio_preferences.profile_mode(),
-                last: self.audio_preference_receipt,
-            });
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),12), gpu.config.width, gpu.config.height);
-        } else if let Some(snapshot) = settings_now {
-            let rows = self.settings_panel.rows(snapshot);
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),0), gpu.config.width, gpu.config.height);
-        } else if self.saved_games.is_open() {
-            self.saved_games.sync_controller(self.pad.using_pad(), saved_snapshot);
-            let rows = self
-                .saved_games
-                .rows(saved_snapshot, self.launched.elapsed());
-            // This panel renders its own localized device hints. Leave save text intact.
-            pointer_layout=gpu.renderer.hud_with_layout(rows, gpu.config.width, gpu.config.height);
-        } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),10),gpu.config.width,gpu.config.height);
-        } else if self.pause_menu.is_open() {
-            let rows = self.pause_menu.rows(pause_snapshot);
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), gpu.config.width, gpu.config.height)
-                .filter(|_| !self.pad.using_pad());
+        } else if modal {
+            paint_modal!(gpu,pointer_layout);
         } else if self.metro_trip.active() {
             let riding = self.metro_trip.phase() == Some(native_metro_trip::Phase::Ride);
-            match self.metro_trip.visible_rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad(), (gpu.config.height.saturating_sub(16)/20) as usize) {
+            match self.metro_trip.rows_with_status(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad(), (gpu.config.height.saturating_sub(16)/20) as usize,metro_footer) {
                 Ok(rows) if riding => gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height),
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
                 Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
@@ -13229,7 +13288,7 @@ impl ApplicationHandler<Event> for App {
                     }
                     if let Err(e)=self.advance_r1_frame(dt){self.fail(event_loop,format!("R1 fixed step: {e:#}"));return;}
                     self.release_manual_save();
-                    if let Some(epoch) = self.exit_after_source && !self.retained_r2_frame() {
+                    if let Some(epoch) = self.exit_after_source && !self.retained_r2_frame() && self.metro_trip.arrival.is_none() {
                         if epoch != self.scene_epoch {
                             self.cancel_source_exit();
                         } else {

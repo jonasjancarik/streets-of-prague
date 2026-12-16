@@ -535,7 +535,6 @@ impl App {
             return Ok(None);
         };
         let world = GroundView::new(&mvp.world, Some(stream));
-        self.bus_service.pid.update(dt);
         if !owner.active() {
             return Ok(None);
         }
