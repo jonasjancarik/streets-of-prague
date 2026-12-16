@@ -57,6 +57,7 @@ pub struct Counts {
     pub roof_evidence: walls::RoofEvidence,
 }
 pub struct Prepared {
+    pub post_bounds: crate::parking_inputs::producer::PostBounds,
     world: Weak<World>,
     source: Weak<Source>,
     pub tile: crate::streaming::TileId,
@@ -461,7 +462,12 @@ impl Source {
             mounted,
             roof_evidence: walls.roof,
         };
+        let mut post_bounds = crate::parking_inputs::producer::PostBounds::empty();
+        for p in &parts.worker.sign_post_list {
+            post_bounds.include([p[0], p[1]])?;
+        }
         Ok(Arc::new(Prepared {
+            post_bounds,
             world: Arc::downgrade(world),
             source: Arc::downgrade(self),
             tile,

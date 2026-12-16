@@ -47,6 +47,7 @@ impl Street<'_> {
             lo.cells_through(hi).is_some_and(|n| n <= 9),
             "mission placement tile span"
         );
+        let probe = Probe::Placement(bounds);
         for i in lo.0..=hi.0 {
             for j in lo.1..=hi.1 {
                 let Some(resident) = stream.cache.resident(TileId(i, j)) else {
@@ -78,12 +79,25 @@ impl Street<'_> {
                     stops: self.stops,
                     stream,
                 };
-                if !sources.visit_live(Probe::Placement, &mut add)? {
+                if !sources.visit_live(probe, &mut add)? {
                     return Ok(false);
                 }
             }
         }
-        Probe::Placement.boards(self.physics, self.epoch, add)
+        for resident in stream.cache.residents() {
+            let id = resident.ticket.tile;
+            if (lo.0..=hi.0).contains(&id.0) && (lo.1..=hi.1).contains(&id.1) {
+                continue;
+            }
+            let Some(tile) = &resident.payload else { continue };
+            if probe.overlaps_worker(&tile.world) {
+                let page = Page::from_prepared(stream.index(), resident.ticket, tile)?;
+                if !probe.worker_posts(page, &mut add)? {
+                    return Ok(false);
+                }
+            }
+        }
+        probe.boards(self.physics, self.epoch, add)
     }
 }
 

@@ -106,6 +106,7 @@ pub struct Breakable {
     pub flat: bool,
 }
 pub struct Prepared {
+    pub post_bounds: crate::parking_inputs::producer::PostBounds,
     pub instances: tree_instances::Instances,
     pub occupancy: NativeKnownTrunks,
     pub stats: Stats,
@@ -574,7 +575,9 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
     );
     let mut falls = Vec::new();
     falls.try_reserve_exact(count)?;
+    let mut post_bounds = crate::parking_inputs::producer::PostBounds::empty();
     for m in &instances.matrices {
+        post_bounds.include([m[12], -m[14]])?;
         let ground = world.ground(f64::from(m[12]), -f64::from(m[14]));
         ensure!(ground.is_finite(), "tree pivot support");
         falls.push(Fall {
@@ -585,6 +588,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         });
     }
     let mut result = Prepared {
+        post_bounds,
         stats: Stats {
             mapped_trees: d.trees.len(),
             explicit_shrubs: d.shrubs.len(),

@@ -2,8 +2,18 @@
 use sop_core::{
     clock::Clock,
     health::{Health, MAX_HEALTH},
-    money::{Wallet, js_round},
+    money::{TicketKind, Wallet, js_round},
 };
+
+/// money.ts validity, shared by purchase prompts and receipts. The
+/// remaining time on an active ticket uses a different HUD threshold.
+pub fn ticket_label(kind: TicketKind) -> (f64, &'static str) {
+    if kind.minutes < 180. {
+        (kind.minutes, "min")
+    } else {
+        (js_round(kind.minutes / 60.), "h")
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TicketUnit {

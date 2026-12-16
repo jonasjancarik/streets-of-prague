@@ -173,7 +173,7 @@ impl TicketNotice {
         self.show("");
         self.text = if pid.buy(&mut progress.wallet, progress.clock.t, kind) {
             progress.ticket_capture = TicketCapture::Purchased;
-            let (duration, unit) = crate::native_fares::validity(kind);
+            let (duration, unit) = sop_app::hud::ticket_label(kind);
             if lang == Lang::Cs {
                 format!("Jízdenka na {duration} {unit}: {price} Kč")
             } else {

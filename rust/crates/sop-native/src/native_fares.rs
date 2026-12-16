@@ -24,16 +24,6 @@ const DIGITS: [KeyCode; 4] = [
     KeyCode::Digit4,
 ];
 
-/// money.ts validity, shared by purchase prompts and receipts. The
-/// remaining time on an active ticket uses a different HUD threshold.
-pub(super) fn validity(kind: TicketKind) -> (f64, &'static str) {
-    if kind.minutes < 180. {
-        (kind.minutes, "min")
-    } else {
-        ((kind.minutes / 60.).round(), "h")
-    }
-}
-
 fn kind(key: KeyCode) -> Option<TicketKind> {
     if key == KeyCode::KeyB {
         return Some(TICKET);

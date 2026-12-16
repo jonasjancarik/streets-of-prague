@@ -210,7 +210,17 @@ impl DepartureContext<'_>{
             if !probe.boards(self.physics,self.epoch,|_|{board=true;Ok(())})?{return Ok(Clearance::Pending);}
             if board{return Ok(Clearance::Blocked("Source standing post"));}
         }
-        for resident in self.stream.cache.residents(){let Some(prepared)=&resident.payload else{continue;};let bounds=prepared.world.bounds;if p[0]+radius<bounds[0]-10.||p[1]+radius<bounds[1]-10.||p[0]-radius>bounds[2]+10.||p[1]-radius>bounds[3]+10.{continue;}
+        for resident in self.stream.cache.residents(){let Some(prepared)=&resident.payload else{continue;};let bounds=prepared.world.bounds;if p[0]+radius<bounds[0]-10.||p[1]+radius<bounds[1]-10.||p[0]-radius>bounds[2]+10.||p[1]-radius>bounds[3]+10.{
+                if probe.overlaps_worker(&prepared.world) {
+                    let page = Page::from_prepared(self.stream.index(), resident.ticket, prepared)?;
+                    let mut blocked = false;
+                    if !probe.worker_posts(page, |_| { blocked = true; Ok(()) })? {
+                        return Ok(Clearance::Pending);
+                    }
+                    if blocked { return Ok(Clearance::Blocked("Source standing post")); }
+                }
+                continue;
+            }
             // Current CPU payloads are authenticated below independently of GPU art.
             if prepared.world.standing.is_none() || !self.lamps.parking_recipe_ready(source,&prepared.world){return Ok(Clearance::Pending);}
             let page=Page::from_prepared(self.stream.index(),resident.ticket,prepared)?;let Some(wire)=self.stream.parking_wire_receipt(resident.ticket)else{return Ok(Clearance::Pending);};

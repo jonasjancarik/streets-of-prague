@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R747 Query live tree and sign positions across placement seams (16 Dec 2026)
+
+Mission fallback and pavement departure also check current tree and sign workers whose actual packed coordinates overlap the query outside the home search. Fixed bounds share the prepared owner charge. Exact cell, reach, physical radius, group and tree state still decide. No new body or RNG. Újezd exercises both probes through sign detach/reset and current tree release. No claim that a particular Prague placement changed.
+
+Shared compile caught the metro label referencing a desktop input module. Moved ticket duration to sop-app HUD. First native compile overlapped that edit and saw stale app metadata. Fresh strict native and wasm passed, as did 5 world and 30 native checks. Live job, pavement and fare checks remain.
+
 ## R746 Keep paid collision support through Auto startup and align metro fare choices (16 Dec 2026)
 
 FullCity Auto High can reuse already paid collision support through constructor turnover when both memory targets and two worker reserves fit. Merge duplicate owners before testing a full row count with the same priority and flags as reconcile. No new job or GPU demand. 32 focused tests passed including eviction for a distinct required tile. Recheck 50_58 and solve gaps live.

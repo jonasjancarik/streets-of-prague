@@ -65,7 +65,7 @@ impl PassengerHud {
                         if i % 2 == 1 {
                             row.push_str("   ");
                         }
-                        let (duration, unit) = crate::native_fares::validity(*k);
+                        let (duration, unit) = sop_app::hud::ticket_label(*k);
                         let _ = write!(row, "{} {duration} {unit} {} Kč", i + 1, k.price);
                     }
                     // Keep the four directly selectable fares. Source also

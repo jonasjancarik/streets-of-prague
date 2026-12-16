@@ -22,6 +22,28 @@ pub struct Post {
     pub point: [f64; 2],
     pub radius: f64,
 }
+/// Extents of actual worker coordinates, including posts beyond their
+/// authoring tile. Removal and repair only change the live narrow phase.
+pub struct PostBounds {
+    lo: [f32; 2],
+    hi: [f32; 2],
+}
+impl PostBounds {
+    pub(crate) fn empty() -> Self {
+        Self { lo: [f32::INFINITY; 2], hi: [f32::NEG_INFINITY; 2] }
+    }
+    pub(crate) fn include(&mut self, xy: [f32; 2]) -> Result<()> {
+        ensure!(xy.into_iter().all(f32::is_finite), "nonfinite standing post");
+        for (i, v) in xy.into_iter().enumerate() {
+            self.lo[i] = self.lo[i].min(v);
+            self.hi[i] = self.hi[i].max(v);
+        }
+        Ok(())
+    }
+    pub fn overlaps(&self, region: [[f64; 2]; 2]) -> bool {
+        (0..2).all(|i| f64::from(self.lo[i]) <= region[1][i] && f64::from(self.hi[i]) >= region[0][i])
+    }
+}
 pub fn touches(car: &Car, post: Post) -> bool {
     let (c, s) = (car.h.cos(), car.h.sin());
     let dx = post.point[0] - car.x;

@@ -215,7 +215,7 @@ fn funds_message(lang: Lang, index: usize) -> String {
 fn fare_row(lang: Lang, index: usize, selected: usize, wallet: &Wallet) -> String {
     let fare = TICKETS[index];
     let price = if wallet.has(fare.price) { format!("{} Kč", fare.price) } else { funds_message(lang, index) };
-    let (duration, unit) = crate::native_fares::validity(fare);
+    let (duration, unit) = sop_app::hud::ticket_label(fare);
     let label = if lang == Lang::Cs { "Jízdenka na" } else { "Ticket for" };
     format!("{} {} {label} {duration} {unit} - {price}", if selected == index { ">" } else { " " }, index + 1)
 }
