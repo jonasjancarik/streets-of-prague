@@ -207,7 +207,7 @@ impl<R> Work<R> {
             cancel,
         } = self;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            facade_shade::prepare_tram_sliced(&source,&grounds,MAX_OUTPUT_CPU_BYTES-2*std::mem::size_of::<usize>(),&||cancel.load(Ordering::Acquire),&|work|{
+            facade_shade::prepare_tram_sliced(&source,&grounds,budget::LAYER-2*std::mem::size_of::<usize>(),&||cancel.load(Ordering::Acquire),&|work|{
                 progress.store(work,Ordering::Release);
                 std::thread::yield_now();
             })

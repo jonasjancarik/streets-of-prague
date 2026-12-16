@@ -1,4 +1,4 @@
-//! Cooperative work slices for the native tram blocking worker only.
+//! Cooperative work slices for native rail, bed and contact shade workers.
 //! The live stack owns the cursor, exact clipping scratch and loan across a
 //! yield. The index has its own local work counter but shares this same total.
 use super::{Error, Result};

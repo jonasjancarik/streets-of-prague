@@ -14,7 +14,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 const MAX_HOMES: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
-pub const MAX_OUTPUT_CPU_BYTES: usize = 3 * 1024 * 1024;
+pub const MAX_OUTPUT_CPU_BYTES: usize = facade_shade::PROJECTION_BYTES;
 // Added weak IR receipts for retained home/ground signatures, plus one
 // pending/work/completion transaction and one pre-overwrite stamp. Reserved
 // by Streaming's existing fixed CPU ledger BEFORE allocating these owners.
@@ -233,9 +233,8 @@ impl<R> Work<R> {
             cancel,
         } = self;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            facade_shade::prepare(&source, &grounds, Limits::default(), &|| {
-                cancel.load(Ordering::Acquire)
-            })
+            facade_shade::prepare_shade_sliced(&source,&grounds,
+                &|| cancel.load(Ordering::Acquire), &|_| std::thread::yield_now())
         }))
         .map_err(|_| "contact shade worker panicked".to_owned())
         .and_then(|r| r.map(Arc::new).map_err(message));
@@ -609,9 +608,9 @@ impl State {
             cancel,
         })
     }
-    pub fn complete<R>(
+    pub fn complete(
         &mut self,
-        mut finished: Finished<R>,
+        mut finished: Finished<sop_world::streaming::TemporaryCpu>,
         cache: &mut Cache<PreparedTile>,
     ) -> Result<bool, Error> {
         if !self
@@ -622,7 +621,6 @@ impl State {
             return Err(Error::Stale);
         }
         let pending = self.pending.take().unwrap();
-        drop(finished.permit.take());
         // A selection change can revalidate the identical wall list while
         // this worker runs. Keep its original home and ground proofs intact.
         finished.signature.selection = pending.signature.selection;
@@ -639,18 +637,19 @@ impl State {
         };
         match finished.result {
             Ok(geometry) => {
-                let bytes = geometry.retained_bytes() + 2 * std::mem::size_of::<usize>();
+                let bytes = geometry.retained_bytes().checked_add(2 * std::mem::size_of::<usize>()).ok_or(Error::Limit)?;
+                row.signature = Some(finished.signature);
                 if bytes > MAX_OUTPUT_CPU_BYTES {
                     row.error = Some("per-tile auxiliary CPU cap".into());
                     return Ok(false);
                 }
-                if !cache.add_fine_cpu_bytes(row.home.ticket, bytes) {
+                let permit=finished.permit.as_mut().ok_or(Error::Accounting)?;
+                if !cache.add_fine_cpu_from_permit(row.home.ticket, bytes,permit) {
                     row.error = Some("shared CPU budget".into());
                     return Ok(false);
                 }
                 row.cpu_bytes = bytes;
                 row.ready = Some(geometry);
-                row.signature = Some(finished.signature);
                 Ok(true)
             }
             Err(e) => {

@@ -11,7 +11,10 @@ mod retained;
 mod raster;
 mod slices;
 pub use slices::{SLICE_WORK, MAX_SLICES};
-pub use geometry::prepare_tram_sliced;
+pub use geometry::{prepare_shade_sliced,prepare_tram_sliced};
+/// Maximum scratch, source, index and retained output overlap of one
+/// projection. The native worker borrows this before copying any inputs.
+pub const PROJECTION_BYTES:usize = 8 * 1024 * 1024;
 pub use geometry::{Prepared, Vertex, prepare, prepare_raster};
 pub use raster::{Piece as RasterPiece, RasterProjection, Receiver as RasterReceiver};
 pub use index::{Ground, GroundIndex, GroundTriangle};
@@ -30,7 +33,7 @@ impl Default for Limits {
             source_triangles: 8192,
             local_candidates: 32,
             output_vertices: 131072,
-            bytes: 8 * 1024 * 1024,
+            bytes: PROJECTION_BYTES,
             work: 10_000_000,
         }
     }

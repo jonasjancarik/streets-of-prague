@@ -75,6 +75,18 @@ fn actual_native_cold_shadow_uses_the_same_paid_precast_ground() -> Result<()> {
     let input=shade::Source::from_tile(ticket,&p,limits,&||false)?;
     let baseline=shade::prepare(&input,&old,limits,&||false);
     let result=shade::prepare(&input,&proven,limits,&||false)?;
+    let boundary=std::cell::Cell::new(0);
+    let sliced=shade::prepare_shade_sliced(&input,&proven,&||false,&|n|{
+        assert_eq!(n,boundary.get()+shade::SLICE_WORK);
+        boundary.set(n);
+    })?;
+    assert_eq!(boundary.get()/shade::SLICE_WORK,sliced.work/shade::SLICE_WORK);
+    assert_eq!(sliced.indices(),result.indices());
+    assert_eq!(sliced.vertices().len(),result.vertices().len());
+    for (a,b) in sliced.vertices().iter().zip(result.vertices()) {
+        assert_eq!(a.position.map(f32::to_bits),b.position.map(f32::to_bits));
+        assert_eq!(a.alpha.to_bits(),b.alpha.to_bits());
+    }
     assert_eq!(result.retained_bytes(), std::mem::size_of_val(&result)
         + std::mem::size_of_val(result.vertices()) + std::mem::size_of_val(result.indices()));
     eprintln!("retained contact bytes={}", result.retained_bytes());
@@ -114,7 +126,11 @@ fn actual_native_cold_shadow_uses_the_same_paid_precast_ground() -> Result<()> {
     let first = state.work_for(&cache,0,Some(ticket))?.context("actual cold shade")?;
     keys.push(outside);
     state.apply_selection(&keys,&mut cache,None)?;
-    assert!(state.complete(first.run(),&mut cache)?);
+    let first=first.run();
+    let other=cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+    assert_eq!(cache.cpu_headroom(),0);
+    assert!(state.complete(first,&mut cache)?);
+    drop(other);
     let paid = cache.counts().cpu_bytes;
     assert!(paid>base);
     keys.pop();

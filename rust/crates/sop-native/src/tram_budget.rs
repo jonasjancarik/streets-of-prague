@@ -3,9 +3,10 @@
 //! must cover the entire result, including the excess over the target.
 use sop_world::streaming::{Cache, TemporaryCpu, Ticket};
 pub const TARGET: usize = 1024 * 1024;
-// Keep a single tile pair below half of one 8 MiB preparation allowance.
-// GPU plans still enforce their own vertex, binding and upload limits.
-pub const HARD: usize = 4 * TARGET;
+// Each independently admitted job can retain at most its own preparation
+// loan. A dense bed cannot consume the rail worker's credit or vice versa.
+pub const LAYER:usize = sop_world::facade_shade::PROJECTION_BYTES;
+pub const HARD:usize = 2 * LAYER;
 pub fn publish<T>(
     cache: &mut Cache<T>,
     ticket: Ticket,
@@ -13,7 +14,7 @@ pub fn publish<T>(
     other: usize,
     permit: &mut TemporaryCpu,
 ) -> Result<(), &'static str> {
-    if bytes.checked_add(other).is_none_or(|sum| sum > HARD) {
+    if bytes > LAYER || other > LAYER || bytes.checked_add(other).is_none_or(|sum| sum > HARD) {
         return Err("per-tile auxiliary CPU cap");
     }
     if !cache.add_fine_cpu_from_permit(ticket, bytes, permit) {
@@ -26,6 +27,20 @@ pub fn publish<T>(
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
+    #[test]
+    fn dense_layers_can_retain_only_their_own_paid_work() {
+        let mut c = Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:6*TARGET+1,gpu_bytes:1}).unwrap();
+        c.reconcile([Demand{tile:TileId(0,0),priority:0,required:true,cpu_required:true,gpu_requested:true}]).unwrap();
+        let ticket=c.requests()[0];
+        assert!(c.finish(ticket,Ok(((),1))));
+        for peer in [0,3*TARGET] {
+            let mut loan=c.reserve_temporary_cpu(3*TARGET).unwrap();
+            publish(&mut c,ticket,3*TARGET,peer,&mut loan).unwrap();
+            assert_eq!(loan.bytes(),0);
+        }
+        assert_eq!(c.cpu_headroom(),0);
+        assert!(c.reserve_temporary_cpu(1).is_none());
+    }
     #[test]
     fn actual_metro_pair_borrows_and_releases_without_using_reserved_memory() {
         let (rails, bed) = (274292, 784976);

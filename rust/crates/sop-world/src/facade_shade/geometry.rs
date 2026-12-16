@@ -138,7 +138,7 @@ fn grow_compact_slots(
 impl Prepared {
     // The clipping buffers are deliberately large. Once scratch and the ground
     // index have dropped, keep just the emitted words if both copies fit.
-    fn fit_retained(mut self, limits: Limits, external: usize, cancelled: &dyn Fn() -> bool) -> Result<Self> {
+    fn fit_retained(mut self, limits: Limits, external: usize, cancelled: &dyn super::slices::Control) -> Result<Self> {
         let n = self.vertices.len();
         let m = self.indices.len();
         if n == self.vertices.capacity() && m == self.indices.capacity() {
@@ -146,7 +146,7 @@ impl Prepared {
         }
         let Some(bytes) = STACK_ALLOWANCE.checked_add(external)
             .and_then(|b| b.checked_add(self.retained_bytes())) else { return Ok(self) };
-        let mut meter = Meter { limits, work: self.work, bytes, cancelled: &cancelled };
+        let mut meter = Meter { limits, work: self.work, bytes, cancelled };
         meter.tick(0)?;
         if n.saturating_add(m) as u64 > limits.work.saturating_sub(self.work) {
             return Ok(self);
@@ -1791,10 +1791,27 @@ pub fn prepare(
 ) -> Result<Prepared> {
     let (prepared, _) = prepare_internal(source, owners, limits, &cancelled, false)?;
     if source.tram.is_none() {
-        prepared.fit_retained(limits, source.retained_bytes(), cancelled)
+        prepared.fit_retained(limits, source.retained_bytes(), &cancelled)
     } else {
         Ok(prepared)
     }
+}
+/// Keep the same index and clipping cursor across yields. The final compact
+/// copy shares the meter and is optional when it would exceed the work cap.
+pub fn prepare_shade_sliced(
+    source:&Source, owners:&[Ground], cancelled:&dyn Fn()->bool, suspend:&dyn Fn(u64),
+) -> Result<Prepared> {
+    use super::slices::{Control,Slices,MAX_SLICES,SLICE_WORK};
+    if source.tram.is_some() { return Err(Error::Invalid); }
+    let slices=Slices::new(cancelled,suspend);
+    let limits=Limits::default();
+    slices.charge(source.work,source.work,limits.work)?;
+    let (prepared,_)=prepare_internal(source,owners,limits,&slices,false)?;
+    let output=prepared.fit_retained(
+        Limits{work:SLICE_WORK*MAX_SLICES,..limits},source.retained_bytes(),&slices
+    )?;
+    if output.work!=slices.paid() { return Err(Error::Invalid); }
+    Ok(output)
 }
 /// Complete CPU coverage/seam proof with separate native visibility inputs. Renderer integration
 /// and actual picture qualification are required before a native caller uses it.

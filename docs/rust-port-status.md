@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R807 Share projection slices and transfer dense shade and tram worker loans (16 Dec 2026)
+
+Native contact shade now uses cooperative cancellation and continuation across ground indexing, clipping and compaction. Its retained output transfers directly out of the paid worker loan. Each rail and bed can retain up to its own 8 MiB preparation envelope, with a 1 MiB pair target and unchanged geometry and GPU guards. Added bitwise shade comparison, full-ledger publication and two dense layer tests. Strict Windows native check and targeted test code compilation passed. Recheck dense pages, preemption, device reset and camera views. No execution.
+
 ## R806 Retain live overlay and close facade GPU credit through queue completion (16 Dec 2026)
 
 Independent tram overlays, foot shade and mapped water prepay callback storage before installation and transfer live retained bytes when the underlying tile survives. Close facade candidates own cancellable overlap through board, stair and physics admission, then transfer to the live ticket and fence replaced buffers. Whole-page teardown uses R805. Native and targeted overlay test code type-checked. Delayed queue, dependency churn, device loss, camera and pressure checks remain outstanding.
