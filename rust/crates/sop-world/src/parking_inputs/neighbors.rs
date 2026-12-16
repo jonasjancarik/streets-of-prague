@@ -29,7 +29,7 @@ impl Metadata {
     ) -> Result<Self> {
         ensure!(!cancel(), "parking adjacent source preparation cancelled");
         ensure!(
-            bytes.len() <= 512 * 1024,
+            bytes.len() <= crate::tile_job::physics_budget::METADATA,
             "parking adjacent metadata read limit"
         );
         let peak = (32 * 1024 * 1024usize)
@@ -42,7 +42,7 @@ impl Metadata {
             tile,
             bytes,
             cancel,
-            available - receipt.retained_bytes(),
+            available.checked_sub(receipt.retained_bytes()).ok_or_else(|| anyhow::anyhow!("parking receipt exceeds loan"))?,
         )?;
         ensure!(
             !cancel(),

@@ -66,29 +66,29 @@ impl Inputs {
                     + pages.capacity() * size_of::<Metadata>()
                     + pages.iter().map(Metadata::retained_bytes).sum::<usize>();
                 // Native full-file transport is bounded by MAX_ASSET_BYTES. Reject before
-                // reading another file; only the real <=512KiB DTO reaches serde/graph prep.
+                // reading another file; charge the actual allocation through serde/graph prep.
                 ensure!(
                     held + crate::MAX_ASSET_BYTES <= available,
                     "sign full JSON transport prepayment"
                 );
                 let own;
-                let raw = if tile == home {
-                    home_raw
+                let (raw, storage) = if tile == home {
+                    (home_raw, home_raw.len())
                 } else {
                     own = source
                         .read(&format!("tiles/{}_{}.json", tile.0, tile.1))
                         .await?;
-                    &own
+                    (own.as_slice(), own.capacity())
                 };
                 ensure!(
-                    raw.len() <= 512 * 1024,
+                    raw.len() <= crate::tile_job::physics_budget::METADATA && storage <= available - held,
                     "sign actual adjacent Source metadata bound"
                 );
                 let metadata = Metadata::prepare_checked(
                     index,
                     tile,
                     raw,
-                    available - held - raw.len(),
+                    available - held - storage,
                     cancel,
                 )?;
                 pages.push(metadata);

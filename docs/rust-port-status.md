@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R886 Share paid tile input capacity across parking and physical neighbors (16 Dec 2026)
+
+Physical capture, building outlines, landmark parent reads, junction labels and sign/parking metadata now admit dense JSON up to the existing 2 MiB transport ceiling. The 48 MiB input budget and actual aggregate guards remain. Both parking readers pool capacity across nine files with growth and EOF headroom before typed admission. Updated facade and parking regressions. Native and wasm strict checks plus native and world test code passed with inherited warnings. Earlier dense admission refusals need retesting.
+
 ## R885 Admit dense route metadata against actual road and building work (16 Dec 2026)
 
 Borrowed array traversal removes the temporary table of every row. Road decode staging follows actual graph arrays, and country built-up sampling funds one building at a time with cancellation. Native reads allow up to 4 MiB under the original 32 MiB worker with optional temporary Graph scratch for dense tiles. The retained input, graph, fingerprint and edge guards remain. Native and wasm strict checks and native and world test code passed with inherited warnings. Earlier bounded metadata evidence needs replay.

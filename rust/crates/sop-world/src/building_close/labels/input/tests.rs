@@ -82,13 +82,13 @@ fn edge(id: &str, name: &str) -> serde_json::Value {
 fn road_projection_preserves_authentication_order_filter_and_preallocation_refusal() {
     let map = index();
     let id = map.tile_ids().next().unwrap();
-    let mut tile = serde_json::json!({"i":id.0,"j":id.1,"box":map.tile_bounds(id).unwrap(),"drive":[edge("first","A"),edge("same","B")],"walk":[edge("same","duplicate"),edge("last","C"),edge("unnamed","")],"ignored_geometry":vec![0;300000]});
+    let mut tile = serde_json::json!({"i":id.0,"j":id.1,"box":map.tile_bounds(id).unwrap(),"drive":[edge("first","A"),edge("same","B")],"walk":[edge("same","duplicate"),edge("last","C"),edge("unnamed","")],"ignored_geometry":vec![0;TILE_INPUT_BYTES / 2]});
     let raw = serde_json::to_vec(&tile).unwrap();
     assert!(raw.len() > TILE_INPUT_BYTES); // Whole input guard remains real.
     assert!(header(&raw, &map, id).is_err());
-    tile["ignored_geometry"] = serde_json::json!(vec![0; 140000]);
+    tile["ignored_geometry"] = serde_json::json!(vec![0; 300000]);
     let raw = serde_json::to_vec(&tile).unwrap();
-    assert!(raw.len() > 256 * 1024 && raw.len() <= TILE_INPUT_BYTES);
+    assert!(raw.len() > 512 * 1024 && raw.len() <= TILE_INPUT_BYTES);
     let mut roads = Vec::new();
     let mut peak = 0;
     append_roads(

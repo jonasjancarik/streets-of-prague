@@ -27,8 +27,23 @@ fn checked_loan_bytes(parts:impl IntoIterator<Item=usize>,available:usize)->Resu
     let bytes=parts.into_iter().try_fold(0usize,|sum,n|sum.checked_add(n).context("parking aggregate byte count overflow"))?;
     ensure!(bytes<=available,"parking aggregate exceeds actual worker/retained loan");Ok(bytes)
 }
-const READ: usize = 512 * 1024;
+const ORDINARY_READ: usize = 512 * 1024;
+const READ: usize = sop_world::tile_job::physics_budget::METADATA;
 const NEIGHBORS: usize = 9;
+const ENCODED_POOL: usize = NEIGHBORS * (ORDINARY_READ * 2 + 1024);
+
+/// Charge actual Vec capacity from the shared cohort before the next
+/// read. Leave room for the transport's final growth and EOF check.
+fn next_read_limit(held: usize) -> Result<usize> {
+    let room = ENCODED_POOL.checked_sub(held).context("parking encoded cohort exhausted")?;
+    let limit = room.saturating_sub(1024) / 2;
+    ensure!(limit > 0, "parking adjacent transport exhausted");
+    Ok(limit.min(READ))
+}
+
+fn adjacent_limit(raw: &[Raw]) -> Result<usize> {
+    next_read_limit(checked_loan_bytes(raw.iter().map(|r| r.bytes.capacity()), ENCODED_POOL)?)
+}
 const BUS_READ: usize = sop_world::bus_service::READ_LIMIT;
 #[derive(Clone)]
 pub(crate) struct Key {
@@ -159,8 +174,8 @@ impl Work {
             post_bytes,
             size_of::<Self>() + size_of::<ResultKind>() + 1024 + size_of::<[usize;8]>(),
             NEIGHBORS * size_of::<Raw>(),
-            NEIGHBORS * READ * 2,
-            BUS_READ * 2,
+            ENCODED_POOL,
+            BUS_READ * 2 + 1024,
             32 * 1024 * 1024,
         ],sop_world::tile_job::physics_budget::WORKER_BYTES)
     }
@@ -276,7 +291,7 @@ impl Work {
             let tile = tile?;
             ensure!(!self.cancelled(), "parking adjacent source read cancelled");
             let path = format!("tiles/{}_{}.json", tile.0, tile.1);
-            let bytes = local_bytes(root, &path, READ)?;
+            let bytes = local_bytes(root, &path, adjacent_limit(&self.raw)?)?;
             self.raw.push(Raw { tile, bytes });
         }
         ensure!(!self.cancelled(), "parking bus read cancelled");
@@ -310,12 +325,13 @@ impl Work {
             let tile = tile?;
             ensure!(!self.cancelled(), "parking adjacent source read cancelled");
             let path = format!("tiles/{}_{}.json", tile.0, tile.1);
+            let limit = adjacent_limit(&self.raw)?;
             let bytes = match &scoped {
-                Some(source) => source.read_bounded(&path, READ).await?,
-                None => self.source.read_bounded(&path, READ).await?,
+                Some(source) => source.read_bounded(&path, limit).await?,
+                None => self.source.read_bounded(&path, limit).await?,
             };
             ensure!(
-                bytes.capacity() <= READ * 2 + 1024,
+                bytes.capacity() <= limit * 2 + 1024,
                 "parking bounded adjacent read allocation"
             );
             self.raw.push(Raw { tile, bytes });
@@ -644,11 +660,15 @@ mod worker_invoice_tests{
         let quote=Work::initial_credit(4*1024*1024,0).unwrap();
         assert!(quote<64*1024*1024);
         assert!(quote<191_245_600);
-        let typed=Work::typed_credit(quote,[READ;NEIGHBORS],Some(BUS_READ)).unwrap();
+        let typed=Work::typed_credit(quote,[ORDINARY_READ;NEIGHBORS],Some(BUS_READ)).unwrap();
         assert!(typed>256*1024*1024 && typed<=worker);
         assert!(sop_world::streaming::checked_bytes([typed]).is_err(),"individual decoded-tile guard stays unchanged");
         let smaller=Work::typed_credit(quote,[16*1024;NEIGHBORS],Some(64*1024)).unwrap();
         assert!(smaller<191_245_600 && smaller<typed);
+        assert!(Work::typed_credit(quote,[ORDINARY_READ+1, 180_000],None).is_ok());
+        assert_eq!(next_read_limit(0).unwrap(),READ);
+        assert_eq!(next_read_limit(ENCODED_POOL-2*ORDINARY_READ-1024).unwrap(),ORDINARY_READ);
+        assert!(next_read_limit(ENCODED_POOL).is_err());
         assert!(Work::typed_credit(quote,[READ+1],None).is_err());
         assert!(Work::typed_credit(quote,[1;NEIGHBORS+1],None).is_err());
         assert_eq!(checked_loan_bytes([quote-1,1],quote).unwrap(),quote);

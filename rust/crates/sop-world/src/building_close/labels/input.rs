@@ -9,7 +9,7 @@ use serde_json::value::RawValue;
 use std::{fmt, mem::size_of, sync::Arc};
 
 /// Same whole-original-neighbor envelope as parking_inputs::neighbors; not a road payload cap.
-pub const TILE_INPUT_BYTES: usize = 512 * 1024;
+pub const TILE_INPUT_BYTES: usize = crate::tile_job::physics_budget::METADATA;
 pub const INPUT_PHASE_BYTES: usize = 24 * 1024 * 1024;
 const RETAINED_BYTES: usize = 8 * 1024 * 1024;
 const SCRATCH: usize = 64 * 1024;

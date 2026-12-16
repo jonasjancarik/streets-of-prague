@@ -86,7 +86,9 @@ async fn fetch_shapes_reusing(
         }
         let raw = source.read(&format!("tiles/{i}_{j}.json")).await?;
         ensure!(
-            raw.len() <= 512 * 1024,
+            raw.len() <= crate::tile_job::physics_budget::METADATA
+                && raw.capacity() + raw.len() * 17 + shape_bytes(&shapes)
+                    <= crate::tile_job::physics_budget::INPUT_BYTES,
             "shell actual neighbor encoded bound"
         );
         ensure!(

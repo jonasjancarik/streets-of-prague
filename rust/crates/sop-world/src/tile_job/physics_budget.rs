@@ -114,7 +114,10 @@ impl WorkerBudget {
     }
 }
 pub const READ_BYTES: usize = 2 * 1024 * 1024;
-pub const METADATA: usize = 512 * 1024;
+/// The terrain reader already funds this transport size. Permit a dense
+/// JSON to use it too, within the aggregate encoded and decoded budgets.
+pub const METADATA: usize = READ_BYTES;
+const _: () = assert!(METADATA * 16 + 3 * READ_BYTES + METADATA <= INPUT_BYTES);
 const IPR: usize = 1024 * 1024;
 const HEIGHTS: usize = 1024 * 1024;
 // Shares the existing bounded lattice reservation. At n=63 this admits at most
