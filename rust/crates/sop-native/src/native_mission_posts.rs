@@ -2,8 +2,11 @@
 //! samples. Pay for a single immutable local list only on a real fallback.
 //! This list never creates a physics actor or replaces the Rapier query.
 use crate::{
-    native_mission_fetch::PlacementQueries, native_parking_context::Sources, native_physics_main,
-    native_signal_placement, native_stop_bank::Platforms, native_street_lamps,
+    native_mission_fetch::PlacementQueries,
+    native_parking_context::{Probe, Sources},
+    native_physics_main, native_signal_placement,
+    native_stop_bank::Platforms,
+    native_street_lamps,
     streaming::Streaming,
 };
 use anyhow::{Result, ensure};
@@ -59,18 +62,11 @@ impl Street<'_> {
                 let Some(wire_receipt) = stream.parking_wire_receipt(resident.ticket) else {
                     return Ok(false);
                 };
-                let Some(trees) = world.standing.as_ref() else {
-                    return Ok(false);
-                };
-                let page = Page::from_prepared(stream.index(), resident.ticket, tile)?;
-                let [x, y, u, v] = world.bounds;
-                if self
-                    .signals
-                    .is_some_and(|s| !s.parking_ready_for([x - 10., y - 10., u + 10., v + 10.]))
-                {
+                if world.standing.is_none() {
                     return Ok(false);
                 }
-                Sources {
+                let page = Page::from_prepared(stream.index(), resident.ticket, tile)?;
+                let sources = Sources {
                     epoch: self.epoch,
                     page,
                     lamps: self.lamps,
@@ -81,59 +77,13 @@ impl Street<'_> {
                     signals: self.signals,
                     stops: self.stops,
                     stream,
-                }
-                .visit(&mut add)?;
-                // treeFalls uses the authored matrix pivot, not the snapped
-                // occupancy cell. The latter already participates in w.free.
-                for (k, m) in trees.instances.matrices.iter().enumerate() {
-                    if !trees.down(k) && trees.breakable(k).is_some() {
-                        add(Post {
-                            point: [f64::from(m[12]), -f64::from(m[14])],
-                            radius: 0.12,
-                        })?;
-                    }
-                }
-                if let Some(signs) = world.traffic_signs.get() {
-                    ensure!(
-                        signs.owns_world(world)
-                            && signs.metadata_digest == page.receipt().json_sha256(),
-                        "mission street sign owner"
-                    );
-                    let worker = signs.worker();
-                    for (g, group) in worker.groups.iter().enumerate() {
-                        if signs.occupancy.group_down(g) {
-                            continue;
-                        }
-                        for &k in &group.posts {
-                            let p = worker
-                                .sign_post_list
-                                .get(k as usize)
-                                .ok_or_else(|| anyhow::anyhow!("mission sign leg"))?;
-                            add(Post {
-                                point: [f64::from(p[0]), f64::from(p[1])],
-                                radius: 0.06,
-                            })?;
-                        }
-                    }
-                } else if world.traffic_signs_requested {
+                };
+                if !sources.visit_live(Probe::Placement, &mut add)? {
                     return Ok(false);
                 }
-                ensure!(page.current(), "mission tree revision");
             }
         }
-        let Some(scene) = self.physics.police_scene() else {
-            return Ok(false);
-        };
-        let boards = scene
-            .standing_board_posts(u64::from(self.epoch))
-            .map_err(|e| anyhow::anyhow!("mission frontage board owner: {e:?}"))?;
-        for point in boards.into_iter().flatten() {
-            add(Post {
-                point,
-                radius: 0.32,
-            })?;
-        }
-        Ok(true)
+        Probe::Placement.boards(self.physics, self.epoch, add)
     }
 }
 

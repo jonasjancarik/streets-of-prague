@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R738 Respect standing sign and tree reach when leaving pavement parking (16 Dec 2026)
+
+Source pavement.ts uses posts.near while missions.ts uses posts.touches. Share the live seven-family visitor and give departing drivers the sign's 0.5 m reach, Float32 worker tree reach and standing chalkboards. Keep placement radii, the 8 m near-cell rule, physical contacts and pending departure cursor. tiles.ts finishes parking before registering its own treeFalls and signFalls, so the pristine constructor stays separate.
+
+44 focused checks passed, one ignored, plus native strict. Live pavement departure, blocked selection and job fallback still need production evidence.
+
 ## R737 Use live fence sections for street grass across tile seams (16 Dec 2026)
 
 Source StreetGrass tests the current standing list at a 10 cm radius. Replace the full scan of all residents and pristine sections for every grass query with authenticated local support and the shared live index or its scalar fallback. Separate fence-only raster cells from other solids and cancel unpublished cells across a fall while preserving published grass and litter cadence. Native strict and 33 focused tests passed including seam, reach boundary and fallen ordinal cases. Live eyes and overhead after a break remain open.

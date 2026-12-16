@@ -8,6 +8,9 @@ use anyhow::{Context,Result,ensure};
 use sop_world::native_wire_poles::LiveSource;
 use sop_world::parking_inputs::{context::Page,producer::Post};
 use std::mem::size_of;
+#[path="native_live_posts.rs"]
+mod live;
+pub(crate) use live::Probe;
 pub struct Snapshot {
     pub candidate_epoch:Option<u32>,
     pub posts: Vec<Post>,
@@ -200,13 +203,23 @@ impl DepartureContext<'_>{
         if [p,a,b].into_iter().any(|q|!self.ground.ready(q[0],q[1])){return Ok(Clearance::Pending);}
         if self.ground.solid(a[0],a[1])||self.ground.solid(b[0],b[1]){return Ok(Clearance::Blocked("Source solid ground sides"));}
         let mut covered=false;let radius=half+0.2;
+        let probe=Probe::departure(p,radius);
+        #[cfg(feature="rapier-physics")]
+        {
+            let mut board=false;
+            if !probe.boards(self.physics,self.epoch,|_|{board=true;Ok(())})?{return Ok(Clearance::Pending);}
+            if board{return Ok(Clearance::Blocked("Source standing post"));}
+        }
         for resident in self.stream.cache.residents(){let Some(prepared)=&resident.payload else{continue;};let bounds=prepared.world.bounds;if p[0]+radius<bounds[0]-10.||p[1]+radius<bounds[1]-10.||p[0]-radius>bounds[2]+10.||p[1]-radius>bounds[3]+10.{continue;}
             // Current CPU payloads are authenticated below independently of GPU art.
-            if !self.lamps.parking_recipe_ready(source,&prepared.world){return Ok(Clearance::Pending);}
+            if prepared.world.standing.is_none() || !self.lamps.parking_recipe_ready(source,&prepared.world){return Ok(Clearance::Pending);}
             let page=Page::from_prepared(self.stream.index(),resident.ticket,prepared)?;let Some(wire)=self.stream.parking_wire_receipt(resident.ticket)else{return Ok(Clearance::Pending);};
             if p[0]>=bounds[0]&&p[0]<bounds[2]&&p[1]>=bounds[1]&&p[1]<bounds[3]{covered=true;}
             if prepared.world.pavement_fences_blocked(p[0],p[1],radius){return Ok(Clearance::Blocked("Source pavement fence"));}
-            let context=Sources{epoch:self.epoch,page,lamps:self.lamps,lamp_source:source,#[cfg(feature="rapier-physics")]wires:&self.stream.wire_poles,#[cfg(feature="rapier-physics")]physics:self.physics,#[cfg(feature="rapier-physics")]stream:self.stream,wire_receipt:wire,signals:self.signals,stops:self.stops};let mut blocked=false;context.visit(|post|{blocked|=(p[0]-post.point[0]).hypot(p[1]-post.point[1])<radius+post.radius;Ok(())})?;if blocked{return Ok(Clearance::Blocked("Source standing post"));}
+            let context=Sources{epoch:self.epoch,page,lamps:self.lamps,lamp_source:source,#[cfg(feature="rapier-physics")]wires:&self.stream.wire_poles,#[cfg(feature="rapier-physics")]physics:self.physics,#[cfg(feature="rapier-physics")]stream:self.stream,wire_receipt:wire,signals:self.signals,stops:self.stops};
+            let mut blocked=false;
+            if !context.visit_live(probe,|_|{blocked=true;Ok(())})?{return Ok(Clearance::Pending);}
+            if blocked{return Ok(Clearance::Blocked("Source standing post"));}
         }
         if covered{Ok(Clearance::Clear)}else{Ok(Clearance::Pending)}
     }
