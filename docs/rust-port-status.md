@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R818 Surface software rendering at startup and during slow play (16 Dec 2026)
+
+Integrated the graphicswarning.ts software check with native wgpu device identity on startup and replacement. Localized status uses the free row above the first control, including speech and expanded choices. Auto Lowest gives driver advice when appropriate. Local feedback export records software rendering. No change to preset, adapter selection or hardware acceptance. Test code covers both languages, retained rows, device changes and software names.
+
 ## R817 Preserve continuous weather time across fixed physical frames (16 Dec 2026)
 
 Integrated Source dt × run after ride scale selection and before fixed-step rounding. CrashCam now advances once on admitted frames. Retained continuations preserve both times, so gradual changes keep fractional credit while lightning uses real seconds. No change to Rapier step count policy. Regression code covers zero-tick slow motion, carry into accelerated travel and pause. Recheck storm onset, camera cuts, held rides, recovery and wetness evidence.

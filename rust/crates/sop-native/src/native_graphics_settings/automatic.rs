@@ -32,9 +32,22 @@ const REQUEST_BYTES:usize=size_of::<Request>()+size_of::<Slot<Result<Finished>>>
 impl State {
     pub(super) fn pending(&self)->bool{self.request.is_some()}
     pub(super) fn target(&self)->Option<Effective>{self.request.as_ref().filter(|r|!r.cancel&&!r.published).map(|r|r.inputs)}
-    pub(super) fn notice(&mut self,lang:sop_app::persistence::preferences::Lang)->Option<&'static str>{
+    pub(super) fn notice(&mut self,lang:sop_app::persistence::preferences::Lang,software:bool)->Option<&'static str>{
         if !self.hint{return None;}self.hint_visible=true;
         let i=(self.origin.elapsed().as_secs()/6%4) as usize;
+        if software {
+            return Some(if lang==sop_app::persistence::preferences::Lang::Cs {[
+                "HRU KRESLÍ PROCESOR MÍSTO GRAFICKÉ KARTY",
+                "ZKONTROLUJ NASTAVENÍ GRAFICKÉ KARTY PRO HRU",
+                "AKTUALIZUJ OVLADAČ GRAFIKY A RESTARTUJ HRU",
+                "F11 - NASTAVENÍ GRAFIKY A ZAVŘENÍ ZPRÁVY",
+            ][i]}else{[
+                "THE GAME IS USING THE CPU INSTEAD OF THE GPU",
+                "CHECK WHICH GRAPHICS CARD IS SET FOR THIS GAME",
+                "UPDATE THE GRAPHICS DRIVER AND RESTART THE GAME",
+                "F11 - GRAPHICS SETTINGS AND DISMISS NOTICE",
+            ][i]});
+        }
         Some(if lang==sop_app::persistence::preferences::Lang::Cs{[
             "POMALE I NA NEJNIZSI GRAFICE - HRA KRESLI CELE MESTO",
             "HRA POTREBUJE POMERNE NOVY POCITAC",

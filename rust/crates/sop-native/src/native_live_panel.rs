@@ -94,7 +94,8 @@ impl Reader {
     pub fn start_choices(&mut self, rows:&[String], choices:std::ops::Range<usize>)->Option<&str>{
         if rows.len()!=sop_app::start::ROWS || choices.is_empty() || choices.len()>3
             || choices.start<7 || choices.end>rows.len()-3 {return None;}
-        let mut lines=["";9];
+        let mut lines=["";10];
+        lines[9]=&rows[5];
         lines[0]=&rows[0];
         lines[1]=&rows[choices.start-1];
         for (dst,s) in lines[2..5].iter_mut().zip(&rows[choices.clone()]){*dst=s;}
@@ -377,7 +378,7 @@ impl Reader {
                 Panel::Start => {
                     add(row(0));
                     add(focused(6..17));
-                    for i in [3, 4, 17, 18, 19, 20, 21] {
+                    for i in [3, 4, 5, 17, 18, 19, 20, 21] {
                         add(row(i));
                     }
                 }

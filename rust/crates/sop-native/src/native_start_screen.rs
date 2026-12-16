@@ -154,3 +154,23 @@ mod tests {
         assert!(!flow.holds(), "released: the scene may publish");
     }
 }
+
+/// Native equivalent of graphicswarning.ts isSoftware. Some fallback Vulkan
+/// implementations do not identify themselves as a CPU device.
+pub fn software_adapter(kind: wgpu::DeviceType, name: &str) -> bool {
+    if kind == wgpu::DeviceType::Cpu { return true; }
+    let lower = name.to_ascii_lowercase();
+    ["basic render", "swiftshader", "llvmpipe", "softpipe", "lavapipe", "software"]
+        .iter().any(|needle| lower.contains(needle))
+}
+
+#[test]
+fn software_detection_uses_driver_identity_and_not_low_power_or_virtual_alone() {
+    use wgpu::DeviceType::*;
+    assert!(software_adapter(Cpu, "unknown"));
+    for name in ["Microsoft Basic Render Driver", "SwiftShader Device", "llvmpipe", "softpipe", "Lavapipe", "Apple Software Renderer"] {
+        assert!(software_adapter(Other, name));
+    }
+    assert!(!software_adapter(IntegratedGpu, "Intel Iris Xe"));
+    assert!(!software_adapter(VirtualGpu, "virtio"));
+}

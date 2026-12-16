@@ -289,6 +289,7 @@ struct DisplayKey {
 }
 
 pub struct Screen {
+    software_graphics: bool,
     beta: beta::Beta,
     graphics: Option<(Preset, Tier)>,
     highlighted: Option<Preset>,
@@ -329,6 +330,7 @@ impl Default for Screen {
     fn default() -> Self {
         Self {
             beta: beta::Beta::Off,
+            software_graphics: false,
             graphics: None,
             expanded: None,
             highlighted: None,
@@ -382,6 +384,14 @@ impl Screen {
         }
         let time = if self.time == Time::Now { part(self.now[0]) } else { self.time };
         (time, self.weather, season)
+    }
+    /// Device status is independent of the selected quality. Re-evaluate on
+    /// device replacement and invalidate the retained rows only on change.
+    pub fn software_graphics(&mut self, software: bool) {
+        if self.software_graphics != software {
+            self.software_graphics = software;
+            self.touch();
+        }
     }
     /// Only the renderer can accept a preset. Never display an uncommitted
     /// choice as active, including after a resize or device loss.
@@ -1035,6 +1045,14 @@ impl Screen {
             debug_assert!(lines.iter().all(|l| l.chars().count() <= WIDTH));
             self.lines = lines;
             return &self.lines[..count];
+        }
+        // Row 5 lies between the three save-card lines and the controls,
+        // outside the wordmark, picker, beta note and footer hit regions.
+        if self.software_graphics {
+            push_hud(&mut lines[ITEM_ROW - 1], match self.lang {
+                Lang::En => "Slow CPU rendering - update the graphics driver",
+                Lang::Cs => "Pomalé kreslení na CPU - aktualizuj ovladač GPU",
+            });
         }
         let title = poster;
         if title {

@@ -82,12 +82,13 @@ impl App {
             .context("feedback capture GPU is busy; try again")?;
         let camera = self.camera.context("feedback current camera unavailable")?;
         let context = format!(
-            "Streets of Prague Native {}\nPhysical handling; scene {}\nMap {} / {}\nGraphics {:?}\nFramebuffer {}x{}; HUD and minimap omitted\nNative diagnostic, not a browser replay. No saved game or local paths attached.",
+            "Streets of Prague Native {}\nPhysical handling; scene {}\nMap {} / {}\nGraphics {:?}{}\nFramebuffer {}x{}; HUD and minimap omitted\nNative diagnostic, not a browser replay. No saved game or local paths attached.",
             env!("CARGO_PKG_VERSION"),
             self.scene_epoch,
             stream.index().area,
             stream.index().built,
             gpu.renderer.adapter.get_info().name,
+            if gpu.software_graphics { " (software rendering)" } else { "" },
             w,
             h
         );

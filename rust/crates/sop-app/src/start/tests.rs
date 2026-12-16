@@ -880,3 +880,22 @@ fn portrait_rows_keep_the_picker_grid_caption_cache_and_exact_pointer_actions(){
     assert_eq!(s.portrait_rows(true).len(),6);assert_eq!(s.pointer_item(3),Some(character::COUNT+1));
     s.input(Key::Back,TODAY);assert!(!s.picker_open());assert!(s.portrait_rows(true).len()>6);
 }
+
+#[test]
+fn software_renderer_warning_follows_device_and_language_without_moving_controls() {
+    let mut s = open(Saved::Lost, ALL);
+    let initial = s.portrait_rows(true).to_vec();
+    s.software_graphics(true);
+    let lines = s.portrait_rows(true);
+    assert!(lines[ITEM_ROW - 1].contains("CPU"));
+    assert_eq!(lines[..ITEM_ROW - 1], initial[..ITEM_ROW - 1]);
+    assert_eq!(lines[ITEM_ROW..], initial[ITEM_ROW..]);
+    let revision = s.revision();
+    s.software_graphics(true);
+    s.portrait_rows(true);
+    assert_eq!(revision, s.revision());
+    s.set_language(Lang::Cs);
+    assert!(s.rows(true)[ITEM_ROW - 1].contains("ovladač"));
+    s.software_graphics(false);
+    assert!(s.portrait_rows(true)[ITEM_ROW - 1].is_empty());
+}

@@ -873,6 +873,7 @@ struct CityView<'a> {
     player: Option<&'a sop_render::near_city_cars::player::DrivenInstance>,
 }
 struct Gpu {
+    software_graphics: bool,
     // Drain the single pending presentation wait before renderer teardown.
     surface: native_surface::Surface,
     renderer: Renderer,
@@ -7284,7 +7285,9 @@ impl App {
                 renderer.set_profiling(profiling, repeat);
                 let surface = surface.reclaim(&mut renderer).await?;
                 if !show_loading {surface.configure(&renderer.device, &config);}
-                let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode,dx_wait)?;
+                let info = renderer.adapter.get_info();
+                let software_graphics = native_start_screen::software_adapter(info.device_type, &info.name);
+                let surface = native_surface::Surface::new(surface,info.backend,config.present_mode,dx_wait)?;
                 stage("gpu_surface_ready");
                 let depth = if source_target.is_some() {
                     None
@@ -7298,6 +7301,7 @@ impl App {
                 let (parking_picture_cpu, parking_picture_gpu) = city_picture_recovery.take()
                     .map(native_parking_picture::Recovery::into_loans).unwrap_or_default();
                 Ok(Gpu {
+                    software_graphics,
                     minimap_publication: Default::default(),
                     renderer,
                     surface,
@@ -10266,6 +10270,7 @@ impl App {
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),5), gpu.config.width, gpu.config.height);
         } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
+            self.start.screen.software_graphics(gpu.software_graphics);
             let first = if self.start.screen.picker_open() { 4 } else { sop_app::start::ROWS - 4 };
             let illustrated = !self.start.screen.picker_open() && (self.start.screen.phase()==sop_app::start::Phase::Choosing
                 || gpu.renderer.start_poster_status().is_some_and(|s|s.quads!=0));
@@ -10471,7 +10476,7 @@ impl App {
             let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
             let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
             let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),touch_hints));
-            let notice=fire_notice.or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language));
+            let notice=fire_notice.or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language, gpu.software_graphics));
             if self.game_hud.stations().is_some_and(|s|Some(s.owner)!=radio_car ||
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
                 self.game_hud.show_stations(None);
