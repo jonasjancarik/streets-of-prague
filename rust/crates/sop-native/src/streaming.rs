@@ -426,7 +426,7 @@ impl Streaming {
         self.route_request = None;
         self.route_error = None;
         self.route_interest_error = None;
-        self.navigation.cancel_metadata();
+        self.navigation.withdraw_metadata();
     }
     pub fn start_navigation(
         &mut self,
@@ -462,10 +462,26 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) {
-        self.update_navigation_with_interests(epoch,from,goal,false,None,&[],runtime,proxy)
+        if self.navigation_extra_len!=0 {
+            self.navigation_extra_len=0;
+            self.navigation_attempt_epoch=None;
+        }
+        self.update_navigation_with_interests(epoch,from,goal,false,None,runtime,proxy)
+    }
+    /// Use the already charged union scratch, then copy only a complete,
+    /// changed service request. The accepted graph remains untouched on error.
+    pub fn stage_city_interests(&mut self,tiles:impl Iterator<Item=TileId>)->Result<()> {
+        let next=self.navigation_union.collect_tiles(tiles)?;
+        anyhow::ensure!(next.len()<=self.navigation_extra.len(),"combined service metadata exceeds {} tiles",self.navigation_extra.len());
+        if self.navigation_extra[..self.navigation_extra_len]!=*next {
+            self.navigation_extra[..next.len()].copy_from_slice(next);
+            self.navigation_extra_len=next.len();
+            self.navigation_attempt_epoch=None;
+        }
+        Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn update_navigation_with_interests(&mut self,epoch:u64,from:[f64;2],goal:Option<[f64;2]>,pending_pick:bool,mission:Option<[f64;2]>,extra:&[TileId],runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>){
+    pub fn update_navigation_with_interests(&mut self,epoch:u64,from:[f64;2],goal:Option<[f64;2]>,pending_pick:bool,mission:Option<[f64;2]>,runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>){
         // The real Main scene epoch is also the regular Source replacement
         // epoch; navigation goal readiness is not its identity authority.
         self.source_epoch=epoch;
@@ -475,22 +491,24 @@ impl Streaming {
         if self.route_epoch.is_some_and(|old|old!=epoch){self.navigation.cancel_metadata();self.route_epoch=None;}
         let changed=match(a,b){(Ok(a),Ok(b))=>a||b,(Err(error),_)|(_,Err(error))=>{self.navigation_attempt_epoch=None;self.route_interest_error=Some(error);self.route_error=Some(format!("navigation interest: {error:?}"));return;}};
         self.route_interest_error=None;
-        if extra.len()>self.navigation_extra.len(){self.navigation_attempt_epoch=None;self.route_error=Some("navigation extra tile limit".into());return;}
-        let input_changed=changed||self.navigation_attempt_epoch!=Some(epoch)||self.navigation_extra[..self.navigation_extra_len]!=*extra;
+        // A held topology cannot be replaced. Leave the input dirty even
+        // when the same byte usage survives the last held tick.
+        if self.navigation.city_is_held(){self.navigation_attempt_epoch=None;return;}
+        let input_changed=changed||self.navigation_attempt_epoch!=Some(epoch);
         let usage=self.navigation.drive.budget().usage().bytes;
         if !input_changed && self.route_error.is_some() && self.navigation_attempt_bytes==Some(usage){return;}
         if input_changed || self.route_error.is_some(){
-            self.navigation_attempt_epoch=Some(epoch);self.navigation_attempt_bytes=Some(usage);self.navigation_extra[..extra.len()].copy_from_slice(extra);self.navigation_extra_len=extra.len();
+            self.navigation_attempt_epoch=Some(epoch);self.navigation_attempt_bytes=Some(usage);
             let wanted=match self.navigation_union.collect([
-                self.route_interest.tiles(),self.mission_interest.tiles(),extra,
+                self.route_interest.tiles(),self.mission_interest.tiles(),&self.navigation_extra[..self.navigation_extra_len],
             ]) {
                 Ok(tiles)=>tiles,
                 Err(error)=>{self.route_error=Some(format!("combined navigation interest: {error}"));return;}
             };
             let len=wanted.len();
-            if len==0{self.navigation.cancel_metadata();self.route_epoch=None;self.navigation_union_len=0;self.navigation_extra_len=0;self.route_error=None;return;}
+            if len==0{self.navigation.withdraw_metadata();self.route_epoch=None;self.navigation_union_len=0;self.navigation_extra_len=0;self.route_error=None;return;}
             if let Err(error)=self.navigation.reconcile_metadata(self.index.clone(),epoch,wanted){self.route_error=Some(format!("navigation interest admission: {error:#}"));return;}
-            self.navigation_union_len=len;self.navigation_extra[..extra.len()].copy_from_slice(extra);self.navigation_extra_len=extra.len();self.route_epoch=Some(epoch);
+            self.navigation_union_len=len;self.route_epoch=Some(epoch);
         }
         self.route_error=None;self.start_navigation(runtime,proxy);
     }

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R849 Release withdrawn route ownership and gather full service demand (16 Dec 2026)
+
+Native streaming now stages ordered police, medical, fire, traffic, bus and startup tile requests through the prepaid union scratch, up to 1024 distinct service tiles instead of 128. Empty demand and scene cancellation signal the worker immediately and release metadata owners and table credit after any held city update. Live World ownership and pending worker acknowledgement survive. A regression case covers these simultaneous owners. Native strict, native test code and wasm strict checks passed with inherited test warnings. Recheck service-heavy startup, route clearing, held city transitions and graph pressure before reusing runtime evidence. Other navigation gaps remain unassessed.
+
 ## R848 Keep full route, mission and city metadata interests together (16 Dec 2026)
 
 Full city can admit the union of three independently bounded requests using a prepaid open-address table and stable first-occurrence order. Graph tables still buy their actual power-of-two capacity before admission. Expanded built-up witness capacity and reset failed planner keys so clearing a bad goal can retry without a memory change. Added collision, ordering, overflow and retry coverage. Native strict and test code passed with inherited warnings. Earlier combined limit evidence is superseded. Source route search and movement unchanged.

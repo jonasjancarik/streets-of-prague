@@ -13129,45 +13129,34 @@ impl ApplicationHandler<Event> for App {
                     // from full render/physics packets. Reserved cook headroom
                     // must not make an otherwise supported nearby car lose its
                     // genuine streets just because optional scenery is queued.
-                    let mut startup_overflow=false;
-                    let extra=(||->anyhow::Result<([sop_world::streaming::TileId;128],usize)>{
-                        let mut tiles=[sop_world::streaming::TileId(0,0);128];let mut len=0;
-                        let medical=self.medical.navigation_tiles();let fire=self.fire.navigation_tiles();
-                        for &tile in medical.iter().chain(fire.iter()) {
-                            if tiles[..len].contains(&tile){continue;}
-                            anyhow::ensure!(len<tiles.len(),"city metadata tile union limit");
-                            tiles[len]=tile;len+=1;
-                        }
-                        if self.options.traffic || (self.options.cycles || self.options.stream && !self.options.foundation) {
-                            // Look ahead with real metadata; consumer queries
-                            // still use their authentic330m neighborhood.
-                            stream.coverage.around(from,500.,&mut self.city_nearby)?;
-                            for &(_,tile) in self.city_nearby.entries(){
-                                if tiles[..len].contains(&tile){continue;}
-                                anyhow::ensure!(len<tiles.len(),"city metadata tile union limit");
-                                tiles[len]=tile;len+=1;
+                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Population)){
+                        let result=(||->anyhow::Result<()>{
+                            let nearby=self.options.traffic || self.options.cycles || self.options.stream && !self.options.foundation;
+                            if nearby {stream.coverage.around(from,500.,&mut self.city_nearby)?;}
+                            let medical=self.medical.navigation_tiles();
+                            let fire=self.fire.navigation_tiles();
+                            let responders=self.police.metadata.iter().flat_map(|m|m.responder_tiles())
+                                .chain(medical.iter()).chain(fire.iter()).copied();
+                            let traffic=nearby.then(||self.city_nearby.entries()).into_iter().flatten().map(|&(_,tile)|tile);
+                            let buses=self.bus_service.owner.iter()
+                                .chain(self.menu_candidate.iter().filter_map(|c|c.buses.as_deref()))
+                                .chain(self.source_crowd.cold.iter().filter_map(|c|c.buses.as_deref()))
+                                .flat_map(|o|o.metadata_tiles()).copied();
+                            let startup=self.startup_stock.iter().flat_map(|s|s.wanted()).copied();
+                            stream.stage_city_interests(responders.chain(traffic).chain(buses).chain(startup))
+                        })();
+                        if let Err(error)=result {
+                            if self.startup_stock.is_some() && self.menu_loading {
+                                self.menu_load_failed(saves::load::Kind::Unsupported,error);
+                            } else {
+                                self.fail(event_loop,format!("city metadata interest: {error:#}"));
                             }
+                            return;
                         }
-                        for &tile in self.bus_service.owner.iter()
-                            .chain(self.menu_candidate.iter().filter_map(|c|c.buses.as_deref()))
-                            .chain(self.source_crowd.cold.iter().filter_map(|c|c.buses.as_deref()))
-                            .flat_map(|o|o.metadata_tiles()){
-                            if tiles[..len].contains(&tile){continue;}
-                            anyhow::ensure!(len<tiles.len(),"bus metadata tile union limit");tiles[len]=tile;len+=1;
-                        }
-                        for &tile in self.startup_stock.iter().flat_map(|s|s.wanted()){
-                            if tiles[..len].contains(&tile){continue;}
-                            if len==tiles.len(){startup_overflow=true;anyhow::bail!("startup metadata union exceeds128 actual tiles");}
-                            tiles[len]=tile;len+=1;
-                        }
-                        Ok((tiles,len))
-                    })();
-                    let (extra,len)=match extra{Ok(value)=>value,Err(error)=>{
-                        if startup_overflow&&self.menu_loading{self.menu_load_failed(saves::load::Kind::Unsupported,error);return;}
-                        self.fail(event_loop,format!("city metadata interest: {error:#}"));return;
-                    }};
-                    let interests=if let Some(metadata)=&mut self.police.metadata{match metadata.join_city(&extra[..len]){Ok(tiles)=>tiles,Err(error)=>{self.fail(event_loop,format!("Police city metadata: {error:?}"));return;}}}else{&extra[..len]};
-                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.navigation_map.active() && self.navigation_map.pending(),self.missions.as_ref().and_then(|m|m.target()),interests,&self.runtime,&self.proxy);}
+                        stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,
+                            self.navigation_map.active() && self.navigation_map.pending(),
+                            self.missions.as_ref().and_then(|m|m.target()),&self.runtime,&self.proxy);
+                    }
                 }
                 let photo_interest=match self.photo.streaming(self.scene_epoch) {
                     Ok(interest)=>interest,

@@ -58,13 +58,9 @@ impl Local {
         keys.resize(points,None);positions.resize(points,None);
         Ok(Self{index,graph:nav.drive.identity(),keys,points:positions,wanted,base_len:0,epoch:None,len:0,nearby,error:None,_memory:memory})
     }
-    /// Append the unchanged other Native interests to this same prepaid owner.
-    /// Reconcile's cached Police prefix is preserved between scheduling passes.
-    pub fn join_city(&mut self,tiles:&[TileId])->Result<&[TileId],NetworkError>{
-        self.wanted.truncate(self.base_len);
-        for &tile in tiles{if !self.wanted.contains(&tile){if self.wanted.len()==self.wanted.capacity(){return Err(NetworkError::Limit("actual city metadata union"));}self.wanted.push(tile);}}
-        Ok(&self.wanted)
-    }
+    /// Keep only responder demand here. Streaming owns the joint set and
+    /// preserves these rows first, including across unchanged police frames.
+    pub fn responder_tiles(&self)->&[TileId] { &self.wanted[..self.base_len] }
     pub fn reconcile(
         &mut self,
         index: &Arc<MapIndex>,

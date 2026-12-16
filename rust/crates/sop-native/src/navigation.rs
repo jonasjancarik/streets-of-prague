@@ -165,6 +165,7 @@ impl Navigation {
     pub(crate) fn release_city(&mut self,stamp:(u64,u64))->anyhow::Result<()> {
         anyhow::ensure!(self.city_hold.stamp==Some(stamp),"stale city navigation prefix release");
         self.city_hold.stamp=None;
+        self.finish_withdrawal();
         while let Some(tile)=self.city_hold.retired.pop(){self.release_unowned(tile);}
         if let Some(finished)=self.city_hold.finished.take(){let _=self.complete_metadata(finished)?;}
         Ok(())
@@ -172,6 +173,7 @@ impl Navigation {
     pub(crate) fn cancel_city(&mut self){
         self.cancel_metadata();self.city_hold.stamp=None;
         if let Some(finished)=self.city_hold.finished.take(){let key=finished.key();drop(finished);self.metadata.acknowledge_discarded(key);}
+        self.finish_withdrawal();
         self.city_hold.retired.clear();
         // Recompute actual ownership on THIS graph. Never apply saved old-epoch
         // retirement keys to a replacement graph or restore a retired World.
@@ -897,6 +899,18 @@ pub(crate) mod tests {
         assert!(nav.errors.is_empty());
         assert_eq!(nav.drive.edges()[0].refs(), 1);
         assert_eq!(nav.tiles.len(), 1);
+        assert_eq!(nav.pending_metadata_jobs(), 0);
+        nav.reconcile_metadata(index, 4, &[t.tile, TileId(0, 0)]).unwrap();
+        let pending = nav.next_metadata_work().unwrap().unwrap();
+        nav.hold_city((1, 1)).unwrap();
+        nav.withdraw_metadata();
+        assert!(pending.cancel_flag().load(std::sync::atomic::Ordering::Acquire));
+        assert!(nav.tiles[&t.tile].metadata);
+        nav.release_city((1, 1)).unwrap();
+        assert!(!nav.tiles[&t.tile].metadata);
+        assert_eq!(nav.drive.edges().len(), 1);
+        assert!(nav.metadata_ready());
+        assert_eq!(nav.complete_metadata(pending.prepare(metadata_bytes(TileId(0, 0)))).unwrap(), MetadataCompletion::Cancelled);
         assert_eq!(nav.pending_metadata_jobs(), 0);
     }
     #[test]

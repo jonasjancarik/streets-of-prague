@@ -275,9 +275,12 @@ impl Union {
         Ok(Self{tiles:rows(n,TileId(0,0))?,slots})
     }
     pub(crate) fn collect(&mut self,groups:[&[TileId];3])->Result<&[TileId],Error>{
+        self.collect_tiles(groups.into_iter().flatten().copied())
+    }
+    pub(crate) fn collect_tiles(&mut self,tiles:impl Iterator<Item=TileId>)->Result<&[TileId],Error>{
         self.slots.fill(0);
         let mut len=0;
-        for &tile in groups.into_iter().flatten(){
+        for tile in tiles {
             insert(&mut self.tiles,&mut self.slots,&mut len,tile)?;
         }
         Ok(&self.tiles[..len])

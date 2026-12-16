@@ -45,6 +45,7 @@ struct Pending {
 }
 #[derive(Default)]
 pub(super) struct State {
+    withdrawing: bool,
     index: Option<Arc<MapIndex>>,
     epoch: u64,
     scope: Option<u64>,
@@ -358,6 +359,28 @@ impl Navigation {
             .wanted
             .iter()
             .all(|t| self.tiles.contains_key(t) && !self.metadata.errors.contains_key(t))
+    }
+    // Cancellation is immediate, but topology remains frozen until the
+    // real city continuation releases its stamp. Keep pending until ack.
+    pub(crate) fn withdraw_metadata(&mut self) {
+        self.cancel_metadata();
+        self.metadata.withdrawing = true;
+        self.finish_withdrawal();
+    }
+    pub(super) fn finish_withdrawal(&mut self) {
+        if !self.metadata.withdrawing || self.city_hold.stamp.is_some() {
+            return;
+        }
+        self.metadata.withdrawing = false;
+        for tile in std::mem::take(&mut self.metadata.wanted) {
+            if let Some(t) = self.tiles.get_mut(&tile) {
+                t.metadata = false;
+            }
+            self.release_unowned(tile);
+        }
+        self.metadata.errors.clear();
+        self.metadata.tables = None;
+        self.metadata.backpressure = false;
     }
     pub fn cancel_metadata(&mut self) {
         if let Some(p) = &self.metadata.pending {
