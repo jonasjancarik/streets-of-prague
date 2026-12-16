@@ -2453,8 +2453,7 @@ impl Ground for ConstructorGrid<'_> {
     fn height(&self,_x:f64,_y:f64)->f64 {f64::NAN}
     fn solid(&self,x:f64,y:f64)->bool {self.base_cell(x,y)!=0}
     fn base_cell(&self,x:f64,y:f64)->u8 {
-        let cell=self.0.crowd_cell(x,y);
-        self.0.close.overlay_cell(cell,x,y,0)
+        self.0.grid_at(x,y)
     }
 }
 
@@ -2479,6 +2478,12 @@ impl<'a> PreparedGround<'a> {
     }
 }
 impl Ground for PreparedGround<'_> {
+    fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
+        match self.stream {
+            Some(stream) => stream.placement_cell(x,y),
+            None => self.world(x,y)?.placement_cell(x,y),
+        }
+    }
     fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
         self.world(x,y).map_or(255,|w|w.walker_cell_at(x,y,level,z))
     }
@@ -2570,8 +2575,8 @@ impl Ground for GroundView<'_> {
     fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
         match self {Self::Stream(w)=>w.walker_cell_at(x,y,level,z),Self::Bounded(w)=>w.walker_cell_at(x,y,level,z)}
     }
-    fn crowd_cell(&self,x:f64,y:f64)->u8 {
-        match self { Self::Stream(w)=>w.crowd_cell(x,y), Self::Bounded(w)=>w.crowd_cell(x,y) }
+    fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
+        match self { Self::Stream(w)=>w.placement_cell(x,y), Self::Bounded(w)=>w.placement_cell(x,y) }
     }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         match self { Self::Stream(w)=>w.standing_fence(x,y,radius,up,include), Self::Bounded(w)=>w.crowd_fence(x,y,radius,up,include) }
@@ -2676,15 +2681,16 @@ impl Streaming {
     }
 }
 impl Ground for Streaming {
-    fn crowd_cell(&self,x:f64,y:f64)->u8 {
-        let Some((id, world))=self.resident_world(x,y) else { return 255; };
+    fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
+        let (id, world)=self.resident_world(x,y)?;
         let base=match self.landmark_base_cell_in(id,x,y) {
-            landmarks::BaseCell::Unready => return 255,
+            landmarks::BaseCell::Unready => return None,
             landmarks::BaseCell::Unchanged => None,
             landmarks::BaseCell::Authored(blocked) => Some(blocked),
         };
         let furniture = self.benches.crowd_cell(&self.cache, id, x, y);
-        world.crowd_grid_at(x,y,base,furniture)
+        let furniture = self.close.overlay_cell(furniture,x,y,0);
+        Some(world.crowd_grid_at(x,y,base,furniture))
     }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.standing_fence(x,y,radius,up,include)

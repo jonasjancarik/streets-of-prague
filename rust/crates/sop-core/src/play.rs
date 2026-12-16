@@ -8,12 +8,16 @@ pub trait Ground {
     /// Full prepared owner coverage for a suspended Source query box. Unknown
     /// providers fail closed; sparse point probes are not whole-region proof.
     fn ready_region(&self, _bounds:[[f64;2];2])->bool {false}
-    /// Source grid.at and standing fence sections. Small ground-only
-    /// providers have no registered sections. A frozen constructor may
-    /// use only its original cohort, even across a tile boundary.
-    fn crowd_cell(&self,x:f64,y:f64)->u8 {
-        if self.ready(x,y) { self.base_cell(x,y) } else { 255 }
+    /// Source TileWorld.grid.at. Cold placement can retain a pending query.
+    /// 254 is isolated open ground, 255 is solid. Tracked actors use cell_at.
+    fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
+        crate::support::project_cell(self, x, y)
     }
+    /// Synchronous readers see missing membership as solid, as in tiles.ts.
+    fn grid_at(&self, x: f64, y: f64) -> u8 {
+        self.placement_cell(x, y).unwrap_or(255)
+    }
+    /// A frozen constructor may use only its original cohort across tile boundaries.
     fn crowd_fence(&self, _x:f64, _y:f64, _radius:f64, _up:f64, _include:&dyn Fn(i32,i32)->bool) -> Result<bool,crate::network::NetworkError> {
         Ok(false)
     }
@@ -70,7 +74,7 @@ pub trait Ground {
     }
 }
 impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
-    fn crowd_cell(&self,x:f64,y:f64)->u8 { (**self).crowd_cell(x,y) }
+    fn placement_cell(&self,x:f64,y:f64)->Option<u8> { (**self).placement_cell(x,y) }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, crate::network::NetworkError> {
         (**self).crowd_fence(x,y,radius,up,include)
     }

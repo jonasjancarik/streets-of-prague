@@ -799,7 +799,7 @@ impl NativeSharedBikes {
                 }
                 let st = &catalogue.stations()[row];
                 // Exact Source loaded contract: unavailable/255 anchor skips it.
-                if !ground.ready(st.x, st.y) || ground.base_cell(st.x, st.y) == 255 {
+                if !ground.ready(st.x, st.y) || ground.grid_at(st.x, st.y) == 255 {
                     continue;
                 }
                 ready.bike(&catalogue.systems()[st.system].colour)?;

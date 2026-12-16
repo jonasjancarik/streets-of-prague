@@ -717,7 +717,7 @@ impl App {
         let point = sop_world::placement::nearest_walkable(
             |x, y| {
                 ensure!(world.ready(x, y), "ferry landing preparing");
-                Ok(world.base_cell(x, y))
+                Ok(world.grid_at(x, y))
             },
             exit[0],
             exit[1],

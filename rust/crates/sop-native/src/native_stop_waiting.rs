@@ -240,8 +240,10 @@ impl Default for State {
         }
     }
 }
-fn blocked(world: &impl Ground, p: [f64; 2]) -> bool {
-    !world.ready(p[0], p[1]) || world.base_cell(p[0], p[1]) != 0
+fn blocked(world: &impl Ground, p: [f64; 2]) -> Result<bool> {
+    if world.grid_at(p[0], p[1]) != 0 { return Ok(true); }
+    world.crowd_fence(p[0], p[1], 0.15, 0., &|_,_| true)
+        .map_err(|e| anyhow::anyhow!("waiting fence query: {e:?}"))
 }
 fn road(world: &impl Ground, p: [f64; 2]) -> bool {
     world.road_at(p[0], p[1]) != Some(false)
@@ -556,12 +558,12 @@ impl State {
                     while d < 16. && road(world, pt(d)) {
                         d += 0.25;
                     }
-                    if road(world, pt(d)) || blocked(world, pt(d)) {
+                    if road(world, pt(d)) || world.grid_at(pt(d)[0], pt(d)[1]) == 255 {
                         continue;
                     }
                     let kerb = d;
                     d += 0.4;
-                    while d > kerb + 0.1 && (blocked(world, pt(d)) || road(world, pt(d))) {
+                    while d > kerb + 0.1 && (world.grid_at(pt(d)[0], pt(d)[1]) == 255 || road(world, pt(d))) {
                         d -= 0.1;
                     }
                     sg.stop.point = pt(d);
@@ -746,7 +748,7 @@ impl State {
             }
         }
     }
-    fn spots(s: &Stop, world: &impl Ground, r: &mut dyn FnMut() -> f64) -> Vec<Spot> {
+    fn spots(s: &Stop, world: &impl Ground, r: &mut dyn FnMut() -> f64) -> Result<Vec<Spot>> {
         let mut all = Vec::with_capacity(512);
         let best = s.along[1] - 4.5;
         for side in if s.both { &[1., -1.][..] } else { &[1.][..] } {
@@ -762,17 +764,17 @@ impl State {
                         s.point[1] + s.angle.sin() * ja - s.angle.cos() * jo,
                     ];
                     if ja.hypot(jo) >= 0.6
-                        && !blocked(world, p)
+                        && !blocked(world, p)?
                         && !road(world, p)
-                        && !blocked(world, [p[0] + normal[0] * 0.4, p[1] + normal[1] * 0.4])
+                        && !blocked(world, [p[0] + normal[0] * 0.4, p[1] + normal[1] * 0.4])?
                         && !blocked(
                             world,
                             [p[0] + s.angle.cos() * 0.35, p[1] + s.angle.sin() * 0.35],
-                        )
+                        )?
                         && !blocked(
                             world,
                             [p[0] - s.angle.cos() * 0.35, p[1] - s.angle.sin() * 0.35],
-                        )
+                        )?
                     {
                         all.push(Spot {
                             point: p,
@@ -790,7 +792,7 @@ impl State {
         all.sort_by(|a, b| a.score.total_cmp(&b.score));
         all.truncate(MAX_SPOTS);
         all.shrink_to_fit();
-        all
+        Ok(all)
     }
     fn bring(
         &mut self,
@@ -944,7 +946,7 @@ impl State {
             }
             let mut q = Queue {
                 stop: s.clone(),
-                spots: Self::spots(s, world, r),
+                spots: Self::spots(s, world, r)?,
                 waiters: Vec::with_capacity(MAX_PEOPLE),
                 want: 0,
                 want_at: 0.,
@@ -1063,7 +1065,7 @@ impl State {
                                 d.point[0] + d.normal[0] * 0.8,
                                 d.point[1] + d.normal[1] * 0.8,
                             ],
-                        ) {
+                        )? {
                             break;
                         }
                         d = a.doors[(r() * a.doors.len() as f64) as usize];
@@ -1074,7 +1076,7 @@ impl State {
                             d.point[0] + d.normal[0] * 0.8,
                             d.point[1] + d.normal[1] * 0.8,
                         ],
-                    ) {
+                    )? {
                         let key = a.key;
                         let kind = a.kind;
                         if let Some(id) = crowd.waiting_spawn(
@@ -1186,7 +1188,7 @@ impl State {
             }
             if self.clock > q.want_at {
                 if q.spots.is_empty() {
-                    q.spots = Self::spots(&q.stop, world, r)
+                    q.spots = Self::spots(&q.stop, world, r)?
                 }
                 q.want = Self::wanted(&q, field, clock, r)?;
                 q.want_at = self.clock

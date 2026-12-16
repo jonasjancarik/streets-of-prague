@@ -210,7 +210,7 @@ fn floor(world: &impl Ground, state: Snapshot, point: Point) -> Result<f64, Erro
     if top.is_finite() {
         return Ok(under.height.max(top));
     }
-    let solid = under.level == 0 && !under.water && world.base_cell(point[0], point[1]) == 255;
+    let solid = under.level == 0 && !under.water && world.grid_at(point[0], point[1]) == 255;
     Ok(under.height + if solid { 30. } else { 0. })
 }
 fn roof_supports(world: &impl Ground, state: Snapshot) -> Result<bool, Error> {
@@ -244,7 +244,7 @@ pub fn landed(world: &impl Ground, state: Snapshot) -> Result<bool, Error> {
     if under.level == ROOFTOP {
         roof_supports(world, state)
     } else {
-        Ok(under.level != 0 || world.base_cell(state.point[0], state.point[1]) != 255)
+        Ok(under.level != 0 || world.grid_at(state.point[0], state.point[1]) != 255)
     }
 }
 pub fn clearance(world: &impl Ground, state: Snapshot) -> Result<f64, Error> {

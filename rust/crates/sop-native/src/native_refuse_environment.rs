@@ -21,7 +21,7 @@ impl<E: Environment> refuse::Environment for Feet<'_, E> {
                 "Refuse certified Source grid unavailable",
             ));
         }
-        Ok(self.environment.world().base_cell(x, y) != 0)
+        Ok(self.environment.world().grid_at(x, y) != 0)
     }
     fn body_at(
         &mut self,

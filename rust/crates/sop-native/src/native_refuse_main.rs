@@ -532,7 +532,7 @@ impl State {
                             if !env.scope(point, 0.)? {
                                 return Ok(None);
                             }
-                            Ok(Some(env.world.base_cell(point[0], point[1]) != 255))
+                            Ok(Some(env.world.grid_at(point[0], point[1]) != 255))
                         },
                     )? {
                         sop_core::traffic::SpawnProgress::Waiting(_) => return Ok(false),

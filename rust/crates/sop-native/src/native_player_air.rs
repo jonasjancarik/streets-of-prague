@@ -237,7 +237,7 @@ impl State {
             };
             if !z.is_finite()
                 || !self.pads[index].roof
-                    && (world.base_cell(point[0], point[1]) != 0
+                    && (world.grid_at(point[0], point[1]) != 0
                         || world.water_at(point[0], point[1]) != Some(false))
             {
                 continue;

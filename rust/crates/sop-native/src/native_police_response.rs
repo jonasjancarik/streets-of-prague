@@ -78,7 +78,7 @@ enum Placement {
 }
 fn clear_point(world: &impl Ground, point: Point) -> Result<bool, Point> {
     if world.ready(point[0], point[1]) {
-        Ok(world.base_cell(point[0], point[1]) == 0)
+        Ok(world.grid_at(point[0], point[1]) == 0)
     } else {
         Err(point)
     }

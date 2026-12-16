@@ -124,7 +124,7 @@ pub(super) fn prepare_exit_at(game:&Game,world:&impl Ground,at:Option<[f64;2]>)-
         sop_world::placement::nearest_walkable(
             |x, y| {
                 anyhow::ensure!(world.ready(x, y), "cycle exit search support unavailable");
-                Ok(world.base_cell(x, y))
+                Ok(world.grid_at(x, y))
             },
             c.x,
             c.y,
@@ -592,6 +592,13 @@ impl<G:Ground> Ground for ExitQuery<'_,G> {
     }
     fn has_levels(&self, x: f64, y: f64) -> bool {
         self.world.has_levels(x, y)
+    }
+    fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
+        let cell = self.world.placement_cell(x,y);
+        if cell.is_none() && self.missing.get().is_none() {
+            self.missing.set(Some([x,y]));
+        }
+        cell
     }
     fn base_cell(&self, x: f64, y: f64) -> u8 {
         self.world.base_cell(x, y)

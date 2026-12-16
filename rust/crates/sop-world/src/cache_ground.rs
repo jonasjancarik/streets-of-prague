@@ -105,6 +105,9 @@ impl Ground for CacheGround<'_> {
     fn has_levels(&self, x: f64, y: f64) -> bool {
         self.world(x, y).is_some_and(|w| w.has_levels(x, y))
     }
+    fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
+        self.world(x, y)?.placement_cell(x, y)
+    }
     fn base_cell(&self, x: f64, y: f64) -> u8 {
         self.world(x, y).map_or(255, |w| w.base_cell(x, y))
     }

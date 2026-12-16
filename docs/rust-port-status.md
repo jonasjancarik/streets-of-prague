@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R828 Share Source placement and street queries across city systems (16 Dec 2026)
+
+Cold placement can wait for unready ownership. Synchronous grid.at reads preserve 254 versus 255, decks and standing objects across native startup, arrivals, missions, traffic, rentals, aircraft, responders and inspectors. Tracked physical queries remain distinct. Stop platform checks use solid walls, waiting people check fences and isolated ground too. Tour snapshots invalidate on close stair publication. Strict native and shared wasm passed and core, app, world and native tests compiled with inherited warnings. Recheck seeded placement, arrivals, contacts, stop queues and service journeys before reusing affected evidence. Underlying raster fidelity remains open.
+
 ## R827 Flood streamed pedestrian grids from clipped drive and walk streets (16 Dec 2026)
 
 Implemented street-seeded four-neighbour reachability for native streamed Source tiles after step stamping and before mutable obstacles. Uses the shared Walk filter and clip arithmetic, prepaid cancellable bit queues and retained isolated-cell bits. Exposes 254 for isolated open ground to crowd queries while preserving physical cells. Strict native and wasm passed, native and world tests compiled with inherited warnings. Flood tests compiled only. Underlying paint, duplicate network owners across tiles and landmark overrides need comparison before trusting pedestrian paths or seeded RNG evidence.

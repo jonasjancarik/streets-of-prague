@@ -105,9 +105,8 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         {
             return Err(NetworkError::Invalid("native crowd query"));
         }
-        // Source absent tile is solid. This asks the SAME collision policy used
-        // by the existing native game; no SourceGridReady claim.
-        Ok(self.ground.crowd_cell(x, y))
+        // Source absent tile is solid. The standing fence probe follows separately.
+        Ok(self.ground.grid_at(x, y))
     }
     fn fence(&self, x: f64, y: f64, r: f64, up: f64) -> Result<bool, NetworkError> {
         self.ground.crowd_fence(x, y, r, up, &|_,_| true)

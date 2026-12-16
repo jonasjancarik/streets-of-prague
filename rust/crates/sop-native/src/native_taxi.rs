@@ -546,7 +546,7 @@ impl App {
                 )?;
                 let mut allowed = |[x, y]: [f64; 2], edge: &DriveEdge, s: f64| {
                     (x - centre[0]).hypot(y - centre[1]) > radius
-                        && (!world.ready(x, y) || world.base_cell(x, y) != 255)
+                        && (!world.ready(x, y) || world.grid_at(x, y) != 255)
                         && (x - w.x).hypot(y - w.y) > 120.
                         && pickup.accepts_spawn(edge, s)
                 };

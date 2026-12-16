@@ -371,7 +371,7 @@ impl NativeMissionPassenger {
                                 unavailable = true;
                                 anyhow::bail!("mission stand support unavailable")
                             }
-                            Ok(c.ground.base_cell(x, y))
+                            Ok(c.ground.grid_at(x, y))
                         },
                         at[0],
                         at[1],
@@ -462,7 +462,7 @@ impl NativeMissionPassenger {
                         self.hold = Some("native dropoff side coverage unavailable");
                         return Ok(Outcome::Pending);
                     }
-                    if c.ground.base_cell(point[0], point[1]) != 0 {
+                    if c.ground.grid_at(point[0], point[1]) != 0 {
                         continue;
                     }
                     let v = [lx * side * 1.6, ly * side * 1.6];

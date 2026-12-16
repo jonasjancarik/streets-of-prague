@@ -50,7 +50,7 @@ impl buses::Ground for World<'_> {
         self.0.ready(x, y).then(|| self.0.road_at(x, y)).flatten()
     }
     fn solid(&mut self, x: f64, y: f64) -> bool {
-        !self.0.ready(x, y) || self.0.solid(x, y)
+        self.0.grid_at(x, y) == 255
     }
 }
 impl Placement {

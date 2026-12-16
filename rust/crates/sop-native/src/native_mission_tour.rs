@@ -134,7 +134,7 @@ impl NativeMissionTour {
                         unavailable = true;
                         anyhow::bail!("Tour meeting support")
                     }
-                    Ok(ground.base_cell(x, y))
+                    Ok(ground.grid_at(x, y))
                 },
                 p.x + nx * offset,
                 p.y + ny * offset,

@@ -157,7 +157,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
         if fire.mark.is_none(){
             let at=[plan.from().x,plan.from().y];fire.at=Some(at);
             if (me[0]-at[0]).hypot(me[1]-at[1])>170.{return Ok(mission::FireOutcome::Pending);}
-            if !self.ground.ready(at[0],at[1])||self.ground.base_cell(at[0],at[1])==255{fire.hold=Some("loading");return Ok(mission::FireOutcome::Pending);}
+            if !self.ground.ready(at[0],at[1])||self.ground.grid_at(at[0],at[1])==255{fire.hold=Some("loading");return Ok(mission::FireOutcome::Pending);}
             let actual=native_mission_fetch::Actual::new(self.bodies,self.motion).with_traffic(self.traffic).with_source_union(self.traffic.police_ids(),self.epoch,self.parked)?;
             let found=actual.existing_fire(me,at,&mut|key|jobs.contains(key))?;
             let (found,made)=if let Some(found)=found{(Some(found),false)}else{

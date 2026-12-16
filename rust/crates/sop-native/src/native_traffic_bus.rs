@@ -184,7 +184,7 @@ impl NativeTraffic {
             ));
         }
         let p = start.edge.path().at(start.station);
-        if !traffic_footprint_ready_at(world, [p.x, p.y]) || world.base_cell(p.x, p.y) == 255 {
+        if !traffic_footprint_ready_at(world, [p.x, p.y]) || world.grid_at(p.x, p.y) == 255 {
             return Err(NetworkError::Invalid(
                 "bus actual spawn support unavailable",
             ));

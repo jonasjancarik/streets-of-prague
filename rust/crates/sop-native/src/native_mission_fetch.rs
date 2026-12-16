@@ -298,7 +298,7 @@ impl NativeMissionFetch {
             if (me[0] - spot.x).hypot(me[1] - spot.y) > 170. {
                 return Ok(FetchOutcome::Pending);
             }
-            if !world.ready(spot.x, spot.y) || world.base_cell(spot.x, spot.y) == 255 {
+            if !world.ready(spot.x, spot.y) || world.grid_at(spot.x, spot.y) == 255 {
                 self.hold = Some(Hold::Loading);
                 return Ok(FetchOutcome::Pending);
             }

@@ -221,6 +221,7 @@ pub struct State {
     rows: Vec<Row>,
     pending: Vec<Pending>,
     kept: Vec<Kept>,
+    grid_revision: u64,
     boards:Vec<boards::Kept>,
     board_upload_bytes:u64,
     last_eye: Option<[f64; 3]>,
@@ -261,6 +262,7 @@ impl State {
     pub fn pending_jobs(&self) -> usize {
         self.pending.len()
     }
+    pub(super) fn grid_revision(&self) -> u64 { self.grid_revision }
     pub fn overlay_cell(&self, raw: u8, x: f64, y: f64, level: i32) -> u8 {
         if raw == 0 && level == 0 && self.kept.iter().any(|k| k.flight.contains(x, y)) {
             255
@@ -460,6 +462,7 @@ impl State {
         if self.epoch != epoch {
             self.cancel_all();
             self.rows.clear();
+            if !self.kept.is_empty() { self.grid_revision = self.grid_revision.checked_add(1).context("flight grid revision")?; }
             self.kept.clear();
             self.live_plates.clear();
             renderer.clear_frontage_boards();self.boards.clear();
@@ -860,6 +863,9 @@ impl State {
             }
             ensure!(prepared.replaces_bytes()==old && prepared.bytes()==expected,
                 "close page invoice changed during preparation");
+            let next_grid = if !additions.is_empty() || flights.len() != self.kept.len() {
+                self.grid_revision.checked_add(1).context("flight grid revision")?
+            } else { self.grid_revision };
             if !physics.prepare_close(epoch, &flights,&board_sources, cache, walker)? {
                 self.backpressure = Some("actual independent physics source/support readiness");
                 continue;
@@ -898,6 +904,7 @@ impl State {
             self.kept
                 .retain(|k| flights.iter().any(|f| Arc::ptr_eq(f, &k.flight)));
             self.kept.extend(additions);
+            self.grid_revision = next_grid;
             self.boards.retain(|b|board_sources.iter().any(|o|boards::same(o,&b.source)));
             self.boards.extend(board_additions);
             self.scene_flights = physics.step_keys().count();

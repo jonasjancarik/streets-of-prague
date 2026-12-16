@@ -649,7 +649,7 @@ impl<E: Environment> inspector::Host for Frame<'_, E> {
                 "inspector actual collision coverage unavailable",
             ));
         }
-        Ok(self.env.world().base_cell(p[0], p[1]) != 0)
+        Ok(self.env.world().grid_at(p[0], p[1]) != 0)
     }
     fn body_clear(&self, p: Point) -> Result<bool, NetworkError> {
         Ok(!body_at(self.traffic, p, 0.3, None)?)

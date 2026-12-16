@@ -33,9 +33,9 @@ impl<E: Environment> FootEnvironment for Feet<'_, E> {
         if !self.environment.world().ready(p[0], p[1]) {
             return Err(NetworkError::Invalid("fire certified grid unavailable"));
         }
-        // Source blocked/getOut deliberately uses the base grid. Only sees
+        // Source blocked/getOut uses the unlevelled grid. Only sees
         // selects the actual observer's tunnel wall view.
-        Ok(self.environment.world().base_cell(p[0], p[1]) != 0)
+        Ok(self.environment.world().grid_at(p[0], p[1]) != 0)
     }
     fn blocked(&mut self, p: Point) -> Result<bool, NetworkError> {
         for [dx, dy] in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {

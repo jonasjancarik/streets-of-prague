@@ -86,7 +86,7 @@ pub fn waiting_start(owner:&mut State,traffic:&NativeTraffic,graph:&DriveGraph,e
   if owner.board.ways.is_empty(){break;}
   let call=owner.board.ways[(random()*owner.board.ways.len()as f64).floor()as usize];
   let back=220.+random()*180.;let along=owner.assets.service.lines[call.line].stops[call.halt].along;
-  let mut avoid=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);
+  let mut avoid=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius&&(!world.ready(x,y)||world.grid_at(x,y)!=255);
   if owner.select_at(traffic.core_traffic(),graph,call.line,(along-back).max(0.),edges,&mut avoid)?{break;}
  }Ok(())
 }

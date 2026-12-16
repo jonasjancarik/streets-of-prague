@@ -45,7 +45,7 @@ fn revisions(w: &World) -> [Option<u64>; 4] {
 pub(crate) struct Snapshot {
     pages: [Option<Page>; PAGES],
     len: usize,
-    joined: [u64; 2],
+    joined: [u64; 3],
     generation: u64,
     allocation: TemporaryCpu,
 }
@@ -61,7 +61,7 @@ impl Snapshot {
         let mut out = Box::new(Self {
             pages: std::array::from_fn(|_| None),
             len: 0,
-            joined: [0; 2],
+            joined: [0; 3],
             generation: 0,
             allocation,
         });
@@ -77,7 +77,7 @@ impl Snapshot {
         &self,
         map: &Arc<MapIndex>,
         cache: &Cache<PreparedTile>,
-        joined: [u64; 2],
+        joined: [u64; 3],
     ) -> Result<bool, Error> {
         if !cache.owns_temporary_cpu(&self.allocation) {
             return Err(Error::Invalid("Source Tours foreign query cache"));
@@ -107,7 +107,7 @@ impl Snapshot {
         &mut self,
         map: &Arc<MapIndex>,
         cache: &Cache<PreparedTile>,
-        joined: [u64; 2],
+        joined: [u64; 3],
     ) -> Result<u64, Error> {
         if self.current(map, cache, joined)? {
             return Ok(self.generation);

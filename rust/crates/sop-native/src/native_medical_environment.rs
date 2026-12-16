@@ -29,7 +29,7 @@ impl<E: Environment> FootEnvironment for Feet<'_, E> {
         if !self.environment.world().ready(x, y) {
             return Err(NetworkError::Invalid("medical certified grid unavailable"));
         }
-        Ok(self.environment.world().base_cell(x, y) != 0)
+        Ok(self.environment.world().grid_at(x, y) != 0)
     }
     fn blocked(&mut self, p: Point) -> Result<bool, NetworkError> {
         for [dx, dy] in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
@@ -93,7 +93,7 @@ impl<E: Environment, R: FnMut() -> f64> ambulance::Roads for Roads<'_, E, R> {
             if !self.environment.world().ready(p[0], p[1]) {
                 return Err(NetworkError::Invalid("medical certified sight unavailable"));
             }
-            if self.environment.world().base_cell(p[0], p[1]) != 0 {
+            if self.environment.world().grid_at(p[0], p[1]) != 0 {
                 return Ok(false);
             }
         }

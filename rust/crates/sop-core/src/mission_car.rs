@@ -56,7 +56,7 @@ pub fn place<'a>(
                 at[0] + angle.cos() * f64::from(r),
                 at[1] + angle.sin() * f64::from(r),
             ];
-            if ground.base_cell(point[0], point[1]) != 0 || parked(point, 5.)? {
+            if ground.grid_at(point[0], point[1]) != 0 || parked(point, 5.)? {
                 continue;
             }
             let heading = random();
@@ -70,7 +70,7 @@ pub fn place<'a>(
                     .ok_or(Error::Invalid("mission constructor body"))?;
             if !car
                 .world_samples()
-                .all(|p| ground.base_cell(p[0], p[1]) == 0)
+                .all(|p| ground.grid_at(p[0], p[1]) == 0)
                 || !clear(&car)?
             {
                 continue;

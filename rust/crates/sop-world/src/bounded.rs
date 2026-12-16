@@ -2119,8 +2119,8 @@ fn crowd_decks_use_only_positive_masked_cells() {
     }
 }
 impl sop_core::play::Ground for World {
-    fn crowd_cell(&self, x: f64, y: f64) -> u8 {
-        self.crowd_grid_at(x,y,None,0)
+    fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
+        Some(self.crowd_grid_at(x,y,None,0))
     }
     fn ready_region(&self,bounds:[[f64;2];2])->bool {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}

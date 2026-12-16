@@ -30,7 +30,7 @@ impl<G: Ground, F: FnMut(f64, f64) -> Result<bool, Error>> Environment<'_, G, F>
         if !self.ground.ready(x, y) {
             return Err(Error::Unready);
         }
-        Ok(self.ground.base_cell(x, y))
+        Ok(self.ground.grid_at(x, y))
     }
 }
 impl<G: Ground, F: FnMut(f64, f64) -> Result<bool, Error>> StockWorld for Environment<'_, G, F> {

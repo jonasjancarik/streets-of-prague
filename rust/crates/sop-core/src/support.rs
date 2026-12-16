@@ -9,6 +9,10 @@ pub const ROOFTOP: i32 = 10000;
 /// using their selected level/cell; raw base-cell semantics never change.
 /// Missing ownership or a declared positive mask with unknown support refuses.
 pub fn untracked_cell(world:&impl Ground,x:f64,y:f64)->Option<u8>{
+    world.placement_cell(x,y)
+}
+/// Fallback for providers exposing individual levels instead of a prepared mask.
+pub(crate) fn project_cell(world:&(impl Ground + ?Sized),x:f64,y:f64)->Option<u8>{
     if !world.ready(x,y){return None;}
     let base=world.base_cell(x,y);
     if base==0{return Some(0);}
@@ -25,6 +29,22 @@ mod cold_cell_tests{
         fn height(&self,_:f64,_:f64)->f64{0.}
         fn solid(&self,_:f64,_:f64)->bool{true}
         fn each_level(&self,_:f64,_:f64,v:&mut dyn FnMut(i32,f64)){if let Some(l)=self.level{v(l,self.height);}}
+    }
+    #[test]
+    fn placement_and_synchronous_queries_share_isolation_without_changing_contacts() {
+        struct Prepared;
+        impl Ground for Prepared {
+            fn ready(&self,x:f64,_:f64)->bool { x>=0. }
+            fn height(&self,_:f64,_:f64)->f64 { 0. }
+            fn solid(&self,_:f64,_:f64)->bool { false }
+            fn placement_cell(&self,x:f64,y:f64)->Option<u8> { self.ready(x,y).then_some(254) }
+        }
+        let world = std::sync::Arc::new(Prepared);
+        for (x,expected) in [(-1.,None),(1.,Some(254))] {
+            assert_eq!(untracked_cell(&world,x,0.),expected);
+            assert_eq!(world.grid_at(x,0.),expected.unwrap_or(255));
+            assert_eq!(world.cell_at(x,0.,0,0.),0);
+        }
     }
     #[test]
     fn cold_global_cell_opens_only_actual_positive_bridge_and_keeps_raw_cells(){

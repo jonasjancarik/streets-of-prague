@@ -65,7 +65,7 @@ pub(crate) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, Net
         if !world.ready(x, y) {
             return Err(NetworkError::Invalid("police sight support unavailable"));
         }
-        if world.base_cell(x, y) == 255 {
+        if world.grid_at(x, y) == 255 {
             return Ok(false);
         }
     }

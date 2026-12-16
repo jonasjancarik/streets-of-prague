@@ -308,7 +308,7 @@ fn blocked(world: &impl Ground, point: Point) -> Result<bool, NetworkError> {
                 "officer collision support unavailable",
             ));
         }
-        if world.base_cell(x, y) != 0 {
+        if world.grid_at(x, y) != 0 {
             return Ok(true);
         }
     }
@@ -963,7 +963,7 @@ impl State {
                 return Err(NetworkError::Invalid("police doorway support unavailable"));
             }
         }
-        let flip = environment.world().base_cell(first[0], first[1]) != 0
+        let flip = environment.world().grid_at(first[0], first[1]) != 0
             || body_at(traffic, first, 0.4, Some(car.id()))?;
         let point = if flip { other } else { first };
         let door = if (side > 0.) != flip { 1 } else { 2 };
@@ -1714,7 +1714,7 @@ impl State {
                     ));
                     return Ok(false);
                 }
-                if frame.environment.world().base_cell(x, y) != 0 {
+                if frame.environment.world().grid_at(x, y) != 0 {
                     blocked = true;
                     break;
                 }
@@ -2335,9 +2335,9 @@ fn chase_controls<E: Environment, H: HostBodies>(
                 if !frame.environment.world().ready(p[0], p[1]) {
                     return Err(NetworkError::Invalid("PIT collision support unavailable"));
                 }
-                // Source pitting uses the base grid and the same frozen
+                // Source pitting uses the unlevelled grid and the same frozen
                 // cars/trams/pieces obstacle phase as its ordinary bodyAt.
-                Ok(frame.environment.world().base_cell(p[0], p[1]) != 0
+                Ok(frame.environment.world().grid_at(p[0], p[1]) != 0
                     || body_at(traffic, p, 0.8, Some(key))?)
             }, random,
         )?
