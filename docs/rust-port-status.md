@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R731 Filter finite vehicle pairs in Source order before exact sweeps (16 Dec 2026)
+
+R717 Auto spent 2,599 ms across 2,157 R2 prepare calls in the sampled window. The resident closure now intersects periodic axis masks with current pending owners in provider order, refreshing after every successful callback. Each ordinary pair spans at most 30 m against 32 m cells. Exceptional sweeps stay eligible everywhere. Primary tests, full-ID lookup, exact height and motion tests, ownership, oversize roster fallback and the 96 KiB scratch ceiling remain intact.
+
+16 driver tests passed including scalar order through 513 owners, callback mutation, stack and credit bounds, captured sedan/moto and stripe seams. Native strict passed. Paired opt3 fixture against R730 with identical admission order over 24 alternating samples of 80 closures after warmup measured median 25.40→23.99, 19.96→10.63, 41.18→16.76 and 140.06→95.30 µs for 96, 224, 384 and 512 mixed owners (.codex-attachments/r731-paired.log). Whole-player High and Auto timing and turnover still pending.
+
 ## R730 Finish railway bridge layers on declared track levels (16 Dec 2026)
 
 Static deck preparation now handles railway spans, retaining road, tram, survey and held paint order. Track beds, sleepers and both gauge strips share the bounded strip emitter. The existing gravel slot reads a flat material tag and rejects the underside for railway draws. No new default pipelines or physical surfaces.

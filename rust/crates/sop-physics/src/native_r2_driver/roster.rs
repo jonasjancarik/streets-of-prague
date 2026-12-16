@@ -8,13 +8,62 @@ use super::{
 };
 
 const ROWS: usize = 512;
+const WORDS: usize = ROWS / 64;
+const CELLS: usize = 16;
+type Mask = [u64; WORDS];
+
+// A point lives in one stripe on each axis. Two ordinary radii sum to at
+// most 30 m, strictly less than a stripe. Periodic aliases add tests only.
+// Oversized or exceptional bodies are paired with every pending owner.
+struct Stripes {
+    x: [Mask; CELLS],
+    y: [Mask; CELLS],
+    always: Mask,
+}
+
+impl Stripes {
+    const EMPTY: Self = Self {
+        x: [[0; WORDS]; CELLS],
+        y: [[0; WORDS]; CELLS],
+        always: [0; WORDS],
+    };
+    fn cell(car: &Car, r: f64) -> Option<[usize; 2]> {
+        if !(0. ..=15.).contains(&r) || !(car.x.abs() <= 1e7 && car.y.abs() <= 1e7) {
+            return None;
+        }
+        Some([car.x, car.y].map(|v| ((v / 32.).floor() as i32 as usize) & (CELLS - 1)))
+    }
+    fn insert(&mut self, i: usize, car: &Car, r: f64) {
+        let word = i / 64;
+        let bit = 1u64 << (i % 64);
+        if let Some([x, y]) = Self::cell(car, r) {
+            self.x[x][word] |= bit;
+            self.y[y][word] |= bit;
+        } else {
+            self.always[word] |= bit;
+        }
+    }
+    fn candidates(&self, car: &Car, r: f64) -> Mask {
+        let Some([x, y]) = Self::cell(car, r) else {
+            return [u64::MAX; WORDS];
+        };
+        std::array::from_fn(|w| {
+            let near = |axis: &[Mask; CELLS], i: usize| {
+                axis[(i + CELLS - 1) % CELLS][w] | axis[i][w] | axis[(i + 1) % CELLS][w]
+            };
+            self.always[w] | (near(&self.x, x) & near(&self.y, y))
+        })
+    }
+}
 struct Snapshot<'a, T = super::MotionIntent> {
     // The pair scan needs only owners and radii. Keep bulky controls
     // out of that scan and recover the original candidate on a hit.
     vehicles: [Option<&'a CityVehicle>; ROWS],
     intents: [Option<Intent<T>>; ROWS],
     loose: [bool; ROWS],
-    pending: [u16; ROWS],
+    pending: Mask,
+    stripes: Stripes,
+    first: [u16; ROWS],
     radii: [f64; ROWS],
 }
 
@@ -30,18 +79,58 @@ impl<T> Snapshot<'_, T> {
         membership: &mut Membership,
         owned: Option<CityActorId>,
         n: usize,
-    ) -> usize {
+    ) {
         membership.rebuild(plan);
-        let mut count = 0;
+        self.pending.fill(0);
+        self.first.fill(0);
         for (i, c) in self.vehicles[..n].iter().flatten().enumerate() {
             let id = c.id();
-            if Some(id) != owned && !membership.contains(plan, id) {
-                self.pending[count] = i as u16;
-                count += 1;
+            if let Some(slot) = membership.slot(plan, id) {
+                if slot < ROWS && self.first[slot] == 0 {
+                    self.first[slot] = (i + 1) as u16;
+                }
+            } else if Some(id) != owned {
+                self.pending[i / 64] |= 1u64 << (i % 64);
             }
         }
-        count
     }
+}
+
+#[cfg(test)]
+#[test]
+fn stripes_preserve_seams_exceptions_and_full_width_sweeps() {
+    let mut grid = Stripes::EMPTY;
+    let mut c = Car::new(0., 0., 0.);
+    let xs = [
+        -1024., -32.00001, -0.00001, 0., 31.99999, 32., 1024., 1e7, -1e7,
+    ];
+    for i in 0..ROWS {
+        c.x = xs[i % xs.len()];
+        c.y = xs[(i / 9) % xs.len()];
+        grid.insert(i, &c, 15.);
+    }
+    for i in 0..ROWS {
+        for offset in [-30., 0., 30.] {
+            c.x = xs[i % xs.len()] + offset;
+            c.y = xs[(i / 9) % xs.len()] - offset;
+            assert_ne!(grid.candidates(&c, 15.)[i / 64] & (1u64 << (i % 64)), 0);
+        }
+    }
+    let mut grid = Stripes::EMPTY;
+    c.x = 132.;
+    c.y = -162.;
+    grid.insert(63, &c, 2.);
+    grid.insert(127, &c, 15.01);
+    c.x = f64::NAN;
+    grid.insert(256, &c, 1.);
+    assert_eq!(grid.candidates(&c, 2.), [u64::MAX; WORDS]);
+    c.x = 0.;
+    c.y = 0.;
+    let mask = grid.candidates(&c, 3.);
+    assert_eq!(mask[0], 0);
+    assert_eq!(mask[1], 1 << 63);
+    assert_eq!(mask[4], 1);
+    assert_eq!(grid.candidates(&c, 16.), [u64::MAX; WORDS]);
 }
 
 impl Plan {
@@ -65,7 +154,9 @@ impl Plan {
             vehicles: [None; ROWS],
             intents: [None; ROWS],
             loose: [false; ROWS],
-            pending: [0; ROWS],
+            pending: [0; WORDS],
+            stripes: Stripes::EMPTY,
+            first: [0; ROWS],
             radii: [0.; ROWS],
         };
         let mut n = 0;
@@ -76,6 +167,7 @@ impl Plan {
             // The immutable borrow lasts through every selection callback.
             // Recompute on the next admission, even for sleeping owners.
             roster.radii[n] = contact_radius(&c.vehicle.car);
+            roster.stripes.insert(n, &c.vehicle.car, roster.radii[n]);
             roster.vehicles[n] = Some(c.vehicle);
             roster.intents[n] = c.intent;
             roster.loose[n] = c.loose;
@@ -83,7 +175,7 @@ impl Plan {
         }
         let primary_sweeps = primaries.map(|p| p.map(|(car, h)| (car, h, contact_radius(car))));
         let mut membership = Membership::ZERO;
-        let mut pending = roster.refresh(self, &mut membership, owned, n);
+        roster.refresh(self, &mut membership, owned, n);
         let mut planned = self.len();
         // Primary pass first. Each subsequent pass uses the current plan
         // entry, with exactly the original missing-owner and hole errors.
@@ -97,55 +189,66 @@ impl Plan {
                 let id = self.values[pass - 1]
                     .ok_or("actual_finite_closure_order")?
                     .id;
-                let row = roster.vehicles[..n]
-                    .iter()
-                    .position(|c| c.is_some_and(|c| c.id() == id))
-                    .ok_or("actual_finite_closure_owner")?;
+                // A callback may duplicate a plan ID. Only its first slot
+                // has a direct row, so preserve the original first-match fallback.
+                let row = if let Some(i) = roster.first.get(pass - 1).and_then(|row| row.checked_sub(1)) {
+                    usize::from(i)
+                } else {
+                    roster.vehicles[..n]
+                        .iter()
+                        .position(|c| c.is_some_and(|c| c.id() == id))
+                        .ok_or("actual_finite_closure_owner")?
+                };
                 Some((roster.vehicles[row].unwrap(), roster.radii[row]))
             };
-            let mut cursor = 0;
-            while cursor < pending {
-                let row = roster.pending[cursor];
-                let i = usize::from(row);
-                let radius = roster.radii[i];
-                let v = roster.vehicles[i].unwrap();
-                let reachable = match finite {
-                    None => primary_sweeps
-                        .into_iter()
-                        .flatten()
-                        .any(|(car, height, r)| {
-                            swept_contact(
-                                car,
-                                Some(height),
-                                &v.car,
-                                v.support.height,
-                                r + radius,
-                                None,
-                            )
-                        }),
-                    Some((f, r)) => swept_contact(
-                        &f.car,
-                        f.support.height,
-                        &v.car,
-                        v.support.height,
-                        r + radius,
-                        None,
-                    ),
-                };
-                if reachable {
-                    select(
-                        self,
-                        ContactCandidate {
-                            vehicle: v,
-                            intent: roster.intents[i],
-                            loose: roster.loose[i],
-                        },
-                    )?;
-                    pending = roster.refresh(self, &mut membership, owned, n);
-                    planned = self.len();
-                    cursor = roster.pending[..pending].partition_point(|i| *i <= row);
-                } else {
-                    cursor += 1;
+            let mask = finite.map_or([u64::MAX; WORDS], |(v, r)| {
+                roster.stripes.candidates(&v.car, r)
+            });
+            for (word, &near) in mask[..n.div_ceil(64)].iter().enumerate() {
+                let mut remaining = near;
+                // Re-read pending after every callback, including those
+                // which removed a later owner. Never revisit an earlier row.
+                while remaining & roster.pending[word] != 0 {
+                    let bit = (remaining & roster.pending[word]).trailing_zeros();
+                    remaining &= (u64::MAX - 1) << bit;
+                    let i = word * 64 + bit as usize;
+                    let radius = roster.radii[i];
+                    let v = roster.vehicles[i].unwrap();
+                    let reachable = match finite {
+                        None => primary_sweeps
+                            .into_iter()
+                            .flatten()
+                            .any(|(car, height, r)| {
+                                swept_contact(
+                                    car,
+                                    Some(height),
+                                    &v.car,
+                                    v.support.height,
+                                    r + radius,
+                                    None,
+                                )
+                            }),
+                        Some((f, r)) => swept_contact(
+                            &f.car,
+                            f.support.height,
+                            &v.car,
+                            v.support.height,
+                            r + radius,
+                            None,
+                        ),
+                    };
+                    if reachable {
+                        select(
+                            self,
+                            ContactCandidate {
+                                vehicle: v,
+                                intent: roster.intents[i],
+                                loose: roster.loose[i],
+                            },
+                        )?;
+                        roster.refresh(self, &mut membership, owned, n);
+                        planned = self.len();
+                    }
                 }
             }
         }
