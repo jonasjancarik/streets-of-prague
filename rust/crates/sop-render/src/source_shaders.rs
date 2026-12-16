@@ -484,6 +484,13 @@ mod tests {
         for base in [super::shader(super::Family::World),super::atmosphere_shader(super::Family::World)] {
             let far=crate::city_cars::impacts::shader(base.unwrap()).unwrap();
             validate(&far).unwrap();
+            assert!(far.contains("in.normal=select(-vertex.normal,vertex.normal,front)"));
+            assert!(far.contains("base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud)"));
+            #[cfg(not(target_arch="wasm32"))]
+            {
+                let probe=crate::car_probe::installed_shader(far.as_str().into()).unwrap();
+                assert!(probe.contains("car_coat(c,n,v,lamps,f32(in.car_area),in.world)"));
+            }
             portable(&far).unwrap();
             assert!(far.contains("p+=movement;n=dent_normal(position,normal,index)"));
             assert!(far.contains("impact_finish(i.color,i.wear_local,i.impact,true)"));

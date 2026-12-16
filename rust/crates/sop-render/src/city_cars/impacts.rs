@@ -285,6 +285,13 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
         "traffic_out.world=world.xyz;",
         "traffic_out.world=world.xyz;traffic_out.lamp=far_lamp(painted,paint.w);",
     )?;
+    // car.ts uses DoubleSide for both paint and shadows. Orient the
+    // normal once, including weather, wear and the reflected street.
+    edit(
+        &mut source,
+        "@fragment fn fs_traffic(in:Output)",
+        "@fragment fn fs_traffic(in:Output,@builtin(front_facing) front:bool)",
+    )?;
     // Resolve the street lamps once for both diffuse lighting and gloss.
     let (lamp, diffuse_lamp, visibility) = if source.contains("fn source_lamp_light(") {
         (
@@ -298,18 +305,21 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
     edit(
         &mut source,
         "source_lambert(source_world_color(in),normalize(in.normal),in.world)",
-        "far_surface(in)",
+        "far_surface(in,front)",
     )?;
     source.push_str(&format!(r#"
-fn far_surface(in:Output)->vec3<f32>{{
+fn far_surface(vertex:Output,front:bool)->vec3<f32>{{
+ var in=vertex;
+ in.normal=select(-vertex.normal,vertex.normal,front);
  let n=normalize(in.normal);
  let v=normalize(camera.eye.xyz-in.world);
  let c=source_world_color(in);
  let cloud=source_cloud(in.world){visibility};
  let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
+ let highlight=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud);
  let lamps={lamp};
  let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
- return diffuse+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;
+ return diffuse+highlight+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;
 }}
 "#));
     source.push_str(&crate::car_environment::frame::wgsl());

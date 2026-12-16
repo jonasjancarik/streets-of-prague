@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R809 Restore two-sided distant traffic paint and sun highlights (16 Dec 2026)
+
+Pinned car.ts uses double-sided paint and shadows with specular 0.22 and shininess 45. Integrated the missing direct highlight and oriented weather, wear and reflection normals through the shared traffic pipeline, reflected views and shadow recipe. Static inspection corrected the tracker inventory. The existing native shader adapter already installs the probe on all eight far bodies. Focused CPU material validation passed. Recheck distant body lighting, moving wet reflections, shadow silhouettes and GPU cost. Prior visual and performance evidence predates this change.
+
 ## R808 Restore fare frame ordering and Metro save lifecycle (16 Dec 2026)
 
 Integrated wallet, autosave and PID clocks before fresh surface boarding samples and in Metro. Metro arrival now gates profile capture, supports deferred exit and retains save feedback, modal input and narration after boarding terrain retires. Added footer revision regression coverage. Strict native and Wasm checks passed. Recheck previous save timing and transit HUD evidence with fare boundaries, mid-arrival F5, exit cancellation and station retirement. No runtime qualification.

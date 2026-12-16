@@ -1092,7 +1092,7 @@ impl Renderer {
         let shadow_actor=shadow(1,actor_layout,&empty_layout,"vs_main",&[Some(Actor::layout())],Some(wgpu::Face::Back),None);
         let shadow_hatch=hatch.map(|hatch|shadow(4,&hatch.layout,&empty_layout,"vs_main",&crate::hatch::vertex_layouts().map(Some),None,None));
         let shadow_avatar=avatar.map(|avatar|[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{"vs_body"},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")})));
-        let shadow_traffic=self.city_cars.as_ref().map(|cars|shadow(0,&cars.impacts.layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),Some(wgpu::Face::Back),None));
+        let shadow_traffic=self.city_cars.as_ref().map(|cars|shadow(0,&cars.impacts.layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),None,None));
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let le = wgpu::CompareFunction::LessEqual;
         // Independent, immutable scene recipes share the bounded street compiler.
@@ -1138,7 +1138,7 @@ impl Renderer {
                 "vs_traffic",
                 "fs_traffic",
                 &crate::city_cars::vertex_layouts().map(Some),
-                Some(wgpu::Face::Back),
+                None,
                 (true, le),
                 None,
                 triangles,
