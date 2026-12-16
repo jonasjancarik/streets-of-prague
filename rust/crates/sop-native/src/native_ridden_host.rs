@@ -19,6 +19,86 @@ const _:()=assert!(std::mem::size_of::<Plan>()==std::mem::size_of::<crate::nativ
 impl std::ops::Deref for Plan {type Target=crate::native_physics::driver::Plan;fn deref(&self)->&Self::Target{&self.0}}
 impl std::ops::DerefMut for Plan {fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
 use crate::native_physics::driver::{ContactCandidate,AdmissionSupport};
+// A responder returned here can be admitted again in the very same prefix.
+// Decide against one immutable view, including the rider away from Original,
+// aircraft and the swept contact neighbourhood of every retained controller.
+// Only the existing Scene handoff may actually release a controller.
+pub(super) struct FarReturns {
+    ids: [Option<CityActorId>; CAPACITY],
+    len: usize,
+}
+
+impl FarReturns {
+    pub fn allows(&self, id: CityActorId) -> bool {
+        self.ids[..self.len].contains(&Some(id))
+    }
+}
+
+fn separated<'a>(
+    car: &Car,
+    height: Option<f64>,
+    mut centres: impl Iterator<Item = [f64; 2]>,
+    mut peers: impl Iterator<Item = (&'a Car, Option<f64>)>,
+) -> bool {
+    let reach = 32. + car.speed() / 60.;
+    centres.all(|p| (car.x - p[0]).abs() > reach || (car.y - p[1]).abs() > reach)
+        && !peers.any(|(other, floor)| {
+            crate::native_physics::driver::contact_reachable(car, height, other, floor)
+        })
+}
+
+pub(super) fn far_returns(
+    traffic: Option<&NativeTraffic>,
+    motion: Option<&NativeMotion>,
+    police: Option<&crate::native_police::State>,
+    medical: Option<&crate::native_medical::State>,
+    fire: Option<&crate::native_fire::State>,
+    centres: impl Iterator<Item = [f64; 2]> + Clone,
+) -> FarReturns {
+    let mut out = FarReturns { ids: [None; CAPACITY], len: 0 };
+    for c in sources(None, motion, police, medical, fire) {
+        let v = c.vehicle;
+        if v.car.external_motion.is_none() || v.pavement_driver()
+            || c.loose && !crate::native_physics::ridden::police_profile(&v.car)
+        {
+            continue;
+        }
+        let peers = sources(traffic, motion, police, medical, fire)
+            .map(|p| p.vehicle)
+            .filter(|p| p.id() != v.id() && p.car.external_motion.is_some())
+            .map(|p| (&p.car, p.support.height));
+        if separated(&v.car, v.support.height, centres.clone(), peers) {
+            let Some(slot) = out.ids.get_mut(out.len) else { break };
+            *slot = Some(v.id());
+            out.len += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod responder_returns {
+    use super::*;
+    use sop_core::vehicle::{self, FourWheelClass};
+
+    #[test]
+    fn retain_for_rider_aircraft_and_finite_neighbours_before_distant_return() {
+        let car = |kind, x| Car::from_profile(vehicle::profile(kind, None).unwrap(), x, 0., 0.).unwrap();
+        let patrol = car(FourWheelClass::Police, 0.);
+        let pickup = car(FourWheelClass::Pickup, 3.49);
+        let remote = [[82.4, 0.], [93.17, 0.]];
+        let far = |centres: &[[f64; 2]], peers: &[(&Car, Option<f64>)]| {
+            separated(&patrol, Some(0.), centres.iter().copied(), peers.iter().copied())
+        };
+        assert!(far(&remote, &[]));
+        assert!(!far(&remote, &[(&pickup, Some(0.))]));
+        assert!(far(&remote, &[(&pickup, Some(20.))]));
+        for point in [[26.9, 0.], [0., 16.], [32., -32.]] {
+            assert!(!far(&[remote[0], remote[1], point], &[]));
+        }
+    }
+}
+
 fn support_error(v:&CityVehicle,support:&mut Option<AdmissionSupport>)->&'static str{*support=AdmissionSupport::new(v).ok();"actual_ridden_vehicle_support"}
 pub fn consumer_support(v:&CityVehicle,reason:&str,support:&mut Option<AdmissionSupport>)->anyhow::Result<()>{
     if matches!(reason,"actual_legacy_consumer_support"|"actual_legacy_consumer_swept_support"){

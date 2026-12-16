@@ -129,17 +129,14 @@ impl State {
     pub fn return_far_r2(
         &mut self,
         physics: &mut crate::native_physics_main::State,
-        centres: [[f64; 2]; 2],
+        far: &crate::native_ridden_host::FarReturns,
         ground: &impl Ground,
         epoch: u64,
     ) -> Result<()> {
         for rig in &mut self.rigs {
             let v = &mut rig.vehicle;
             if v.car.external_motion.is_some()
-                && centres.into_iter().all(|p| {
-                    (v.car.x - p[0]).abs() > 32. + v.car.speed() / 60.
-                        || (v.car.y - p[1]).abs() > 32. + v.car.speed() / 60.
-                })
+                && far.allows(v.id())
                 && crate::native_traffic::traffic_footprint_ready(ground, &v.car)
             {
                 physics.return_r2_police(epoch, v.id(), &mut v.car, &v.support.view(ground))?;

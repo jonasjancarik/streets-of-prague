@@ -259,9 +259,18 @@ impl App {
             }};
             if !self.physics.handback_r2_owned(u64::from(self.scene_epoch),id,&v.car,matrix)?{hold!("actual_owned_handback_capacity");}
         }
-        crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),[source_at,source_owned],&world,u64::from(self.scene_epoch))?;
-        if let Some(medical)=self.medical.owner.as_deref_mut(){medical.return_far_r2(&mut self.physics,[source_at,source_owned],&world,u64::from(self.scene_epoch))?;}
-        if let Some(fire)=self.fire.owner.as_deref_mut(){fire.return_far_r2(&mut self.physics,[source_at,source_owned],&world,u64::from(self.scene_epoch))?;}
+        let rider = if self.game.driving { source_owned } else { [self.game.walker.x, self.game.walker.y] };
+        let player = self.player_air.current().map_or(rider, |(_, air)| air.point);
+        let far = crate::native_ridden_host::far_returns(
+            self.city_traffic.as_ref(), self.city_motion.as_ref().map(|m| &m.0),
+            self.police.owner.as_ref(), self.medical.owner.as_deref(), self.fire.owner.as_deref(),
+            [source_at, source_owned, rider].into_iter()
+                .chain(self.player_air.flight_target())
+                .chain(self.player_air.owner.iter().flat_map(|o| o.contact_centres(player))),
+        );
+        crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),&far,&world,u64::from(self.scene_epoch))?;
+        if let Some(medical)=self.medical.owner.as_deref_mut(){medical.return_far_r2(&mut self.physics,&far,&world,u64::from(self.scene_epoch))?;}
+        if let Some(fire)=self.fire.owner.as_deref_mut(){fire.return_far_r2(&mut self.physics,&far,&world,u64::from(self.scene_epoch))?;}
         let original_body=self.player_vehicle.body(&self.game,Key::Foreground);
         let previous_owned=self.physics.r2_owned_id();
         let owned_id=self.player_vehicle.city_id().filter(|_|{

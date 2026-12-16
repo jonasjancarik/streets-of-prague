@@ -34,17 +34,14 @@ pub(super) fn return_far(
     physics: &mut crate::native_physics_main::State,
     police: Option<&mut crate::native_police::State>,
     motion: Option<&mut crate::native_motion::NativeMotion>,
-    centres: [[f64; 2]; 2],
+    far: &crate::native_ridden_host::FarReturns,
     world: &impl Ground,
     epoch: u64,
 ) -> Result<()> {
     let mut consider = |v: &mut sop_core::traffic::CityVehicle| -> Result<()> {
         if crate::native_physics::ridden::police_profile(&v.car)
             && v.car.external_motion.is_some()
-            && centres.into_iter().all(|p| {
-                (v.car.x - p[0]).abs() > 32. + v.car.speed() / 60.
-                    || (v.car.y - p[1]).abs() > 32. + v.car.speed() / 60.
-            })
+            && far.allows(v.id())
             && crate::native_traffic::traffic_footprint_ready(world, &v.car)
         {
             physics.return_r2_police(epoch, v.id(), &mut v.car, &v.support.view(world))?;

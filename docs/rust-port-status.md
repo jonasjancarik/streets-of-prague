@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R754 Promote R753 and keep distant responders physical through contact (16 Dec 2026)
+
+R753 8c4490031 opt3 09b561e9 promoted with 11 receipts. [Driving](evidence/rust-rapier-r2-smoke/1797409808565-29828/result.json) passed interaction, wet braking, pad, pointer, touch, Photo, menu save/load and fresh restore. R744 matched position and damage at solves 48 and 365. Fresh 24 differed by under 0.000001 m. [Rain and snow](evidence/rust-rapier-r2-smoke/1797409916173-32044/result.json) passed recovery. Night car shadow bands remain and snow driver visibility was unexercised. [Guide](evidence/rust-rapier-r2-smoke/1797410069923-26540/result.json) 1528:1 at 2.90 m held an umbrella in rain. Reviewed overhead, street and cab. Windows Continue, three views, F11 pointer 56/105, F5 and close passed. Source accepted clocks 127095.22 and 127101.47. R717 preserved.
+
+Matched rainy Lidická 960×640 DX12 Immediate, recomputed seconds 10–40 after first solve. High R744→753 99.51→105.26 FPS, 13.48→12.99 ms frame p95, 59.16→59.28 solves/s (1778), sampled Windows CPU 18.03→17.91 ms/solve. Auto Ultra 86.62→90.33, 14.56→14.31 ms, 58.68→58.78/s (1763), 17.99→17.92 ms. Physical cars start/peak/end High 46/67/57 Auto 29/67/61, parking 31/31/19 and 14/28/23, 20/30 wakes and 1/468 and 1/480 handle changes. Windows working set peaks 3531/3794 MiB. Mean world encode 0.573→0.485 and 0.633→0.576 ms at unchanged 750/1337 draws with 442/878 binding reuses. GPU encoder 1.033/1.548 ms. First solve 17.44/18.27 s. First gap 488/124 ms. Auto cooked beside a visual job but still rebuilt 50_58 during an 817 ms gap near solve 407. No retained render trace. No sustained performance acceptance.
+
+[T15](evidence/rust-tram-passenger-smoke/1797409175310-38524/result.json) reached Vodičkova on 378. Same constructor seed, different traffic. R744 fault did not recur but exact transfer unconfirmed. Observer killed at 480 s, last solve 35941 four credited, fifth doors open 24.717 s. No payout or restore pass. Patrol 43:13 changed handles in four consecutive captures while a pickup stayed 3.48–3.52 m away.
+
+After freeze, police, ambulance and fire now check one immutable view of the actual rider, aircraft and swept finite neighbours before the existing Scene return checks. Previously only Original and owned centres were checked before the contact closure could immediately reimport a responder. Retention never grants retirement. Sixteen focused tests and strict native passed. Verify live turnover and handoff on the next candidate.
+
 ## R753 Announce tram branches and aircraft condition from the published cockpit (16 Dec 2026)
 
 The Windows reader now announces available tram turns and the selected branch, plus helicopter damage and health changes. Speed, altitude and junction distance changes stay silent. Flight gauges use the Source health ceiling and altitude and damage rounding, including negative zero.
