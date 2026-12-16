@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R897 Drive touch road recovery through ordinary vehicle controls (17 Dec 2026)
+
+Back on road now uses Source nearby receipt order, three-metre stations and the lane hint. A same-deck, low-speed attempt drives or reverses through the normal steering, pedal and brake path before arrest and R2 sampling. Manual input, interruption, seat changes and a cancel button release control. Obstructions can prevent return. Unlike Source pose assignment, this physical adaptation cannot guarantee final alignment or recover an overturned vehicle. Verify reachable paths, slope, stall, deck and driver override.
+
 ## R896 Share moving exit consequences with the original hatchback (17 Dec 2026)
 
 The original hatchback now takes the immediate exit path on rollover, motion or unavailable door walk. Shared seat release retains the car and applies Source knockdown, velocity, damage and shake at the same threshold as city cars. Both hosts consume the outcome. Direct native entries announce the variant. Added threshold and identity regression coverage. Recheck timed exits, blocked doors and moving R2 handoffs in discovery.

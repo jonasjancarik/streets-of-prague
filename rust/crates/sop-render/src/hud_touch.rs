@@ -49,6 +49,8 @@ pub enum Action {
     Taxi,
     CancelTaxi,
     Horn,
+    Road,
+    CancelRoad,
     Bell,
     HoldWait,
     Fast,
@@ -79,6 +81,8 @@ impl Action {
             Self::Jump => ("JUMP", "SKOK"),
             Self::Taxi => ("TAXI", "TAXI"),
             Self::CancelTaxi => ("CANCEL TAXI", "ZRUŠIT TAXI"),
+            Self::Road => ("BACK ON ROAD", "ZPĚT NA SILNICI"),
+            Self::CancelRoad => ("CANCEL RETURN", "ZRUŠIT NÁVRAT"),
             Self::Horn => ("HORN", "KLAKSON"),
             Self::Bell => ("BELL", "ZVONEK"),
             Self::HoldWait => ("HOLD TO WAIT", "PODRŽET A ČEKAT"),
@@ -103,6 +107,7 @@ pub struct Buttons {
     pub jump: bool,
     pub taxi: Option<Action>,
     pub horn: Option<Action>,
+    pub returning: bool,
     pub transport: [Option<Action>; 3],
     pub limit_kmh: Option<f64>,
 }
@@ -129,11 +134,12 @@ impl Layout {
         };
         // CSS t-right stacks from the bottom. The invisible foot action
         // still reserves its slot, so a moving offer cannot shift Jump.
-        let slot_count = 1
+        let road = b.horn == Some(Action::Horn);
+        let slot_count = 1 + usize::from(road)
             + usize::from(b.jump)
             + usize::from(b.taxi.is_some())
             + b.transport.iter().flatten().count();
-        let gap = if bottom < 80. && slot_count >= 3 {
+        let gap = if bottom < 25. * slot_count as f64 && slot_count >= 3 {
             2.
         } else {
             10.
@@ -169,6 +175,7 @@ impl Layout {
                     ),
                 )
             }),
+            row(road.then_some(if b.returning {Action::CancelRoad} else {Action::Road}), 176., false),
             row(b.transport[2], 176., false),
             row(b.transport[0].filter(|a| *a != Action::Beacon), 176., false),
             row(b.transport[1].filter(|a| *a != Action::Water), 176., false),
@@ -221,6 +228,14 @@ impl Layout {
         self.stick_only = stick_only;
         let y = self.centre[1] - self.radius - 12.;
         self.toggle = Some(Rect(28., y - 44., 28. + 2. * self.radius, y));
+        // Leave four service rows (beacon, water, exit, recovery)
+        // at least 16 logical pixels each even on a 240px-high surface.
+        if !stick_only && self.hand.1 < 86. {
+            let shift=86.-self.hand.1;
+            self.hand.1+=shift;
+            self.hand.3+=shift;
+            self.gas.1+=shift;
+        }
         if stick_only {
             let bottom = self.gas.3;
             self.hand = Rect(self.hand.0, bottom - 44., self.hand.2, bottom);
@@ -412,7 +427,7 @@ impl State {
             let horn = matches!(button, Action::Horn | Action::Bell);
             paint.button(
                 rect,
-                horn && p.horn
+                button == Action::CancelRoad || horn && p.horn
                     || matches!(button, Action::HoldWait | Action::Fast) && p.fast
                     || button == Action::Water && p.water,
                 p.buttons.action == Some(button),
@@ -551,7 +566,7 @@ mod tests {
                             transport: [Some(Action::Beacon), Some(Action::Water), None],
                             ..Default::default()
                         },
-                        4,
+                        5,
                     ),
                     (
                         false,

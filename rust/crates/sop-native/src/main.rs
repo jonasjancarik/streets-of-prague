@@ -4011,7 +4011,9 @@ impl App {
             self.step_police_arrest(dt,true)?;
             prefix.controls
         }else{
-            let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);
+            let body=self.car_key();
+            let input=self.street_touch.road_input(&self.game,body,self.input,dt);
+            let ctl=self.recovery.before_arrest(&mut self.progress,input,dt);
             self.step_police_arrest(dt,false)?;
             let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
             // main.ts samples touch.active just before inCar.update. A
@@ -4021,7 +4023,7 @@ impl App {
             ctl
         };
         #[cfg(not(feature="rapier-physics"))]
-        let ctl={let _=retained;let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);self.step_police_arrest(dt,false)?;self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?};
+        let ctl={let _=retained;let body=self.car_key();let input=self.street_touch.road_input(&self.game,body,self.input,dt);let ctl=self.recovery.before_arrest(&mut self.progress,input,dt);self.step_police_arrest(dt,false)?;self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?};
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
             if let(Some(police),Some((motion,_)))=(&mut self.police.owner,&mut self.city_motion){native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}

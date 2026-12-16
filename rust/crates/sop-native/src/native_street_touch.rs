@@ -2,6 +2,8 @@
 //! and pedal state is merged with the normal keyboard and gamepad controls.
 #[path = "native_touch_camera.rs"]
 mod camera;
+#[path = "native_road_return.rs"]
+mod road;
 use crate::native_fares::Seat as Fare;
 use crate::native_mission_hud::Handoff;
 use crate::{App, native_pointer::Panel};
@@ -186,6 +188,7 @@ pub(super) struct State {
     dialogue: Option<(u64, crate::native_mission_dialog::PictureKey)>,
     buttons: Buttons,
     horn_sent: bool,
+    road: Option<road::Return>,
     camera: camera::Gesture,
     assist: Option<Seat>,
     published: Option<Surface>,
@@ -219,7 +222,15 @@ impl State {
         self.assist = None;
         self.cancel();
     }
+    pub(super) fn road_input(&mut self,game:&sop_core::play::Game,body:u64,input:sop_core::driving::Controls,dt:f64)->sop_core::driving::Controls {
+        if let Some(road)=&mut self.road {
+            if let Some(ctl)=road.step(game,body,input,dt){return ctl;}
+            self.road=None;
+        }
+        input
+    }
     pub(super) fn cancel(&mut self) {
+        self.road=None;
         self.dialogue = None;
         self.camera.sync(None);
         self.published = None;
@@ -430,6 +441,7 @@ impl State {
     ) {
         self.sync(surface);
         let Some(s) = surface else { return };
+        let buttons=Buttons{returning:self.road.is_some(),..buttons};
         self.retain_holds(buttons);
         let [gas, brake, hand] = self.pedals();
         let p = Picture {
@@ -768,6 +780,19 @@ impl App {
             Action::Taxi | Action::CancelTaxi => {
                 if self.taxi.busy() == (a == Action::CancelTaxi) {
                     self.taxi_key(KeyCode::KeyT);
+                }
+            }
+            Action::CancelRoad => self.street_touch.road=None,
+            Action::Road => {
+                if self.touch_surface().is_some_and(|s|s.seat==Seat::Car(self.car_key())) {
+                    self.street_touch.road=self.streaming.as_ref().and_then(|stream|
+                        road::Return::pick(&stream.navigation,&stream.coverage,&self.game,self.car_key()));
+                    if self.street_touch.road.is_some(){
+                        self.street_touch.assist=None;
+                    }else{
+                        let cs=self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs;
+                        self.ticket_notice.show(if cs {"Návrat na silnici není možný"}else{"Cannot return to the road here"});
+                    }
                 }
             }
             Action::Beacon => {
