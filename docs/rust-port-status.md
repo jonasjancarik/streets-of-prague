@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R847 Commit taxi and ticket taps only on a matching touch release (16 Dec 2026)
+
+Restored the click semantics of taxi call, cancellation, ticket purchase and fine payment. End must match the captured finger and live control in the same published seat. Withdrawal, drag away or cancellation cannot spend money. The tram driver label follows actual leave eligibility. Added scaled multi-touch and interruption cases. Native strict and native test code passed with inherited test warnings. Recheck real touch gestures alongside inspector and taxi state changes.
+
 ## R846 Keep complete rain and snow cover across nearby roof refreshes (16 Dec 2026)
 
 Native authenticates the 36 by 36 square currently sampled even while the camera crosses a snap boundary. Changed owners restart unfinished strips while nearby rain, snow and umbrellas retain the complete previous exposure map. Missing rows cannot publish. Large jumps and scene resets still withdraw coverage. Added moving-eye, changed-owner, unavailable-row and teleport cases. Native and shared strict checks plus native/app test code passed with inherited warnings. Retest precipitation continuity and shelter through streaming and reset.

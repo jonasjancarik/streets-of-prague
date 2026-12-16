@@ -294,8 +294,30 @@ impl State {
             _ => None,
         })
     }
+    // The ticket and taxi controls use DOM click. The other street controls
+    // use pointerdown, including the bell and the parcel handoff.
+    fn click(action:Action)->bool {
+        matches!(action,Action::Ticket|Action::Fine|Action::Taxi|Action::CancelTaxi)
+    }
+    fn contact(&mut self,id:u64,phase:Phase,at:Point)->(bool,Option<Action>) {
+        let captured=self.pressed(id);
+        let consumed=self.update(id,phase,at);
+        if !consumed {return (false,None);}
+        let action=match phase {
+            Phase::Start if captured.is_none()=>self.pressed(id).filter(|a|!Self::click(*a)),
+            Phase::End=>captured.filter(|a|Self::click(*a) && at.iter().all(|v|v.is_finite())
+                && self.published.is_some_and(|s|s.layout.hit(at.map(|v|v/s.layout.scale),self.buttons)
+                    ==Some(Target::Button(*a)))),
+            _=>None,
+        };
+        (true,action)
+    }
     fn retain_holds(&mut self, buttons: Buttons) {
         for slot in &mut self.fingers {
+            if let Some(Finger{target:Target::Button(a),..})=slot
+                && Self::click(*a) && buttons.taxi!=Some(*a) && !buttons.transport.contains(&Some(*a)) {
+                *slot=None;
+            }
             if let Some(Finger {
                 target: Target::Button(a @ (Action::Fast | Action::HoldWait | Action::Water)),
                 ..
@@ -518,7 +540,11 @@ impl App {
                     .then_some(Action::GetOff)
             }
             Seat::Tram => {
-                t.primary = Some(Action::GetOff);
+                // main.ts falls back to the driver's ordinary Exit label
+                // until ride.canLeave permits getting off.
+                if self.tram_service.owner.as_ref().is_some_and(|o|o.can_leave().unwrap_or(false)) {
+                    t.primary = Some(Action::GetOff);
+                }
                 t.doors = true;
             }
             Seat::Car(_) if self.game.car.two_wheel().is_some() => t.primary = Some(Action::GetOff),
@@ -773,11 +799,8 @@ impl App {
                 return true;
             }
         }
-        let fresh = matches!(phase, Phase::Start) && self.street_touch.pressed(id).is_none();
-        let mut consumed = self.street_touch.update(id, phase, at);
-        if consumed
-            && fresh
-            && let Some(a) = self.street_touch.pressed(id)
+        let (mut consumed,action) = self.street_touch.contact(id,phase,at);
+        if let Some(a) = action
             && let Err(error) = self.street_button(a)
         {
             tracing::warn!(%error,?a,"touch action unavailable");
@@ -897,6 +920,29 @@ mod tests {
             enabled: true,
             published: Some(Surface { layout, seat }),
             ..Default::default()
+        }
+    }
+    #[test]
+    fn fare_and_taxi_clicks_require_the_same_live_control_on_release() {
+        for a in [Action::Ticket,Action::Fine,Action::Taxi,Action::CancelTaxi] {
+            let mut s=ready(Seat::Street,2.);
+            if matches!(a,Action::Ticket|Action::Fine) {
+                s.buttons.transport[2]=Some(a);
+            } else {
+                s.buttons.taxi=Some(a);
+            }
+            let at=[1730.,1076.];
+            assert_eq!(s.contact(1,Phase::Start,at),(true,None));
+            assert_eq!(s.contact(2,Phase::End,at),(false,None));
+            assert_eq!(s.contact(1,Phase::Cancel,at),(true,None));
+            assert_eq!(s.contact(1,Phase::Start,at),(true,None));
+            assert_eq!(s.contact(1,Phase::End,[12.,12.]),(true,None));
+            assert_eq!(s.contact(1,Phase::Start,at),(true,None));
+            s.retain_holds(Buttons::default());
+            assert_eq!(s.contact(1,Phase::End,at),(false,None));
+            assert_eq!(s.contact(1,Phase::Start,at),(true,None));
+            assert_eq!(s.contact(1,Phase::End,at),(true,Some(a)));
+            assert_eq!(s.contact(1,Phase::End,at),(false,None));
         }
     }
     #[test]
