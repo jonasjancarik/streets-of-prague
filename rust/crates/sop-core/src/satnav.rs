@@ -199,6 +199,24 @@ impl State {
         learnt: usize,
         plan: &mut impl FnMut(Request) -> Result<Option<Way>, E>,
     ) -> Result<Option<Arrival>, E> {
+        self.update_sliced(dt, mode, me, job, contact, learnt, false,
+            &mut |request| plan(request).map(std::task::Poll::Ready))
+    }
+
+    /// Source walkTo advances an existing search even if the player
+    /// rejoins the previous line while the replacement is still pending.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_sliced<E: From<NetworkError>>(
+        &mut self,
+        dt: f64,
+        mode: Mode,
+        me: Point,
+        job: Option<Point>,
+        contact: Contact,
+        learnt: usize,
+        continuing_walk: bool,
+        plan: &mut impl FnMut(Request) -> Result<std::task::Poll<Option<Way>>, E>,
+    ) -> Result<Option<Arrival>, E> {
         if !dt.is_finite() || dt < 0. || dt > 0.1 || !valid(me) || job.is_some_and(|p| !valid(p)) {
             return Err(NetworkError::Invalid("navigation frame").into());
         }
@@ -316,13 +334,27 @@ impl State {
                                 && (w.line().length() - self.station < 300. || self.age > 3.))
                 })
         };
-        if stale && self.wait <= 0. {
+        if (self.walking && continuing_walk) || (stale && self.wait <= 0.) {
+            // A moving job updates the pin immediately. The in-flight
+            // generator keeps its original endpoint until the next replan.
+            let goal = if self.walking && continuing_walk {
+                self.planned.unwrap_or(goal)
+            } else {
+                goal
+            };
             let request = match mode {
                 Mode::Driving(from) => Request::Drive { from, goal },
                 Mode::Walking(from) => Request::Walk { from, goal },
                 Mode::Other => unreachable!(),
             };
-            let way = plan(request)?;
+            let std::task::Poll::Ready(way) = plan(request)? else {
+                if !self.walking {
+                    return Err(NetworkError::Invalid("driving plan cannot yield").into());
+                }
+                self.planned = Some(goal);
+                self.learnt = learnt;
+                return Ok(None);
+            };
             if way
                 .as_ref()
                 .is_some_and(|w| matches!(w, Way::Walk(_)) != self.walking)
@@ -356,6 +388,42 @@ mod tests {
     };
     fn goal(point: Point) -> Goal {
         Goal::new(point, "Actual chosen place".into()).unwrap()
+    }
+    #[test]
+    fn moving_job_changes_the_pin_but_not_the_pending_walk() {
+        use std::task::Poll;
+        let mut s = State::default();
+        let mode = Mode::Walking(WalkSpot { x: 0., y: 0., level: Some(0) });
+        for (x, continuing) in [(100., false), (110., true)] {
+            s.update_sliced(0.01, mode, [0., 0.], Some([x, 0.]), Contact::Approach, 0,
+                continuing, &mut |request| {
+                    let Request::Walk { goal, .. } = request else { panic!() };
+                    assert_eq!(goal, [100., 0.]);
+                    Ok::<_, NetworkError>(if continuing { Poll::Ready(None) } else { Poll::Pending })
+                }).unwrap();
+            assert_eq!(s.target().unwrap().point, [x, 0.]);
+        }
+        assert_eq!(s.wait(), 3.);
+    }
+    #[test]
+    fn pending_walk_has_no_retry_penalty_and_arrival_preempts_resume() {
+        use std::task::Poll;
+        let mut s = State::default();
+        let mode = Mode::Walking(WalkSpot { x: 0., y: 0., level: Some(0) });
+        s.pick(Some(goal([100., 0.])));
+        for continuing in [false, true] {
+            s.update_sliced(0.01, mode, [0., 0.], None, Contact::None, 0, continuing,
+                &mut |_| Ok::<_, NetworkError>(Poll::Pending)).unwrap();
+            assert!(s.wait() <= 0.);
+        }
+        s.update_sliced(0.01, mode, [0., 0.], None, Contact::None, 0, true,
+            &mut |_| Ok::<_, NetworkError>(Poll::Ready(None))).unwrap();
+        assert_eq!(s.wait(), 3.);
+        s.pick(Some(goal([50., 0.])));
+        s.update_sliced(0.01, mode, [0., 0.], None, Contact::None, 0, false,
+            &mut |_| Ok::<_, NetworkError>(Poll::Pending)).unwrap();
+        assert_eq!(s.update_sliced::<NetworkError>(0.01, mode, [49., 0.], None, Contact::None,
+            0, true, &mut |_| panic!("already arrived")).unwrap(), Some(Arrival::Picked));
     }
     #[test]
     fn picked_priority_quiet_job_refresh_and_source_arrival_are_distinct() {

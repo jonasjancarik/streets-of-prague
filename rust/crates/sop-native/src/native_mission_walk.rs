@@ -119,12 +119,12 @@ fn error(revision: u64, e: NetworkError) -> Reply {
 /// shares this query; wasm32 has no std monotonic clock, so it reads the page
 /// clock. Search results and limits are unchanged.
 #[cfg(not(target_arch = "wasm32"))]
-fn slice_clock() -> impl Fn() -> f64 {
+pub(crate) fn slice_clock() -> impl Fn() -> f64 {
     let began = Instant::now();
     move || began.elapsed().as_secs_f64() * 1000.
 }
 #[cfg(target_arch = "wasm32")]
-fn slice_clock() -> impl Fn() -> f64 {
+pub(crate) fn slice_clock() -> impl Fn() -> f64 {
     let began = js_sys::Date::now();
     move || js_sys::Date::now() - began
 }
@@ -309,41 +309,69 @@ pub fn query(
     game: &Game,
     goal: WalkSpot,
 ) -> Reply {
+    let mut pending = None;
+    loop {
+        if let Some(reply) = advance(&mut pending, nav, coverage, world, game, goal, &mut slice_clock()) {
+            return reply;
+        }
+    }
+}
+
+/// No borrowed tile, Game or Ground survives an update. The graph and both
+/// candidate loans remain charged until completion, cancellation or error.
+pub(crate) struct Pending {
+    revision: u64,
+    graph: sop_core::network::WalkGraphIdentity,
+    from: WalkSpot,
+    goal: WalkSpot,
+    search: WalkingSearch,
+    nearby: NearbyTiles,
+    calls: usize,
+    queries: usize,
+    slices: usize,
+    loans: [Option<GraphMemory>; 2],
+    _query_memory: GraphMemory,
+}
+
+#[allow(clippy::result_large_err, reason = "bounded query failure delivered to the same caller")]
+fn start(nav: &Navigation, coverage: &Coverage, world: &impl Ground, game: &Game, goal: WalkSpot)
+    -> Result<Pending, Reply>
+{
     let revision = nav.revision();
     let p = [game.walker.x, game.walker.y];
     if !valid(p) || !valid([goal.x, goal.y]) {
-        return error(revision, NetworkError::Invalid("walking directions input"));
+        return Err(error(revision, NetworkError::Invalid("walking directions input")));
     }
     if game.driving || game.boarding.active() || game.walker.flight.is_some() {
-        return Reply::Unready {
+        return Err(Reply::Unready {
             revision,
             point: p,
             reason: "actual on-foot walker required",
-        };
+        });
     }
     let Some(level) = game.walker_support.level else {
-        return Reply::Unready {
+        return Err(Reply::Unready {
             revision,
             point: p,
             reason: "actual walker support level",
-        };
+        });
     };
     let Some(gz) = game.walker_support.height else {
-        return Reply::Unready {
+        return Err(Reply::Unready {
             revision,
             point: p,
             reason: "actual walker support height",
-        };
+        });
     };
     if !gz.is_finite() {
-        return error(
+        return Err(error(
             revision,
             NetworkError::Invalid("stored walker support height"),
-        );
+        ));
     }
     for point in [p, [goal.x, goal.y]] {
         if coverage.at(point).is_none() {
-            return Reply::Outside { revision, point };
+            return Err(Reply::Outside { revision, point });
         }
     }
     let foot = Foot {
@@ -353,16 +381,13 @@ pub fn query(
         queries: Cell::new(0),
         limit:MAX_WORLD_CALLS,dry:None,
     };
-    let height = match foot.level(p, level) {
-        Ok(z) => z,
-        Err(e) => return e,
-    };
+    let height = foot.level(p, level)?;
     if !height.is_finite() {
-        return Reply::Unready {
+        return Err(Reply::Unready {
             revision,
             point: p,
             reason: "actual walker level unavailable",
-        };
+        });
     }
     let from = WalkSpot {
         x: p[0],
@@ -372,71 +397,98 @@ pub fn query(
     let bytes=NearbyTiles::retained_bytes_bound(4096).expect("fixed walking tile capacity")+QUERY_HEADER_BYTES;
     let _query_memory = match nav.walk.budget().reserve_memory(bytes) {
         Ok(m) => m,
-        Err(e) => return error(revision, e),
+        Err(e) => return Err(error(revision, e)),
     };
-    let mut loans:[Option<GraphMemory>;2]=[None,None];let mut calls=0;
-    let mut nearby = match NearbyTiles::new(4096) {
+    let nearby = match NearbyTiles::new(4096) {
         Ok(n) => n,
-        Err(_) => return error(revision, NetworkError::Limit("walking tile storage")),
+        Err(_) => return Err(error(revision, NetworkError::Limit("walking tile storage"))),
     };
-    let mut search = match WalkingSearch::new_actual(nav.walk.budget(),from, goal, LIMITS) {
+    let search = match WalkingSearch::new_actual(nav.walk.budget(),from, goal, LIMITS) {
         Ok(s) => s,
-        Err(e) => return error(revision, e),
+        Err(e) => return Err(error(revision, e)),
+    };
+    Ok(Pending {
+        revision, graph: nav.walk.identity(), from, goal, search, nearby,
+        calls: 0, queries: foot.queries.get(), slices: 0, loans: [None, None], _query_memory,
+    })
+}
+
+/// One call to the Source generator. None means yield, not a failed route.
+pub(crate) fn advance(
+    pending: &mut Option<Pending>, nav: &Navigation, coverage: &Coverage,
+    world: &impl Ground, game: &Game, goal: WalkSpot, clock: &mut impl FnMut() -> f64,
+) -> Option<Reply> {
+    let revision = nav.revision();
+    let mut cursor = match pending.take().filter(|c| {
+        c.revision == revision && nav.walk.owns_identity(&c.graph)
+            && (c.goal.x, c.goal.y, c.goal.level) == (goal.x, goal.y, goal.level)
+            && !game.driving && !game.boarding.active() && game.walker.flight.is_none()
+    }) {
+        Some(c) => c,
+        None => match start(nav, coverage, world, game, goal) {
+            Ok(c) => c,
+            Err(e) => return Some(e),
+        },
+    };
+    let foot = Foot {
+        world, coverage, revision, queries: Cell::new(cursor.queries), limit: MAX_WORLD_CALLS, dry: None,
     };
     let failed = RefCell::new(None);
-    let began = slice_clock();
-    let mut output = None;
-    for _ in 0..MAX_SLICES {
-        let step = search.resume(
-            &nav.walk,
-            &mut |point, radius| {
-                if failed.borrow().is_some() {
-                    return Vec::new();
-                }
-                let Some(loan)=loans.get_mut(calls)else{
-                    *failed.borrow_mut()=Some(error(revision,NetworkError::Invalid("walking provider call order")));
-                    return Vec::new();
-                };
-                calls+=1;
-                match candidates(nav, coverage, point, radius, &mut nearby, revision,loan) {
-                    Ok(edges) => edges,
-                    Err(e) => {
-                        *failed.borrow_mut() = Some(e);
-                        Vec::new()
-                    }
-                }
-            },
-            &mut |a, b, l| {
-                if failed.borrow().is_some() {
-                    return false;
-                }
-                match foot.access(a, b, l) {
-                    Ok(clear) => clear,
-                    Err(e) => {
-                        *failed.borrow_mut() = Some(e);
-                        false
-                    }
-                }
-            },
-            &mut || began(),
-        );
-        if let Some(e) = failed.borrow_mut().take() {
-            return e;
-        }
-        match step {
-            Ok(WalkingStep::Yield) => {}
-            Ok(WalkingStep::Complete(way)) => {
-                output = Some(way);
-                break;
+    let step = cursor.search.resume(
+        &nav.walk,
+        &mut |point, radius| {
+            if failed.borrow().is_some() {
+                return Vec::new();
             }
-            Err(e) => return error(revision, e),
+            let Some(loan)=cursor.loans.get_mut(cursor.calls)else{
+                *failed.borrow_mut()=Some(error(revision,NetworkError::Invalid("walking provider call order")));
+                return Vec::new();
+            };
+            cursor.calls+=1;
+            match candidates(nav, coverage, point, radius, &mut cursor.nearby, revision,loan) {
+                Ok(edges) => edges,
+                Err(e) => {
+                    *failed.borrow_mut() = Some(e);
+                    Vec::new()
+                }
+            }
+        },
+        &mut |a, b, l| {
+            if failed.borrow().is_some() {
+                return false;
+            }
+            match foot.access(a, b, l) {
+                Ok(clear) => clear,
+                Err(e) => {
+                    *failed.borrow_mut() = Some(e);
+                    false
+                }
+            }
+        },
+        clock,
+    );
+    if let Some(e) = failed.into_inner() { return Some(e); }
+    match step {
+        Ok(WalkingStep::Yield) => {
+            cursor.slices += 1;
+            if cursor.slices >= MAX_SLICES {
+                return Some(error(revision, NetworkError::Limit("walking query slices")));
+            }
+            cursor.queries = foot.queries.get();
+            *pending = Some(cursor);
+            None
         }
+        Ok(WalkingStep::Complete(None)) => Some(Reply::NoRoute { revision }),
+        Ok(WalkingStep::Complete(Some(way))) => Some(finish(nav, &foot, cursor.from, goal, way)),
+        Err(e) => Some(error(revision, e)),
     }
-    let actual = match output {
-        None => return error(revision, NetworkError::Limit("walking query slices")),
-        Some(None) => return Reply::NoRoute { revision },
-        Some(Some(way)) => way,
-    };
+}
+
+fn finish(nav: &Navigation, foot: &Foot<'_, impl Ground>, from: WalkSpot, goal: WalkSpot, actual: WalkingWay) -> Reply {
+    let revision = foot.revision;
+    let coverage = foot.coverage;
+    let p = [from.x, from.y];
+    let level = from.level.expect("validated walker level");
     let line = actual.line();
     if line.pts().len() < 2
         || line.pts().len() > MAX_POINTS

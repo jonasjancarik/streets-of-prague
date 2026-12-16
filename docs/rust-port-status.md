@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R767 Resume walking directions across live navigation updates (16 Dec 2026)
+
+Native satnav now advances one Source walkingSearch slice per update. A pending replacement retains the previous line, initial origin and job endpoint while the pin follows the job. Arrival, mode, graph or picked target changes release the paid search. The diagnostic query still drains the same engine. Deterministic yields matched the full reply and released both graph budgets, including cancellation, replacement and missing ground. Live frame cost and the earlier obstructed walk remain unverified.
+
 ## R766 Reuse ground tile lookups and restrict landmark scans to actual donor grids (16 Dec 2026)
 
 Previously a ready sample looked up its coverage twice and walked the 19-entry landmark manifest. Vehicle placement can ask five times per actor. Reuse the resolved tile for readiness, walker, crowd and constructor queries and screen with the same five ordered neighbor definitions. Unknown manifests still block, positive candidates still need current replacement, donor ticket, World and digest. The installed map plus boundary ring matched at all 15087 positions, including reversed ownership rejection in a separate fixture. Duplicate interests and Týn actual grid retarget passed. Strict native and shared wasm passed. Compare CPU on matched High and Auto before attributing any speedup.

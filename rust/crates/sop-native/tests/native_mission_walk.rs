@@ -116,6 +116,48 @@ fn goal() -> WalkSpot {
 }
 
 #[test]
+fn sliced_walk_preserves_connectors_and_releases_both_graphs() {
+    use native_mission_walk::advance;
+    let (nav, coverage) = setup(true, 0);
+    let (replacement, _) = setup(true, 0);
+    assert_eq!(nav.revision(), replacement.revision());
+    let bytes = || nav.walk.budget().usage().bytes;
+    let base = bytes();
+    for case in ["finish", "retarget", "replace", "missing", "cancel"] {
+        let mut world = cells(0);
+        let mut me = game(0);
+        let mut pending = None;
+        let mut time = 0.;
+        assert!(advance(&mut pending, &nav, &coverage, &world, &me, goal(), &mut || {
+            time += 2.;
+            time
+        }).is_none());
+        assert!(pending.is_some() && bytes() > base);
+        if case == "cancel" {
+            drop(pending);
+        } else {
+            me.walker.x += 1.;
+            let mut to = goal();
+            if case == "retarget" { to.x -= 20.; }
+            world.missing = case == "missing";
+            let current = if case == "replace" { &replacement } else { &nav };
+            let reply = advance(&mut pending, current, &coverage, &world, &me, to, &mut || 0.).unwrap();
+            assert!(pending.is_none());
+            if world.missing {
+                assert!(matches!(reply, Reply::Unready { .. }));
+            } else {
+                let origin = if case == "finish" { game(0) } else { me };
+                let expected = query(current, &coverage, &world, &origin, to);
+                assert!(matches!(expected, Reply::Ready { .. }));
+                assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap(), "{case}");
+            }
+        }
+        assert_eq!(bytes(), base, "{case}");
+        assert_eq!(replacement.walk.budget().usage().bytes, base, "{case}");
+    }
+}
+
+#[test]
 fn actual_start_connector_level_and_reply_lease_are_read_only() {
     for level in [0, 1] {
         let (nav, coverage) = setup(true, level);

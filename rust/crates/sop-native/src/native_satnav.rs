@@ -11,6 +11,7 @@ use sop_world::{
     streaming::{Coverage, TileId},
 };
 use std::sync::Arc;
+use std::task::Poll;
 // satnav.ts far(). JS toFixed chooses the larger decimal on an exact
 // tie. Keep the low bits of the quotient at e.g. 1.15 km, just below half.
 fn far(out: &mut String, distance: f64) {
@@ -104,6 +105,7 @@ struct Binding {
 #[derive(Default)]
 pub struct State {
     core: satnav::State,
+    search: Option<walk::Pending>,
     domain: Option<Arc<MapIndex>>,
     binding: Option<Binding>,
     revision: Option<u64>,
@@ -141,6 +143,7 @@ impl State {
         }) {
             return Ok(());
         }
+        self.search = None;
         self.core.drop_way();
         self.revision = None;
         if self.domain.as_ref().is_some_and(|b| !same_map(b, index)) {
@@ -170,6 +173,7 @@ impl State {
         self.bind(index, nav)
     }
     pub fn clear(&mut self) {
+        self.search = None;
         self.core.pick(None);
         self.pin_distance = None;
         self.hold = None;
@@ -184,6 +188,7 @@ impl State {
         goal: Goal,
     ) -> Result<(), Hold> {
         self.bind(index, nav)?;
+        self.search = None;
         self.core.pick(Some(goal));
         self.pin_distance = None;
         self.hold = None;
@@ -191,6 +196,7 @@ impl State {
         Ok(())
     }
     pub fn rebind(&mut self, index: &Arc<MapIndex>) {
+        self.search = None;
         self.core.drop_way();
         self.revision = None;
         self.hold = None;
@@ -207,6 +213,7 @@ impl State {
         if self.revision == Some(nav.revision()) {
             return;
         }
+        self.search = None;
         let valid = match self.core.way() {
             Some(Way::Drive(w)) => {
                 w.edges().len() <= 1024
@@ -308,7 +315,7 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let way = self.core.way();
         let line = way.map(|w| w.line());
-        serde_json::json!({"profile":"native_known_source_satnav","goal":self.core.goal(),"target":self.core.target().map(|t|serde_json::json!({"point":t.point,"name":t.name,"job":t.job})),"quiet":self.core.quiet(),"here":self.core.here(),"walking":self.core.walking(),"driving":self.core.driving(),"shown":self.core.drawn().is_some(),"revision":self.revision,"hold":self.hold,"plans":self.plans,"arrivals":self.arrivals,"last_arrival":self.last_arrival,"arrival_notice":self.arrival_notice,"pin_distance":self.pin_distance,"station":self.core.station(),"wait":self.core.wait(),"reached":way.map(|w|w.reached()),"length":line.map(|l|l.length()),"points":line.map(|l|l.pts().len()),"turns":way.map(|w|w.turns()),"retained_header_bytes":if self.binding.is_some(){HEADER_BYTES}else{0}})
+        serde_json::json!({"profile":"native_known_source_satnav","walking_search":self.search.is_some(),"goal":self.core.goal(),"target":self.core.target().map(|t|serde_json::json!({"point":t.point,"name":t.name,"job":t.job})),"quiet":self.core.quiet(),"here":self.core.here(),"walking":self.core.walking(),"driving":self.core.driving(),"shown":self.core.drawn().is_some(),"revision":self.revision,"hold":self.hold,"plans":self.plans,"arrivals":self.arrivals,"last_arrival":self.last_arrival,"arrival_notice":self.arrival_notice,"pin_distance":self.pin_distance,"station":self.core.station(),"wait":self.core.wait(),"reached":way.map(|w|w.reached()),"length":line.map(|l|l.length()),"points":line.map(|l|l.pts().len()),"turns":way.map(|w|w.turns()),"retained_header_bytes":if self.binding.is_some(){HEADER_BYTES}else{0}})
     }
     pub fn rows<'a>(
         &'a mut self,
@@ -462,27 +469,32 @@ impl State {
             nav.drive.count()
         };
         let mut plans = 0;
-        let result = self.core.update(
+        // Taking the cursor cancels it on arrival, a mode change, or a
+        // missing target. Only a genuine generator yield retains it.
+        let mut previous = self.search.take();
+        let result = self.core.update_sliced(
             dt,
             mode,
             me,
             job,
             contact,
             count as usize,
-            &mut |request| -> Result<Option<Way>, Hold> {
+            previous.is_some(),
+            &mut |request| -> Result<Poll<Option<Way>>, Hold> {
                 if !nav.metadata_ready() {
                     return Err(Hold::Unready {
                         reason: "route metadata preparing",
                     });
                 }
-                plans += 1;
                 match request {
                     Request::Drive { from, goal } => {
+                        drop(previous.take());
+                        plans += 1;
                         match drive::query(nav, coverage, from, goal) {
                             drive::Reply::Ready { way, .. } => {
-                                Ok(Some(Way::Drive(way.into_actual())))
+                                Ok(Poll::Ready(Some(Way::Drive(way.into_actual()))))
                             }
-                            drive::Reply::NoRoute { .. } => Ok(None),
+                            drive::Reply::NoRoute { .. } => Ok(Poll::Ready(None)),
                             drive::Reply::Missing { tile, .. } => Err(Hold::Missing { tile }),
                             drive::Reply::Outside { .. } => Err(Hold::Outside),
                             drive::Reply::Error { kind, reason, .. } => Err(if kind == "limit" {
@@ -492,28 +504,25 @@ impl State {
                             }),
                         }
                     }
-                    Request::Walk { goal, .. } => match walk::query(
-                        nav,
-                        coverage,
-                        ground,
-                        game,
-                        WalkSpot {
-                            x: goal[0],
-                            y: goal[1],
-                            level: None,
-                        },
-                    ) {
-                        walk::Reply::Ready { way, .. } => Ok(Some(Way::Walk(way.into_actual()))),
-                        walk::Reply::NoRoute { .. } => Ok(None),
-                        walk::Reply::Missing { tile, .. } => Err(Hold::Missing { tile }),
-                        walk::Reply::Outside { .. } => Err(Hold::Outside),
-                        walk::Reply::Unready { reason, .. } => Err(Hold::Unready { reason }),
-                        walk::Reply::Error { kind, reason, .. } => Err(if kind == "limit" {
-                            Hold::Limit { reason }
-                        } else {
-                            Hold::Invalid { reason }
-                        }),
-                    },
+                    Request::Walk { goal, .. } => {
+                        let spot = WalkSpot { x: goal[0], y: goal[1], level: None };
+                        self.search = previous.take();
+                        let Some(reply) = walk::advance(&mut self.search, nav, coverage, ground, game,
+                            spot, &mut walk::slice_clock()) else { return Ok(Poll::Pending) };
+                        plans += 1;
+                        match reply {
+                            walk::Reply::Ready { way, .. } => Ok(Poll::Ready(Some(Way::Walk(way.into_actual())))),
+                            walk::Reply::NoRoute { .. } => Ok(Poll::Ready(None)),
+                            walk::Reply::Missing { tile, .. } => Err(Hold::Missing { tile }),
+                            walk::Reply::Outside { .. } => Err(Hold::Outside),
+                            walk::Reply::Unready { reason, .. } => Err(Hold::Unready { reason }),
+                            walk::Reply::Error { kind, reason, .. } => Err(if kind == "limit" {
+                                Hold::Limit { reason }
+                            } else {
+                                Hold::Invalid { reason }
+                            }),
+                        }
+                    }
                 }
             },
         );
