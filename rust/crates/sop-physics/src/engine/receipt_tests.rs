@@ -1091,7 +1091,9 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
             assert_eq!(count,1);
             assert_eq!(collider.user_data,super::fences::TAG);
             assert!(collider.active_hooks().is_empty());
-            assert_eq!(t,4*source.world().fence_sections.get().unwrap().sections().len());
+            let sections=source.world().fence_sections.get().unwrap().sections();
+            let hedges=sections.iter().filter(|s|s.kind==sop_world::mapped_fences::Kind::Hedge as u32).count();
+            assert_eq!(t,4*(sections.len()-hedges)+36*hedges);
         }
         else{assert_eq!(collider.user_data,0);assert!(collider.active_hooks().is_empty());}
         groups+=1;

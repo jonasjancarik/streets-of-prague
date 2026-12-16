@@ -1,4 +1,4 @@
-//! Source fences.ts on the sole Rapier chassis. An isolated four-face group
+//! Source fences.ts on the sole Rapier chassis. An isolated face range
 //! owns each standing section. A break replaces only that group's contribution.
 use super::{Body, Cooked, Error, Scene, TileId};
 use rapier3d_f64::{
@@ -24,21 +24,40 @@ pub(super) const HISTORY_BYTES: usize = LIMIT * size_of::<Key>();
 pub(super) struct History(Vec<Key>);
 
 type Mask = [u64; MAX_SECTIONS / 64];
-fn marked(bits: &Mask, i: usize) -> bool {
+// The cooked BVH numbers faces after prior removals. Each bit covers one
+// group of four triangles in that compacted order, never a Source ordinal.
+const MAX_GROUPS: usize = MAX_SECTIONS * (sop_world::mapped_fences::HEDGE_FACES / 4);
+type Candidates = [u64; MAX_GROUPS / 64];
+fn marked(bits: &[u64], i: usize) -> bool {
     bits[i / 64] & (1 << (i % 64)) != 0
 }
-fn mark(bits: &mut Mask, i: usize) {
+fn mark(bits: &mut [u64], i: usize) {
     bits[i / 64] |= 1 << (i % 64);
 }
 
-/// Triangle indices remain in authenticated section order. Never weld or
-/// recompute the vertices, even at a rolled or sloped end of a new opening.
-fn remaining(mesh: &TriMesh, skip: &Mask) -> Result<Option<SharedShape>, Error> {
+// A fresh cook still contains every face even when the presentation page
+// has already replayed the falls. Live meshes omit previously broken spans.
+fn remaining(
+    mesh: &TriMesh,
+    state: &Standing,
+    skip: &Mask,
+    fresh: bool,
+) -> Result<Option<SharedShape>, Error> {
     let n = mesh.indices().len();
-    if n > MAX_SECTIONS * 4 || !n.is_multiple_of(4) {
+    let mut total = 0;
+    let mut kept = 0;
+    for (i, s) in state.sections().iter().enumerate() {
+        if !fresh && state.fall(i).is_some() {
+            continue;
+        }
+        total += s.collision_faces();
+        if !marked(skip, i) {
+            kept += s.collision_faces();
+        }
+    }
+    if total != n || n > MAX_GROUPS * 4 {
         return Err(Error::ForeignSource);
     }
-    let kept = (0..n / 4).filter(|&j| !marked(skip, j)).count();
     if kept == 0 {
         return Ok(None);
     }
@@ -47,14 +66,18 @@ fn remaining(mesh: &TriMesh, skip: &Mask) -> Result<Option<SharedShape>, Error> 
     vertices
         .try_reserve_exact(mesh.vertices().len())
         .map_err(|_| Error::Limit)?;
-    indices
-        .try_reserve_exact(kept * 4)
-        .map_err(|_| Error::Limit)?;
+    indices.try_reserve_exact(kept).map_err(|_| Error::Limit)?;
     vertices.extend_from_slice(mesh.vertices());
-    for (j, panel) in mesh.indices().as_chunks::<4>().0.iter().enumerate() {
-        if !marked(skip, j) {
-            indices.extend_from_slice(panel);
+    let mut at = 0;
+    for (i, s) in state.sections().iter().enumerate() {
+        if !fresh && state.fall(i).is_some() {
+            continue;
         }
+        let end = at + s.collision_faces();
+        if !marked(skip, i) {
+            indices.extend_from_slice(&mesh.indices()[at..end]);
+        }
+        at = end;
     }
     let next = SharedShape::trimesh(vertices, indices).map_err(|_| Error::Backend)?;
     let bytes = |m| super::cook::retained_mesh_bytes(m).map_err(|_| Error::Limit);
@@ -82,7 +105,13 @@ impl History {
             .find(|c| c.user_data == TAG)
             .ok_or(Error::ForeignSource)?;
         let mesh = panel.shape().as_trimesh().ok_or(Error::ForeignSource)?;
-        if mesh.indices().len() != 4 * state.sections().len() {
+        if mesh.indices().len()
+            != state
+                .sections()
+                .iter()
+                .map(Section::collision_faces)
+                .sum::<usize>()
+        {
             return Err(Error::ForeignSource);
         }
         let mut skip = [0; MAX_SECTIONS / 64];
@@ -92,7 +121,7 @@ impl History {
             }
             mark(&mut skip, i as usize);
         }
-        match remaining(mesh, &skip)? {
+        match remaining(mesh, state, &skip, true)? {
             Some(next) => panel.set_shape(next),
             None => panel.set_enabled(false),
         }
@@ -210,16 +239,18 @@ fn witness(
     centre: Vector,
     v: Vector,
 ) -> Result<Option<Touch>, Error> {
-    let reach = s
-        .source_kind()
-        .map_err(|_| Error::ForeignSource)?
-        .material()
-        .radius;
+    let kind = s.source_kind().map_err(|_| Error::ForeignSource)?;
+    // The hedge already includes the material radius. Applying it again
+    // would break an intact hedge before the chassis reaches its leaves.
+    let (reach, faces) = if kind == Kind::Hedge {
+        (0., s.collision_faces())
+    } else {
+        (kind.material().radius, 2)
+    };
     let mut closest = None;
     let mut dist = reach;
-    // Both sides are present in the authenticated mesh. Parry's triangle
-    // distance is two-sided, so only query the two distinct triangles.
-    for index in j * 4..j * 4 + 2 {
+    // The two reverse faces of a flat panel are redundant for Parry.
+    for index in j..j + faces {
         if let Some(hit) = contact(
             body.position(),
             body.shape(),
@@ -240,22 +271,23 @@ fn witness(
 fn candidates(
     c: &Collider,
     mut area: rapier3d_f64::parry::bounding_volume::Aabb,
-    state: &Standing,
-) -> Result<Option<Mask>, Error> {
+) -> Result<Option<Candidates>, Error> {
     let mesh = c.shape().as_trimesh().ok_or(Error::ForeignSource)?;
-    if mesh.indices().len() / 4 + state.count() != state.sections().len() {
+    if mesh.indices().len() > MAX_GROUPS * 4 || !mesh.indices().len().is_multiple_of(4) {
         return Err(Error::ForeignSource);
     }
     area.mins -= c.translation() + Vector::splat(0.4);
     area.maxs -= c.translation() - Vector::splat(0.4);
-    let mut bits = None;
-    for face in mesh.bvh().intersect_aabb(&area) {
-        mark(
-            bits.get_or_insert([0; MAX_SECTIONS / 64]),
-            face as usize / 4,
-        );
+    let mut faces = mesh.bvh().intersect_aabb(&area);
+    let Some(first) = faces.next() else {
+        return Ok(None);
+    };
+    let mut bits = [0; MAX_GROUPS / 64];
+    mark(&mut bits, first as usize / 4);
+    for face in faces {
+        mark(&mut bits, face as usize / 4);
     }
-    Ok(bits)
+    Ok(Some(bits))
 }
 
 impl Scene {
@@ -326,7 +358,7 @@ impl Scene {
             let handle = chunk.fence_handle.ok_or(Error::ForeignSource)?;
             let panel = &world.colliders[handle];
             let chassis = &world.colliders[body.collider];
-            let Some(bits) = candidates(panel, area, state)? else {
+            let Some(bits) = candidates(panel, area)? else {
                 continue;
             };
             let mesh = panel.shape().as_trimesh().ok_or(Error::ForeignSource)?;
@@ -339,8 +371,11 @@ impl Scene {
                     continue;
                 }
                 let at = j;
-                j += 1;
-                if !marked(&bits, at) {
+                j += s.collision_faces();
+                if j > mesh.indices().len() {
+                    return Err(Error::ForeignSource);
+                }
+                if !(at / 4..j / 4).any(|group| marked(&bits, group)) {
                     continue;
                 }
                 let Some(t) = witness(panel, mesh, at, s, chassis, rb.translation(), rb.linvel())?
@@ -375,27 +410,29 @@ impl Scene {
                 }
                 let v = rb.linvel();
                 if s.fall([v.x, -v.z]) == Fall::Negative {
-                    mark(&mut negative, at);
+                    mark(&mut negative, i);
                 }
-                mark(&mut skip, at);
+                mark(&mut skip, i);
                 broken += 1;
+            }
+            if j != mesh.indices().len() {
+                return Err(Error::ForeignSource);
             }
             if broken == 0 {
                 continue;
             }
             self.fence_history.reserve(broken)?;
-            let next = remaining(mesh, &skip)?;
+            let next = remaining(mesh, state, &skip, false)?;
             let panel = &mut world.colliders[handle];
             match next {
                 Some(next) => panel.set_shape(next),
                 None => panel.set_enabled(false),
             }
-            let mut j = 0;
             for i in 0..state.sections().len() {
                 if state.fall(i).is_some() {
                     continue;
                 }
-                if marked(&skip, j) {
+                if marked(&skip, i) {
                     let key = (chunk.ticket.tile, i as u16);
                     let pos = self
                         .fence_history
@@ -407,7 +444,7 @@ impl Scene {
                     if !state
                         .publish(
                             i,
-                            if marked(&negative, j) {
+                            if marked(&negative, i) {
                                 Fall::Negative
                             } else {
                                 Fall::Positive
@@ -418,7 +455,6 @@ impl Scene {
                         return Err(Error::ForeignSource);
                     }
                 }
-                j += 1;
             }
             changed = true;
         }

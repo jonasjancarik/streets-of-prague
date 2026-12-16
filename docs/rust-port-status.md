@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R736 Give standing hedges physical width and preserve section breaks (16 Dec 2026)
+
+The Source hedge reach was present for walking and breakage but absent in low-speed Rapier contact. Capture one closed sloping mesh per hedge section inside the existing authenticated tile collider. The 0.4 m sides have four facets per semicircular end, a physical approximation of the Source post envelope. Use actual shell contact once for damage, with the original 5 m/s threshold and 0.2 give. Variable face ranges follow surviving Source ordinals through successive breaks and reloads.
+
+Nine world and four physics checks passed including real Újezd panels, mixed hedges, both sides, two breaks and the Prague 13-tile shape-credit run (298,332,676 B replacement peak). First restore failed when a visual page had replayed history before a fresh cook. Distinguished complete cooked faces from live compacted faces and passed both reload orders. Final fence rerun passed separately after a scratch link collided with the running test executable. Native and shared web strict passed. Live low-speed contact, fast breakthrough and close views remain open.
+
 ## R735 Check standing street posts before accepting mission car placements (16 Dec 2026)
 
 Source missions.ts placeCar rejects padded body overlap with posts even when the occupancy samples are clear. On the existing Fetch, Wreck and Fire fallback paths, native now collects standing lamps, wires, signals, stop posts, breakable trees, sign legs and chalkboards from current owners. The bounded temporary list is charged before constructor draws. Candidate rejection reuses the parking footprint rule and preserves the physical clearance query, RNG order and existing vehicle preference.

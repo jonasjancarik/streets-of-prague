@@ -423,7 +423,7 @@ impl Cooked {
                 .build();
             if layer.provenance()==sop_world::physics_source::Provenance::MappedFence {
                 let state=source.world().fence_sections.get().ok_or(CookError::Identity)?;
-                if state.sections().len()*4!=plan.triangles {return Err(CookError::Identity);}
+                if state.sections().iter().map(|s|s.collision_faces()).sum::<usize>()!=plan.triangles {return Err(CookError::Identity);}
                 collider.user_data=super::fences::TAG;
             }
             if layer.provenance()==sop_world::physics_source::Provenance::BridgeGroundParapet {

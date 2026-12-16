@@ -842,7 +842,7 @@ impl World {
                     let z = at(a);
                     let k = at(b);
                     if let Some(c) = capture.as_deref_mut() && sections>0 {
-                        crate::mapped_fences::capture_sections(c,a,b,h,sections,at)?;
+                        crate::mapped_fences::capture_sections(c,a,b,h,sections,crate::mapped_fences::Kind::from_source(&barrier.kind),at)?;
                     }else if let Some(c) = capture.as_deref_mut() {
                         let source = [
                             [a[0], a[1], z],

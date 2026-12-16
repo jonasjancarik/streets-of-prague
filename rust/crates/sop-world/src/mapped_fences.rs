@@ -22,11 +22,12 @@ use crate::{bounded::World, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 pub use close::{Leaf, Patch, Skin, QUAD_INDICES as HEDGE_QUAD_INDICES};
 pub use geometry::{KINDS, Kind, Section, Vertex};
-/// Keep double-sided Source geometry and exact terrain heights at the same
-/// boundaries used by the panel builder. Four triangles identify one section.
+mod contact;
+pub use contact::HEDGE_FACES;
+/// Preserve section order and exact terrain heights at the panel boundaries.
 pub(crate) fn capture_sections(
     collector: &mut crate::physics_source::Collector<'_>, a:[f64;2], b:[f64;2],
-    height:f64, count:usize, ground:impl Fn([f64;2])->f64,
+    height:f64, count:usize, kind:Kind, ground:impl Fn([f64;2])->f64,
 )->Result<()> {
     use crate::physics_source::{Kind as Layer,Provenance,Role};
     ensure!((1..=MAX_SECTIONS).contains(&count),"fence capture span");
@@ -38,8 +39,16 @@ pub(crate) fn capture_sections(
         let k=ground(end);
         let source=[[start[0],start[1],z],[end[0],end[1],k],
             [end[0],end[1],k+height],[start[0],start[1],z+height]];
-        for ids in [[0,1,2],[0,2,3],[2,1,0],[3,2,0]] {
-            collector.triangle(Layer::Barrier,Provenance::MappedFence,0,Role::Solid,ids.map(|i|source[i]))?;
+        let mut emit=|points| -> Result<()> {
+            collector.triangle(Layer::Barrier,Provenance::MappedFence,0,Role::Solid,points)?;
+            Ok(())
+        };
+        if kind==Kind::Hedge {
+            contact::hedge(source[0],source[1],height,emit)?;
+        } else {
+            for ids in [[0,1,2],[0,2,3],[2,1,0],[3,2,0]] {
+                emit(ids.map(|i|source[i]))?;
+            }
         }
         start=end;
         z=k;
@@ -545,13 +554,27 @@ mod tests {
             if capture {
                 let rock=tile.physics.as_ref().unwrap().as_ref().unwrap();
                 let layer=rock.layers().iter().find(|l|l.provenance()==crate::physics_source::Provenance::MappedFence).unwrap();
-                assert_eq!(layer.triangles().len(),sections*4);
-                for (s,faces) in p.sections().iter().zip(layer.triangles().as_chunks::<4>().0.iter()){
-                    let points=faces[0].map(|i|layer.positions()[i as usize]);
+                assert_eq!(p.sections().len(),sections);
+                let mut offset=0;
+                for s in p.sections(){
+                    let faces=&layer.triangles()[offset..offset+s.collision_faces()];
+                    offset+=faces.len();
+                    let mut points=faces[0].map(|i|layer.positions()[i as usize]);
+                    if s.kind==Kind::Hedge as u32 {
+                        let other=faces[2].map(|i|layer.positions()[i as usize]);
+                        for i in 0..2 {
+                            let [a,b,c]=points[i];
+                            let [d,e,f]=other[1-i];
+                            assert!(((a-d).hypot(b-e)-0.8).abs()<1e-8);
+                            assert_eq!(c,f);
+                            points[i]=[(a+d)*0.5,(b+e)*0.5,c];
+                        }
+                    }
                     let [x,y,z]=layer.origin();
                     assert_eq!([points[0][0]+x,points[0][1]+y,points[1][0]+x,points[1][1]+y].map(|v|v as f32),s.endpoints);
                     assert_eq!(((points[0][2]+points[1][2])*0.5+z) as f32,s.ground);
                 }
+                assert_eq!(offset,layer.triangles().len());
             }
             assert!(p.parts.iter().flatten().all(|v| {
                 v.position

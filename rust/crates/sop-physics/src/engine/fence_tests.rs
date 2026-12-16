@@ -186,3 +186,126 @@ fn actual_fence_contact_replaces_only_hit_faces_and_reloads() {
     );
     assert_eq!(faces(&scene), count - 4);
 }
+#[test]
+#[ignore = "real mixed Ujezd hedge and panel bank"]
+fn actual_hedges_contact_on_both_sides_and_two_breaks_keep_source_indices() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let tile = TileId(1, 1);
+    let build = || {
+        let prepared = ready(TileBytes::fetch(&files, &index, tile))
+            .unwrap()
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+            .build_r1(index.clone(), Some(sources.clone()), None, || false)
+            .unwrap();
+        let cooked = super::super::Cooked::prepare(
+            prepared.physics.as_ref().unwrap().as_ref().unwrap(),
+            CookLimits::default(),
+            || false,
+        )
+        .unwrap();
+        (prepared, cooked)
+    };
+    let (page, cooked) = build();
+    let bank = page.world.fence_sections.get().unwrap();
+    let bins = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(1, index.clone(), bins, Limits::default()).unwrap();
+    let install = |scene: &mut Scene, generation, cooked| {
+        let ticket = Ticket { tile, generation };
+        scene.expect(1, ticket).unwrap();
+        scene.install(1, ticket, cooked).unwrap();
+    };
+    install(&mut scene, 1, cooked);
+    let panel = |scene: &Scene| scene.chunks[0].fence_handle.unwrap();
+    let mut expected = bank
+        .sections()
+        .iter()
+        .map(Section::collision_faces)
+        .sum::<usize>();
+    let faces = |scene: &Scene| {
+        scene.backend.world.colliders[panel(scene)]
+            .shape()
+            .as_trimesh()
+            .unwrap()
+            .indices()
+            .len()
+    };
+    assert_eq!(faces(&scene), expected);
+    let mut removed = Vec::new();
+    for (i, s) in bank.sections().iter().enumerate() {
+        if s.source_kind().unwrap() != Kind::Hedge {
+            continue;
+        }
+        let [a, b, c, d] = s.endpoints.map(f64::from);
+        if (c - a).hypot(d - b) < 1. {
+            continue;
+        }
+        let n = Vector::new(d - b, 0., c - a).normalize();
+        let centre = Vector::new(
+            (a + c) * 0.5,
+            s.ground as f64 + s.height as f64 * 0.5,
+            -(b + d) * 0.5,
+        );
+        let owner = &scene.backend.world.colliders[panel(&scene)];
+        let mesh = owner.shape().as_trimesh().unwrap();
+        let offset = bank.sections()[..i]
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| bank.fall(*k).is_none())
+            .map(|(_, x)| x.collision_faces())
+            .sum();
+        for direction in [n, -n] {
+            for (gap, touch) in [(0.01, false), (-0.01, true)] {
+                let origin = centre - direction * (0.5 + gap);
+                let probe = ColliderBuilder::ball(0.1).translation(origin).build();
+                let hit = witness(owner, mesh, offset, s, &probe, origin, direction * 7.).unwrap();
+                assert_eq!(hit.is_some(), touch);
+                if let Some(t) = hit {
+                    assert!((t.speed - 7.).abs() < 1e-5);
+                }
+            }
+        }
+        let origin = centre - n * 0.49;
+        let world = &mut scene.backend.world;
+        let rb = world.bodies.insert(
+            RigidBodyBuilder::dynamic()
+                .translation(origin)
+                .linvel(n * 4.9)
+                .build(),
+        );
+        let h = world.insert_collider(ColliderBuilder::ball(0.1).mass(1100.).build(), Some(rb));
+        let body = Body {
+            body: rb,
+            collider: h,
+        };
+        let mut car = Car::new(origin.x, -origin.z, (-n.z).atan2(n.x));
+        assert!(scene.break_fences(&mut car, body).unwrap().hit.is_none());
+        scene.backend.world.bodies[rb].apply_impulse(n * (1100. * 2.1), true);
+        let hit = scene.break_fences(&mut car, body).unwrap().hit.unwrap();
+        assert_eq!(hit.kind, ImpactKind::Hedge);
+        assert!((hit.speed - 1.4).abs() < 0.001);
+        assert!(bank.fall(i).is_some());
+        removed.push(i);
+        expected -= s.collision_faces();
+        assert_eq!(bank.count(), removed.len());
+        assert_eq!(faces(&scene), expected);
+        if removed.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(removed.len(), 2);
+    let (next, cooked) = build();
+    install(&mut scene, 2, cooked);
+    let reloaded = next.world.fence_sections.get().unwrap();
+    assert_eq!(faces(&scene), expected);
+    for i in 0..reloaded.sections().len() {
+        assert_eq!(reloaded.fall(i).is_some(), removed.contains(&i));
+    }
+}
