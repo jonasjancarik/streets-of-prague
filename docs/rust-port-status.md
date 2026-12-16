@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R898 Keep the driver through retained physical frames (17 Dec 2026)
+
+Native cabin exit during a retained R2 solve, transit or contact frame is now held until that frame completes, then checked against the scene and actual car. Repeated exit edges in one held frame coalesce. Input cancellation clears the request. New road-return commands wait for that same boundary. Recheck driver loss, delayed movement, exit damage, focus and scene changes.
+
 ## R897 Drive touch road recovery through ordinary vehicle controls (17 Dec 2026)
 
 Back on road now uses Source nearby receipt order, three-metre stations and the lane hint. A same-deck, low-speed attempt drives or reverses through the normal steering, pedal and brake path before arrest and R2 sampling. Manual input, interruption, seat changes and a cancel button release control. Obstructions can prevent return. Unlike Source pose assignment, this physical adaptation cannot guarantee final alignment or recover an overturned vehicle. Verify reachable paths, slope, stall, deck and driver override.

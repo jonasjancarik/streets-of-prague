@@ -189,6 +189,7 @@ pub(super) struct State {
     buttons: Buttons,
     horn_sent: bool,
     road: Option<road::Return>,
+    road_deferred: bool,
     camera: camera::Gesture,
     assist: Option<Seat>,
     published: Option<Surface>,
@@ -222,7 +223,9 @@ impl State {
         self.assist = None;
         self.cancel();
     }
+    pub(super) fn release_frame(&mut self){ self.road_deferred=false; }
     pub(super) fn road_input(&mut self,game:&sop_core::play::Game,body:u64,input:sop_core::driving::Controls,dt:f64)->sop_core::driving::Controls {
+        if self.road_deferred {return input;}
         if let Some(road)=&mut self.road {
             if let Some(ctl)=road.step(game,body,input,dt){return ctl;}
             self.road=None;
@@ -231,6 +234,7 @@ impl State {
     }
     pub(super) fn cancel(&mut self) {
         self.road=None;
+        self.road_deferred=false;
         self.dialogue = None;
         self.camera.sync(None);
         self.published = None;
@@ -785,6 +789,7 @@ impl App {
             Action::CancelRoad => self.street_touch.road=None,
             Action::Road => {
                 if self.touch_surface().is_some_and(|s|s.seat==Seat::Car(self.car_key())) {
+                    self.street_touch.road_deferred=self.retained_r2_frame();
                     self.street_touch.road=self.streaming.as_ref().and_then(|stream|
                         road::Return::pick(&stream.navigation,&stream.coverage,&self.game,self.car_key()));
                     if self.street_touch.road.is_some(){

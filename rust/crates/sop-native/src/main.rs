@@ -1130,6 +1130,7 @@ struct App {
     traffic_take:native_traffic_take_main::State,
     cycle_take:native_cycle_take::State,
     scene_epoch: u32,
+    exit_after_frame: Option<(u32,u64)>,
     cutaway:native_cutaway::State,
     audio_clock: sop_app::sound::SourceContextClock,
     audio_preferences: native_audio_preferences::Session,
@@ -1640,6 +1641,17 @@ impl App {
     }
 
     fn interact_native(&mut self) -> Result<bool> {
+        // Once a fixed frame has sampled its driver, do not release that
+        // seat while a contact, transit or city continuation still owns it.
+        // Repeated presses during the same wait request the same exit.
+        if self.game.driving && self.retained_r2_frame() {
+            if self.game.paused || self.game.boarding.active() || self.police.active()
+                || self.recovery.state.frozen>0. || self.recovery.pending.is_some() {
+                return Ok(false);
+            }
+            self.exit_after_frame=Some((self.scene_epoch,self.car_key()));
+            return Ok(true);
+        }
         let driving = self.game.driving;
         let result = self.interact_street();
         if !driving && self.game.driving { self.announce_seat(); }
@@ -2154,6 +2166,7 @@ impl App {
         self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
+        self.exit_after_frame=None;
         self.scripted_pad_clock.complete();
         self.transit_card=None;
         self.keys.clear();
@@ -3374,6 +3387,7 @@ impl App {
             self.keys.clear();
             self.keyboard_keys.clear();
             self.pad.suspend();self.street_touch.cancel();
+            self.exit_after_frame=None;
             self.input = Controls::default();
             self.release_look();
             self.photo_drag = None;
@@ -3893,6 +3907,15 @@ impl App {
         // A held frame can still change Wanted before its exact continuation.
         if let (Some(i), Some(p)) = (&mut self.police.inspector, &self.police.owner) {
             i.finish_fare_frame(completed, p.wanted.stars());
+        }
+        if completed && !self.retained_r2_frame() {
+            self.street_touch.release_frame();
+            if let Some(key)=self.exit_after_frame.take()
+                && self.game.driving && !self.game.boarding.active()
+                && key==(self.scene_epoch,self.car_key()) && !self.exit_requested && self.exit_after_source.is_none()
+                && let Err(error)=self.interact_native() {
+                tracing::warn!(%error,"retained cabin exit refused");
+            }
         }
         Ok(completed)
     }
@@ -6144,6 +6167,7 @@ impl App {
     fn cancel_exit(&mut self) {
         self.exit_requested = false;
         self.exit_write_started = false;
+        self.exit_after_frame=None;
         self.game.paused = self.exit_previous_pause;
         if let Some(stream) = &mut self.streaming { stream.start_navigation(&self.runtime, &self.proxy); }
         self.keys.clear();
@@ -14551,6 +14575,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         traffic_take:Default::default(),
         cycle_take:Default::default(),
         scene_epoch: 1,
+        exit_after_frame: None,
         cutaway:Default::default(),
         audio_clock,
         audio_preferences,
