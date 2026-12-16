@@ -127,6 +127,10 @@ impl Governor {
     }
     // Only the accepted graphics demand can spend discretionary credit.
     // While the memory envelope is being resized, keep the mandatory path.
+    pub(super) fn auto_expansion(&self) -> bool {
+        self.demand.is_some_and(|d| d.choice == Choice::Auto && d.tier == Tier::High)
+            && !self.pressure && self.pending.is_none()
+    }
     pub(super) fn collision_lookahead(&self) -> Option<f64> {
         self.demand.filter(|_| !self.pressure && self.pending.is_none())
             .map(|d| d.view)
@@ -220,6 +224,24 @@ impl Profile {
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Cache};
+    #[test]
+    fn auto_expansion_only_uses_accepted_high_before_pressure() {
+        let mut g = Governor::default();
+        for (choice, tier, eligible) in [
+            (Choice::High, Tier::High, false),
+            (Choice::Auto, Tier::Ultra, false),
+            (Choice::Auto, Tier::High, true),
+        ] {
+            g.demand = Some(Demand::accepted(choice, &tier.settings(), false, 0));
+            assert_eq!(g.auto_expansion(), eligible);
+        }
+        g.pressure = true;
+        assert!(!g.auto_expansion());
+        g.pressure = false;
+        g.pending = Some(memory::Plan::fallback());
+        assert!(!g.auto_expansion());
+    }
+
     #[test]
     fn local_pressure_and_queue_retirement_between_hardware_samples() {
         let mib = 1usize << 20;

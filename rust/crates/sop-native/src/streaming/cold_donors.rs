@@ -85,16 +85,33 @@ impl Donors {
     // The parking ring expands just after the first picture. Give already
     // paid results one bounded window for those normal live requests.
     // Never dispatch more speculative work or renew the window on a hit.
-    fn handoff(&mut self, now: Instant, room: bool) {
+    fn handoff(&mut self, now: Instant, room: bool, auto_expansion: bool) {
         if !self.active {
             return;
         }
         self.wanted.fill(None);
         let start = *self.handoff.get_or_insert(now);
-        if !room
-            || self.staged.iter().all(Option::is_none)
-            || now.saturating_duration_since(start) >= std::time::Duration::from_secs(8)
-        {
+        let elapsed = now.saturating_duration_since(start).as_secs();
+        if !room || elapsed >= 45 || (elapsed >= 8 && !auto_expansion) {
+            self.clear();
+            return;
+        }
+        // Auto can finish measuring High well after the first parking pass.
+        // Keep only already-paid work within one worker's worth of spare
+        // capacity, in the original shared-neighbour priority order.
+        if elapsed >= 8 {
+            let mut left = WORKER_BYTES;
+            for slot in &mut self.staged {
+                if let Some(done) = slot {
+                    if let Some(rest) = left.checked_sub(done.worker.bytes()) {
+                        left = rest;
+                    } else {
+                        *slot = None;
+                    }
+                }
+            }
+        }
+        if self.staged.iter().all(Option::is_none) {
             self.clear();
         }
     }
@@ -141,7 +158,7 @@ impl Streaming {
                     .saturating_sub(self.cache.gpu_capacity()),
             )
             && !self.cache.residents().any(|r| r.cpu_rejection.is_some());
-        self.donors.handoff(now, room);
+        self.donors.handoff(now, room, self.memory.auto_expansion());
     }
 
     pub(super) fn check_live_donors(&mut self, now: Instant) {
@@ -274,7 +291,7 @@ mod tests {
             ..Default::default()
         };
         let start = Instant::now();
-        for i in 0..8 {
+        for i in 0..12 {
             donors.active = true;
             donors.handoff = None;
             let tile = build();
@@ -310,16 +327,31 @@ mod tests {
                 assert_eq!(cache.counts().cpu_bytes, 0);
                 continue;
             }
-            donors.handoff(start, true);
+            donors.handoff(start, true, i >= 8);
             assert!(!donors.more());
             assert!(cache.counts().cpu_bytes >= bytes);
-            donors.handoff(start + std::time::Duration::from_secs(7), true);
-            if i >= 5 {
+            donors.handoff(start + std::time::Duration::from_secs(7), true, i >= 8);
+            if i >= 8 {
+                donors.handoff(start + std::time::Duration::from_secs(28), true, true);
+                assert!(donors.active);
+                assert_eq!(cache.counts().collision_ready, 0);
+                if i != 8 {
+                    donors.handoff(
+                        start + std::time::Duration::from_secs(if i == 9 { 45 } else { 29 }),
+                        i != 10,
+                        i != 11,
+                    );
+                    assert!(!donors.active);
+                    assert_eq!(cache.counts().cpu_bytes, 0);
+                    continue;
+                }
+            } else if i >= 5 {
                 // Both pressure and expiry refund the real tile loan. A
                 // repeated handoff at seven seconds must not extend it.
                 donors.handoff(
                     start + std::time::Duration::from_secs(if i == 5 { 7 } else { 8 }),
                     i == 6,
+                    false,
                 );
                 assert!(!donors.active);
                 assert_eq!(cache.counts().cpu_bytes, 0);
@@ -339,7 +371,7 @@ mod tests {
             let result = donors.take(id, work, &map, &loan);
             assert_eq!(
                 result.as_ref().map(|p| p.source_digest),
-                (i == 4).then_some(digest)
+                matches!(i, 4 | 8).then_some(digest)
             );
             assert!(donors.take(id, work, &map, &loan).is_none());
             drop(result);

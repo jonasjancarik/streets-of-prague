@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R719 Reuse prepaid terrain during the first Auto quality expansion (16 Dec 2026)
+
+R717 Auto rebuilt 50_58 for 492 ms at 41.33 s after producing the same size packet at 4.06 s. 49_57 had no successful earlier output. High under Auto can now retain up to one worker's worth of already charged neighbours from 8 to 45 seconds after handoff. No new speculative dispatch. Pressure, target changes, roof changes, reload and expiry retire loans. Other choices keep the 8 s window.
+
+37 native tests and strict compilation passed, including real one-shot tile reuse at 28 seconds, expiry, tier change, pressure and loan refund. Matched timing remains pending. This does not resolve the earlier 241 ms tick gap by itself.
+
 ## R718 Promote R717 and preserve eye height through flight and tunnel transitions (16 Dec 2026)
 
 R717 a0fe51e9b frozen ceb3fd00 opt3. Matched DX12 Immediate 960×640 rainy Lidická replay against R694 in the last 30 s. High 108.93 vs 113.20 FPS, frame p95 12.60 vs 12.34 ms, 1,779 solves at 59.32 vs 59.30 ticks/s. Auto High to Ultra 98.23 vs 91.57 FPS, 13.92 vs 13.96 ms, 1,755 solves at 58.50 vs 59.27 ticks/s. Windows CPU ms/tick in nearby sampled windows 17.62 vs 17.77 High and 19.47 vs 17.55 Auto. Four-wheelers start/peak/end 29/63/50 and 31/58/55, parking 9/27/14 and 8/23/20, ending awake 4 and 8. Parking wakes 25 and 22, changed handles 0 and 1 across 458 and 456 comparisons. No sustained throughput gain claimed.

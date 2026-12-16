@@ -56,7 +56,7 @@ impl Streaming {
         self.upgrades
             .spacing_error(&self.cache, self.ground_spacing,self.roof_clutter)
     }
-    pub(crate) fn set_roof_clutter(&mut self,target:bool){self.roof_clutter_synced=Some(self.source_epoch);if target!=self.roof_clutter{self.upgrades.cancel_worker();self.roof_clutter=target;self.last_demand=None;}}
+    pub(crate) fn set_roof_clutter(&mut self,target:bool){self.roof_clutter_synced=Some(self.source_epoch);if target!=self.roof_clutter{self.release_donors();self.upgrades.cancel_worker();self.roof_clutter=target;self.last_demand=None;}}
     pub(crate) fn sync_roof_clutter(&mut self,target:bool){if self.roof_clutter_synced!=Some(self.source_epoch){self.set_roof_clutter(target);}}
     pub(crate) fn roof_clutter_target(&self)->bool{self.roof_clutter}
     pub(crate) fn roof_clutter_current(&self)->bool{
