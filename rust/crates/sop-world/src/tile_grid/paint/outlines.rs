@@ -6,16 +6,20 @@ use crate::{TileMetadata, landmarks::Outcome, streaming::TileId};
 pub(crate) struct Outlines<'a> {
     pub tile: &'a TileMetadata,
     pub landmarks: &'a Outcome,
+    pub sources: Option<&'a crate::tile_sources::TileSources>,
     pub shelter_rows: &'a [u32],
 }
 impl Outlines<'_> {
     pub(crate) fn surveyed(&self) -> bool {
         self.tile.ipr.is_some() && self.tile.source_solid_present
     }
-    pub(super) fn buildings(&self) -> impl Iterator<Item = &Polygon> + Clone {
+    pub(super) fn buildings(&self) -> Result<impl Iterator<Item = &Polygon> + Clone> {
         let surveyed = self.surveyed();
         let tile = TileId(self.tile.i, self.tile.j);
-        self.tile
+        // tiles.ts appends solid monuments on every touched tile, even
+        // without a resident model or an OSM/IPR building at this point.
+        let monuments = self.sources.map(|s| s.wire_solids(tile)).transpose()?;
+        Ok(self.tile
             .buildings
             .iter()
             .enumerate()
@@ -40,6 +44,7 @@ impl Outlines<'_> {
                     })
                     .map(|(_, p)| p),
             )
+            .chain(monuments.into_iter().flatten()))
     }
 }
 
@@ -118,9 +123,10 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
         Outlines {
             tile: &tile,
             landmarks: &marks,
+            sources: None,
             shelter_rows: &[]
         }
-        .buildings()
+        .buildings()?
         .count(),
         2
     );
@@ -129,9 +135,10 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
         Outlines {
             tile: &tile,
             landmarks: &marks,
+            sources: None,
             shelter_rows: &[]
         }
-        .buildings()
+        .buildings()?
         .count(),
         1
     );
@@ -140,6 +147,13 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
         size: [10., 10.],
         origin: [0., 0.],
     };
+    let monument = square(6.11);
+    let bytes = serde_json::to_vec(&serde_json::json!([
+        {"name":"monument","tiles":["1_0","0_0"],"home":"1_0","solid":true,"polygons":[monument]},
+        {"name":"elsewhere","tiles":["1_0"],"solid":true,"polygons":[square(0.7)]},
+        {"name":"visual","tiles":["0_0"],"polygons":[square(2.2)]}
+    ]))?;
+    let sources = crate::tile_sources::TileSources::decode(Some(&bytes))?;
     let mut cells = [0u8; 400];
     paint_detail(
         geo,
@@ -147,6 +161,7 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
         Some(&Outlines {
             tile: &tile,
             landmarks: &marks,
+            sources: Some(&sources),
             shelter_rows: &[],
         }),
         &[],
@@ -172,6 +187,7 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
             Footprint {
                 rings: tile.solid[0].clone(),
             },
+            Footprint { rings: serde_json::from_value(monument)? },
         ],
         sheds: vec![],
         passages: vec![],

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R857 Stamp solid landmark footprints on all touched tiles (16 Dec 2026)
+
+Source worker collision outlines now append solid manifest polygons in order before shed and passage coverage, independent of model ownership. Uses the shared manifest selection already used for wire, bin and sign placement. Existing physical triangles and partial ownership masks remain. Added a comparison with an adjacent home, unsolid entry and foreign tile. Recheck monument occupancy, pedestrian seeds and parking after turnover. Partial IPR exclusions still require comparison.
+
 ## R856 Anchor wide weather and mist to the Source map view (16 Dec 2026)
 
 Rain and snow in wide views now use the same smoothed map centre as mist without depending on lamp publication. The camera projection and street exposure remain eye-relative. Photo retains actor zoom, Metro retains its own view. Sky and diagnostic readiness use the same view decision. Native and shared strict checks passed and the lens regression compiled. Recheck previous weather images and visibility in all views.

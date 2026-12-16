@@ -99,7 +99,7 @@ pub(crate) fn paint_detail(
         .red;
     }
     if let Some(o) = outlines {
-        red = outlines::white(geo, red, o.buildings(), scratch, cancelled)?;
+        red = outlines::white(geo, red, o.buildings()?, scratch, cancelled)?;
     }
     if !sheds.is_empty() {
         ensure!(!cancelled(), "shed mask cancelled");

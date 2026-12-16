@@ -204,7 +204,7 @@ impl TileSources {
         );
         Ok(result)
     }
-    pub(crate) fn wire_solids(&self, id: TileId) -> Result<impl Iterator<Item = &Polygon>> {
+    pub(crate) fn wire_solids(&self, id: TileId) -> Result<impl Iterator<Item = &Polygon> + Clone> {
         ensure!(self.known, "landmark solid manifest unavailable");
         Ok(self
             .solid

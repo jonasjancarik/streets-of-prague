@@ -720,6 +720,7 @@ impl World {
         let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
         let outlines = (stroke_walls && world.tiles.len() == 1).then(|| crate::tile_grid::Outlines {
             tile: &world.tiles[0].metadata, landmarks: &world.landmarks, shelter_rows: &surfaces.shelter_rows,
+            sources: marking_sources.as_deref().filter(|s| s.known()),
         });
         let mut polys = Vec::new();
         for tile in &world.tiles {
