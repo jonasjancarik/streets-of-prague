@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R711 Reuse validated neighbourhoods and frontage data across city workers (16 Dec 2026)
+
+The R694 High trace contains 1,140 R1 tile JSON reads over 96 paths. Overlapping shell jobs now reuse full metadata validation by map owner, tile and SHA-256, with 64 entries. Separate shop and plaque digests reuse ordered frontage rays. Reads, limits, original shape decoding, order and each worker's independent output remain. Local R2 scope prepays 802,816 optional heap bytes only with room for three maximum workers afterward. Changed inputs, oversized sets and unfunded maps keep the complete decode path.
+
+Sixteen alternating unoptimized Lidická disk preparations took 771 ms uncached versus 287 ms with reuse, with identical hashes, capacity charges, shapes and 12,442 rays per tile. This measures the shell input stage only. Three world tests including invalidation and real decks, 34 native cache and worker tests, and native and web strict checks passed. Integrated timing and live facade views pending.
+
 ## R710 Announce metro choices, stops and inspector actions on Windows (16 Dec 2026)
 
 Windows UI Automation reads the current localized fare, station, line and transfer, holds, next stop and exit instructions from the published metro rows. The pointer and reader share stale-picture checks. Passenger fares and inspection choices use the same rendered card as pointer input across tram, bus, ferry, cable car and street inspection. Changing fare countdowns and ride percentages do not restart speech.

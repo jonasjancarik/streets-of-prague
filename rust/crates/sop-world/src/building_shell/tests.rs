@@ -505,3 +505,67 @@ fn source_empty_join_funds_all_new_bytes_and_resets_source_identity() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn shell_reuse_is_bound_to_map_tile_and_exact_content() -> Result<()> {
+    use crate::streaming::TileId;
+    struct Data(&'static [u8], &'static [u8]);
+    impl AssetSource for Data {
+        async fn read(&self, path:&str)->Result<Vec<u8>> {
+            assert_eq!(path,"tiles/0_0.json");
+            Ok(self.0.to_vec())
+        }
+        async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>> {
+            Ok((path=="shops.json").then(||self.1.to_vec()))
+        }
+    }
+    let map=br#"{"format":2,"area":"fixture","built":"shell","size":[200,200],"origin":[100,100],"tile":200,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":200}}"#;
+    let index=Arc::new(MapIndex::decode(map)?);
+    let cache=Reuse::new(&index);
+    assert!(!cache.owns(&Arc::new(MapIndex::decode(map)?)));
+    let mut files=Data(br#"{"i":0,"j":0,"box":[-100,-100,100,100],"buildings":[]}"#,br#"{"shops":[[1,2,3,4,0]],"trades":["food"]}"#);
+    let get=|f:&Data|ready(Inputs::fetch_reusing(f,&index,TileId(0,0),Some(&cache)));
+    let initial=get(&files)?;
+    assert_eq!(initial.digest,get(&files)?.digest);
+    assert_eq!(initial.rays[0][0],1.);
+    files.1=br#"{"shops":[[5,2,3,4,0]],"trades":["food"]}"#;
+    let changed=get(&files)?;
+    assert_ne!(initial.digest,changed.digest);
+    assert_eq!(changed.rays[0][0],5.);
+    files.1=br#"{"shops":[[1,2,3,4,3]],"trades":["food"]}"#;
+    assert!(get(&files).is_err());
+    files.1=br#"{"shops":[],"trades":[]}"#;
+    files.0=br#"{"i":0,"j":0,"box":[-100,-100,100,100],"buildings":[],"walk":false}"#;
+    for _ in 0..2 {assert!(get(&files).err().unwrap().to_string().contains("invalid tile JSON"));}
+    Ok(())
+}
+
+#[test]
+#[ignore="actual Lidická shell inputs and adjacent streets"]
+fn actual_lidicka_shell_reuse_keeps_geometry_digest_and_charge() -> Result<()> {
+    use crate::streaming::TileId;
+    let files=Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").unwrap()));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let cache=Reuse::new(&index);
+    let mut times=[std::time::Duration::ZERO;2];
+    let mut count=0;
+    for (i,j) in [(52,57),(51,58),(52,59),(53,58),(51,59),(51,57),(53,59),(53,57),(52,56),(54,58),(53,56),(51,56),(54,57),(54,59),(54,56),(52,57)] {
+        let mut fetch=|mode:usize|->Result<Inputs>{
+            let start=std::time::Instant::now();
+            let input=ready(Inputs::fetch_reusing(&files,&index,TileId(i,j),(mode==1).then_some(&cache)))?;
+            times[mode]+=start.elapsed();
+            Ok(input)
+        };
+        let (a,b)=if count%2==0{(fetch(0)?,fetch(1)?)}else{let b=fetch(1)?;(fetch(0)?,b)};
+        assert_eq!((a.bytes,a.digest,a.shapes_digest),(b.bytes,b.digest,b.shapes_digest));
+        assert_eq!(a.rays.len(),12442);
+        assert!(a.rays==b.rays);
+        assert_eq!(a.shapes.len(),b.shapes.len());
+        for (x,y) in a.shapes.iter().zip(&b.shapes){
+            assert_eq!((&x.rings,x.h,x.minh,x.part,x.stairwell,x.bounds),(&y.rings,y.h,y.minh,y.part,y.stairwell,y.bounds));
+        }
+        count+=1;
+    }
+    eprintln!("Matched {count} shell inputs, uncached {:?}, reuse {:?}",times[0],times[1]);
+    Ok(())
+}

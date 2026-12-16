@@ -24,6 +24,7 @@ pub struct MapScope {
     scene_credit: Arc<TemporaryCpu>,
     #[cfg(feature = "rapier-physics")]
     scene_credit_lock: Mutex<()>,
+    shell: Option<(sop_world::building_shell::Reuse, TemporaryCpu)>,
     // Drop payload owners before their charge. Cloned scopes never duplicate it.
     charge: TemporaryCpu,
 }
@@ -77,7 +78,14 @@ impl MapScope {
                 .reserve_temporary_cpu(super::scene_reservation(r2))
                 .context("R1 required Scene reservation exceeds cache CPU budget")?,
         );
+        // Optional scratch for the immutable local city. The same charge
+        // follows the last worker, even after the host retires its scene.
+        let shell = if r2 && index.countryside.is_none() && cache.cpu_headroom() >= 3*sop_world::tile_job::physics_budget::WORKER_BYTES + sop_world::building_shell::Reuse::HEAP_BYTES {
+            cache.reserve_temporary_cpu(sop_world::building_shell::Reuse::HEAP_BYTES)
+                .map(|permit|(sop_world::building_shell::Reuse::new(&index),permit))
+        }else{None};
         let scope = Arc::new(Self {
+            shell,
             index,
             coverage,
             _sources: sources,
@@ -95,6 +103,9 @@ impl MapScope {
         debug_assert!(scope.coverage().matches_index(scope.index()));
         Ok(scope)
     }
+    pub fn shell_reuse(&self)->Option<&sop_world::building_shell::Reuse>{
+        self.shell.as_ref().map(|(reuse,_)|reuse)
+    }
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index
     }
@@ -105,7 +116,7 @@ impl MapScope {
         cache.owns_temporary_cpu(&self.charge)
     }
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.bytes + self.shell.as_ref().map_or(0,|(_,permit)|permit.bytes())
     }
     pub fn scene_reservation_bytes(&self)->usize{self.scene_credit.bytes()}
     #[cfg(feature = "rapier-physics")]
@@ -145,6 +156,6 @@ impl MapScope {
         Ok((Arc::strong_count(&self.scene_credit) == 1).then(|| self.scene_credit.clone()))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"bytes":self.bytes(),"index_bytes":self.index_bytes,"coverage_bytes_bound":self.coverage_bytes,"source_bytes":self.source_bytes,"catalogue_bytes":self.catalogue_bytes,"counted_by":"StreamingMapScope","required_scene_reservation_bytes":self.scene_reservation_bytes(),"required_scene_credit_lent":Arc::strong_count(&self.scene_credit)>1})
+        serde_json::json!({"bytes":self.bytes(),"shell_reuse_bytes":self.shell.as_ref().map_or(0,|(_,p)|p.bytes()),"index_bytes":self.index_bytes,"coverage_bytes_bound":self.coverage_bytes,"source_bytes":self.source_bytes,"catalogue_bytes":self.catalogue_bytes,"counted_by":"StreamingMapScope","required_scene_reservation_bytes":self.scene_reservation_bytes(),"required_scene_credit_lent":Arc::strong_count(&self.scene_credit)>1})
     }
 }

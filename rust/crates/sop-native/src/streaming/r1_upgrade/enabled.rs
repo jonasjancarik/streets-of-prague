@@ -1226,7 +1226,7 @@ impl Streaming {
             let load = async {
                 let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),old.tile,work.cancel.clone(),crate::assets::dynamic_country::Credit::Worker(&work.permit))?)}else{None};
                 let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,old.tile).await?}else{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,old.tile).await?};
-                if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}
+                if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else{bytes.fetch_shell_reusing(&crate::native_physics_io::Capped(&source),&index,shell_request,work.map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}
                 if let Some(context)=&sources&&context.traffic_sign_source().is_some(){let check=||work.cancel.load(Ordering::Acquire);if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
                 // The replacement page keeps the Source relief/sky view of the page it replaces.
                 bytes=bytes.with_ground_relief_request(ground_relief_request);

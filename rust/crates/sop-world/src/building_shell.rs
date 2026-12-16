@@ -1,6 +1,8 @@
 //! Cold Source facade placement over genuine IPR triangles. No gameplay RNG,
 //! replacement terrain or guessed rectangular buildings enter this producer.
 mod placement;
+mod reuse;
+pub use reuse::Reuse;
 mod roof_clutter;
 mod passage_roofs;
 mod roof_surface;
@@ -70,6 +72,11 @@ pub(crate) async fn fetch_shapes(
     index: &Arc<MapIndex>,
     id: crate::streaming::TileId,
 ) -> Result<(Vec<Shape>, Vec<u8>)> {
+    fetch_shapes_reusing(source,index,id,None).await
+}
+async fn fetch_shapes_reusing(
+    source:&impl AssetSource,index:&Arc<MapIndex>,id:crate::streaming::TileId,reuse:Option<&Reuse>,
+)->Result<(Vec<Shape>,Vec<u8>)>{
     let mut shapes = Vec::new();
     let mut hashes = Vec::new();
     for tile in index.local_tile_ids(id) {
@@ -89,8 +96,13 @@ pub(crate) async fn fetch_shapes(
         let decoded = &raw;
         // Header/box validation uses the real map identity before the
         // lean height/footprint DTO is retained. The temporary drops here.
-        drop(crate::TileMetadata::decode(decoded, index, i, j)?);
-        hashes.extend(crate::asset_hash::sha256(&raw));
+        let digest=crate::asset_hash::sha256(&raw);
+        if let Some(cache)=reuse {
+            cache.validate(index,tile,digest,decoded)?;
+        } else {
+            drop(crate::TileMetadata::decode(decoded, index, i, j)?);
+        }
+        hashes.extend(digest);
         let envelope: Shapes = serde_json::from_slice(decoded)?;
         for mut s in envelope.buildings {
             s.bounds = [
@@ -161,7 +173,13 @@ impl Inputs {
         index: &Arc<MapIndex>,
         id: crate::streaming::TileId,
     ) -> Result<Self> {
-        let (shapes, mut hashes) = fetch_shapes(source, index, id).await?;
+        Self::fetch_reusing(source,index,id,None).await
+    }
+    pub(super) async fn fetch_reusing(
+        source:&impl AssetSource,index:&Arc<MapIndex>,id:crate::streaming::TileId,reuse:Option<&Reuse>,
+    )->Result<Self>{
+        let reuse=reuse.filter(|c|c.owns(index));
+        let (shapes, mut hashes) = fetch_shapes_reusing(source, index, id,reuse).await?;
         let shapes_digest = crate::asset_hash::sha256(&hashes);
         #[derive(serde::Deserialize)]
         struct Shops {
@@ -174,10 +192,13 @@ impl Inputs {
             plaques: Vec<Vec<f64>>,
         }
         let mut rays = Vec::new();
-        for path in ["shops.json", "street-furniture.json"] {
+        for (slot,path) in ["shops.json", "street-furniture.json"].into_iter().enumerate() {
             if let Some(raw) = source.read_optional(path).await? {
                 ensure!(raw.len() <= 2 * 1024 * 1024, "shell mapped encoded bound");
-                hashes.extend(crate::asset_hash::sha256(&raw));
+                let digest=crate::asset_hash::sha256(&raw);
+                hashes.extend(digest);
+                if reuse.is_some_and(|c|c.copy(slot,digest,&mut rays)){continue;}
+                let start=rays.len();
                 if path == "shops.json" {
                     let data=serde_json::from_slice::<Shops>(&raw)?;
                     for r in data.shops {
@@ -191,6 +212,7 @@ impl Inputs {
                         rays.push([r[0], r[1], r[2], r[3], 12.,-1.,-1.]);
                     }
                 }
+                if let Some(cache)=reuse {cache.remember(slot,digest,&rays[start..]);}
             }
         }
         ensure!(

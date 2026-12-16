@@ -224,9 +224,12 @@ impl TileBytes {
         self.signs=Some(input.map_err(|e|format!("{e:#}")));Ok(())
     }
     pub async fn fetch_shell(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>,request:crate::building_shell::Request){
+        self.fetch_shell_reusing(source,index,request,None).await;
+    }
+    pub async fn fetch_shell_reusing(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>,request:crate::building_shell::Request,reuse:Option<&crate::building_shell::Reuse>){
         self.shell_requested=request==crate::building_shell::Request::Requested;
         if self.shell_requested{self.source_ground_requested=true;}
-        if self.shell_requested&&!self.shell.as_ref().is_ok_and(Option::is_some){self.shell=crate::building_shell::Inputs::fetch(source,index,self.id).await.map(Some).map_err(|e|format!("{e:#}"));}
+        if self.shell_requested&&!self.shell.as_ref().is_ok_and(Option::is_some){self.shell=crate::building_shell::Inputs::fetch_reusing(source,index,self.id,reuse).await.map(Some).map_err(|e|format!("{e:#}"));}
 
     }
     /// A request is NOT a readiness proof. Native must require its picture bank

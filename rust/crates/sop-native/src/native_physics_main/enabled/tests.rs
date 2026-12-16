@@ -181,6 +181,28 @@ fn actual_r171_tenth_source_pin_preserves_current_union_and_memory(){
     eprintln!("R171 actual293 current-body Source pictures: identical min8/max16 union10; historical9 refuses atomically, Native49 retains all9+50_60. Proposed births/cook/solver are not replayed.");
 }
 #[test]
+fn shell_reuse_is_optional_and_charged_until_last_map_worker(){
+    let (state,cache,_,_)=setup();
+    let map=state.map_scope.as_ref().unwrap();
+    let sources=cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let roomy=Cache::new(Budget{cpu_bytes:2*1024*1024*1024,..Budget::default()}).unwrap();
+    let prepare=||MapScope::prepare_for_mode(map.index().clone(),map.coverage().clone(),sources.clone(),map._catalogue.clone(),&roomy,true).unwrap();
+    let scope=prepare();
+    assert!(scope.shell_reuse().is_some());
+    let charged=scope.bytes()+scope.scene_reservation_bytes();
+    let worker=scope.clone();
+    drop(scope);
+    assert_eq!(roomy.counts().cpu_bytes,charged);
+    drop(worker);
+    assert_eq!(roomy.counts().cpu_bytes,0);
+    let hold=roomy.reserve_temporary_cpu(roomy.cpu_headroom()-charged).unwrap();
+    let plain=prepare();
+    assert!(plain.shell_reuse().is_none());
+    assert_eq!(roomy.cpu_headroom(),sop_world::building_shell::Reuse::HEAP_BYTES);
+    drop((hold,plain));
+    assert_eq!(roomy.counts().cpu_bytes,0);
+}
+#[test]
 fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     let(mut old,cache,game,_)=setup();
     let r1=old.map_scope.as_ref().unwrap().clone();old.reset();old.enable_r2(true).unwrap();
