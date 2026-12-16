@@ -35,8 +35,7 @@ pub(crate) fn capture_sections(
     let mut start=a;
     let mut z=ground(a);
     for j in 1..=count {
-        let t=j as f64/count as f64;
-        let end=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+        let end=boundary(a,b,j,count);
         let k=ground(end);
         let source=[[start[0],start[1],z],[end[0],end[1],k],
             [end[0],end[1],k+height],[start[0],start[1],z+height]];
@@ -78,8 +77,21 @@ pub enum Request {
     Requested,
 }
 pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
-// Actual42_62 needs36,408 complete Source vertices; byte/work limits stay fixed.
-pub const MAX_VERTICES: usize = 65536;
+// A dense chain can need 432 vertices per section. The worker loan
+// limits actual retained storage and overlap. GPU pages split only
+// between complete sections so fallen writes never straddle buffers.
+pub const MAX_VERTICES: usize = PREPARATION_BYTES / size_of::<Vertex>();
+const PART_BYTES: usize = 4 * 1024 * 1024;
+impl Kind {
+    pub fn chunk_vertices(self) -> usize {
+        let n = self.vertices();
+        (PART_BYTES / size_of::<Vertex>() / n) * n
+    }
+}
+pub(crate) fn boundary(a:[f64;2], b:[f64;2], i:usize, count:usize)->[f64;2] {
+    std::array::from_fn(|axis| a[axis] + (b[axis] - a[axis]) * i as f64 / count as f64)
+}
+
 pub const MAX_SECTIONS: usize = 4096;
 pub const WORK: u64 = 10_000_000;
 /// Cross-crate retained Page descriptor reservations. Renderer asserts its real
@@ -151,17 +163,19 @@ impl Prepared {
     }
 
     pub fn upload_parts(&self) -> usize {
-        self.parts.iter().filter(|v| !v.is_empty()).count() + self.close.patches.len() * 2
+        KINDS.iter().map(|&kind| self.part(kind).len().div_ceil(kind.chunk_vertices()))
+            .sum::<usize>() + self.close.patches.len() * 2
     }
     pub fn upload_part(&self, mut at: usize) -> Result<Part<'_>> {
         for kind in KINDS {
             let v = self.part(kind);
-            if !v.is_empty() {
-                if at == 0 {
-                    return Ok(Part::Base(kind, v));
-                }
-                at -= 1;
+            let span = kind.chunk_vertices();
+            let parts = v.len().div_ceil(span);
+            if at < parts {
+                let start = at * span;
+                return Ok(Part::Base(kind, &v[start..(start + span).min(v.len())]));
             }
+            at -= parts;
         }
         let patch = *self
             .close
@@ -317,7 +331,7 @@ pub fn prepare(
     p.stats.heap_bytes = p.heap_bytes();
     for at in 0..p.upload_parts() {
         ensure!(
-            p.upload_part(at)?.bytes() <= 4 * 1024 * 1024,
+            p.upload_part(at)?.bytes() <= PART_BYTES,
             "mapped fences part upload bound"
         );
     }
@@ -629,6 +643,20 @@ mod tests {
                 p.stats
             );
             previous = Some(p);
+        }
+    }
+}
+
+#[test]
+fn base_upload_chunks_preserve_whole_sections() {
+    for kind in KINDS {
+        let span = kind.chunk_vertices();
+        assert!(span.is_multiple_of(kind.vertices()));
+        assert!(span * size_of::<Vertex>() <= PART_BYTES);
+        assert!((span + kind.vertices()) * size_of::<Vertex>() > PART_BYTES);
+        for section in 0..MAX_SECTIONS {
+            let start = section * kind.vertices();
+            assert_eq!(start / span, (start + kind.vertices() - 1) / span);
         }
     }
 }

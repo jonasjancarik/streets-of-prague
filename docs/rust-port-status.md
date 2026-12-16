@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R873 Page dense fence meshes by complete breakable sections (16 Dec 2026)
+
+Replaced the raw 65536 vertex guard with the actual retained and worker byte limits, preserving section and work bounds. Base uploads split on complete per-kind sections within 4 MiB. Fallen writes select their page and local offset, preserving hedge patches. Geometry and capture share the same Source step math and lengths. Strict native/wasm and native, world and render test compilation passed. Dense page, recovery, section collapse and reload evidence remain open.
+
 ## R872 Place surveyed chains and zebra railings before building fence sections (16 Dec 2026)
 
 Production mapped-fence preparation classifies survey groups including legacy one-metre lines, propagates chains through eligible gaps, and styles sections by geographic core. Actual clipped road spans feed crossing ends and paid kerb, neighbor and obstruction queries. The resulting lines reach standing and fallen presentation, clearance and physical section capture. Unlevelled profiles also reopen bridge polygons between wall and building paint. Native and wasm strict checks and native/world test compilation passed. Source streetRailings plus fenceArrays returned 199, 99 and 254 sections on Ujezd 2_1, 2_2 and 1_1. Updated fixture expectations for next check. Prior mapped fence counts, collision, appearance and dense memory evidence require recheck.

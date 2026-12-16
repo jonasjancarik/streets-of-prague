@@ -231,7 +231,7 @@ fn look(x: f64, y: f64) -> f64 {
 fn unit(points: &[[f64; 2]], i: usize) -> Option<[f64; 2]> {
     let a = points[i];
     let b = points[i + 1];
-    let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let d = crate::source_math::hypot2(b[0] - a[0], b[1] - a[1]);
     (d >= 0.05).then(|| [(b[0] - a[0]) / d, (b[1] - a[1]) / d])
 }
 fn mitre(points: &[[f64; 2]], i: usize, own: [f64; 2]) -> [f64; 2] {
@@ -309,7 +309,7 @@ pub(super) fn build(
             out.tick(1, cancel)?;
             let a = pair[0];
             let b = pair[1];
-            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let len = crate::source_math::hypot2(b[0] - a[0], b[1] - a[1]);
             if len < 0.05 {
                 continue;
             }
@@ -323,13 +323,8 @@ pub(super) fn build(
             let start = mitre(&row.pts, i, dir);
             let end = mitre(&row.pts, i + 1, dir);
             for s in 0..n {
-                let t0 = s as f64 / n as f64;
-                let t1 = (s + 1) as f64 / n as f64;
-                let a = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
-                let b = [
-                    pair[0][0] + (pair[1][0] - pair[0][0]) * t1,
-                    pair[0][1] + (pair[1][1] - pair[0][1]) * t1,
-                ];
+                let a = super::boundary(pair[0], pair[1], s, n);
+                let b = super::boundary(pair[0], pair[1], s + 1, n);
                 let za = out.height(a, height, cancel)?;
                 let zb = out.height(b, height, cancel)?;
                 out.section(kind, a, b, za, zb, h)?;
@@ -343,13 +338,13 @@ pub(super) fn build(
                         zb,
                         h,
                         picked,
-                        along + len * t0,
+                        along + len * s as f64 / n as f64,
                         cancel,
                     )?;
                     continue;
                 }
-                let u0 = (along + len * t0) / repeat;
-                let u1 = (along + len * t1) / repeat;
+                let u0 = (along + len * s as f64 / n as f64) / repeat;
+                let u1 = (along + len * (s + 1) as f64 / n as f64) / repeat;
                 if kind != Kind::Hedge {
                     let vs = if kind == Kind::GuardRail {
                         [0., 1.]

@@ -74,11 +74,14 @@ impl crate::Renderer {
                     .context("section vertex range")?,
             );
             s.lay(side, vs)?;
+            let span = kind.chunk_vertices();
             let part = page
                 .fences
                 .iter_mut()
-                .find(|p| p.kind == kind as usize)
+                .filter(|p| p.kind == kind as usize)
+                .nth(start / span)
                 .context("fence base absent")?;
+            let start = start % span;
             ensure!(start + vs.len() <= part.count as usize, "fence GPU extent");
             for v in vs.iter() {
                 for (j, p) in v.position.into_iter().enumerate() {

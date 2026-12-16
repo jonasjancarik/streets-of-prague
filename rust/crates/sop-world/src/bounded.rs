@@ -923,7 +923,7 @@ impl World {
                 for pair in barrier.pts.windows(2) {
                     let a = pair[0];
                     let b = pair[1];
-                    let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    let len = crate::source_math::hypot2(b[0] - a[0], b[1] - a[1]);
                     let sections=if surfaces.section_fences && i>=tile.metadata.walls.len(){
                         crate::mapped_fences::Kind::from_source(&barrier.kind).sections_for_length(len)
                     }else{0};
