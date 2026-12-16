@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R781 Fit bilingual Bebas Neue titles and pointer controls to the illustrated start menu (16 Dec 2026)
+
+The prepared menu now draws the Source two-line English or Czech title from the bundled Bebas Neue outlines with paper, red and offset shadows. The same HUD retains the accessible strings, highlights selection and derives visible cells and hits from one responsive layout. No new font dependency or GPU bank. A solid-letter stress fixture exceeded the existing vertex limit, now checked as a rejection. A first pointer layout exceeded 256 bytes. Recomputing from accepted columns preserves that limit. 35 HUD checks, seven poster checks including two shared HUD cases and real DX12 bilingual fixture readbacks, 31 native checks and both strict targets passed. No live window acceptance yet. Small viewports retain text fallback. Earlier loading, title motion and exact layout remain.
+
 ## R780 Animate the Source launch illustration from first visible frame (16 Dec 2026)
 
 The illustrated menu now starts its timed wedge, stripe, band, cast entrance, skyline pan and breathing on the first uploaded picture. The weather, hour and season transition over 800 ms including sun position and opacity. Reduced motion freezes the composition. These are presentation clocks only. Five renderer tests passed including all 26 assets, shader validation and five real DX12 readbacks with full refund. Inspected the entrance and weather blend. Native and shared wasm release Clippy passed. The filters crossfade rendered looks and a rapid reversal uses the dominant endpoint, so exact CSS interpolation is unverified. Title, early loading and live menu review remain.

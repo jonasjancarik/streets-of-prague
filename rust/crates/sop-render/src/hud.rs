@@ -5,6 +5,8 @@ mod destinations;
 mod notice;
 #[path="hud_district.rs"]
 mod district;
+#[path="hud_start.rs"]
+mod start;
 #[path="hud_feedback.rs"]
 mod feedback;
 #[cfg(not(target_arch="wasm32"))]
@@ -56,23 +58,35 @@ pub struct HudLayout {
     pub revision: u64,
     pub rows: u8,
     pub columns: [u8; MAX_ROWS],
+    pub start_card: bool,
 }
 impl HudLayout {
+    fn grid(&self)->[f64;3]{
+        let p=if self.start_card {
+            start::placement(self.width,self.height,usize::from(self.rows),usize::from(self.columns.iter().copied().max().unwrap_or(0)))
+        }else{HudPlacement{origin:[ORIGIN;2],scale:SCALE}};
+        let scale=f64::from(p.scale);
+        [f64::from(p.origin[0])+3.*scale,f64::from(p.origin[1])+scale,scale]
+    }
     pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
         if row >= usize::from(self.rows) || self.columns[row] == 0 {return None;}
-        let rect=[16.,12.+row as f64*20.,(16.+f64::from(self.columns[row])*12.).min(f64::from(self.width)),(32.+row as f64*20.).min(f64::from(self.height))];
+        let [x,y,s]=self.grid();
+        let top=y+row as f64*10.*s;
+        let rect=[x,top,(x+f64::from(self.columns[row])*6.*s).min(f64::from(self.width)),(top+10.*s).min(f64::from(self.height))];
         (rect[2]>rect[0]&&rect[3]>rect[1]).then_some(rect)
     }
     pub fn span_rect(&self,row:usize,start:usize,end:usize)->Option<[f64;4]>{
         let [left,top,right,bottom]=self.row_rect(row)?;
-        let a=left+start as f64*12.;let b=(left+end as f64*12.).min(right);
+        let cell=6.*self.grid()[2];
+        let a=left+start as f64*cell;let b=(left+end as f64*cell).min(right);
         (end>start&&b>a).then_some([a,top,b,bottom])
     }
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
-        if !x.is_finite()||!y.is_finite()||y<12. {return None;}
-        let row=((y-12.)/20.).floor() as usize;
+        let [_,top,s]=self.grid();
+        if !x.is_finite()||!y.is_finite()||y<top {return None;}
+        let row=((y-top)/(10.*s)).floor() as usize;
         let [left,top,right,bottom]=self.row_rect(row)?;
-        (x>=left&&x<right&&y>=top&&y<bottom).then(||(row,((x-left)/12.).floor() as usize))
+        (x>=left&&x<right&&y>=top&&y<bottom).then(||(row,((x-left)/(6.*s)).floor() as usize))
     }
 }
 impl HudStatus {
@@ -93,6 +107,7 @@ impl HudStatus {
 struct Plan {
     columns: usize,
     vertices: usize,
+    start_card: bool,
 }
 fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudRejection> {
     if width == 0 || height == 0 {
@@ -121,7 +136,7 @@ fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudR
         }
         columns = columns.max(cells);
     }
-    Ok(Plan { columns, vertices })
+    Ok(Plan { columns, vertices, start_card:false })
 }
 /// Mission rows keep fixed semantic slots for controls. Skip empty slots
 /// only for display. Navigation and radio keep their exact street offsets.
@@ -151,6 +166,7 @@ pub(crate) struct State {
     edges:[Option<Edge>;2],
     transit: bool,
     placement:Option<HudPlacement>,
+    start:Option<bool>,
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
     marks: offer::Marks,
@@ -170,6 +186,7 @@ impl State {
             edges:[None;2],
             transit: false,
             placement:None,
+            start:None,
             status: HudStatus::default(),
             offer: None,
             marks: Default::default(),
@@ -209,6 +226,7 @@ impl State {
         self.update_at(lines,width,height,None)
     }
     pub fn update_at(&mut self,lines:&[String],width:u32,height:u32,placement:Option<HudPlacement>)->Result<bool,HudRejection>{
+        self.start_mode(None);
         self.next_marks = Default::default();
         self.take_marks();
         self.title(None);
@@ -219,6 +237,7 @@ impl State {
     /// Live gameplay only. Keep the underlying controls intact if the extra
     /// row would overflow the viewport or the prepaid text geometry.
     pub fn update_gameplay(&mut self, heading: &str, lines: &[impl AsRef<str>], width: u32, height: u32, transit: bool) -> Result<bool, HudRejection> {
+        self.start_mode(None);
         self.take_marks();
         if heading.is_empty() || lines.len() >= MAX_ROWS
             || height < 16 + 20 * (lines.len() as u32 + 1)
@@ -265,7 +284,16 @@ impl State {
             || height < 110 + 20 * (lines.len() + self.feedback.rows(width)) as u32 {
             marks.action = None;
         }
-        build(&mut self.vertices, lines, (width, height), &plan, transit, bars, marks);
+        if self.start.is_some() {
+            let mut rows=["";MAX_ROWS];
+            for (dest,line) in rows.iter_mut().zip(lines).skip(1){*dest=line.as_ref();}
+            let rows=&rows[..lines.len()];
+            let mut text=self::plan(rows,width,height)?;
+            text.start_card=true;
+            build(&mut self.vertices,rows,(width,height),&text,true,bars,marks);
+        }else{
+            build(&mut self.vertices, lines, (width, height), &plan, transit, bars, marks);
+        }
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
         if placement.is_none()&&let Some(title)=self.title{
@@ -284,6 +312,7 @@ impl State {
             [p.origin[0],p.origin[1],p.origin[0]+(plan.columns as f32*6.+4.)*p.scale,p.origin[1]+(lines.len() as f32*10.+3.)*p.scale]
         });
         self.placement=placement;
+        if let Some(cs)=self.start {start::wordmark(&mut self.vertices,width,height,cs);}
         for (cached, line) in self.lines.iter_mut().zip(lines) {
             cached.clear();
             cached.push_str(line.as_ref());
@@ -315,7 +344,11 @@ impl State {
     }
     pub fn lines(&self)->Option<&[String]>{self.valid.then_some(&self.lines[..self.count])}
     pub fn layout(&self) -> Option<HudLayout> {
-        (self.valid&&self.placement.is_none()).then(||HudLayout{width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,columns:std::array::from_fn(|i|if i<self.count{self.lines[i].chars().count() as u8}else{0})})
+        (self.valid&&(self.placement.is_none()||self.start.is_some())).then(||HudLayout{
+            width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,
+            columns:std::array::from_fn(|i|if i<self.count&&(i!=0||self.start.is_none()){self.lines[i].chars().count() as u8}else{0}),
+            start_card:self.start.is_some(),
+        })
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
@@ -399,8 +432,12 @@ fn build(
             } else {
                 count.max(24).next_multiple_of(6).min(plan.columns)
             };
-            quad(ORIGIN, ORIGIN + row as f32 * 10. * scale,
-                (columns as f32 * 6. + 4.) * scale, 13. * scale, colour);
+            let (top,height,backing) = if plan.start_card {
+                let selected=line.as_ref().starts_with(" - ");
+                (1.,10.,if selected {[0.57758,0.01764,0.01229]}else{[0.007,0.004,0.00368]})
+            } else {(0.,13.,colour)};
+            quad(ORIGIN, ORIGIN + (row as f32 * 10. + top) * scale,
+                (columns as f32 * 6. + 4.) * scale, height * scale, backing);
             expected += 6;
         }
     } else {

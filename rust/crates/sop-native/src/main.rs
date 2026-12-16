@@ -10096,8 +10096,15 @@ impl App {
         } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
             let first = if self.start.screen.picker_open() { 4 } else { sop_app::start::ROWS - 4 };
+            let illustrated = !self.start.screen.picker_open() && self.start.screen.phase()==sop_app::start::Phase::Choosing;
+            let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
             let rows = self.start.screen.portrait_rows(ready);
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad(),first), gpu.config.width, gpu.config.height);
+            let rows=self.pad_hints.rows(rows,self.pad.using_pad(),first);
+            pointer_layout=if illustrated {
+                gpu.renderer.start_hud(rows,gpu.config.width,gpu.config.height,cs)
+            }else{
+                gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height)
+            };
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.controls_help.is_open() {
             let rows = if self.pad.using_pad() {

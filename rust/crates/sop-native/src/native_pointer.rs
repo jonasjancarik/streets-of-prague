@@ -644,6 +644,7 @@ impl App {
         }
         let actual = self.gpu.as_ref()?.renderer.hud_layout()?;
         if actual.revision != layout.revision
+            || actual.start_card != layout.start_card
             || actual.columns != layout.columns
             || actual.rows != layout.rows
         {
@@ -1221,6 +1222,7 @@ impl App {
                     .and_then(|g| g.renderer.hud_layout())
                     .is_some_and(|a| {
                         a.revision == l.revision
+                            && a.start_card == l.start_card
                             && a.rows == l.rows
                             && a.columns == l.columns
                             && a.width == l.width

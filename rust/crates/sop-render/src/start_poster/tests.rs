@@ -53,7 +53,18 @@ fn dx12_start_poster_upload_display_and_release() {
         r.start_poster_status().unwrap().upload_bytes,
         4 * (2560 * 1440 + 520 * 904 + 559 * 972 + 567 * 986)
     );
-    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    r.hud = Some(crate::Hud {
+        pipeline: r.create_hud_pipeline(format),
+        vertices: r.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: crate::hud::GPU_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+        count: 0,
+        state: crate::hud::State::new(),
+    });
     let mut previous = None;
     for (name, width, height, light, weather, season, seconds) in [
         (
@@ -115,6 +126,28 @@ fn dx12_start_poster_upload_display_and_release() {
             wait(&r);
         }
         r.update_start_poster(Some(frame));
+        let menu = matches!(name, "day" | "rain");
+        if menu {
+            let cs = name == "rain";
+            let mut rows = vec![String::new(); 22];
+            rows[0] = if cs {
+                "Ulice Prahy"
+            } else {
+                "Streets of Prague"
+            }
+            .into();
+            rows[2] = "LIDICKÁ     10 428 Kč".into();
+            rows[6] = if cs { " - POKRAČOVAT" } else { " - CONTINUE" }.into();
+            rows[7] = if cs { "   NOVÁ HRA" } else { "   NEW GAME" }.into();
+            rows[8] = if cs {
+                "   GRAFIKA         AUTO"
+            } else {
+                "   GRAPHICS        AUTO"
+            }
+            .into();
+            rows[20] = "   ESC".into();
+            assert!(r.start_hud(&rows, width, height, cs).unwrap().start_card);
+        }
         let texture = r.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: extent,
@@ -147,7 +180,14 @@ fn dx12_start_poster_upload_display_and_release() {
                 })],
                 ..Default::default()
             });
-            bank.draw(&mut pass, format, Output::Source).unwrap()
+            let drawn = bank.draw(&mut pass, format, Output::Source).unwrap();
+            if menu {
+                let hud = r.hud.as_ref().unwrap();
+                pass.set_pipeline(&hud.pipeline);
+                pass.set_vertex_buffer(0, hud.vertices.slice(..));
+                pass.draw(0..hud.count, 0..1);
+            }
+            drawn
         };
         cmd.copy_texture_to_buffer(
             texture.as_image_copy(),

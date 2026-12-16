@@ -239,6 +239,7 @@ mod tests {
             revision: 1,
             rows: 8,
             columns: [0; 32],
+            start_card: false,
         };
         l.columns[..8].copy_from_slice(&[48, 48, 48, 48, 14, 18, 44, 20]);
         l

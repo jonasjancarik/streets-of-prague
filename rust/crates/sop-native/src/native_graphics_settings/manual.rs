@@ -79,8 +79,9 @@ impl App {
         self.sync_audio_state();
         let Some(gpu)=&mut self.gpu else{return;};
         let layout=if self.start.screen.graphics_pending(){
+            let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
             let rows=self.start.screen.portrait_rows(true);
-            gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad(),sop_app::start::ROWS-4),gpu.config.width,gpu.config.height)
+            gpu.renderer.start_hud(self.pad_hints.rows(rows,self.pad.using_pad(),sop_app::start::ROWS-4),gpu.config.width,gpu.config.height,cs)
         }else if self.graphics_settings.manual.shortcut.is_some(){
             let line=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
                 "PŘÍPRAVA GRAFIKY    ESC ZRUŠIT"

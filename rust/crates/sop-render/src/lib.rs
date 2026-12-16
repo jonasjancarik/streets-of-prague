@@ -1029,11 +1029,7 @@ impl Renderer {
         ];
         self.actor_layout = Some(layout);
         self.source_generation = generation;
-        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
-                label: Some("HUD"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
-            },self.shadow_quality());
-        let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:self.format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None});
+        let pipeline=self.create_hud_pipeline(self.format);
         let hud_ready = Instant::now();
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained HUD vertices"),
@@ -1068,6 +1064,13 @@ impl Renderer {
         ]);
         Ok(())
     }
+    fn create_hud_pipeline(&self, format:wgpu::TextureFormat)->wgpu::RenderPipeline {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+                label: Some("HUD"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
+            },self.shadow_quality());
+        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None})
+    }
     pub fn pose(&mut self, index: usize, pose: &Pose) {
         if let Some(actor) = self.actors.get(index) {
             let bytes = pose.upload_bytes();
@@ -1099,6 +1102,23 @@ impl Renderer {
     pub fn hud_with_layout(&mut self, lines: &[String], width:u32,height:u32)->Option<HudLayout> {
         self.update_hud(lines,width,height)?;
         self.hud.as_ref()?.state.layout()
+    }
+    pub fn start_hud(&mut self,lines:&[String],width:u32,height:u32,cs:bool)->Option<HudLayout>{
+        if self.start_poster_status().is_none_or(|s|s.quads==0){
+            return self.hud_with_layout(lines,width,height);
+        }
+        let hud=self.hud.as_mut()?;
+        if hud.state.update_start(lines,width,height,cs).ok()? {
+            let vertices=hud.state.vertices();
+            self.queue.write_buffer(&hud.vertices,0,bytemuck::cast_slice(vertices));
+            hud.count=vertices.len() as u32;
+            if self.profiling {
+                let mut u=self.uploads.lock().unwrap();
+                u.0+=std::mem::size_of_val(vertices) as u64;
+                u.1+=1;
+            }
+        }
+        hud.state.layout()
     }
     pub fn destination_edges(&mut self,goals:[Option<navigation_indicators::Destination>;2],camera:Camera,extent:[u32;2]){
         if let Some(hud)=&mut self.hud {
