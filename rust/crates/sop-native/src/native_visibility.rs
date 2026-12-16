@@ -73,11 +73,7 @@ impl App {
         }
         let busy = self.saves.busy()
             || self.manual_after_source.is_some()
-            || self.retained_r2_frame()
-            || self.player_air.pending()
-            || self.medical.pending()
-            || self.fire.pending()
-            || self.refuse.pending();
+            || self.profile_frame_pending();
         if self.visibility.take(self.playable_save_epoch(), busy) {
             if let Err(error) = self.request_save(Some("auto".into())) {
                 tracing::warn!(%error, "hidden autosave unavailable");

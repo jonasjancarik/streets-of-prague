@@ -1953,6 +1953,13 @@ impl App {
             "damage":self.game.car.damage,"broken":d.broken(),"ram":d.ram(),"blows":d.blows(),"version":d.version()
         })).into()
     }
+    // A tram sample or an arrest/recovery prefix can precede the city
+    // continuation. A paused frame cannot finish any of them until resume.
+    fn profile_frame_pending(&self) -> bool {
+        self.retained_r2_frame() || self.city_continuation.is_some()
+            || self.player_air.pending() || self.medical.pending()
+            || self.fire.pending() || self.refuse.pending()
+    }
     fn pause_snapshot(&self) -> native_pause_menu::Snapshot {
         use native_pause_menu::{Gate, Operation, Snapshot};
         let operation = if self.menu_loading
@@ -1972,7 +1979,9 @@ impl App {
             Gate::Preparing
         } else if operation != Operation::Idle {
             Gate::Busy
-        } else if self.city_continuation.is_some() || !self.player_settled() {
+        } else if self.profile_frame_pending() {
+            Gate::ResumeFirst
+        } else if !self.player_settled() {
             Gate::Unsettled
         } else {
             Gate::Ready
@@ -2270,7 +2279,7 @@ impl App {
         Ok(())
     }
     fn begin_menu_load(&mut self, slot: String) -> Result<()> {
-        anyhow::ensure!(self.city_continuation.is_none()&&!self.medical.pending()&&!self.fire.pending()&&!self.refuse.pending(),"city Source phase is preparing");
+        anyhow::ensure!(!self.profile_frame_pending(),"city Source phase is preparing");
         anyhow::ensure!(
             !self.transfer.busy() && !self.transfer.is_open(),
             "save transfer is pending"
@@ -5801,7 +5810,7 @@ impl App {
     fn request_save_for_menu(&mut self, slot: Option<String>, menu: Option<native_live_new_game::Stamp>) -> Result<()> {
         anyhow::ensure!(!self.player_air.active(),"Get out of the helicopter before saving");
         anyhow::ensure!(!self.player_air.pending(),"aircraft Source phase is preparing");
-        anyhow::ensure!(self.city_continuation.is_none()&&!self.medical.pending()&&!self.fire.pending()&&!self.refuse.pending(),"city Source phase is preparing");
+        anyhow::ensure!(!self.profile_frame_pending(),"city Source phase is preparing");
         anyhow::ensure!(
             !self.transfer.busy() && !self.transfer.is_open(),
             "save transfer is pending"
@@ -5924,7 +5933,7 @@ impl App {
             || self.transfer.is_open() || self.transfer.busy() || self.saved_io.is_some()
         {
             self.manual_after_source = None;
-        } else if !self.retained_r2_frame() {
+        } else if !self.profile_frame_pending() {
             tracing::info!(epoch, "manual save released retained Source frame");
             self.manual_after_source = None;
             self.begin_manual_save();
@@ -5933,7 +5942,7 @@ impl App {
     fn maybe_autosave(&mut self) {
         self.flush_hidden_save();
         if self.saves.enabled()
-            && !self.retained_r2_frame()
+            && !self.profile_frame_pending()
             && !self.menu_loading
             && self.saved_io.is_none()
             && !self.saves.busy()
@@ -6012,6 +6021,18 @@ impl App {
             self.saves.message = "FINISHING SAVE   ESC CANCEL".into();
             return;
         }
+        // A visible pause menu cannot drain this credit. Keep the game
+        // open and explain how to finish instead of silently abandoning
+        // the latest progress or serializing half of a simulation tick.
+        if !self.options.scripted && !self.suspended && !self.occluded
+            && self.visible_panel(true) == native_pointer::Panel::Pause
+            && self.pause_snapshot().save == native_pause_menu::Gate::ResumeFirst
+            && !self.player_air.active() && self.player_settled()
+        {
+            self.pause_menu.report(native_pause_menu::Notice::Unavailable(native_pause_menu::Gate::ResumeFirst));
+            self.saves.message = "EXIT CANCELLED".into();
+            return;
+        }
         self.cancel_auto_quality_for_exit();
         // A cancelled read still owns its worker until its matching receipt.
         self.transfer.cancel_read();
@@ -6052,7 +6073,7 @@ impl App {
     fn save_settled(&self) -> bool {
         // main.ts settled excludes inHeli. An OS close during a flight
         // keeps the last good save and awaits any already owned write.
-        self.city_continuation.is_none() && self.player_settled() && !self.player_air.active()
+        !self.profile_frame_pending() && self.player_settled() && !self.player_air.active()
     }
     fn player_settled(&self) -> bool {
         !self.cycle_take.active()&&self.tram_service.takeover.is_none()&&!self.police.active() && self.recovery.state.wasted_t <= 0.

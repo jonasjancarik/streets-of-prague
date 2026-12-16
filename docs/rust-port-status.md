@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R765 Keep paused profile actions outside partially consumed simulation ticks (16 Dec 2026)
+
+Pause Save, Load, New Game, Return, direct capture, hidden writes and periodic autosave now share a guard covering retained R2 and tram prefixes as well as aircraft and city service continuations. A visible paused game with a pending tick tells the player to resume briefly in English or Czech and declines close while the guard owns that menu. Ordinary running close still drains the real tick. A suspended or occluded close that cannot progress keeps the last good slot and awaits any owned writer. No forced tick or format change. Thirty-seven focused checks and strict native passed, including repeated confirmations across both languages. OS interruption during the prefix remains to verify.
+
 ## R764 Match directional shadows to the actual tram, cruiser and helicopter meshes (16 Dec 2026)
 
 Directional depth now follows trams.ts and tramStreet.ts section shells at both detail levels, without stamping panes, driver, headsigns or numbers. Removed one redundant tram depth pipeline while keeping all three colour and reflection recipes. boats.ts hulls still cast including grouped glass, cruiseCabin.ts occupants only receive. Both helicopters.glb pages retain the same 36852 body, 420 rotor and 246 tail caster vertices. The trailing copies, blur disc and separate cockpit instruments remain in colour only. These families lack LAMP_CAST_LAYER in Source. This does not resolve the Zborovská night band. Nine focused checks passed including installed tram v2, both pose layouts and the aircraft bank. Strict native and shared wasm passed. GPU, overhead and Eye review pending.

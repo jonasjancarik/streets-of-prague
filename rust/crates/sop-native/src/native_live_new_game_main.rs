@@ -58,12 +58,9 @@ impl App {
             "Main menu requires the ordinary pause menu"
         );
         anyhow::ensure!(
-            self.city_continuation.is_none() && self.player_settled()
+            !self.profile_frame_pending() && self.player_settled()
                 && (intent == native_live_new_game::Intent::New
                     || intent == native_live_new_game::Intent::return_to_menu(self.player_air.active()))
-                && !self.medical.pending()
-                && !self.fire.pending()
-                && !self.refuse.pending()
                 && self.tram_service.takeover.is_none(),
             "finish the current Source phase first"
         );

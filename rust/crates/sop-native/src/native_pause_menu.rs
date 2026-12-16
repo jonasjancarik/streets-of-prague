@@ -19,6 +19,7 @@ pub enum Gate {
     ProfileDisabled,
     Preparing,
     Busy,
+    ResumeFirst,
     Unsettled,
     Aircraft,
     Unsupported,
@@ -445,6 +446,7 @@ fn gate_message(gate: Gate) -> &'static str {
         Gate::ProfileDisabled => "SAVING IS OFF FOR THIS RUN",
         Gate::Preparing => "GAME IS STILL GETTING READY",
         Gate::Busy => "PLEASE WAIT FOR THE CURRENT SAVE",
+        Gate::ResumeFirst => "RESUME PLAY BRIEFLY AND TRY AGAIN",
         Gate::Aircraft => "GET OUT OF THE HELICOPTER BEFORE SAVING",
         Gate::Unsettled => "WAIT UNTIL YOU ARE BACK IN THE GAME",
         Gate::Unsupported => "NOT AVAILABLE IN THIS GAME YET",
@@ -454,6 +456,27 @@ fn gate_message(gate: Gate) -> &'static str {
 #[cfg(test)]
 mod localized_tests {
     use super::*;
+    #[test]
+    fn paused_partial_tick_cannot_save_load_restart_or_confirm_return() {
+        let held = Snapshot { save: Gate::ResumeFirst, load: Gate::ResumeFirst, operation: Operation::Idle };
+        let ready = Snapshot { save: Gate::Ready, load: Gate::Ready, ..held };
+        for lang in [Lang::En, Lang::Cs] {
+            for item in [1, 2, 7, 8] {
+                let mut menu = Menu::default();
+                menu.toggle(false, Operation::Idle);
+                menu.set_language(lang);
+                for _ in 0..item { menu.input(Key::Down, ready); }
+                if item >= 7 { assert_eq!(menu.input(Key::Activate, ready), Action::Consumed); }
+                assert_eq!(menu.input(Key::Activate, held), Action::Consumed);
+                assert_eq!(menu.status().notice, Notice::Unavailable(Gate::ResumeFirst));
+                let hint = &menu.rows(held)[2];
+                assert!(hint.contains(if lang == Lang::En { "RESUME PLAY" } else { "Pokračuj" }));
+                assert!(hint.chars().count() <= WIDTH);
+                if item >= 7 { assert_eq!(menu.input(Key::Activate, ready), Action::Consumed); }
+                assert_eq!(menu.input(Key::Close, held), Action::Resume { restore_pause: false });
+            }
+        }
+    }
     #[test]
     fn in_flight_save_notice_does_not_block_load_or_quit() {
         let flight = Snapshot { save: Gate::Aircraft, load: Gate::Ready, operation: Operation::Idle };

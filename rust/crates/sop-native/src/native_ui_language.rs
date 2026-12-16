@@ -77,6 +77,7 @@ pub fn text(lang: Lang, en: &str) -> &str {
         "SAVING IS OFF FOR THIS RUN" => "Ukládání je pro tuto hru vypnuté",
         "GAME IS STILL GETTING READY" => "Hra se ještě připravuje",
         "PLEASE WAIT FOR THE CURRENT SAVE" => "Počkej na dokončení ukládání",
+        "RESUME PLAY BRIEFLY AND TRY AGAIN" => "Pokračuj chvíli ve hře a zkus to znovu",
         "GET OUT OF THE HELICOPTER BEFORE SAVING" => "Před uložením vystup z vrtulníku",
         "WAIT UNTIL YOU ARE BACK IN THE GAME" => "Počkej, až budeš zase ve hře",
         "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
