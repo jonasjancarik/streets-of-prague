@@ -292,7 +292,7 @@ impl State {
             return Ok(None);
         }
         if let Some(w) = &self.way {
-            if w.line().pts().len() > 8192 {
+            if w.line().pts().len() > crate::routing::SearchLimits::DIRECTIONS.line_points {
                 return Err(NetworkError::Limit("navigation progress points").into());
             }
             let p = project(

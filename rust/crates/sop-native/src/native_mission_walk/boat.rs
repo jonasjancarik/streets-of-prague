@@ -2,6 +2,8 @@
 //! the same Foot access test as WalkingWay; all traversal remains real controls.
 use super::*;
 use sop_core::network::WalkGraph;
+const BANK_BYTES:usize=4*1024*1024;
+const MAX_POINTS:usize=8192;
 const SIDE:usize=1025;
 const HALF:i32=512;
 const CELLS:usize=SIDE*SIDE;
@@ -11,7 +13,7 @@ const CALLS:usize=2_000_000;
 const DIRS:[(i32,i32);8]=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)];
 #[derive(Clone,Copy)]
 struct Goal{edge:usize,next:u16}
-const _:()=assert!(CELLS*3+NODES*4+GOALS*std::mem::size_of::<Goal>()+2*MAX_POINTS*16+MAX_TEXT_BYTES+4096<=LIMITS.bytes);
+const _:()=assert!(CELLS*3+NODES*4+GOALS*std::mem::size_of::<Goal>()+2*MAX_POINTS*16+MAX_TEXT_BYTES+4096<=BANK_BYTES);
 #[derive(Debug,Serialize)]
 #[serde(tag="state",rename_all="snake_case")]
 pub enum Approach{
@@ -30,7 +32,7 @@ pub fn query(graph:&WalkGraph,coverage:&Coverage,world:&impl Ground,water:&dyn F
  let began=Instant::now();
  let result=(||->Result<Approach,Reply>{
   if !valid(bank){return Ok(Approach::Error{reason:"boat landing is not finite"});}
-  let scratch=graph.budget().reserve_memory(LIMITS.bytes).map_err(|_|Reply::Unready{revision,point:bank,reason:"boat approach navigation scratch budget"})?;
+  let scratch=graph.budget().reserve_memory(BANK_BYTES).map_err(|_|Reply::Unready{revision,point:bank,reason:"boat approach navigation scratch budget"})?;
   let foot=Foot{world,coverage,revision,queries:Cell::new(0),limit:CALLS,dry:Some(water)};
   if !foot.access(bank,bank,0)?{return Ok(Approach::NoRoute{visited:0,world_queries:foot.queries.get()});}
   let mut heads=vec![0u16;CELLS];let mut parents=vec![0u8;CELLS];let mut goals=Vec::with_capacity(GOALS);
@@ -54,7 +56,7 @@ pub fn query(graph:&WalkGraph,coverage:&Coverage,world:&impl Ground,water:&dyn F
      loop{if path.len()==MAX_POINTS{return Ok(Approach::Error{reason:"boat approach output point bound"});}path.push(at(bank,at_cell));let code=parents[at_cell];if code==9{break;}let (dx,dy)=DIRS[usize::from(code)-1];at_cell=((at_cell/SIDE)as i32-dy)as usize*SIDE+((at_cell%SIDE)as i32-dx)as usize;}
      let mut points=Vec::with_capacity(MAX_POINTS);let mut start=0;points.push(path[0]);while start+1<path.len(){let mut next=start+1;for n in(start+2..path.len()).rev(){if distance(path[n][0]-path[start][0],path[n][1]-path[start][1])>64.{continue;}match foot.access(path[start],path[n],0){Ok(true)=>{next=n;break},Err(e@Reply::Error{..})=>return Err(e),_=>{}}}points.push(path[next]);start=next;}
      if edge.raw().id.len()>MAX_TEXT_BYTES{return Ok(Approach::Error{reason:"boat approach edge text bound"});}
-     return Ok(Approach::Ready{revision,bank,entry,edge:edge.raw().id.clone(),points,world_queries:foot.queries.get(),visited:queue.len(),scratch_bytes:LIMITS.bytes,query_wall_ms:began.elapsed().as_secs_f64()*1000.,_memory:scratch});
+     return Ok(Approach::Ready{revision,bank,entry,edge:edge.raw().id.clone(),points,world_queries:foot.queries.get(),visited:queue.len(),scratch_bytes:BANK_BYTES,query_wall_ms:began.elapsed().as_secs_f64()*1000.,_memory:scratch});
     }g=goal.next;
    }
    for (dir,(dx,dy)) in DIRS.iter().enumerate(){let x=(cell%SIDE)as i32+dx;let y=(cell/SIDE)as i32+dy;if x<0||y<0||x>=SIDE as i32||y>=SIDE as i32{continue;}let next=y as usize*SIDE+x as usize;if parents[next]!=0{continue;}

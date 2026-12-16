@@ -11,19 +11,12 @@ use sop_core::{
 use sop_world::streaming::{Coverage, NearbyTiles, TileId};
 use std::{io, sync::Arc};
 
-pub const MAX_POINTS: usize = 8192;
-pub const MAX_EDGES: usize = 1024;
+pub const MAX_POINTS: usize = LIMITS.line_points;
+pub const MAX_EDGES: usize = LIMITS.route_plan;
 pub const MAX_CANDIDATES: usize = 16384;
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 pub const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
-const LIMITS: SearchLimits = SearchLimits {
-    nodes: 8192,
-    heap_entries: 16384,
-    bytes: 4 * 1024 * 1024,
-    line_points: MAX_POINTS,
-    route_plan: MAX_EDGES,
-    route_transitions: 4096,
-};
+const LIMITS: SearchLimits = SearchLimits::DIRECTIONS;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -247,6 +240,16 @@ fn bounded_reply(reply: &Reply, revision: u64) -> Result<(), Reply> {
 /// Main derives Driver from its actual occupied body and adds normal status.
 /// This query has no Game, RNG, clock, stream-demand or movement interface.
 pub fn query(navigation: &Navigation, coverage: &Coverage, from: Driver, goal: Point) -> Reply {
+    let reply = directions(navigation, coverage, from, goal);
+    if matches!(reply, Reply::Ready { .. })
+        && let Err(error) = bounded_reply(&reply, navigation.revision())
+    {
+        return error;
+    }
+    reply
+}
+/// Gameplay consumes the typed way. Only the diagnostic transport serializes it.
+pub(crate) fn directions(navigation: &Navigation, coverage: &Coverage, from: Driver, goal: Point) -> Reply {
     let revision = navigation.revision();
     if [from.x, from.y, from.h, goal[0], goal[1]]
         .into_iter()
@@ -325,9 +328,6 @@ pub fn query(navigation: &Navigation, coverage: &Coverage, from: Driver, goal: P
         goal,
         way,
     };
-    if let Err(error) = bounded_reply(&reply, revision) {
-        return error;
-    }
     if navigation.revision() != revision {
         return Reply::Error {
             revision,

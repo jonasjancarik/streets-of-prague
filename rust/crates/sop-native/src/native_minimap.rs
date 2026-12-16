@@ -476,6 +476,26 @@ mod tests {
         assert_eq!(map.route_station(2),None);
     }
     #[test]
+    fn hidden_map_withdraws_once_and_reopens_before_next_look() {
+        let mut map = State::new().unwrap();
+        let mut gpu = Publication::default();
+        let actor = Actor { x: 1., y: 2., h: 3. };
+        let mut published = Vec::new();
+        for (dt, show) in [(0., true), (15., false), (2., false), (0., true)] {
+            map.update(dt, show, actor, 1, 1., |_, _, _| {
+                Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 })
+            }).unwrap();
+            assert_eq!(map.frame(960, 640).is_some(), show);
+            gpu.update(&map, [960, 640], show, |frame| {
+                published.push(frame.is_some());
+                Ok(())
+            }).unwrap();
+        }
+        assert_eq!(published, [true, false, true]);
+        assert_eq!(map.status.looks, 1);
+        assert_eq!(map.clock, 0.);
+    }
+    #[test]
     fn failed_recentre_retains_the_sample_and_scale_only_changes_reuse_the_mask() {
         let mut map=State::new().unwrap();
         let mut actor=Actor{x:0.,y:0.,h:0.};

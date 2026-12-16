@@ -53,16 +53,23 @@ struct Build {
     missing: usize,
 }
 const BYTES: usize = 3 * 1024 * 1024;
+const BASE_POINTS: usize = 8192;
+// Both banks can hold a route after consecutive replans. Charge their
+// high-water mark before growing either, leaving short routes unchanged.
+fn line_bytes(points: usize) -> usize {
+    BYTES + 2 * points.saturating_sub(BASE_POINTS) * std::mem::size_of::<RouteSegment>()
+}
 /// Cache-backed consumers need to fund the same graph leases before
 /// constructing a private route budget.
 #[cfg(target_arch="wasm32")]
 pub fn reservation(way: Option<&Way>) -> usize {
-    let Some(Way::Drive(w)) = way else { return BYTES };
+    let base = line_bytes(way.map_or(0, |w| w.line().pts().len()));
+    let Some(Way::Drive(w)) = way else { return base };
     let n = (w.line().length() / STEP).ceil().max(1.);
     if n < MAX_PROBES as f64 && n >= PROBES_PER_SLICE as f64 {
-        BYTES + (n as usize + 1) * std::mem::size_of::<Span>()
+        base + (n as usize + 1) * std::mem::size_of::<Span>()
     } else {
-        BYTES
+        base
     }
 }
 struct Values {
@@ -78,7 +85,7 @@ impl Values {
         let mut indices = Vec::new();
         indices.try_reserve_exact(MAX_INDICES)?;
         let mut map = Vec::new();
-        map.try_reserve_exact(MAX_ROUTE_SEGMENTS)?;
+        map.try_reserve_exact(BASE_POINTS)?;
         Ok(Self {
             vertices,
             indices,
@@ -153,6 +160,9 @@ impl State {
             self.resources = Some(r);
         }
         let r = self.resources.as_mut().unwrap();
+        if !same_plan && self.index.as_ref().is_some_and(|i| i.key != (owner, plan)) {
+            self.index = None;
+        }
         let s = &mut r.stage;
         let stamp = (owner, plan, terrain);
         let mut build = self.building.take().filter(|b| (b.stamp.0,b.stamp.1) == (owner,plan)).unwrap_or(Build {
@@ -161,6 +171,14 @@ impl State {
         s.vertices.clear();
         s.indices.clear();
         if !same_plan && build.next == 0 {
+            let points = way.line().pts().len();
+            if points > s.map.capacity() {
+                r._memory.grow_to(line_bytes(points))?;
+                // This is unpublished staging. Release it before replacement
+                // so the two-bank reservation covers the allocation peak.
+                s.map = Vec::new();
+                s.map.try_reserve_exact(points)?;
+            }
             s.map.clear();
             s.origin = way.line().pts()[0];
             for (i, pair) in way.line().pts().windows(2).enumerate() {
@@ -314,6 +332,6 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         let index = self.index.as_ref().map_or(0, |idx|idx.memory.bytes());
-        serde_json::json!({"profile":"native_known_source_route_values","visible":self.visible,"driving":self.drive,"revision":self.revision,"stamp":self.stamp,"samples":self.samples,"unready_samples":self.missing,"omitted_samples":0,"preparing_samples":self.building.as_ref().map(|b|b.next),"vertices":self.resources.as_ref().map_or(0,|r|r.front.vertices.len()),"triangles":self.resources.as_ref().map_or(0,|r|r.front.indices.len()/3),"retained_bytes":index+self.resources.as_ref().map_or(0,|r|r.front.bytes()+r.stage.bytes()+std::mem::size_of::<Resources>()),"reserved_bytes":if self.resources.is_some(){BYTES+index}else{0}})
+        serde_json::json!({"profile":"native_known_source_route_values","visible":self.visible,"driving":self.drive,"revision":self.revision,"stamp":self.stamp,"samples":self.samples,"unready_samples":self.missing,"omitted_samples":0,"preparing_samples":self.building.as_ref().map(|b|b.next),"vertices":self.resources.as_ref().map_or(0,|r|r.front.vertices.len()),"triangles":self.resources.as_ref().map_or(0,|r|r.front.indices.len()/3),"retained_bytes":index+self.resources.as_ref().map_or(0,|r|r.front.bytes()+r.stage.bytes()+std::mem::size_of::<Resources>()),"reserved_bytes":self.resources.as_ref().map_or(0,|r|r._memory.bytes()+index)})
     }
 }

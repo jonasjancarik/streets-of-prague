@@ -487,7 +487,7 @@ impl State {
                     Request::Drive { from, goal } => {
                         drop(previous.take());
                         plans += 1;
-                        match drive::query(nav, coverage, from, goal) {
+                        match drive::directions(nav, coverage, from, goal) {
                             drive::Reply::Ready { way, .. } => {
                                 Ok(Poll::Ready(Some(Way::Drive(way.into_actual()))))
                             }

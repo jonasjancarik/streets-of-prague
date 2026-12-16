@@ -17,16 +17,19 @@ pub struct SearchLimits {
     pub route_plan: usize,
     pub route_transitions: usize,
 }
-impl Default for SearchLimits {
-    fn default() -> Self {
-        Self {
+impl SearchLimits {
+    pub const DIRECTIONS: Self = Self {
             nodes: 65_536,
             heap_entries: 131_072,
             bytes: 32 * 1024 * 1024,
             line_points: 65_536,
             route_plan: 7003,
             route_transitions: 4096,
-        }
+    };
+}
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self::DIRECTIONS
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

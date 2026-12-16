@@ -14,7 +14,7 @@ pub struct Segment {
     pub a: [f32; 2],
     pub b: [f32; 2],
 }
-pub const MAX_ROUTE_SEGMENTS: usize = 8192;
+pub const MAX_ROUTE_SEGMENTS: usize = sop_core::routing::SearchLimits::DIRECTIONS.line_points;
 /// Full city police pool and the mission when another route is selected.
 /// The marks have their own range after the complete route vertex allocation.
 pub const MAX_DOTS:usize=1024+1;

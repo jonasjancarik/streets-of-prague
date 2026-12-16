@@ -1432,6 +1432,8 @@ impl App {
             && self.streaming.is_some()
             && !self.startup_pending()
             && !self.menu_loading
+            && !self.metro_trip.active()
+            && !self.navigation_map.active()
             && self.audio_preferences.minimap();
         let source=self.navigation_actor();
         let actor=native_minimap::Actor{x:source.point[0],y:source.point[1],h:source.heading};
@@ -9409,7 +9411,8 @@ impl App {
         let extract_phase = native_cpu_phase("extract_map");
         let place_point = self.place_point();
         self.metro_trip.inspector_option(self.police.inspector.is_some());
-        if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
+        // Hidden updates retire the published frame without advancing the 12 Hz clock.
+        self.refresh_minimap(dt);
         if self.started.is_some() && !self.start.holds() && !self.menu_loading
             && self.pending_restore.is_none() && self.cold_startup.is_none()
             && let Err(error) = self.refresh_street()

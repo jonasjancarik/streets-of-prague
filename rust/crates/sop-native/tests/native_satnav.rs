@@ -333,7 +333,8 @@ fn distant_ribbon_retains_absolute_samples_across_gaps_through_continuous_world_
         }
     }
     let mut graph = DriveGraph::default();
-    let raw:RawStreetEdge=serde_json::from_value(serde_json::json!({"id":"a","u":"0","v":"1","pts":[[0.,0.],[42000.,0.]],"hw":"residential","width":6,"lanes":2})).unwrap();
+    let points: Vec<_> = (0..=10_500).map(|i| [4. * f64::from(i), 0.]).collect();
+    let raw:RawStreetEdge=serde_json::from_value(serde_json::json!({"id":"a","u":"0","v":"1","pts":points,"hw":"residential","width":6,"lanes":2})).unwrap();
     let _batch = graph.add_batch(vec![raw]).unwrap();
     let way = Way::Drive(
         find_way(
@@ -359,7 +360,7 @@ fn distant_ribbon_retains_absolute_samples_across_gaps_through_continuous_world_
     };
     state.update(budget, 3, 5, 1, Some(&way), &Terrain, tiles()).unwrap();
     assert!(state.geometry().is_none());
-    assert!(!state.minimap([0., 0.], 0., false).unwrap().segments.is_empty());
+    assert!(state.minimap([0., 0.], 0., false).unwrap().segments.len() > 8192);
     state.update(budget, 3, 5, 2, Some(&way), &Terrain, tiles()).unwrap();
     let revision = state.geometry().unwrap().revision;
     state.update(budget, 3, 5, 3, Some(&way), &Terrain, tiles()).unwrap();

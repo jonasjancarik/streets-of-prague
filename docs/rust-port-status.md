@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R891 Keep dense directions through search, progress and minimap display (16 Dec 2026)
+
+Native and shared walking and driving now use actual paid search allocations through the existing 65536-point planner ceiling. Gameplay bypasses diagnostic serialization while scripted replies keep their limit. Progress uses the indexed station window. Both map banks grow against Graph credit, with the web reservation and shared GPU layout aligned. Metro and map transitions withdraw the corner frame without advancing its clock. Extended the dense route and visibility regressions. Native and wasm strict checks and native, render and core test compilation passed with inherited test warnings. Recheck dense routes, map transitions and GPU pressure before using older display evidence.
+
 ## R890 Resume signed mission totals and nullable completion counts (16 Dec 2026)
 
 The shared mission counter validators and native resume path now keep finite signed totals and accept boolean and null completion values with Source arithmetic. First-job eligibility follows the updated failure count. Untouched save fields remain intact. String and structured counts still need review. Strict native and web checks and native/core test compilation passed. Earlier malformed-counter evidence needs replay with resume, briefing, failure and payout saves.

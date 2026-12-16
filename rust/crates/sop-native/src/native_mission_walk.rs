@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-pub const MAX_POINTS: usize = 8192;
+pub const MAX_POINTS: usize = LIMITS.line_points;
 pub const MAX_CANDIDATES: usize = 16384;
 pub const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
@@ -25,14 +25,7 @@ const MAX_WORLD_CALLS: usize = 131072;
 // headers. Nearby storage and returned reference payloads are charged below.
 const QUERY_HEADER_BYTES: usize = 8192 + std::mem::size_of::<WalkingSearch>()
     + std::mem::size_of::<[Option<GraphMemory>;2]>();
-const LIMITS: SearchLimits = SearchLimits {
-    nodes: 8192,
-    heap_entries: 16384,
-    bytes: 4 * 1024 * 1024,
-    line_points: MAX_POINTS,
-    route_plan: 1024,
-    route_transitions: 4096,
-};
+const LIMITS: SearchLimits = SearchLimits::DIRECTIONS;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -323,6 +316,9 @@ pub fn query(
     let mut pending = None;
     loop {
         if let Some(reply) = advance(&mut pending, nav, coverage, world, game, goal, &mut slice_clock()) {
+            if matches!(reply, Reply::Ready { .. }) && serde_json::to_writer(Count(0), &reply).is_err() {
+                return error(nav.revision(), NetworkError::Limit("walking response bytes"));
+            }
             return reply;
         }
     }
@@ -555,9 +551,6 @@ fn finish(nav: &Navigation, foot: &Foot<'_, impl Ground>, from: WalkSpot, goal: 
         world_queries: foot.queries.get(),
         way: Way { actual, gap },
     };
-    if serde_json::to_writer(Count(0), &reply).is_err() {
-        return error(revision, NetworkError::Limit("walking response bytes"));
-    }
     if nav.revision() != revision {
         return Reply::Error {
             revision,
