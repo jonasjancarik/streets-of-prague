@@ -1,12 +1,6 @@
 //! Actual source weather/settings, accepted dt, complete terrain/deck/roof inputs.
 use crate::{App, Ground, GroundView, native_weather};
 use anyhow::{Context, Result, ensure};
-/// Source main.ts computes height before applying the free-camera transform.
-/// Fog and the wide weather box share it even while the lens moves separately.
-pub(super) fn zoom_height(camera: sop_core::Camera, photo_zoom: Option<f64>) -> f64 {
-    photo_zoom.unwrap_or(camera.eye[1] - camera.target[1])
-}
-
 impl crate::streaming::Streaming {
     /// Known complete Source 3x3 roof cohort, not partial rooftop_at's -Infinity.
     pub(crate) fn precipitation_roof(&self, x: f64, y: f64) -> Option<f64> {
@@ -130,6 +124,20 @@ impl App {
         )?;
         Ok(())
     }
+    pub(super) fn weather_view(&self, camera: sop_core::Camera) -> ([f64;2], f64) {
+        // Source camPos drives both banks and the wide box. The rendered
+        // target can include shake or point at a TPV chest. Photo replaces
+        // only camPos while Metro already owns its own smoothed zoom.
+        let target = [camera.target[0], -camera.target[2]];
+        if let Some(photo) = self.photo.picture() {
+            ([photo.x, photo.y], self.overhead_zoom.height())
+        } else if self.metro_trip.trip.is_some() {
+            (target, camera.eye[1] - camera.target[1])
+        } else {
+            self.overhead_zoom.viewpoint(self.scene_epoch)
+                .unwrap_or((target, if self.render_life_size() { 100. } else { camera.eye[1] - camera.target[1] }))
+        }
+    }
     pub(super) fn weather_packet(
         &self,
         packet: sop_render::source_scene::SourceFramePacket,
@@ -170,36 +178,21 @@ impl App {
         }
         gpu.renderer
             .precipitation_cover(&state.pixels, state.published)?;
-        let ground = self.camera_ground_height(camera).filter(|_| world
-            .terrain_height(camera.target[0], -camera.target[2])
-            .is_finite());
+        let (point, height) = self.weather_view(camera);
+        let ground = self.camera_ground_height(camera)
+            .filter(|_| world.terrain_height(point[0], point[1]).is_finite());
         let Some(ground) = ground else {
             gpu.renderer.clear_chimney_smoke();
             state.pending = true;
             return Ok(packet);
         };
-        // Street replaces both box axes. Photo retains the actor zoom.
-        let height = if street {
-            100.
-        } else {
-            zoom_height(camera, self.photo.active().then(|| self.overhead_zoom.height()))
-        };
         let radius = height
             * (camera.fov.to_radians() / 2.).tan()
             * 1f64.hypot(extent.aspect64())
             + 15.;
-        // Same smoothed Source camPos/height as lights and directional shadows,
-        // never the TPV camera target at the avatar chest. Lamp radius adds10m.
-        let mist_origin = self.street_lamps.view.and_then(|view| {
-            let stream = self.streaming.as_ref()?;
-            if !stream.ready(view.point[0], view.point[1]) {
-                return None;
-            }
-            Some((
-                [view.point[0], ground, -view.point[1]],
-                view.radius - 10.,
-            ))
-        });
+        let mist_origin = self.streaming.as_ref()
+            .filter(|stream| stream.ready(point[0], point[1]))
+            .map(|_| ([point[0], ground, -point[1]], radius));
         let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],aspect:extent.aspect(),street,ground,radius,time:state.time,cover:state.cover};
         let packet=packet.with_native_roof_snow(conditions.snow)?;
         let sky=self.sky_state.as_ref().context("weather actual sky")?;
@@ -207,7 +200,7 @@ impl App {
         let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
             if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],radius,state.time,&gpu.renderer)?}else{None}
         }else{if let Some(stream)=&self.streaming{stream.clear_local_mist();}None};
-        packet.with_precipitation(sop_render::precipitation::Input::at_height(view,conditions,sky,height)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
+        packet.with_precipitation(sop_render::precipitation::Input::at_centre(view,conditions,sky,height,point)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
     }
     pub(super) fn poll_live_weather(&mut self) {
         // Source startscreen.ts offers one Prague report without changing
@@ -281,15 +274,10 @@ impl App {
         status["mist_mode"] = self.options.mist_mode.to_string().into();
         status["local_mist"]=self.streaming.as_ref().map(|s|s.local_mist_status(self.scene_epoch)).into();
         status["local_mist_gpu"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.local_mist_status())).unwrap();
-        status["mist_source_view_ready"] = self
-            .street_lamps
-            .view
-            .is_some_and(|view| {
-                self.streaming
-                    .as_ref()
-                    .is_some_and(|stream| stream.ready(view.point[0], view.point[1]))
-            })
-            .into();
+        status["mist_source_view_ready"] = self.camera.is_some_and(|camera| {
+            let (point, _) = self.weather_view(camera);
+            self.streaming.as_ref().is_some_and(|stream| stream.ready(point[0], point[1]))
+        }).into();
         status["mist_banks_implemented"] = true.into();
         status["local_mist_volumes_implemented"] = true.into();
         status["gpu_buffer_bytes"] = serde_json::json!(sop_render::precipitation::GPU_BUFFER_BYTES);

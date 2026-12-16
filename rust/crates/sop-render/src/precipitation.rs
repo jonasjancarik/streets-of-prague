@@ -61,7 +61,11 @@ fn photo_zoom_controls_fog_and_precipitation_without_moving_the_lens() -> Result
         assert_eq!(wide.values[4], [0.,-2.,0.,184.]);
         assert_eq!(wide.values[5][0], 45.);
         assert_eq!(wide.counts(), [RAIN,0]);
-        let street = Input::at_height(View {street:true,cover:[0.,0.,0.,1.],..view}, weather, &sky, 100.)?;
+        let offset = Input::at_centre(view, weather, &sky, 100., [7.,13.])?;
+        assert_eq!(offset.values[4], [7.,-2.,-13.,184.]);
+        assert_eq!(offset.view_projection, wide.view_projection);
+        assert!(Input::at_centre(view, weather, &sky, 100., [f64::NAN,0.]).is_err());
+        let street = Input::at_centre(View {street:true,cover:[0.,0.,0.,1.],..view}, weather, &sky, 100., [7.,13.])?;
         assert_eq!(street.values[4], [0.,(altitude-4.) as f32,30.,42.]);
         assert_eq!(street.values[5][0], 18.);
         assert_eq!(street.counts(), [3500,0]);
@@ -127,7 +131,19 @@ impl Input {
         sky: &crate::atmosphere::SourceSkyFrame,
         height: f64,
     ) -> Result<Self> {
+        Self::at_centre(v, w, sky, height, [v.camera.target[0], -v.camera.target[2]])
+    }
+    /// Source weather.ts centres the wide box on camPos, independent of
+    /// camera shake. A street eye still owns the narrow exposure box.
+    pub fn at_centre(
+        v: View,
+        w: sop_core::weather::Conditions,
+        sky: &crate::atmosphere::SourceSkyFrame,
+        height: f64,
+        point: [f64; 2],
+    ) -> Result<Self> {
         ensure!(
+            point.into_iter().all(|n| (n as f32).is_finite()) &&
             height.is_finite() && v.aspect.is_finite()&&v.aspect>0.&&v.extent.into_iter().all(|n| n > 0)
                 && v.ground.is_finite()
                 && v.radius.is_finite()
@@ -155,9 +171,9 @@ impl Input {
             ]
         } else {
             [
-                v.camera.target[0] as f32,
+                point[0] as f32,
                 (v.ground - 2.) as f32,
-                v.camera.target[2] as f32,
+                -point[1] as f32,
                 (2. * v.radius + 20.) as f32,
             ]
         };

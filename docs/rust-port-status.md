@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R856 Anchor wide weather and mist to the Source map view (16 Dec 2026)
+
+Rain and snow in wide views now use the same smoothed map centre as mist without depending on lamp publication. The camera projection and street exposure remain eye-relative. Photo retains actor zoom, Metro retains its own view. Sky and diagnostic readiness use the same view decision. Native and shared strict checks passed and the lens regression compiled. Recheck previous weather images and visibility in all views.
+
 ## R855 Rasterize dense carriageways in bounded row groups (16 Dec 2026)
 
 Shared tile jobs now union the Source carriageway polygons in bounded bands with reusable intersection storage, cancellation and work accounting. Dense valid input no longer hits the old aggregate polygon count at 4096. Three CPU comparisons passed including exact ties, holes, a dense union and cancellation. Recheck road occupancy, placements and worker pressure across production districts. No gameplay qualification.

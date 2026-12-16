@@ -6449,7 +6449,7 @@ impl App {
                             &self.progress,
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
-                            native_weather_main::zoom_height(camera, self.photo.active().then(||self.overhead_zoom.height())),
+                            self.weather_view(camera).1,
                             self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
                         )
                     })
@@ -10017,6 +10017,7 @@ impl App {
         let job_tone=self.missions.as_ref().and_then(|m|m.job_tone());
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let overhead = self.source_overhead_history().ok().flatten();
+        let weather_height = self.camera.map(|camera| self.weather_view(camera).1);
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -10039,8 +10040,7 @@ impl App {
                     &self.progress,
                     render_life_size, show_sky,
                     self.weather.borrow().time,
-                    native_weather_main::zoom_height(self.camera.expect("refreshed actual camera"),
-                        self.photo.active().then(||self.overhead_zoom.height())),
+                    weather_height.expect("refreshed actual camera"),
                     self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
                 )
                 .expect("validated source atmosphere owners");
