@@ -98,6 +98,7 @@ impl Row {
 }
 #[derive(Debug)]
 pub struct Survey {
+    profile: Option<crate::road_height::Prepared>,
     area: String,
     built: String,
     digest: [u8; 32],
@@ -156,6 +157,7 @@ impl Survey {
             rows.push(row);
         }
         Ok(Self {
+            profile: None,
             area,
             built,
             digest: crate::asset_hash::sha256(raw),
@@ -163,6 +165,37 @@ impl Survey {
             tiles,
             bytes,
         })
+    }
+    pub fn read_profile(raw: &[u8], index: &MapIndex) -> Result<Self> {
+        ensure!(raw.len() <= 2 * 1024 * 1024, "profile transport budget");
+        let file = crate::road_height::read(
+            &serde_json::from_slice(raw)?,
+            &index.area,
+            Some(&index.built),
+        )?
+        .context("invalid or stale road profile")?;
+        let profile = crate::road_height::Prepared::new(file.profile, index.reference())?;
+        let mut tiles = BTreeMap::new();
+        let mut bytes = size_of::<Self>() + file.area.capacity() + file.built.capacity();
+        for key in file.tiles {
+            bytes += 1024 + key.capacity();
+            tiles.insert(key, Vec::new());
+        }
+        Ok(Self {
+            profile: Some(profile),
+            area: file.area,
+            built: file.built,
+            rows: Vec::new(),
+            tiles,
+            digest: crate::asset_hash::sha256(raw),
+            bytes,
+        })
+    }
+    pub(crate) fn profile(&self, id: TileId) -> Option<crate::road_height::Prepared> {
+        let p = self.profile.as_ref()?;
+        self.tiles
+            .contains_key(&format!("{}_{}", id.0, id.1))
+            .then(|| p.clone())
     }
     pub fn retained_bytes(&self) -> usize {
         self.bytes
@@ -185,6 +218,9 @@ impl Survey {
         let Some(keys) = self.tiles.get(&format!("{}_{}", id.0, id.1)) else {
             return lower.map(|p| p.to_tile_owned(credit)).transpose();
         };
+        if keys.is_empty() {
+            return lower.map(|p| p.to_tile_owned(credit)).transpose();
+        }
         let count = lower.map_or(0, Prepared::count) + keys.len();
         let mut bytes = count * size_of::<Patch>();
         if let Some(p) = lower {

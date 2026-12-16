@@ -77,6 +77,7 @@ pub struct WeatherProjection {
     tin: Option<Tin>,
     grades: Grades,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
+    road_profile: Option<crate::road_height::Prepared>,
     survey: Option<crate::road_surfaces::Prepared<'static>>,
     water: Vec<WaterSurface>,
 }
@@ -107,6 +108,7 @@ impl World {
             tin: self.tin,
             grades: self.grades,
             underpass: self.underpass,
+            road_profile: self.road_profile,
             survey: self.survey,
             water: self.water,
         };
@@ -149,6 +151,7 @@ impl WeatherProjection {
                     point,
                     side,
                 );
+                let terrain=||crate::road_height::terrain(self.road_profile.as_ref(),point,side,terrain);
                 match &self.survey {
                     Some(fits) => fits.terrain(point, side, &self.samplers[0],
                         self.terraces.as_deref().unwrap_or_default(), terrain),

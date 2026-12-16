@@ -156,6 +156,7 @@ pub struct World {
     levels: Vec<crate::levels::Level>,
     grades: crate::levels::Grades,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
+    road_profile: Option<crate::road_height::Prepared>,
     survey: Option<crate::road_surfaces::Prepared<'static>>,
     roofs: crate::roof_surface::RoofSurface,
     water: Vec<crate::water_surface::WaterSurface>,
@@ -477,6 +478,10 @@ impl World {
             source_ground,
             render_ground:None,
             render_bore:Default::default(),
+            road_profile: index.road_trial.as_ref().and_then(|trial|{
+                let [t]=tiles.as_slice() else{return None};
+                trial.profile(crate::streaming::TileId(t.metadata.i,t.metadata.j))
+            }),
             index,
             tiles,
             mesh,
@@ -1685,6 +1690,7 @@ impl World {
         self.tin.is_some()
     }
     fn surveyed(&self, x: f64, y: f64, side: Option<u8>, raw: impl Fn() -> f64) -> f64 {
+        let raw=||crate::road_height::terrain(self.road_profile.as_ref(),[x,y],side,&raw);
         let Some(fits) = &self.survey else { return raw() };
         fits.terrain([x,y], side, &self.terrain_samplers[0],
             self.tiles[0].metadata.terraces.as_deref().unwrap_or_default(), raw)

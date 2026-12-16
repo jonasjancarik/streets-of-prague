@@ -19,6 +19,9 @@ pub(super) struct RoadSurveys {
     /// Select matching Source road surveys, falling back to road-surfaces.json.
     #[arg(long, requires = "stream")]
     roadsurfaces: bool,
+    /// Try the Source longitudinal profile when road surfaces are disabled.
+    #[arg(long, requires = "stream")]
+    roadprofiles: bool,
     #[arg(long, requires = "roadsurfaces")]
     roadfit: bool,
     #[arg(long, requires = "roadsurfaces")]
@@ -103,6 +106,24 @@ impl Request {
                     }
                     Err(error) => {
                         tracing::warn!(path,%error,"road survey unavailable, invalid or stale")
+                    }
+                }
+            }
+        }
+        if self.roads.roadprofiles && !self.roads.roadsurfaces && !index.built.is_empty() {
+            let path = "road-profile.json";
+            let start = Instant::now();
+            let bytes = data.inner.read_bounded(path, 2 * 1024 * 1024).await;
+            data.trace.span(
+                format!("survey:{path}"),
+                start,
+                bytes.as_ref().ok().map(Vec::len),
+            );
+            if let Ok(bytes) = bytes {
+                match sop_world::road_surfaces::Survey::read_profile(&bytes, &index) {
+                    Ok(trial) => index.road_trial = Some(Arc::new(trial)),
+                    Err(error) => {
+                        tracing::warn!(path,%error,"road profile unavailable, invalid or stale")
                     }
                 }
             }

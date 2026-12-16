@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R879 Apply matched longitudinal profiles before bridge and road grading (16 Dec 2026)
+
+Connected --roadprofiles to authenticated road-profile.json only without --roadsurfaces. Single-tile Worlds, R1 support, grade refinement fallback and retained weather projections use the same tapered longitudinal and crossfall profile. Current local Prague profile carries a different build and is correctly ineligible. Added a matched fixture comparing capture, ground and weather. Native/wasm strict checks and native/world test compilation passed including the fixture. Verify crossfall, labels and transitions on matching data.
+
 ## R878 Load ordered road fits into native streamed terrain (16 Dec 2026)
 
 Source --roadsurfaces now selects --roadfit, --roadshelves, --roadcorridors[=trial], --roadcorridor and --roadjunctions in order before road-surfaces.json, rejecting stale builds. Only road-fit.json has the larger 112 MiB transport allowance. The matching Prague fit contains 1532 patches. Validate one patch at a time, retain signed packed deltas in a charged shared index, expand selected rows after bridge fits under worker credit and bind the digest to tile receipts. The existing ground, physical capture and weather samplers consume the resulting surfaces. Added ordered merge regression. Native and wasm strict checks and native/world test compilation passed with inherited test warnings. Runtime, memory pressure, contact and visual seam checks pending.

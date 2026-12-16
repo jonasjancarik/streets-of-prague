@@ -104,6 +104,7 @@ pub fn read(value: &Value, area: &str, built: Option<&str>) -> Result<Option<Fil
     };
     Ok(file.profile.source_valid().then_some(file))
 }
+#[derive(Debug,Clone)]
 pub struct Prepared {
     profile: Profile,
     length: f64,
@@ -200,5 +201,14 @@ impl Prepared {
         } else {
             Ok(w * h + (1. - w) * call()?)
         }
+    }
+}
+
+// withRoadProfile wraps the raw TIN/grid sample before the ordered road
+// surface and bridge fits. The two wrappers have different side semantics.
+pub(crate) fn terrain(profile:Option<&Prepared>,[x,y]:[f64;2],side:Option<u8>,raw:impl Fn()->f64)->f64 {
+    match profile {
+        None=>raw(),
+        Some(p)=>p.sample(x,y,side.map(Side::Label),|_,_,_|Ok::<_,()>(raw())).unwrap_or(f64::NAN),
     }
 }

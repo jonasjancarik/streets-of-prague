@@ -4,6 +4,28 @@ use super::*;
 mod seams;
 #[cfg(test)]
 #[test]
+fn longitudinal_profile_is_shared_by_r1_weather_and_picture()->anyhow::Result<()>{
+    use crate::{MapIndex,TileMetadata,HeightGrid,bounded::{Tile,TileSurfaces},road_surfaces::Survey};
+    let mut index=MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[40,20],"origin":[20,10],"tile":40,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":5,"step":10}}"#)?;
+    let raw=serde_json::to_vec(&serde_json::json!({"area":"fixture","built":"test","version":1,"tiles":["0_0"],"profile":{
+        "from":[-10,0],"to":[10,0],"half":2,"shoulder":2,"taper":3,"elevation":[index.reference()+3.,0,0,0],"cross":0.025
+    }}))?;
+    index.road_trial=Some(std::sync::Arc::new(Survey::read_profile(&raw,&index)?));
+    let metadata=TileMetadata::decode(br#"{"i":0,"j":0,"box":[-20,-10,20,10]}"#,&index,0,0)?;
+    let grid=HeightGrid{heights:vec![6.;25],n:5,step:10.,labels:None};
+    let world=World::streamed_tile_with_surfaces(std::sync::Arc::new(index),Tile{metadata,grid},crate::Mesh::default(),0,0,TileSurfaces::default())?;
+    assert_eq!(grade_boxes(&world,32)?.0,[[-10.,-4.,10.,4.]]);
+    for (x,y,side,h) in [(0.,0.,None,3.),(0.,1.,Some(0),3.025),(0.,1.,Some(1),6.),(10.,0.,None,6.)]{
+        assert!((world.ground_on(x,y,side)-h).abs()<1e-8);
+        assert!((world.capture_base_on(x,y,side)-h).abs()<1e-8);
+    }
+    let weather=world.into_weather_projection()?;
+    assert_eq!(weather.weather_terrain([0.,0.],false),Some(3.));
+    assert_eq!(weather.weather_terrain([0.,0.],true),Some(6.));
+    Ok(())
+}
+#[cfg(test)]
+#[test]
 fn surveyed_ground_keeps_order_sides_and_weather_after_source_release() -> anyhow::Result<()> {
     use crate::{MapIndex, TileMetadata, HeightGrid, bounded::{Tile, TileSurfaces}, road_surfaces::{Patch, Prepared}};
     let index = std::sync::Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[40,20],"origin":[20,10],"tile":40,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":5,"step":10}}"#)?);
@@ -118,7 +140,7 @@ fn kernel<T,E:std::fmt::Debug>(r:std::result::Result<T,g::Error<E>>)->Result<T>{
 fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
     let rows=&world.tiles[0].metadata.magistrala;ensure!(rows.len()<=65_536,"ground grade count");
     let surveys = world.survey.as_ref().map_or(0, crate::road_surfaces::Prepared::count);
-    let extra=usize::from(world.underpass.is_some())+surveys;
+    let extra=usize::from(world.underpass.is_some())+surveys+usize::from(world.road_profile.is_some());
     let bound=rows.len().checked_mul(std::mem::size_of::<(i64,[f64;4])>()+32).and_then(|n|n.checked_add(extra*32)).context("ground grade allocation bound")?;
     ensure!(bound<=available,"ground grade actual phase");let mut grouped=Vec::<(i64,[f64;4])>::new();grouped.try_reserve_exact(rows.len())?;let mut work=0u64;
     for p in rows.iter().filter(|p|p[0]==0.){
@@ -135,6 +157,8 @@ fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
     }
     out.extend(grouped.into_iter().map(|(_,b)|b));
     if let Some(fit)=&world.underpass{out.push(fit.bounds());}
+    // ground.ts only falls back to the profile bounds if no boxes were supplied.
+    if out.is_empty() && let Some(profile)=&world.road_profile{out.push(profile.bounds());}
     Ok((out,work))
 }
 // Source's existing default flat8 partition is only a local mask traversal
