@@ -204,7 +204,7 @@ impl Navigation {
         wanted: &[TileId],
     ) -> Result<()> {
         ensure!(self.city_hold.stamp.is_none(),"navigation topology retained by actual city prefix");
-        ensure!(wanted.len() <= self.metadata_limit(), "metadata navigation tile limit");
+        ensure!(wanted.len() <= self.combined_metadata_limit(), "metadata navigation tile limit");
         ensure!(index.tile_ids().count() <= 1_000_000, "metadata index work limit");
         // Keep the old lease through validation and the atomic demand swap.
         // Only a genuinely wider set buys additional table space.
@@ -463,7 +463,7 @@ impl Navigation {
         }
     }
     pub fn metadata_status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_metadata_only","table_bytes":self.metadata.tables.as_ref().map_or(0,|t|t.bytes()),"tile_limit":self.metadata_limit(),"epoch":self.metadata.epoch,"wanted":self.metadata.wanted,"ready":self.metadata_ready(),"ready_tiles":self.tiles.iter().filter(|(_,r)|r.metadata).map(|(t,_)|t).collect::<Vec<_>>(),"pending_jobs":self.pending_metadata_jobs(),"pending":self.metadata.pending.as_ref().map(|p|p.key),"cancelled":self.metadata.pending.as_ref().is_some_and(|p|p.cancel.load(Ordering::Acquire)),"backpressure":self.metadata.backpressure,"worker_bytes":WORKER_BYTES,"read_limit":READ_LIMIT,"errors":self.metadata.errors.iter().map(|(t,e)|serde_json::json!({"tile":t,"error":e})).collect::<Vec<_>>()})
+        serde_json::json!({"profile":"source_metadata_only","table_bytes":self.metadata.tables.as_ref().map_or(0,|t|t.bytes()),"tile_limit":self.combined_metadata_limit(),"planner_limit":self.metadata_limit(),"epoch":self.metadata.epoch,"wanted":self.metadata.wanted,"ready":self.metadata_ready(),"ready_tiles":self.tiles.iter().filter(|(_,r)|r.metadata).map(|(t,_)|t).collect::<Vec<_>>(),"pending_jobs":self.pending_metadata_jobs(),"pending":self.metadata.pending.as_ref().map(|p|p.key),"cancelled":self.metadata.pending.as_ref().is_some_and(|p|p.cancel.load(Ordering::Acquire)),"backpressure":self.metadata.backpressure,"worker_bytes":WORKER_BYTES,"read_limit":READ_LIMIT,"errors":self.metadata.errors.iter().map(|(t,e)|serde_json::json!({"tile":t,"error":e})).collect::<Vec<_>>()})
     }
 }
 impl Drop for Navigation {

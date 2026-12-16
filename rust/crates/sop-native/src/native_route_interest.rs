@@ -77,13 +77,6 @@ impl Planner {
         if !(MAX_TILES..=1024).contains(&limit) || !limit.is_power_of_two() {
             return Err(Error::TileLimit);
         }
-        fn rows<T: Copy>(count: usize, empty: T) -> Result<Vec<T>, Error> {
-            let mut rows = Vec::new();
-            rows.try_reserve_exact(count).map_err(|_|Error::TileLimit)?;
-            if rows.capacity()!=count { return Err(Error::TileLimit); }
-            rows.resize(count, empty);
-            Ok(rows)
-        }
         let nearby = NearbyTiles::new(MAX_TILES).map_err(|_| Error::CoverageQuery)?;
         if nearby.retained_bytes() > size_of::<NearbyTiles>() + MAX_TILES * size_of::<(f64, TileId)>() {
             return Err(Error::CoverageQuery);
@@ -209,7 +202,6 @@ impl Planner {
         }
         let intervals = intervals as usize;
         self.slots.fill(0);
-        let mask = self.slots.len() - 1;
         let mut len = 0;
         for i in 0..=intervals {
             // Endpoints retain their exact actual coordinates, not rounded lerp.
@@ -231,23 +223,82 @@ impl Planner {
             // Half-full at most, including negative countryside coordinates.
             // Compare complete IDs and never iterate in hash order.
             for &(_, tile) in self.nearby.entries() {
-                let mut slot = ((tile.0 as usize).wrapping_mul(0x9e37) ^ tile.1 as usize) & mask;
-                loop {
-                    let entry = self.slots[slot];
-                    if entry == 0 {
-                        if len == self.staging.len() {
-                            return Err(Error::TileLimit);
-                        }
-                        self.staging[len] = tile;
-                        len += 1;
-                        self.slots[slot] = len as u16;
-                        break;
-                    }
-                    if self.staging[usize::from(entry) - 1] == tile { break; }
-                    slot = (slot + 1) & mask;
-                }
+                insert(&mut self.staging,&mut self.slots,&mut len,tile)?;
             }
         }
         Ok(len)
     }
+}
+
+fn rows<T: Copy>(count: usize, empty: T) -> Result<Vec<T>, Error> {
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count).map_err(|_|Error::TileLimit)?;
+    if rows.capacity()!=count { return Err(Error::TileLimit); }
+    rows.resize(count, empty);
+    Ok(rows)
+}
+
+fn insert(out:&mut [TileId],slots:&mut [u16],len:&mut usize,tile:TileId)->Result<(),Error>{
+    // Power-of-two table, never more than half full. Slots are 1-based.
+    let mask=slots.len()-1;
+    let mut slot=((tile.0 as usize).wrapping_mul(0x9e37) ^ tile.1 as usize) & mask;
+    loop {
+        let entry=slots[slot];
+        if entry==0 {
+            if *len==out.len(){return Err(Error::TileLimit);}
+            out[*len]=tile;
+            *len+=1;
+            slots[slot]=*len as u16;
+            return Ok(());
+        }
+        if out[usize::from(entry)-1]==tile {return Ok(());}
+        slot=(slot+1)&mask;
+    }
+}
+
+/// Scratch only. Navigation owns the accepted set until the complete next
+/// request is validated and its graph tables have been admitted.
+pub(crate) struct Union {
+    tiles:Vec<TileId>,
+    slots:Vec<u16>,
+}
+impl Union {
+    fn slot_count(n:usize)->Result<usize,Error>{
+        if !(1..=usize::from(u16::MAX)).contains(&n){return Err(Error::TileLimit);}
+        Ok(2*n.next_power_of_two())
+    }
+    pub(crate) fn storage_bytes(n:usize)->Result<usize,Error>{
+        Ok(Self::slot_count(n)?*size_of::<u16>()+n*size_of::<TileId>())
+    }
+    pub(crate) fn new(n:usize)->Result<Self,Error>{
+        let slots=rows(Self::slot_count(n)?,0)?;
+        Ok(Self{tiles:rows(n,TileId(0,0))?,slots})
+    }
+    pub(crate) fn collect(&mut self,groups:[&[TileId];3])->Result<&[TileId],Error>{
+        self.slots.fill(0);
+        let mut len=0;
+        for &tile in groups.into_iter().flatten(){
+            insert(&mut self.tiles,&mut self.slots,&mut len,tile)?;
+        }
+        Ok(&self.tiles[..len])
+    }
+}
+#[cfg(test)]
+#[test]
+fn combined_requests_preserve_order_across_aliases_and_retry() {
+    let path:Vec<_>=(0..1024).map(|i|TileId(i,-2)).collect();
+    let mission:Vec<_>=(0..1024).map(|i|TileId(-i-1,2)).collect();
+    let mut extra=vec![path[1],mission[0],TileId(-1,-2)];
+    let mut union=Union::new(2049).unwrap();
+    let bytes=union.tiles.capacity()*size_of::<TileId>()+union.slots.capacity()*size_of::<u16>();
+    assert_eq!(Union::storage_bytes(2049).unwrap(),bytes);
+    let all=union.collect([&path,&mission,&extra]).unwrap();
+    assert_eq!(all.len(),2049);
+    assert_eq!(all[..1024],path);
+    assert_eq!(all[1024..2048],mission);
+    assert_eq!(all[2048],extra[2]);
+    extra.push(TileId(9,8));
+    assert_eq!(union.collect([&path,&mission,&extra]),Err(Error::TileLimit));
+    assert_eq!(union.collect([&[],&extra,&extra]).unwrap(),extra);
+    assert!(Union::storage_bytes(usize::MAX).is_err());
 }

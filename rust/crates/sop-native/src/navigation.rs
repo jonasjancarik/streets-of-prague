@@ -52,8 +52,15 @@ impl Navigation {
     pub(crate) fn metadata_limit(&self) -> usize {
         if self.budget.limits().bytes > memory::LEGACY_BYTES {metadata::CITY_TILES} else {metadata::MAX_TILES}
     }
+    // Each planner and the service list have independent admission. Buy
+    // space for their union lazily in reconcile_metadata. Historical
+    // profiles keep their original aggregate bound.
+    pub(crate) fn combined_metadata_limit(&self)->usize {
+        if self.budget.limits().bytes > memory::LEGACY_BYTES {3*metadata::CITY_TILES}
+        else {metadata::MAX_TILES}
+    }
     pub(crate) fn built_up_capacity(&self) -> usize {
-        self.metadata_limit() + CITY_WORLD_RECEIPTS + 1 // One existing worker/completion.
+        self.combined_metadata_limit() + CITY_WORLD_RECEIPTS + 1 // One existing worker/completion.
     }
 }
 struct CityHold {

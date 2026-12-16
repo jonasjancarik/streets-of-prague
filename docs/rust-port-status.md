@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R848 Keep full route, mission and city metadata interests together (16 Dec 2026)
+
+Full city can admit the union of three independently bounded requests using a prepaid open-address table and stable first-occurrence order. Graph tables still buy their actual power-of-two capacity before admission. Expanded built-up witness capacity and reset failed planner keys so clearing a bad goal can retry without a memory change. Added collision, ordering, overflow and retry coverage. Native strict and test code passed with inherited warnings. Earlier combined limit evidence is superseded. Source route search and movement unchanged.
+
 ## R847 Commit taxi and ticket taps only on a matching touch release (16 Dec 2026)
 
 Restored the click semantics of taxi call, cancellation, ticket purchase and fine payment. End must match the captured finger and live control in the same published seat. Withdrawal, drag away or cancellation cannot spend money. The tram driver label follows actual leave eligibility. Added scaled multi-touch and interruption cases. Native strict and native test code passed with inherited test warnings. Recheck real touch gestures alongside inspector and taxi state changes.

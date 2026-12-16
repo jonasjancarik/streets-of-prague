@@ -161,7 +161,7 @@ pub struct Streaming {
     pub navigation: crate::navigation::Navigation,
     route_interest: crate::native_route_interest::Planner,
     mission_interest:crate::native_route_interest::Planner,
-    navigation_union:Vec<TileId>,navigation_union_len:usize,
+    navigation_union:crate::native_route_interest::Union,navigation_union_len:usize,
     navigation_extra:Vec<TileId>,navigation_extra_len:usize,
     _navigation_storage:sop_world::streaming::TemporaryCpu,
     navigation_attempt_epoch:Option<u64>,navigation_attempt_bytes:Option<usize>,
@@ -473,23 +473,23 @@ impl Streaming {
         let a=self.route_interest.reconcile_goal(&self.coverage,goal.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}),pending_pick);
         let b=self.mission_interest.reconcile(&self.coverage,mission.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
         if self.route_epoch.is_some_and(|old|old!=epoch){self.navigation.cancel_metadata();self.route_epoch=None;}
-        let changed=match(a,b){(Ok(a),Ok(b))=>a||b,(Err(error),_)|(_,Err(error))=>{self.route_interest_error=Some(error);self.route_error=Some(format!("navigation interest: {error:?}"));return;}};
+        let changed=match(a,b){(Ok(a),Ok(b))=>a||b,(Err(error),_)|(_,Err(error))=>{self.navigation_attempt_epoch=None;self.route_interest_error=Some(error);self.route_error=Some(format!("navigation interest: {error:?}"));return;}};
         self.route_interest_error=None;
-        if extra.len()>self.navigation_extra.len(){self.route_error=Some("navigation extra tile limit".into());return;}
+        if extra.len()>self.navigation_extra.len(){self.navigation_attempt_epoch=None;self.route_error=Some("navigation extra tile limit".into());return;}
         let input_changed=changed||self.navigation_attempt_epoch!=Some(epoch)||self.navigation_extra[..self.navigation_extra_len]!=*extra;
         let usage=self.navigation.drive.budget().usage().bytes;
         if !input_changed && self.route_error.is_some() && self.navigation_attempt_bytes==Some(usage){return;}
         if input_changed || self.route_error.is_some(){
             self.navigation_attempt_epoch=Some(epoch);self.navigation_attempt_bytes=Some(usage);self.navigation_extra[..extra.len()].copy_from_slice(extra);self.navigation_extra_len=extra.len();
-            let wanted=&mut self.navigation_union;
-            let mut len=0;
-            for &tile in self.route_interest.tiles().iter().chain(self.mission_interest.tiles()).chain(extra){
-                if wanted[..len].contains(&tile){continue;}
-                if len==wanted.len(){self.route_error=Some(format!("combined navigation interest exceeds {} actual tiles",wanted.len()));return;}
-                wanted[len]=tile;len+=1;
-            }
+            let wanted=match self.navigation_union.collect([
+                self.route_interest.tiles(),self.mission_interest.tiles(),extra,
+            ]) {
+                Ok(tiles)=>tiles,
+                Err(error)=>{self.route_error=Some(format!("combined navigation interest: {error}"));return;}
+            };
+            let len=wanted.len();
             if len==0{self.navigation.cancel_metadata();self.route_epoch=None;self.navigation_union_len=0;self.navigation_extra_len=0;self.route_error=None;return;}
-            if let Err(error)=self.navigation.reconcile_metadata(self.index.clone(),epoch,&wanted[..len]){self.route_error=Some(format!("navigation interest admission: {error:#}"));return;}
+            if let Err(error)=self.navigation.reconcile_metadata(self.index.clone(),epoch,wanted){self.route_error=Some(format!("navigation interest admission: {error:#}"));return;}
             self.navigation_union_len=len;self.navigation_extra[..extra.len()].copy_from_slice(extra);self.navigation_extra_len=extra.len();self.route_epoch=Some(epoch);
         }
         self.route_error=None;self.start_navigation(runtime,proxy);
@@ -766,8 +766,10 @@ impl Streaming {
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
         let capacity = navigation.metadata_limit();
-        let storage = 2 * (crate::native_route_interest::Planner::storage_bytes(capacity)
-            + capacity * std::mem::size_of::<TileId>());
+        let combined=navigation.combined_metadata_limit();
+        let storage = 2 * crate::native_route_interest::Planner::storage_bytes(capacity)
+            + capacity * std::mem::size_of::<TileId>()
+            + crate::native_route_interest::Union::storage_bytes(combined)?;
         let navigation_storage = cache.reserve_temporary_cpu(storage)
             .ok_or_else(||anyhow::anyhow!("route metadata storage budget"))?;
         let tile_rows = || -> anyhow::Result<Vec<TileId>> {
@@ -809,7 +811,7 @@ impl Streaming {
             navigation,
             mission_interest:planner()?,
             _navigation_storage:navigation_storage,
-            navigation_union:tile_rows()?,navigation_union_len:0,navigation_extra:tile_rows()?,navigation_extra_len:0,navigation_attempt_epoch:None,navigation_attempt_bytes:None,
+            navigation_union:crate::native_route_interest::Union::new(combined)?,navigation_union_len:0,navigation_extra:tile_rows()?,navigation_extra_len:0,navigation_attempt_epoch:None,navigation_attempt_bytes:None,
             route_interest: planner()?,
             route_epoch: None,
             route_request: None,
