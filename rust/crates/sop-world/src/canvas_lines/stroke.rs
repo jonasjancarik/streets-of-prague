@@ -401,6 +401,7 @@ pub(super) fn render(
     height: usize,
     draws: &[Draw<'_>],
     limits: Limits,
+    destination: Option<Vec<u8>>,
 ) -> Result<Image, Error> {
     let cells = super::validate_canvas(width, height, limits)?;
     let mut work = Work {
@@ -576,6 +577,7 @@ pub(super) fn render(
         },
         false,
         draws.len(),
+        destination,
     )?;
     image.work += limits.work - work.remaining;
     Ok(image)

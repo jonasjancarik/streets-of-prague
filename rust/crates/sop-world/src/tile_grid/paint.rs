@@ -109,56 +109,12 @@ fn shed(s: &[f64]) -> Result<Polygon> {
             .collect(),
     ])
 }
-/// The exact existing Source shed paint pass for a borrowed tile-local base grid.
-/// No flood, bridge/water override or synthetic ground is introduced.
-pub(crate) fn sheds(rows:&[Vec<f64>],geo:Geo,available:usize,work:u64)->Result<(canvas_lines::Image,usize)>{
- ensure!(geo.valid()&&rows.len()<=4096,"shed source mask scope/count");let [w,h]=geo.dimensions();let cells=w.checked_mul(h).context("shed raster size")?;ensure!(cells<=1024*1024,"shed tile-local raster count");
- let source=rows.len().checked_mul(80).and_then(|n|n.checked_add(512)).context("shed mask input bytes")?;let scratch=cells.checked_mul(2).and_then(|n|n.checked_add(64*1024)).context("shed mask Canvas bound")?;ensure!(source+scratch<=available,"shed source mask before allocation");
- let mut polys=Vec::new();polys.try_reserve_exact(rows.len())?;ensure!(polys.capacity()==rows.len(),"shed exact mask owner");for row in rows{let corners=shed(row)?;polys.push(polygon(&corners,geo));}
- let image=canvas_lines::render_opaque(w,h,&[Draw::Fill{polygons:&polys,paint:Paint::White}],Limits{scratch_bytes:scratch,work:work.min(Limits::default().work),..Limits::default()})?;Ok((image,source+scratch))
-}
-/// Source tileGrid paints a single compound wall stroke on leveled terrain,
-/// including tiles with no local decks. Apply before the passage cutouts.
-/// The caller lends only the remaining worker phase while the mask is live.
-pub(crate) fn paint_walls(
-    walls: &[crate::bounded::Barrier],
-    geo: Geo,
-    cells: &mut [u8],
-    available: usize,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<()> {
-    let [width, height] = geo.dimensions();
-    ensure!(geo.valid() && width * height == cells.len(), "wall grid bounds");
-    let mut counts = Counts::default();
-    for wall in walls {
-        ensure!(!cancelled(), "wall preflight cancelled");
-        counts.points(&wall.pts, geo)?;
-    }
-    // Counts caps both products. Keep the converted input alive alongside
-    // the renderer's checked scratch, including its returned image.
-    let bytes = counts.contours * size_of::<canvas_lines::Ring>()
-        + counts.vertices * size_of::<canvas_lines::Point>();
-    let scratch = available.checked_sub(bytes).context("wall grid input credit")?;
-    let lines: Vec<_> = walls.iter().map(|w| points(&w.pts, geo)).collect();
-    let limits = Limits::default();
-    let mask = canvas_lines::render_opaque(
-        width, height,
-        &[Draw::Stroke { lines: &lines, width: 1.8, cap: Cap::Butt, paint: Paint::White }],
-        Limits {
-            scratch_bytes: scratch.min(limits.scratch_bytes),
-            work: limits.work.checked_sub((cells.len() + counts.vertices * 2) as u64)
-                .context("wall grid work")?,
-            ..limits
-        },
-    )?;
-    for (row, pixels) in cells.chunks_exact_mut(width).zip(mask.red.rchunks_exact(width)) {
-        ensure!(!cancelled(), "wall fold cancelled");
-        for (cell, red) in row.iter_mut().zip(pixels) {
-            if *red > 100 {
-                *cell = 1;
-            }
-        }
-    }
+mod detail;
+pub(crate) use detail::paint_detail;
+
+#[cfg(test)]
+fn paint_walls(walls:&[crate::bounded::Barrier],geo:Geo,cells:&mut[u8],available:usize,cancelled:&dyn Fn()->bool)->Result<()> {
+    paint_detail(geo,cells,walls,&[],&[],available,cancelled)?;
     Ok(())
 }
 

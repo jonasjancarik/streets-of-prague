@@ -13,6 +13,7 @@ pub struct Stats {
     pub bytes: usize,
     pub phase_bytes: usize,
     pub work: u64,
+    /// Cells first exceeding the wall threshold at shed paint, before passages.
     pub mask_cells: usize,
     pub mask_phase: usize,
 }

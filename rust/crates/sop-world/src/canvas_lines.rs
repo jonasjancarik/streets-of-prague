@@ -152,6 +152,7 @@ pub fn rasterize(
         limits,
         true,
         0,
+        None,
     )?;
     Ok(Mask {
         cells: image.red,
@@ -169,6 +170,18 @@ pub fn render_opaque(
     draws: &[Draw<'_>],
     limits: Limits,
 ) -> Result<Image, Error> {
+    render_opaque_over(width,height,draws,limits,None)
+}
+
+/// Continue an unpublished opaque Canvas. Its owned destination replaces the
+/// output allocation already included in the scratch quote.
+pub(crate) fn render_opaque_over(
+    width: usize,
+    height: usize,
+    draws: &[Draw<'_>],
+    limits: Limits,
+    destination: Option<Vec<u8>>,
+) -> Result<Image, Error> {
     if draws.len() > limits.polygons {
         return Err(Error::Limit);
     }
@@ -176,7 +189,7 @@ pub fn render_opaque(
         .iter()
         .any(|d| matches!(d, Draw::Stroke { .. } | Draw::ClosedStroke { .. }))
     {
-        return stroke::render(width, height, draws, limits);
+        return stroke::render(width, height, draws, limits, destination);
     }
     render(
         width,
@@ -192,6 +205,7 @@ pub fn render_opaque(
         limits,
         false,
         draws.len(),
+        destination,
     )
 }
 fn validate_canvas(width: usize, height: usize, limits: Limits) -> Result<usize, Error> {
@@ -221,6 +235,7 @@ fn render<'a>(
     limits: Limits,
     binary: bool,
     commands: usize,
+    destination: Option<Vec<u8>>,
 ) -> Result<Image, Error> {
     let cells = validate_canvas(width, height, limits)?;
     let mut contours = 0usize;
@@ -286,7 +301,11 @@ fn render<'a>(
             .and_then(|n| n.checked_add((width + 1) * 2))
             .ok_or(Error::Limit)?,
     )?;
-    let mut output = zeros::<u8>(cells)?;
+    let mut output = match destination {
+        Some(red) if red.len()==cells && red.capacity()==cells => red,
+        Some(_) => return Err(Error::Invalid),
+        None => zeros::<u8>(cells)?,
+    };
     let mut alpha = zeros::<u8>(cells)?;
     let mut edges = Vec::new();
     edges

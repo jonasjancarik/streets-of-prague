@@ -1,19 +1,6 @@
 use super::*;
-use crate::{Mesh,Vertex,Visibility,VisibilityRange,MaterialRange,MaterialFamily,canvas_lines::{self,Cap,Draw,Paint},raster::Geo};
+use crate::{Mesh,Vertex,Visibility,VisibilityRange,MaterialRange,MaterialFamily};
 impl Prepared {
-    pub(crate) fn open_raster(&self,cells:&mut[u8],width:usize,height:usize,bounds:[f64;4])->Result<()>{
-        ensure!(bounds==self.r#box&&cells.len()==width*height,"passage raster owner/frame");
-        let geo=Geo{size:[bounds[2]-bounds[0],bounds[3]-bounds[1]],origin:[-bounds[0],-bounds[1]]};
-        ensure!(geo.dimensions()==[width,height],"passage Source raster dimensions");
-        let lines=self.raw_passages.iter().map(|p|vec![p.pts.iter().map(|p|geo.px(p[0],p[1]).map(|v|v as f32)).collect::<Vec<_>>()]).collect::<Vec<_>>();
-        let draws=self.raw_passages.iter().zip(&lines).map(|(p,lines)|Draw::Stroke{lines,width:(p.w*2.)as f32,cap:Cap::Square,paint:Paint::White}).collect::<Vec<_>>();
-        let image=canvas_lines::render_opaque(width,height,&draws,Default::default())?;
-        for row in 0..height{for col in 0..width{
-            // Source black over white blocks only red>100. This complementary
-            // stroke mask opens the SAME coverage, then later steps/trunks win.
-            if image.red[(height-1-row)*width+col]>=155{cells[row*width+col]=0;}
-        }}Ok(())
-    }
     pub(crate) fn render_bound(&self)->usize{
         (self.edits.iter().map(|e|e.vertices.len()).sum::<usize>()+self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/3))*size_of::<Vertex>()+2*self.edits.len()*size_of::<VisibilityRange>()
             +self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/9)*size_of::<MaterialRange>()+size_of::<VisibilityRange>()+size_of::<std::ops::Range<usize>>()

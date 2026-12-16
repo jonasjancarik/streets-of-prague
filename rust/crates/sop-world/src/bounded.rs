@@ -780,29 +780,39 @@ impl World {
             }
         }
         let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
-        if stroke_walls && world.tiles.iter().any(|t| !t.metadata.walls.is_empty()) {
+        if world.passages.prepared.is_some() || (!perimeter && pavement_budget.is_some()
+            && world.tiles.iter().any(|t| !t.metadata.sheds.is_empty()
+                || (stroke_walls && !t.metadata.walls.is_empty()))) {
             let scope = stage_scope!([
+                crate::pavement_laying::mesh_bytes(&paved_areas),
                 render_parts.as_ref().map_or(0, |p| p.retained_bytes()),
                 captured_ground.as_ref().map_or(0, |g| {
                     crate::pavement_laying::mesh_bytes(&g.road) + g.kerb_and_parts_bytes()
                 })
             ]);
-            let available = scope.limit.checked_sub(scope.held()?).context("wall grid worker credit")?;
+            let held = scope.held()?;
+            let available = scope.limit.checked_sub(held).context("detail grid worker credit")?;
             let geo = crate::raster::Geo {
                 size: [bounds[2] - bounds[0], bounds[3] - bounds[1]],
                 origin: [-bounds[0], -bounds[1]],
             };
+            let passages = if let Some(p) = world.passages.prepared.as_ref() {
+                ensure!(p.r#box == bounds && world.tiles.len() == 1, "passage raster owner/frame");
+                p.raw_passages.as_slice()
+            } else { &[] };
             for tile in &world.tiles {
-                crate::tile_grid::paint_walls(&tile.metadata.walls, geo, &mut world.cells,
-                    available, &|| source_cancel.is_some_and(|f| f()))?;
+                let walls = if stroke_walls { tile.metadata.walls.as_slice() } else { &[] };
+                let stats = crate::tile_grid::paint_detail(geo, &mut world.cells, walls,
+                    &tile.metadata.sheds, passages, available, &|| source_cancel.is_some_and(|f| f()))?;
+                if stats.peak > 0 {
+                    world.sheds.mask_phase = world.sheds.mask_phase.max(
+                        held.checked_add(stats.peak).context("shed mask phase")?);
+                    world.sheds.work += stats.work;
+                    ensure!(world.sheds.work <= 20_000_000, "shed whole mask work");
+                    world.sheds.mask_cells += stats.added;
+                }
             }
         }
-        if !perimeter&&pavement_budget.is_some()&&world.tiles.iter().any(|t|!t.metadata.sheds.is_empty()){
-            let scope=stage_scope!([render_parts.as_ref().map_or(0,|p|p.retained_bytes()),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed mask actual worker credit")?;
-            let geo=crate::raster::Geo{size:[bounds[2]-bounds[0],bounds[3]-bounds[1]],origin:[-bounds[0],-bounds[1]]};
-            for tile in &world.tiles{let fold=width.checked_mul(height).context("shed mask fold work")? as u64;let work=20_000_000u64.checked_sub(world.sheds.work).and_then(|n|n.checked_sub(fold)).context("shed whole mask work before paint")?;let(mask,peak)=crate::tile_grid::shed_mask(&tile.metadata.sheds,geo,available,work)?;ensure!(mask.width==width&&mask.height==height,"shed actual base-grid orientation");world.sheds.mask_phase=world.sheds.mask_phase.max(held.checked_add(peak).context("shed mask phase")?);world.sheds.work+=mask.work+fold;for row in 0..height{ensure!(!source_cancel.is_some_and(|f|f()),"shed mask cancelled");for col in 0..width{let red=mask.red[(height-1-row)*width+col];if red!=0{world.cells[row*width+col]=world.cells[row*width+col].max(red);world.sheds.mask_cells+=1;}}}}
-        }
-        if let Some(passages)=&world.passages.prepared{passages.open_raster(&mut world.cells,world.width,world.height,world.bounds)?;}
         if !world.landmarks.replacements.is_empty(){
             let budget=surfaces.pavement_budget.as_ref().context("landmark raster requires actual Source-worker credit")?.as_ref().map_err(|e|anyhow::anyhow!("landmark raster worker: {e:?}"))?;
             let live=crate::streaming::checked_bytes([world.retained_bytes()?,budget.external_bytes,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),world.landmarks.raster_preparation_bound(&world)?])?;

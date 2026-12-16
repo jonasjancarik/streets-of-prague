@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R833 Compose streamed walls sheds and gateways before threshold (16 Dec 2026)
+
+Streamed half-metre occupancy carries opaque red through white wall and shed paints then square black passages before the single Source threshold. Worker credit includes the destination, temporary passage inputs and live paving. Shed counts now describe newly blocked cells before passage paint. Native and shared strict checks plus native/world test compilation passed before final allocation guard refinements. Recheck with the next batch. Polygon inputs remain partial. Recompare grid pixels, reachability, parking, foot and physical journeys before relying on old tile evidence.
+
 ## R832 Restore the saved Custom graphics recipe on cross-preset edits (16 Dec 2026)
 
 Integrated Source setCustom transitions for graphics chips when editing a stored Custom recipe from a preset or Auto and full quality resources are available. Stage the combined scene, post, population and streaming changes under one retained picture. Preserve the initiating row through cancellation or refusal. Water, reflections and streaming limits remain independent. Native and wasm strict checks passed and native/app tests compiled with inherited warnings. Verify device recovery, pending inputs and cancellation under real memory pressure before accepting transitions.
