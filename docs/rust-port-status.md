@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R796 Share four compiler lanes across vehicle material pairs (16 Dec 2026)
+
+Civilian and patrol bodies and patrol beacons now issue both lighting layouts through one bounded queue per bank. Each layout retains its own depth cache and sample count. A single-layout renderer still builds only its two passes. Real DX12 descriptor checks cover absent and present scene layouts with separate 1x and 4x depths. The 632 ms R790 High patrol cost needs live comparison on the next candidate.
+
 ## R795 Group shared responder shaders and overlap prepaid fire equipment (16 Dec 2026)
 
 Ambulance, fire and heavy road glass now follow opaque compilation on the same lane. Independent lights remain parallel. Five particle blends reuse one entry pair sequentially. On four-lane DX12 the fourth lane can prepare fire gear and particles alongside the body with separate scratch credit and the complete GPU reservation. Installation stays ordered, including recovery. R790's 2.17 s responder stall remains the comparison point. No live saving claimed yet.

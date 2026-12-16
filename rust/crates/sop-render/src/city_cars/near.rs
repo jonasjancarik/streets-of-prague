@@ -930,14 +930,35 @@ impl ReadyNearCityCars {
     }
 }
 pub(crate) fn glazing_spans(instances:Range<u32>,own:Option<u32>)->[Range<u32>;2]{own.filter(|n|instances.contains(n)).map_or([instances.clone(),0..0],|n|[instances.start..n,n+1..instances.end])}
-fn pipelines(
+// Modules and layouts are set up on the owner. Compile both pairs on
+// the same bounded queue, with one shadow cache per lighting layout.
+fn fleet<T: wgpu::WasmNotSendSync, F: Fn(usize) -> T + wgpu::WasmNotSync>(
     r: &Renderer,
+    legacy: F,
+    scene: Option<F>,
+) -> ([T; 2], Option<[T; 2]>, Vec<impl Future<Output = Result<()>> + use<T, F>>) {
+    use crate::antialiasing::street_variants;
+    if let Some(scene) = scene {
+        let ([a, b, c, d], checks) = street_variants::prepare(
+            r,
+            |i| if i < 2 { legacy(i) } else { scene(i - 2) },
+            street_variants::pop,
+        );
+        ([a, b], Some([c, d]), checks)
+    } else {
+        let (passes, checks) = street_variants::prepare(r, legacy, street_variants::pop);
+        (passes, None, checks)
+    }
+}
+
+fn pipelines<'a>(
+    r: &'a Renderer,
     code: String,
     pose: &wgpu::BindGroupLayout,
     material: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> ([crate::sun_shadows::Pipeline; 2], Vec<impl Future<Output = Result<()>> + use<>>) {
+) -> impl Fn(usize) -> crate::sun_shadows::Pipeline + use<'a> {
     let mut groups = vec![Some(&r.camera_layout), Some(pose), Some(material)];
     if let Some(s) = shared {
         groups.push(Some(s));
@@ -953,9 +974,9 @@ fn pipelines(
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    use crate::antialiasing::street_variants;
+    let scene = shared.is_some();
     let body_depth = std::sync::OnceLock::new();
-    street_variants::prepare(r, |slot| {
+    move |slot| {
         let glass = slot == 1;
         crate::sun_shadows::Pipeline::vehicle(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),
@@ -971,7 +992,7 @@ fn pipelines(
                     entry_point: Some(if glass { "fs_glazing" } else { "fs_opaque" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: if shared.is_some() {
+                        format: if scene {
                             SCENE_FORMAT
                         } else {
                             r.format
@@ -998,7 +1019,7 @@ fn pipelines(
                 multiview_mask: None,
                 cache: None,
             }, Some(&body_depth))
-    }, street_variants::pop)
+    }
 }
 impl Renderer {
     pub fn take_retiring_city_motion(&mut self) -> Option<MotionHistory> {
@@ -1195,20 +1216,13 @@ impl Renderer {
                     .clone(),
             })
             .collect();
-        let (legacy, legacy_workers) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
-        let (source, source_workers) = if let Some(code) = source_code {
-            let (bank, workers) = pipelines(
-                self,
-                code,
-                &pose_layout,
-                &material_layout,
-                shared,
-                scene.as_ref().unwrap().samples,
-            );
-            (Some(bank), workers)
-        } else {
-            (None, Vec::new())
-        };
+        let (legacy, source, body_workers) = fleet(
+            self,
+            pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1),
+            source_code.map(|code| pipelines(
+                self, code, &pose_layout, &material_layout, shared, scene.as_ref().unwrap().samples,
+            )),
+        );
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -1217,7 +1231,7 @@ impl Renderer {
             "Source complete traffic bank acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
-        for checked in [legacy_workers, source_workers].into_iter().flatten() {
+        for checked in body_workers {
             checked.await?;
         }
         if let Some(e) = validation.or(oom) {
@@ -1541,6 +1555,37 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires DX12"]
+    fn dx12_fleet_keeps_shadow_and_samples_local_to_each_pair() {
+        use crate::test_device::{dx12, ready};
+        let r = dx12();
+        let validation = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = r.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None, entries: &[],
+        });
+        let make = |scene: bool| super::pipelines(
+            &r,
+            "@vertex fn vs_main(@location(0) p:vec3<f32>)->@builtin(position) vec4<f32>{return vec4(p,1.);}
+             @fragment fn fs_opaque()->@location(0) vec4<f32>{return vec4(1.);}
+             @fragment fn fs_glazing()->@location(0) vec4<f32>{return vec4(0.5);}".into(),
+            &layout, &layout, scene.then_some(&layout), if scene { 4 } else { 1 },
+        );
+        for enabled in [false, true] {
+            let (legacy, scene, checks) = super::fleet(&r, make(false), enabled.then(|| make(true)));
+            for check in checks { ready(check).unwrap(); }
+            assert_eq!(legacy[0].depth_ref(), legacy[1].depth_ref());
+            assert!(legacy.iter().all(|p| p.aa().samples() == 1));
+            assert_eq!(scene.is_some(), enabled);
+            if let Some(pair) = scene {
+                assert!(pair.iter().all(|p| p.aa().samples() == 4));
+                assert_eq!(pair[0].depth_ref(), pair[1].depth_ref());
+                assert_ne!(pair[0].depth_ref(), legacy[0].depth_ref());
+            }
+        }
+        assert!(ready(validation.pop()).is_none());
+    }
 
     #[test]
     fn preflight_reads_history_only_between_the_two_strict_lod_edges() {

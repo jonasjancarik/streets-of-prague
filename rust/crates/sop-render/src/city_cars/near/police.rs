@@ -528,28 +528,21 @@ impl Renderer {
                     .clone(),
             })
             .collect();
-        let (legacy_beacons, mut beacon_workers)=beacons::pipelines(self,legacy_beacon_code,beacon_layout.as_ref().unwrap_or(&pose_layout),&material_layout,None,1);
-        let source_beacons = source_beacon_code.map(|code| {
-            let (lamps, checks) = beacons::pipelines(self, code,
-                beacon_layout.as_ref().unwrap_or(&pose_layout), &material_layout,
-                shared, scene.as_ref().unwrap().samples);
-            beacon_workers.extend(checks);
-            lamps
-        });
-        let (legacy, legacy_workers) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
-        let (source, source_workers) = if let Some(code) = source_code {
-            let (bank, workers) = pipelines(
-                self,
-                code,
-                &pose_layout,
-                &material_layout,
-                shared,
-                scene.as_ref().unwrap().samples,
-            );
-            (Some(bank), workers)
-        } else {
-            (None, Vec::new())
-        };
+        let lamps = beacon_layout.as_ref().unwrap_or(&pose_layout);
+        let (legacy_beacons, source_beacons, beacon_workers) = fleet(
+            self,
+            beacons::pipelines(self, legacy_beacon_code, lamps, &material_layout, None, 1),
+            source_beacon_code.map(|code| beacons::pipelines(
+                self, code, lamps, &material_layout, shared, scene.as_ref().unwrap().samples,
+            )),
+        );
+        let (legacy, source, body_workers) = fleet(
+            self,
+            pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1),
+            source_code.map(|code| pipelines(
+                self, code, &pose_layout, &material_layout, shared, scene.as_ref().unwrap().samples,
+            )),
+        );
         let validation = validation.pop();
         let oom = oom.pop();
         self.wait_source_preparation().await?;
@@ -558,7 +551,7 @@ impl Renderer {
         for checked in beacon_workers {
             checked.await?;
         }
-        for checked in [legacy_workers, source_workers].into_iter().flatten() {
+        for checked in body_workers {
             checked.await?;
         }
         if let Some(e) = validation.or(oom) {
