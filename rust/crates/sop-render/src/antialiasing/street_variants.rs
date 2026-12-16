@@ -63,18 +63,35 @@ pub(crate) fn prepare<const N: usize, T: Send + Sync, E: Send>(
     prepare_on(&renderer.adapter, &renderer.device, build, pop)
 }
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn lanes(adapter: &wgpu::Adapter) -> usize {
+    if adapter.get_info().backend == wgpu::Backend::Dx12 {
+        std::thread::available_parallelism().map_or(1, |n| n.get() / 2).min(LANES)
+    } else {
+        1
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pair<A, B: Send>(main: impl FnOnce() -> A, other: impl Fn() -> B + Sync) -> (A,B) {
+    std::thread::scope(|scope| {
+        let job=std::thread::Builder::new().name("sop-landmarks".into()).spawn_scoped(scope,&other);
+        let a=main();
+        let b=match job {
+            Ok(j)=>j.join().unwrap_or_else(|p|std::panic::resume_unwind(p)),
+            Err(_)=>other(),
+        };
+        (a,b)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn prepare_on<const N: usize, T: Send + Sync, E: Send>(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    let lanes = if adapter.get_info().backend == wgpu::Backend::Dx12 {
-        std::thread::available_parallelism().map_or(1, |n| n.get() / 2)
-    } else {
-        1
-    };
-    split(lanes, build, |run| {
+    split(lanes(adapter), build, |run| {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
         run();
@@ -120,6 +137,15 @@ pub(crate) fn pop(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn paired_materials_preserve_independent_results_and_order() {
+        for failed in [0,1,2,3] {
+            let run=|bit|if failed&bit==0 {Ok(bit)} else {Err(bit)};
+            let (a,b)=super::pair(||run(1),||run(2));
+            assert_eq!((a,b),(run(1),run(2)));
+        }
+    }
+
     #[test]
     fn exact_slot_order_once_with_or_without_worker() {
         use std::sync::atomic::{AtomicUsize, Ordering};

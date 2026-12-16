@@ -34,7 +34,7 @@ pub const PIPELINE_CPU_DELTA: usize =
 /// one descriptor per possible installed slot before any kit is constructed.
 pub const PIPELINE_RECIPE_CPU_BYTES: usize = PIPELINE_CPU_DELTA + pipeline::RECIPE_ALLOCATION_BYTES;
 // Charge every native compiler lane and two fixed slot
-// buffers. All families run sequentially, with at most 24 single slots
+// buffers. Two two-slot families may share the same four lanes. At most 24 single slots
 // or eight pairs. The browser continues to build on one owner.
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) const STREET_SCRATCH: usize = (street_variants::LANES-1) * pipeline::SCRATCH_BYTES

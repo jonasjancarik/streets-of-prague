@@ -12,6 +12,7 @@ pub async fn prepare(
     location: &str,
     samples: u32,
     pending: Option<Result<Arc<Prepared>>>,
+    landmark_result: &mut Option<Result<()>>,
 ) -> Result<()> {
     if source.is_none() {
         *source = Some(match pending {
@@ -19,12 +20,11 @@ pub async fn prepare(
             None => crate::native_materials::pavement(&Assets::new(location)?, None).await?,
         });
     }
-    renderer
-        .prepare_native_pavement(
-            source.as_deref().context("pavement source absent")?,
-            samples,
-        )
-        .await
+    let (pavement,landmarks)=renderer.prepare_pavement_and_landmarks(
+        source.as_deref().context("pavement source absent")?,samples,
+    ).await;
+    *landmark_result=Some(landmarks);
+    pavement
 }
 impl App {
     pub(super) fn pavement_status(&self) -> serde_json::Value {

@@ -114,15 +114,52 @@ pub(crate) fn layout_entries()->[wgpu::BindGroupLayoutEntry;8]{
     [entries[0],entries[1],entries[2],entries[3],entries[4],far,relief,sampler]
 }
 impl crate::Renderer {
+    // Each family has two independent variants. On DX12 we can fill the
+    // existing four compiler lanes without overlapping two texture uploads.
+    // Landmarks own only a layout, a 16-byte uniform and a sampler here.
+    #[cfg(not(target_arch="wasm32"))]
+    pub async fn prepare_pavement_and_landmarks(
+        &mut self, source:&assets::Prepared,samples:u32,
+    )->(Result<()>,Result<()>) {
+        use crate::antialiasing::street_variants;
+        if street_variants::lanes(&self.adapter)<4 {
+            return (self.prepare_native_pavement(source,samples).await,
+                self.prepare_native_landmarks(samples).await);
+        }
+        if let Err(error)=self.ensure_ground_mirror().await {
+            return (Err(error),self.prepare_native_landmarks(samples).await);
+        }
+        let (pavement,landmarks)={
+            let renderer=&*self;
+            let (pavement,landmarks)=street_variants::pair(
+                ||renderer.compile_pavement(source,samples),
+                ||renderer.compile_landmarks(samples),
+            );
+            // Scopes were popped on the creating threads. Wait and publish
+            // independently on the renderer owner, even after a sibling failure.
+            let pavement=match pavement {Ok(wait)=>wait.await,Err(e)=>Err(e)};
+            let landmarks=match landmarks {Ok(wait)=>wait.await,Err(e)=>Err(e)};
+            (pavement,landmarks)
+        };
+        (pavement.and_then(|ready|self.install_pavement(ready)),
+         landmarks.and_then(|ready|self.install_landmarks(ready)))
+    }
+
     pub async fn prepare_native_pavement(
         &mut self,
         source: &assets::Prepared,
         samples: u32,
     ) -> Result<()> {
-        crate::source_shaders::require_world_extension(&self.device)?;
-        let generation = self.next_source_generation()?;
-        ensure!(self.native_pavement.is_none(), "pavement already prepared");
         self.ensure_ground_mirror().await?;
+        let ready=self.compile_pavement(source,samples)?.await?;
+        self.install_pavement(ready)
+    }
+
+    pub(crate) fn compile_pavement(&self,source:&assets::Prepared,samples:u32)
+        ->Result<impl Future<Output=Result<Ready>> + '_> {
+        crate::source_shaders::require_world_extension(&self.device)?;
+        self.next_source_generation()?;
+        ensure!(self.native_pavement.is_none(), "pavement already prepared");
         let shared = self
             .shared_atmosphere
             .as_ref()
@@ -326,24 +363,32 @@ impl crate::Renderer {
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
-        crate::gpu_ready::wait(&self.device, &self.queue, submission, &self.device_loss, &self.lighting_owner, Duration::from_secs(30), "bounded native_pavement resource preparation").await?;
-        let validation = validation.await;
-        let oom = oom.await;
-        for errors in worker { errors.await?; }
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
-        ensure!(
-            validation.is_none() && oom.is_none(),
-            "pavement prepare {validation:?} {oom:?}"
-        );
-        self.native_pavement = Some(Ready {
-            owner: self.lighting_owner.clone(),
-            shared: shared.token.clone(),
-            samples,
-            pipeline,
-            bind,layout,
-            _textures: [scan, far, relief],
-        });
+        Ok(async move {
+            crate::gpu_ready::wait(&self.device, &self.queue, submission, &self.device_loss, &self.lighting_owner, Duration::from_secs(30), "bounded native_pavement resource preparation").await?;
+            let validation = validation.await;
+            let oom = oom.await;
+            for errors in worker { errors.await?; }
+            self.device_loss
+                .poll_and_check(&self.device, &self.lighting_owner)?;
+            ensure!(
+                validation.is_none() && oom.is_none(),
+                "pavement prepare {validation:?} {oom:?}"
+            );
+            Ok(Ready {
+                owner: self.lighting_owner.clone(),
+                shared: shared.token.clone(),
+                samples,
+                pipeline,
+                bind,layout,
+                _textures: [scan, far, relief],
+            })
+        })
+    }
+
+    pub(crate) fn install_pavement(&mut self,ready:Ready)->Result<()> {
+        self.poll_device_loss()?;
+        let generation=self.next_source_generation()?;
+        self.native_pavement=Some(ready);
         self.source_generation = generation;
         Ok(())
     }

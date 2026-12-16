@@ -199,9 +199,15 @@ impl Ready {
 }
 impl crate::Renderer {
     pub async fn prepare_native_landmarks(&mut self, samples: u32) -> Result<()> {
+        let ready=self.compile_landmarks(samples)?.await?;
+        self.install_landmarks(ready)
+    }
+
+    pub(crate) fn compile_landmarks(&self,samples:u32)
+        ->Result<impl Future<Output=Result<Ready>> + '_> {
         ensure!(self.device.limits().max_uniform_buffers_per_shader_stage>=8,"landmark shared roof flag uniform limit");
         crate::source_shaders::require_world_extension(&self.device)?;
-        let generation = self.next_source_generation()?;
+        self.next_source_generation()?;
         ensure!(
             self.native_landmarks.is_none() && [1, 2, 4, 8].contains(&samples),
             "landmark pipeline initial preparation"
@@ -365,29 +371,37 @@ impl crate::Renderer {
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
-        let polled = self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::from_secs(30)),
-        });
-        let validation = validation.await;
-        let oom = oom.await;
-        polled?;
-        for errors in workers { errors.await?; }
+        Ok(async move {
+            let polled = self.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(Duration::from_secs(30)),
+            });
+            let validation = validation.await;
+            let oom = oom.await;
+            polled?;
+            for errors in workers { errors.await?; }
+            self.poll_device_loss()?;
+            ensure!(
+                validation.is_none() && oom.is_none(),
+                "landmark pipeline prepare {validation:?} {oom:?}"
+            );
+            Ok(Ready {
+                owner: self.lighting_owner.clone(),
+                shared: shared.token.clone(),
+                samples,
+                pipeline,
+                double_pipeline,
+                layout,
+                cut,
+                sampler,
+            })
+        })
+    }
+
+    pub(crate) fn install_landmarks(&mut self,ready:Ready)->Result<()> {
         self.poll_device_loss()?;
-        ensure!(
-            validation.is_none() && oom.is_none(),
-            "landmark pipeline prepare {validation:?} {oom:?}"
-        );
-        self.native_landmarks = Some(Ready {
-            owner: self.lighting_owner.clone(),
-            shared: shared.token.clone(),
-            samples,
-            pipeline,
-            double_pipeline,
-            layout,
-            cut,
-            sampler,
-        });
+        let generation=self.next_source_generation()?;
+        self.native_landmarks=Some(ready);
         self.source_generation = generation;
         Ok(())
     }

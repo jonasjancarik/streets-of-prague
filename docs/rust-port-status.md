@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R728 Share four DX12 compiler lanes across pavement and landmarks (16 Dec 2026)
+
+R717 spent 2,645 ms High and 1,545 ms Auto in the full ground materials stage. Overlap the two pavement and two landmark variants on DX12 when the existing four lanes are available. Landmark setup has no texture upload. Scope checks return to one renderer owner before independent installation and generation advancement. Smaller hosts keep serial compilation. Passage preparation now follows the pair when pavement assets are ready. No asset, shader, sample or draw reductions.
+
+15 renderer checks passed including independent failure combinations and coherent shaders. Strict native and shared web lint passed. New DX12 launch, recovery and before/after timing pending. No timing improvement claimed.
+
 ## R727 Keep passenger controls visible past nearby boarding offers (16 Dec 2026)
 
 The native HUD could present a boat, ferry or funicular through a hidden walker during another ride. Gate nearby offers with existing on-foot boarding eligibility, handoff and earlier bus and helicopter actions. Follow native interaction order for overlapping offers. An available funicular now precedes closed hours as in main.ts. This changes presentation only. The inherited downhill middle stop behavior is unchanged.
