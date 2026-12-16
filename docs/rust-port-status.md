@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R727 Keep passenger controls visible past nearby boarding offers (16 Dec 2026)
+
+The native HUD could present a boat, ferry or funicular through a hidden walker during another ride. Gate nearby offers with existing on-foot boarding eligibility, handoff and earlier bus and helicopter actions. Follow native interaction order for overlapping offers. An available funicular now precedes closed hours as in main.ts. This changes presentation only. The inherited downhill middle stop behavior is unchanged.
+
+Windows reads the submitted ferry, funicular, pedal boat and aircraft actions, including service hours, landing, failure and exit changes, without repeating speed, altitude or fare countdowns. Strict native lint and 91 focused tests passed. Overlapping offers, both viewing heights and live desktop speech remain unverified.
+
 ## R726 Announce live bus and tram boards, stops and cab actions on Windows (16 Dec 2026)
 
 Windows readers now receive the submitted compact or expanded board with live and scheduled rows, boarding action, passenger destination and next stop, PID choices, cab door and selected turn changes. The host excludes unrelated district and job rows and leaves inspection decisions to the fare reader. Waiting multipliers, travel speeds, approaching distances, boarding counts and fare timers do not restart speech.

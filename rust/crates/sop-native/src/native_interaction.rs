@@ -23,6 +23,38 @@ pub(super) fn street_level(game: &crate::Game) -> bool {
     game.walker.flight.is_none() && game.walker_support.level != Some(sop_core::support::ROOFTOP)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Offer {
+    Boat,
+    Funicular,
+    Ferry,
+}
+
+// Proximity is only an offer on foot. Do not query another platform
+// through the hidden walking actor during a ride or a boarding handoff.
+pub(super) fn nearby_offer(
+    eligible: bool,
+    boat: impl FnOnce() -> bool,
+    cabin: impl FnOnce() -> bool,
+    ferry: impl FnOnce() -> bool,
+) -> Option<Offer> {
+    if !eligible { None }
+    else if boat() { Some(Offer::Boat) }
+    else if cabin() { Some(Offer::Funicular) }
+    else if ferry() { Some(Offer::Ferry) }
+    else { None }
+}
+
+#[test]
+fn active_seats_skip_shore_queries_and_eligible_offers_follow_interaction_order() {
+    use Offer::*;
+    assert_eq!(nearby_offer(false,|| panic!(),|| panic!(),|| panic!()),None);
+    assert_eq!(nearby_offer(true,|| true,|| panic!(),|| panic!()),Some(Boat));
+    assert_eq!(nearby_offer(true,|| false,|| true,|| panic!()),Some(Funicular));
+    assert_eq!(nearby_offer(true,|| false,|| false,|| true),Some(Ferry));
+    assert_eq!(nearby_offer(true,|| false,|| false,|| false),None);
+}
+
 fn on_foot<E>(
     roof: bool,
     airborne: bool,

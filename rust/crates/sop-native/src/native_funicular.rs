@@ -254,7 +254,7 @@ impl State {
     }
     pub fn rows(&mut self, point: [f64; 2], balance: f64, hud: crate::native_passenger_hud::PassengerHud) -> Option<&[String]> {
         use std::fmt::Write;
-        let id = self.owner.rider.or_else(|| self.boardable(point, true))?;
+        let id = self.owner.rider.or_else(|| self.boardable(point, false)).or_else(|| self.boardable(point, true))?;
         let p = self.prepared.as_ref()?;
         let car = &p.cars[id];
         let line = &p.metadata.lines[car.line];

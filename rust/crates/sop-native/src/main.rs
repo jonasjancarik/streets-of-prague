@@ -9975,7 +9975,6 @@ impl App {
         let board = (page_sign.is_some() || tram_board).then_some((tram_board, self.tram_service.wait_scale));
         let mut touch_tram=false;
         let mut touch_bus=false;
-        let boat_near=!g.driving&&native_interaction::street_level(g)&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some());
         let door = if let Some(parcel) = parcel_prompt.filter(|_| boarding && board.is_some()) {
             self.boarding_hint.clear();
             parcel.write_action(&mut self.boarding_hint, passenger_hud.lang, passenger_hud.pad, passenger_hud.touch);
@@ -10001,6 +10000,13 @@ impl App {
         // Keep the live door queries above for the touch action. On touch
         // the timetable itself owns the accelerated wait status.
         let door = (door.is_some() && !touch_hints).then_some(self.boarding_hint.as_str());
+        let nearby=native_interaction::nearby_offer(
+            boarding && !handoff && !touch_bus && !matches!(foot_prompt,Some(native_game_hud::FootPrompt::Helicopter)),
+            || self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some()),
+            || self.funicular.boardable([g.walker.x,g.walker.y],true).is_some(),
+            || self.ferries.near([g.walker.x,g.walker.y],true).is_some(),
+        );
+        let boat_near=nearby==Some(native_interaction::Offer::Boat);
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
@@ -10127,21 +10133,33 @@ impl App {
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
-                };}
+                };
+                #[cfg(windows)]
+                if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,true);}}
         } else if self.boats.active()||boat_near{if let Some(rows)=self.boats.rows(&world,g,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
-                };}
-        } else if self.ferries.active()||(!g.driving&&native_interaction::street_level(g)&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
+                };
+                #[cfg(windows)]
+                if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,false);}}
+        } else if self.ferries.active()||nearby==Some(native_interaction::Offer::Ferry){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
-                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Ferry,passenger_hud.decision.is_some());}
-        } else if self.funicular.active()||(!g.driving&&native_interaction::street_level(g)&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Ferry,passenger_hud.decision.is_some());
+                #[cfg(windows)]
+                if listening && passenger_hud.decision.is_none(){
+                    spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Ferry,false);
+                }}
+        } else if self.funicular.active()||nearby==Some(native_interaction::Offer::Funicular){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
-                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Funicular,passenger_hud.decision.is_some());}
+                fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Funicular,passenger_hud.decision.is_some());
+                #[cfg(windows)]
+                if listening && passenger_hud.decision.is_none(){
+                    spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Funicular,false);
+                }}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
             let driven=self.player_vehicle.city_id().filter(|_|g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car)).map(|id|(id,g.car.forward().abs(),self.stop_waiting.driven_doors_open(id)));
             let mission=if driven.is_some() {
