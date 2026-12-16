@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R832 Restore the saved Custom graphics recipe on cross-preset edits (16 Dec 2026)
+
+Integrated Source setCustom transitions for graphics chips when editing a stored Custom recipe from a preset or Auto and full quality resources are available. Stage the combined scene, post, population and streaming changes under one retained picture. Preserve the initiating row through cancellation or refusal. Water, reflections and streaming limits remain independent. Native and wasm strict checks passed and native/app tests compiled with inherited warnings. Verify device recovery, pending inputs and cancellation under real memory pressure before accepting transitions.
+
 ## R831 Expose all six Source close model budgets in native graphics settings (16 Dec 2026)
 
 The native Quality page now edits Custom.street independently of view distance and ground spacing. Bilingual selection includes Furthest with 48 avatars and 54 facade walls. Reuses the manual quality preparation, cancellation and recovery path. Writes the Custom object only on acceptance and retains opaque preferences. Native and wasm strict checks and native/app test compilation passed with inherited test warnings. Browser controls unchanged. Verify tier transitions, live draw budgets, overhead, cancellation, reload and device loss. Other Custom edits can still refuse when a previous Custom recipe needs multiple owners.

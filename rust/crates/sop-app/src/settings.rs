@@ -165,6 +165,38 @@ pub enum Edit {
     StreetDetail(bool),
     Above(bool),
 }
+#[cfg(not(target_arch="wasm32"))]
+impl Edit {
+    /// Source setCustom first reopens the entire saved Custom object. The
+    /// host uses this recipe when changes span more than one live owner.
+    pub fn custom_candidate(self, current: &crate::persistence::graphics::GraphicsPrefs)
+        -> Result<crate::persistence::graphics::GraphicsPrefs, &'static str> {
+        use crate::persistence::graphics::CustomEdit;
+        Ok(match self {
+            Self::Glow(on) => current.with_custom(CustomEdit { post:Some(on), ao:None }),
+            Self::Ambient(ao) if ao <= 3 => current.with_custom(CustomEdit { post:None, ao:Some(ao) }),
+            Self::Shadows(s) => current.with_shadow(s),
+            Self::GroundFine(fine) if GROUND_FINE_CHIPS.contains(&fine) => current.with_ground_fine(fine),
+            Self::StreetModels(i) => current.with_street_models(i)?,
+            Self::StreetDistance(i) => current.with_view_distance(i)?,
+            Self::Roof(s) => current.with_roof(s),
+            Self::Canopy(on) => current.with_canopy(on),
+            Self::LightFx(on) => current.with_light_fx(on),
+            Self::Filtering(i) => current.with_filtering(i)?,
+            Self::Sharpness(i) => current.with_sharpness(i)?,
+            Self::Samples(n) => current.with_samples(n)?,
+            Self::PeopleShadows(simple) => current.with_people_shadows(simple),
+            Self::Probe(on) => current.with_probe(on),
+            Self::Textures(half) => current.with_textures(half),
+            Self::Population(edit) => current.with_population(edit)?,
+            Self::Look(on) => current.with_look(on),
+            Self::CloseRelief(on) => current.with_close_relief(on),
+            Self::StreetDetail(on) => current.with_street_detail(on),
+            Self::Above(on) => current.with_above(on),
+            _ => return Err("not a Source Custom graphics edit"),
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Ignored,
@@ -874,7 +906,8 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
         Row::Quality if s.supports.manual_quality=>"LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES",
         Row::ManualQuality|Row::StreetModels if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
-        Row::ManualQuality|Row::StreetModels if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::StreetModels if g.refused==Some(selected)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::StreetModels=>custom,
         Row::ManualQuality if s.supports.automatic_quality=>"AUTO USES ACTUAL FRAMES - TEXTURES NEXT START",
         Row::ManualQuality=>"MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING",

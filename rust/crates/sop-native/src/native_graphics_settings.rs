@@ -241,6 +241,19 @@ impl App {
         if self.manual_quality_pending(){return None;}
         if self.probe_request.pending(){return if matches!(edit,Edit::Probe(false)){self.graphics_car_probe(false)}else{None};}
         if self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(){return None;}
+        // Reopening a saved Custom profile may also change shadows, population,
+        // streaming and the canvas. Stage that union under one accepted picture.
+        // Water, reflections and the native memory cap have independent keys.
+        let current = self.audio_preferences.graphics();
+        if current.choice != sop_app::persistence::graphics::Choice::Custom
+            && (current.custom().is_some() || current.choice == sop_app::persistence::graphics::Choice::Auto)
+            && !matches!(edit, Edit::Water(_) | Edit::Reflections(_) | Edit::StreamingMemory(_)
+                | Edit::View(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_)
+                | Edit::Minimap(_) | Edit::Tunnels(_))
+            && self.manual_quality_available()
+        {
+            return self.graphics_custom_recipe(edit);
+        }
         match edit {
             Edit::Glow(on) => self.graphics_custom(
                 Row::Glow,
@@ -271,7 +284,7 @@ impl App {
                     Some(self.audio_preferences.set_streaming_memory(chip))
                 }else{None}
             }
-            Edit::StreetModels(chip)=>self.graphics_street_models(chip),
+            Edit::StreetModels(_)=>self.graphics_custom_recipe(edit),
             Edit::StreetDistance(chip)=>self.graphics_street_distance(chip),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::Above(on)=>self.graphics_above(on),

@@ -14,7 +14,7 @@ use probe_anchor::ProbeAnchor;
 pub(super) struct State { pub(super) request:Option<Request>, shortcut:Option<Choice>, device_failed:bool }
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("ManualQuality").field("pending",&self.request.is_some()).finish()}}
 pub(super) struct Request {
-    prefs:GraphicsPrefs, write_custom:bool, inputs:Effective, previous:Option<Spacing>, clutter:bool,
+    prefs:GraphicsPrefs, write_custom:bool, row:Row, inputs:Effective, previous:Option<Spacing>, clutter:bool,
     epoch:u32, generation:u64, pub(super) display:RetainedSourceDisplay,
     boundary:ManualBoundary, probe_anchor:Option<ProbeAnchor>,
     rollback:bool, cancel:bool, resume:bool, _cpu:TemporaryCpu,
@@ -175,10 +175,11 @@ impl App {
     pub(crate) fn graphics_manual_quality(&mut self,choice:Choice)->Option<Persistence>{
         self.request_quality(choice,None)
     }
-    pub(super) fn graphics_street_models(&mut self,chip:u8)->Option<Persistence>{
-        self.request_quality(Choice::Custom,Some(chip))
+    pub(super) fn graphics_custom_recipe(&mut self,edit:Edit)->Option<Persistence>{
+        self.request_quality(Choice::Custom,Some(edit))
     }
-    fn request_quality(&mut self,choice:Choice,models:Option<u8>)->Option<Persistence>{
+    fn request_quality(&mut self,choice:Choice,edit:Option<Edit>)->Option<Persistence>{
+        let row=if edit.is_some(){self.settings_panel.selected()}else{Row::Quality};
         let candidate=(||->Result<Request>{
             ensure!(!self.manual_quality_pending()&&self.manual_quality_available(),"actual manual Quality owners are busy or unavailable");
             ensure!(choice!=Choice::Auto,"Source Auto performance stepping is not connected");
@@ -187,8 +188,8 @@ impl App {
             let stream=self.streaming.as_ref().context("manual Quality Source Cache absent")?;
             let cpu=stream.cache.reserve_temporary_cpu(REQUEST_BYTES).context("complete manual Quality request CPU credit")?;
             let current=self.audio_preferences.graphics();
-            let prefs=match models {
-                Some(chip)=>current.with_street_models(chip),
+            let prefs=match edit {
+                Some(edit)=>edit.custom_candidate(current),
                 None=>current.with_manual_choice(choice),
             }.map_err(anyhow::Error::msg)?;
             let inputs=prefs.effective().map_err(anyhow::Error::msg)?;
@@ -203,7 +204,7 @@ impl App {
             self.preflight_manual_population(inputs)?;
             // Validate adapters/formats before any world descriptor changes.
             gpu.renderer.manual_quality_invoice(self.manual_quality_gpu_request(inputs)?)?;
-            Ok(Request{prefs,write_custom:models.is_some(),inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
+            Ok(Request{prefs,write_custom:edit.is_some(),row,inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
                 boundary:ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},
                 probe_anchor,display,rollback:false,cancel:false,resume:false,_cpu:cpu})
         })();
@@ -220,16 +221,16 @@ impl App {
                 match same{
                     Ok(true)=>{let crowd=self.preflight_manual_population(r.inputs).expect("same exclusive preflight boundary");
                         return Some(self.publish_manual_quality_scalars(r.prefs,r.write_custom,r.inputs,crowd));},
-                    Ok(false)=>{},Err(e)=>{self.graphics_settings.refuse(Row::Quality,&e);return None;}
+                    Ok(false)=>{},Err(e)=>{self.graphics_settings.refuse(row,&e);return None;}
                 }
                 let spacing=sop_app::ground_controls::from_effective(&r.inputs).expect("validated ground").spacing();
                 let stream=self.streaming.as_mut().unwrap();
-                if let Err(e)=stream.set_ground_spacing((r.prefs.choice==Choice::Custom||spacing!=Spacing::default()).then_some(spacing)){self.graphics_settings.refuse(Row::Quality,&e);return None;}
+                if let Err(e)=stream.set_ground_spacing((r.prefs.choice==Choice::Custom||spacing!=Spacing::default()).then_some(spacing)){self.graphics_settings.refuse(row,&e);return None;}
                 stream.set_roof_clutter(r.inputs.clutter);
                 self.graphics_settings.manual.request=Some(r);self.graphics_settings.preparing();
                 self.sync_view_distance();self.sync_car_probe_interest();
             }
-            Err(e)=>self.graphics_settings.refuse(Row::Quality,&e),
+            Err(e)=>self.graphics_settings.refuse(row,&e),
         }
         None
     }
@@ -273,11 +274,12 @@ impl App {
     }
     pub(crate) fn poll_manual_quality(&mut self){
         let Some(mut r)=self.graphics_settings.manual.request.take()else{return;};
+        let row=r.row;
         let launch = self.start.screen.graphics_pending() && self.start_quality_boundary();
         if r.epoch!=self.scene_epoch||r.generation!=self.generation||(self.graphics_settings.manual.shortcut.is_none()&&!self.settings_panel.is_open()&&!launch){r.cancel=true;}
         let Some(stream)=self.streaming.as_mut()else{return;};
         if !r.rollback&&(r.cancel||stream.ground_spacing_failed().is_some()){
-            if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(Row::Quality,&anyhow::anyhow!("{error}"));}
+            if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(row,&anyhow::anyhow!("{error}"));}
             let _=stream.set_ground_spacing(r.previous);stream.set_roof_clutter(r.clutter);r.rollback=true;
         }
         if !self.gpu.as_ref().is_some_and(|g|stream.manual_quality_pages_ready(&g.renderer)){self.graphics_settings.manual.request=Some(r);return;}
@@ -285,13 +287,13 @@ impl App {
             let resume=r.resume;
             self.graphics_settings.manual.request=Some(r);
             match self.prepare_manual_standing_picture(*self.graphics_settings.inputs()){
-                Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.graphics_settings.refuse(Row::Quality,&error);self.recover_failed_graphics_candidate();return;}
+                Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.graphics_settings.refuse(row,&error);self.recover_failed_graphics_candidate();return;}
             }
             self.graphics_settings.manual.request=None;
             self.sync_view_distance();self.sync_car_probe_interest();
             if let(Some(window),Some(gpu),Some(stream))=(&self.window,&mut self.gpu,&self.streaming)
                 &&let Err(e)=gpu.resize(window.inner_size(),&self.runtime,Some(&stream.cache),window.scale_factor()){
-                self.graphics_settings.refuse(Row::Quality,&e);
+                self.graphics_settings.refuse(row,&e);
             }
             if resume&&!self.settings_panel.is_open(){self.game.paused=false;}
             return;
@@ -300,7 +302,7 @@ impl App {
         self.graphics_settings.manual.request=Some(r);
         let outcome=self.try_publish_manual_quality();
         if let Err(e)=outcome{
-            self.graphics_settings.refuse(Row::Quality,&e);
+            self.graphics_settings.refuse(row,&e);
             self.graphics_settings.manual.cancel();
             self.recover_failed_graphics_candidate();
         }

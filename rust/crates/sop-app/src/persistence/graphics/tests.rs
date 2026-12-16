@@ -688,3 +688,22 @@ fn street_model_candidates_preserve_custom_fields_and_commit_only_after_acceptan
         assert_eq!(json["future"],23);
     }
 }
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+fn editing_a_preset_restores_the_stored_custom_union_before_changing_one_chip() {
+    use crate::settings::Edit;
+    let mut storage=store(&[("graphics","low"),("graphicsCustom",r#"{"street":"max","view":700,"post":true,"traffic":1.5,"future":23}"#)]);
+    let mut prefs=GraphicsPrefs::load(&storage);
+    let custom=prefs.with_manual_choice(Choice::Custom).unwrap().effective().unwrap();
+    let candidate=Edit::Glow(false).custom_candidate(&prefs).unwrap();
+    assert_eq!(candidate.effective().unwrap(),Effective{post:false,..custom});
+    assert_eq!(prefs.choice,Choice::Low);
+    assert!(storage.log.is_empty());
+    assert!(Edit::Ambient(4).custom_candidate(&prefs).is_err());
+    assert!(Edit::Water(false).custom_candidate(&prefs).is_err());
+    assert_eq!(prefs.accept_custom_candidate(candidate,&mut storage),PersistenceOutcome::Stored);
+    let loaded=GraphicsPrefs::load(&storage);
+    assert_eq!(loaded.effective().unwrap(),Effective{post:false,..custom});
+    assert!(loaded.custom().unwrap().contains("\"future\":23"));
+}
