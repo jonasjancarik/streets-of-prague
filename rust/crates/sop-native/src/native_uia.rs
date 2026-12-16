@@ -342,6 +342,11 @@ impl Live {
             notify(link, "sop.panel", message);
         }
     }
+    pub(super) fn start_choices(&mut self,rows:&[String],choices:std::ops::Range<usize>){
+        if let Some(link)=&self.link && let Some(message)=self.reader.start_choices(rows,choices){
+            notify(link,"sop.panel",message);
+        }
+    }
     pub(super) fn panel(
         &mut self,
         panel: crate::native_pointer::Panel,

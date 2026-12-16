@@ -10511,6 +10511,9 @@ impl App {
                 self.live_status.photo(&self.photo,visible);
             } else if plain && !self.navigation_map.active() && (self.metro_trip.active() || fare_card.is_some() || spoken_ride.is_some()) {
                 self.live_status.transit(&self.metro_trip,fare_card,spoken_ride,gpu.renderer.hud_lines().unwrap_or_default());
+            } else if pointer_panel==native_pointer::Panel::Start && pointer_layout.is_some()
+                && let Some(choices)=self.start.screen.choice_rows(){
+                self.live_status.start_choices(visible,choices);
             } else if !spoken_taxi {
                 let panel=if pointer_panel==native_pointer::Panel::Taxi {native_pointer::Panel::None} else {pointer_panel};
                 self.live_status.panel(panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());

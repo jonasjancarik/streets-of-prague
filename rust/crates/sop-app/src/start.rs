@@ -22,8 +22,9 @@ pub const ROWS: usize = 22;
 pub const WIDTH: usize = 48;
 /// Widest Source label shown here: Czech "Roční období" (12).
 const LABEL: usize = 13;
-const MAX_ITEMS: usize = 11;
+const MAX_ITEMS: usize = 10;
 const ITEM_ROW: usize = 6;
+mod choices;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -311,6 +312,7 @@ pub struct Screen {
     sound: bool,
     character: Character,
     picker: Picker,
+    expanded: Option<Item>,
     supports: Supports,
     /// Bumped on any state change; rows rebuild only when it or the key moves.
     state: u64,
@@ -322,6 +324,7 @@ impl Default for Screen {
     fn default() -> Self {
         Self {
             graphics: None,
+            expanded: None,
             highlighted: None,
             requested: None,
             refused: false,
@@ -457,13 +460,14 @@ impl Screen {
         (self.open&&self.phase==Phase::Choosing&&self.cache.is_some()&&if self.picker.is_open()&&self.cache.is_some_and(|k|k.poster){row==5}else{row==ROWS-2||row==ROWS-1}).then(||self.lines[row].as_str())
     }
     pub fn pointer_identity(&self,item:usize)->Option<u64>{
+        if let Some(id)=self.chip_identity(item){return Some(id);}
         if self.picker.is_open(){return (item<=character::COUNT+1).then_some(64+item as u64);}
         let (items,n)=self.items_visible();(item<n).then(||items[item] as u64)
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
         if !self.open||self.phase!=Phase::Choosing||self.cache.is_none(){return None;}
         if self.picker.is_open(){return if self.cache.is_some_and(|k|k.poster){(row==3).then_some(character::COUNT+1)}else{row.checked_sub(3).filter(|i|*i<=character::COUNT+1)};}
-        row.checked_sub(ITEM_ROW).filter(|i|*i<self.items_visible().1)
+        self.choice_row(row)
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
         if !self.open||self.phase!=Phase::Choosing{return false;}
@@ -556,6 +560,7 @@ impl Screen {
             return;
         }
         self.resuming = matches!(saved, Saved::Found(_));
+        self.expanded=None;
         self.saved = saved;
         self.selected = 0;
         self.touch();
@@ -567,6 +572,7 @@ impl Screen {
             return;
         }
         self.phase = Phase::Choosing;
+        self.expanded=None;
         self.resuming = false;
         self.notice = notice;
         self.selected = 0;
@@ -576,6 +582,7 @@ impl Screen {
     pub fn close(&mut self) {
         if self.open {
             self.open = false;
+            self.expanded=None;
             self.touch();
         }
     }
@@ -630,6 +637,10 @@ impl Screen {
             return Action::Consumed;
         }
         self.expire_live(today);
+        if self.expanded.take().is_some(){
+            self.touch();
+            if key==Key::Back{return Action::Consumed;}
+        }
         if self.picker.is_open() {
             return self.picker_input(key);
         }
@@ -669,6 +680,9 @@ impl Screen {
         if !self.editable(item) {
             return Action::Consumed;
         }
+        self.choose(item,step,None,today)
+    }
+    fn choose(&mut self,item:Item,step:i8,chip:Option<usize>,today:f64)->Action{
         match item {
             Item::Graphics => {
                 let choices = &crate::settings::AUTO_CHOICES;
@@ -680,7 +694,8 @@ impl Screen {
                     self.touch();
                     return Action::Consumed;
                 }
-                let next = self.highlighted.take().unwrap_or_else(|| crate::settings::next_graphics_choice(current));
+                let highlighted=self.highlighted.take();
+                let next = chip.map(|i|choices[i]).or(highlighted).unwrap_or_else(|| crate::settings::next_graphics_choice(current));
                 if next == current {
                     self.touch();
                     return Action::Consumed;
@@ -697,10 +712,10 @@ impl Screen {
             Item::Place => {
                 let (chips, n) = self.place_chips();
                 let at = chips[..n].iter().position(|p| *p == self.place);
-                let next = match step {
+                let next = chip.map(|i|chips[i]).unwrap_or_else(|| match step {
                     0 => Place::Map,
                     _ => chips[cycle(at, step, n)],
-                };
+                });
                 if next == Place::Map {
                     return Action::Place(PlaceAction::OpenMap);
                 }
@@ -724,7 +739,7 @@ impl Screen {
             }
             Item::Season => {
                 let at = SEASONS.iter().position(|s| *s == season_of_day(self.day));
-                let next = SEASONS[cycle(at, step, SEASONS.len())];
+                let next = SEASONS[chip.unwrap_or_else(||cycle(at, step, SEASONS.len()))];
                 // Source: the season's start day, today for today's season.
                 self.day = season_start_day(next, today);
                 self.use_today = next == season_of_day(today);
@@ -732,20 +747,20 @@ impl Screen {
             }
             Item::Time => {
                 let at = TIMES.iter().position(|t| *t == self.time);
-                self.time = TIMES[cycle(at, step, TIMES.len())];
+                self.time = TIMES[chip.unwrap_or_else(||cycle(at, step, TIMES.len()))];
             }
             Item::Weather => {
                 let report=self.live_today(today);
                 let at=KINDS.iter().position(|k|*k==self.weather)
                     .map(|i|if self.using_live {1} else {i+usize::from(i>0 && report.is_some())});
-                let next=cycle(at,step,KINDS.len()+usize::from(report.is_some()));
+                let next=chip.unwrap_or_else(||cycle(at,step,KINDS.len()+usize::from(report.is_some())));
                 self.using_live=next==1 && report.is_some();
                 self.weather=if self.using_live { report.expect("available live choice") }
                     else { KINDS[next-usize::from(next>1 && report.is_some())] };
             }
             Item::View => {
                 let at = VIEWS.iter().position(|v| *v == self.view);
-                self.view = VIEWS[cycle(at, step, VIEWS.len())];
+                self.view = VIEWS[chip.unwrap_or_else(||cycle(at, step, VIEWS.len()))];
             }
             // Source Random chip: someone new each game, told on at once.
             Item::Character if step < 0 => {
@@ -1026,8 +1041,9 @@ impl Screen {
         }
         if self.phase == Phase::Choosing {
             let (items, n) = self.items_visible();
+            let mut offset=0;
             for (i, item) in items[..n].iter().enumerate() {
-                let line = &mut lines[ITEM_ROW + i];
+                let line = &mut lines[ITEM_ROW + i+offset];
                 line.push_str(if i == usize::from(self.selected) {
                     " - "
                 } else {
@@ -1042,14 +1058,19 @@ impl Screen {
                     line.push(' ');
                 }
                 push_hud(line, &value);
+                if self.expanded==Some(*item) {
+                    offset=self.write_choices(*item,&mut lines[ITEM_ROW+i+1..ROWS-3]);
+                }
             }
         }
-        push_hud(&mut lines[ROWS - 5], t(self.load(ready)));
-        push_hud(&mut lines[ROWS - 4], t(self.message()));
+        if self.expanded.is_none(){
+            push_hud(&mut lines[ROWS - 5], t(self.load(ready)));
+            push_hud(&mut lines[ROWS - 4], t(self.message()));
+        }
         if self.phase == Phase::Choosing {
             push_hud(
                 &mut lines[ROWS - 3],
-                t("UP DOWN SELECT - LEFT RIGHT CHANGE"),
+                if self.expanded.is_some(){t(self.load(ready))}else{t("UP DOWN SELECT - LEFT RIGHT CHANGE")},
             );
             push_hud(
                 &mut lines[ROWS - 2],
@@ -1261,6 +1282,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
     match en {
         // Source startscreen.ts/startmap.ts Place strings, as cs.ts has them.
         "Random street" => "Náhodná ulice",
+        "Random" => "Náhodná",
+        "Choose someone" => "Vybrat postavu",
         "Pick on the map" => "Vybrat na mapě",
         "Where do you want to start?" => "Kde chcete začít?",
         "Close the map" => "Zavřít mapu",

@@ -53,6 +53,7 @@ impl Ride {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Panel(Panel, bool),
+    StartChoices,
     Dispatch,
     Metro(Phase),
     Fare(Seat, bool),
@@ -88,6 +89,21 @@ impl Reader {
             return self.read(Owner::Dispatch, &[], &[firm, cue, keys, cancel]);
         }
         self.read(Owner::Panel(panel, dialog), rows, &[])
+    }
+
+    pub fn start_choices(&mut self, rows:&[String], choices:std::ops::Range<usize>)->Option<&str>{
+        if rows.len()!=sop_app::start::ROWS || choices.is_empty() || choices.len()>3
+            || choices.start<7 || choices.end>rows.len()-3 {return None;}
+        let mut lines=["";9];
+        lines[0]=&rows[0];
+        lines[1]=&rows[choices.start-1];
+        for (dst,s) in lines[2..5].iter_mut().zip(&rows[choices.clone()]){*dst=s;}
+        lines[5]=rows[6..rows.len()-3].iter().enumerate()
+            .find_map(|(i,s)|if !choices.contains(&(i+6)) && i+7!=choices.start {
+                s.strip_prefix(" - ")
+            } else {None}).unwrap_or("");
+        for (dst,s) in lines[6..].iter_mut().zip(&rows[rows.len()-3..]){*dst=s;}
+        self.read(Owner::StartChoices,&[],&lines)
     }
 
     pub fn photo(&mut self, rows: &[String]) -> Option<&str> {
@@ -479,6 +495,23 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expanded_choices_speak_once_and_track_focus_below_the_normal_card() {
+        let mut r=Reader::default();
+        let mut rows=vec![String::new();sop_app::start::ROWS];
+        rows[0]="Ulice Prahy".into();
+        rows[13]=" - Grafika".into();
+        rows[14]=" [Auto]   Nejvyšší   Vysoká ".into();
+        rows[15]=" Střední  Nízká      Nejnižší ".into();
+        rows[16]=" Vlastní ".into();
+        rows[17]=" Zvuk".into();
+        let first=r.start_choices(&rows,14..17).unwrap();
+        assert!(first.contains("Nejvyšší") && first.contains("Vlastní") && !first.contains("Zvuk"));
+        assert!(r.start_choices(&rows,14..17).is_none());
+        rows[17]=" - Zvuk".into();
+        assert_eq!(r.start_choices(&rows,14..17),Some("Zvuk"));
+        assert!(r.start_choices(&rows,17..21).is_none());
+    }
     #[test]
     fn published_map_controls_and_selected_street_are_distinct() {
         use sop_app::persistence::preferences::Lang;

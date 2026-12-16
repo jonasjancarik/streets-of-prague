@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R783 Direct launch choices with accessible focus (16 Dec 2026)
+
+Mouse and touch can expand place, season, time, weather, view, character and graphics on the held start card and select a value directly. Rows follow translated layout and current owner, reject stale weather targets and collapse after selection or Escape. Keyboard selection still uses the same apply path. Windows live text follows the expanded group and shifted focus. 88 shared and 45 native checks passed, both strict targets clean. Device interaction, reader and visual acceptance pending.
+
 ## R782 Carry one paid launch illustration through native loading and menu handoff (16 Dec 2026)
 
 Ordinary local starts can overlap poster decoding with graphics preparation. Each cold stage checks for a finished worker without waiting. The device worker uploads in 2 MiB acknowledged stripes, then lends the same bank, surface and HUD for each real stage. Publication checks current cache and menu ownership. Denied or late pictures retain stage text. The focused DX12 upload took 3.84 ms excluding decoding and pipeline creation. Eight renderer cases passed including the real HUD loan and return, ownership mismatch and full release. Strict native passed, shared Clippy flagged a native-only method and passed after target gating. Live cold window, transition to a playable view and device loss remain open.

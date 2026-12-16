@@ -176,7 +176,21 @@ impl App {
             }
         };
         let today = f64::from(self.civil_clock.now()?.season_day);
-        match self.start.screen.input(key, today) {
+        let action=self.start.screen.input(key,today);
+        self.apply_start_choice(action)
+    }
+
+    pub(super) fn pointer_start_choice(&mut self, item:usize)->Result<bool>{
+        if self.start_map_up(){return Ok(false);}
+        let today=f64::from(self.civil_clock.now()?.season_day);
+        let Some(action)=self.start.screen.pointer_choice(item,today) else{return Ok(false);};
+        self.pointer.invalidate();
+        self.apply_start_choice(action)?;
+        Ok(true)
+    }
+
+    fn apply_start_choice(&mut self,action:start::Action)->Result<()> {
+        match action {
             start::Action::Graphics(choice) => {
                 if self.start_quality_boundary()
                     && let Some(receipt) = self.graphics_edit(sop_app::settings::Edit::ManualQuality(choice))
@@ -460,6 +474,7 @@ impl App {
             "released": self.start.released,
             "phase": s.phase(),
             "poster": self.gpu.as_ref().and_then(|gpu|gpu.renderer.start_poster_status()),
+            "choice_rows":s.choice_rows(),
             "resuming": s.resuming(),
             "saved": match s.saved() {
                 Saved::Off => "off",

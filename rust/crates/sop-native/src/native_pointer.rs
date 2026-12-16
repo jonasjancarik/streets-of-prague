@@ -710,7 +710,7 @@ impl App {
                 self.saved_games.pointer_footer(row),
             ),
             Panel::Start => (
-                self.start.screen.pointer_item(row),
+                self.start.screen.pointer_chip(row,col).or_else(||self.start.screen.pointer_item(row)),
                 self.start.screen.pointer_footer(row),
             ),
             Panel::Transfer => (None, self.transfer.pointer_footer(row)),
@@ -1031,6 +1031,9 @@ impl App {
                             code=>self.radio_command(audio::RadioCommand::Pick(code as i32-5)),
                         };
                         if let Err(error)=outcome {tracing::warn!(%error,"radio button refused");}
+                    } else if panel==Panel::Start && target.key==KeyCode::Enter
+                        && let Some(item)=target.item && self.pointer_start_choice(item)? {
+                        if let Some(window)=&self.window {window.request_redraw();}
                     } else {
                         self.pointer_key(target.key, event_loop);
                     }

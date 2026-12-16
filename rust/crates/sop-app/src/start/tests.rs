@@ -126,6 +126,94 @@ fn shown(s: &mut Screen) -> Vec<String> {
 }
 
 #[test]
+fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
+    for lang in [Lang::En, Lang::Cs] {
+        for saved in [found(), Saved::None] {
+            let mut s = open(saved, Supports{place:true,..ALL});
+            s.graphics_status(Preset::Auto, Tier::High, false);
+            s.set_language(lang);
+            s.offer_live(Kind::Rain,TODAY);
+            let (items,n)=s.items_visible();
+            for (i,&item) in items[..n].iter().enumerate(){
+                s.portrait_rows(true);
+                let expected=match item{
+                    Item::Place|Item::Character=>2, Item::Season=>4, Item::Time=>5,
+                    Item::Weather|Item::Graphics=>7,Item::View=>3,_=>0,
+                };
+                let action=s.pointer_choice(i,TODAY);
+                if expected==0 {assert!(action.is_none());continue;}
+                assert_eq!(action,Some(Action::Consumed));
+                let lines=s.portrait_rows(true);
+                assert!(lines.iter().all(|l|l.chars().count()<=WIDTH));
+                assert!(lines[ROWS-1].starts_with("L "));
+                let mut ids=std::collections::BTreeSet::new();
+                let mut rows=Vec::new();
+                for row in 0..ROWS {
+                    if let Some(id)=s.pointer_item(row){rows.push(id);}
+                    for col in 0..WIDTH {
+                        if let Some(id)=s.pointer_chip(row,col){
+                            assert!(s.pointer_identity(id).is_some());
+                            assert_eq!(s.pointer_item(row),None);
+                            ids.insert(id);
+                        }
+                    }
+                }
+                assert_eq!(ids.len(),expected,"{item:?}");
+                assert_eq!(rows,(0..n).collect::<Vec<_>>());
+                assert_eq!(s.input(Key::Back,TODAY),Action::Consumed);
+                assert!(s.expanded.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_button_selection_preserves_pending_owners_and_rejects_stale_weather() {
+    let mut s=open(Saved::None, Supports{place:true,..ALL});
+    s.graphics_status(Preset::Auto,Tier::High,false);
+    let button=|s:&mut Screen,item:Item,index:usize|{
+        let (items,n)=s.items_visible();
+        let i=items[..n].iter().position(|v|*v==item).unwrap();
+        s.portrait_rows(true);
+        assert_eq!(s.pointer_choice(i,TODAY),Some(Action::Consumed));
+        s.portrait_rows(true);
+        let mut hits=Vec::new();
+        for row in 0..ROWS {
+            for col in 0..WIDTH {
+                if let Some(id)=s.pointer_chip(row,col) && !hits.contains(&id){hits.push(id);}
+            }
+        }
+        hits[index]
+    };
+    let id=button(&mut s,Item::Place,1);
+    assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Place(PlaceAction::OpenMap)));
+    let id=button(&mut s,Item::Time,4);
+    s.pointer_choice(id,TODAY);
+    assert_eq!(s.time,Time::Night);
+    let id=button(&mut s,Item::View,1);
+    s.pointer_choice(id,TODAY);
+    assert_eq!(s.view,SourceView::First);
+    let id=button(&mut s,Item::Character,0);
+    assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Character(None)));
+    let id=button(&mut s,Item::Weather,1);
+    let original=s.pointer_identity(id);
+    s.offer_live(Kind::Rain,TODAY);
+    assert_ne!(s.pointer_identity(id),original);
+    assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Consumed));
+    assert_eq!(s.weather,Kind::Clear);
+    s.portrait_rows(true);
+    s.pointer_choice(id,TODAY+1.);
+    assert!(!s.using_live && s.weather==Kind::Clear);
+    let id=button(&mut s,Item::Season,3);
+    s.pointer_choice(id,TODAY);
+    assert_eq!(season_of_day(s.day),Season::Winter);
+    let id=button(&mut s,Item::Graphics,6);
+    assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Graphics(Preset::Custom)));
+    assert_eq!(s.graphics.unwrap().0,Preset::Auto);
+    assert!(s.graphics_pending());
+}
+
+#[test]
 fn graphics_keeps_the_accepted_level_until_publication_in_both_launch_modes() {
     for saved in [found(), Saved::None] {
         let mut s = open(saved, ALL);
