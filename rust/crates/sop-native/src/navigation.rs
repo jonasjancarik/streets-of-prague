@@ -848,7 +848,7 @@ pub(crate) mod tests {
         drop(block);
         let work = nav.next_metadata_work().unwrap().unwrap();
         assert_eq!(work.path(), "tiles/0_0.json");
-        assert_eq!(work.read_limit(), 512 * 1024);
+        assert_eq!(work.read_limit(), sop_world::navigation::METADATA_BYTES);
         let key = work.key();
         let cancel = work.cancel_flag();
         nav.reconcile_metadata(index.clone(), 2, &[TileId(1, 0)])

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R885 Admit dense route metadata against actual road and building work (16 Dec 2026)
+
+Borrowed array traversal removes the temporary table of every row. Road decode staging follows actual graph arrays, and country built-up sampling funds one building at a time with cancellation. Native reads allow up to 4 MiB under the original 32 MiB worker with optional temporary Graph scratch for dense tiles. The retained input, graph, fingerprint and edge guards remain. Native and wasm strict checks and native and world test code passed with inherited warnings. Earlier bounded metadata evidence needs replay.
+
 ## R884 Show native touch controls at Windows tablet startup (16 Dec 2026)
 
 Source touch.ts startup primary pointer sampling now uses the ready touch digitizer, slate posture, mobile platform role and rotation state on Windows. Remote sessions and scripted runs keep explicit activation. First tap and --touch remain available. Native strict and test code passed with inherited warnings. Hardware checks and other platforms remain open.

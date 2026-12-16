@@ -13,15 +13,25 @@ impl Receipt{
     /// Borrow row slices and decode one building at a time; fund the complete
     /// bounded phase before any pointer-rich geometry is allocated.
     pub fn decode_metadata(index:&MapIndex,id:TileId,bytes:&[u8],available:usize)->Result<Option<Self>>{
+        Self::decode_cancellable(index,id,bytes,available,&||false)
+    }
+    pub fn decode_cancellable(index:&MapIndex,id:TileId,bytes:&[u8],available:usize,cancel:&impl Fn()->bool)->Result<Option<Self>>{
         if !Self::eligible(index,id){return Ok(None);}
-        ensure!(bytes.len()<=512*1024&&bytes.len()*32+65536<=available,"built-up metadata phase budget");
+        ensure!(bytes.len()<=crate::navigation::METADATA_BYTES&&bytes.len()+65536<=available,"built-up metadata phase budget");
         #[derive(serde::Deserialize)]struct Header<'a>{i:i32,j:i32,r#box:[f64;4],#[serde(borrow)]buildings:&'a serde_json::value::RawValue}
         let header:Header<'_>=serde_json::from_slice(bytes)?;
         ensure!(TileId(header.i,header.j)==id,"built-up metadata tile identity");
         let bounds=index.tile_bounds(id).context("built-up authenticated tile bounds")?;
         ensure!(header.r#box.into_iter().zip(bounds).all(|(a,b)|a.is_finite()&&(a-b).abs()<0.02),"built-up metadata bounds");
-        let rows:Vec<&serde_json::value::RawValue>=serde_json::from_str(header.buildings.get())?;
-        let mut area=0.;for row in rows{let building:crate::bounded::Building=serde_json::from_str(row.get())?;if building.own{area+=Self::area(&building)?;}}
+        let mut area = 0.;
+        crate::navigation::for_rows(header.buildings, |row| {
+            ensure!(!cancel(), "built-up sampling cancelled");
+            ensure!(row.get().len()*32 + bytes.len() + 65536 <= available,
+                "built-up building scratch budget");
+            let building: crate::bounded::Building = serde_json::from_str(row.get())?;
+            if building.own { area += Self::area(&building)?; }
+            Ok(())
+        })?;
         Self::from_area(index,id,area).map(Some)
     }
     fn area(building:&crate::bounded::Building)->Result<f64>{

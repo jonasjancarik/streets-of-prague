@@ -8,7 +8,7 @@ use std::{
     io::Write,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
-pub const READ_LIMIT: usize = 512 * 1024;
+pub const READ_LIMIT: usize = sop_world::navigation::METADATA_BYTES;
 pub const MAX_TILES: usize = 128;
 pub const CITY_TILES: usize = 1024;
 fn table_bytes(tiles: usize) -> usize {
@@ -158,15 +158,26 @@ impl MetadataWork {
                 encoded.len() <= READ_LIMIT && encoded.capacity() <= 2 * READ_LIMIT + 1024,
                 "navigation metadata read allocation limit"
             );
+            // The read has finished. Borrow only for unusually dense jobs
+            // and release the extra charge before queueing the owned result.
+            let scratch = (encoded.len() > 512 * 1024)
+                .then(|| self._memory.borrow_scratch(sop_world::countryside::memory::EXTRA_BYTES))
+                .flatten();
+            let peak = WORKER_BYTES + scratch.as_ref().map_or(0, GraphMemory::bytes);
+            let overhang = encoded.capacity().saturating_sub(2 * encoded.len() + 1024);
             let input = Input::prepare_metadata_bounded(&self.index, self.key.tile, &encoded, &|| {
                 self.cancel.load(Ordering::Acquire)
-            },WORKER_BYTES)?;
+            },peak - overhang)?;
             ensure!(
                 input.retained_bytes() <= super::memory::INPUT_BYTES,
                 "navigation metadata retained inputs limit"
             );
-            let available=WORKER_BYTES.checked_sub(encoded.capacity()+input.retained_bytes()).context("built-up metadata remaining worker credit")?;
-            let built_up=sop_world::built_up::Receipt::decode_metadata(&self.index,self.key.tile,&encoded,available)?;
+            let available=peak.checked_sub(encoded.capacity()+input.retained_bytes()).context("built-up metadata remaining worker credit")?;
+            let built_up=sop_world::built_up::Receipt::decode_cancellable(
+                &self.index,self.key.tile,&encoded,available,&|| self.cancel.load(Ordering::Acquire),
+            )?;
+            drop(encoded);
+            drop(scratch);
             let digest = fingerprint(&input)?;
             ensure!(
                 !self.cancel.load(Ordering::Acquire),

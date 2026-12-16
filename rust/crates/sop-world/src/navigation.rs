@@ -2,6 +2,35 @@
 use crate::{MapIndex, TileMetadata, streaming::TileId};
 use anyhow::{Result, ensure,Context};
 use sop_core::network::RawStreetEdge;
+/// Hard transport guard, separate from the decoded worker and graph budgets.
+pub const METADATA_BYTES: usize = 4 * 1024 * 1024;
+
+/// Visit borrowed rows without an auxiliary Vec sized by untrusted array
+/// lengths. Graph preflight and country built-up sampling share this reader.
+pub(crate) fn for_rows(
+    raw: &serde_json::value::RawValue,
+    visit: impl FnMut(&serde_json::value::RawValue) -> Result<()>,
+) -> Result<()> {
+    struct Rows<F>(F);
+    impl<'de, F> serde::de::Visitor<'de> for Rows<F>
+    where F: FnMut(&serde_json::value::RawValue) -> Result<()> {
+        type Value = ();
+        fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+            out.write_str("an array of tile rows")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(mut self, mut seq: A) -> Result<(), A::Error> {
+            while let Some(row) = seq.next_element::<&'de serde_json::value::RawValue>()? {
+                (self.0)(row).map_err(serde::de::Error::custom)?;
+            }
+            Ok(())
+        }
+    }
+    let mut decoder = serde_json::Deserializer::from_str(raw.get());
+    serde::Deserializer::deserialize_seq(&mut decoder, Rows(visit))?;
+    decoder.end()?;
+    Ok(())
+}
+
 pub struct Input {
     pub drive: Vec<RawStreetEdge>,
     pub walk: Vec<RawStreetEdge>,
@@ -85,7 +114,11 @@ impl Input {
         cancel: &impl Fn() -> bool,
         peak_limit: usize,
     ) -> Result<Self> {
-        ensure!(bytes.len() <= 512 * 1024, "navigation metadata read limit");
+        ensure!(bytes.len() <= METADATA_BYTES, "navigation metadata read limit");
+        // RawValue borrows from the original encoded allocation. Account
+        // for its possible Vec overcapacity and parser scratch before scanning.
+        let encoded = 2 * bytes.len() + 1024;
+        ensure!(encoded + bytes.len() + 65536 <= peak_limit, "navigation scan budget");
         ensure!(!cancel(), "navigation metadata cancelled");
         ensure!(
             index.contains_tile(id),
@@ -117,27 +150,28 @@ impl Input {
         let limits = sop_core::network::GraphLimits::default();
         let mut row_count = 0usize;
         for raw in [h.drive, h.walk] {
-            let rows: Vec<&serde_json::value::RawValue> = serde_json::from_str(raw.get())?;
-            ensure!(
-                rows.len() <= limits.batch_edges,
-                "navigation metadata edge count"
-            );
-            row_count = row_count
-                .checked_add(rows.len())
-                .ok_or_else(|| anyhow::anyhow!("navigation metadata rows overflow"))?;
+            let mut rows = 0usize;
+            for_rows(raw, |_| {
+                rows += 1;
+                ensure!(rows <= limits.batch_edges, "navigation metadata edge count");
+                if rows.is_multiple_of(256) { ensure!(!cancel(), "navigation metadata cancelled"); }
+                Ok(())
+            })?;
+            row_count += rows;
         }
         // Vec growth <=2n, plus both arrays' small-capacity floor. Per row,
         //256B covers the three numeric Vec minimum capacities (4x16/16/32).
         //16x encoded bytes bounds growing numeric payloads, decoded/clone text,
         //serde scratch and borrowed-row scanning; even shortest [0,0] payloads
         //are covered. Raw Input clones use exact slice/iterator lengths.
-        let encoded = 2 * 512 * 1024 + 1024;
+        // Only road arrays are materialized. Other layers remain borrowed.
+        let roads = h.drive.get().len() + h.walk.get().len();
         let dto = (row_count * 2 + 8) * std::mem::size_of::<crate::roads::Street>()
             + row_count * (std::mem::size_of::<RawStreetEdge>() + 256)
-            + bytes.len() * 16
+            + roads * 16
             + 65536
             + encoded;
-        let output = row_count * std::mem::size_of::<RawStreetEdge>() + bytes.len() * 8 + 65536;
+        let output = row_count * std::mem::size_of::<RawStreetEdge>() + roads * 8 + 65536;
         let fingerprint = output + 16 * 1024 * 1024 + encoded;
         ensure!(
             dto.max(fingerprint) <= peak_limit,
@@ -447,9 +481,17 @@ mod tests {
         let raw = br#"{"i":0,"j":0,"box":[0,0,10,10],"drive":[],"walk":[]}"#;
         assert!(Input::prepare_metadata(&index, TileId(0, 0), raw, &|| true).is_err());
         assert!(
-            Input::prepare_metadata(&index, TileId(0, 0), &vec![b' '; 512 * 1024 + 1], &|| false)
+            Input::prepare_metadata(&index, TileId(0, 0), &vec![b' '; METADATA_BYTES + 1], &|| false)
                 .is_err()
         );
+        let mut dense = raw[..raw.len()-1].to_vec();
+        dense.extend_from_slice(br#","buildings":["#);
+        for _ in 0..40000 { dense.extend_from_slice(br#"{"rings":[],"own":false},"#); }
+        dense.pop();
+        dense.extend_from_slice(b"]}");
+        let read = |limit| Input::prepare_metadata_bounded(&index, TileId(0, 0), &dense, &|| false, limit);
+        assert!(dense.len() > 512 * 1024 && read(32 * 1024 * 1024).is_ok());
+        assert!(read(dense.len()).is_err());
         let empty = Input::prepare_metadata(&index, TileId(0, 0), raw, &|| false).unwrap();
         assert!(empty.drive.is_empty() && empty.walk.is_empty());
     }
