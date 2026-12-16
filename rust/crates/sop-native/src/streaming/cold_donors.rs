@@ -200,11 +200,8 @@ impl Donors {
     }
 }
 impl Streaming {
-    pub(crate) fn handoff_donors(&mut self, now: Instant) {
-        if !self.donors.active {
-            return;
-        }
-        let room = self.memory.collision_lookahead().is_some()
+    pub(super) fn donor_room(&self) -> bool {
+        self.memory.collision_lookahead().is_some()
             && self.cache.cpu_headroom() >= 2 * WORKER_BYTES
             && self.memory.below_targets(
                 self.cache.counts(),
@@ -212,8 +209,13 @@ impl Streaming {
                     .bytes()
                     .saturating_sub(self.cache.gpu_capacity()),
             )
-            && !self.cache.residents().any(|r| r.cpu_rejection.is_some());
-        self.donors.handoff(now, room, self.memory.auto_expansion());
+            && !self.cache.residents().any(|r| r.cpu_rejection.is_some())
+    }
+
+    pub(crate) fn handoff_donors(&mut self, now: Instant) {
+        if self.donors.active {
+            self.donors.handoff(now, self.donor_room(), self.memory.auto_expansion());
+        }
     }
 
     pub(super) fn check_live_donors(&mut self, now: Instant) {

@@ -139,7 +139,10 @@ impl State {
         match self.phase? {
             Phase::Ticket=>{
                 let i=row.checked_sub(first+1)?;
-                (i<TICKETS.len() || (i==TICKETS.len() && self.without_option)).then_some(Hit::Fare(i))
+                // The Source button is disabled on the published fare sheet.
+                // Keyboard attempts still check the live wallet in buy().
+                let enabled = i < TICKETS.len() && k.affordable & (1 << i) != 0;
+                (enabled || (i == TICKETS.len() && self.without_option)).then_some(Hit::Fare(i))
             }
             Phase::Pick=>{
                 let p=self.prepared.as_ref()?;
@@ -212,7 +215,9 @@ fn funds_message(lang: Lang, index: usize) -> String {
 fn fare_row(lang: Lang, index: usize, selected: usize, wallet: &Wallet) -> String {
     let fare = TICKETS[index];
     let price = if wallet.has(fare.price) { format!("{} Kč", fare.price) } else { funds_message(lang, index) };
-    format!("{} {} min - {price}", if selected == index { ">" } else { " " }, fare.minutes)
+    let (duration, unit) = crate::native_fares::validity(fare);
+    let label = if lang == Lang::Cs { "Jízdenka na" } else { "Ticket for" };
+    format!("{} {} {label} {duration} {unit} - {price}", if selected == index { ">" } else { " " }, index + 1)
 }
 pub struct State {
     pub gpu_owner: Option<sop_render::RendererOwner>,
@@ -810,7 +815,9 @@ impl State {
         match self.phase.unwrap() {
             Phase::Ticket => {
                 self.rows.push(
-                    if cs {
+                    if self.without_option {
+                        if cs { "Půjdeš bez jízdenky?" } else { "Going in without a ticket?" }
+                    } else if cs {
                         "Jízdenka před cestou"
                     } else {
                         "A ticket before the ride"
@@ -823,7 +830,7 @@ impl State {
                 self.rows.push(format!(
                     "{} {}",
                     if self.choice == 4 { ">" } else { " " },
-                    if self.without_option {if cs{"Vstoupit bez jízdenky"}else{"Go in without a ticket"}} else if cs {
+                    if self.without_option {if cs{"5 Jít bez jízdenky"}else{"5 Go in without a ticket"}} else if cs {
                         "Pro tuto cestu je potřeba jízdenka"
                     } else {
                         "A valid ticket is required for this ride"
@@ -834,9 +841,9 @@ impl State {
                         if cs { "DPAD/LS výběr - A/X potvrdit - B zpět" }
                         else { "DPAD/LS choose - A/X confirm - B back" }
                     } else if cs {
-                        "W/S výběr - E potvrdit - Esc zpět"
+                        "W/S výběr - E potvrdit - 1-4 koupit - Esc zpět"
                     } else {
-                        "W/S choose - E confirm - Esc back"
+                        "W/S choose - E confirm - 1-4 buy - Esc back"
                     }
                     .into(),
                 );
@@ -1014,6 +1021,28 @@ mod fare_tests {
         let mut state=State{prepared:Some(data.clone()),from:Some(from),phase:Some(Phase::Ticket),..Default::default()};
         let mut progress=Progress::new(sop_core::clock::PragueTime{day:0,seconds:43200.},110.).unwrap();
         state.inspector_option(true);
+        for (lang, label) in [(Lang::Cs, "Jízdenka na"), (Lang::En, "Ticket for")] {
+            for (i, fare) in TICKETS.into_iter().enumerate() {
+                let mut wallet = Wallet::new(Some(fare.price - 1.));
+                let rows = state.visible_rows(lang, &wallet, false, 8).unwrap().to_vec();
+                assert_eq!(state.hit(&rows, i + 2, 1), None);
+                assert_eq!(state.hit(&rows, 6, 1), Some(Hit::Fare(4)));
+                wallet.give(1., "job");
+                let live = state.visible_rows(lang, &wallet, false, 8).unwrap().to_vec();
+                assert_eq!(state.hit(&rows, i + 2, 1), None);
+                assert_eq!(state.hit(&live, i + 2, 1), Some(Hit::Fare(i)));
+                let duration = ["30 min", "90 min", "24 h", "72 h"][i];
+                assert!(live[i+2].contains(&format!("{label} {duration} - {} Kč", fare.price)));
+                let mut sale = State { phase: Some(Phase::Ticket), ..Default::default() };
+                let mut buyer = Progress::new(sop_core::clock::PragueTime { day: 0, seconds: 43200. }, 110.).unwrap();
+                buyer.wallet = wallet;
+                let key = state.action(Hit::Fare(i)).unwrap();
+                sale.key(key, false, &mut buyer, &NoStreetQuery, None, &mut || panic!("fare RNG")).unwrap();
+                assert_eq!(buyer.wallet.balance, 0.);
+                assert_eq!(buyer.wallet.held().unwrap().minutes, fare.minutes);
+                assert_eq!(sale.phase(), Some(Phase::Pick));
+            }
+        }
         let rows=state.visible_rows(Lang::Cs,&progress.wallet,false,16).unwrap().to_vec();
         assert_eq!(state.hit(&rows,0,1),Some(Hit::Back));
         for i in 0..5 {assert_eq!(state.hit(&rows,i+2,1),Some(Hit::Fare(i)));}

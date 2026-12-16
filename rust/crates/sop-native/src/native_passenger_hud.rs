@@ -65,11 +65,7 @@ impl PassengerHud {
                         if i % 2 == 1 {
                             row.push_str("   ");
                         }
-                        let (duration, unit) = if k.minutes < 180. {
-                            (k.minutes, "min")
-                        } else {
-                            (k.minutes / 60., "h")
-                        };
+                        let (duration, unit) = crate::native_fares::validity(*k);
                         let _ = write!(row, "{} {duration} {unit} {} Kč", i + 1, k.price);
                     }
                     // Keep the four directly selectable fares. Source also

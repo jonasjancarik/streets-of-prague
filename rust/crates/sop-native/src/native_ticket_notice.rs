@@ -173,15 +173,11 @@ impl TicketNotice {
         self.show("");
         self.text = if pid.buy(&mut progress.wallet, progress.clock.t, kind) {
             progress.ticket_capture = TicketCapture::Purchased;
-            let validity = if kind.minutes < 180. {
-                format!("{} min", kind.minutes)
-            } else {
-                format!("{} h", (kind.minutes / 60.).round())
-            };
+            let (duration, unit) = crate::native_fares::validity(kind);
             if lang == Lang::Cs {
-                format!("Jízdenka na {validity}: {price} Kč")
+                format!("Jízdenka na {duration} {unit}: {price} Kč")
             } else {
-                format!("Ticket for {validity}: {price} Kč")
+                format!("Ticket for {duration} {unit}: {price} Kč")
             }
         } else if lang == Lang::Cs {
             format!("Nemáš dost peněz na jízdenku ({price} Kč)")

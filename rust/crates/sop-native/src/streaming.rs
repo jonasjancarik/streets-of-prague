@@ -1566,9 +1566,17 @@ impl Streaming {
                     self.view_distance.refusal_logged=true;
                 }
                 self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
-            if !cold_support && render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
-                self.retain_openings(&mut demand);
-                if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_)) {
+            if render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
+                if !cold_support {
+                    self.retain_openings(&mut demand);
+                }
+                // During Auto startup an accepted parking support world can
+                // lose its last pin just before the first wider view needs it.
+                // Keep only paid collision rows, with the same spare capacity
+                // required for private cold donors. No extra opening requests.
+                if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_))
+                    && (!cold_support || (self.memory.auto_expansion() && self.donor_room()))
+                {
                     support_residency::reuse_support(&self.cache, &mut demand);
                 }
             }

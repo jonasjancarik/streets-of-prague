@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R746 Keep paid collision support through Auto startup and align metro fare choices (16 Dec 2026)
+
+FullCity Auto High can reuse already paid collision support through constructor turnover when both memory targets and two worker reserves fit. Merge duplicate owners before testing a full row count with the same priority and flags as reconcile. No new job or GPU demand. 32 focused tests passed including eviction for a distinct required tile. Recheck 50_58 and solve gaps live.
+
+Metro now shares Source ticket duration labels with passenger and purchase prompts. Disabled fare buttons ignore pointer input on the published wallet snapshot. Keyboard attempts still check the live balance. Praha test covers all four exact prices and one crown short, English and Czech, stale rows and both ride directions. Strict native checks and 34 fare, notice, passenger and live panel tests passed. Live visual and input checks outstanding.
+
 ## R745 Transfer solved patrols back to traffic and yield optional work to physics (16 Dec 2026)
 
 R744 remains private. T15 1797395061832-29184 served one stop on driver 378 then failed deferred Traffic ownership at epoch 2 sequence 22772. Police retained receipt 43:2, handle [92,31621], after the lease returned to Traffic. Source police.ts returns a calm patrol to Traffic.adopt. Our physical adapter now transfers the same solved receipt before the deferred controller and preserves the chase on rejection. Drtinova checks stale stamp, invalid station, matching pose and handle through solve 3. Optional uncharged neighbor decoding now observes a new R1 CPU claim during held publication, keeping its loan and old owner until join. Strict native and 21 focused tests passed. T15 repetition and live timing pending.

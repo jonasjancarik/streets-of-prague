@@ -75,11 +75,23 @@ pub(super) fn defer_images<T>(
 pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
     const IDLE: u64 = u64::MAX - 1;
     let limit = demand.capacity().min(cache.tile_limit()).min(49);
-    if demand.len() >= limit
-        || cache.cpu_headroom() < WORKER_BYTES
+    if cache.cpu_headroom() < WORKER_BYTES
         || cache.residents().any(|r| r.cpu_rejection.is_some())
     {
         return;
+    }
+    // A view, actor and wire may all name the same owner. Reconcile
+    // combines them by tile, so count those slots once even at the limit.
+    // Never grow the paid Vec. Reconcile ranks by priority and tile.
+    if demand.len() >= limit {
+        demand.sort_unstable_by_key(|r| r.tile);
+        demand.dedup_by(|row, retained| {
+            if row.tile != retained.tile {
+                return false;
+            }
+            super::merge_demand_role(retained, *row);
+            true
+        });
     }
     // Prefer support used in this interval to older idle rows.
     for idle in [false, true] {
@@ -163,6 +175,38 @@ mod tests {
         d.push(support(2));
         reuse_support(&cache, &mut d);
         assert_eq!(d.len(), 1);
+    }
+
+    #[test]
+    fn overlapping_claims_leave_the_paid_world_available_for_expansion() {
+        let mut cache = Cache::new(Budget {
+            tiles: 3, jobs: 2, cpu_bytes: 2 * WORKER_BYTES + 20, gpu_bytes: 100,
+        }).unwrap();
+        let support = |x| Demand {
+            tile: TileId(x, 58), priority: 2, required: false, cpu_required: true, gpu_requested: false,
+        };
+        cache.reconcile([support(50)]).unwrap();
+        let ticket = cache.requests()[0];
+        assert!(cache.finish(ticket, Ok(((), 10))));
+        let view = Demand { priority: 1, cpu_required: false, gpu_requested: true, ..support(52) };
+        let mut rows = vec![support(52), support(51), view];
+        let storage = rows.as_ptr();
+        reuse_support(&cache, &mut rows);
+        assert_eq!(storage, rows.as_ptr());
+        assert_eq!(rows.len(), 3);
+        assert!(cache.reconcile_render_union(rows, &[view.tile]).unwrap().is_empty());
+        let overlap = cache.resident(view.tile).unwrap();
+        assert!(overlap.cpu_required() && overlap.gpu_requested());
+        assert_eq!(overlap.priority(), 1);
+        let idle = cache.resident(ticket.tile).unwrap();
+        assert!(!idle.cpu_required() && !idle.gpu_requested());
+        assert!(cache.reconcile([support(50), support(51), view]).unwrap().is_empty());
+        assert_eq!(cache.resident(ticket.tile).unwrap().ticket, ticket);
+        assert!(!cache.requests().contains(&ticket));
+        // A third distinct mandatory owner still displaces idle support.
+        let mut rows = vec![support(51), support(52), support(53)];
+        reuse_support(&cache, &mut rows);
+        assert_eq!(cache.reconcile(rows).unwrap(), [ticket]);
     }
 
     #[test]
