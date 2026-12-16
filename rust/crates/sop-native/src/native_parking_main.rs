@@ -482,9 +482,10 @@ impl App {
     fn launch_parking_work(&self, work: Work, read: bool) {
         let proxy = self.proxy.clone();
         self.runtime.spawn(async move {
-            let work = if read { match work.read().await { Ok(w) => w, Err(e) => { let _=proxy.send_event(Event::ParkingReady(Box::new(ResultKind::Failed(e)))); return; } } } else { work };
+            let local = read && work.local();
+            let work = if read && !local { match work.read().await { Ok(w) => w, Err(e) => { let _=proxy.send_event(Event::ParkingReady(Box::new(ResultKind::Failed(e)))); return; } } } else { work };
             let credit = work.join_credit(); let key = work.key.clone();
-            let result = match tokio::task::spawn_blocking(move || work.run()).await {
+            let result = match tokio::task::spawn_blocking(move || if local {work.run_local()} else {work.run()}).await {
                 Ok(result) => { drop(credit); result },
                 Err(error) => { tracing::error!(%error,"actual parking worker join"); ResultKind::Failed(native_parking_job::Failure::worker_join(key, credit)) },
             };

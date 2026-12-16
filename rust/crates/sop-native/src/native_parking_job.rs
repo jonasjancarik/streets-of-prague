@@ -262,6 +262,34 @@ impl Work {
         *slot = Some(permit);
         Ok(())
     }
+    // A local home, all adjacent files and the optional bus input already
+    // share one worker loan. Keep that loan through the last read and run
+    // the constructor on this same blocking lane. No publication here.
+    pub fn local(&self) -> bool {
+        matches!(self.source, Assets::Local(_))
+    }
+    fn read_local(&mut self) -> Result<()> {
+        let _phase = crate::native_cpu_phase("parking_worker_local_read");
+        let Assets::Local(root) = &self.source else { anyhow::bail!("non-local parking read"); };
+        ensure!(!self.cancelled(), "parking Source job cancelled");
+        for tile in adjacent(&self.index, self.key.tile) {
+            let tile = tile?;
+            ensure!(!self.cancelled(), "parking adjacent source read cancelled");
+            let path = format!("tiles/{}_{}.json", tile.0, tile.1);
+            let bytes = local_bytes(root, &path, READ)?;
+            self.raw.push(Raw { tile, bytes });
+        }
+        ensure!(!self.cancelled(), "parking bus read cancelled");
+        self.buses = optional_bytes(local_bytes(root, "buses.json", BUS_READ))?;
+        ensure!(!self.cancelled(), "parking completed source read cancelled");
+        Ok(())
+    }
+    pub fn run_local(mut self) -> ResultKind {
+        match self.read_local() {
+            Ok(()) => self.run(),
+            Err(e) => ResultKind::Failed(self.failure(e)),
+        }
+    }
     async fn read_inner(&mut self) -> Result<()> {
         ensure!(!self.cancelled(), "parking Source job cancelled");
         let dynamic = self.source.dynamic_country().is_some()
@@ -278,35 +306,19 @@ impl Work {
         } else {
             None
         };
-        for di in -1..=1 {
-            for dj in -1..=1 {
-                let tile = TileId(
-                    self.key
-                        .tile
-                        .0
-                        .checked_add(di)
-                        .context("parking neighbor i overflow")?,
-                    self.key
-                        .tile
-                        .1
-                        .checked_add(dj)
-                        .context("parking neighbor j overflow")?,
-                );
-                if !self.index.contains_tile(tile) {
-                    continue;
-                }
-                ensure!(!self.cancelled(), "parking adjacent source read cancelled");
-                let path = format!("tiles/{}_{}.json", tile.0, tile.1);
-                let bytes = match &scoped {
-                    Some(source) => source.read_bounded(&path, READ).await?,
-                    None => self.source.read_bounded(&path, READ).await?,
-                };
-                ensure!(
-                    bytes.capacity() <= READ * 2 + 1024,
-                    "parking bounded adjacent read allocation"
-                );
-                self.raw.push(Raw { tile, bytes });
-            }
+        for tile in adjacent(&self.index, self.key.tile) {
+            let tile = tile?;
+            ensure!(!self.cancelled(), "parking adjacent source read cancelled");
+            let path = format!("tiles/{}_{}.json", tile.0, tile.1);
+            let bytes = match &scoped {
+                Some(source) => source.read_bounded(&path, READ).await?,
+                None => self.source.read_bounded(&path, READ).await?,
+            };
+            ensure!(
+                bytes.capacity() <= READ * 2 + 1024,
+                "parking bounded adjacent read allocation"
+            );
+            self.raw.push(Raw { tile, bytes });
         }
         self.buses = optional(&self.source, "buses.json", BUS_READ).await?;
         ensure!(!self.cancelled(), "parking completed source read cancelled");
@@ -496,8 +508,31 @@ impl Work {
     }
 }
 
+fn adjacent(index: &MapIndex, centre: TileId) -> impl Iterator<Item=Result<TileId>> + '_ {
+    (-1..=1).flat_map(move |di| (-1..=1).map(move |dj| (di,dj)))
+        .filter_map(move |(di,dj)| {
+            let Some(i) = centre.0.checked_add(di) else { return Some(Err(anyhow::anyhow!("parking neighbor i overflow"))); };
+            let Some(j) = centre.1.checked_add(dj) else { return Some(Err(anyhow::anyhow!("parking neighbor j overflow"))); };
+            let tile = TileId(i,j);
+            index.contains_tile(tile).then_some(Ok(tile))
+        })
+}
+fn local_bytes(root: &std::path::Path, path: &str, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    ensure!(limit <= sop_world::MAX_ASSET_BYTES, "asset byte limit exceeds world budget");
+    sop_world::validate_path(path)?;
+    let file = std::fs::File::open(root.join(path)).with_context(|| format!("read {}",root.join(path).display()))?;
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= limit, "asset exceeds byte budget: {path}");
+    ensure!(bytes.capacity() <= limit * 2 + 1024, "parking bounded local allocation");
+    Ok(bytes)
+}
 async fn optional(source: &Assets, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-    match source.read_bounded(path, limit).await {
+    optional_bytes(source.read_bounded(path, limit).await)
+}
+fn optional_bytes(result: Result<Vec<u8>>) -> Result<Option<Vec<u8>>> {
+    match result {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error)
             if error.chain().any(|e| {
@@ -652,6 +687,41 @@ mod worker_invoice_tests{
         assert_eq!(cache.counts().cpu_bytes, quote);
     }
 
+    #[tokio::test]
+    async fn local_parking_matches_ordered_async_bytes_and_limits() -> Result<()> {
+        let root=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from)
+            .unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"))
+            .join("data/praha_now");
+        let assets=Assets::Local(root.clone());
+        let index=MapIndex::decode(&std::fs::read(root.join("index.json"))?)?;
+        let mut elapsed=[std::time::Duration::ZERO;2];
+        let mut total=0;
+        for centre in [TileId(50,58),TileId(55,54),TileId(55,58)] {
+            let ids=adjacent(&index,centre).collect::<Result<Vec<_>>>()?;
+            assert_eq!(ids.len(),9);
+            assert!(ids.windows(2).all(|p|(p[0].0,p[0].1)<(p[1].0,p[1].1)));
+            let files=ids.iter().map(|t|(format!("tiles/{}_{}.json",t.0,t.1),READ))
+                .chain(std::iter::once(("buses.json".to_owned(),BUS_READ)));
+            for (file,limit) in files {
+                for round in 0..2 {
+                    let before=std::time::Instant::now();
+                    let a=assets.read_bounded(&file,limit).await?;
+                    let split=std::time::Instant::now();
+                    let b=local_bytes(&root,&file,limit)?;
+                    let end=std::time::Instant::now();
+                    assert_eq!(a,b);
+                    if round==1 {elapsed[0]+=split-before;elapsed[1]+=end-split;total+=b.len();}
+                }
+            }
+        }
+        eprintln!("parking 3 ordered neighborhoods {total} bytes async/local {elapsed:?}");
+        assert!(local_bytes(&root,"tiles/55_58.json",1).is_err());
+        assert!(local_bytes(&root,"../index.json",READ).is_err());
+        assert!(optional_bytes(local_bytes(&root,"absent-parking-file.json",READ))?.is_none());
+        assert!(optional_bytes(local_bytes(&root,"buses.json",1)).is_err());
+        Ok(())
+    }
+
     #[test]
     fn actual_private_parking_homes_survive_credit_retry_and_reject_obsolete_completion(){
         use sop_world::{AssetSource,tile_job::TileBytes,tile_sources::TileSources,streaming::{Budget,Cache,Demand,Ticket}};
@@ -733,9 +803,8 @@ mod worker_invoice_tests{
             let permit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
             let work=Work::new(Start{epoch:2,serial:cohort.next_serial().unwrap(),home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit}).unwrap();
             cohort.begin(&work,&index).unwrap();
-            let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let work=rt.block_on(work.read()).ok().unwrap();
-            cohort.finish(work.run(),&index,&cache,Some(true),&graph).unwrap();
+            assert!(work.local());
+            cohort.finish(work.run_local(),&index,&cache,Some(true),&graph).unwrap();
             let next=cohort.after_join(ticket.tile,&index,2,&cache).unwrap();
             assert_eq!(next,cohort.tickets()[1]);
             assert!(!cohort.ready());

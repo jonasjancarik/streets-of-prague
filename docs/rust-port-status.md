@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R791 Promote R790 and batch local parking reads on the paid worker (16 Dec 2026)
+
+Published R790 ea61bd3cc dbbc58af with the unchanged full launch profile and 11 receipts. Retained R773. The wet drive matched R773 at ticks 48/365 and fresh 24. Ultra rain and snow reset passed with hard bands and no visible snow driver. Wilsonova failed twice in observer setup (first-use note, constructor selected the eastern pavement). The held note, 2.94 m walk towards 839316636 from that actual pavement, Eye, third, overhead, rain, GPU reset, menu and fresh restore then passed. Windows mouse Graphics and Continue, Skip, camera 105/56, F5 and later exit save passed Source validation. Cold stages 4 and 6 showed plain fallback. Menu illustration stayed through loading.
+
+Rainy Lidická DX12 Immediate 960×640 seconds 10–40 High/Auto gave 94.42/89.59 FPS, frame p95 14.43/14.32 ms, 59.20/58.72 solves/s and sampled Windows CPU 17.67/18.12 ms per solve. Cars start/peak/end 46/66/58 and 31/73/58, parked 31/31/20 and 14/34/20, 11 awake at each tier’s endpoint, 32/30 wakes and 2/479 and 0/494 common handle changes. High FPS fell from 104.45. Cold transport pairs overlapped but first solve stayed 26.27/18.29 s. Auto solve 438 held 224 ms for eight live parking homes. No retirement hold.
+
+R791 reads local neighborhoods and optional buses on the existing blocking constructor lane in the same checked order and loan. Remote and country providers stay asynchronous. No changed activation, constructor RNG or publication. Three real Prague neighborhoods matched 9,264,251 bytes with warm reads 22.65→9.21 ms in a module test. Six tests and strict native passed. Live latency unverified.
+
 ## R790 Show the first-run beta note and keep paid launch artwork through publication (16 Dec 2026)
 
 Source betanote.ts now gates the first native Start or Continue. The English/Czech panel holds play and save loading, defaults to dismissal and offers the existing hosted newsletter only on explicit selection. Profile key beta-note=seen is independent of saves. Read-only storage stays eligible next launch. Dismissal rechecks midnight and live weather. Start checks now assert first-use pause and unchanged auto. An installed poster can remain through publication while its cache has spare capacity, yielding to pressure and retiring on close. 62 shared checks, 38 native checks before the final artwork handoff and strict native/shared checks passed. Live keyboard, pointer, GPU handoff and hosted completion remain open.
