@@ -20,7 +20,7 @@ impl crate::traffic::City{
   let memory=crate::native_traffic_take::State::reserve(&self.graph)?;
   if !self.bus_alight(physics,mvp,assets,game,world,progress,random,scope)?{return Ok(true);}
   let vehicle=self.runtime.traffic.vehicle(id).context("F same Bus after Source leave")?;
-  if game.interaction_plan_for_car(&vehicle.car,&vehicle.support,world).is_none(){return Ok(true);}
+  if !game.quick_entry_available(&vehicle.car,&vehicle.support,world){return Ok(true);}
   ensure!(physics.scene.r2_ridden_ids().any(|key|key==id)&&vehicle.car.physical.is_none()&&vehicle.car.external_motion.is_some_and(|m|m.owner==self.epoch&&m.wheel_count==4&&m.valid_wheels()&&physics.scene.r2_next_sequence().is_ok_and(|s|m.sequence.checked_add(1)==Some(s))),"F same current sole-step Bus readback");
   let model=roads.bus_family().context("F actual complete Bus model bank")?;
   ensure!(model.ready(r),"F actual Bus bank ready");

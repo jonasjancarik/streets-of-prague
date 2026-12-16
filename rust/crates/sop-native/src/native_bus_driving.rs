@@ -55,10 +55,7 @@ impl App {
             .unwrap()
             .vehicle(id)
             .context("actual bus after Source leave")?;
-        if self
-            .game
-            .interaction_plan_for_car(&v.car, &v.support, &world)
-            .is_none()
+        if !self.game.quick_entry_available(&v.car, &v.support, &world)
         {
             return Ok(true);
         }
@@ -109,11 +106,16 @@ impl App {
         self.bus_service.takeovers += 1;
         Ok(true)
     }
+    pub(crate) fn service_driver(&self) -> Option<&native_crowd::Driver> {
+        self.bus_service.driver.as_ref().map(|(_,d)|d)
+            .or_else(||self.refuse.driver.as_ref().map(|(_,d)|d))
+    }
     pub(crate) fn prepare_bus_eviction(&mut self, dt: f64, cancel: bool) -> Result<bool> {
         if self.traffic_take.active(){return self.prepare_ordinary_eviction(dt,cancel); }
         let Some(driver) = native_refuse_main::driver(&mut self.bus_service,&mut self.refuse) else {
             return Ok(true);
         };
+        if cancel {driver.request_cancel();}
         let pulled = if cancel {
             Some(false)
         } else {
@@ -124,12 +126,8 @@ impl App {
         let Some(pulled) = pulled else {
             return Ok(true);
         };
-        let door = self
-            .game
-            .boarding
-            .play
-            .context("actual bus driver entry phase absent")?
-            .door();
+        let door = self.game.boarding.play.map(|p| p.door());
+        ensure!(door.is_some() || self.game.boarding.direct_driver(),"actual bus driver entry phase absent");
         let world = GroundView::new(
             &self.mvp.as_ref().context("actual driver World")?.world,
             self.streaming.as_ref(),
@@ -138,7 +136,7 @@ impl App {
             &self.game.car, door, pulled, &world, &self.game.walker, &self.game.walker_support,
         )? {
             native_crowd::DriverPlacement::Ready(exit) => exit,
-            native_crowd::DriverPlacement::Support(_) => return Ok(false),
+            native_crowd::DriverPlacement::Support(point) => {driver.wait_for_exit(point); return Ok(false);},
         };
         let graph = &self
             .streaming
@@ -176,6 +174,27 @@ impl App {
                     ||cycles.as_ref().is_some_and(|v|v.assets.supports(model,p.appearance.look))),
             )
             .map_err(Into::into)
+    }
+    /// Source evict(false) before takeSeat when neither door is reachable.
+    /// Run before R2 snapshot admission, with the original physical vehicle.
+    pub(crate) fn finish_direct_driver(&mut self) -> Result<()> {
+        let world = GroundView::new(&self.mvp.as_ref().context("driver World")?.world,self.streaming.as_ref());
+        let crowd = self.city_crowd.as_mut().context("direct driver Crowd")?;
+        if self.traffic_take.active() {
+            let driver = self.traffic_take.driver().context("ordinary driver")?;
+            self.traffic_take.last_driver = Some(crowd.publish_ordinary_driver(driver,&world,&mut||self.random.draw())?.0);
+        } else {
+            let driver = native_refuse_main::driver(&mut self.bus_service,&mut self.refuse).context("service driver")?;
+            let (id,_) = crowd.publish_bus_driver(driver,&world,&mut||self.random.draw())?;
+            if self.refuse.driver.is_some() {self.refuse.last_driver=Some(id);}
+            else {self.bus_service.last_driver=Some(id);}
+        }
+        self.finish_bus_eviction()?;
+        ensure!(self.game.seat_after_driver_release(),"direct driver handoff changed");
+        self.player_vehicle.reconcile_boarding(&mut self.game,
+            &mut self.city_motion.as_mut().context("direct driver motion")?.0)
+            .map_err(|e|anyhow::anyhow!("direct seat: {e:?}"))?;
+        Ok(())
     }
     pub(crate) fn finish_bus_eviction(&mut self) -> Result<()> {
         if self.traffic_take.active(){self.finish_ordinary_eviction()?;}
@@ -230,7 +249,7 @@ impl App {
     }
     pub(crate) fn bus_cancel_entry(&mut self) -> Result<()> {
         if self.traffic_take.active(){self.traffic_take.request_cancel();if !self.prepare_bus_eviction(0.,true)?{return Ok(());}}
-        else{ensure!(self.prepare_bus_eviction(0., true)?,"actual driver cancellation assets preparing");}
+        else if !self.prepare_bus_eviction(0., true)? { return Ok(()); }
         let world = GroundView::new(&self.mvp.as_ref().unwrap().world, self.streaming.as_ref());
         let mut published = None;
         self.game.cancel_boarding_with_driver(|_| {

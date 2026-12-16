@@ -63,6 +63,10 @@ pub struct Boarding {
     /// Source Car.open target commands. Hinge animation is presentation's job.
     pub open_doors: Vec<u8>,
     pub entry_driver: bool,
+    /// Host-only hold while the real occupant is transferred to the crowd.
+    /// No door animation, movement or additional simulation tick is due.
+    #[serde(skip)]
+    pub(crate) direct_driver: bool,
 }
 fn ease(u: f64) -> f64 {
     u * u * (3. - 2. * u)
@@ -78,7 +82,10 @@ impl Boarding {
             .fold(0, |m, n| m | 1 << (n - 1))
     }
     pub fn active(&self) -> bool {
-        self.play.is_some()
+        self.play.is_some() || self.direct_driver
+    }
+    pub fn direct_driver(&self) -> bool {
+        self.direct_driver
     }
     pub fn walking(&self) -> bool {
         matches!(
@@ -124,6 +131,10 @@ impl Boarding {
         true
     }
     pub fn cancel(&mut self, car: &Car, w: &mut Walker) -> Events {
+        if std::mem::take(&mut self.direct_driver) {
+            self.entry_driver = false;
+            return Events { evicted: Some(false), ..Default::default() };
+        }
         let Some(p) = self.play.take() else {
             return Events::default();
         };
@@ -159,6 +170,7 @@ impl Boarding {
     /// Predict the existing hook so the host can hold unavailable assets before
     /// advancing this phase or consuming the same constructor twice.
     pub fn eviction_due(&self, car: &Car, w: &Walker, dt: f64) -> Option<bool> {
+        if self.direct_driver { return Some(false); }
         let Play::In { door, phase, t, driver: true, .. } = self.play? else { return None };
         if w.down > 0. { return Some(false); }
         match phase {

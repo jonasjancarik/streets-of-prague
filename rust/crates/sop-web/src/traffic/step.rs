@@ -226,6 +226,15 @@ impl City {
                     return Ok(false);
                 }
             }
+            if game.boarding.direct_driver() && !self.take.cancelling() {
+                let owner=physics.owner.as_mut().context("direct driver owner")?;
+                let (id,_) = self.take.publish(&mut self.crowd,world,&mut||random.draw())?
+                    .context("direct driver release")?;
+                self.finish_driver(owner,game,world,random,id)?;
+                ensure!(game.seat_after_driver_release(),"direct seat changed");
+                owner.player.reconcile_boarding(game,&mut owner.motion)
+                    .map_err(|e|anyhow::anyhow!("direct seat: {e:?}"))?;
+            }
             if self.take.cancelling() {
                 let owner = physics
                     .owner

@@ -1649,7 +1649,7 @@ impl App {
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         if self.metro_trip.active() { return self.metro_action(native_metro_trip::Key::Confirm,false); }
-        if self.traffic_take.active()&&self.game.paused{return Ok(true);}
+        if self.game.boarding.direct_driver() || (self.traffic_take.active()&&self.game.paused){return Ok(true);}
         if self.traffic_take.preparing()&&!self.traffic_take.cancelling(){return Ok(true);}
         if (self.bus_service.driver.is_some()||self.refuse.driver.is_some()||self.traffic_take.active()) && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if self.game.paused || self.police.active() || self.recovery.pending.is_some(){return Ok(false);}
@@ -3957,8 +3957,15 @@ impl App {
                 anyhow::bail!("native motion bridge is faulted: {error:?}");
             }
         }
-        if self.traffic_take.cancelling()||(self.bus_service.driver.is_some()||self.refuse.driver.is_some()||self.traffic_take.active())&&self.police.scripted(){self.bus_cancel_entry()?;if self.traffic_take.active(){return Ok(false);}}
+        if self.traffic_take.cancelling() || self.service_driver().is_some_and(|d|d.service_cancelling())
+            || (self.service_driver().is_some() || self.traffic_take.active()) && self.police.scripted()
+        {
+            self.bus_cancel_entry()?;
+            if self.traffic_take.active() || self.service_driver().is_some() { return Ok(false); }
+        }
+        if self.game.boarding.direct_driver() && self.game.paused { return Ok(false); }
         if !self.prepare_bus_eviction(dt,false)?{return Ok(false);}
+        if self.game.boarding.direct_driver() { self.finish_direct_driver()?; }
         let Some(mvp) = self.mvp.clone() else {
             return Ok(false);
         };
@@ -13282,6 +13289,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 drop(city_phase);
                 let world_phase=stream_phase("stream_world");
+                let service_region = self.service_driver().and_then(|d| d.service_region());
                 let overhead_load=match self.source_overhead_load(){Ok(v)=>v,Err(e)=>{self.fail(event_loop,format!("Source overhead keep: {e:#}"));return;}};
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     if let Err(error)=stream.retain_platform(self.waiting_view){self.fail(event_loop,format!("waiting platform retention: {error:#}"));return;}
@@ -13291,7 +13299,7 @@ impl ApplicationHandler<Event> for App {
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
                     #[cfg(feature="rapier-physics")]
                     if self.options.rapier_r2&&let Err(error)=self.physics.plan_police_sources(u64::from(self.scene_epoch),self.police.owner.iter().filter(|p|p.full_source()).flat_map(|p|p.birth_regions())){self.fail(event_loop,format!("Police source support: {error:#}"));return;}
-                    let tram_region=self.police.take_support.or_else(||self.cycle_take.support_region()).or_else(||self.traffic_take.support_region()).or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
+                    let tram_region=self.police.take_support.or_else(||self.cycle_take.support_region()).or_else(||self.traffic_take.support_region()).or(service_region).or_else(||self.tram_service.takeover.as_ref().and_then(|t|t.support_region())).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let prefix_support=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support);
                     #[cfg(feature="rapier-physics")]

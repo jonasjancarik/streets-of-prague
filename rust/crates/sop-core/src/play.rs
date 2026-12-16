@@ -343,6 +343,20 @@ impl Game {
     }
     /// Host must retain the actual occupied vehicle owner and driver callback.
     pub fn interact_with_driver(&mut self, ground:&impl Ground)->bool { self.interact_mode(ground,false,true) }
+    /// Source F on a scheduled bus calls enterOrExit() with quick=true.
+    /// Keep the actual driver until spawnAt is admitted, even without a door.
+    pub fn take_over_bus(&mut self, ground:&impl Ground)->bool {
+        !self.driving && !self.boarding.active() && self.interact_mode(ground,true,true)
+    }
+    /// Called only after publishing the displaced driver and releasing its
+    /// linear traffic authority. Direct entry consumes no walking phase.
+    pub fn seat_after_driver_release(&mut self) -> bool {
+        if !self.boarding.direct_driver {return false;}
+        self.boarding.direct_driver = false;
+        self.boarding.entry_driver = false;
+        self.take_seat();
+        true
+    }
     pub fn cancel_boarding_with_driver(&mut self, mut evict:impl FnMut(bool)->bool) {
         let previous=self.boarding.door_mask();
         if self.boarding.cancel(&self.car,&mut self.walker).evicted.is_some(){evict(false);}
@@ -363,15 +377,17 @@ impl Game {
             }
         }
         self.refresh_support(ground);
-        let Some(plan) = self.interaction_plan(ground) else {
+        let Some(plan) = self.plan_for_car(&self.car,&self.car_support,ground,quick) else {
             return false;
         };
         let previous = self.boarding.door_mask();
         match plan {
             crate::interaction::Plan::Enter { approach, .. } => {
                 if !quick && let Some(approach) = approach {
-                    // There is no produced occupant in the foreground hatch yet.
                     self.boarding.enter(&self.walker, approach.door, driver);
+                } else if driver {
+                    self.boarding.direct_driver = true;
+                    self.boarding.entry_driver = true;
                 } else {
                     self.take_seat();
                 }
@@ -433,6 +449,12 @@ impl Game {
         support: &crate::support::Support,
         ground: &impl Ground,
     ) -> Option<crate::interaction::Plan> {
+        self.plan_for_car(car, support, ground, false)
+    }
+    pub fn quick_entry_available(&self, car:&Car, support:&crate::support::Support, ground:&impl Ground) -> bool {
+        !self.driving && matches!(self.plan_for_car(car,support,ground,true),Some(crate::interaction::Plan::Enter{..}))
+    }
+    fn plan_for_car(&self, car:&Car, support:&crate::support::Support, ground:&impl Ground, quick:bool) -> Option<crate::interaction::Plan> {
         use crate::interaction::{Plan, reachable};
         if self.paused
             || self.walker.flight.is_some()
@@ -478,12 +500,21 @@ impl Game {
             {
                 return None;
             }
+            if quick {
+                return Some(Plan::Enter { approach:None, support_level:car_support.level });
+            }
             let view = walker_support.view(ground);
+            // A missing door probe is not an obstructed entrance. Wait
+            // until both front-door candidates can actually be compared.
+            let incomplete = std::cell::Cell::new(false);
             let approach = vehicle
                 .entry_door([self.walker.x, self.walker.y], |[x, y]| {
-                    !ready(x, y) || view.walker_stencil(x,y) || self.walker.fence_blocked(ground,view.level==crate::support::ROOFTOP,x,y).unwrap_or(true)
+                    if !ready(x,y) { incomplete.set(true); return true; }
+                    view.walker_stencil(x,y) || self.walker.fence_blocked(ground,view.level==crate::support::ROOFTOP,x,y)
+                        .unwrap_or_else(|_| { incomplete.set(true); true })
                 })
                 .map(|door| vehicle.approach(door, [self.walker.x, self.walker.y]));
+            if incomplete.get() { return None; }
             Some(Plan::Enter {
                 approach,
                 support_level: car_support.level,
@@ -570,7 +601,7 @@ impl Game {
     )->Result<bool,E>{
         self.player_outcomes = Default::default();
         self.native_impacts = Default::default();
-        if !self.step_ready_with_options(ground, dt, options) {
+        if self.boarding.direct_driver || !self.step_ready_with_options(ground, dt, options) {
             return Ok(false);
         }
         let dt = dt.min(0.05);

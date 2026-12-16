@@ -42,7 +42,7 @@ impl NativePlayerVehicle {
     }
 
     /// Source F has left the actual passenger ride and released this exact lease.
-    /// Its genuine driver remains until the existing GetIn hook evicts it.
+    /// Its driver leaves directly before takeSeat, without a GetIn door phase.
     #[allow(clippy::result_large_err)]
     pub fn enter_scheduled_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,DriverKind::Bus)}
     #[allow(clippy::result_large_err)]
@@ -51,6 +51,7 @@ impl NativePlayerVehicle {
     pub fn enter_ordinary_traffic(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,DriverKind::Ordinary)}
     #[allow(clippy::result_large_err)]
     fn enter_source_driver(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look,kind:DriverKind)->Result<(),RejectedControl>{
+        let quick = matches!(kind,DriverKind::Bus);
         let prepared=(|| {
             self.validate_adoption_state(game,look)?;
             let v=transfer.vehicle();
@@ -61,18 +62,30 @@ impl NativePlayerVehicle {
             native_car::readiness(&v.car,world,0.05).map_err(|_|Error::Unready)?;
             let support=super::seat::tracked(&v.car,&v.support,world)?;
             let pose=presentation::car_transform(&v.car,&support,world).map_err(|_|Error::Unready)?;
-            let plan=game.interaction_plan_for_car(&v.car,&support,world).ok_or(Error::Unreachable)?;
-            if !matches!(plan,sop_core::interaction::Plan::Enter{approach:Some(_),..}){return Err(Error::Unreachable);}
+            let allowed = if quick { game.quick_entry_available(&v.car,&support,world) }
+                else { matches!(game.interaction_plan_for_car(&v.car,&support,world),Some(sop_core::interaction::Plan::Enter{..})) };
+            if !allowed {return Err(Error::Unreachable);}
             Ok((support,pose))
         })();
         let (support,pose)=match prepared {Ok(p)=>p,Err(error)=>return Err(RejectedControl{error,transfer})};
         self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
         self.return_motion.source_index=Some(motion.loose().len());
         self.return_motion.transform=Some(pose);self.self_look=Some(look);game.car_support=support;
-        assert!(game.interact_with_driver(world),"preflighted actual bus approach changed");
+        let started = if quick {game.take_over_bus(world)} else {game.interact_with_driver(world)};
+        assert!(started,"preflighted occupied approach changed");
         Ok(())
     }
     pub fn retain_bus_refusal(&mut self,rejected:RejectedControl)->Error{let error=rejected.error;self.stranded=Some(rejected.transfer);self.fault=Some(error);error}
+    // A vacated service cabin with no reachable front door goes directly
+    // to takeSeat. Reconcile here before the next physical admission can
+    // mistake the completed transfer for an outstanding door animation.
+    fn finish_service_entry(&mut self, game:&mut Game, world:&impl Ground) {
+        assert!(game.interact(world), "preflighted service entry changed");
+        if game.driving {
+            self.phase = Some(ControlPhase::Seated);
+            self.return_motion.source_index = None;
+        }
+    }
     /// Read-only ordinary entry proof before the service releases either crew
     /// member or transfers its linear body. Vacancy itself is still sealed by
     /// AmbulanceCrew after the two genuine leases have been published.
@@ -99,7 +112,7 @@ impl NativePlayerVehicle {
         self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
         self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
         self.self_look=Some(look);game.car_support=support;
-        assert!(game.interact(world),"preflighted actual ambulance entry changed");Ok(())
+        self.finish_service_entry(game,world);Ok(())
     }
     pub fn preflight_fire_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
         self.validate_adoption_state(game,look)?;
@@ -124,7 +137,7 @@ impl NativePlayerVehicle {
         self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
         self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
         self.self_look=Some(look);game.car_support=support;
-        assert!(game.interact(world),"preflighted actual fire entry changed");Ok(())
+        self.finish_service_entry(game,world);Ok(())
     }
     pub fn preflight_police_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
         self.validate_adoption_state(game,look)?;
@@ -149,7 +162,7 @@ impl NativePlayerVehicle {
         self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
         self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
         self.self_look=Some(look);game.car_support=support;
-        assert!(game.interact(world),"preflighted actual police entry changed");Ok(())
+        self.finish_service_entry(game,world);Ok(())
     }
     pub fn refuse_driver_released(&mut self,driver:sop_core::traffic::RefuseDriver)->Result<(),Error>{
         self.city.as_mut().ok_or(Error::NotControlled)?.release_refuse_driver(driver).map_err(|_|Error::InvalidGame)
@@ -160,7 +173,7 @@ impl NativePlayerVehicle {
         if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
         native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
         let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
-        if !matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{approach:Some(_),..})){return Err(Error::Unreachable);}
+        if !matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{..})){return Err(Error::Unreachable);}
         Ok(())
     }
     pub fn bus_driver_released(&mut self,driver:sop_core::traffic::BusDriver)->Result<(),Error>{
@@ -172,7 +185,7 @@ impl NativePlayerVehicle {
         if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
         native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
         let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
-        if !matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{approach:Some(_),..})){return Err(Error::Unreachable);}
+        if !matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{..})){return Err(Error::Unreachable);}
         Ok(())
     }
     pub fn ordinary_driver_released(&mut self,driver:sop_core::traffic::OrdinaryDriver)->Result<(),sop_core::traffic::OrdinaryDriverReturn>{

@@ -6,11 +6,36 @@ mod picture;
 pub(super) use picture::Picture;
 pub(crate) struct Driver {
     visual: Option<Box<picture::Visual>>,
+    service: Option<Box<ServicePrep>>,
     lease: Option<ActorLease>,
     parked: Option<crowd::ParkedPerson>,
     exit: Option<DriverExit>,
 }
-impl Driver{pub(crate) fn pending(&self)->Option<&Person>{self.parked.as_ref().map(|p|p.person())}}
+struct ServicePrep {
+    cursor: Option<crowd::SpawnAtCursor>,
+    region: Option<[[f64;2];2]>,
+    #[cfg(not(target_arch="wasm32"))]
+    cancel: bool,
+    _credit: sop_core::network::GraphMemory,
+}
+impl Driver {
+    pub(crate) fn service_region(&self) -> Option<[[f64;2];2]> {
+        self.service.as_ref().and_then(|s|s.region)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn service_cancelling(&self) -> bool {
+        self.service.as_ref().is_some_and(|s|s.cancel)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn request_cancel(&mut self) {
+        if let Some(s) = &mut self.service {s.cancel=true;}
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn wait_for_exit(&mut self, [x,y]:[f64;2]) {
+        if let Some(s) = &mut self.service {s.region=Some([[x-8.,y-8.],[x+8.,y+8.]]);}
+    }
+    pub(crate) fn discard_door_picture(&mut self){ self.visual = None; }
+pub(crate) fn pending(&self)->Option<&Person>{self.parked.as_ref().map(|p|p.person())}}
 #[derive(Clone, Copy)]
 pub(crate) struct DriverExit {
     pub point: [f64; 2],
@@ -33,7 +58,8 @@ impl DriverExit {
             DriverPlacement::Support(_)=>Err(NetworkError::Invalid("driver actual exit support preparing")),
         }
     }
-    pub fn source_ready(car:&Car,door:Door,pulled:bool,world:&impl Ground,walker:&sop_core::player::Walker,support:&sop_core::support::Support)->Result<DriverPlacement,NetworkError>{
+    pub fn source_ready(car:&Car,door:impl Into<Option<Door>>,pulled:bool,world:&impl Ground,walker:&sop_core::player::Walker,support:&sop_core::support::Support)->Result<DriverPlacement,NetworkError>{
+        let door = door.into();
         let mut side = [-car.h.sin(), car.h.cos()];
         let forward = [car.h.cos(), car.h.sin()];
         let own = car
@@ -43,7 +69,7 @@ impl DriverExit {
             .find(|d| d.n == 1)
             .copied();
         let (mut off, mut back) = (1.6, 0.);
-        if let Some(own) = own {
+        if door.is_some() && let Some(own) = own {
             off = car.dimensions().width / 2. + if pulled { 1.25 } else { 0.6 };
             back = (own.front + own.back) / 2. - if pulled { 1.3 } else { 0.25 };
         }
@@ -62,7 +88,7 @@ impl DriverExit {
         if view.walker_stencil(point[0],point[1]) ||
             walker.fence_blocked(world,view.level==sop_core::support::ROOFTOP,point[0],point[1])? {
             side = [-side[0], -side[1]];
-            if own.is_some() {
+            if door.is_some() {
                 back -= 1.1;
             }
             point = [
@@ -82,7 +108,7 @@ impl DriverExit {
             point,
             side,
             forward,
-            shared: door.side == original_side,
+            shared: door.is_some_and(|d| d.side == original_side),
             pulled,
         }))
     }
@@ -93,7 +119,7 @@ impl NativeCrowd {
         #[cfg(not(target_arch="wasm32"))]
         let visual = picture::Visual::reserve(graph)?;
         #[allow(unused_mut)]
-        let mut driver = self.reserve_bus_driver(graph,mounted,stop_waiting)?;
+        let mut driver = self.reserve_road_driver(graph,mounted,stop_waiting,None)?;
         #[cfg(not(target_arch="wasm32"))]
         { driver.visual = Some(visual); }
         Ok(driver)
@@ -114,13 +140,13 @@ impl NativeCrowd {
         }
         let p=self.core.pending().ok_or(NetworkError::Invalid("actual ordinary driver constructor absent"))?;
         let supported=support(world,p)?.is_some();let ok=supported&&ready(p);
-        if !supported{*region=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);}
+        *region=(!supported).then_some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);
         d.parked=self.core.park_pending()?;Ok(ok)
     }
     pub(crate) fn reserve_tram_driver(&mut self,graph:&WalkGraph)->Result<Driver,NetworkError>{
         if self.driver_reserved||self.pending().is_some()||self.tram_available()==0{return Err(NetworkError::Limit("actual tram driver circulation capacity"));}
         self.core.preflight_spawn_at(graph,&self.ids)?;let lease=self.ids.allocate()?;self.driver_reserved=true;self.tram_driver_reserved=true;
-        Ok(Driver{visual:None,lease:Some(lease),parked:None,exit:None})
+        Ok(Driver{visual:None,service:None,lease:Some(lease),parked:None,exit:None})
     }
     #[allow(clippy::too_many_arguments,reason="Actual linear Source tram driver constructor and support cursor")]
     pub(crate) fn prepare_tram_driver(&mut self,d:&mut Driver,cursor:&mut Option<crowd::SpawnAtCursor>,region:&mut Option<[[f64;2];2]>,exit:DriverExit,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
@@ -140,6 +166,16 @@ impl NativeCrowd {
         d.parked=self.core.park_pending()?;Ok(ok)
     }
     pub(crate) fn reserve_bus_driver(&mut self, graph: &WalkGraph,mounted:usize,stop_waiting:bool) -> Result<Driver, NetworkError> {
+        let credit=graph.budget().reserve_memory(std::mem::size_of::<ServicePrep>())?;
+        let prep=ServicePrep {
+            cursor:None,region:None,
+            #[cfg(not(target_arch="wasm32"))]
+            cancel:false,
+            _credit:credit,
+        };
+        self.reserve_road_driver(graph,mounted,stop_waiting,Some(Box::new(prep)))
+    }
+    fn reserve_road_driver(&mut self, graph:&WalkGraph, mounted:usize, stop_waiting:bool, service:Option<Box<ServicePrep>>) -> Result<Driver,NetworkError> {
         if self.driver_reserved || self.pending().is_some() || self.spare_ejections() <= self.bus_driver_protected(mounted,stop_waiting) {
             return Err(NetworkError::Limit(
                 "actual bus driver shared person capacity",
@@ -149,6 +185,7 @@ impl NativeCrowd {
         let lease = self.ids.allocate()?;
         self.driver_reserved = true;
         Ok(Driver {
+            service,
             visual: None,
             lease: Some(lease),
             parked: None,
@@ -169,34 +206,12 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
-        self.prepare_driver_look(d,exit,None,graph,world,wardrobe,random,ready)
-    }
-    #[allow(clippy::too_many_arguments,reason="Same Source spawnAt owner with an optional actual driver look")]
-    pub(crate) fn prepare_driver_look(&mut self,d:&mut Driver,exit:DriverExit,look:Option<crowd::Look>,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
-        if !self.driver_reserved || d.lease.is_none() {
-            return Err(NetworkError::Invalid("bus driver reservation owner"));
-        }
-        if d.parked.is_some() {
-            self.core.restore_parked(&mut d.parked)?;
-        }
-        if self.core.pending().is_none() {
-            let env = NativeEnvironment {
-                ground: world,
-                traffic: None,
-                velocities: None,
-                foreground: None,
-            };
-            self.core
-                .prepare_spawn_at(graph, &env, exit.point, look.map(|look|sop_core::driving::cycle::RiderLook{look,seed:None}), wardrobe, random)?;
-            d.exit = Some(exit);
-        }
-        let p = self
-            .core
-            .pending()
-            .ok_or(NetworkError::Invalid("actual driver constructor absent"))?;
-        let ok = support(world, p)?.is_some() && ready(p);
-        d.parked = self.core.park_pending()?;
-        Ok(ok)
+        // Same spawnAt transaction as ordinary traffic. Preserve every
+        // consumed draw when the selected walking support is still loading.
+        let mut prep=d.service.take().ok_or(NetworkError::Invalid("service driver preparation"))?;
+        let result=self.prepare_ordinary_driver(d,&mut prep.cursor,&mut prep.region,exit,graph,world,wardrobe,random,ready);
+        d.service=Some(prep);
+        result
     }
     pub(crate) fn publish_bus_driver(
         &mut self,
@@ -344,6 +359,9 @@ mod tests {
         }
         let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Hatch,None).unwrap(),0.,0.,0.).unwrap();
         let door=car.interaction_geometry.doors[0];
+        let DriverPlacement::Ready(direct)=DriverExit::source_ready(&car,None,false,&Fence,&sop_core::player::Walker{x:0.,y:0.,z:0.,..Default::default()},&Default::default()).unwrap() else {panic!("missing direct support")};
+        assert_eq!(direct.point,[0.,-1.6]);
+        assert!(!direct.shared && !direct.pulled);
         let probe=|y,z|{
             let walker=sop_core::player::Walker{x:0.,y,z,..Default::default()};
             let DriverPlacement::Ready(exit)=DriverExit::source_ready(&car,door,true,&Fence,&walker,&Default::default()).unwrap() else {panic!("missing support")};

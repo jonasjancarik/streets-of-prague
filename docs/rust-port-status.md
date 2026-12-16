@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R894 Transfer occupied cabins without inventing door approaches (16 Dec 2026)
+
+Direct entry distinguishes missing street support from unreachable front doors. F on a passenger bus uses Source quick entry. Occupied cars and refuse trucks keep timed doors where reachable. All publish the actual displaced driver once before immediate seating. Bus and refuse cancellation and support holds retain spawnAt progress. Vacated responder vehicles finish immediate seating before physical admission. The two focused core regressions passed, alongside strict native and wasm checks and native/app/core test compilation with inherited warnings. Earlier timed F and blocked cabin evidence needs replay with police, cancellation, moving buses and return ownership.
+
 ## R893 Fund larger map sheets and cancel superseded downloads (16 Dec 2026)
 
 Source poster sheets now reserve actual excess pixels above 4K up to 8192 by 4320 and bound coverage independently at 256 tiles. Up to three encoded tile requests run together when prepaid, with ordered painting and a serial path at lower capacity. Panning interrupts pending catalogue, font and tile requests and clears the previous view retry timer. Strict native and wasm plus native/world test compilation passed with inherited warnings. External service availability, cancellation, high-resolution labels and display remain unverified.

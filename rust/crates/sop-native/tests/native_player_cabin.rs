@@ -155,6 +155,13 @@ fn owner_tick(
 }
 #[test]
 fn occupied_traffic_cancel_releases_one_actual_driver_and_remounts_same_lease() {
+    occupied_driver(false);
+}
+#[test]
+fn occupied_direct_entry_releases_driver_before_first_physical_step() {
+    occupied_driver(true);
+}
+fn occupied_driver(direct: bool) {
     use sop_core::{traffic::{Traffic,SpawnSampler,SpawnKind,SpawnOutcome},crowd::Wardrobe};
     let f:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
     let mut graph=sop_core::network::DriveGraph::default();
@@ -176,6 +183,25 @@ fn occupied_traffic_cancel_releases_one_actual_driver_and_remounts_same_lease() 
     let reservation=motion.reserve_city_control_slot(id).unwrap();
     let (vehicle,driver)=traffic.detach_ordinary_driver(id).unwrap();
     let source=serde_json::to_value(&vehicle.car).unwrap();
+    if direct {
+        struct HemmedIn;
+        impl Ground for HemmedIn {
+            fn height(&self,_:f64,_:f64)->f64 {0.}
+            fn solid(&self,_:f64,_:f64)->bool {true}
+        }
+        player.preflight_ordinary_entry(&game,&vehicle,&HemmedIn,Look::SOURCE_SELF).unwrap();
+        player.enter_ordinary_traffic(&mut game,reservation.attach(vehicle),&motion,&HemmedIn,Look::SOURCE_SELF).unwrap();
+        assert!(game.boarding.direct_driver());
+        assert_eq!(player.city_id(),Some(id));
+        assert_eq!(motion.reserved_returns(),1);
+        player.ordinary_driver_released(driver).unwrap();
+        assert!(game.seat_after_driver_release());
+        assert_eq!(player.reconcile_boarding(&mut game,&mut motion).unwrap(),native_player_vehicle::CabinProgress::Seated(id));
+        player.prepare_boarding_step(&game,&motion).unwrap();
+        assert_eq!(ids.available(),before);
+        assert!(game.driving && !game.boarding.active());
+        return;
+    }
     player.enter_ordinary_traffic(&mut game,reservation.attach(vehicle),&motion,&Flat,Look::SOURCE_SELF).unwrap();
     assert_eq!(player.city_id(),Some(id));assert!(!game.driving&&game.boarding.walking());
     assert!(traffic.agents().is_empty());assert_eq!(motion.reserved_returns(),1);

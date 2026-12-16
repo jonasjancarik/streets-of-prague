@@ -119,3 +119,46 @@ fn external_car_callback_is_once_after_boarding_and_never_legacy_advanced(){
     assert_eq!(request.advance_legacy(&mut g.car,&mut g.car_support,&Flat,1./60.,PlayOptions::default()).unwrap_err(),sop_core::play::native_car::Error::Unsupported);
     assert_eq!(serde_json::to_value(&g.car).unwrap(),before);
 }
+
+#[test]
+fn occupied_direct_entry_needs_known_blockage_and_one_driver_release() {
+    struct Alley(bool);
+    impl Ground for Alley {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn ready(&self, _: f64, y: f64) -> bool { self.0 || y < 1. }
+        fn solid(&self, _: f64, y: f64) -> bool { y.abs() > 0.9 }
+    }
+    let mut game=Game::default();
+    game.car=Car::new(0.,0.,0.);
+    game.walker.x = -2.5;
+    game.walker.y = 0.;
+    assert!(!game.interact_with_driver(&Alley(false)));
+    assert!(!game.boarding.active());
+    assert!(game.interact_with_driver(&Alley(true)));
+    assert!(game.boarding.direct_driver() && !game.driving);
+    assert!(game.boarding.play.is_none());
+    let t=game.elapsed;
+    game.tick(&Alley(true),Controls::default(),1./60.);
+    assert_eq!(game.elapsed,t);
+    let mut exits=0;
+    game.cancel_boarding_with_driver(|pulled| {assert!(!pulled); exits+=1; false});
+    assert_eq!(exits,1);
+    assert!(!game.seat_after_driver_release());
+    assert!(game.interact_with_driver(&Alley(true)));
+    assert!(game.seat_after_driver_release());
+    assert!(!game.seat_after_driver_release());
+    assert!(game.driving && !game.boarding.active() && !game.boarding.entry_driver);
+}
+
+#[test]
+fn bus_takeover_skips_door_walk_even_on_an_open_street() {
+    let mut game=Game::default();
+    game.car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus,None).unwrap(),0.,0.,0.).unwrap();
+    game.walker.x=0.;
+    game.walker.y=-2.;
+    assert!(game.take_over_bus(&Street));
+    assert!(game.boarding.direct_driver());
+    assert!(!game.boarding.walking());
+    assert!(game.seat_after_driver_release());
+    assert!(game.driving);
+}

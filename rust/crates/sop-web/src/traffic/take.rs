@@ -33,6 +33,7 @@ impl City {
         );
         let owner = physics.owner.as_mut().context("same city player owner")?;
         if self.take.active() {
+            if game.boarding.direct_driver() { return Ok(true); }
             self.take.request_cancel();
             return Ok(true);
         }

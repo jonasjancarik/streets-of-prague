@@ -115,11 +115,9 @@ impl State {
             p.anchor = Some(anchor);
         }
         if p.exit.is_none() {
-            let door = game
-                .boarding
-                .play
-                .context("actual ordinary GetIn phase absent")?
-                .door();
+            let door = game.boarding.play.map(|p| p.door());
+            ensure!(door.is_some() || game.boarding.direct_driver(),"actual ordinary GetIn phase absent");
+            if door.is_none() { p.driver.discard_door_picture(); }
             match native_crowd::DriverExit::source_ready(&game.car, door, pulled, world, &game.walker, &game.walker_support)? {
                 native_crowd::DriverPlacement::Ready(exit) => p.exit = Some(exit),
                 native_crowd::DriverPlacement::Support(at) => {
@@ -131,7 +129,7 @@ impl State {
         #[cfg(target_arch="wasm32")]
         if matches!(p.authority,Some(Authority::Bus(_))){
             let prepared=crowd.prepare_bus_driver(&mut p.driver,p.exit.unwrap(),graph,world,wardrobe,random,ready)?;
-            p.region=if prepared{None}else{p.driver.pending().map(|person|[[person.x-8.,person.y-8.],[person.x+8.,person.y+8.]])};
+            p.region=p.driver.service_region();
             return Ok(prepared);
         }
         #[cfg(not(target_arch="wasm32"))]
