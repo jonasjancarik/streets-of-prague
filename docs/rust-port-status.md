@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R858 Budget and bound road sign polygon queries (16 Dec 2026)
+
+Native sign preparation uses the shared Source onPolygons bounding boxes for both road and building queries, preserving order and holes. Actual borrowed storage and query work replace the old 4096 outline gate. Direction ids use local membership. Release catalogue and UV mapping before mounting, charge overlapping storage and reuse credit for occupancy. The previous qualification remains historical. Recheck dense placement, wall mounts, collisions and recovery.
+
 ## R857 Stamp solid landmark footprints on all touched tiles (16 Dec 2026)
 
 Source worker collision outlines now append solid manifest polygons in order before shed and passage coverage, independent of model ownership. Uses the shared manifest selection already used for wire, bin and sign placement. Existing physical triangles and partial ownership masks remain. Added a comparison with an adjacent home, unsolid entry and foreign tile. Recheck monument occupancy, pedestrian seeds and parking after turnover. Partial IPR exclusions still require comparison.

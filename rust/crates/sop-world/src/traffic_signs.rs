@@ -3,6 +3,7 @@
 use crate::{
     MapIndex,
     asset_hash::sha256,
+    ground_footprints::{Block, blocked, prepare_polygons},
     bounded::{Polygon, World},
     models::road_signs,
     sign_placement::{self as sign, geometry, parking, raw},
@@ -70,7 +71,9 @@ pub struct Prepared {
 }
 struct Environment<'a> {
     world: &'a World,
-    outlines: Vec<&'a Polygon>,
+    roads: Vec<Block<'a>>,
+    outlines: Vec<Block<'a>>,
+    work: u64,
 }
 impl<'a> Environment<'a> {
     fn new(
@@ -84,61 +87,43 @@ impl<'a> Environment<'a> {
         );
         let t = &world.tiles[0].metadata;
         let ipr = t.ipr.is_some() && t.source_solid_present;
-        let count = t
-            .buildings
-            .iter()
-            .filter(|b| b.minh < 3. && (!ipr || b.no_ipr))
-            .count()
-            + if ipr { t.solid.len() } else { 0 }
-            + sources
-                .wire_solids(crate::streaming::TileId(t.i, t.j))?
-                .count();
-        ensure!(
-            count <= 4096 && count * size_of::<&Polygon>() + size_of::<Self>() <= available,
-            "sign actual complete outline references before allocation"
-        );
-        let mut outlines = Vec::new();
-        outlines.try_reserve_exact(count)?;
-        outlines.extend(
-            t.buildings
-                .iter()
+        let mut work = 0;
+        let mut spend = |n| Self::charge(&mut work, n);
+        spend(t.buildings.len())?;
+        let available = available.checked_sub(size_of::<Self>())
+            .ok_or_else(|| anyhow::anyhow!("sign environment credit"))?;
+        let roads = prepare_polygons(
+            ["road", "sett", "dirt"].into_iter()
+                .flat_map(|key| t.roads.get(key).into_iter().flatten()),
+            available, &mut spend,
+        )?;
+        let outlines = prepare_polygons(
+            t.buildings.iter()
                 .filter(|b| b.minh < 3. && (!ipr || b.no_ipr))
-                .map(|b| &b.rings),
-        );
-        if ipr {
-            outlines.extend(t.solid.iter());
-        }
-        outlines.extend(sources.wire_solids(crate::streaming::TileId(t.i, t.j))?);
-        ensure!(
-            outlines.len() <= 4096
-                && outlines.iter().map(|p| p.len()).sum::<usize>() <= 16384
-                && outlines
-                    .iter()
-                    .flat_map(|p| p.iter())
-                    .map(Vec::len)
-                    .sum::<usize>()
-                    <= 131072,
-            "sign complete effective outline limits"
-        );
-        Ok(Self { world, outlines })
+                .map(|b| &b.rings)
+                .chain(ipr.then_some(&t.solid).into_iter().flatten())
+                .chain(sources.wire_solids(crate::streaming::TileId(t.i, t.j))?),
+            available - roads.capacity() * size_of::<Block>(), spend,
+        )?;
+        Ok(Self { world, roads, outlines, work })
+    }
+    fn bytes(&self) -> usize {
+        size_of::<Self>() + (self.outlines.capacity() + self.roads.capacity()) * size_of::<Block>()
+    }
+    fn charge(work: &mut u64, n: usize) -> Result<()> {
+        *work = work.saturating_add(n as u64);
+        ensure!(*work <= sign::Limits::default().work, "sign polygon query work");
+        Ok(())
     }
 }
 impl sign::Environment for Environment<'_> {
     fn on_road(&mut self, x: f64, y: f64) -> std::result::Result<bool, sign::ProviderError> {
-        let t = &self.world.tiles[0].metadata;
-        Ok(["road", "sett", "dirt"].into_iter().any(|k| {
-            t.roads
-                .get(k)
-                .into_iter()
-                .flatten()
-                .any(|p| crate::bounded::in_polygon(p, x, y))
-        }))
+        blocked(&self.roads, [x, y], |n| Self::charge(&mut self.work, n))
+            .map_err(|_| sign::ProviderError::Limit)
     }
     fn inside(&mut self, x: f64, y: f64) -> std::result::Result<bool, sign::ProviderError> {
-        Ok(self
-            .outlines
-            .iter()
-            .any(|p| crate::bounded::in_polygon(p, x, y)))
+        blocked(&self.outlines, [x, y], |n| Self::charge(&mut self.work, n))
+            .map_err(|_| sign::ProviderError::Limit)
     }
     fn height(&mut self, x: f64, y: f64) -> std::result::Result<f64, sign::ProviderError> {
         let h = self.world.capture_height(x, y);
@@ -330,20 +315,24 @@ impl Source {
             });
         }
         let crossings = t.crossings.clone();
+        let selected = self.asset.directions().iter().enumerate().filter(|(_, d)| {
+            d.x >= world.bounds[0] && d.x < world.bounds[2]
+                && d.y >= world.bounds[1] && d.y < world.bounds[3]
+        });
         let mut direction_ids = Vec::new();
-        direction_ids.try_reserve_exact(self.asset.directions().len())?;
-        for (i, d) in self.asset.directions().iter().enumerate() {
-            if d.x >= world.bounds[0]
-                && d.x < world.bounds[2]
-                && d.y >= world.bounds[1]
-                && d.y < world.bounds[3]
-            {
-                direction_ids.push(u32::try_from(i)?);
-            }
+        let count = selected.clone().count();
+        ensure!(count * 4 + (section_bytes + crossing_bytes) * 2 + 4096 <= available,
+            "sign selected direction credit");
+        direction_ids.try_reserve_exact(count)?;
+        for (i, _) in selected {
+            direction_ids.push(u32::try_from(i)?);
         }
+        let direction_bytes = direction_ids.capacity() * 4;
+        let input_credit = available.checked_sub(direction_bytes)
+            .ok_or_else(|| anyhow::anyhow!("sign direction storage"))?;
         let limits = parking::ParkingLimits {
             shared: sign::Limits {
-                bytes: available,
+                bytes: input_credit,
                 ..Default::default()
             },
             ..Default::default()
@@ -358,7 +347,13 @@ impl Source {
         let candidate =
             parking::prepare_tile(&catalogue.snapshot(), &inputs.snapshot(), flags, limits)
                 .map_err(|e| anyhow::anyhow!("sign Source parking: {e:?}"))?;
-        let mapping = self.art.mapping(candidate.catalogue(), available)?;
+        let spare = input_credit.checked_sub(candidate.output().charged_bytes)
+            .ok_or_else(|| anyhow::anyhow!("sign parking output credit"))?;
+        let mapping = self.art.mapping(candidate.catalogue(), spare)?;
+        let mapping_bytes = mapping.capacity() * 4;
+        let mut environment = Environment::new(world, sources,
+            spare.checked_sub(mapping_bytes).ok_or_else(|| anyhow::anyhow!("sign mapping credit"))?)?;
+        let environment_bytes = environment.bytes() + mapping_bytes + direction_bytes;
         ensure!(!cancel(), "sign Source input cancelled before commit");
         let committed = catalogue
             .commit(&inputs, candidate)
@@ -374,9 +369,6 @@ impl Source {
                 (self.0)()
             }
         }
-        let mut environment = Environment::new(world, sources, available)?;
-        let environment_bytes =
-            environment.outlines.capacity() * size_of::<&Polygon>() + size_of::<Environment<'_>>();
         let packet = geometry::prepare_packet(
             &committed,
             &mut environment,
@@ -397,20 +389,25 @@ impl Source {
             .validate_native_data()
             .map_err(|e| anyhow::anyhow!("sign actual numeric admission: {e:?}"))?;
         let mut phase_bytes = packet.data().charged_bytes() + environment_bytes;
+        let work = packet.data().work().checked_add(environment.work)
+            .ok_or_else(|| anyhow::anyhow!("sign polygon accounting"))?;
         drop(environment);
-        let work = packet.data().work();
         ensure!(
             walls.belongs(world, parking.json_sha256()),
             "sign original wall source belongs to current tile"
         );
         let mut parts = packet.into_live_parts();
         parts.remap_traffic_uv(&self.art, &mapping)?;
-        let (mounted, mount_work) =
-            geometry::mount::apply_live(&mut parts, walls, available, &Cancel(cancel))
-                .map_err(|e| anyhow::anyhow!("sign actual rendered-wall mounting: {e:?}"))?;
+        // The packet now owns its geometry. Release the catalogue before
+        // expensive wall probes and reuse the retired mapping/input credit.
+        drop(mapping);
         drop(committed);
         drop(catalogue);
         drop(inputs.retire());
+        phase_bytes = phase_bytes.max(parts.retained_bytes() + walls.retained_bytes() + direction_bytes);
+        let (mounted, mount_work) =
+            geometry::mount::apply_live(&mut parts, walls, input_credit, &Cancel(cancel))
+                .map_err(|e| anyhow::anyhow!("sign actual rendered-wall mounting: {e:?}"))?;
         let vertices = [parts.traffic.as_ref(), parts.directions.as_ref()]
             .into_iter()
             .flatten()
@@ -419,8 +416,7 @@ impl Source {
         phase_bytes = phase_bytes.max(
             parts
                 .retained_bytes()
-                .checked_add(mapping.capacity() * 4)
-                .and_then(|n| n.checked_add(direction_ids.capacity() * 4))
+                .checked_add(direction_bytes)
                 .and_then(|n| {
                     n.checked_add(
                         occupancy::Occupancy::preparation_bytes(world, &parts.worker).ok()?,
@@ -431,7 +427,7 @@ impl Source {
         let occupancy = occupancy::Occupancy::prepare(
             world,
             &parts.worker,
-            available
+            input_credit
                 .checked_sub(parts.retained_bytes())
                 .ok_or_else(|| anyhow::anyhow!("sign occupancy remaining phase"))?,
         )?;
@@ -441,7 +437,7 @@ impl Source {
             + occupancy.retained_bytes()
             + direction_ids.capacity() * 4;
         ensure!(
-            bytes + mapping.capacity() * 4 <= available && !cancel(),
+            bytes <= available && phase_bytes <= available && !cancel(),
             "sign actual output/temporary ownership"
         );
         let counts = Counts {

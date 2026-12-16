@@ -1,4 +1,4 @@
-//! Source ground.ts onPolygons for the two ground decoration recipes.
+//! Source map/geo.ts onPolygons for ground decoration and traffic signs.
 //! tiles.ts passes s.standing here. Its separate collision, wire and
 //! sign outlines use different ownership and IPR rules.
 use crate::{
@@ -49,6 +49,16 @@ pub(crate) fn prepare<'a>(
                 .map(|b| &b.rings),
         );
     spend(m.buildings.len())?;
+    prepare_polygons(polygons, available, spend)
+}
+
+/// Bound the complete borrowed input before allocating. Ownership, holes
+/// and Source iteration order stay with each recipe.
+pub(crate) fn prepare_polygons<'a>(
+    polygons: impl Iterator<Item = &'a Polygon> + Clone,
+    available: usize,
+    mut spend: impl FnMut(usize) -> Result<()>,
+) -> Result<Vec<Block<'a>>> {
     let count = polygons.clone().count();
     ensure!(
         count <= available / size_of::<Block>(),
@@ -88,6 +98,23 @@ pub(crate) fn blocked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dense_borrowed_outlines_charge_boxes_and_test_holes_only_on_hits() -> Result<()> {
+        let square = |a: f64, b: f64| vec![[a,a],[b,a],[b,b],[a,b]];
+        let far = vec![square(12., 13.)];
+        let last = vec![square(0., 8.), square(2., 4.)];
+        let inputs = || std::iter::repeat_n(&far, 5000).chain([&last]);
+        let bytes = 5001 * size_of::<Block>();
+        assert!(prepare_polygons(inputs(), bytes-1, |_| Ok(())).is_err());
+        let index = prepare_polygons(inputs(), bytes, |_| Ok(()))?;
+        let mut charges = vec![];
+        assert!(!blocked(&index, [3.,3.], |n| {charges.push(n); Ok(())})?);
+        assert_eq!(charges, [5002,11]);
+        assert!(blocked(&index, [0.,1.], |_| Ok(()))?);
+        assert!(!blocked(&index, [8.,1.], |_| Ok(()))?);
+        Ok(())
+    }
+
     #[test]
     fn tile_owned_grounded_buildings_and_recipe_specific_exclusions() -> Result<()> {
         let index=crate::MapIndex::decode(br#"{"format":2,"built":"test","area":"fixture","size":[10,10],"origin":[0,0],"tile":10,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":10}}"#)?;
