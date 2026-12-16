@@ -84,6 +84,7 @@ impl NativeCrowd {
     }
     pub(crate) fn source_support_region(&self) -> Option<[[f64; 2]; 2]> {
         self.source_population.as_ref().and_then(|s| s.needed).or(self.tours_needed)
+            .or_else(||self.street_cycles.pass.as_ref()?.pending.as_ref().map(|p|p.bounds()))
     }
     pub(crate) fn make_source_pass(&mut self, graph: &WalkGraph,
         sampler: crowd::population::Sampler, want: usize, only_far: bool, centre: [f64; 2]) -> Result<(), NetworkError> {

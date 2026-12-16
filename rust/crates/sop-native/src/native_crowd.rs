@@ -230,6 +230,7 @@ pub struct NativeCrowd {
     base_capacity: usize,
     callback_capacity: usize,
     source_population: Option<population::State>,
+    pub(crate) street_cycles: StreetCycles,
     source_coverage:Option<std::sync::Weak<sop_world::streaming::Coverage>>,
     tours:Option<Box<crowd::tours::Tours>>,
     tours_snapshot:Option<Box<tours::Snapshot>>,
@@ -332,7 +333,7 @@ impl NativeCrowd {
             revision: None,
             limit,
             source_birth_marker:std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),source_birth_serial:0,
-            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),source_coverage:None,tours:None,tours_snapshot:None,tours_map:None,tours_needed:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
+            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),street_cycles:Default::default(),source_coverage:None,tours:None,tours_snapshot:None,tours_map:None,tours_needed:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
@@ -1288,3 +1289,18 @@ mod bus_driver;
 mod tram;
 #[allow(unused_imports,reason="Lightweight path-imported Crowd carriers do not install the Main bus owner")]
 pub(crate) use bus_driver::{Driver,DriverExit,DriverPlacement};
+
+#[derive(Default)]
+pub(crate) struct StreetCycles {
+    pub initial_done: bool,
+    pub pass: Option<StreetPass>,
+}
+pub(crate) struct StreetPass {
+    pub life: Option<u64>,
+    pub at: [f64;2],
+    pub centre: [f64;2],
+    pub radius: f64,
+    pub count: usize,
+    pub attempts: usize,
+    pub pending: Option<sop_core::traffic::street_cycles::Choice>,
+}

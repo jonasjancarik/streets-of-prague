@@ -313,6 +313,7 @@ enum CabinProvenance {
     SourceContactReleased,
     SourceSharedBike,
     SourceStartupBike,
+    SourceStreetCycle,
     BusDriverPending,
     SourceBusDriverReleased,
     AmbulanceCrewAboard,
@@ -352,6 +353,7 @@ mod contact_release;
 mod player_factory;
 #[path = "traffic/source_loose.rs"]
 mod source_loose;
+pub mod street_cycles;
 mod pavement;
 pub use pavement::{PavementRun,PavementAdoption,PavementReturn};
 mod parked;

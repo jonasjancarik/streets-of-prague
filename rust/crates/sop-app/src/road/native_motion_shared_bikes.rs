@@ -20,17 +20,21 @@ impl NativeMotion {
         vehicle: CityVehicle,
         world: &impl Ground,
     ) -> Result<(), RejectedVehicle> {
-        self.insert_source_bike(vehicle, world, false)
+        self.insert_source_bike(vehicle, world, CityVehicle::is_source_shared_bike)
     }
     #[allow(clippy::result_large_err, reason = "Refusal retains the actual startup body and lease")]
     pub fn insert_startup_bike(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), RejectedVehicle> {
-        self.insert_source_bike(vehicle, world, true)
+        self.insert_source_bike(vehicle, world, CityVehicle::is_source_startup_bike)
+    }
+    #[allow(clippy::result_large_err, reason = "Refusal preserves the sampled street cycle")]
+    pub fn insert_street_cycle(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), RejectedVehicle> {
+        self.insert_source_bike(vehicle, world, CityVehicle::is_source_street_cycle)
     }
     #[allow(clippy::result_large_err, reason = "Refusal retains the actual body and lease")]
-    fn insert_source_bike(&mut self, mut vehicle: CityVehicle, world: &impl Ground, startup: bool) -> Result<(), RejectedVehicle> {
+    fn insert_source_bike(&mut self, mut vehicle: CityVehicle, world: &impl Ground, accept: fn(&CityVehicle) -> bool) -> Result<(), RejectedVehicle> {
         let result = (|| {
             self.stock_room()?;
-            if !(if startup {vehicle.is_source_startup_bike()} else {vehicle.is_source_shared_bike()})
+            if !accept(&vehicle)
                 || self
                     .indices
                     .contains_key(&vehicle.id())

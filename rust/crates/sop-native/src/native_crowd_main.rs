@@ -5,6 +5,8 @@ use sop_core::network::{GraphMemory, WalkGraphIdentity};
 use std::sync::{Weak, atomic::{AtomicBool, Ordering}};
 #[path = "native_crowd_support.rs"]
 pub(super) mod support;
+#[path = "native_street_cycles.rs"]
+pub(super) mod street_cycles;
 #[derive(Clone)]
 pub(super) struct FieldKey { serial: u64, epoch: u32, map: Weak<sop_world::MapIndex>, graph: WalkGraphIdentity }
 struct FieldPending { key: FieldKey, cancel: Arc<AtomicBool> }
@@ -298,7 +300,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
 }
 #[allow(clippy::too_many_arguments)]
 fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::NativeTraffic,
-    motion:&native_motion::NativeMotion,trams:Option<&mut native_tram_main::Candidate>,bus:Option<&mut native_buses::State>,at:[f64;2],game:&Game,progress:&sop_app::progress::Progress,
+    motion:&mut native_motion::NativeMotion,parking:Option<&native_parking_registry::Registry>,trams:Option<&mut native_tram_main::Candidate>,bus:Option<&mut native_buses::State>,at:[f64;2],game:&Game,progress:&sop_app::progress::Progress,
     random:&mut sop_core::random::SessionRandom,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,signals:&Arc<sop_world::signals::Source>,renderer:&sop_render::Renderer,
     cycle_ready:bool,traffic_requested:bool,traffic_factor:f64,stop_waiting:bool,buses:bool,centre:[f64;2],radius:f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
@@ -339,8 +341,16 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         if let Some(error)=support_error{return Err(error);}
         if !traffic.initial_complete(){return Ok(false);}
     }
-    if crowd.source_population_ready(){return Ok(true);}
-    match scatter_inner(crowd,stream,mvp,field,at,centre,radius,false,wardrobe,&mut||random.draw(),pins){Err(e) if credit_wait(&e)=>Ok(false),other=>other}
+    if !crowd.source_population_ready()
+        && !scatter_inner(crowd,stream,mvp,field,at,centre,radius,false,wardrobe,&mut||random.draw(),pins.as_deref_mut())? {
+        return Ok(false);
+    }
+    let mut support_error=None;
+    let done=street_cycles::advance(crowd,traffic,motion,stream,&world,
+        [(!game.driving).then_some(&game.car),None],parking,None,at,centre,radius,cycle_ready,
+        &mut||random.draw(),&mut|bounds| accepted_region(stream,&world,&mut pins,&mut support_error,bounds))?;
+    if let Some(error)=support_error{return Err(error);}
+    Ok(done)
 }
 
 struct Fresh {
@@ -362,9 +372,9 @@ impl App {
             (&self.streaming,&self.mvp,&self.gpu,self.camera,&self.window,&self.source_crowd.field,self.traffic_signals.source())else{return Ok(false);};
         let size=window.inner_size();let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?);
         let traffic=c.traffic.as_mut().context("Source candidate actual Traffic absent")?;
-        let motion=&c.motion.as_ref().context("Source candidate actual Motion absent")?.0;
+        let motion=&mut c.motion.as_mut().context("Source candidate actual Motion absent")?.0;
         let random=&mut c.startup_random.as_mut().context("Source candidate RNG absent")?.1;
-        bootstrap(crowd,traffic,motion,c.trams.as_mut(),c.buses.as_deref_mut(),
+        bootstrap(crowd,traffic,motion,self.parking.candidate.as_ref().map(|p|&p.registry),c.trams.as_mut(),c.buses.as_deref_mut(),
             self.startup_stock.as_ref().and_then(|stock|stock.foot()).context("initial population pavement")?,c.prepared.game(),c.prepared.progress(),random,stream,mvp,field,signals,&gpu.renderer,
             self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())
     }
@@ -398,7 +408,7 @@ impl App {
             }
             let f=cold.fresh.as_mut().unwrap();let size=window.inner_size();
             let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?);
-            if !bootstrap(&mut cold.crowd,&mut f.traffic,&f.motion.0,cold.trams.as_mut(),cold.buses.as_deref_mut(),[f.game.walker.x,f.game.walker.y],&f.game,&cold.progress,&mut cold.random,stream,mvp,field,signals,&gpu.renderer,
+            if !bootstrap(&mut cold.crowd,&mut f.traffic,&mut f.motion.0,self.parking.candidate.as_ref().map(|p|&p.registry),cold.trams.as_mut(),cold.buses.as_deref_mut(),[f.game.walker.x,f.game.walker.y],&f.game,&cold.progress,&mut cold.random,stream,mvp,field,signals,&gpu.renderer,
                 self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())?{return Ok(false);}
             let f=cold.fresh.as_mut().unwrap();
             f.motion.1.refresh_poses_owned_with_cycles(&f.motion.0,&mut f.traffic,&mut f.player.bodies(&mut f.game),&world,&mut f.contacts).map_err(|e|anyhow::anyhow!("Source initial poses: {e:?}"))?;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R829 Populate street bicycles and motorbikes after pedestrian scatter (16 Dec 2026)
+
+Integrated Source parkTwoWheelers into native full-population cold and candidate startup and the half-second life callback before shared rentals. Uses per-tile Walk occurrences, original six-draw constructor and early three-draw refusal, 330 m population count, 30 tries toward ten, actual loose and parked footprints, offscreen refill and retained support waits. Accepted cycles enter the existing city identity, loose order, presentation and physical owner. Strict native and shared wasm passed and core/app/world/native tests compiled with inherited warnings. Fresh and restored starts, RNG, mounting, contact, far retirement, save and shared rental coexistence need journeys. Downstream seeded evidence may change.
+
 ## R828 Share Source placement and street queries across city systems (16 Dec 2026)
 
 Cold placement can wait for unready ownership. Synchronous grid.at reads preserve 254 versus 255, decks and standing objects across native startup, arrivals, missions, traffic, rentals, aircraft, responders and inspectors. Tracked physical queries remain distinct. Stop platform checks use solid walls, waiting people check fences and isolated ground too. Tour snapshots invalidate on close stair publication. Strict native and shared wasm passed and core, app, world and native tests compiled with inherited warnings. Recheck seeded placement, arrivals, contacts, stop queues and service journeys before reusing affected evidence. Underlying raster fidelity remains open.

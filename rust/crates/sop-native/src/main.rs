@@ -5765,7 +5765,16 @@ impl App {
                     }
                     if let Some(crowd)=self.city_crowd.as_mut() && crowd.source_population_enabled(){
                         let field=self.source_crowd.field.as_ref().ok_or(sop_core::network::NetworkError::Invalid("actual Source Footfall absent"))?;
-                        if !native_crowd_main::scatter(crowd,stream,mvp,field,at,centre,radius,true,wardrobe,random).map_err(|e|{tracing::error!(%e,"Source scatter life");sop_core::network::NetworkError::Invalid("actual Source scatter life")})?{return Ok(false);}
+                        if crowd.street_cycles.pass.is_none() && !native_crowd_main::scatter(crowd,stream,mvp,field,at,centre,radius,true,wardrobe,random).map_err(|e|{tracing::error!(%e,"Source scatter life");sop_core::network::NetworkError::Invalid("actual Source scatter life")})?{return Ok(false);}
+                        let mut loose = [None;2];
+                        for (slot,key) in bodies.keys().into_iter().enumerate() {
+                            if let Some(key)=key {
+                                loose[slot]=Some(bodies.body(key).ok_or(sop_core::network::NetworkError::Invalid("street cycle loose peer"))?.car);
+                            }
+                        }
+                        let ready=self.cycle_visuals.is_some() && native_cycle_view::Ready::from_renderer(&gpu.renderer).basic();
+                        if !native_crowd_main::street_cycles::advance(crowd,actual,motion,stream,&world,loose,life_parking.borrow().live.as_deref(),Some(life.sequence()),
+                            at,centre,radius,ready,random,&mut|b|world.source_crowd_region_ready(b))? { return Ok(false); }
                     }
                     if let Some(book)=self.shared_bikes.as_mut(){
                         let source=self.cycle_visuals.as_ref().ok_or(sop_core::network::NetworkError::Invalid("actual bike source absent"))?;
