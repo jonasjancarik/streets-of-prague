@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R709 Prepare only double-sided native tram finishes and enforce Centrum capture (16 Dec 2026)
+
+Source tramStreet and both production emitters use double-sided faces throughout. Native now prepares eight material pipelines instead of sixteen, checks incoming sidedness before upload and funds 104 heap slots instead of 112 across AA and shadow transitions. Browser variants unchanged. No draw or shader removed from the Source path.
+
+Nine renderer and two world tests passed, then both real packet tests passed including Újezd and Centrum with and without capture. Removed the obsolete permission to skip Centrum on nonfinite height. Its R1 packet retained 16,122,445 bytes with five dashed and ten solid markings. Strict native and web passed. Startup timing, AA switching, underside views and device recovery remain open.
+
 ## R708 Borrow live graph entries for transit, directions and pedestrian searches (16 Dec 2026)
 
 Removed per-node string allocations and transient predecessor ownership from synchronous taxi, satnav, police routing, lost-sight and tour guide searches. Only published paths and retained police choices own their results. Resumable walking still owns its keys. Preserve search limits, accounting, Source heap ties and RNG. Allocate cumulative distances and angles once per polyline. Satnav uses the same nine junction samples as live vehicle routing without allocating and measuring a temporary curve for every turn.

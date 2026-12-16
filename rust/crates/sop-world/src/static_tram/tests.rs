@@ -70,21 +70,7 @@ fn actual_general_deck_packets() {
                     || false,
                 )
             };
-            let tile = match result {
-                Ok(p) => p,
-                Err(e) if captured && map == "centrum_now" => {
-                    let error = format!("{e:#}");
-                    assert!(
-                        error.contains("nonfinite draped source height"),
-                        "unexpected R1 source refusal: {error}"
-                    );
-                    eprintln!(
-                        "GENERAL_DECK {map} {id:?} captured=true UNAVAILABLE existing IR: {error}"
-                    );
-                    continue;
-                }
-                Err(e) => panic!("{e:#}"),
-            };
+            let tile = result.unwrap_or_else(|e| panic!("{map} {id:?} captured={captured}: {e:#}"));
             eprintln!(
                 "GENERAL_DECK {map} {id:?} captured={captured} packet={} bank={:?}",
                 tile.cpu_budget_bytes,

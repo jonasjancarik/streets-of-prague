@@ -9,6 +9,29 @@ use std::sync::Arc;
 mod overlay;
 mod projection;
 pub use overlay::Upload;
+
+// Source tram finishes and certified projection seams emit double-sided
+// geometry for every family. Retain the browser's existing variant bank.
+#[cfg(not(target_arch="wasm32"))]
+const SIDES: [bool; 1] = [false];
+#[cfg(target_arch="wasm32")]
+const SIDES: [bool; 2] = [false,true];
+const FAMILIES: [(Kind, &str); 8] = [
+    (Kind::Rail, "fs_tram_rail"),
+    (Kind::Trambed, "fs_tram_gravel"),
+    (Kind::DeckMosaic, "fs_tram_mosaic"),
+    (Kind::DeckAsphalt, "fs_tram_asphalt"),
+    (Kind::DeckKerb, "fs_tram_kerb"),
+    (Kind::SurveyPavement, "fs_tram_survey_pavement"),
+    (Kind::SurveyRoad, "fs_tram_survey_road"),
+    (Kind::Paint, "fs_deck_paint"),
+];
+
+pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
+fn slot(kind:Kind,top_only:bool)->usize {
+    debug_assert!(!top_only || SIDES.len() == 2);
+    kind as usize * SIDES.len() + usize::from(top_only)
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     cut: [f32; 4],
@@ -190,7 +213,7 @@ impl Ready {
         }
         let shared=if part.kind==Kind::DeckMosaic{view.atmosphere.tram_bind.as_ref().unwrap_or(&view.atmosphere.bind)}else{&view.atmosphere.bind};
         if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}
-        p.set_pipeline(&self.pipeline[part.kind as usize * 2 + usize::from(part.top_only)]);
+        p.set_pipeline(&self.pipeline[slot(part.kind, part.top_only)]);
         p.set_bind_group(
             1,
             if part.kind == Kind::DeckMosaic {
@@ -208,7 +231,7 @@ impl Ready {
         p.set_index_buffer(part.indices.slice(..), part.index_format);
         let first=u32::from(part.level==0);
         let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
-        if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,first..first+1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[part.kind as usize*2+usize::from(part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
+        if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,first..first+1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[slot(part.kind,part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
         if selected<part.count{p.draw_indexed(selected..part.count, 0, first..first+1);}
         stats.static_tram_draws += 1+u64::from(selected>0&&selected<part.count);
         stats.static_tram_paint_draws += u64::from(part.kind == Kind::Paint);
@@ -418,8 +441,8 @@ impl crate::Renderer {
             bytemuck::cast_slice(&[0_f32; 8]),
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
-        let mut pipelines = Vec::new();pipelines.try_reserve_exact(16)?;
-        ensure!(pipelines.capacity()==16,"Source tram-surface pipeline capacity invoice");
+        let mut pipelines = Vec::new();pipelines.try_reserve_exact(PIPELINE_COUNT)?;
+        ensure!(pipelines.capacity()==PIPELINE_COUNT,"Source tram-surface pipeline capacity invoice");
         let a = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram rail/kerb/weather"),
                 source: wgpu::ShaderSource::Wgsl(a_code.into()),
@@ -429,18 +452,8 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(b_code.into()),
             },self.shadow_quality());
         use crate::antialiasing::street_variants;
-        let families = [
-            (Kind::Rail, "fs_tram_rail"),
-            (Kind::Trambed, "fs_tram_gravel"),
-            (Kind::DeckMosaic, "fs_tram_mosaic"),
-            (Kind::DeckAsphalt, "fs_tram_asphalt"),
-            (Kind::DeckKerb, "fs_tram_kerb"),
-            (Kind::SurveyPavement, "fs_tram_survey_pavement"),
-            (Kind::SurveyRoad, "fs_tram_survey_road"),
-            (Kind::Paint, "fs_deck_paint"),
-        ];
-        let (pairs, worker) = street_variants::prepare::<8,_,_>(self, |slot| {
-            let (kind, entry) = families[slot];
+        let (banks, worker) = street_variants::prepare::<{FAMILIES.len()},_,_>(self, |slot| {
+            let (kind, entry) = FAMILIES[slot];
             let mosaic = kind == Kind::DeckMosaic;
             let module = if mosaic { &b } else { &a };
             let materials = if mosaic {
@@ -474,7 +487,7 @@ impl crate::Renderer {
                     attributes: &held_attrs,
                 }),
             ];
-            [false, true].map(|top_only| {
+            SIDES.map(|top_only| {
                 crate::antialiasing::create(&self.device,
                     &wgpu::RenderPipelineDescriptor {
                         label: Some("Source static tram surface"),
@@ -532,7 +545,7 @@ impl crate::Renderer {
                 )
             })
         }, street_variants::pop);
-        pipelines.extend(pairs.into_iter().flatten());
+        pipelines.extend(banks.into_iter().flatten());
         let ground = mask(self, &layout, &cut, 0, None)?;
         let projection=projection::prepare(self,samples)?;
         Ok((pipelines,layout,cut,ground,projection,worker))
@@ -658,6 +671,7 @@ impl crate::Renderer {
             "tram upload order/source"
         );
         let part = bank.upload_part(at)?;
+        ensure!(SIDES.contains(&part.top_only), "unexpected single-sided Source tram part");
         ensure!(part.charles_setts<=part.indices.len()&&part.charles_setts.is_multiple_of(3)&&(part.charles_setts==0||part.kind==Kind::DeckAsphalt),"Charles genuine deck index prefix");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -743,6 +757,11 @@ mod tests {
     use wgpu::naga;
     #[test]
     fn source_tram_material_entries_validate_without_device() {
+        for (i,(kind,_)) in super::FAMILIES.iter().enumerate() {
+            for (offset,side) in super::SIDES.iter().enumerate() {
+                assert_eq!(super::slot(*kind,*side), i * super::SIDES.len() + offset);
+            }
+        }
         for mosaic in [false, true] {
             let s = super::shader(mosaic).unwrap();
             let module = naga::front::wgsl::parse_str(&s)
@@ -753,6 +772,11 @@ mod tests {
             )
             .validate(&module)
             .unwrap();
+            for (kind,entry) in super::FAMILIES {
+                if (kind==super::Kind::DeckMosaic)==mosaic {
+                    assert!(module.entry_points.iter().any(|ep| ep.stage==naga::ShaderStage::Fragment && ep.name==entry),"{entry}");
+                }
+            }
             assert_eq!(s.contains("fn tram_profile"), !mosaic);
         }
     }
