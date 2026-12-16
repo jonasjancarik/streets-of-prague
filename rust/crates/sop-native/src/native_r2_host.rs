@@ -276,7 +276,8 @@ impl App {
             [source_at, source_owned, rider].into_iter()
                 .chain(self.player_air.flight_target())
                 .chain(self.player_air.owner.iter().flat_map(|o| o.contact_centres(player))),
-        );
+            self.physics.parked_prop_queries(u64::from(self.scene_epoch)),
+        )?;
         crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),&far,&world,u64::from(self.scene_epoch))?;
         if let Some(medical)=self.medical.owner.as_deref_mut(){medical.return_far_r2(&mut self.physics,&far,&world,u64::from(self.scene_epoch))?;}
         if let Some(fire)=self.fire.owner.as_deref_mut(){fire.return_far_r2(&mut self.physics,&far,&world,u64::from(self.scene_epoch))?;}
@@ -331,7 +332,15 @@ impl App {
         // the whole preflight/Source prefix finishes, not merely this guard.
         if let Some(prefix)=self.r2_prefix.as_mut()&&prefix.support.is_some_and(|p|!p.cpu_only()){prefix.support=None;}
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
-        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
+        let ridden_plan=crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
+        let ridden_plan = match ridden_plan {
+            Ok(p) => p,
+            Err(crate::native_ridden_host::AdmissionError::Fault(error)) => return Err(error),
+            Err(crate::native_ridden_host::AdmissionError::Hold(reason)) => {
+                if let Some(prefix) = self.r2_prefix.as_mut() { prefix.support = admission_support; }
+                hold!(reason)
+            }
+        };
         let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
         // Resolve all full IDs once while Traffic, Motion and responders
         // are immutably borrowed. Only the existence query sorts coordinates.

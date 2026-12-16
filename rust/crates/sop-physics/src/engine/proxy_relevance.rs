@@ -3,6 +3,31 @@ use super::{Error, Scene, backend::Backend, driver};
 use rapier3d_f64::{math::Vector, prelude::ColliderHandle};
 use sop_core::driving::Car;
 
+// An unresolved support floor may be on any deck. Retain the full
+// horizontal sweep without making every ungrounded city actor a neighbour.
+fn sweep_intersects(centre: Vector, known_height: bool, radius: f64, min: Vector, max: Vector) -> bool {
+    let mut delta = centre - centre.clamp(min, max);
+    if !known_height {
+        delta.y = 0.;
+    }
+    delta.length_squared() <= radius * radius
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+    #[test]
+    fn unresolved_deck_keeps_horizontal_contact_only() {
+        let min = Vector::new(1., 12., -5.);
+        let max = Vector::new(4., 13., -3.);
+        let centre = Vector::new(-2., 0., -4.);
+        assert!(sweep_intersects(centre, false, 3., min, max));
+        assert!(!sweep_intersects(centre, false, 2.99, min, max));
+        assert!(!sweep_intersects(centre, true, 3., min, max));
+        assert!(sweep_intersects(centre + Vector::Y * 12., true, 3., min, max));
+    }
+}
+
 fn prop_relevant(
     backend: &Backend,
     collider: ColliderHandle,
@@ -10,7 +35,7 @@ fn prop_relevant(
     radius: f64,
 ) -> Result<bool, Error> {
     let (min,max)=prop_bounds(backend,collider)?;
-    Ok((centre - centre.clamp(min,max)).length_squared() <= radius * radius)
+    Ok(sweep_intersects(centre, true, radius, min, max))
 }
 fn prop_bounds(backend:&Backend, collider:ColliderHandle) -> Result<(Vector,Vector),Error> {
     let collider = &backend.world.colliders[collider];
@@ -37,11 +62,23 @@ impl Scene {
     /// A dormant parked car cannot create a fixed/fixed contact. Retain every
     /// dynamic/kinematic prop, including sleeping ones, as an activation seed.
     pub fn r2_parked_prop_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool,Error>{
-        self.check_epoch(epoch)?;let radius=driver::contact_radius(car);
-        let Some(height)=car.external_motion.map(|_|car.origin[2]).or(height)else{return Ok(true);};
-        if !radius.is_finite()||!height.is_finite(){return Err(Error::Invalid);}
-        let centre=Vector::new(car.x,height,-car.y);
-        for p in &self.props{if !self.backend.world.bodies[p.body.body].is_fixed()&&prop_relevant(&self.backend,p.body.collider,centre,radius)?{return Ok(true);}}Ok(false)
+        self.check_epoch(epoch)?;
+        let radius = driver::contact_radius(car);
+        let height = car.external_motion.map(|_| car.origin[2]).or(height);
+        let centre = Vector::new(car.x, height.unwrap_or_default(), -car.y);
+        if !radius.is_finite() || !centre.is_finite() {
+            return Err(Error::Invalid);
+        }
+        for p in &self.props {
+            if self.backend.world.bodies[p.body.body].is_fixed() {
+                continue;
+            }
+            let (min, max) = prop_bounds(&self.backend, p.body.collider)?;
+            if sweep_intersects(centre, height.is_some(), radius, min, max) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
     /// One immutable Scene borrow for a whole parked roster. Store actual
     /// dynamic sweeps in traversal order. Larger scenes use the full scalar
@@ -52,7 +89,7 @@ impl Scene {
             let (car,height)=(probe.car(),probe.height());
             let Some(sweeps)=&sweeps else{return self.r2_parked_prop_relevant(epoch,car,height);};
             self.check_epoch(epoch)?;
-            let Some(h)=car.external_motion.map(|_|car.origin[2]).or(height)else{return Ok(true);};
+            let Some(h)=car.external_motion.map(|_|car.origin[2]).or(height)else{return self.r2_parked_prop_relevant(epoch,car,height);};
             let radius=probe.radius();
             if !radius.is_finite()||!h.is_finite(){return Err(Error::Invalid);}
             let centre=Vector::new(car.x,h,-car.y);

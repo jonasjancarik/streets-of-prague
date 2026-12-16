@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R822 Admit road owners reachable by detached prop sweeps (16 Dec 2026)
+
+Integrated nonfixed prop sweeps into native R2 admission before transitive vehicle contact selection. Distant responders stay finite while a prop can reach them. Unknown support retains horizontal overlap without selecting the entire city. A failed transfer on contact reports a fault instead of admitting a proxy. Added owner, control and deck coverage. Native and wasm strict checks plus native and physics test compilation passed. Recheck handbacks, damaged cars, moving and sleeping props and crowded capacity before reusing local admission evidence. The Radlická wait remains unclassified.
+
 ## R821 Restore cycle paint and ignored variants through the seeded owner (16 Dec 2026)
 
 Integrated Bike and Moto restore with the shared one-draw constructor. Source ignores model names on both. Resolve empty paint before publication and canonicalize ignored variants only on matching recapture. Preserve the courier box, opaque fields, original bytes and the existing descriptor budget. Added regression coverage for repeated resolution, stale text, empty paint and recapture. Strict native and wasm checks and native/app test compilation passed. Recheck cycle import, automatic recovery and first save before relying on old refusal evidence.

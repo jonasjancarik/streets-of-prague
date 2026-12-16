@@ -2755,8 +2755,19 @@ mod arrival_retirement_tests {
             let old=ids.allocate().unwrap();let stale=old.id();drop(old);
             assert!(state.r2_car_admission_limit(stale).is_err());
             let mut support=None;
-            let plan=crate::native_ridden_host::Plan::prepare(Some(&traffic),Some(&motion),Some(&state),None,None,cars.iter().copied(),None,[[0.,0.]],[None;2],&Pavement,&mut support).unwrap();
+            let plan=crate::native_ridden_host::Plan::prepare(Some(&traffic),Some(&motion),Some(&state),None,None,cars.iter().copied(),None,[[0.,0.]],[None;2],&Pavement,&mut support,|_|Ok(false)).unwrap();
             assert_eq!(plan.ids().collect::<Vec<_>>(),cars,"the complete actual17-car Source insertion order must reach the finite plan");
+            assert!(support.is_none());
+            // With no primary and no retained lease, a prop sweep alone
+            // must select its actual owner and preserve the controller.
+            let first = &state.cars[0].vehicle.car;
+            let plan = crate::native_ridden_host::Plan::prepare(
+                Some(&traffic), Some(&motion), Some(&state), None, None,
+                std::iter::empty(), None, [], [None; 2], &Pavement, &mut support,
+                |probe| Ok(std::ptr::eq(probe.car(), first)),
+            ).unwrap();
+            assert!(plan.values.iter().flatten().any(|row| row.id == cars[0]
+                && matches!(row.intent, Some(crate::native_ridden_host::Intent::Police(_)))));
             assert!(support.is_none());
         }
         let people:Vec<_>=state.officers.iter().map(Officer::id).collect();

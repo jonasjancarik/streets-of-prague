@@ -18,7 +18,7 @@ const _:()=assert!(std::mem::size_of::<Plan>()==std::mem::size_of::<crate::nativ
     &&std::mem::align_of::<Plan>()==std::mem::align_of::<crate::native_physics::driver::Plan>());
 impl std::ops::Deref for Plan {type Target=crate::native_physics::driver::Plan;fn deref(&self)->&Self::Target{&self.0}}
 impl std::ops::DerefMut for Plan {fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
-use crate::native_physics::driver::{ContactCandidate,AdmissionSupport};
+use crate::native_physics::driver::{ContactCandidate,AdmissionSupport,ParkedProbe};
 // A responder returned here can be admitted again in the very same prefix.
 // Decide against one immutable view, including the rider away from Original,
 // aircraft and the swept contact neighbourhood of every retained controller.
@@ -54,7 +54,8 @@ pub(super) fn far_returns(
     medical: Option<&crate::native_medical::State>,
     fire: Option<&crate::native_fire::State>,
     centres: impl Iterator<Item = [f64; 2]> + Clone,
-) -> FarReturns {
+    props: impl Fn(ParkedProbe<'_>) -> anyhow::Result<bool>,
+) -> anyhow::Result<FarReturns> {
     let mut out = FarReturns { ids: [None; CAPACITY], len: 0 };
     for c in sources(None, motion, police, medical, fire) {
         let v = c.vehicle;
@@ -67,13 +68,15 @@ pub(super) fn far_returns(
             .map(|p| p.vehicle)
             .filter(|p| p.id() != v.id() && p.car.external_motion.is_some())
             .map(|p| (&p.car, p.support.height));
-        if separated(&v.car, v.support.height, centres.clone(), peers) {
+        if separated(&v.car, v.support.height, centres.clone(), peers)
+            && !props(ParkedProbe::new(&v.car, v.support.height))?
+        {
             let Some(slot) = out.ids.get_mut(out.len) else { break };
             *slot = Some(v.id());
             out.len += 1;
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -145,27 +148,44 @@ pub fn support_current(proof:AdmissionSupport,traffic:Option<&NativeTraffic>,mot
     source_vehicle(proof.id, traffic, motion, police, medical, fire)
         .is_some_and(|v| (proof.cpu_only() || crate::native_physics::ridden::admitted(&v.car)) && proof.matches(v))
 }
+#[derive(Debug)]
+pub enum AdmissionError {
+    Hold(&'static str),
+    Fault(anyhow::Error),
+}
+impl From<&'static str> for AdmissionError {
+    fn from(reason: &'static str) -> Self { Self::Hold(reason) }
+}
+
 #[allow(clippy::too_many_arguments,reason="Borrow the actual funded Police owner alongside unchanged finite-car/source support inputs")]
-fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>,police:Option<&crate::native_police::State>)->Result<(),&'static str>{
+fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>,police:Option<&crate::native_police::State>)->Result<(),AdmissionError>{
     let v=candidate.vehicle;let car=&v.car;let id=v.id();
     // Each admitted owner increments exactly one of the four class counts.
     // Selection appends densely. Unused capacity cannot contain a duplicate.
     let i=counts.iter().sum::<usize>();
-    if out.values[..i].iter().flatten().any(|p|p.id==id){return Err("actual_duplicate_finite_owner");}
+    if out.values[..i].iter().flatten().any(|p|p.id==id){return Err("actual_duplicate_finite_owner".into());}
     let road=car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(car);
     let cop=crate::native_physics::ridden::police_profile(car);let medic=crate::native_medical::source_body(id,car);let firefighter=crate::native_fire::source_body(id,car);
     let bare=car.two_wheel().is_some()&&car.cycle_rider().is_none();
     if !kept&&bare&&!matches!(candidate.intent,Some(Intent::Parked))&&!(contact&&candidate.loose){return Ok(());}
-    if !(car.two_wheel().is_some()||road){return if contact{Ok(())}else{Err("actual_ridden_profile_physics_unavailable")};}
-    if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable");}
-    if !kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
-    if !crate::native_traffic::traffic_chassis_ready(world, car){return Err(support_error(v,support));}
-    if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support));}
+    if !(car.two_wheel().is_some()||road) {
+        return Err(AdmissionError::Fault(anyhow::anyhow!("R2 unsupported road owner {id:?}")));
+    }
+    if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable".into());}
+    if !kept && let Some(p) = &car.physical && let Err(error) = p.handoff(car) {
+        if contact {
+            return Err(AdmissionError::Fault(anyhow::anyhow!("R2 cannot transfer contacting owner {id:?}: {error:?}")));
+        }
+        // A broad proximity request alone does not supersede the existing owner.
+        return Ok(());
+    }
+    if !crate::native_traffic::traffic_chassis_ready(world, car){return Err(support_error(v,support).into());}
+    if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support).into());}
     car_transform(car,&v.support,world).map_err(|_|support_error(v,support))?;
     let police_limit=if cop{police.map_or(Ok(crate::native_physics::actors::contact_capacity::POLICE_CARS),|p|p.r2_car_admission_limit(id)).map_err(|_|"actual_police_primary_namespace")?}else{crate::native_physics::actors::contact_capacity::POLICE_CARS};
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
-    if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity");}
-    if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
+    if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity".into());}
+    if i==CAPACITY{return Err("actual_ridden_physics_capacity".into());}
     out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent.map(resolve)}});Ok(())
 }
 fn retired_source(id:CityActorId,traffic:Option<&NativeTraffic>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool {
@@ -198,13 +218,14 @@ impl Plan {
         primaries: [Option<(&Car,f64)>;2],
         world: &impl Ground,
         support:&mut Option<AdmissionSupport>,
-    ) -> Result<Self, &'static str> {
+        props: impl Fn(ParkedProbe<'_>) -> anyhow::Result<bool>,
+    ) -> Result<Self, AdmissionError> {
         *support=None;
         let mut old = [None; CAPACITY];
         let mut retained_len=0;
         for (i, id) in retained.enumerate() {
             if i == CAPACITY {
-                return Err("actual_ridden_physics_capacity");
+                return Err("actual_ridden_physics_capacity".into());
             }
             old[i] = Some(id);
             retained_len=i+1;
@@ -217,7 +238,13 @@ impl Plan {
             let near=centres.clone().into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
             let kept=old[..retained_len].contains(&Some(id));
             let initial=v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
-            if kept||initial{select(&mut out,&mut counts,candidate,kept,false,world,support,police)?;}
+            // A detached body can travel beyond every primary. Seed the
+            // same transitive closure before any legacy proxy is collected.
+            let contact = !kept && props(ParkedProbe::new(&v.car, v.support.height))
+                .map_err(AdmissionError::Fault)?;
+            if kept || initial || contact {
+                select(&mut out,&mut counts,candidate,kept,contact,world,support,police)?;
+            }
         }
         // Primary bodies and every already-selected finite body seed the SAME
         // bounded contact closure. Retained peers can leave the primary16m
@@ -230,7 +257,7 @@ impl Plan {
                 continue;
             }
             if !retired_source(id,traffic,police,medical,fire) {
-                return Err("actual_ridden_owner_disappeared");
+                return Err("actual_ridden_owner_disappeared".into());
             }
             out.retired[n] = Some(id);
             n += 1;
@@ -363,7 +390,7 @@ mod source_retirement_tests {
             assert!(matches!(candidate.intent,Some(Intent::Traffic(a)) if std::ptr::eq(a,agent)));
             for owned in [None, Some(id)] {
                 let plan = Plan::prepare(Some(traffic),None,None,None,None,
-                    std::iter::empty(),owned,[],[None;2],&Flat,&mut None).unwrap();
+                    std::iter::empty(),owned,[],[None;2],&Flat,&mut None,|_|Ok(false)).unwrap();
                 if owned.is_some() {
                     assert!(plan.is_empty());
                 } else {
