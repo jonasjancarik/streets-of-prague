@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R814 Advance Metro independently of street solve readiness (16 Dec 2026)
+
+Real-time Metro consumes one clamped frame while the street clock stays held. Removed the alternating hold caused by discarding street debt inside each Metro tick. Retained solves and seat transfers gate entry. Pending arrival polls its authenticated destination without charging another fare or weather frame. Scripted fixed-step checks remain. Strict native passed. Verify actual duration, pause and exit, boarding tile retirement, destination readiness and first resumed physical step. Previous timing evidence needs review.
+
 ## R813 Keep work prompts interactive alongside transit controls (16 Dec 2026)
 
 Restored missions.card idle reminders on eligible platform and passenger HUDs with the actual admission and busy gates. Added localized pad hints, rendered-row pointer targeting and change-only narration for idle work on the street and in transit. Added device, busy, revision and spoken reminder tests. Native strict and test code passed. Recheck previous HUD evidence for crowded stops, small windows, control changes, narration and fare hits. No runtime qualification.

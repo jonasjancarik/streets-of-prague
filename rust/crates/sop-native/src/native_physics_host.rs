@@ -167,6 +167,16 @@ impl App {
             }
             return Ok(());
         }
+        // Metro.update consumes real frame time. Feeding the street clock
+        // and then discarding its debt on each train tick would suppress
+        // the next frame and require the old street to stay resident.
+        if self.metro_trip.active() {
+            self.physics.realtime_steps(elapsed, true)?;
+            if !lifecycle_held && self.exit_after_source.is_none() {
+                self.tick_game(elapsed.min(0.05))?;
+            }
+            return Ok(());
+        }
         // Photo sets game.paused, so no fixed tick will dispatch its picture clock.
         if self.photo.active() && !self.suspended && !self.occluded && !self.menu_loading
             && !self.startup_pending() && self.mvp.is_some() {

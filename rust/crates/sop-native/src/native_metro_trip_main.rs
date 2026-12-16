@@ -79,6 +79,11 @@ impl App {
     }
     /// The diagnostic is derived from the exact entry proof, never a second gate.
     fn metro_trip_readiness(&self) -> std::result::Result<(), &'static str> {
+        // Never abandon a retained solve or a pending ownership transfer.
+        if !self.metro_trip.active() && (self.profile_frame_pending()
+            || self.cycle_take.active() || self.taxi.interaction_held()) {
+            return Err("surface_continuation");
+        }
         let (
             Some(p),
             Some(metro),

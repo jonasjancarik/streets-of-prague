@@ -3781,8 +3781,26 @@ impl App {
         {
             self.tick_tram_frame(dt)?
         } else {
-            let done = self.tick_world_step(dt)?;
-            if done && !self.game.paused { self.finish_spatial_frame(dt.min(0.05))?; }
+            // main.ts runs no simulate() steps during Metro. Police take,
+            // R2 admission and the street solve belong only to surface steps.
+            let (done,real_dt) = if self.metro_trip.active() {
+                if self.options.rapier_r1 && self.options.scripted {
+                    native_physics_main::clock::FixedClock::scripted(dt)?;
+                }
+                let real_dt = if self.metro_trip.arrival.is_some() || self.game.paused
+                    || self.suspended || self.occluded { 0. } else { dt };
+                self.input=Default::default();
+                self.tick_metro_trip(real_dt)?;
+                if !self.game.paused && !self.suspended && !self.occluded {
+                    self.step_district(real_dt);
+                    self.step_navigation_indicators(real_dt);
+                    self.update_satnav(real_dt);
+                }
+                (true,real_dt)
+            } else {
+                (self.tick_world_step(dt)?,dt.min(0.05))
+            };
+            if done && !self.game.paused { self.finish_spatial_frame(real_dt)?; }
             // Includes the clock change made by Metro.update before the
             // Source HUD calls ticketLeft. Held world prefixes do not expire it.
             if done && !self.game.paused && !self.photo.active() && !self.navigation_map.active() {
@@ -3829,16 +3847,6 @@ impl App {
         if self.photo.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
             self.photo_weather(dt)?;
-            return Ok(true);
-        }
-        if self.metro_trip.active() {
-            if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
-            self.input=Default::default();self.tick_metro_trip(dt)?;
-            if !self.suspended && !self.occluded && !self.game.paused {
-                self.step_district(dt);
-                self.step_navigation_indicators(dt);
-                self.update_satnav(dt);
-            }
             return Ok(true);
         }
         if self.options.rapier_r1 && self.game.paused {
