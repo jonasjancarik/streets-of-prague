@@ -341,7 +341,7 @@ impl App {
             fleet,
             eye,
             self.progress.clock.night(),
-            self.progress.clock.t,
+            self.weather.borrow().time,
             &visible,
             &|v| if peers.view.is_some() { peers.vehicle(v) } else { visible([v.car.x, v.car.y]) },
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),

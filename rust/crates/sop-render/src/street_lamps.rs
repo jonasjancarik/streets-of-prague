@@ -5,6 +5,41 @@ use wgpu::util::DeviceExt;
 pub const SIZE: u32 = 2048;
 pub const MAP_BYTES: u64 = (2 * SIZE as u64 * SIZE as u64 + (SIZE as u64 / 4)*(SIZE as u64 / 4) + SIZE as u64*(SIZE as u64 / 2))*8;
 pub const UNIFORM_BYTES: u64 = 480;
+/// Source main.ts flashing and lamps.ts strobe. Both the roof geometry
+/// and its reflected street light use time.value, independent of civil time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ServiceBar {
+    Police,
+    Fire,
+    Ambulance,
+    Refuse,
+}
+impl ServiceBar {
+    fn recipe(self) -> (f64, f32) {
+        match self {
+            Self::Police => (1.4, 19.),
+            Self::Fire => (1.2, 24.),
+            Self::Ambulance => (1.6, 18.),
+            Self::Refuse => (1., 14.),
+        }
+    }
+    pub fn reach(self) -> f32 { self.recipe().1 }
+
+    /// Left then right, as viewed from the driver's seat.
+    pub fn flash(self, time: f64) -> [f32; 2] {
+        let p = (time * self.recipe().0) % 1.;
+        let on = |q: f64| f32::from((0. ..0.5).contains(&q) && q % 0.25 < 0.13);
+        [on(p), on(p - 0.5)]
+    }
+}
+#[test]
+fn two_pulses_per_side_keep_strict_source_edges() {
+    let bar = ServiceBar::Refuse;
+    for (t, expected) in [(0.,[1.,0.]),(0.13,[0.,0.]),(0.25,[1.,0.]),(0.38,[0.,0.]),
+        (0.5,[0.,1.]),(0.63,[0.,0.]),(0.75,[0.,1.]),(0.88,[0.,0.]),(1.,[1.,0.])] {
+        assert_eq!(bar.flash(t), expected);
+    }
+}
 mod types;
 pub use types::*;
 pub(crate) struct Maps {

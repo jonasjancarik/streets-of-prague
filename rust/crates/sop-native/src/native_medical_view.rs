@@ -285,15 +285,7 @@ fn car_beacon(car: &Car) -> bool {
     car.beacon != Some(sop_core::driving::Beacon::Off)
 }
 fn flash(time: f64) -> [f32; 2] {
-    let p = (time * 1.6) % 1.;
-    let on = |q: f64| {
-        if (0. ..0.5).contains(&q) && q % 0.25 < 0.13 {
-            1.
-        } else {
-            0.
-        }
-    };
-    [on(p), on(p - 0.5)]
+    sop_render::street_lamps::ServiceBar::Ambulance.flash(time)
 }
 
 #[cfg(test)]

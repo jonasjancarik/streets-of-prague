@@ -673,8 +673,8 @@ impl App {
         if on>0.005 {
             use crate::native_vehicle_lights::Bar;
             let own=self.player_vehicle.city_id().filter(|_|self.game.driving)
-                .and_then(|id|Bar::own(&self.game.car).map(|bar|(id.encoded(),bar)));
-            let time=self.progress.clock.t;
+                .and_then(|id|crate::native_vehicle_lights::own_bar(&self.game.car).map(|bar|(id.encoded(),bar)));
+            let time=self.weather.borrow().time;
             let placed=self.street_lamps.pools.len();
             let mut add=|id,bar|lights.spill(id,bar,time,placed,|point|env.terrain(point));
             if let Some(owner)=self.police.owner.as_ref(){

@@ -694,7 +694,7 @@ impl App {
             dt,
             life_size,
             night,
-            self.progress.clock.t,
+            self.weather.borrow().time,
             &mvp.avatar,
             claims.as_ref(),
             &mvp.world.index,self.scene_epoch,

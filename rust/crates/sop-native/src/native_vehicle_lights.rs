@@ -546,25 +546,14 @@ impl State {
         Ok(())
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Bar { Police, Fire, Ambulance, Refuse }
-impl Bar {
-    pub fn own(car: &Car) -> Option<Self> {
-        use sop_core::traffic::CityVehicle;
-        if car.burnt == Some(true) || car.beacon == Some(sop_core::driving::Beacon::Off) {return None;}
-        if CityVehicle::supported_police_body(car) {Some(Self::Police)}
-        else if CityVehicle::supported_fire_body(car) {Some(Self::Fire)}
-        else if CityVehicle::supported_ambulance_body(car) {Some(Self::Ambulance)}
-        else {None}
-    }
-    fn recipe(self) -> (f64,f32) {
-        match self {Self::Police=>(1.4,19.),Self::Fire=>(1.2,24.),Self::Ambulance=>(1.6,18.),Self::Refuse=>(1.,14.)}
-    }
-    pub fn flash(self,time:f64)->[f32;2] {
-        let p=(time*self.recipe().0)%1.;
-        let on=|q:f64| f32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);
-        [on(p),on(p-0.5)]
-    }
+pub use sop_render::street_lamps::ServiceBar as Bar;
+pub fn own_bar(car: &Car) -> Option<Bar> {
+    use sop_core::traffic::CityVehicle;
+    if car.burnt == Some(true) || car.beacon == Some(sop_core::driving::Beacon::Off) {return None;}
+    if CityVehicle::supported_police_body(car) {Some(Bar::Police)}
+    else if CityVehicle::supported_fire_body(car) {Some(Bar::Fire)}
+    else if CityVehicle::supported_ambulance_body(car) {Some(Bar::Ambulance)}
+    else {None}
 }
 
 impl State {
@@ -580,7 +569,7 @@ impl State {
         let b=&self.bodies[usize::from(ordinal)];
         if b.key==Key::Original {return Ok(())}
         let room=MAX_POOLS-static_count-self.pools.len();
-        let (_,reach)=bar.recipe();
+        let reach=bar.reach();
         let (sin,cos)=b.heading.sin_cos();
         let mut pair=[None,None];
         for (i,lit) in bar.flash(time).into_iter().take(room).enumerate() {
@@ -626,9 +615,9 @@ mod tests {
             (Garbage,Bar::Refuse,14.,1.,[1.,0.55,0.1],[1.,0.55,0.1]),
         ] {
             let mut c=Car::from_profile(vehicle::profile(class,None).unwrap(),10.,20.,0.).unwrap();
-            assert!(Bar::own(&c)==(class!=Garbage).then_some(bar));
-            c.beacon=Some(Beacon::Off);assert!(Bar::own(&c).is_none());
-            c.beacon=None;c.burnt=Some(true);assert!(Bar::own(&c).is_none());c.burnt=None;
+            assert!(own_bar(&c)==(class!=Garbage).then_some(bar));
+            c.beacon=Some(Beacon::Off);assert!(own_bar(&c).is_none());
+            c.beacon=None;c.burnt=Some(true);assert!(own_bar(&c).is_none());c.burnt=None;
             let mut b=body(&c,None,Mode::Loose,false);b.key=Key::City(id);
             let half=b.width/2.;let height=b.height+0.25;
             for (phase,gains) in [(0.,[2.02,0.12]),(0.14,[0.12,0.12]),(0.26,[2.02,0.12]),(0.51,[0.12,2.02]),(0.8,[0.12,2.02])] {

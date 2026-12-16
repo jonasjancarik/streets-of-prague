@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R723 Drive service LEDs and light pools from one animation clock (16 Dec 2026)
+
+Source main.ts uses time.value for both beacons.draw and lamps.update. Native now uses the same elapsed picture time as streaks and wind, independent of civil time changes. One shared strobe and reach table drives all four services and both sides of each lamp. No changes to timetables, weather forecasts or movement.
+
+Seven renderer tests including strict double-pulse boundaries, 25 native service, lamp and weather tests, and both strict checks passed. Check synchronization across a clock change with the outstanding service views.
+
 ## R722 Keep passing traffic audible when police and refuse vehicles join (16 Dec 2026)
 
 R717 Lidická renderer-frame.json reports Invalid(UnsupportedClass) for the final update and 4594 invalid of 4873 High calls, 4282 of 4553 Auto. Both first completed pictures already include a police traffic agent and the last include refuse carts. Native rejected an entire mix when it encountered either. Source audio.ts selects from all agents excluding bikes and the occupied car.

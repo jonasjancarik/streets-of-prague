@@ -478,7 +478,9 @@ impl View {
     }
 }
 
-fn flash(time:f64)->[f32;2]{let p=(time*1.4)%1.;let on=|q:f64|f32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);[on(p),on(p-0.5)]}
+fn flash(time: f64) -> [f32; 2] {
+    sop_render::street_lamps::ServiceBar::Police.flash(time)
+}
 
 #[cfg(test)]
 mod retained_room_tests{

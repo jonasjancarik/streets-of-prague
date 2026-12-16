@@ -447,13 +447,5 @@ mod tests {
     }
 }
 fn flash(time: f64) -> [f32; 2] {
-    let p = (time * 1.2) % 1.;
-    let on = |q: f64| {
-        if (0. ..0.5).contains(&q) && q % 0.25 < 0.13 {
-            1.
-        } else {
-            0.
-        }
-    };
-    [on(p), on(p - 0.5)]
+    sop_render::street_lamps::ServiceBar::Fire.flash(time)
 }

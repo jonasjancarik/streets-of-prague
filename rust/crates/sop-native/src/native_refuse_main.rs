@@ -699,7 +699,7 @@ impl App {
         let complete = view.needed.is_none();
         if complete {
             gpu.renderer
-                .update_refuse_beacons(self.progress.clock.t, owner.lit_ids())?;
+                .update_refuse_beacons(self.weather.borrow().time, owner.lit_ids())?;
         }
         Ok(complete)
     }

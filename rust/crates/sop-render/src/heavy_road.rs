@@ -627,12 +627,12 @@ impl Renderer {
         let used=self.police_beacon_faces()+self.fire_beacon_faces()+self.medical_beacon_faces();
         let limit=AMBER_FACES.saturating_sub(used.min(AMBER_FACES));
         let Some(p)=&mut self.heavy_road else{return Ok(());};
-        let phase=time%1.;let flash=|q:f64|u32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);
+        let [left,right]=crate::street_lamps::ServiceBar::Refuse.flash(time).map(|v|v as u32);
         let mut next=[Amber::default();AMBER_FACES];let mut count=0;
         'actors:for id in ids {
             let pose=(6..9).find_map(|d|p.frame.input.iter().filter(|i|i.kind==2&&i.surface==(d%3)as u32).position(|i|i.id==id).map(|offset|p.frame.ranges[d].start+offset as u32));
             let Some(pose)=pose else{continue;};
-            for bar in 0..4{if count==limit{break 'actors;}let on=if bar%2==1{flash(phase)}else{flash(phase-0.5)};next[count]=Amber{pose,bar,on,pad:0};count+=1;}
+            for bar in 0..4{if count==limit{break 'actors;}let on=if bar%2==1{left}else{right};next[count]=Amber{pose,bar,on,pad:0};count+=1;}
         }
         if count!=p.frame.status.amber_faces||p.frame.amber[..count]!=next[..count]{
             p.frame.amber=next;if count!=0{self.queue.write_buffer(&p.amber,0,bytemuck::cast_slice(&p.frame.amber[..count]));}
