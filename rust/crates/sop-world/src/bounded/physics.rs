@@ -6,6 +6,7 @@ use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask, SOURCE_GROUND_WORK};
 mod render_parts;
 mod ground_render;
+pub(crate) use ground_render::depth_boxes;
 mod kerb_render;
 pub(super) use ground_render::GroundPicture;
 pub(super) const fn ground_bounds_bytes()->usize{ground_render::Bounds::MAX_BYTES}

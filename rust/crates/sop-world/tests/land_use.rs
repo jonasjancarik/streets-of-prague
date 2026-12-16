@@ -55,7 +55,7 @@ fn actual_ujezd_separated_asphalt_and_paths() -> Result<()> {
     assert!(tile.chunks.iter().any(|c| c.material == sop_world::MaterialFamily::AreaAsphalt));
     for name in ["worn_edge", "worn"] {
         let count: usize = bank.parts.iter()
-            .filter(|part| land_use::SPECS[part.layer as usize].name == name)
+            .filter(|part| land_use::SPECS.get(part.layer as usize).is_some_and(|s|s.name == name))
             .map(|part| part.indices.len() / 3).sum();
         println!("{name} {count} triangles");
         assert!(count > 0);
@@ -83,7 +83,7 @@ fn actual_ujezd_1_2_land_survives_captured_ground_upgrade() -> Result<()> {
         tile.world.paved.as_ref().map(|p|(p.stats.parent_clip_work,p.stats.work)),
         tile.world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)));
     assert!(land.stats.prior_work+land.stats.work<=land_use::WORK);
-    assert!(land.parts.iter().any(|p|land_use::SPECS[p.layer as usize].name=="dtm_green"));
+    assert!(land.parts.iter().any(|p|land_use::SPECS.get(p.layer as usize).is_some_and(|s|s.name=="dtm_green")));
     println!("Actual Ujezd1_2 captured packet={} land={} stats={:?}",tile.cpu_budget_bytes,land.heap_bytes(),land.stats);
     Ok(())
 }

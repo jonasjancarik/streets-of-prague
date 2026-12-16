@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R899 Separate street ground depth from overhead tunnel cover (17 Dec 2026)
+
+Land-use pages now carry a paid, cancellable 64-cell-section depth lattice for negative levels. Fine road and grade samples lower adjacent points before the 30 cm drop. Overhead draws this cover through the live cutaway. Street views pre-draw the refined ground lowered 30 cm with front-only tunnel tops, paired weir exclusions and depth-free base colour. MSAA variants and upload/retirement share the existing owners. No collision change. Recheck all terrain, water and tunnel images and frame costs.
+
 ## R898 Keep the driver through retained physical frames (17 Dec 2026)
 
 Native cabin exit during a retained R2 solve, transit or contact frame is now held until that frame completes, then checked against the scene and actual car. Repeated exit edges in one held frame coalesce. Input cancellation clears the request. New road-return commands wait for that same boundary. Recheck driver loss, delayed movement, exit damage, focus and scene changes.

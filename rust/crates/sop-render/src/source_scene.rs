@@ -2164,6 +2164,30 @@ impl Renderer {
                 }
                 if let Some(kit) = land_use {
                     if let Some(g)=ground_bind{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}
+                    // surface.ts draws all street ground depth before any
+                    // colour. Keep the weir replacement paired with its own
+                    // depth pass and use only its retained outside triangles.
+                    if self.ground_picture_street {
+                        for (ticket,page) in self.pages.iter().filter(|(_,p)|p.renderable()&&p.land_source) {
+                            let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
+                            kit.bind_street_depth(&mut pass,page);
+                            for (id,c) in page.chunks.iter().enumerate() {
+                                if c.role!=sop_world::render_roles::Role::GroundBase || !c.visibility.visible(self.world_view.0,self.world_view.1){continue;}
+                                let mut bounds=c.bounds;
+                                for p in &mut bounds{p[1]-=0.3;}
+                                if !c.visible_at(bounds,camera.view_projection){continue;}
+                                #[cfg(not(target_arch="wasm32"))]
+                                if main_view.hidden(bounds){continue;}
+                                if let Some(pair)=pair {pair.draw_outside(&mut pass,id,c,&mut stats);}else{
+                                    pass.set_vertex_buffer(0,c.vertices());
+                                    pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                                    pass.draw_indexed(0..c.count,0,0..1);
+                                    stats.world_draws+=1;
+                                    stats.triangles+=u64::from(c.count)/3;
+                                }
+                            }
+                        }
+                    }
                     for (ticket,page) in self.pages.iter().filter(|(_,p)| p.renderable() && p.land_source) {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                         for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
@@ -2205,6 +2229,7 @@ impl Renderer {
                     }
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
                     kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,None);
+                    if !self.ground_picture_street {kit.draw_overhead_depth(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1, &source.empty, &[]);
                     pass.set_bind_group(2, &source.empty, &[]);

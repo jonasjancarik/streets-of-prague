@@ -5,6 +5,9 @@ use crate::{
     streaming::TileId,
 };
 use anyhow::{Context, Result, ensure};
+mod depth;
+/// Last in the upload stream, consumed by the overhead depth pass only.
+pub const TUNNEL_DEPTH:u16=u16::MAX;
 #[cfg(not(target_arch="wasm32"))]
 mod shade;
 #[cfg(not(target_arch="wasm32"))]
@@ -597,16 +600,17 @@ pub fn prepare(
         meter.phase(stats.preparation_peak)?;
     }
     prepared.parts.sort_unstable_by_key(|p|p.layer);
+    drop(indices);
+    drop(meshes);
+    drop(policies);
     #[cfg(not(target_arch="wasm32"))]
     {
-        drop(indices);
-        drop(meshes);
-        drop(policies);
         if world.source_ground{
             wear::prepare(world,&mut prepared,&mut meter)?;
         }
         shade::walls(world,&mut prepared,&mut meter)?;
     }
+    depth::prepare(world,&mut prepared,&mut meter)?;
     meter.stats.parts = prepared.parts.len();
     meter.stats.bytes = prepared.heap_bytes();
     ensure!(

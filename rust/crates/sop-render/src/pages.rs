@@ -78,10 +78,13 @@ pub(super) struct GpuChunk {
 }
 impl GpuChunk {
     pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
+        self.visible_at(self.bounds,matrix)
+    }
+    pub(super) fn visible_at(&self, bounds:[[f32;3];2], matrix:[[f32;4];4])->bool {
         Chunk {
             vertices: Vec::new(),
             indices: Vec::new(),
-            bounds: self.bounds,
+            bounds,
             double_sided: self.double_sided,
             visibility: self.visibility,
             material: self.material,
@@ -221,10 +224,10 @@ impl Renderer {
     }
     pub fn world_view(&mut self, street: bool, underground: bool) {
         self.world_view = (street, underground);
-        self.ground_picture_street = false;
+        self.ground_picture_street = street;
     }
     /// Existing visibility detail and actual street picture are distinct in Photo.
-    /// Old callers retain the original culling policy until explicitly opted in.
+    /// Callers without a separate photo camera use the street flag for both.
     pub fn world_view_with_ground_picture(&mut self, detail: bool, underground: bool, street: bool) {
         self.world_view(detail, underground);
         self.ground_picture_street = street;

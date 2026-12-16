@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -132,6 +132,8 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     base: [crate::antialiasing::Pipeline; 2],
+    street_depth:[crate::antialiasing::Pipeline;2],
+    overhead_depth:crate::antialiasing::Pipeline,
     reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
@@ -144,6 +146,7 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
+pub const DEPTH_COORDINATOR_CPU_BYTES:usize=6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
@@ -182,6 +185,25 @@ impl Ready {
         // the current grade exposure before blending ground shade.
         input.values[7][3]=exposure;
         q.write_buffer(&self.season, 0, bytemuck::cast_slice(&input.values));
+    }
+    pub(crate) fn bind_street_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,page:&crate::pages::Page){
+        let tunnel=page.land.last().is_some_and(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH);
+        p.set_pipeline(&self.street_depth[usize::from(!tunnel)]);
+        p.set_bind_group(1,&self.binds[0],&[]);
+    }
+    pub(crate) fn draw_overhead_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<sop_world::streaming::Ticket,crate::pages::Page>,camera:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
+        p.set_pipeline(&self.overhead_depth);
+        p.set_bind_group(1,&self.binds[0],&[]);
+        for page in pages.values().filter(|page|page.renderable()&&page.land_source) {
+            for part in page.land.iter().rev().take_while(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH) {
+                if !part.visible(camera){continue;}
+                p.set_vertex_buffer(0,part.vertices.slice(..));
+                p.set_index_buffer(part.indices.slice(..),wgpu::IndexFormat::Uint32);
+                p.draw_indexed(0..part.count,0,0..1);
+                stats.world_draws+=1;
+                stats.triangles+=u64::from(part.count)/3;
+            }
+        }
     }
     pub(crate) fn bind_base<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, double: bool) {
         p.set_pipeline(&self.base[usize::from(double)]);
@@ -480,13 +502,13 @@ impl crate::Renderer {
         }
         let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let build = |base: bool, double: bool, picture: bool| {
+        let build = |base: bool, double: bool, picture: bool, depth:bool| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source land base/ordered overlay"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(if base { "vs_land_base" } else { "vs_land" }),
+                        entry_point: Some(if base && depth {"vs_street_depth"} else if base { "vs_land_base" } else { "vs_land" }),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: if base { 44 } else { 16 },
@@ -496,16 +518,16 @@ impl crate::Renderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if base{if picture{"fs_land_reveal"}else{"fs_land_cut"}}else{"fs_land"}),
+                        entry_point: Some(if depth{"fs_ground_depth"}else if base{if picture{"fs_land_reveal"}else{"fs_land_cut"}}else{"fs_land"}),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
-                            blend: if base {
+                            blend: if base || depth {
                                 None
                             } else {
                                 Some(wgpu::BlendState::ALPHA_BLENDING)
                             },
-                            write_mask: wgpu::ColorWrites::ALL,
+                            write_mask: if depth {wgpu::ColorWrites::empty()}else{wgpu::ColorWrites::ALL},
                         })],
                     }),
                     primitive: wgpu::PrimitiveState {
@@ -514,10 +536,10 @@ impl crate::Renderer {
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(base&&!picture),
+                        depth_write_enabled: Some(depth),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
-                        bias: if base || picture {
+                        bias: if base || picture || depth {
                             Default::default()
                         } else {
                             wgpu::DepthBiasState {
@@ -538,13 +560,16 @@ impl crate::Renderer {
         use crate::antialiasing::street_variants;
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
-        let ([front, double, picture_base, reveal_base, pipeline], workers) =
+        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth], workers) =
             street_variants::prepare(self, |slot| match slot {
-                0 => build(true, false, false),
-                1 => build(true, true, false),
-                2 => build(false, true, true),
-                3 => build(true, true, true),
-                _ => build(false, true, false),
+                0 => build(true, false, false, false),
+                1 => build(true, true, false, false),
+                2 => build(false, true, true, false),
+                3 => build(true, true, true, false),
+                4 => build(false, true, false, false),
+                5 => build(true, false, false, true),
+                6 => build(true, true, false, true),
+                _ => build(false, true, false, true),
             }, street_variants::pop);
         let base = [front, double];
         let submission = self.queue.submit([]);
@@ -567,7 +592,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            base,reveal_base,picture_base,
+            base,street_depth:[street_front,street_double],overhead_depth,reveal_base,picture_base,
             pipeline,
             binds,
             season,
@@ -625,7 +650,7 @@ impl crate::Renderer {
         );
         let c = bank.parts.get(at).context("land part")?;
         ensure!(
-            (c.layer as usize) < sop_world::land_use::SPECS.len()
+            ((c.layer as usize) < sop_world::land_use::SPECS.len() || c.layer==sop_world::land_use::TUNNEL_DEPTH && c.visibility.above_only)
                 && c.vertices.iter().all(|v| v
                     .position
                     .into_iter()

@@ -84,3 +84,17 @@ fn land_surface(i:Output,front:bool)->vec4<f32>{let id=u32(land_layer.properties
 }
 @fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front);if(source_cut_hidden(i.world)){discard;}return c;}
 @fragment fn fs_land_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front);if(!source_cut_hidden(i.world)){discard;}return c;}
+
+// surface.ts GROUND_DEPTH reuses the fully refined ground. The overhead
+// lattice is already lowered by tiles.ts depthOnlyGround in the worker.
+@vertex fn vs_street_depth(@location(0) position:vec3<f32>)->Output {
+    var o:Output;
+    o.world=position-vec3(0.,0.3,0.);
+    o.clip=camera.view_projection*vec4(o.world,1.);
+    o.view_depth=o.clip.w;
+    return o;
+}
+@fragment fn fs_ground_depth(i:Output)->@location(0) vec4<f32>{
+    if(source_cut_hidden(i.world)){discard;}
+    return vec4(0.);
+}

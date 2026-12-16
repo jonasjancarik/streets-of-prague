@@ -138,6 +138,12 @@ impl g::CutSource for Source<'_>{type Error=anyhow::Error;fn label(&mut self,x:f
 fn kernel<T,E:std::fmt::Debug>(r:std::result::Result<T,g::Error<E>>)->Result<T>{r.map_err(|e|anyhow::anyhow!("ground render Source finish: {e:?}"))}
 // Exact Source magistrala.ts gradeBoxes insertion order/union; not road polygons.
 fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
+    collect_boxes(world,available,true)
+}
+pub(crate) fn depth_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
+    collect_boxes(world,available,false)
+}
+fn collect_boxes(world:&World,available:usize,include_walk_and_profile:bool)->Result<(Vec<[f64;4]>,u64)>{
     let rows=&world.tiles[0].metadata.magistrala;ensure!(rows.len()<=65_536,"ground grade count");
     let surveys = world.survey.as_ref().map_or(0, crate::road_surfaces::Prepared::count);
     let extra=usize::from(world.underpass.is_some())+surveys+usize::from(world.road_profile.is_some());
@@ -156,9 +162,9 @@ fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
         ensure!(work <= SOURCE_GROUND_WORK, "ground survey work limit");
     }
     out.extend(grouped.into_iter().map(|(_,b)|b));
-    if let Some(fit)=&world.underpass{out.push(fit.bounds());}
+    if include_walk_and_profile && let Some(fit)=&world.underpass{out.push(fit.bounds());}
     // ground.ts only falls back to the profile bounds if no boxes were supplied.
-    if out.is_empty() && let Some(profile)=&world.road_profile{out.push(profile.bounds());}
+    if include_walk_and_profile && out.is_empty() && let Some(profile)=&world.road_profile{out.push(profile.bounds());}
     Ok((out,work))
 }
 // Source's existing default flat8 partition is only a local mask traversal
