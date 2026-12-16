@@ -21,12 +21,12 @@ pub struct Rail {
     pub kind: String,
     pub pts: Vec<[f64; 2]>,
 }
-#[derive(Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct DeckRail {
     pub level: i32,
     pub pts: Vec<[f64; 2]>,
 }
-#[derive(Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct StationDeckTracks {
     #[serde(default)]
     pub rails: Vec<Vec<[f64;2]>>,

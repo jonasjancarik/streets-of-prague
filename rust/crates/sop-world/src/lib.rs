@@ -71,6 +71,7 @@ pub mod rims;
 pub mod road_height;
 pub mod road_order;
 pub mod road_surfaces;
+pub mod bridge_preview;
 pub mod roads;
 pub mod roof_surface;
 pub mod sign_placement;

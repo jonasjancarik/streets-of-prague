@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R786 Validate and apply matched station and bridge files (16 Dec 2026)
+
+Shared readers check both versions, area, build and complete geometry before returning a preview. Paid tile application retags drive and walk spans, selects replacement deck polygons and tracks, removes approach pads and restores ground and structure lattices in Source order. Road patches use the existing survey reader. Seven checks passed including real raw preview layers, 3 patches, 8 spans, 14 station tiles, stale rejection and synthetic matched lattice edits. Both strict targets passed. No live overlay enabled. Host admission, consistency across worker inputs and survey sampling remain open.
+
 ## R785 Exclusive save and export publication on Linux and macOS (16 Dec 2026)
 
 Linux and macOS now use rustix NOREPLACE for fresh hand slots, imports, exports and preservation of an unreadable auto during New Game. Unsupported exclusive moves retain the link fallback. Directory sync follows publication. Permission, storage and name failures cannot trigger a replacement. Oversized opaque replacement on linkless volumes still fails closed. 38 Windows persistence tests including injected unsupported moves, collisions and sync failures passed. Locked native and shared Clippy passed. Both Unix builds and real media checks remain open.
