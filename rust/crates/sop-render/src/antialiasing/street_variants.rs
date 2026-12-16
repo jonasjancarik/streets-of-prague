@@ -8,6 +8,7 @@ pub(crate) const LANES: usize = 4;
 #[cfg(not(target_arch = "wasm32"))]
 fn split<const N: usize, T: Send + Sync, E: Send>(
     lanes: usize,
+    first_group: usize,
     build: impl Fn(usize) -> T + Sync,
     worker: impl Fn(&mut dyn FnMut()) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
@@ -15,18 +16,23 @@ fn split<const N: usize, T: Send + Sync, E: Send>(
         OnceLock,
         atomic::{AtomicUsize, Ordering},
     };
-    let lanes = lanes.min(N).min(LANES);
+    let grouped = first_group.min(N).saturating_sub(1);
+    let lanes = lanes.min(N - grouped).min(LANES);
     if lanes < 2 {
         return (std::array::from_fn(build), Vec::new());
     }
     let slots: [OnceLock<T>; N] = std::array::from_fn(|_| OnceLock::new());
     let next = AtomicUsize::new(0);
     let fill = || loop {
-        let i = next.fetch_add(1, Ordering::Relaxed);
-        if i >= N {
+        let job = next.fetch_add(1, Ordering::Relaxed);
+        if job >= N - grouped {
             break;
         }
-        assert!(slots[i].set(build(i)).is_ok());
+        let end = job + grouped;
+        let start = if job == 0 { 0 } else { end };
+        for (offset, slot) in slots[start..=end].iter().enumerate() {
+            assert!(slot.set(build(start + offset)).is_ok());
+        }
     };
     let checks = std::thread::scope(|scope| {
         let mut jobs = Vec::with_capacity(lanes - 1);
@@ -91,7 +97,33 @@ pub(crate) fn prepare_on<const N: usize, T: Send + Sync, E: Send>(
     build: impl Fn(usize) -> T + Sync,
     pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
 ) -> ([T; N], Vec<E>) {
-    split(lanes(adapter), build, |run| {
+    grouped_on(adapter, device, 1, build, pop)
+}
+
+// DX12 looks up compiled stages before compiling outside the cache lock.
+// Finish the opaque variant before glass requests the same VS and FS.
+// Lights have independent entries and can still compile alongside them.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn body_first<const N: usize, T: Send + Sync, E: Send>(
+    renderer: &crate::Renderer,
+    build: impl Fn(usize) -> T + Sync,
+    pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
+) -> ([T; N], Vec<E>) {
+    grouped_on(&renderer.adapter, &renderer.device, 2, build, pop)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use prepare as body_first;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn grouped_on<const N: usize, T: Send + Sync, E: Send>(
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    first_group: usize,
+    build: impl Fn(usize) -> T + Sync,
+    pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
+) -> ([T; N], Vec<E>) {
+    split(lanes(adapter), first_group, build, |run| {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
         run();
@@ -147,12 +179,36 @@ mod tests {
     }
 
     #[test]
+    fn glass_observes_completed_body_on_the_same_lane() {
+        for lanes in [1, 2, 4, 8] {
+            let body = std::sync::OnceLock::new();
+            let (passes, workers): ([usize; 4], _) = super::split(
+                lanes,
+                2,
+                |slot| {
+                    let thread = std::thread::current().id();
+                    match slot {
+                        0 => body.set(thread).unwrap(),
+                        1 => assert_eq!(body.get(), Some(&thread)),
+                        _ => {}
+                    }
+                    slot
+                },
+                |work| work(),
+            );
+            assert_eq!(passes, [0, 1, 2, 3]);
+            assert!(workers.len() <= 2);
+        }
+    }
+
+    #[test]
     fn exact_slot_order_once_with_or_without_worker() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         for lanes in [0, 1, 2, 3, 4, 8, 24] {
             let counts = [const { AtomicUsize::new(0) }; 23];
             let (out, check): ([usize; 23], _) = super::split(
                 lanes,
+                1,
                 |i| {
                     counts[i].fetch_add(1, Ordering::Relaxed);
                     i

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R795 Group shared responder shaders and overlap prepaid fire equipment (16 Dec 2026)
+
+Ambulance, fire and heavy road glass now follow opaque compilation on the same lane. Independent lights remain parallel. Five particle blends reuse one entry pair sequentially. On four-lane DX12 the fourth lane can prepare fire gear and particles alongside the body with separate scratch credit and the complete GPU reservation. Installation stays ordered, including recovery. R790's 2.17 s responder stall remains the comparison point. No live saving claimed yet.
+
 ## R794 Select optimized release shaders while retaining native validation (16 Dec 2026)
 
 The pinned DX12 compiler disables shader optimization under DEBUG. Native release now clears just that flag on creation and recovery, records the mode and supports --debug-shaders for comparison. Both modes passed eight RTX 5060 Ti checks each with validation retained. Cold facade prep grew from 261 to 437 ms and 1x post from 261 to 312 ms. Runtime benefit and overall startup tradeoff remain unverified pending matched gameplay. R790 stays delivered.

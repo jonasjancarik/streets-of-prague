@@ -586,7 +586,7 @@ impl Renderer {
         use crate::antialiasing::street_variants;
         let body_depth = std::sync::OnceLock::new();
         use crate::sun_shadows::ResponderPass::{Body, Light};
-        let (passes, workers) = street_variants::prepare(
+        let (passes, workers) = street_variants::body_first(
             self,
             |slot| pipeline(self, &shader, &layout, scene.sample_count(), slot as u8, &body_depth),
             street_variants::pop,

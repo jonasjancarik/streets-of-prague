@@ -1,5 +1,5 @@
-//! Native cold transport. Each bank below builds exactly two pipeline
-//! variants. Only pair independently funded banks on four-lane DX12 hosts.
+//! Native cold transport. Pair independently funded banks on four-lane
+//! DX12 hosts (2+2 transport variants or 3+1 fire and equipment lanes).
 //! Borrow the renderer until both workers return, then install on main.
 use sop_render::Renderer;
 

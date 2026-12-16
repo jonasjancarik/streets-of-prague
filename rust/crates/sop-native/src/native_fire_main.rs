@@ -619,22 +619,48 @@ impl App {
                     gpu.service_candidate_credit[1].as_mut().expect("actual funded service candidate").begin(&gpu.renderer.device);
                 }
                 self.fire.gpu_attempt = Some(gpu.renderer.owner_stamp());
-                let result = self.runtime.block_on(async {
+                // Body/glass share one lane, with one each for LED and halo.
+                // The fourth lane can prepare equipment only after funding
+                // both its concurrent scratch and the complete GPU quote.
+                let concurrent = crate::native_transport_gpu::available(&gpu.renderer)
+                    .then(|| stream.cache.reserve_temporary_cpu(preparation_bytes))
+                    .flatten();
+                let result = (|| {
                     let _phase = crate::native_cpu_phase("prepare_fire_gpu");
-                    let body = gpu.renderer.prepare_fire_engines(&assets.body).await?;
-                    gpu.renderer.install_fire_engines(body, &assets.body)?;
-                    let gear = gpu.renderer.prepare_fire_gear(&assets.body).await?;
-                    gpu.renderer.install_fire_gear(gear, &assets.body)?;
-                    let particles = gpu.renderer.prepare_fire_particles(&assets.body).await?;
-                    gpu.renderer
-                        .install_fire_particles(particles, &assets.body)?;
+                    let runtime = &self.runtime;
+                    let renderer = &gpu.renderer;
+                    let source = &assets.body;
+                    let (body, equipment) = crate::native_transport_gpu::prepare(
+                        || {
+                            let _body = crate::native_cpu_phase("prepare_fire_body_gpu");
+                            runtime.block_on(renderer.prepare_fire_engines(source))
+                        },
+                        concurrent.is_some().then_some(|| {
+                            let _equipment = crate::native_cpu_phase("prepare_fire_equipment_gpu");
+                            let gear = runtime.block_on(renderer.prepare_fire_gear(source))?;
+                            let particles = runtime.block_on(renderer.prepare_fire_particles(source));
+                            Ok::<_, anyhow::Error>((gear, particles))
+                        }),
+                    );
+                    gpu.renderer.install_fire_engines(body?, source)?;
+                    if let Some(equipment) = equipment {
+                        let (gear, particles) = equipment?;
+                        gpu.renderer.install_fire_gear(gear, source)?;
+                        gpu.renderer.install_fire_particles(particles?, source)?;
+                    } else {
+                        let gear = runtime.block_on(gpu.renderer.prepare_fire_gear(source))?;
+                        gpu.renderer.install_fire_gear(gear, source)?;
+                        let particles = runtime.block_on(gpu.renderer.prepare_fire_particles(source))?;
+                        gpu.renderer.install_fire_particles(particles, source)?;
+                    }
                     for (member, role) in assets.fighters.iter().enumerate() {
-                        let people = gpu.renderer.prepare_fire_people(role, 1024).await?;
+                        let people = runtime.block_on(gpu.renderer.prepare_fire_people(role, 1024))?;
                         gpu.renderer
                             .install_fire_people(member, people, &role.source)?;
                     }
                     Ok::<(), anyhow::Error>(())
-                });
+                })();
+                drop(concurrent);
                 if result.is_ok(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;let actual=gpu.renderer.fire_engine_status().map_or(0,|p|p.buffers+p.textures)+gpu.renderer.fire_people_status().map_or(0,|p|p.buffers+p.textures)+gpu.renderer.fire_gear_status().map_or(0,|p|p.buffers)+gpu.renderer.fire_particle_status().map_or(0,|p|p.buffers);gpu.service_candidate_credit[1].as_mut().expect("actual funded service candidate").acknowledged(actual)?;gpu.service_credit[1]=gpu.service_candidate_credit[1].take();}
                 self.fire.gpu_error = result.err().map(|e| format!("{e:#}"));
             }
