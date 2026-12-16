@@ -35,10 +35,9 @@ impl Session {
             "cycle capture requires actual occupied ownership"
         );
         ensure!(!progress.health.dead(), "cannot save while dead");
-        ensure!(
-            game.car.burnt != Some(true),
-            "burnt cycle requires its actual source exit transition"
-        );
+        if !Session::captures_car(game) {
+            return Session::snapshot(at, game, progress, owner.paint, owner.key);
+        }
         ensure!(
             matches!(game.car.kind(), VehicleKind::TwoWheel(_)),
             "cycle owner does not control a cycle"

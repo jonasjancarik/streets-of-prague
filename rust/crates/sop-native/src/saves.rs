@@ -246,6 +246,12 @@ impl Session {
         self.message = "RESUMED   F5 SAVE".into();
         Ok(())
     }
+    /// Source capture() chooses the walker even when the controlled car
+    /// has burnt before the driving role has been released. This decision
+    /// only affects the document, never the active physical owner.
+    pub fn captures_car(game: &Game) -> bool {
+        game.driving && game.car.burnt != Some(true)
+    }
     pub fn snapshot(
         at: f64,
         game: &Game,
@@ -254,11 +260,7 @@ impl Session {
         key: u64,
     ) -> Result<Snapshot> {
         ensure!(!progress.health.dead(), "cannot save while dead");
-        ensure!(
-            !game.driving || game.car.burnt != Some(true),
-            "burnt occupied car requires its actual source exit transition"
-        );
-        let (pose, car) = if game.driving {
+        let (pose, car) = if Self::captures_car(game) {
             ensure!(
                 game.car
                     .four_wheel()

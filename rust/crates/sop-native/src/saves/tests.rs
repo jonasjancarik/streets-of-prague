@@ -726,3 +726,24 @@ fn unrecognized_saved_type_restores_on_foot_without_car_state() {
         assert_eq!(persistence::encode(&prepared.data).unwrap(), original);
     }
 }
+
+#[test]
+fn burnt_controlled_car_captures_walker_without_releasing_the_body() {
+    let mut live = game();
+    let base = Arc::new(capture(&live));
+    live.walker.x = -4440.;
+    live.walker.y = 2561.;
+    live.walker.h = 1.75;
+    live.car.burnt = Some(true);
+    assert!(!Session::captures_car(&live));
+    let snapshot = Session::snapshot(2., &live, &progress(), "#a03f3f", 7).unwrap();
+    assert!(snapshot.car.is_none());
+    assert_eq!([snapshot.pose.east, snapshot.pose.north, snapshot.pose.heading], [-4440., 2561., 1.75]);
+    let saved = WriteJob {
+        create_new: false, root: PathBuf::new(), index: index(), base: Some(base.clone()),
+        base_car_key: Some(7), constructor_choice: None, snapshot, slot: "auto".into(),
+    }.capture().unwrap();
+    assert_eq!(saved.field_value(&["car"]).unwrap(), Some(Value::Null));
+    assert_ne!(base.field_value(&["car"]).unwrap(), Some(Value::Null));
+    assert!(live.driving && live.car.burnt == Some(true));
+}

@@ -32,7 +32,7 @@ impl Session {
         progress: &Progress,
         owner: Descriptor<'_>,
     ) -> Result<Snapshot> {
-        if !game.driving {
+        if !Session::captures_car(game) {
             return Session::snapshot(at, game, progress, owner.paint, owner.key);
         }
         ensure!(!progress.health.dead(), "cannot save while dead");

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R840 Capture the walker when a controlled vehicle has burnt (16 Dec 2026)
+
+Source capture now selects the walker pose and null car when a burnt vehicle still holds its driving lease. Avoids model and radio adoption for this snapshot, leaves physical authority unchanged and retains healthy vehicle admission. Native strict and test compilation passed including a baseline-to-null capture regression. Retest manual, hidden and exit saves at vehicle destruction and subsequent resume.
+
 ## R839 Resume unknown vehicle saves on foot (16 Dec 2026)
 
 Added shared resume admission matching the 18 Source TYPES keys separately from lossless candidate inspection. Native unknown types including lone surrogates restore on foot without adopting car radio, damage or constructor RNG. Retains the exact input Arc for selected-save auto transfer. Recognized vehicles still require full admission. Updated stale refusal tests to cover on-foot restore, file preservation and invalid known attachments. Native and shared strict checks plus native/app test compilation passed. Retest migration, selected manual to auto and next capture.

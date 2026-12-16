@@ -5896,7 +5896,8 @@ impl App {
         self.refresh_street()?;
         let mvp = self.mvp.as_ref().context("game is not ready")?;
         let at = self.civil_clock.now()?.at_millis as f64;
-        let mut snapshot = if self.player_vehicle.city_id().is_some() {
+        let occupied = saves::Session::captures_car(&self.game);
+        let mut snapshot = if occupied && self.player_vehicle.city_id().is_some() {
             let paint = self
                 .player_vehicle
                 .city_paint()
@@ -5923,7 +5924,7 @@ impl App {
                     },
                 )?
             }
-        } else if let Some(paint)=mvp.formed_hatch.as_ref().and_then(|model|self.player_vehicle.source_original(&self.game,model)) {
+        } else if occupied && let Some(paint)=mvp.formed_hatch.as_ref().and_then(|model|self.player_vehicle.source_original(&self.game,model)) {
             saves::Session::snapshot_owned_four_wheel(at,&self.game,&self.progress,saves::four_wheel::Descriptor{key:self.car_key(),class:sop_core::vehicle::FourWheelClass::Hatch,paint})?
         } else {
             saves::Session::snapshot(
@@ -5936,14 +5937,14 @@ impl App {
         };
         snapshot.street = self.street.name.clone();
         if let Some(anchor)=self.funicular.capture_anchor().or_else(||self.ferries.capture_anchor()).or_else(||self.boats.capture_anchor()){snapshot=snapshot.with_funicular_anchor(anchor)?;}
-        if self.game.driving
+        if occupied
             && self.game.car.two_wheel().is_none()
             && let Some((key, _, data)) = &self.radio_remembered
             && *key == self.car_key()
         {
             snapshot = snapshot.with_preserved_radio(*key, data)?;
         }
-        if self.game.driving
+        if occupied
             && self.game.car.two_wheel().is_none()
             && let Some(station) = self
                 .radio
