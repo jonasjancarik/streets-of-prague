@@ -1328,7 +1328,27 @@ impl NativeTraffic {
     pub(crate) fn police_ids(&self)->&CityIds{&self.ids}
     pub(crate) fn police_owner(&self)->&Arc<()>{&self.population_owner}
     #[allow(clippy::result_large_err,reason="Retain the exact linear car/lease on failed handoff without allocating")]
-    pub(crate) fn rejoin_police(&mut self,graph:&DriveGraph,vehicle:CityVehicle,edge:Arc<DriveEdge>,station:f64,random:&mut dyn FnMut()->f64)->Result<(),traffic::PoliceReturnError>{self.traffic.adopt_police(graph,vehicle,edge,station,random)}
+    pub(crate) fn rejoin_police(&mut self,graph:&DriveGraph,vehicle:CityVehicle,edge:Arc<DriveEdge>,station:f64,random:&mut dyn FnMut()->f64)->Result<(),traffic::PoliceReturnError>{
+        let id = vehicle.id();
+        let slot = if let Some(m) = vehicle.car.external_motion {
+            if m.wheel_count != 4 || !m.valid_wheels() || self.r2_movers.frame != Some((m.owner, m.sequence))
+                || self.r2_movers.keys.contains(&Some(id))
+            {
+                return Err(traffic::PoliceReturnError { vehicle, error: NetworkError::Invalid("returning patrol Traffic receipt") });
+            }
+            let Some(i) = self.r2_movers.keys.iter().position(Option::is_none) else {
+                return Err(traffic::PoliceReturnError { vehicle, error: NetworkError::Limit("returning patrol Traffic movers") });
+            };
+            Some(i)
+        } else {
+            None
+        };
+        self.traffic.adopt_police(graph, vehicle, edge, station, random)?;
+        if let Some(i) = slot {
+            self.r2_movers.keys[i] = Some(id);
+        }
+        Ok(())
+    }
     /// Source Traffic.release clears grounded/roadLevel and moves this SAME
     /// lease into Police.enlist. It never certifies a vacant cabin.
     pub(crate) fn enlist_police(&mut self,id:CityActorId)->Option<CityVehicle>{
@@ -2049,7 +2069,7 @@ impl NativeTraffic {
             }
         }
         let movers=&self.r2_movers;
-        let mut external=|a:&traffic::Agent|movers.frame.is_some_and(|(epoch,sequence)|movers.keys.contains(&Some(a.vehicle().id()))&&a.vehicle().car.external_motion.is_some_and(|m|m.owner==epoch&&m.sequence==sequence));
+        let mut external=|a:&traffic::Agent|movers.frame.is_some_and(|(epoch,sequence)|a.vehicle().car.external_motion.is_some_and(|m|m.owner==epoch&&m.sequence==sequence)&&movers.keys.contains(&Some(a.vehicle().id())));
         for event in
             self.traffic
                 .update_guarded_with_external(graph, frame.dt, &mut inputs, random, &mut admitted,&mut external)?

@@ -201,5 +201,22 @@ fn drtinova_solved_patrol_transfers_without_reimport_and_keeps_new_spawn_in_traf
     );
     assert_eq!(v.car.external_motion.unwrap().sequence, 2);
     state.install_r2_movers(1, 2, [car].into_iter()).unwrap();
+    let edge = nav.drive.get("338798772>338798773>0").unwrap().clone();
+    let before = state.vehicle(car).unwrap().car.origin;
+    assert!(state.return_patrol(0, &mut traffic, &nav.drive, edge.clone(), 0., &mut || panic!("stale frame")).is_err());
+    traffic.install_r2_movers(1, 2, [car]).unwrap();
+    assert!(!traffic.owns_mover(car, (1, 2)));
+    assert!(state.return_patrol(0, &mut traffic, &nav.drive, edge.clone(), -1., &mut || panic!("invalid station")).is_err());
+    assert_eq!(state.source_storage.as_ref().unwrap().movers, [car]);
+    assert!(traffic.vehicle(car).is_none());
+    state.return_patrol(0, &mut traffic, &nav.drive, edge, 0., &mut || 0.45).unwrap();
+    assert!(state.vehicle(car).is_none() && state.source_storage.as_ref().unwrap().movers.is_empty());
+    assert!(traffic.owns_mover(car, (1, 2)));
+    let intent = traffic.agents().iter().find(|a| a.vehicle().id() == car).unwrap().motion_intent();
+    let v = traffic.vehicle_mut(car).unwrap();
+    assert_eq!(v.car.origin, before);
+    assert_eq!(v.car.external_motion.unwrap().sequence, 2);
+    assert_eq!(solve(&mut scene, v, world, Intent::Traffic(intent)), handle);
+    assert_eq!(v.car.external_motion.unwrap().sequence, 3);
     assert!(ids.is_live(car));
 }

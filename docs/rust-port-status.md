@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R745 Transfer solved patrols back to traffic and yield optional work to physics (16 Dec 2026)
+
+R744 remains private. T15 1797395061832-29184 served one stop on driver 378 then failed deferred Traffic ownership at epoch 2 sequence 22772. Police retained receipt 43:2, handle [92,31621], after the lease returned to Traffic. Source police.ts returns a calm patrol to Traffic.adopt. Our physical adapter now transfers the same solved receipt before the deferred controller and preserves the chase on rejection. Drtinova checks stale stamp, invalid station, matching pose and handle through solve 3. Optional uncharged neighbor decoding now observes a new R1 CPU claim during held publication, keeping its loan and old owner until join. Strict native and 21 focused tests passed. T15 repetition and live timing pending.
+
+R744 DX12 Immediate 960×640 rainy Lidická matched R717 to R744, High then Auto. FPS 108.93 to 99.23 and 98.23 to 86.57, p95 ms 12.60 to 13.513 and 13.922 to 14.589, solves/s 59.32 to 59.223 and 58.503 to 58.682, process CPU ms/tick 17.62 to 18.03 and 19.47 to 17.99. First solve ms 27151 to 26413 and 18675 to 18174, next gap 462/463 ms. Auto rebuilt 50_58 during an 865 ms gap. Peak RSS 3720/3795 MiB. R744 physical four-wheelers first/peak/end 31/67/52 and 17/67/62, parking end 14/24 (5/13 awake), changed handles 1/472 and 1/469. No performance clearance. All 4497/4063 traffic audio updates submitted without invalids and 2/2 physical rider pairs matched each profile.
+
+1797394838046-27888 failed pre-drive damage after actual contact with tram 341. Separate replay 1797394958935-18292 used both R717 constructor clocks and passed walking, drive, braking, cameras, Photo, menu reload, fresh restore, device recovery and exit in 87.70 s. Rainy overhead and eye views reviewed. Divadlo canonical rail comparison passed 56_60, 55_60 and 56_59. R717 stays delivered. No capability closed.
+
 ## R744 Publish physical wheel motion for mounted traffic bikes and motos (16 Dec 2026)
 
 The traffic picture dropped both wheel samples even when R2 owned the rider. At the R717 Lidická endpoint 3 of 4 High traffic cycles and 4 of 6 Auto cycles matched physical readbacks by slot and generation, all with missing wheel pictures. Traffic now consumes the same external rotation, steering and suspension as loose and controlled bikes. Logical distant traffic keeps its unsplit wheels.

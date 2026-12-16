@@ -1330,6 +1330,9 @@ impl Streaming {
         // reserve GPU bytes; refresh again after the actual demand publication.
         let overhead=overhead_load;
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
+        // A held parking retirement blocks publication, but must not prevent
+        // an optional decoder from noticing the new physical support claim.
+        self.upgrades.interrupt_optional_decode(cpu_needed);
         let before_upgrade=self.joined;
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]

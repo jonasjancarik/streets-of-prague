@@ -425,9 +425,22 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum});
     assert!(retained.active()&&retained.worker_running());
+    let signal=retained.pending.as_ref().unwrap().cancel.clone();
+    let before=cache.counts();
+    retained.interrupt_optional_decode(false);
+    assert!(!signal.load(Ordering::Acquire));
+    retained.interrupt_optional_decode(true);
+    assert_eq!(signal.load(Ordering::Acquire),!capture);
+    assert!(retained.worker_running() && key.current(7,&cache));
+    assert_eq!(cache.counts().cpu_bytes,before.cpu_bytes);
+    assert_eq!(cache.counts().pending_jobs,before.pending_jobs);
+    // Exercise a separate uncancelled completion with the same old owner.
+    retained.pending.as_mut().unwrap().cancel=Arc::new(AtomicBool::new(false));
     retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,
         _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope,shape_credit:None});
     assert!(retained.active()&&!retained.worker_running());
+    retained.interrupt_optional_decode(true);
+    assert!(!retained.pending.as_ref().unwrap().cancel.load(Ordering::Acquire));
     retained.wait=Some("primary_gpu_admission");
     assert!(!retained.preempt_for_required_cpu(false),"a renderer hold is not actual required CPU/cook work");
     assert_eq!(retained.preempt_for_required_cpu(true),!capture,"only an already-joined optional candidate can release the Source lane");

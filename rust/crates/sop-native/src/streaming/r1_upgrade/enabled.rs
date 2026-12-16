@@ -236,6 +236,18 @@ impl State {
             self.cancel_worker();
         }
     }
+    // A changed physical footprint can arrive after optional work starts.
+    // Ask its private decoder to stop at the next cancellation boundary.
+    // The running worker still owns the job slot and its entire loan until
+    // complete_r1_upgrade receives it and discards the stale result.
+    pub(crate) fn interrupt_optional_decode(&self, scene_cpu: bool) {
+        if scene_cpu && let Some(p) = &self.pending
+            && p.candidate.is_none() && source_priority::optional_source(p.key.scene,p.key.capture)
+            && !p.scene_expected && !p.charged && p.gpu_owner.is_none() && p.uploaded == 0
+        {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
     fn preempt_for_required_cpu(&self,needed:bool)->bool{
         needed&&self.joined_optional_candidate()
     }

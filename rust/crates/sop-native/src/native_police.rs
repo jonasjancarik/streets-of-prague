@@ -1747,6 +1747,47 @@ impl State {
         }
         Ok(false)
     }
+    // Police finishes after readback but before Traffic consumes this tick.
+    // Transfer the same receipt and lease together, even on a failed adoption.
+    fn return_patrol(
+        &mut self,
+        i: usize,
+        traffic: &mut NativeTraffic,
+        graph: &sop_core::network::DriveGraph,
+        edge: Arc<sop_core::network::DriveEdge>,
+        station: f64,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        #[cfg(feature = "rapier-physics")]
+        let slot = if let Some(m) = self.cars[i].vehicle.car.external_motion {
+            let stamp = (m.owner, m.sequence);
+            let id = self.cars[i].vehicle.id();
+            let current = if let Some(source) = &self.source_storage {
+                source.movers.iter().position(|k| *k == id).filter(|_| source.mover_stamp == Some(stamp))
+            } else {
+                self.r2_movers.as_ref().and_then(|(epoch, seq, keys)| {
+                    keys.iter().position(|k| *k == Some(id)).filter(|_| (*epoch, *seq) == stamp)
+                })
+            };
+            Some(current.ok_or(NetworkError::Invalid("returning patrol Police receipt"))?)
+        } else {
+            None
+        };
+        let c = self.cars.remove(i);
+        if let Err(error) = traffic.rejoin_police(graph, c.vehicle, edge, station, random) {
+            self.cars.insert(i, Chase { vehicle: error.vehicle, ..c });
+            return Err(error.error);
+        }
+        #[cfg(feature = "rapier-physics")]
+        if let Some(slot) = slot {
+            if let Some(source) = &mut self.source_storage {
+                source.movers.remove(slot);
+            } else if let Some((_, _, keys)) = &mut self.r2_movers {
+                keys[slot] = None;
+            }
+        }
+        Ok(())
+    }
     fn finish_cars<E: Environment, H: HostBodies>(
         &mut self,
         frame: &Frame<'_, E, H>,
@@ -1796,26 +1837,8 @@ impl State {
                     }
                 }
                 if let Some((edge, station, _)) = best {
-                    let c = self.cars.remove(i);
-                    match traffic.rejoin_police(
-                        &frame.navigation.drive,
-                        c.vehicle,
-                        edge,
-                        station,
-                        random,
-                    ) {
-                        Ok(()) => continue,
-                        Err(error) => {
-                            self.cars.insert(
-                                i,
-                                Chase {
-                                    vehicle: error.vehicle,
-                                    ..c
-                                },
-                            );
-                            return Err(error.error);
-                        }
-                    }
+                    self.return_patrol(i, traffic, &frame.navigation.drive, edge, station, random)?;
+                    continue;
                 }
             }
             i += 1;
