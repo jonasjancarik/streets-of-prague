@@ -264,6 +264,7 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
         .with_mission_progress(receipt)
         .unwrap();
     let job = WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base: Some(Arc::clone(&data)),

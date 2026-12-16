@@ -31,6 +31,7 @@ fn actual_heavy_source_capture_restore_keeps_dents_fields_and_private_vacancy() 
         let dents=*game.car.damage_state().unwrap();
         let capture = |game: &Game, base: Option<Arc<SaveData>>| {
             WriteJob {
+                create_new: false,
                 root: PathBuf::new(),
                 index: index(),
                 base_car_key: base.as_ref().map(|_| 91),

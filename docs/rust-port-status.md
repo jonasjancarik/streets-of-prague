@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R772 Protect new manual slots from clock collisions and sync Unix save names (16 Dec 2026)
+
+Source creates a new hand slot from Date.now. Native F5 and pause Save now publish with no replacement even if another writer claims that timestamp during capture. Retry uses a new clock sample. Explicit target and auto writes retain replacement semantics. Unix syncs the recovery directory entry before retiring unreadable data and the final name after changes, including imports and exports. A failed final sync cannot drop the recovery. Windows retains write-through publication. Six storage and 51 host save tests pass, including pre/post-sync fault injection, a competing import, duplicate clock, retry, and explicit slot writes. Strict native passed. Actual Unix barriers and real linkless media remain unverified.
+
 ## R771 Restore native square paving and skip redundant footprint clipping (16 Dec 2026)
 
 R770 refused real 55_54 at 4/8 and 55_58 at 2/8 before paving. Source clipping now rejects disjoint 16-face groups inside prepaid bounds, shares SAT distances with containment and retires temporary spans without a dense copy. Native explicit spacing meters the retired physical traversal and actual render parent separately, preserving each 100M admission, 20M area and 200M total including witnesses. Parent work 132367225→119718884 and 103527824→94816507. Paving emits 4068 and 176 triangles, totals 123095701 and 96436268. Both physical and non-paving streams match R770. 32 focused passes, 1 open R293 non-paving render hash failure at 55_58, also present before this change. Original check retained. Native and shared strict pass. Integrated appearance and Return pending.

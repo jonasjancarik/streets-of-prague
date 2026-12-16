@@ -24,6 +24,7 @@ fn actual_ambulance_source_capture_restore_keeps_opaque_fields_and_private_vacan
         game.car.beacon = Some(sop_core::driving::Beacon::Siren);
         let capture = |game: &Game, base: Option<Arc<SaveData>>| {
             WriteJob {
+                create_new: false,
                 root: PathBuf::new(),
                 index: index(),
                 base_car_key: base.as_ref().map(|_| 91),

@@ -28,6 +28,7 @@ fn snapshot(g: &Game, class: FourWheelClass) -> Result<Snapshot> {
 }
 fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
     WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 91),
@@ -118,6 +119,7 @@ fn actual_van_capture_is_null_variant_with_real_class_damage_and_logical_radio()
     );
     g.driving = true;
     let actual = WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base: None,

@@ -17,6 +17,7 @@ fn game(class: FourWheelClass, name: &str) -> Game {
 }
 fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
     WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 91),

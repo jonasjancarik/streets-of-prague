@@ -32,6 +32,7 @@ fn snapshot(g: &Game, key: u64) -> Result<Snapshot> {
 }
 fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
     WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 91),
@@ -111,6 +112,7 @@ fn check_normalization(g: &Game, raw: SaveData) {
     assert_eq!(persistence::encode(&raw).unwrap(), before);
     assert!(saved.field_raw(&["car", "ram"]).unwrap().is_none());
     let job = WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base: Some(Arc::new(raw)),
@@ -166,6 +168,7 @@ fn taxi_unresolved_choice_unknown_boxes_ram_and_foreign_baseline_refuse_without_
         .unwrap();
     let before = persistence::encode(&foreign).unwrap();
     let job = WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base: Some(Arc::new(foreign.clone())),

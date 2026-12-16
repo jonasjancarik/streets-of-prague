@@ -30,6 +30,7 @@ fn actual_bus_minibus_source_capture_restore_keeps_fields_and_private_vacancy() 
         let dents=*game.car.damage_state().unwrap();
         let capture = |game: &Game, base: Option<Arc<SaveData>>| {
             WriteJob {
+                create_new: false,
                 root: PathBuf::new(),
                 index: index(),
                 base_car_key: base.as_ref().map(|_| 91),

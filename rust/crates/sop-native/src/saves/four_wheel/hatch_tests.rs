@@ -27,6 +27,7 @@ fn damaged_hatch_with_null_variant_refits_even_when_original_paint_matches() {
     )
     .unwrap();
     let data = WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base_car_key: None,

@@ -165,6 +165,7 @@ impl Snapshot {
     }
 }
 pub struct WriteJob {
+    create_new: bool,
     root: PathBuf,
     index: Arc<MapIndex>,
     base: Option<Arc<SaveData>>,
@@ -326,6 +327,7 @@ impl Session {
     ) -> Result<WriteJob> {
         let root = self.root.clone().context("saving requires --save-dir")?;
         ensure!(!self.busy, "save worker is busy");
+        let create_new = slot.is_none();
         let slot = slot.unwrap_or_else(|| persistence::new_slot(snapshot.at as u64));
         ensure!(
             slot == "auto"
@@ -342,6 +344,7 @@ impl Session {
         self.busy = true;
         self.message = "SAVING...".into();
         Ok(WriteJob {
+            create_new,
             root,
             index,
             base: self.base.clone(),
@@ -374,7 +377,7 @@ impl Session {
                 (true, retired.map(|document| (document, older)))
             }
             Err(error) => {
-                tracing::warn!(error = %format_args!("{error:#}"),"native save failed; previous slot retained");
+                tracing::warn!(error = %format_args!("{error:#}"),"native save durability not confirmed");
                 self.message = if full {
                     "STORAGE FULL   F5 RETRY"
                 } else {
@@ -394,7 +397,14 @@ impl WriteJob {
             )])?;
             let encoded = persistence::encode(&data)?;
             let mut storage = FileStorage::open(&job.root)?;
-            storage.set_item(&persistence::key(&job.slot), &encoded)?;
+            // Source newSlot uses Date.now(). A clock rollback or another
+            // writer can win that name between capture and publication.
+            let key = persistence::key(&job.slot);
+            if job.create_new {
+                storage.insert_item(&key, &encoded)?;
+            } else {
+                storage.set_item(&key, &encoded)?;
+            }
             Ok(Arc::new(data))
         })
     }

@@ -62,6 +62,7 @@ fn held_frame_save_preserves_the_original_ticket_until_simulation_expires_it() {
     p.wallet.set_held(plan.held_ticket);
     assert_eq!(p.wallet.held(), Some(HeldTicket { from: 43200., minutes: 30. }));
     let save = |p: &Progress| WriteJob {
+        create_new: false,
         root: PathBuf::new(), index: index(), base: Some(base.clone()),
         base_car_key: None, constructor_choice: None,
         snapshot: Session::snapshot(2., &foot, p, "#a03f3f", 7).unwrap(),
@@ -99,6 +100,33 @@ fn unwinding_worker_preserves_the_document_and_releases_manual_and_exit_writes()
         assert_eq!(session.completed, 0);
         assert!(Arc::ptr_eq(session.base.as_ref().unwrap(), &prior));
     }
+}
+
+#[test]
+fn fresh_manual_save_never_overwrites_a_clock_collision_and_can_retry() {
+    let dir = root();
+    let mut store = FileStorage::open(&dir).unwrap();
+    let mut session = Session::new(Some(dir.clone()));
+    let snapshot = |at| Session::snapshot(at, &game(), &progress(), "#a03f3f", 7).unwrap();
+    let first = session.begin(index(), snapshot(42.), None).unwrap();
+    assert_eq!(first.slot, "hand:42");
+    // A competing import finishes after the capture, before the worker.
+    let key = persistence::key(&first.slot);
+    store.insert_item(&key, "opaque future save").unwrap();
+    let receipt = first.run();
+    assert_eq!(receipt.result.as_ref().err().unwrap().downcast_ref::<std::io::Error>()
+        .unwrap().kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(!session.finish(receipt).0);
+    assert!(!session.busy() && session.base.is_none() && session.last_slot.is_none());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let next = session.begin(index(), snapshot(43.), None).unwrap();
+    assert!(session.finish(next.run()).0);
+    assert_eq!(session.last_slot.as_deref(), Some("hand:43"));
+    let retry = session.begin(index(), snapshot(43.), None).unwrap();
+    assert!(!session.finish(retry.run()).0);
+    assert_eq!(session.completed, 1);
+    assert_eq!(store.get_item(&key).unwrap().as_deref(), Some("opaque future save"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
 }
 
 #[test]
@@ -171,7 +199,7 @@ fn funicular_attachment_keeps_source_base_anchor_capture_without_transport_field
     let before=serde_json::to_value(&live).unwrap();
     let snapshot=Session::snapshot(2.,&live,&progress(),"#a03f3f",7).unwrap().with_funicular_anchor([-4441.99,2561.]).unwrap();
     assert_eq!([snapshot.pose.east,snapshot.pose.north],[-4441.99,2561.]);assert!(snapshot.car.is_none());
-    let saved=WriteJob{root:PathBuf::new(),index:index(),base:None,base_car_key:None,constructor_choice:None,snapshot,slot:"hand:1".into()}.capture().unwrap();
+    let saved=WriteJob{create_new: false,root:PathBuf::new(),index:index(),base:None,base_car_key:None,constructor_choice:None,snapshot,slot:"hand:1".into()}.capture().unwrap();
     assert_eq!(saved.field_value(&["car"]).unwrap(),Some(json!(null)));
     for field in ["funicular","rider","perch","standing"]{assert!(saved.field_raw(&[field]).unwrap().is_none());}
     assert_eq!(serde_json::to_value(&live).unwrap(),before,"capture does not move the real rider");
@@ -204,6 +232,7 @@ pub(super) fn root() -> PathBuf {
 }
 pub(super) fn capture(game: &Game) -> SaveData {
     WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base: None,
@@ -427,6 +456,7 @@ fn actual_source_nearest_merge_at_eight_retains_correct_surviving_opaque_objects
         .unwrap();
     next_game.car.dent_at(1.75, -0.8, 0.6, None).unwrap();
     let appended = WriteJob {
+        create_new: false,
         root: PathBuf::new(),
         index: index(),
         base: Some(Arc::new(small)),
@@ -609,7 +639,7 @@ fn supported_police_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
     let resume=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap().with_police(true);
     resume.qualify("#a03f3f").unwrap();assert_eq!(resume.police_heat(),2.5);
     let snapshot=Session::snapshot(2.,&game(),&progress(),"#a03f3f",7).unwrap().with_police_heat(1.25).unwrap();
-    let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(Arc::new(data.clone())),base_car_key:None,constructor_choice:None,snapshot,slot:"hand:2".into()}.capture().unwrap();
+    let saved=WriteJob{create_new: false,root:PathBuf::new(),index:index(),base:Some(Arc::new(data.clone())),base_car_key:None,constructor_choice:None,snapshot,slot:"hand:2".into()}.capture().unwrap();
     assert_eq!(saved.field_value(&["heat"]).unwrap(),Some(json!(1.25)));
     assert!(saved.field_raw(&["confiscated"]).unwrap().is_none());
     assert_eq!(persistence::encode(&data).unwrap(),original);
@@ -653,7 +683,7 @@ fn all_weather_source_modes_and_new_capture_preserve_opaque_siblings(){
         if kind=="snow"{assert_eq!(actual_progress.weather.conditions().cover,1.);}
         if kind=="rain"{assert_eq!(actual_progress.weather.conditions().wet,1.);}
         actual_progress.weather.set(sop_core::weather::Kind::Cloudy,false);
-        let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(exact),base_car_key:None,constructor_choice:None,snapshot:Session::snapshot(2.,&actual_game,&actual_progress,"#a03f3f",7).unwrap(),slot:"hand:1".into()}.capture().unwrap();
+        let saved=WriteJob{create_new: false,root:PathBuf::new(),index:index(),base:Some(exact),base_car_key:None,constructor_choice:None,snapshot:Session::snapshot(2.,&actual_game,&actual_progress,"#a03f3f",7).unwrap(),slot:"hand:1".into()}.capture().unwrap();
         assert_eq!(saved.field_value(&["weather","kind"]).unwrap(),Some(json!("cloudy")));
         assert_eq!(saved.field_raw(&["weather","note"]).unwrap().unwrap().get(),r#"{"text":"\udfff"}"#);
     }

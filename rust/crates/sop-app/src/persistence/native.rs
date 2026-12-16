@@ -20,6 +20,34 @@ fn write_and_sync(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+// File data is already synced. On Unix the directory owns the names.
+// Windows publishes with MOVEFILE_WRITE_THROUGH instead.
+fn sync_parent(target: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(target.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = target;
+    Ok(())
+}
+
+/// Never let cleanup remove a recovery name after its original has
+/// disappeared, even if the final durability barrier reports an error.
+fn retire_slot(
+    target: &Path,
+    mut recovery: Option<Staged>,
+    change: impl FnOnce() -> io::Result<()>,
+    sync: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(link) = &recovery {
+        sync(&link.path)?;
+    }
+    change()?;
+    if let Some(link) = &mut recovery {
+        link.committed = true;
+    }
+    sync(target)
+}
+
 /// Publish a synced export beside the requested destination. A name collision
 /// is decided by the filesystem at publication, even after a successful write.
 pub fn export_new_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -194,11 +222,14 @@ impl FileStorage {
         #[cfg(not(windows))]
         {
             let recovery = self.preserve_unreadable_save(&key)?;
-            self.remove_item(&key)?;
-            if let Some(mut link) = recovery {
-                link.committed = true;
+            let target = self.path(&key);
+            if recovery.is_none() {
+                return self.remove_item(&key);
             }
-            Ok(())
+            retire_slot(&target, recovery, || {
+                if Self::regular(&target)? { fs::remove_file(&target)?; }
+                Ok(())
+            }, sync_parent)
         }
     }
     /// Publish a complete new value without replacing any existing key. This
@@ -237,15 +268,14 @@ impl FileStorage {
             None
         };
         // Never unlink the destination before atomic replacement.
-        #[cfg(windows)]
-        publish_move(&staged.path, &target, Publication::Replace)?;
-        #[cfg(not(windows))]
-        fs::rename(&staged.path, &target)?;
-        staged.committed = true;
-        if let Some(mut link) = recovery {
-            link.committed = true;
-        }
-        Ok(())
+        retire_slot(&target, recovery, || {
+            #[cfg(windows)]
+            publish_move(&staged.path, &target, Publication::Replace)?;
+            #[cfg(not(windows))]
+            fs::rename(&staged.path, &target)?;
+            staged.committed = true;
+            Ok(())
+        }, sync_parent)
     }
     fn path(&self, key: &str) -> PathBuf {
         let mut name = String::with_capacity(8 + key.len() * 2);
@@ -376,7 +406,9 @@ impl Staged {
     #[cfg(not(windows))]
     fn insert(self, target: &Path) -> io::Result<()> {
         // Drop removes only our temporary link after publication.
-        fs::hard_link(&self.path, target)
+        fs::hard_link(&self.path, target)?;
+        drop(self);
+        sync_parent(target)
     }
 
     fn new(root: &Path, prefix: &str) -> io::Result<Self> {
@@ -448,13 +480,67 @@ impl Storage for FileStorage {
         if !Self::regular(&target)? {
             return Ok(());
         }
-        fs::remove_file(target)
+        fs::remove_file(&target)?;
+        sync_parent(&target)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_survives_directory_sync_failure_after_slot_retirement() -> io::Result<()> {
+        use std::cell::Cell;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!("sync-{}-{}", std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir(&dir)?;
+        let store = FileStorage::open(&dir)?;
+        let key = "save:auto";
+        let target = store.path(key);
+        for replace in [false, true] {
+            for fail in [1, 2] {
+                fs::write(&target, b"\xffold")?;
+                let recovery = store.preserve_unreadable_save(key)?.unwrap();
+                let saved = recovery.path.clone();
+                let calls = Cell::new(0);
+                let mut next = Staged::write(&target, |f| write_and_sync(f, b"new"))?;
+                let result = retire_slot(&target, Some(recovery), || {
+                    if replace {
+                        fs::rename(&next.path, &target)?;
+                        next.committed = true;
+                    } else {
+                        fs::remove_file(&target)?;
+                    }
+                    Ok(())
+                }, |path| {
+                    calls.set(calls.get() + 1);
+                    assert_eq!(path, if calls.get() == 1 { &saved } else { &target });
+                    assert_eq!(fs::read(&saved)?, b"\xffold");
+                    if calls.get() == fail { return Err(io::ErrorKind::StorageFull.into()); }
+                    sync_parent(path)
+                });
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::StorageFull);
+                drop(next);
+                assert_eq!(calls.get(), fail);
+                if fail == 1 {
+                    assert!(!saved.try_exists()?);
+                    assert_eq!(fs::read(&target)?, b"\xffold");
+                } else {
+                    assert_eq!(fs::read(&saved)?, b"\xffold");
+                    fs::remove_file(&saved)?;
+                    assert_eq!(target.try_exists()?, replace);
+                    if replace { assert_eq!(fs::read(&target)?, b"new"); }
+                }
+                if target.try_exists()? { fs::remove_file(&target)?; }
+                assert_eq!(fs::read_dir(&dir)?.count(), 0);
+            }
+        }
+        fs::remove_dir(dir)
+    }
 
     #[cfg(windows)]
     #[test]
