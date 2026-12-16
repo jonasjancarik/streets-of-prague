@@ -188,9 +188,6 @@ impl App {
                 .streaming
                 .as_ref()
                 .is_none_or(|s| !s.can_tick_with_options(&self.game, self.play_options()));
-        if !held && self.options.rapier_r2 && (self.options.trams||self.options.buses||self.options.funiculars||self.options.ferries) {
-            self.crash_scale=self.crash_step(elapsed.min(0.05));
-        }
         let count = self.physics.realtime_steps(elapsed, held)?;
         for i in 0..count {
             if !self.tick_game(native_physics_main::DT)? {

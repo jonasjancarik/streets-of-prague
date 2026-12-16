@@ -78,6 +78,7 @@ struct BoardFrame {
     search: Option<native_buses::waiting::Search>,
 }
 struct TransitFrame {
+    weather_dt: f64,
     steps: sop_core::trams::WorldSteps,
     next: usize,
     input: Controls,
@@ -445,7 +446,7 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
+        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"weather_dt":f.weather_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
         status["runtime"] = self.owner.as_ref().map(|owner| {
             let mut runtime = owner.status();
             runtime["wait_scale"] = self.wait_scale.into();
@@ -589,9 +590,18 @@ impl App {
             };
             let steps=self.funicular_frame_steps(real_dt,steps)?;
             let steps=self.ferry_frame_steps(real_dt,steps)?;
+            // main.ts samples CrashCam after choosing the ride scale. Advance
+            // only on admission, once across all retained city continuations.
+            let weather_dt = steps.real_dt * steps.scale;
             #[cfg(feature="rapier-physics")]
-            let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps,self.crash_scale)?}else{steps};
+            let (steps, weather_dt) = if self.options.rapier_r2 && steps.real_dt > 0. {
+                self.crash_scale = self.crash_step(steps.real_dt);
+                self.tram_service.fixed_clock.admit(steps, self.crash_scale)?
+            } else {
+                (steps, weather_dt)
+            };
             self.tram_service.frame = Some(TransitFrame {
+                weather_dt,
                 steps,
                 next: 0,
                 input: self.input,
@@ -654,9 +664,7 @@ impl App {
                 Err(error) => return Err(error),
             }
         }
-        self.weather.borrow_mut().update_conditions(&mut self.progress.weather,self.progress.clock.t,
-            frame.steps.dt*frame.steps.count as f64,frame.steps.real_dt,
-            sop_core::season::Season::at(self.progress.season_day).context("tram actual season")?)?;
+        self.update_weather_conditions(frame.weather_dt, frame.steps.real_dt)?;
         self.weather.borrow_mut().advance(frame.steps.real_dt)?;
         // main.ts checks the wallet after the last scaled step, before
         // ride.watch or inspections, including on foot and in a driver's cab.

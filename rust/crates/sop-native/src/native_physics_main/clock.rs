@@ -9,6 +9,16 @@ pub struct TransitClock { left:f64 }
 impl TransitClock {
     pub fn discard(&mut self){self.left=0.;}
     pub fn remainder(&self)->f64{self.left}
+    /// Keep the continuous dt * run for Weather.update independently of the
+    /// integer Rapier tick count. A slow-motion frame may have no body tick.
+    pub fn admit(&mut self, source: sop_core::trams::WorldSteps, crash_scale: f64)
+        -> Result<(sop_core::trams::WorldSteps, f64)> {
+        let steps = self.steps(source, crash_scale)?;
+        let weather_dt = if source.count == 0 { 0. } else {
+            source.real_dt * (source.scale * crash_scale)
+        };
+        Ok((steps, weather_dt))
+    }
     pub fn steps(&mut self,source:sop_core::trams::WorldSteps,crash_scale:f64)->Result<sop_core::trams::WorldSteps>{
         if source.count==0{self.discard();return Ok(source);}
         FixedClock::scripted(source.real_dt)?;
@@ -85,6 +95,22 @@ mod tests {
         for n in 0..200{let scale=if n%2==0{1.125}else{3.5};let source=sop_core::trams::WorldSteps::new(DT,scale,false)?;expected+=DT*scale;let fixed=clock.steps(source,1.)?;assert_eq!(fixed.real_dt,DT);assert_eq!(fixed.scale,scale);FixedClock::scripted(fixed.dt)?;simulated+=fixed.dt*fixed.count as f64;assert!((simulated+clock.remainder()-expected).abs()<1e-10);}
         let held=clock.steps(sop_core::trams::WorldSteps::new(DT,12.,true)?,1.)?;assert_eq!(held.count,0);assert_eq!(held.real_dt,0.);assert_eq!(clock.remainder(),0.);
         let next=clock.steps(sop_core::trams::WorldSteps::new(DT,1.,false)?,1.)?;assert_eq!(next.count,1);assert_eq!(next.dt,DT);Ok(())
+    }
+    #[test]
+    fn weather_keeps_fractional_ride_and_crash_time_when_ticks_carry() -> Result<()> {
+        use sop_core::trams::WorldSteps;
+        let mut clock = TransitClock::default();
+        let (slow, wet) = clock.admit(WorldSteps::new(DT, 1., false)?, 0.3)?;
+        assert_eq!(slow.count, 0);
+        assert_eq!(wet, DT * 0.3);
+        assert_eq!(slow.real_dt, DT);
+        let (ride, storm) = clock.admit(WorldSteps::new(DT, 3.75, false)?, 1.)?;
+        assert_eq!(ride.count, 4);
+        assert_eq!(storm, DT * 3.75);
+        assert!((ride.dt * ride.count as f64 + clock.remainder() - wet - storm).abs() < 1e-12);
+        let (paused, held) = clock.admit(WorldSteps::new(DT, 12., true)?, 1.)?;
+        assert_eq!((paused.count, paused.real_dt, held), (0, 0., 0.));
+        Ok(())
     }
     #[test]
     fn crash_clock_scales_only_simulation_credit()->Result<()>{

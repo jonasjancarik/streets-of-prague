@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R817 Preserve continuous weather time across fixed physical frames (16 Dec 2026)
+
+Integrated Source dt × run after ride scale selection and before fixed-step rounding. CrashCam now advances once on admitted frames. Retained continuations preserve both times, so gradual changes keep fractional credit while lightning uses real seconds. No change to Rapier step count policy. Regression code covers zero-tick slow motion, carry into accelerated travel and pause. Recheck storm onset, camera cuts, held rides, recovery and wetness evidence.
+
 ## R816 Borrow prepaid country generation scratch from resident budgets (16 Dec 2026)
 
 Integrated elastic scratch for streamed terrain, R1 replacement, wires, parking, navigation metadata and country names. A 32 MiB starting envelope can use up to 128 MiB with an independent debit from available cache or graph capacity. Cold seed uses at most one third of the existing maximum worker before geometry. Archive, geometry and output safety limits remain. Test code covers exhaustion and refunds. Recheck dense generation, memory pressure and cancellation in stabilization.
