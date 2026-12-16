@@ -350,12 +350,28 @@ impl App {
                 .is_some_and(|s| s.current(&gpu.renderer))
         {
             self.bus_service.gpu_attempt = Some(gpu.renderer.owner_stamp());
-            let result = self.runtime.block_on(async {
-                let _phase = crate::native_cpu_phase("prepare_bus_gpu");
-                let ready = gpu.renderer.prepare_buses(&prepared.models).await?;
-                gpu.renderer.install_buses(ready, &prepared.models)
-            });
+            let renderer = &gpu.renderer;
+            let runtime = &self.runtime;
+            let companion = if self.options.funiculars && native_transport_gpu::available(renderer) {
+                self.funicular.begin_gpu(stream.index(), renderer)
+            } else { None };
+            let (bank, other) = native_transport_gpu::prepare(
+                || {
+                    let _phase = crate::native_cpu_phase("prepare_bus_gpu");
+                    runtime.block_on(renderer.prepare_buses(&prepared.models))
+                },
+                companion.as_ref().map(|p| move || {
+                    let _phase = crate::native_cpu_phase("prepare_funicular_gpu");
+                    runtime.block_on(renderer.prepare_funicular(p))
+                }),
+            );
+            let result = bank.and_then(|ready| gpu.renderer.install_buses(ready, &prepared.models));
             self.bus_service.gpu_error = result.err().map(|e| format!("{e:#}"));
+            if let (Some(p), Some(bank)) = (companion, other) {
+                self.funicular.gpu_error = bank
+                    .and_then(|ready| gpu.renderer.install_funicular(ready, &p))
+                    .err().map(|e| format!("{e:#}"));
+            }
         }
         if !gpu.renderer.buses_ready(&prepared.models) {
             return Ok(());

@@ -86,6 +86,18 @@ impl Drop for State {
     }
 }
 impl State {
+    pub(super) fn begin_gpu(&mut self, map: &Arc<MapIndex>, renderer: &sop_render::Renderer) -> Option<Arc<Prepared>> {
+        let p = self.prepared.as_ref()?;
+        if !self.map.ptr_eq(&Arc::downgrade(map))
+            || renderer.funicular_ready(p)
+            || self.gpu_attempt.as_ref().is_some_and(|o| o.current(renderer))
+        {
+            return None;
+        }
+        self.gpu_attempt = Some(renderer.owner_stamp());
+        Some(p.clone())
+    }
+
     pub(crate) fn contact_frame(&self)->Option<native_person_contacts::funicular::Frame>{
         let p=self.prepared.as_ref()?;
         Some(native_person_contacts::funicular::Frame{epoch:self.epoch,bodies:std::array::from_fn(|id|{
@@ -372,24 +384,14 @@ impl App {
                 })));
             });
         }
-        let Some(p) = &self.funicular.prepared else {
-            return Ok(());
-        };
         let Some(gpu) = &mut self.gpu else {
             return Ok(());
         };
-        if !gpu.renderer.funicular_ready(p)
-            && !self
-                .funicular
-                .gpu_attempt
-                .as_ref()
-                .is_some_and(|o| o.current(&gpu.renderer))
-        {
-            self.funicular.gpu_attempt = Some(gpu.renderer.owner_stamp());
+        if let Some(p) = self.funicular.begin_gpu(stream.index(), &gpu.renderer) {
             let result = self.runtime.block_on(async {
                 let _phase = crate::native_cpu_phase("prepare_funicular_gpu");
-                let ready = gpu.renderer.prepare_funicular(p).await?;
-                gpu.renderer.install_funicular(ready, p)
+                let ready = gpu.renderer.prepare_funicular(&p).await?;
+                gpu.renderer.install_funicular(ready, &p)
             });
             self.funicular.gpu_error = result.err().map(|e| format!("{e:#}"));
         }

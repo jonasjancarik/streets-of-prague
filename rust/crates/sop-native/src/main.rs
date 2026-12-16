@@ -373,6 +373,7 @@ mod native_bus_captions;
 mod native_buses;
 mod native_taxi;
 mod native_bus_main;
+mod native_transport_gpu;
 mod native_bus_hud;
 mod native_bus_passenger;
 mod native_vehicle_eye;

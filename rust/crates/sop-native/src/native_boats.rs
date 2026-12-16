@@ -84,6 +84,18 @@ impl Drop for State {
     }
 }
 impl State {
+    pub(super) fn begin_gpu(&mut self, map: &Arc<MapIndex>, renderer: &sop_render::Renderer) -> Option<Arc<Prepared>> {
+        let p = self.prepared.as_ref()?;
+        if !self.map.ptr_eq(&Arc::downgrade(map))
+            || renderer.river_boats_ready(p)
+            || self.gpu_attempt.as_ref().is_some_and(|o| o.current(renderer))
+        {
+            return None;
+        }
+        self.gpu_attempt = Some(renderer.owner_stamp());
+        Some(p.clone())
+    }
+
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.me.is_some())
     }
@@ -432,27 +444,20 @@ impl App {
                 })));
             });
         }
-        let Some(p) = &self.boats.prepared else {
-            return Ok(());
-        };
         let Some(gpu) = &mut self.gpu else {
             return Ok(());
         };
-        if !gpu.renderer.river_boats_ready(p)
-            && !self
-                .boats
-                .gpu_attempt
-                .as_ref()
-                .is_some_and(|o| o.current(&gpu.renderer))
-        {
-            self.boats.gpu_attempt = Some(gpu.renderer.owner_stamp());
+        if let Some(p) = self.boats.begin_gpu(stream.index(), &gpu.renderer) {
             let result = self.runtime.block_on(async {
                 let _phase = crate::native_cpu_phase("prepare_river_boats_gpu");
-                let ready = gpu.renderer.prepare_river_boats(p).await?;
-                gpu.renderer.install_river_boats(ready, p)
+                let ready = gpu.renderer.prepare_river_boats(&p).await?;
+                gpu.renderer.install_river_boats(ready, &p)
             });
             self.boats.gpu_error = result.err().map(|e| format!("{e:#}"));
         }
+        let Some(p) = &self.boats.prepared else {
+            return Ok(());
+        };
         if self.boats.gpu_error.is_none() && gpu.renderer.river_boats_ready(p) {
             let retained = p.retained_bytes()
                 + std::mem::size_of::<State>()

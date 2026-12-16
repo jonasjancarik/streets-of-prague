@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R779 Pair independent native transport GPU banks before first solve (16 Dec 2026)
+
+R773 fixed High spent 1.74 s in its longest transport extraction and Auto 1.10 s. Pair bus with funicular and ferry with river boats only on four-lane DX12 with both current CPU banks present. Each pair retains the two original two-variant groups, device scopes, bank checks and one attempt per renderer. Both return before main-thread installation. Unavailable companions retain ordinary preparation. Service clocks, population, ownership and simulation are unchanged. Strict native passed, 24 focused tests passed with two opt-ins ignored. Reran the two conditional funicular cases with actual production bank supplied. Paired GPU overlap, recovery and effect on startup still need the integrated player.
+
 ## R778 Overlap cold car reflections, plaster and grass with device setup (16 Dec 2026)
 
 The native local cold path can decode three independent production banks sequentially beside device startup under an additional temporary 80 MiB loan. Adapter limits, hashes, dimensions and per-family failure handling still apply. Retained, remote and denied paths keep point-of-use preparation. The two production material checks passed including missing-file release and shared street credit. Early images alone took 226 ms and retained 12,299,532 bytes in a focused test. Native release Clippy passed. No startup saving claimed until integrated High and Auto runs. R773 Auto also spent 1.22 s and 1.10 s in its longest responder and transport extraction calls before the first solve, including nested GPU preparation.

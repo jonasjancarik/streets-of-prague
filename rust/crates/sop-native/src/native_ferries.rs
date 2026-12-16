@@ -437,12 +437,28 @@ impl App {
                 .is_some_and(|o| o.current(&gpu.renderer))
         {
             self.ferries.gpu_attempt = Some(gpu.renderer.owner_stamp());
-            let result = self.runtime.block_on(async {
-                let _phase = crate::native_cpu_phase("prepare_ferry_service_gpu");
-                let ready = gpu.renderer.prepare_ferry_service(prepared).await?;
-                gpu.renderer.install_ferry_service(ready, prepared)
-            });
+            let renderer = &gpu.renderer;
+            let runtime = &self.runtime;
+            let companion = if self.options.boats && native_transport_gpu::available(renderer) {
+                self.boats.begin_gpu(stream.index(), renderer)
+            } else { None };
+            let (bank, other) = native_transport_gpu::prepare(
+                || {
+                    let _phase = crate::native_cpu_phase("prepare_ferry_service_gpu");
+                    runtime.block_on(renderer.prepare_ferry_service(prepared))
+                },
+                companion.as_ref().map(|p| move || {
+                    let _phase = crate::native_cpu_phase("prepare_river_boats_gpu");
+                    runtime.block_on(renderer.prepare_river_boats(p))
+                }),
+            );
+            let result = bank.and_then(|ready| gpu.renderer.install_ferry_service(ready, prepared));
             self.ferries.gpu_error = result.err().map(|e| format!("{e:#}"));
+            if let (Some(p), Some(bank)) = (companion, other) {
+                self.boats.gpu_error = bank
+                    .and_then(|ready| gpu.renderer.install_river_boats(ready, &p))
+                    .err().map(|e| format!("{e:#}"));
+            }
         }
         if self.ferries.gpu_error.is_none() && gpu.renderer.ferry_service_ready(prepared) {
             let retained = prepared.retained_bytes()
