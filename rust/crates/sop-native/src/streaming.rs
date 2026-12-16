@@ -2719,12 +2719,12 @@ impl Ground for Streaming {
     }
     fn base_cell(&self,x:f64,y:f64)->u8 {
         let Some((id, world))=self.resident_world(x,y) else {return 255};
-        let base=match self.landmark_base_cell_in(id,x,y) {
-            landmarks::BaseCell::Unready => return 255,
-            landmarks::BaseCell::Unchanged => None,
-            landmarks::BaseCell::Authored(blocked) => Some(blocked),
-        };
-        world.tile_cell(x,y,base,false,self.benches.crowd_cell(&self.cache,id,x,y))
+        // tiles.ts support guesses and tracked bridge entry read the raw
+        // worker grid. Contact probes still use the authored collision mask.
+        if matches!(self.landmark_base_cell_in(id,x,y), landmarks::BaseCell::Unready) {
+            return 255;
+        }
+        world.placement_raw(x,y,self.benches.crowd_cell(&self.cache,id,x,y))
     }
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
         let (id, world)=self.resident_world(x,y)?;

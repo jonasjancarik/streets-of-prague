@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R874 Use raw worker cells for support and moving street vegetation (16 Dec 2026)
+
+Source support guesses and tracked bridge entry use the pre-contact grid with current furniture. Physical collision masks remain distinct. Grass and litter now read unprojected cells and keep the street lens active near tunnels. Litter retargets unfinished work beyond four metres and hides distant leaves before pressure waits. Sign, shelter and fixing changes discard unpublished recipes. Strict native/wasm and native/world test compilation passed. Recheck autumn travel, bridge guesses, falling props, tunnels and interrupted refills.
+
 ## R873 Page dense fence meshes by complete breakable sections (16 Dec 2026)
 
 Replaced the raw 65536 vertex guard with the actual retained and worker byte limits, preserving section and work bounds. Base uploads split on complete per-kind sections within 4 MiB. Fallen writes select their page and local offset, preserving hedge patches. Geometry and capture share the same Source step math and lengths. Strict native/wasm and native, world and render test compilation passed. Dense page, recovery, section collapse and reload evidence remain open.

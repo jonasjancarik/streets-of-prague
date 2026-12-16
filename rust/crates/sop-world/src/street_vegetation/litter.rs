@@ -74,10 +74,9 @@ impl Tree {
             return None;
         }
         let point = [f64::from(matrix[12]), -f64::from(matrix[14])];
-        let r = f64::from(matrix[0])
-            .hypot(f64::from(matrix[2]))
-            .max(f64::from(matrix[8]).hypot(f64::from(matrix[10])));
-        let distance = (point[0] - eye[0]).hypot(point[1] - eye[1]);
+        let r = crate::source_math::hypot2(f64::from(matrix[0]), f64::from(matrix[2]))
+            .max(crate::source_math::hypot2(f64::from(matrix[8]), f64::from(matrix[10])));
+        let distance = crate::source_math::hypot2(point[0] - eye[0], point[1] - eye[1]);
         if distance > REACH + r || r < 0.3 {
             return None;
         }
@@ -232,7 +231,7 @@ impl Builder {
                 return Ok(true);
             }
             let t = self.trees[self.tree];
-            let all = (std::f64::consts::PI * t.radius * t.radius * 32.)
+            let all = (std::f64::consts::PI * (t.radius * t.radius) * 32.)
                 .ceil()
                 .min(1400.) as usize;
             if self.at == all {
@@ -254,7 +253,7 @@ impl Builder {
             t.point[1] + angle.sin() * radial * t.radius,
         ];
         if r.next() < radial * radial * 0.5
-            || (p[0] - self.eye[0]).hypot(p[1] - self.eye[1]) > REACH + 3.
+            || crate::source_math::hypot2(p[0] - self.eye[0], p[1] - self.eye[1]) > REACH + 3.
             || !g.open(p)?
         {
             return Ok(());

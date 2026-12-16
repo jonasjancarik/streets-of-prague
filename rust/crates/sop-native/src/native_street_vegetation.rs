@@ -20,6 +20,9 @@ struct Source {
     world: Weak<World>,
     trees: u64,
     fallen: usize,
+    signs: u64,
+    shelters: Option<u64>,
+    furniture: Option<u64>,
 }
 impl Source {
     fn same(&self, s: &Self) -> bool {
@@ -201,6 +204,9 @@ impl State {
                 ticket: r.ticket,
                 world: Arc::downgrade(&p.world),
                 trees: p.world.standing.as_ref().map_or(0, |s| s.revision()),
+                signs: p.world.traffic_sign_revision(),
+                shelters: p.world.shelters.as_ref().map(|s| s.revision()),
+                furniture: stream.benches.published_fixings(r.ticket),
                 fallen: p.world.fence_sections.get().map_or(0, |s| s.count()),
             });
             count += 1;
@@ -226,16 +232,26 @@ impl State {
             // Accepted nonempty cards own their sampled heights, just as Source
             // retains them until the40m forget distance; never pin a World.
             self.cells.retain(|c| c.data.is_some());
-        } else if self
-            .sources
-            .iter()
-            .zip(&sources)
-            .any(|(a, b)| matches!((a,b),(Some(a),Some(b)) if a.fallen != b.fallen))
-        {
-            // A native builder can span frames. Keep one standing cohort per
-            // unpublished cell and leave published cards and litter alone.
-            self.grass = None;
-            self.sources = sources;
+        } else {
+            // A builder may span frames. Keep one live grid per unpublished
+            // recipe. Published leaves and cards follow Source movement and
+            // terrain invalidation, not each isolated falling prop.
+            let mut cells_changed = false;
+            let mut fence_changed = false;
+            for (a, b) in self.sources.iter().zip(&sources) {
+                if let (Some(a), Some(b)) = (a,b) {
+                    cells_changed |= a.signs != b.signs || a.shelters != b.shelters
+                        || a.furniture != b.furniture;
+                    fence_changed |= a.fallen != b.fallen;
+                }
+            }
+            if cells_changed || fence_changed {
+                self.grass = None;
+                if cells_changed && self.leaf_job.take().is_some() {
+                    self.litter_eye = [f64::INFINITY; 2];
+                }
+                self.sources = sources;
+            }
         }
         self.cells.retain(|c| {
             if c.key.distance(eye) > grass::FORGET {
@@ -245,6 +261,17 @@ impl State {
                 true
             }
         });
+        // streetLitter.street retargets a pending build too. Hide stale
+        // leaves before any recovery upload or memory-pressure early return.
+        let moved = (self.litter_eye[0] - eye[0]).hypot(self.litter_eye[1] - eye[1]);
+        if !leaves || moved > 4. {
+            if self.leaf_job.take().is_some() {
+                self.litter_eye = [f64::INFINITY; 2];
+            }
+            if !leaves || moved > litter::REACH {
+                renderer.hide_street_litter();
+            }
+        }
         // At most one <=4MiB geometry upload in an actual picture (including recovery).
         if leaves
             && let Some(p) = &mut self.litter
@@ -313,22 +340,13 @@ impl State {
                     data: None,
                     cpu,
                 });
-                if (self.litter_eye[0] - eye[0]).hypot(self.litter_eye[1] - eye[1]) > litter::REACH
-                {
-                    renderer.hide_street_litter();
-                }
                 self.litter_eye = eye;
             } else {
                 self.wait = Some("litter candidate CPU credit");
                 self.refused += 1;
             }
         }
-        if !leaves {
-            if self.leaf_job.take().is_some() {
-                self.litter_eye = [f64::INFINITY; 2];
-            }
-            renderer.hide_street_litter();
-        } else if self.leaf_job.is_none()
+        if leaves && self.leaf_job.is_none()
             && !changed
             && (self.litter_eye[0] - eye[0]).hypot(self.litter_eye[1] - eye[1]) <= 4.
             && self.litter.as_ref().is_some_and(|p| p.uploaded)
@@ -539,7 +557,7 @@ impl street_vegetation::Ground for Environment<'_> {
         };
         // The separate Source fence probe below handles fence-only raster
         // cells. Keep all other solids and live furniture overlays.
-        if self.stream.walker_cell_at(p[0], p[1], 0, 0.) == 255 {
+        if self.stream.base_cell(p[0], p[1]) == 255 {
             return Ok(false);
         }
         let sound = t
@@ -592,7 +610,7 @@ impl street_vegetation::Ground for Environment<'_> {
         let Some(t) = self.tile(p)? else {
             return Ok(false);
         };
-        Ok(self.stream.cell_at(p[0], p[1], 0, 0.) != 255
+        Ok(self.stream.base_cell(p[0], p[1]) != 255
             && !t
                 .world
                 .water_at(p[0], p[1])
@@ -639,15 +657,15 @@ pub async fn prepare(
         .await
 }
 impl App {
-    pub(super) fn refresh_street_vegetation(&mut self) -> Result<()> {
-        let on = self.render_detail()
+    // main.ts gates both streetGrass and litterGround on metro.view().
+    // A lower road or a free camera over one still sees the surface outside.
+    fn street_ground_detail(&self) -> bool {
+        self.render_detail()
             && self.graphics_settings.ground().street_detail
             && self.metro_trip.trip.is_none()
-            && (if self.game.driving {
-                self.game.car_support.level.unwrap_or(0)
-            } else {
-                self.game.walker_support.level.unwrap_or(0)
-            }) >= 0;
+    }
+    pub(super) fn refresh_street_vegetation(&mut self) -> Result<()> {
+        let on = self.street_ground_detail();
         let leaves = sop_core::season::Season::at(self.progress.season_day)
             .context("vegetation season")?
             .turn
@@ -694,14 +712,7 @@ impl App {
         {
             return Ok(packet);
         }
-        let on = self.render_detail()
-            && self.graphics_settings.ground().street_detail
-            && self.metro_trip.trip.is_none()
-            && (if self.game.driving {
-                self.game.car_support.level.unwrap_or(0)
-            } else {
-                self.game.walker_support.level.unwrap_or(0)
-            }) >= 0;
+        let on = self.street_ground_detail();
         let mut input = picture::Input::with_straw(
             self.progress.season_day,
             self.progress.weather.conditions(),

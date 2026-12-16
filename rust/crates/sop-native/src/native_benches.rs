@@ -31,6 +31,7 @@ pub struct State {
     pub error: Option<String>,
     transactions: u64,
     grid_revision: u64,
+    fixing_revision: u64,
     #[cfg(feature="rapier-physics")]
     detached_rows: Option<[u32;ROWS]>,
     cold_bytes:usize,
@@ -58,6 +59,10 @@ impl State {
     fn reserve_cpu(&mut self,cache:&Cache<PreparedTile>,bytes:usize,message:&'static str)->Result<TemporaryCpu>{
         if let Some(permit)=cache.reserve_temporary_cpu(bytes){Ok(permit)}else{self.preparation_cpu=Some(bytes);anyhow::bail!(message)}
     }
+    // Do not restart local samplers when an unrelated tile publishes.
+    pub(super) fn published_fixings(&self, ticket: Ticket) -> Option<u64> {
+        self.published.contains(&ticket).then_some(self.fixing_revision)
+    }
     pub(super) fn grid_revision(&self) -> u64 { self.grid_revision }
 
     /// Called between the physical solve (including foot kicks) and the
@@ -77,6 +82,7 @@ impl State {
         let next=(n!=0).then_some(rows);
         if self.detached_rows!=next {
             self.grid_revision=self.grid_revision.checked_add(1).context("standing furniture revision")?;
+            self.fixing_revision = self.grid_revision;
             self.detached_rows=next;
         }
         Ok(())
@@ -327,6 +333,7 @@ impl State {
                 #[cfg(not(feature="rapier-physics"))]
                 {
                 self.grid_revision = self.grid_revision.checked_add(1).context("bench grid revision")?;
+                self.fixing_revision = self.grid_revision;
                 }
                 k.detached = pose.1;
             }

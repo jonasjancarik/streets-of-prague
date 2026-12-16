@@ -1821,7 +1821,7 @@ impl World {
         !(x>=self.bounds[0] && y>=self.bounds[1] && x<self.bounds[2] && y<self.bounds[3])
             || self.base_index(x,y).is_none_or(|i| self.placement_at(i))
     }
-    pub(crate) fn placement_raw(&self, x: f64, y: f64, furniture: u8) -> u8 {
+    pub fn placement_raw(&self, x: f64, y: f64, furniture: u8) -> u8 {
         self.tile_cell(x,y,Some(self.placement_blocked(x,y)),true,furniture)
     }
     pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.isolated.contains(x,y)||self.placement_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
@@ -2255,7 +2255,7 @@ impl sop_core::play::Ground for World {
         self.ground(x, y)
     }
     fn base_cell(&self, x:f64, y:f64)->u8 {
-        self.tile_cell(x,y,None,false,0)
+        self.placement_raw(x,y,0)
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         self.blocked(x, y)
