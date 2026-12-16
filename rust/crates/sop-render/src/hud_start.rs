@@ -68,6 +68,29 @@ pub(super) fn placement(width: u32, height: u32, rows: usize, cols: usize) -> Hu
 }
 
 impl State {
+    // The device worker lends this HUD once per stage. Row 3 is the gap
+    // between the phase name and the current weighted load percentage.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn loading_bar(&mut self, share: f32) {
+        let Some(p) = self.placement else {return};
+        if self.count != 5 || !self.lines[3].is_empty() || !share.is_finite()
+            || self.vertices.len() + 18 > MAX_VERTICES {return;}
+        let scale = p.scale;
+        let x = p.origin[0] + 2. * scale;
+        let y = p.origin[1] + 34. * scale;
+        let w = if self.start.is_some() {
+            self.extent.0 as f32 * 0.39
+        } else {
+            self.status.columns as f32 * 6. * scale
+        };
+        let h = (scale * 2.).max(3.);
+        solid(&mut self.vertices, self.extent, [x+scale,y+scale,w,h], [0.007,0.004,0.00368]);
+        solid(&mut self.vertices, self.extent, [x,y,w,h], [0.046,0.04,0.032]);
+        if share > 0. {
+            solid(&mut self.vertices, self.extent, [x,y,w*share.min(1.),h], [0.57758,0.01764,0.01229]);
+        }
+        self.status.vertices = self.vertices.len();
+    }
     pub(super) fn start_mode(&mut self, language: Option<bool>) {
         if self.start != language {
             self.start = language;

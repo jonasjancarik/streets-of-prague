@@ -12443,8 +12443,8 @@ impl ApplicationHandler<Event> for App {
                     if let Err(error)=result{self.fail(event_loop,format!("mission Fire startup: {error:#}"));return;}
                 }
                 self.request_shared_bikes();
-                // Decode independently of device preparation while the
-                // bounded launch page is still visible.
+                // Plain launches can decode now. Illustrated cold launches
+                // reserve after mandatory device kits in initialize.
                 if self.start.holds() { self.start_poster_frame(); }
                 if !self.options.mute {
                     self.audio_source = Some(clips.clone());

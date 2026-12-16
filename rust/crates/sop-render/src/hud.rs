@@ -358,14 +358,7 @@ impl State {
             + self.lines.iter().map(String::capacity).sum::<usize>()
     }
 }
-fn build(
-    out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], (width, height): (u32, u32),
-    plan: &Plan, transit: bool, cinema: f32, marks: offer::Marks,
-) {
-    debug_assert!(plan.vertices <= out.capacity());
-    out.clear();
-    let scale = SCALE;
-    let mut quad = |x: f32, y: f32, w: f32, h: f32, color: [f32; 3]| {
+fn solid(out: &mut Vec<Vertex>, (width,height): (u32,u32), [x,y,w,h]: [f32;4], color: [f32;3]) {
         let p = |x: f32, y: f32| [2. * x / width as f32 - 1., 1. - 2. * y / height as f32, 0.];
         for pos in [
             p(x, y),
@@ -382,7 +375,15 @@ fn build(
                 color,
             });
         }
-    };
+}
+fn build(
+    out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], (width, height): (u32, u32),
+    plan: &Plan, transit: bool, cinema: f32, marks: offer::Marks,
+) {
+    debug_assert!(plan.vertices <= out.capacity());
+    out.clear();
+    let scale = SCALE;
+    let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
     // The tram card reserves empty rows for doors and mission updates.
     // Keep every cell in place, but leave the road visible through gaps.
     // One background per nonempty line fits the same prepaid vertex bank.

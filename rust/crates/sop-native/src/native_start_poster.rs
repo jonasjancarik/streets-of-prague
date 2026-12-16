@@ -129,7 +129,10 @@ impl App {
     }
 
     pub(super) fn start_poster_frame(&mut self) {
-        if self.initializing && self.loading_page.is_some() && self.gpu.is_none() {
+        // LoadedMvp also pumps the menu *before* initialize sets its flag.
+        // Leave the worker loan to cold_start_poster through that entire
+        // interval or every borrowed stage HUD gets the plain fallback.
+        if cold_owns_decode(self.loading_page.is_some(), self.generation, self.gpu.is_some()) {
             return;
         }
         if self.start.screen.phase() != Phase::Choosing || self.start.poster.failed {
@@ -229,5 +232,23 @@ impl App {
             seconds: self.launched.elapsed().as_secs_f32(),
             reduced_motion: self.reduced_motion.value == Some(true),
         }))
+    }
+}
+
+fn cold_owns_decode(loading: bool, generation: u64, device_ready: bool) -> bool {
+    loading && generation == 0 && !device_ready
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loaded_mvp_defers_live_decode_until_the_cold_hud_returns() {
+        assert!(cold_owns_decode(true, 0, false));
+        // Late loading-page retirement cannot strand the live fallback.
+        assert!(!cold_owns_decode(true, 0, true));
+        assert!(!cold_owns_decode(false, 0, false));
+        assert!(!cold_owns_decode(true, 1, false));
     }
 }

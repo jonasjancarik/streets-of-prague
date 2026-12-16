@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R792 Give cold loading stages the launch illustration and weighted progress (16 Dec 2026)
+
+LoadedMvp started the live menu decoder before initialize set its flag. That prevented the only cold owner from taking a worker loan. Reserve after mandatory kits instead, through first device adoption. Show the Source floored percentage, a red bar driven by the stage-entry estimate and a separate stage count in English and Czech. No extra scene or GPU allocation. 47 renderer tests including actual DX12 and three sizes, 8 native and both strict targets passed. Four ordinary stage presentations still need review.
+
 ## R791 Promote R790 and batch local parking reads on the paid worker (16 Dec 2026)
 
 Published R790 ea61bd3cc dbbc58af with the unchanged full launch profile and 11 receipts. Retained R773. The wet drive matched R773 at ticks 48/365 and fresh 24. Ultra rain and snow reset passed with hard bands and no visible snow driver. Wilsonova failed twice in observer setup (first-use note, constructor selected the eastern pavement). The held note, 2.94 m walk towards 839316636 from that actual pavement, Eye, third, overhead, rain, GPU reset, menu and fresh restore then passed. Windows mouse Graphics and Continue, Skip, camera 105/56, F5 and later exit save passed Source validation. Cold stages 4 and 6 showed plain fallback. Menu illustration stayed through loading.

@@ -49,7 +49,8 @@ impl LoadingHud {
         lines: &[String],
         picture: Option<crate::start_poster::Picture>,
         cs: bool,
-    ) {
+        share: f32,
+    ) -> bool {
         let (w, h) = (frame.texture.width(), frame.texture.height());
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -59,12 +60,14 @@ impl LoadingHud {
                 .filter(|_| picture.extent == [w, h])
                 .and_then(|b| b.loading_picture(picture).then_some(b))
         });
+        self.hud.state.invalidate();
         let text = if let Some(bank)=poster.as_ref() {
             self.hud.state.update_start(lines, w, h, cs,bank.title()).is_ok()
         } else {
             let layout = placement(lines, w, h);
             layout.is_some() && self.hud.state.update_at(lines, w, h, layout).is_ok()
         };
+        if text { self.hud.state.loading_bar(share); }
         let drawn;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -102,16 +105,43 @@ impl LoadingHud {
             }
         }
         self.queue.submit([encoder.finish()]);
+        let illustrated = drawn.is_some();
         if let (Some(b), Some(drawn)) = (poster, drawn) {
             b.submitted(drawn);
         }
         self.queue.present(frame);
+        illustrated
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stage_percentage_and_track_share_the_same_reserved_hud() {
+        let mut state = crate::hud::State::new();
+        let base = state.vertices().as_ptr();
+        for (w,h) in [(480,320),(960,640),(3840,2160)] {
+            let lines = ["STREETS OF PRAGUE".into(),String::new(),
+                "PŘÍPRAVA ULICE...".into(),String::new(),"NAČÍTÁNÍ 35 %   4/6".into()];
+            for artwork in [false,true] {
+                state.invalidate();
+                if artwork {
+                    state.update_start(&lines,w,h,true,[1.;2]).unwrap();
+                } else {
+                    state.update_at(&lines,w,h,placement(&lines,w,h)).unwrap();
+                }
+                let n=state.vertices().len();
+                state.loading_bar(0.359);
+                let bar=&state.vertices()[n..];
+                assert_eq!(bar.len(),18);
+                let length=|i:usize| bar[i+2].position[0]-bar[i].position[0];
+                assert!((length(12)/length(6)-0.359).abs()<0.00001);
+                assert!(bar.iter().all(|v|v.position[..2].iter().all(|x|x.abs()<1.)));
+                assert_eq!(base,state.vertices().as_ptr());
+            }
+        }
+    }
     #[test]
     fn cold_panel_fits_czech_and_english_without_reallocating_the_game_hud() {
         let mut state = crate::hud::State::new();

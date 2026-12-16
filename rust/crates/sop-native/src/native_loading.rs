@@ -95,24 +95,23 @@ impl Loading {
         }
     }
 }
-fn stage_rows(stage: Stage, lang: Lang) -> [String; 5] {
+fn percent(share: f64) -> u32 {
+    (share.clamp(0., 1.) * 100.).floor() as u32
+}
+fn stage_rows(stage: Stage, lang: Lang, share: f64) -> [String; 5] {
     let n = load_progress::START
         .iter()
         .position(|&s| s == stage)
         .expect("cold stage")
         + 1;
     let total = load_progress::START.len();
-    let bar = format!(
-        "[{}{}]  {n}/{total}",
-        "||||".repeat(n),
-        "----".repeat(total - n)
-    );
+    let loading = if lang == Lang::Cs { "NAČÍTÁNÍ" } else { "LOADING" };
     [
         "STREETS OF PRAGUE".into(),
         String::new(),
         label(stage, lang).to_uppercase(),
         String::new(),
-        bar,
+        format!("{loading} {} %   {n}/{total}", percent(share)),
     ]
 }
 
@@ -123,9 +122,10 @@ mod tests {
     fn stage_card_tracks_work_without_claiming_the_game_is_ready() {
         for lang in [Lang::Cs, Lang::En] {
             for (i, &phase) in load_progress::START.iter().enumerate() {
-                let rows = stage_rows(phase, lang);
+                let rows = stage_rows(phase, lang, 0.359);
                 assert!(rows.iter().all(|s| s.chars().count() <= 32));
-                assert_eq!(rows[4].matches('|').count(), 4 * (i + 1));
+                assert!(rows[4].contains("35 %"));
+                assert!(rows[4].starts_with(if lang == Lang::Cs { "NAČÍTÁNÍ" } else { "LOADING" }));
                 assert!(rows[4].ends_with(&format!("{}/6", i + 1)));
                 assert!(!rows[2].is_empty());
             }
@@ -134,7 +134,7 @@ mod tests {
 }
 
 impl App {
-    pub(super) fn loading_rows(&mut self, stage: Option<Stage>) -> Option<[String; 5]> {
+    pub(super) fn loading_rows(&mut self, stage: Option<Stage>) -> Option<([String; 5], f32)> {
         let load = self.loading_page.as_mut()?;
         let w = self.window.as_ref()?;
         if self.suspended || self.exit_requested || self.generation != 0 {
@@ -146,7 +146,7 @@ impl App {
         let estimate = load.update(stage);
         let lang = self.pause_menu.status().language;
         let name = label(load.stage, lang);
-        let pct = (estimate.share * 100.).round() as u32;
+        let pct = percent(estimate.share);
         let time = load_progress::left_label(estimate.seconds, lang);
         let title = format!("Streets of Prague | {name} {pct} %  {time}");
         if load.last != title {
@@ -155,7 +155,7 @@ impl App {
         }
         // The title ticks every 200ms. A page is presented only on entering
         // a stage, so it shows the stage sequence, never a stale ETA.
-        stage.map(|_| stage_rows(load.stage, lang))
+        stage.map(|_| (stage_rows(load.stage, lang, estimate.share), estimate.share as f32))
     }
     pub(super) fn cold_page(&mut self, page: Page) {
         let Page {
@@ -164,7 +164,7 @@ impl App {
             reply,
         } = page;
         let result = (|| -> Result<Kit> {
-            if let Some(rows) = self.loading_rows(Some(stage))
+            if let Some((rows, share)) = self.loading_rows(Some(stage))
                 && !self.occluded
                 && self
                     .window
@@ -175,12 +175,14 @@ impl App {
                     Texture::Success(frame) | Texture::Suboptimal(frame) => {
                         let picture =
                             self.poster_picture([frame.texture.width(), frame.texture.height()])?;
-                        hud.present(
+                        let illustrated = hud.present(
                             frame,
                             &rows,
                             picture,
                             self.pause_menu.status().language == Lang::Cs,
-                        )
+                            share,
+                        );
+                        tracing::info!(?stage, share, illustrated, "cold loading page presented");
                     }
                     Texture::Timeout | Texture::Occluded | Texture::Outdated => {}
                     Texture::Lost | Texture::Validation => {
