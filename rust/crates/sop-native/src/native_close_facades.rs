@@ -53,7 +53,11 @@ const METADATA_BYTES:usize=plates::BYTES+40*std::mem::size_of::<Group<'static>>(
     +2*std::mem::size_of::<Option<CloseFacades>>()+std::mem::size_of::<Option<Street>>()
     +std::mem::size_of::<Option<(Ticket, usize)>>();
 const _:()=assert!(METADATA_BYTES<JOB_BYTES);
-struct Capped<'a>(&'a TrackedAssets, &'a AtomicBool);
+struct Capped<'a>(
+    &'a TrackedAssets,
+    &'a AtomicBool,
+    Option<crate::assets::dynamic_country::Scoped<'a>>,
+);
 impl AssetSource for Capped<'_> {
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.read(path).await {
@@ -84,7 +88,10 @@ impl AssetSource for Capped<'_> {
         } else {
             512 * 1024
         };
-        let bytes = self.0.inner.read_bounded(path, limit).await?;
+        let bytes = match &self.2 {
+            Some(scope) => scope.read_bounded(path, limit).await?,
+            None => self.0.inner.read_bounded(path, limit).await?,
+        };
         ensure!(!self.1.load(Ordering::Acquire), "close IO cancelled");
         Ok(bytes)
     }
@@ -926,12 +933,20 @@ impl State {
             .iter_mut()
             .find(|r| r.wanted && !r.attempted && r.current(cache))
         {
-            let Some(permit) = reserve_job(cache, JOB_BYTES) else {
-                self.backpressure = Some("shared source worker / close64MiB budget");
+            // Street plates can read any of the nine junction tiles, even
+            // when the wall itself is on the surveyed side of the join.
+            let home = row.key.ticket.tile;
+            let dynamic = assets.inner.dynamic_country().is_some()
+                && assets.inner.needs_country_worker(home);
+            let required = JOB_BYTES + if dynamic {
+                sop_world::countryside::memory::WORKING_BYTES
+            } else { 0 };
+            let Some(permit) = reserve_job(cache, required) else {
+                self.backpressure = Some("shared source worker / facade and junction budget");
                 return Ok(());
             };
             ensure!(
-                cache.owns_temporary_cpu(&permit) && permit.bytes() >= JOB_BYTES,
+                cache.owns_temporary_cpu(&permit) && permit.bytes() >= required,
                 "close actual shared worker credit"
             );
             let p = cache
@@ -945,6 +960,7 @@ impl State {
                 self.backpressure = Some("actual close input pins exceed optional phase");
                 return Ok(());
             }
+            let scratch = assets.inner.country_scratch(cache, home);
             let source = row.source.upgrade().unwrap();
             let world = p.world.clone();
             let key = row.key.clone();
@@ -963,24 +979,28 @@ impl State {
                 // guard; normal publication keeps the outer guard in Finished.
                 let worker_guard = permit.clone();
                 let result = match tokio::spawn(async move {
-                    let result = outcome::classify(building_close::prepare_complete_bounded(
-                        source,
-                        worker_key,
-                        &world,
-                        &Capped(&assets, &cancel),
-                        &|| cancel.load(Ordering::Acquire),
-                        pin,
-                    )
-                    .await
-                    .and_then(|c| {
+                    let result = outcome::classify(async {
+                        let country = if dynamic {
+                            Some(assets.inner.scoped_country(
+                                world.index.clone(), home, cancel.clone(),
+                                crate::assets::dynamic_country::Credit::Worker(worker_guard.as_ref()),
+                            )?.with_scratch(scratch.as_ref())?)
+                        } else { None };
+                        let prepared = building_close::prepare_complete_bounded(
+                            source,
+                            worker_key,
+                            &world,
+                            &Capped(&assets, &cancel, country),
+                            &|| cancel.load(Ordering::Acquire),
+                            pin,
+                        ).await?;
                         ensure!(
-                            c.peak_bytes <= JOB_BYTES,
+                            prepared.peak_bytes <= JOB_BYTES,
                             "actual close input+decode+output same64MiB"
                         );
-                        Ok(c)
-                    })
-                    )
-                    .map_err(bounded);
+                        Ok(prepared)
+                    }.await).map_err(bounded);
+                    drop(scratch);
                     drop(world);
                     drop(assets);
                     (result, worker_guard)

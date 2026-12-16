@@ -127,7 +127,8 @@ impl Inputs {
                 .context("ground relief neighbour lattice bound")?;
             for (slot, (di, dj)) in around.iter_mut().zip(AROUND) {
                 let (Some(i), Some(j)) = (id.0.checked_add(di), id.1.checked_add(dj)) else { continue };
-                if !index.tiles.iter().any(|t| i64::from(t[0]) == i64::from(i) && i64::from(t[1]) == i64::from(j)) {
+                // Include archived and generated neighbours at negative indices too.
+                if !index.contains_tile(TileId(i, j)) {
                     continue;
                 }
                 let raw = source.read(&format!("tiles/{i}_{j}.height.bin{suffix}")).await?;

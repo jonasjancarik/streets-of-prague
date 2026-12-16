@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R887 Read countryside street junctions and relief edges at the survey boundary (16 Dec 2026)
+
+Close street plates now request generated neighbors in the authenticated three-by-three scope. The job funds generation in addition to facade preparation and borrows available cache scratch through the read. Shared lattice shading includes archived and generated neighbors at signed tile coordinates. Extended dynamic country test code. Native and wasm strict checks and native and world test compilation passed with inherited warnings. Existing boundary appearance and pressure evidence needs replay.
+
 ## R886 Share paid tile input capacity across parking and physical neighbors (16 Dec 2026)
 
 Physical capture, building outlines, landmark parent reads, junction labels and sign/parking metadata now admit dense JSON up to the existing 2 MiB transport ceiling. The 48 MiB input budget and actual aggregate guards remain. Both parking readers pool capacity across nine files with growth and EOF headroom before typed admission. Updated facade and parking regressions. Native and wasm strict checks plus native and world test code passed with inherited warnings. Earlier dense admission refusals need retesting.

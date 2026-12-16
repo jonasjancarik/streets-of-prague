@@ -922,9 +922,11 @@ mod tests {
         let scope =
             source.scoped_country(index.clone(), id, cancel.clone(), Credit::Worker(&permit))?;
         let sources = Arc::new(sop_world::tile_sources::TileSources::fetch(&scope).await?);
-        let bytes = sop_world::tile_job::TileBytes::fetch(&scope, &index, id)
+        let mut bytes = sop_world::tile_job::TileBytes::fetch(&scope, &index, id)
             .await?
-            .with_worker_budget(recipe);
+            .with_worker_budget(recipe)
+            .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        bytes.fetch_ground_relief(&scope, &index).await;
         let prepared = bytes.build_r1(index.clone(), Some(sources), None, || false)?;
         assert!(
             prepared
@@ -934,6 +936,14 @@ mod tests {
                 .is_some()
         );
         assert!(prepared.world.source_ground);
+        let relief = prepared.ground_relief.as_ref()
+            .map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("country lattice relief")?;
+        let expected = [TileId(-2,2), TileId(0,2), TileId(-1,1), TileId(-1,3)]
+            .into_iter().filter(|t| index.contains_tile(*t)).count();
+        let terrain = &index.terrain;
+        if ((terrain.n - 1) as f64 * terrain.step - index.tile).abs() < 0.01 {
+            assert_eq!(usize::from(relief.stats.neighbor_edges), expected);
+        }
         assert!(
             !prepared
                 .navigation
