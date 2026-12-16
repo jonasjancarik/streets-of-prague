@@ -45,6 +45,7 @@ pub use crate::native_onfoot_arrival::Arrival;
 struct Watch {
     xy: [f64; 2],
     ground: f64,
+    #[cfg(target_arch="wasm32")]
     height: f64,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -493,6 +494,7 @@ impl State {
         self.watch = Some(Watch {
             xy: here,
             ground: height,
+            #[cfg(target_arch="wasm32")]
             height: 100. * zoom,
         });
         self.ground = None;
@@ -720,6 +722,31 @@ impl State {
             ground: self.ground.context("Metro genuine ground unavailable")?,
         }))
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn camera(&mut self, dt:f64, zoom:&mut sop_app::overhead_zoom::State, street:bool) -> Result<Option<sop_core::Camera>> {
+        use sop_app::overhead_zoom::Subject;
+        let Some(frame)=self.frame()? else {return Ok(None)};
+        let mut next=*zoom;
+        // The platform may no longer be resident. Its real sample is only
+        // a bootstrap for a host without an accepted surface camera.
+        if next.viewpoint(self.epoch).is_none() {
+            let w=self.watch.context("Metro watch owner absent")?;
+            next.advance_scene(self.epoch,Subject::Foot,w.xy,[0.;2],0.,|_,_|Some(w.ground))?;
+        }
+        let arriving=self.phase==Some(Phase::Arriving);
+        if arriving && let Some(w)=self.watch {
+            next.station_cut(self.epoch,w.xy,None)?;
+        }
+        let p=frame.picture;
+        next.advance_scene(self.epoch,Subject::Metro(p.view_height()),[p.x,p.y],
+            [p.angle.cos()*p.velocity,p.angle.sin()*p.velocity],dt,|_,_|Some(frame.ground))?;
+        let mut camera=next.scene_frame()?;
+        if street {camera.fov=55.;camera.near=0.2;}
+        *zoom=next;
+        if arriving {self.watch=None;}
+        Ok(Some(camera))
+    }
+    #[cfg(target_arch="wasm32")]
     pub fn camera(&mut self, dt: f64, zoom: f64, street: bool) -> Result<Option<sop_core::Camera>> {
         let Some(frame) = self.frame()? else {
             return Ok(None);
@@ -1124,14 +1151,34 @@ mod fare_tests {
             assert_eq!(state.hit(&rows,rows.len()-2,1),Some(Hit::Skip));
             assert_eq!(state.hit(&rows,0,0),None);
             state.ground=Some(0.);
+            let mut zoom=sop_app::overhead_zoom::State::default();
+            let platform=catalogue.entrances()[catalogue.stations()[a].entrances.start].point;
+            state.watch=Some(Watch{xy:platform,ground:12.});
+            zoom.advance_scene(state.epoch,sop_app::overhead_zoom::Subject::Foot,platform,[0.;2],0.,|_,_|Some(12.)).unwrap();
+            zoom.pad(1.75).unwrap();
+            let first=state.camera(0.,&mut zoom,true).unwrap().unwrap();
+            assert_eq!((first.eye[1],first.fov,first.near),(112.,55.,0.2));
             let mut notices=Vec::new();
             for _ in 0..4000 {
                 if let Some(name)=state.tick(&mut progress,&ReadyTrack,1./60.).unwrap(){
                     notices.push(name.to_owned());
                 }
                 if state.phase()==Some(Phase::Arriving){break;}
+                state.camera(1./60.,&mut zoom,false).unwrap().unwrap();
             }
             assert_eq!(state.phase(),Some(Phase::Arriving));
+            let height=zoom.height();
+            assert!(height>175.);
+            let destination=state.arrival.as_ref().unwrap().target;
+            assert!(state.camera(f64::NAN,&mut zoom,false).is_err());
+            assert!(state.watch.is_some());
+            state.camera(0.,&mut zoom,false).unwrap().unwrap();
+            assert_eq!(zoom.viewpoint(state.epoch),Some((destination,height)));
+            assert!(state.watch.is_none());
+            state.camera(0.05,&mut zoom,false).unwrap().unwrap();
+            let last=zoom.viewpoint(state.epoch);
+            state.camera(0.,&mut zoom,false).unwrap().unwrap();
+            assert_eq!(zoom.viewpoint(state.epoch),last);
             assert_eq!(notices,[net.stations()[b].name.clone()]);
             state.complete_arrival();
             assert_eq!(state.destination_name().unwrap(),net.stations()[b].name);

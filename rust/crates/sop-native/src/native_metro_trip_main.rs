@@ -313,6 +313,11 @@ impl App {
         match result {
             Ok(arrived) => {
                 if arrived {
+                    if self.overhead_zoom.viewpoint(self.scene_epoch).is_some() {
+                        let w=&self.game.walker;
+                        let z=self.game.walker_support.view(&world).height(w.x,w.y);
+                        self.overhead_zoom.station_cut(self.scene_epoch,[w.x,w.y],Some(z))?;
+                    }
                     self.street.clear();
                     if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
                     self.ticket_notice.metro_station(self.metro_trip.destination_name()?);
@@ -362,12 +367,15 @@ impl App {
     pub(super) fn refresh_metro_picture(&mut self, advance_camera: bool, dt: f64) -> Result<()> {
         if advance_camera
             && self.metro_trip.trip.is_some()
-            && let Some(c) = self.metro_trip.camera(
+            && let Some(mut c) = self.metro_trip.camera(
                 dt,
-                self.overhead_zoom.factor(),
+                &mut self.overhead_zoom,
                 self.game.view != sop_core::play::View::Overhead,
             )?
         {
+            c.up=self.compass.advance(false,None,dt)?;
+            Self::camera_shake_step(dt,&mut self.camera_shake,&mut self.camera_jitter,
+                &mut self.camera_random,Some(&mut c));
             self.camera = Some(c);
         }
         if advance_camera && let Some(camera) = self.camera {

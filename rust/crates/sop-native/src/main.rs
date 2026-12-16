@@ -9124,6 +9124,24 @@ impl App {
             "hud_lines":self.departures_hud,"placement":self.stop_placement.status(),
             "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
+    // Both surface and underground extraction use the same presentation RNG.
+    // Repainting a paused frame applies the existing offset without a draw.
+    fn camera_shake_step(dt:f64, shake:&mut f64, jitter:&mut [f64;2],
+        random:&mut sop_core::random::SessionRandom, overhead:Option<&mut sop_core::Camera>) {
+        if dt>0. {
+            *shake*=(-6.*dt).exp();
+            *jitter=if *shake>1e-6 {
+                std::array::from_fn(|_| (random.draw()-0.5) * *shake * 2.)
+            } else {[0.;2]};
+        }
+        if let Some(camera)=overhead {
+            for (i,d) in [(0,jitter[0]),(2,jitter[1])] {
+                camera.eye[i]+=d;
+                camera.target[i]+=d;
+            }
+        }
+    }
+
     fn refresh(&mut self, dt: f64) {
         self.latch_scripted_product_error();
         self.refresh_inner(dt);
@@ -9291,7 +9309,6 @@ impl App {
             && !self.player_air.active() && !self.photo.active();
         let driving_subject=if turning {Subject::CentredDrive} else {Subject::Drive};
         let overhead = if self.metro_trip.trip.is_some() {
-            self.overhead_zoom.detach();
             Ok(())
         } else if let Some((_, air)) = self.player_air.current() {
             let [x,y]=air.point;
@@ -9345,7 +9362,7 @@ impl App {
                 Err(error)=>{self.photo_error=Some(error.to_string());self.camera=previous_camera;return;},
             }
         } else if self.metro_trip.trip.is_some() {
-            match self.metro_trip.camera(camera_dt,self.overhead_zoom.factor(),self.game.view!=View::Overhead) {
+            match self.metro_trip.camera(camera_dt,&mut self.overhead_zoom,self.game.view!=View::Overhead) {
                 Ok(Some(camera))=>self.camera=Some(camera),
                 Ok(None)=>self.camera=previous_camera,
                 Err(e)=>{self.metro_trip.gpu_error=Some(e.to_string());self.camera=previous_camera;return;}
@@ -9417,27 +9434,9 @@ impl App {
         let transit_quality=self.model_quality();
         if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         self.car_areas.begin();
-        // Source main applies this horizontal jitter only to the overhead camera.
-        // Its visual randomness is independent from gameplay/session draws.
-        if camera_dt > 0. {
-            self.camera_shake *= (-6. * camera_dt).exp();
-            self.camera_jitter = if self.camera_shake > 1e-6 {
-                [
-                    (self.camera_random.draw() - 0.5) * self.camera_shake * 2.,
-                    (self.camera_random.draw() - 0.5) * self.camera_shake * 2.,
-                ]
-            } else {
-                [0.; 2]
-            };
-        }
-        if (self.game.view == View::Overhead || self.metro_trip.trip.is_some()) && !self.photo.active()
-            && let Some(camera) = &mut self.camera
-        {
-            camera.eye[0] += self.camera_jitter[0];
-            camera.eye[2] += self.camera_jitter[1];
-            camera.target[0] += self.camera_jitter[0];
-            camera.target[2] += self.camera_jitter[1];
-        }
+        let shake_view=(self.game.view==View::Overhead || metro_watch) && !self.photo.active();
+        Self::camera_shake_step(camera_dt,&mut self.camera_shake,&mut self.camera_jitter,
+            &mut self.camera_random,self.camera.as_mut().filter(|_|shake_view));
         self.eye_error = None;
         if self.game.view != View::Overhead && self.metro_trip.trip.is_none() {
             let g = &self.game;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R759 Keep overhead zoom and ground easing through metro rides (16 Dec 2026)
+
+Source main.ts carries one camera through Metro.view and cuts position twice in teleportTo. Native reset height at both ends and lost heading decay with the entrance unloaded. Both host paths now follow train velocity with 0.25 s lead, share the live height and ground springs, compass and presentation shake, cut horizontally at arrival and resample actual walker support on completion. No ride timing, fare or movement changes. The shared spring test and eight focused native checks passed, including actual Praha network trips Malostranská–Staroměstská both ways with frozen frames and rejected invalid dt. Live zoom, skip and recovery still need integrated review.
+
 ## R758 Align poster street names across zoom changes and short bends (16 Dec 2026)
 
 Use the Source zoom-18 label metrics for line placement and the actual zoom for paint. Integer zoom buckets preserve anchor phase beyond tile zoom 14. Two cursors limit cumulative turning without allocating per corner. Checked the installed MapLibre getAnchors at five zooms and checkMaxAngle at three distances and two limits. Ten focused tests plus the cached real Lidická tile passed with 1,001 features and 23 labels. Reviewed the 768 px sheet and attribution. Native strict passed. Cross-tile shaping, live scaling and picking remain open.

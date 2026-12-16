@@ -45,6 +45,25 @@ impl Compass {
 
 pub const OVERHEAD_FOV:f64=38.;
 
+#[test]
+fn ride_preserves_zoom_spring_and_cuts_only_at_the_two_station_boundaries() {
+    let mut z=State::default();
+    z.advance_scene(5,Subject::Foot,[3.,5.],[0.;2],0.,|_,_|Some(20.)).unwrap();
+    z.pad(2.).unwrap();
+    z.advance_scene(5,Subject::Metro(150.),[10.,15.],[12.,-8.],0.,|_,_|Some(30.)).unwrap();
+    assert_eq!(z.viewpoint(5),Some(([3.,5.],100.)));
+    z.advance_scene(5,Subject::Metro(150.),[10.,15.],[12.,-8.],0.1,|_,_|Some(30.)).unwrap();
+    assert_eq!(z.viewpoint(5),Some(([7.,8.2],132.)));
+    assert_eq!(z.view_ground(5),Some(23.));
+    assert!(z.station_cut(6,[0.;2],None).is_err());
+    assert!(z.station_cut(5,[f64::NAN,1.],None).is_err());
+    z.station_cut(5,[2100.,400.],None).unwrap();
+    assert_eq!(z.view_ground(5),Some(23.));
+    z.station_cut(5,[2102.,399.],Some(50.)).unwrap();
+    z.advance_scene(5,Subject::Foot,[2102.,399.],[0.;2],0.,|_,_|Some(50.)).unwrap();
+    assert_eq!(z.scene_frame().unwrap().eye,[2102.,182.,-399.+0.001]);
+}
+
 pub fn overhead_axis([x,y,z]:[f64;3])->bool {
     y==0. && (x.hypot(z)-1.).abs()<1e-10
 }
@@ -57,6 +76,7 @@ pub enum Subject {
     Drive(f64),
     CentredDrive(f64),
     Tram(f64),
+    Metro(f64),
     Helicopter { speed: f64, above_ground: f64 },
 }
 impl Subject {
@@ -66,6 +86,7 @@ impl Subject {
             Self::Drive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.7),
             Self::CentredDrive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.1),
             Self::Tram(scale) if (1. ..=12.).contains(&scale) => ((125. + (scale - 1.) * 12.) * zoom, 0.5),
+            Self::Metro(height) => (height * zoom, 0.25),
             Self::Helicopter { speed, above_ground } if speed.is_finite() && speed >= 0. =>
                 ((130. + speed * 2.5) * zoom + above_ground, 0.7),
             _ => return Err(Error::Input),
@@ -158,8 +179,17 @@ impl State {
         if before!=after {self.detach();}
         else if let Some((e,_))=&mut self.drive {*e=epoch;}
     }
-    /// The metro owns its own camera while underground. Do not pan from
-    /// a stale entrance when the train has crossed the city.
+    /// main.ts teleportTo cuts horizontally before the destination is ready,
+    /// then snaps to real foot support. Both cuts preserve height easing.
+    pub fn station_cut(&mut self, epoch:u32, xy:[f64;2], ground:Option<f64>) -> Result<(),Error> {
+        let z=ground.or_else(||self.view_ground(epoch)).ok_or(Error::Camera)?;
+        if self.viewpoint(epoch).is_none() || !xy.into_iter().chain([z]).all(f64::is_finite) {
+            return Err(Error::Camera);
+        }
+        self.centre=Some([xy[0],xy[1],z]);
+        Ok(())
+    }
+
     pub fn detach(&mut self) {
         self.drive = None;
         self.centre = None;
