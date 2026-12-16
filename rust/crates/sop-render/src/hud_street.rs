@@ -54,6 +54,7 @@ impl Panel {
         extent: (u32, u32),
         lines: &[impl AsRef<str>],
         action: Option<(usize, usize)>,
+        dock: Option<super::OfferDock>,
     ) {
         for (i, line) in lines.iter().enumerate() {
             let mut cells = line.as_ref().trim_end().chars().count();
@@ -67,7 +68,8 @@ impl Panel {
             }
             // Adjacent alpha rectangles must not overlap. The original
             // glyphs occupy y=12..30, including Czech accents.
-            let y = ORIGIN + 20. * i as f32;
+            if dock.is_some_and(|d|d.contains(i)){continue;}
+            let y = dock.map_or(ORIGIN + 20. * i as f32,|d|d.origin(extent,i)[1] as f32-2.);
             let h = if i + 1 == lines.len() { 26. } else { 20. };
             solid(out, extent, [ORIGIN, y, 4., h], EDGE);
             solid(
@@ -125,7 +127,7 @@ mod tests {
                 let radio = s.layout().unwrap().row_rect(last);
                 let bytes = s.retained_bytes();
                 let draw = |s: &mut State| {
-                    s.stage_street(street.len());
+                    s.stage_street(street.len(),0);
                     s.stage_action(street.len(), Some(7));
                     s.update_gameplay(label, rows, 960, height, true).unwrap()
                 };
@@ -164,7 +166,7 @@ mod tests {
         assert!(Panel::fit(&rows, 4, MAX_VERTICES - 47).is_none());
         assert!(Panel::fit(&rows, 5, 0).is_none());
         let mut s = State::new();
-        s.stage_street(4);
+        s.stage_street(4,0);
         s.stage_row_action(1, rows[2]);
         s.update_gameplay("", &rows, 480, 320, false).unwrap();
         let right: Vec<_> = s

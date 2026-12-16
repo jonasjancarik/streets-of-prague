@@ -106,10 +106,10 @@ impl Corners {
         if hud.lines[..hud.count]
             .iter()
             .enumerate()
-            .take_while(|(i, _)| {
-                f64::from(super::super::ORIGIN) + 20. * (*i as f64) < bottom * self.scale
+            .any(|(i, line)| {
+                let [x,y]=hud.dock.map_or([16,12+20*i as u32],|d|d.origin(hud.extent,i));
+                f64::from(y-2)<bottom*self.scale && f64::from(x+2)+12.*line.chars().count() as f64>edge
             })
-            .any(|(_, line)| 18. + 12. * (line.chars().count() as f64) > edge)
         {
             return false;
         }

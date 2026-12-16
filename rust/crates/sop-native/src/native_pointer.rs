@@ -625,7 +625,7 @@ impl App {
             let size=self.window.as_ref()?.inner_size();
             if (layout.width,layout.height)!=(size.width,size.height)
                 || (gpu.config.width,gpu.config.height)!=(size.width,size.height){return None;}
-            let (row,col)=layout.cell_at(x,y)?;
+            let (row,col)=layout.job_cell_at(x,y)?;
             if let Some(Controls::Timetable(button))=state.controls
                 && self.platform_eligible() && self.touch_overlay().is_some() && !self.pad.using_pad()
                 && self.timetable.live(crate::native_touch_timetable::Stop::current(self))

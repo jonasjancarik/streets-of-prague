@@ -10451,6 +10451,7 @@ impl App {
                 !self.progress.health.dead() && self.recovery.pending.is_none()
                     && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
             }) {
+                let desktop_offer=!touch_hints && phase==Phase::Active && runtime.snapshot().offer_left.is_some();
                 let card=match runtime.rows() {
                     Ok(card)=>self.pad_hints.job(card,self.pad.using_pad()),
                     Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
@@ -10464,19 +10465,20 @@ impl App {
                 } else {
                     gpu.renderer.stage_foot_action(rows.len(), action);
                 }
-                gpu.renderer.stage_street_status(rows.len());
+                let offer_rows=if desktop_offer {card.iter().filter(|line|!line.is_empty()).count()}else{0};
+                gpu.renderer.stage_street_status(rows.len(),offer_rows);
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
                 } else {
                     gpu.renderer.stage_foot_action(0, None);
-                    gpu.renderer.stage_street_status(0);
+                    gpu.renderer.stage_street_status(0,0);
                     if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,false,0);}
                     if parcel {gpu.renderer.stage_row_action(1, &card[6]);}
                     gpu.renderer.gameplay_hud(heading,card,gpu.config.width,gpu.config.height);
                     job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
                 }
             } else {
-                gpu.renderer.stage_street_status(rows.len());
+                gpu.renderer.stage_street_status(rows.len(),0);
                 if let Some(line) = door {
                     // A long tram can still be within reach between timetable
                     // samples. Keep wallet, navigation and save feedback live.
@@ -10484,7 +10486,7 @@ impl App {
                     let card = std::slice::from_ref(&self.boarding_hint);
                     if gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height).is_none() {
                         gpu.renderer.stage_foot_action(0, None);
-                        gpu.renderer.stage_street_status(rows.len());
+                        gpu.renderer.stage_street_status(rows.len(),0);
                         gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
                     }
                 } else {

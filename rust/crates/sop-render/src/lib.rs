@@ -1180,9 +1180,9 @@ impl Renderer {
     }
     /// Street status is always the first row of the native street suffix.
     /// A timetable, menu or standalone job has no such suffix.
-    pub fn stage_street_status(&mut self, rows: usize) {
+    pub fn stage_street_status(&mut self, rows: usize, desktop_offer_rows: usize) {
         if let Some(hud) = &mut self.hud {
-            hud.state.stage_street(rows);
+            hud.state.stage_street(rows,desktop_offer_rows);
         }
     }
     pub fn gameplay_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32) {

@@ -11,6 +11,9 @@ mod start;
 mod feedback;
 #[path="hud_street.rs"]
 mod street;
+#[path="hud_dock.rs"]
+mod dock;
+pub use dock::OfferDock;
 #[cfg(not(target_arch="wasm32"))]
 #[path="hud_touch.rs"]
 pub mod touch;
@@ -61,6 +64,7 @@ pub struct HudLayout {
     pub rows: u8,
     pub columns: [u8; MAX_ROWS],
     pub start_card: bool,
+    pub offer_dock: Option<OfferDock>,
 }
 impl HudLayout {
     fn grid(&self)->[f64;3]{
@@ -73,7 +77,7 @@ impl HudLayout {
     pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
         if row >= usize::from(self.rows) || self.columns[row] == 0 {return None;}
         let [x,y,s]=self.grid();
-        let top=y+row as f64*10.*s;
+        let [x,top]=self.offer_dock.map_or([x,y+row as f64*10.*s],|d|d.origin((self.width,self.height),row).map(f64::from));
         let rect=[x,top,(x+f64::from(self.columns[row])*6.*s).min(f64::from(self.width)),(top+10.*s).min(f64::from(self.height))];
         (rect[2]>rect[0]&&rect[3]>rect[1]).then_some(rect)
     }
@@ -86,7 +90,9 @@ impl HudLayout {
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite()||y<top {return None;}
-        let row=((y-top)/(10.*s)).floor() as usize;
+        let row=if self.offer_dock.is_some(){
+            (0..usize::from(self.rows)).find(|&r|self.row_rect(r).is_some_and(|[_,a,_,b]|y>=a&&y<b))?
+        }else{((y-top)/(10.*s)).floor() as usize};
         let [left,top,right,bottom]=self.row_rect(row)?;
         (x>=left&&x<right&&y>=top&&y<bottom).then(||(row,((x-left)/(6.*s)).floor() as usize))
     }
@@ -107,6 +113,7 @@ impl HudStatus {
     }
 }
 struct Plan {
+    dock: Option<OfferDock>,
     columns: usize,
     vertices: usize,
     start_card: bool,
@@ -138,7 +145,7 @@ fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudR
         }
         columns = columns.max(cells);
     }
-    Ok(Plan { columns, vertices, start_card:false })
+    Ok(Plan { columns, vertices, start_card:false, dock:None })
 }
 /// Mission rows keep fixed semantic slots for controls. Skip empty slots
 /// only for display. Navigation and radio keep their exact street offsets.
@@ -172,6 +179,7 @@ pub(crate) struct State {
     entrance:[f32;2],
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
+    dock: Option<OfferDock>,
     marks: offer::Marks,
     next_marks: offer::Marks,
 }
@@ -193,6 +201,7 @@ impl State {
             entrance:[1.;2],
             status: HudStatus::default(),
             offer: None,
+            dock: None,
             marks: Default::default(),
             next_marks: Default::default(),
         }
@@ -271,7 +280,7 @@ impl State {
         {
             return Ok(false);
         }
-        let plan = match plan(lines, width, height) {
+        let mut plan = match plan(lines, width, height) {
             Ok(p) => p,
             Err(e) => {
                 self.status.rejections = self.status.rejections.saturating_add(1);
@@ -288,6 +297,13 @@ impl State {
             || height < 110 + 20 * (lines.len() + self.feedback.rows(width)) as u32 {
             marks.action = None;
         }
+        if marks.offer_rows != 0 && placement.is_none() && self.start.is_none() && bars==0.
+            && self.title.is_none() && self.edges.iter().all(Option::is_none) && self.marks.action.is_none()
+        {
+            plan.dock=OfferDock::fit(lines,marks.street_rows,marks.offer_rows,width,
+                height.saturating_sub(20*self.feedback.rows(width) as u32),plan.vertices);
+        }
+        self.dock=plan.dock;
         if self.start.is_some() {
             let mut rows=["";MAX_ROWS];
             for (dest,line) in rows.iter_mut().zip(lines).skip(1){*dest=line.as_ref();}
@@ -298,7 +314,7 @@ impl State {
         }else{
             build(&mut self.vertices, lines, (width, height), &plan, transit, bars, marks);
         }
-        if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
+        if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len()-self.dock.map_or(0,OfferDock::count));}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
         if placement.is_none()&&let Some(title)=self.title{
             let rows = lines.len() + self.feedback.rows(width);
@@ -352,6 +368,7 @@ impl State {
             width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,
             columns:std::array::from_fn(|i|if i<self.count&&(i!=0||self.start.is_none()){self.lines[i].chars().count() as u8}else{0}),
             start_card:self.start.is_some(),
+            offer_dock:self.dock,
         })
     }
     pub fn retained_bytes(&self) -> usize {
@@ -424,7 +441,8 @@ fn build(
     let street = street::Panel::fit(lines, marks.street_rows, expected);
     if let Some(panel) = &street {
         let before = out.len();
-        panel.paint(out, (width, height), lines, action.map(|(i, n, _, _)| (i, n)));
+        panel.paint(out, (width, height), lines, action.map(|(i, n, _, _)| (i, n)),plan.dock);
+        if let Some(dock)=plan.dock {dock.paint(out,(width,height));}
         expected = expected - 6 + out.len() - before;
     } else if (transit || action.is_some()) && !lines.is_empty()
         && expected + 6 * (lines.len() - 1) <= MAX_VERTICES
@@ -456,16 +474,19 @@ fn build(
     }
     let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
     for (row, line) in lines.iter().enumerate() {
+        let [ox,oy]=plan.dock.map_or([16,12+20*row as u32],|d|d.origin((width,height),row));
         for (col, ch) in line.as_ref().chars().enumerate() {
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
                 [108. / 255., 196. / 255., 1.]
+            } else if plan.dock.is_some_and(|d|d.sender(row)) {
+                [0.807,0.051,0.042]
             } else if let Some(panel) = &street && row == panel.status {
                 panel.ink(col)
             } else {
                 marks.colour(lines.len()-1-row, col)
             };
-            let mut left = 16. + col as f32 * 6. * scale;
-            let mut top = 16. + row as f32 * 10. * scale;
+            let mut left = ox as f32 + col as f32 * 6. * scale;
+            let mut top = oy as f32 + 4.;
             if let Some((_, n, x, y)) = action.filter(|a| a.0 == row) {
                 if col < n {
                     top = y + 15.;

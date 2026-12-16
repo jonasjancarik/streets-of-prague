@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R803 Place desktop job offers and their live choices above the bottom edge (16 Dec 2026)
+
+User-requested pause checkpoint. The ordinary desktop street now docks eligible compact job offers below the play area with sender, accept and another-job controls, live drain and whole-card click routing. Published row geometry follows the street and offer independently. Tight windows, touch, conflicting actions and overlays retain inline cards. Before final margin routing, 41 renderer, 66 native and strict native/shared Wasm checks passed. Final renderer suite passed 41 including the painted choice boundary and drain clicks. The final native job_cell_at call still needs compilation, strict checks and production interaction. R790 remains delivered, no production evidence transfers to changed behavior. Plan 042 remains incomplete.
+
 ## R802 Fit the street HUD to visible content and distinguish driving speed (16 Dec 2026)
 
 Native street and combined job panels now fit the visible rows with Source paper, edge, clock, wallet and contrasting speed digits. Empty or relocated prompts expose the street. The host marks only the street suffix and retains existing radio, route, spoken and mission rows. Heading fallback, Czech and English, controller and action layouts passed 40 renderer and 60 native tests plus strict native and shared Wasm. Overhead and Eye production inspection remains open.

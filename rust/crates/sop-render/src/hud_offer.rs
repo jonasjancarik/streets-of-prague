@@ -11,6 +11,8 @@ impl State {
         }
         let base = self.vertices.len() - if self.offer.is_some() { 12 } else { 0 };
         let (width, height) = self.extent;
+        let meter=self.dock.map(|d|d.meter(self.extent));
+        let left=meter.map_or(16,|m|m[0]);
         let next = value.and_then(|(row, fraction)| {
             if !self.valid
                 || self.placement.is_some()
@@ -22,12 +24,11 @@ impl State {
                 return None;
             }
             let columns = self.lines[row].trim_end().chars().count();
-            let top = 30 + row as u32 * 20;
-            let right = (16 + columns as u32 * 12).min(width);
-            if columns == 0 || right <= 16 || top + 2 > height {
+            let [_,right,top]=meter.unwrap_or([16,(16 + columns as u32 * 12).min(width),30 + row as u32 * 20]);
+            if columns == 0 || right <= left || top + 2 > height {
                 return None;
             }
-            let fill = (f64::from(right - 16) * fraction).round() as u32;
+            let fill = (f64::from(right - left) * fraction).round() as u32;
             Some((row, fill, right))
         });
         if next == self.offer {
@@ -37,16 +38,17 @@ impl State {
         self.offer = next;
         self.status.vertices = base;
         let (row, fill, right) = next?;
-        let y = 30. + row as f32 * 20.;
+        let y = meter.map_or(30. + row as f32 * 20.,|m|m[2] as f32);
+        let bottom=y+if meter.is_some(){4.}else{2.};
         let mut quad = |end: u32, alpha: f32| {
             let x = end as f32;
             for (px, py) in [
-                (16., y),
-                (16., y + 2.),
+                (left as f32, y),
+                (left as f32, bottom),
                 (x, y),
                 (x, y),
-                (16., y + 2.),
-                (x, y + 2.),
+                (left as f32, bottom),
+                (x, bottom),
             ] {
                 self.vertices.push(Vertex {
                     uv: [0.; 2],
@@ -61,7 +63,7 @@ impl State {
             }
         };
         quad(right, 0.14);
-        quad(16 + fill, 1.);
+        quad(left + fill, 1.);
         self.status.vertices = self.vertices.len();
         Some(base)
     }
@@ -112,6 +114,7 @@ pub enum JobTone {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Marks {
+    pub(super) offer_rows: u8,
     pub(super) street_rows: u8,
     late: u32,
     warning: u32,
@@ -160,7 +163,8 @@ impl Marks {
 }
 
 impl State {
-    pub(crate) fn stage_street(&mut self, rows: usize) {
+    pub(crate) fn stage_street(&mut self, rows: usize, offer_rows: usize) {
+        self.next_marks.offer_rows = if offer_rows <= super::MAX_ROWS {offer_rows as u8} else {0};
         self.next_marks.street_rows = if rows <= super::MAX_ROWS { rows as u8 } else { 0 };
     }
     pub(crate) fn stage_job(
