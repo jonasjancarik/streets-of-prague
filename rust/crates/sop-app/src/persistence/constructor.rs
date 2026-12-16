@@ -1,4 +1,4 @@
-//! A Source null variant is a constructor choice, not a native base profile.
+//! Source keeps the constructor choice for a null or unmatched variant.
 //! The candidate owns the copied session cursor; imported JSON stays unchanged.
 use anyhow::{Context,Result,ensure};
 use super::{SaveData,SavePatch,RawObject,live::RestorePlan};
@@ -17,7 +17,7 @@ pub fn replay_resolved(car: &sop_core::driving::Car, random: &mut SessionRandom)
     }
 }
 
-pub struct Pending {pub class:FourWheelClass,paint:String,damage:f64,dents:sop_core::damage::DentState}
+pub struct Pending {pub class:FourWheelClass,model:Option<&'static str>,paint:String,damage:f64,dents:sop_core::damage::DentState}
 pub struct Choice(Arc<Receipt>);
 struct Receipt {source:Weak<SaveData>,class:FourWheelClass,name:String,paint:String,_memory:GraphMemory}
 // Receipt bound256 plus the five additive option-word owners: Session,
@@ -31,26 +31,67 @@ impl Clone for Choice{fn clone(&self)->Self{Self(self.0.clone())}}
 impl Pending {
  pub fn read(data:&SaveData,plan:&RestorePlan)->Result<Option<Self>>{
   let Some(car)=&plan.car else{return Ok(None)};
-  let police=data.field_raw(&["car","type"])?.is_some_and(|v|serde_json::from_str::<String>(v.get()).is_ok_and(|v|v=="police"));
-  // Fixed bodies ignore variant text, including opaque JS code units.
-  // Only test the JSON tag here. Named bodies validate the value at lookup.
-  if !police && data.field_raw(&["car","variant"])?.is_some_and(|v| v.get().trim() != "null") {return Ok(None);}
   let kind=data.field_value(&["car","type"])?;
-  let class=match kind.as_ref().and_then(|v|v.as_str()){Some("police")=>FourWheelClass::Police,Some("hatch")=>FourWheelClass::Hatch,Some("sedan")=>FourWheelClass::Sedan,Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,Some("truck")=>FourWheelClass::Truck,Some("artic")=>FourWheelClass::Artic,Some("garbage")=>FourWheelClass::Garbage,_=>return Ok(None)};
+  let class = match kind.as_ref().and_then(|v| v.as_str()) {
+      Some("police") => FourWheelClass::Police,
+      Some("hatch") => FourWheelClass::Hatch,
+      Some("sedan") => FourWheelClass::Sedan,
+      Some("suv") => FourWheelClass::Suv,
+      Some("estate") => FourWheelClass::Estate,
+      Some("taxi") => FourWheelClass::Taxi,
+      Some("coupe") => FourWheelClass::Coupe,
+      Some("pickup") => FourWheelClass::Pickup,
+      Some("van") => FourWheelClass::Van,
+      Some("truck") => FourWheelClass::Truck,
+      Some("artic") => FourWheelClass::Artic,
+      Some("garbage") => FourWheelClass::Garbage,
+      _ => return Ok(None),
+  };
+  // save.ts checks the JSON tags before this point. Lone JS surrogates
+  // cannot match the catalogue, but must not poison a valid sibling paint.
+  let saved = data.field_raw(&["car","variant"])?.context("missing saved variant")?;
+  let model = if class.ordinary() {
+      serde_json::from_str::<String>(saved.get()).ok()
+          .and_then(|name| sop_core::vehicle::saved_model(class, &name))
+  } else { None };
+  let paint_raw = data.field_raw(&["car","paint"])?.context("missing saved paint")?;
+  let paint = match class {
+      FourWheelClass::Police => match serde_json::from_str::<String>(paint_raw.get()).ok() {
+          Some(v) if v.is_empty() || v == sop_core::police::Livery::City.paint() => v,
+          _ => sop_core::police::Livery::Silver.paint().to_owned(),
+      },
+      FourWheelClass::Garbage => "#e8701e".to_owned(),
+      FourWheelClass::Taxi => sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT.to_owned(),
+      _ => serde_json::from_str::<String>(paint_raw.get()).context("saved constructor paint is not UTF8")?,
+  };
+  // Already concrete profiles keep the existing strict restore path. Empty
+  // paint must use the original palette roll, even with a known named model.
+  if !paint.is_empty() && (model.is_some() ||
+      (class == FourWheelClass::Van && saved.get().trim() == "null")) {
+      return Ok(None);
+  }
   ensure!(data.field_raw(&["car","box"])?.is_none(),"saved constructor box is not prepared; original retained");
-  let paint=if class==FourWheelClass::Police{match data.field_raw(&["car","paint"])?.and_then(|r|serde_json::from_str::<String>(r.get()).ok()){
-    Some(v)if v.is_empty()=>v,
-    Some(v)if v==sop_core::police::Livery::City.paint()=>v,
-    _=>sop_core::police::Livery::Silver.paint().to_owned(),
-  }}else if class==FourWheelClass::Garbage{"#e8701e".to_owned()}else if class==FourWheelClass::Taxi{sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT.to_owned()}else{car.descriptor.as_ref().context("saved constructor descriptor is not UTF8")?.paint.clone()};
-  ensure!(super::cycle::supported_paint(&paint)||class==FourWheelClass::Police&&paint.is_empty(),"saved constructor paint is not prepared");
+  ensure!(paint.is_empty() || super::cycle::supported_paint(&paint),"saved constructor paint is not prepared");
   let dents=super::damage::read(data)?;ensure!(class==FourWheelClass::Police||!dents.ram(),"saved constructor ram is not prepared");
-  Ok(Some(Self{class,paint,damage:car.damage,dents}))
+  Ok(Some(Self{class,model,paint,damage:car.damage,dents}))
  }
  pub fn resolve(mut self,source:&Arc<SaveData>,target:[f64;2],heading:f64,random:&mut SessionRandom,budget:&GraphBudget)->Result<(super::four_wheel::Restored,Choice)>{
   let memory=budget.reserve_memory(CHOICE_BYTES)?;
-  let profile=if self.class==FourWheelClass::Police{{let (profile,livery)=sop_core::traffic::source_police_profile(Some(&self.paint),&mut||random.draw())?;self.paint=livery.paint().to_owned();profile}}else{sop_core::traffic::source_constructor_profile(self.class,&mut||random.draw())?.0};
-  let name=if self.class==FourWheelClass::Police||self.class.heavy_road(){""}else{profile.variant.as_ref().context("Source constructor did not choose a named variant")?.name.as_str()};
+  let profile = if self.class == FourWheelClass::Police {
+      let (profile, livery) = sop_core::traffic::source_police_profile(Some(&self.paint), &mut || random.draw())?;
+      self.paint = livery.paint().to_owned();
+      profile
+  } else {
+      let (chosen, paint) = sop_core::traffic::source_constructor_profile(self.class, &mut || random.draw())?;
+      if self.paint.is_empty() { self.paint = paint.to_owned(); }
+      match self.model {
+          Some(name) => sop_core::vehicle::profile(self.class, Some(name)).context("saved Source variant disappeared")?,
+          None => chosen,
+      }
+  };
+  let name = if self.class.ordinary() && self.class != FourWheelClass::Van {
+      profile.variant.as_ref().context("Source constructor did not choose a named variant")?.name.as_str()
+  } else { "" };
   ensure!(name.len()<=128,"Source constructor choice name bound");
   let receipt=Choice(Arc::new(Receipt{source:Arc::downgrade(source),class:self.class,name:name.to_owned(),paint:self.paint.clone(),_memory:memory}));
   let mut car=sop_core::driving::Car::from_profile(profile,target[0],target[1],heading).context("saved constructor pose")?;
@@ -64,7 +105,7 @@ impl Choice {
  pub const fn receipt_bytes()->usize{std::mem::size_of::<Receipt>()}
 
  pub fn owns(&self,data:&Arc<SaveData>)->bool{self.0.source.ptr_eq(&Arc::downgrade(data))}
- pub fn matches_descriptor(&self,data:&Arc<SaveData>,kind:&str,model:Option<&str>,paint:&str)->bool{self.owns(data)&&kind==self.0.class.body_key()&&model==(if self.0.class==FourWheelClass::Police||self.0.class.heavy_road(){None}else{Some(self.0.name.as_str())})&&paint==self.0.paint}
+ pub fn matches_descriptor(&self,data:&Arc<SaveData>,kind:&str,model:Option<&str>,paint:&str)->bool{self.owns(data)&&kind==self.0.class.body_key()&&model==(!self.0.name.is_empty()).then_some(self.0.name.as_str())&&paint==self.0.paint}
 }
 /// Merge only actual qualified car fields; imported opaque siblings survive the
 /// first capture. capture_new_vehicle still authenticates descriptor and damage.

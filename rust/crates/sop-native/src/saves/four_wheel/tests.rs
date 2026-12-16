@@ -211,8 +211,16 @@ fn unsupported_profiles_boxes_and_ground_refuse_without_rewriting_source() {
     let data = capture(&game(), None);
     let exact = persistence::encode(&data).unwrap();
     store.set_item(&persistence::key("auto"), &exact).unwrap();
+    for stale in ["unknown Sedan"] {
+        let changed = data.patched([SavePatch::set(&["car", "variant"], serde_json::json!(stale))]).unwrap();
+        let raw = persistence::encode(&changed).unwrap();
+        store.set_item("save:hand:1", &raw).unwrap();
+        let pending = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
+        assert!(pending.needs_constructor());
+        assert_eq!(store.get_item("save:hand:1").unwrap(), Some(raw));
+        assert_eq!(store.get_item("save:auto").unwrap().as_ref(), Some(&exact));
+    }
     for patch in [
-        SavePatch::set(&["car", "variant"],serde_json::json!("unknown Sedan")),
         SavePatch::set(&["car", "box"], serde_json::json!("#d70f64")),
         SavePatch::set(&["car", "ram"], serde_json::json!(true)),
         SavePatch::set(&["car", "paint"], serde_json::json!("red")),

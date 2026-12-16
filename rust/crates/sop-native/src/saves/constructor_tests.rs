@@ -79,11 +79,12 @@ struct Floor;
 impl Ground for Floor{fn height(&self,_:f64,_:f64)->f64{4.}fn solid(&self,_:f64,_:f64)->bool{false}}
 #[test]
 fn seven_source_null_choices_share_cursor_keep_selected_auto_and_capture_only_actual_name(){
+ for model in [serde_json::Value::Null, serde_json::json!("Schade|Retired|Former")] {
  for class in [FourWheelClass::Hatch,FourWheelClass::Sedan,FourWheelClass::Suv,FourWheelClass::Estate,FourWheelClass::Taxi,FourWheelClass::Coupe,FourWheelClass::Pickup]{
   let mut old=game();old.car.knock_dent(old.car.x+0.8,old.car.y+0.5,12.,None).unwrap();
   let data=Arc::new(capture(&old).patched([
    SavePatch::set(&["car","type"],serde_json::json!(class.body_key())),
-   SavePatch::set(&["car","variant"],serde_json::Value::Null),
+   SavePatch::set(&["car","variant"],model.clone()),
    SavePatch::from_raw(&["car","future"],r#"{"text":"\ud800","n":1e300}"#),
   ]).unwrap());
   let data=if class==FourWheelClass::Taxi{Arc::new(data.patched([SavePatch::from_raw(&["car","paint"],r#""\ud800""#)]).unwrap())}else{data};
@@ -110,6 +111,7 @@ fn seven_source_null_choices_share_cursor_keep_selected_auto_and_capture_only_ac
   assert_eq!(persistence::encode(&data).unwrap(),raw,"imported source document is immutable");
   assert_eq!(budget.usage().bytes,before,"successful capture drops the final choice credit");
  }
+ }
 }
 #[test]
 fn unresolved_choice_cannot_apply_or_forge_a_base_profile(){
@@ -120,4 +122,38 @@ fn unresolved_choice_cannot_apply_or_forge_a_base_profile(){
  let data=Arc::new(capture(&game()).patched([SavePatch::set(&["car","type"],serde_json::json!("suv")),SavePatch::set(&["car","variant"],serde_json::Value::Null)]).unwrap());
  let mut resume=restore::Resume::from_data(data,&index()).unwrap();resume.resolve_constructor(&mut candidate,&budget).unwrap();assert_eq!(budget.usage().bytes,CHOICE_BYTES);drop(resume);assert_eq!(budget.usage().bytes,0,"cancelled candidate releases the sole receipt");
  println!("constructor receipt: typed={}B +Arc={}B +bounded name/paint={}B +inline={}B, charged={}B; pending={}B vs restored={}B",Choice::receipt_bytes(),2*std::mem::size_of::<usize>(),128+7,INLINE_BYTES,CHOICE_BYTES,std::mem::size_of::<Pending>(),std::mem::size_of::<super::super::four_wheel::Restored>());
+}
+
+#[test]
+fn unavailable_model_text_and_empty_paint_follow_car_constructor_and_set_variant() {
+    let source = capture(&game());
+    let budget = GraphBudget::new(Default::default());
+    let exact = "Schade|Avanta|1.4 T";
+    for (class, variant, model) in [
+        (FourWheelClass::Sedan, r#""Schade|Avanta|1.4 T""#, Some(exact)),
+        (FourWheelClass::Sedan, r#""\ud800""#, None),
+        (FourWheelClass::Van, r#""ignored""#, None),
+        (FourWheelClass::Truck, r#""ignored""#, None),
+    ] {
+        let data = Arc::new(source.patched([
+            SavePatch::set(&["car","type"], serde_json::json!(class.body_key())),
+            SavePatch::from_raw(&["car","variant"], variant),
+            SavePatch::set(&["car","paint"], serde_json::json!("")),
+        ]).unwrap());
+        let raw = persistence::encode(&data).unwrap();
+        let mut candidate = SessionRandom::default();
+        let mut expected = candidate;
+        let (base, paint) = sop_core::traffic::source_constructor_profile(class, &mut || expected.draw()).unwrap();
+        let mut resume = restore::Resume::from_data(data.clone(), &index()).unwrap();
+        let target = resume.target;
+        resume.resolve_constructor(&mut candidate, &budget).unwrap();
+        assert_eq!(candidate.draw(), expected.draw());
+        let restored = load::prepare_owned_four_wheel(resume, Game::default(), progress(), target, &Floor).unwrap();
+        let actual = &restored.vehicle.car.four_wheel().unwrap().variant;
+        let name = model.or_else(|| base.variant.as_ref().map(|v| v.name.as_str()));
+        assert_eq!(actual.as_ref().map(|v| v.name.as_str()), name);
+        assert_eq!(restored.vehicle.paint, paint);
+        assert!(restored.prepared.constructor_choice.unwrap().matches_descriptor(&data, class.body_key(), name, paint));
+        assert_eq!(persistence::encode(&data).unwrap(), raw);
+    }
 }

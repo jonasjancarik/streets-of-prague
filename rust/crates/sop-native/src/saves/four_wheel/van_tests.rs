@@ -241,9 +241,16 @@ fn unsupported_van_names_schema_and_genuine_dents_never_rewrite_source_or_auto()
     let source = capture(&game(), None);
     let old_auto = persistence::encode(&source).unwrap();
     store.set_item("save:auto", &old_auto).unwrap();
+    for stale in ["Schade|Avanta|1.4 T","unknown"] {
+        let changed = source.patched([SavePatch::set(&["car", "variant"], serde_json::json!(stale))]).unwrap();
+        let raw = persistence::encode(&changed).unwrap();
+        store.set_item("save:hand:1", &raw).unwrap();
+        let pending = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
+        assert!(pending.needs_constructor());
+        assert_eq!(store.get_item("save:hand:1").unwrap(), Some(raw));
+        assert_eq!(store.get_item("save:auto").unwrap().as_ref(), Some(&old_auto));
+    }
     for patch in [
-        SavePatch::set(&["car", "variant"], json!("Schade|Avanta|1.4 T")),
-        SavePatch::set(&["car", "variant"], json!("unknown")),
         SavePatch::set(&["car", "type"], json!("unknown")),
         SavePatch::set(&["car", "box"], json!("#d70f64")),
         SavePatch::set(&["car", "ram"], json!(true)),

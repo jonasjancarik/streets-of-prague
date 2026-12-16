@@ -212,6 +212,15 @@ include!("vehicle_profiles.rs");
 include!("vehicle_bus_profiles.rs");
 include!("vehicle_service_profiles.rs");
 include!("vehicle_heavy_profiles.rs");
+/// Source Car.setVariant only overrides the fresh constructor when an
+/// exact name exists for this type. Never retain an arbitrary saved string.
+pub fn saved_model(class: FourWheelClass, requested: &str) -> Option<&'static str> {
+    CATALOG.iter()
+        .filter(|r| r.class == class && r.body_style == BodyStyle::Default)
+        .filter_map(|r| r.variant.map(|v| v.1))
+        .find(|&name| name == requested)
+}
+
 /// Source identity uses Car.setVariant's exact make|model|engine string. None
 /// selects the base TYPES record, not a random traffic/refit distribution.
 pub fn profile(class: FourWheelClass, variant: Option<&str>) -> Option<Profile> {

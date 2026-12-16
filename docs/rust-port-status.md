@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R820 Restore saved cars through the Source model fallback (16 Dec 2026)
+
+Integrated car.ts constructor then setVariant semantics for stale or unmatched model names, including opaque JS text, fixed vans and heavy bodies. Empty paint uses the actual palette roll. Known models keep their exact catalogue identity. The strict profile lookup and fitting checks remain. Updated formerly stricter slot tests to check deferred construction and unchanged source/auto. Added cursor, first recapture and sibling preservation cases. Recheck all affected restore receipts, including stale variants and alternate paints.
+
 ## R819 Refresh motion preferences on Windows and older Linux desktops (16 Dec 2026)
 
 Integrated WM_SETTINGCHANGE in the existing native subclass. The host coalesces updates before reading SPI. Linux adds strict legacy portal variant decoding and KDE-only kreadconfig6/5 fallback following KDE xdg-desktop-portal-kde SettingsPortal::readReducedMotion. The two-second deadline and unknown state remain. Test code covers both encodings and invalid preferences. Check live changes, desktop isolation and startup on each platform.

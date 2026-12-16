@@ -175,7 +175,12 @@ fn refusals(class: FourWheelClass, _id: &str, first: &str) {
             .unwrap();
         let raw = persistence::encode(&data).unwrap();
         store.set_item("save:hand:1", &raw).unwrap();
-        assert!(load::read(&root, "hand:1", &index(), "#a03f3f").is_err());
+        // Unknown catalogue entries cannot instantiate a made-up profile.
+        // Source keeps its seeded constructor, so application needs its receipt.
+        let pending = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
+        assert!(pending.needs_constructor());
+        let target = pending.target;
+        assert!(load::prepare_owned_four_wheel(pending, Game::default(), progress(), target, &Floor).is_err());
         assert_eq!(
             store.get_item("save:hand:1").unwrap().as_deref(),
             Some(raw.as_str())
