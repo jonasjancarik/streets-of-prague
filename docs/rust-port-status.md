@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R877 Stream surveyed transmission towers and clipped power lines (16 Dec 2026)
+
+Integrated map/powerGrid.ts into the shared map index and native streamed worker. Optional matching area/build power.json supplies tapered lattice legs on local slopes, arms, insulators and three sagging strands clipped against original tower references. Map retained bytes and staged picture allocations are charged. Opaque receiving geometry has no sun casting, roof or physical authority. Native --nopower skips the layer. The local praha-lattice_now sample advertises power, ordinary praha_now does not. Strict native and shared wasm plus native/world/render test compilation passed including a new seam and slope test. Runtime, readability, seams, replacement and cancellation unverified.
+
 ## R876 Preserve weather cover across cropped survey edges (16 Dec 2026)
 
 Native rain and snow cover now tracks actual sample indices and covered neighbours including clipped tiles whose centres are outside the map. Only off-map texture samples use Source terrainAt zero. In-map missing owners still hold. Passage audio side probes beyond coverage use Source rooftopAt negative infinity. Added edge and signed-grid test. Native strict and test compilation passed with inherited test warnings. Recheck edge storms, replacement and passage shelter.

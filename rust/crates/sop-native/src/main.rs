@@ -688,6 +688,9 @@ struct Options {
     /// Also try Prague station tracks after accepting its bridge survey.
     #[arg(long)]
     stationtracks: bool,
+    /// Hide surveyed transmission lines on maps that provide power.json.
+    #[arg(long)]
+    nopower: bool,
     /// Source start/continue/new-game screen: `auto` shows it on ordinary
     /// interactive launches (not scripted/test API/capture/benchmark/--resume);
     /// `on` opts a scenario in to the same keys; `off` keeps the direct start.
@@ -14102,6 +14105,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let mute = options.mute;
     let streamed = options.stream;
     let preview = native_bridge_preview::Request {
+        power: !options.nopower && streamed,
         bridges: options.bridgesurfaces && streamed,
         station: options.stationtracks && streamed,
     };

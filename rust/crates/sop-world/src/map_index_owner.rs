@@ -14,6 +14,9 @@ impl MapIndex {
         };
         add(self.area.capacity())?;
         add(self.built.capacity())?;
+        if let Some(grid) = &self.transmission {
+            add(grid.retained_bytes() + 2 * size_of::<usize>())?;
+        }
         if let Some(preview) = &self.bridge_preview {
             add(preview.retained_bytes() + 2 * size_of::<usize>())?;
         }

@@ -1154,6 +1154,26 @@ impl World {
                 physics::append(&mut world.mesh, g.kerb, captured,render_profile)?;
             }
         }
+        // Transmission belongs to the streamed picture only. Never feed these
+        // triangles to Rapier, roof queries, parking or the standing post bank.
+        if !perimeter && pavement_budget.is_some()
+            && let Some(grid) = world.index.transmission.as_ref()
+            && render_parts.as_ref().is_none_or(|parts| !parts.is_support_only())
+        {
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);
+            let available=scope.limit.checked_sub(scope.held()?).context("transmission worker overlap")?;
+            let tile=&world.tiles[0].metadata;
+            let lines=grid.prepare(crate::streaming::TileId(tile.i,tile.j),world.index.reference(),
+                |x,y|world.ground(x,y),available,||source_cancel.is_some_and(|f|f()))?;
+            if !lines.vertices.is_empty() {
+                if let Some(parts)=render_parts.as_deref_mut() {
+                    let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);
+                    parts.stage(lines,scope,render_profile,source_cancel)?;
+                } else {
+                    crate::utility_covers::append_prepaid(&mut world.mesh,lines,available)?;
+                }
+            }
+        }
         // Sports lines share Source ground/step finish; their visible paint
         // never emits collision triangles or changes the walking raster.
         let sports_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});

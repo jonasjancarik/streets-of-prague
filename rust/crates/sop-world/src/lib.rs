@@ -166,6 +166,10 @@ pub struct TerrainMetadata {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct MapIndex {
+    #[serde(default)]
+    pub power: bool,
+    #[serde(skip)]
+    pub(crate) transmission: Option<std::sync::Arc<transmission::Grid>>,
     #[serde(skip)]
     pub bridge_preview:Option<std::sync::Arc<bridge_preview::Preview>>,
     #[serde(skip)]
@@ -195,10 +199,17 @@ pub struct TinMetadata {
     pub format: u32,
     pub tiles: Vec<String>,
 }
+mod transmission;
 impl MapIndex {
     pub fn is_source_anywhere(&self)->bool{self.format==2&&self.area=="anywhere"&&self.built.is_empty()&&self.terrain.unit==0.1&&self.cols==0&&self.rows==0&&self.tiles.is_empty()&&self.size==[0.,0.]&&self.origin==[0.,0.]&&self.tile==250.&&self.terrain.n==63&&(self.terrain.step-250./62.).abs()<1e-12&&self.ipr_ref==Some(180.)&&self.bbox_wgs84.is_some_and(|b|(b[2]-b[0]-0.001).abs()<1e-9&&(b[3]-b[1]-0.001).abs()<1e-9)&&!self.gzip&&self.tin.is_none()&&self.terrain.structures.as_ref().is_none_or(Vec::is_empty)}
     pub async fn fetch(source:&impl AssetSource)->Result<Self>{
+        Self::fetch_survey(source, true).await
+    }
+    pub async fn fetch_survey(source: &impl AssetSource, power: bool) -> Result<Self> {
         let raw=source.read("index.json").await?;let mut index=Self::decode(&raw)?;
+        if power && index.power {
+            index.transmission = transmission::fetch(source, &index).await.map(std::sync::Arc::new);
+        }
         if let Some(country)=source.countryside(){country.check_index(&raw,&index)?;index.countryside=Some(country);}
         Ok(index)
     }

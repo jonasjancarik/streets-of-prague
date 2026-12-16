@@ -10,6 +10,7 @@ use std::{sync::Arc, time::Instant};
 
 #[derive(Clone, Copy)]
 pub(super) struct Request {
+    pub power: bool,
     pub bridges: bool,
     pub station: bool,
 }
@@ -17,9 +18,9 @@ pub(super) struct Request {
 impl Request {
     pub(super) async fn index(self, data: &TrackedAssets, capped: bool) -> Result<Arc<MapIndex>> {
         let mut index = if capped {
-            MapIndex::fetch(&crate::native_physics_io::Capped(data)).await?
+            MapIndex::fetch_survey(&crate::native_physics_io::Capped(data), self.power).await?
         } else {
-            MapIndex::fetch(data).await?
+            MapIndex::fetch_survey(data, self.power).await?
         };
         index.bridge_preview = self
             .resolve(&index, |path| async move {
@@ -99,6 +100,7 @@ mod tests {
             let actual = rt.block_on(
                 Request {
                     bridges,
+                    power: true,
                     station: tracks,
                 }
                 .resolve(&index, |path| {
