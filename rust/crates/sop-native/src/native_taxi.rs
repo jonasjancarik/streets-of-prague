@@ -83,10 +83,11 @@ impl Notice {
         let (en, cz) = match self {
             Self::None => return,
             Self::Need(minimum) => {
+                let fare = sop_core::money::kc(f64::from(minimum), cs);
                 if cs {
-                    let _ = write!(row, "Na taxi potřebuješ aspoň {minimum} Kč");
+                    let _ = write!(row, "Nemáš dost peněz na taxi (od {fare})");
                 } else {
-                    let _ = write!(row, "Need {minimum} Kč for a taxi");
+                    let _ = write!(row, "Not enough money for a taxi (from {fare})");
                 }
                 return;
             }
@@ -95,24 +96,24 @@ impl Notice {
                 "Tady nemá taxi kde zastavit",
             ),
             Self::Busy => (
-                "No taxi free nearby. Try again shortly",
-                "Poblíž není volné taxi. Zkus to za chvíli",
+                "No taxi free nearby. Try again in a moment",
+                "Poblíž není žádné volné taxi. Zkus to za chvíli",
             ),
             Self::NoPassing => (
-                "No passing taxi. Try Zipp or Hopla",
-                "Žádné taxi nejede kolem. Zkus Zipp nebo Hopla",
+                "No free taxi passing by. Wait for one, or order one through an app",
+                "Žádné volné taxi tudy nejede. Počkej na nějaké, nebo si ho objednej v aplikaci",
             ),
             Self::NoRoute => ("No taxi route available", "Taxi nemůže najít cestu"),
             Self::Cancelled => ("Taxi cancelled", "Taxi zrušeno"),
             Self::Crash => (
-                "Taxi crashed. Ride was free",
-                "Taxi mělo nehodu. Jízda byla zdarma",
+                "The taxi crashed. You got out. The ride was free",
+                "Taxi havarovalo a musíš vystoupit. Jízda je zdarma",
             ),
-            Self::Accident => ("Your taxi had an accident", "Tvoje taxi cestou mělo nehodu"),
-            Self::Broke => ("Money ran out", "Došly ti peníze"),
-            Self::Timeout => ("Taxi gave up waiting", "Taxi čekání vzdalo a odjelo"),
+            Self::Accident => ("Your taxi had an accident on the way", "Tvoje taxi cestou mělo nehodu"),
+            Self::Broke => ("Your money ran out, so the driver let you out", "Došly ti peníze, tak tě řidič vysadil"),
+            Self::Timeout => ("The taxi gave up waiting and drove off", "Taxi čekání vzdalo a odjelo"),
             Self::Away => (
-                "You walked away from your taxi",
+                "You walked away from your taxi, so it left",
                 "Jsi moc daleko, taxi ti odjelo",
             ),
             Self::Arrived => ("Arrived", "Jsi v cíli"),
@@ -1151,6 +1152,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn terminal_notices_fit_one_status_row_and_keep_the_recovery_action() {
+        for cs in [false, true] {
+            for note in [Notice::Need(45), Notice::NoStreet, Notice::Busy, Notice::NoPassing,
+                Notice::NoRoute, Notice::Cancelled, Notice::Crash, Notice::Accident,
+                Notice::Broke, Notice::Timeout, Notice::Away] {
+                let mut row = String::new();
+                note.write(&mut row, None, cs);
+                assert!(!row.is_empty() && row.chars().count() <= 128);
+                assert!(!row.contains("  "), "reader treats double spaces as ETA boundaries");
+                if matches!(note, Notice::NoPassing) {
+                    assert!(row.contains(if cs { "v aplikaci" } else { "through an app" }));
+                }
+            }
+        }
+    }
     #[test]
     fn closing_a_booking_keeps_the_beacon_phase_and_separates_notes_from_fares() {
         let mut state=State { phase:Phase::Riding,marker_clock:4.25,scale:6.,metres:250.,..Default::default() };

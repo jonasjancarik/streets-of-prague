@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R841 Restore bilingual taxi cancellation and recovery notices (16 Dec 2026)
+
+The live taxi status and spoken panel now use Source English and Czech reasons for shortages, no nearby driver, a missed pickup, crash and exhausted funds. Uses shared currency formatting. Added row and ETA delimiter assertions. Native strict and test compilation passed. Retest compact layouts, speech, fare ordering and notice expiry.
+
 ## R840 Capture the walker when a controlled vehicle has burnt (16 Dec 2026)
 
 Source capture now selects the walker pose and null car when a burnt vehicle still holds its driving lease. Avoids model and radio adoption for this snapshot, leaves physical authority unchanged and retains healthy vehicle admission. Native strict and test compilation passed including a baseline-to-null capture regression. Retest manual, hidden and exit saves at vehicle destruction and subsequent resume.
