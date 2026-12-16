@@ -469,8 +469,11 @@ fn actual_home_two_page_cleanup_keeps_canonical_southern_flight_source(){
 fn sealed_cook_keeps_separate_construction_credit_until_publication() {
     let (mut state, cache, game, world) = setup();
     state.refresh_demands(pose(&game, &world)).unwrap();
+    let visual = cache.reserve_temporary_cpu(16*1024*1024).unwrap();
     let before = cache.counts().cpu_bytes;
-    let work = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.plan(&cache, 2).unwrap().is_none());
+    let work = state.plan(&cache, 1).unwrap().unwrap();
+    assert!(state.plan(&cache, 1).unwrap().is_none());
     let pending = state.pending.as_ref().unwrap();
     let expected =
         pending.source_bytes + pending.conversion_bytes + CookLimits::default().reservation_bytes;
@@ -488,6 +491,8 @@ fn sealed_cook_keeps_separate_construction_credit_until_publication() {
     );
     assert!(state.complete(&cache, done).unwrap());
     assert_eq!(cache.counts().cpu_bytes, before);
+    drop(visual);
+    assert_eq!(cache.counts().cpu_bytes, before-16*1024*1024);
     assert_eq!(game.elapsed, 0.);
 }
 #[test]

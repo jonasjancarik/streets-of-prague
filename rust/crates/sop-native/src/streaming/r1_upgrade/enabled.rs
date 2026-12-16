@@ -251,6 +251,14 @@ impl State {
     fn preempt_for_required_cpu(&self,needed:bool)->bool{
         needed&&self.joined_optional_candidate()
     }
+    // A render-only replacement cannot publish a Scene chunk. Check the
+    // current footprint too, in case this ticket became required mid-decode.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn separate_from_cook(&self, physics:&Physics)->bool {
+        self.pending.as_ref().is_some_and(|p|
+            source_priority::optional_source(p.key.scene,p.key.capture)
+            && !p.scene_expected && !physics.capture_required(p.key.replacement.old().tile))
+    }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
     }

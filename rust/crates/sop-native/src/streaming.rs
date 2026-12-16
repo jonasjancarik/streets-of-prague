@@ -1649,10 +1649,19 @@ impl Streaming {
             let other=self.cache.counts().pending_jobs+self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
             #[cfg(feature="rapier-physics")]
             let work = {
-                let available = other < 2 && !self.r1_worker_lent()
-                    && self.worker_pool.optional_jobs() == 0 && !self.upgrades.active()
-                    && self.physics_jobs.is_empty();
-                p.plan_stream_cook(&self.cache, available, self.worker_pool.credit())?
+                let available = other < self.cache.job_limit().min(2) && !self.r1_worker_lent()
+                    && self.worker_pool.optional_jobs() == 0 && self.physics_jobs.is_empty();
+                let beside_visual = available && self.upgrades.separate_from_cook(p)
+                    && worker_pool::companion_cook(&self.cache,self.memory.collision_cpu_target(),other);
+                // Keep the replacement's worker loan exclusive even while
+                // its CPU task is finished and the upload is still pending.
+                if beside_visual {
+                    let work=p.plan_stream_cook(&self.cache,true,None)?;
+                    if work.is_some(){self.source.trace.span("r1_cook_beside_visual",Instant::now(),None);}
+                    work
+                } else {
+                    p.plan_stream_cook(&self.cache,available && !self.upgrades.active(),self.worker_pool.credit())?
+                }
             };
             #[cfg(not(feature="rapier-physics"))]
             let work=p.plan(&self.cache,other)?;

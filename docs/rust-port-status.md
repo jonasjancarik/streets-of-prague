@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R751 Allow required collision cooking alongside an unrelated visual replacement (16 Dec 2026)
+
+At the first R744 Auto observation the required 51_58 was absent from installed support while a render-only replacement of 55_57 held one cache job. The scheduler excluded even independent resident cooks until that replacement retired. Allow the second job only beside non-capturing, non-Scene work outside current required support. Use a fresh source, conversion and construction pin. Require room for a maximum cook under the current CPU target and an additional full worker under the hard limit. No priority, ticket, publication or physics checks bypassed.
+
+Strict native and 35 worker, priority and collision tests passed after fixing an invalid two-job, one-tile test fixture. Includes both observed High/Auto margins, pressure, second-slot refusal, cancellation and stale ownership. Compare r1_cook_beside_visual and first solve interval on the next matched candidate. The overlap opportunity alone does not establish a timing gain.
+
 ## R750 Prepare and render the five optional station ground layers (16 Dec 2026)
 
 Native ground now consumes supplied station metadata for ballast, sleepers, steel, laid concrete platforms and edge strips before grooved tram rails. Share the elevated railway strip generator and ordinary terrain drape with the existing land allocation, cancellation and work bounds.

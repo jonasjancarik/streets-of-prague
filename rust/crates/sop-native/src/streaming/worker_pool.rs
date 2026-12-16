@@ -49,6 +49,18 @@ pub(crate) fn fund_lookahead<T>(
     true
 }
 
+/// A replacement already holds one cache job. A required cook can own
+/// the second, with a fresh pin no larger than PHYSICS_BYTES. Keep a
+/// further full worker below the hard limit for publication. The cook
+/// itself must fit the current preset target, which is zero under pressure.
+#[cfg(feature="rapier-physics")]
+pub(super) fn companion_cook<T>(cache:&Cache<T>, target:usize, other:usize)->bool{
+    let used=cache.cpu_limit().saturating_sub(cache.cpu_headroom());
+    other==1 && cache.job_limit()>=2 && cache.counts().pending_jobs==1
+        && cache.cpu_headroom()>=2*PHYSICS_BYTES
+        && used.saturating_add(PHYSICS_BYTES)<=target
+}
+
 /// A second ordinary cook owns its entire reservation. Keep two maximum
 /// recipes free for publication overlap and the next required physics job.
 pub(crate) fn reserve_companion<T>(
@@ -402,6 +414,38 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn visual_replacement_cook_preserves_a_worker_and_real_job_ceiling() {
+        let cap = PHYSICS_BYTES * 3 + 32;
+        for jobs in [1,2] {
+            let mut cache = Cache::new(Budget {tiles:2,jobs,cpu_bytes:cap,gpu_bytes:1}).unwrap();
+            cache.reconcile([Demand {tile:TileId(55,57),priority:0,required:true,cpu_required:false,gpu_requested:true}]).unwrap();
+            let old=cache.requests()[0];
+            assert!(cache.finish(old,Ok(((),32))));
+            assert!(cache.coarse_ready(old,0));
+            let replacement=cache.begin_replacement(old,0).unwrap();
+            let visual=cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
+            assert_eq!(companion_cook(&cache,cap,1),jobs==2);
+            assert!(!companion_cook(&cache,cap,2));
+            assert!(!companion_cook(&cache,0,1));
+            let exact = cap - PHYSICS_BYTES;
+            assert_eq!(companion_cook(&cache,exact,1),jobs==2);
+            assert!(!companion_cook(&cache,exact-1,1));
+            // R744 first completed observations had 698.5 and 767.2 MB
+            // under the preset target, with over 5 GB of hard headroom.
+            for margin in [698_503_568,767_155_819] {
+                assert_eq!(companion_cook(&cache,32+PHYSICS_BYTES+margin,1),jobs==2);
+            }
+            let pin=cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
+            assert_eq!(cache.cpu_headroom(),PHYSICS_BYTES);
+            assert!(!companion_cook(&cache,cap,1));
+            cache.cancel_replacement(&replacement);
+            drop(visual);
+            assert_eq!(cache.counts().cpu_bytes,32+pin.bytes());
+            assert!(!companion_cook(&cache,cap,1));
+        }
+    }
     #[test]
     fn companion_needs_two_full_independent_loans_and_preserves_physics_overlap() {
         use sop_world::tile_job::physics_budget::WorkerBudget::*;
