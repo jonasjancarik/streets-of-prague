@@ -1972,7 +1972,7 @@ impl Renderer {
         stats.upload_bytes+=river_upload.0;stats.upload_calls+=river_upload.1;
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let Some(input)=packet.street_vegetation{self.upload_street_vegetation_frame(input)?;stats.upload_bytes+=48;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=144;stats.upload_calls+=1;}
         let mut volume_upload=(0u64,0u64);
         if let Some(input)=packet.precipitation.and_then(|p|p.volume){
             ensure!(target.local_mist_depth.is_some(),"mist sampled-depth target unavailable");

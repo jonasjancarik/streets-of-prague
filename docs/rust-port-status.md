@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R716 Restore soft contact shading around buildings and courtyards (16 Dec 2026)
+
+Draw the 1.8 m ground.ts shade on the actual standing building rings, including reversed courtyards. Retire ground preparation indices first, drape bounded groups using the existing terrain cuts and bill compact indexed pages. Native uses the land overlay with soft.ts squared alpha, exposure and cutaway. No additional pipeline or physical layer.
+
+Seven captured Prague tiles produced 82,867 shade triangles in 1,912,468 GPU bytes. Four world cases, four actual packet tests and four shader checks passed. Initial wrong exposure owner failed compilation and was fixed to read the current scene packet. Both strict checks passed. Need Eye, overhead, device recovery and matched timing. The separate Újezd work failure stays open.
+
 ## R715 Restore Source crossing footprints and separate deck approaches (16 Dec 2026)
 
 Port regression in ground decoration. tiles.ts supplies the tile's own grounded buildings to ground.ts through tileWorker, while native tactile paving used the IPR, neighbouring and landmark outlines intended for other callers. Share the actual bounded polygon test with inferred stairs, include parking and tram beds only for tactile pavement and apply the same ground span filter as road paint. No physical or traffic changes.

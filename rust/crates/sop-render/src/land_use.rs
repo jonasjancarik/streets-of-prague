@@ -110,8 +110,9 @@ pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_p
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
-pub const FUNICULAR_CPU_BYTES:usize=2*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>());
-pub const FUNICULAR_GPU_ALLOWANCE_BYTES:usize=3*32;
+const LATE_COUNT:usize=sop_world::land_use::SPECS.len()-sop_world::land_use::EARLY_LAYERS;
+pub const LATE_LAYERS_CPU_BYTES:usize=2*LATE_COUNT*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>());
+pub const LATE_LAYERS_GPU_ALLOWANCE_BYTES:usize=3*32*LATE_COUNT;
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
@@ -131,7 +132,10 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
+    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure:f32) {
+        // Reserved component of the flower season vector. soft.ts uses
+        // the current grade exposure before blending ground shade.
+        input.values[7][3]=exposure;
         q.write_buffer(&self.season, 0, bytemuck::cast_slice(&input.values));
     }
     pub(crate) fn bind_base<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, double: bool) {
@@ -151,8 +155,7 @@ impl Ready {
     ) {
         use sop_world::land_use::{EARLY_LAYERS,SPECS};
         let layers = if let Some((ground,mirror))=late {
-            // The late concrete bed is last in the sorted bank. Don't
-            // change any bindings on ordinary city streets.
+            // Last in the sorted bank. Leave bindings intact if neither late layer is present.
             if !pages.values().any(|page|page.renderable() && page.land.last().is_some_and(|p|usize::from(p.layer)>=EARLY_LAYERS)){return;}
             p.set_bind_group(2,ground,&[]);
             stats.ground_mirror_binds+=u64::from(mirror);
@@ -183,6 +186,9 @@ impl Ready {
                     if layer==sop_world::land_use::FUNICULAR{
                         stats.funicular_bed_draws+=1;
                         stats.funicular_bed_triangles+=u64::from(c.count)/3;
+                    }else if layer==sop_world::land_use::WALL_SHADE{
+                        stats.wall_shade_draws+=1;
+                        stats.wall_shade_triangles+=u64::from(c.count)/3;
                     }
                     stats.land_use_draws += 1;
                     stats.triangles += u64::from(c.count) / 3;

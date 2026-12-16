@@ -5,6 +5,8 @@ use crate::{
     streaming::TileId,
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(not(target_arch="wasm32"))]
+mod shade;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,
@@ -105,11 +107,15 @@ pub const SPECS: &[Spec] = &[
     spec!("pitch_turf", 7, [63, 138, 69], 4),
     #[cfg(not(target_arch="wasm32"))]
     spec!("funicular", 9, [110, 106, 98], 0),
+    #[cfg(not(target_arch="wasm32"))]
+    Spec{name:"wall_shade",pattern:255,rgb:[0;3],alpha:0.5,season:0},
 ];
-// The last concrete layer is submitted after the grooved rails.
-pub const EARLY_LAYERS:usize=SPECS.len()-cfg!(not(target_arch="wasm32")) as usize;
+// The concrete bed and wall contact shade follow the grooved rails.
+pub const EARLY_LAYERS:usize=SPECS.len()-2*cfg!(not(target_arch="wasm32")) as usize;
 #[cfg(not(target_arch="wasm32"))]
 pub const FUNICULAR:usize=EARLY_LAYERS;
+#[cfg(not(target_arch="wasm32"))]
+pub const WALL_SHADE:usize=FUNICULAR+1;
 /// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
 pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
  let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
@@ -552,13 +558,20 @@ pub fn prepare(
     if let Some(output)=funicular_bed(world,&mut meter,fixed+prepared.heap_bytes())? {
         finish_layer(output,FUNICULAR,tile.r#box,&mut prepared,&mut meter,fixed)?;
     }
+    prepared.parts.sort_unstable_by_key(|p|p.layer);
+    #[cfg(not(target_arch="wasm32"))]
+    {
+        drop(indices);
+        drop(meshes);
+        drop(policies);
+        shade::walls(world,&mut prepared,&mut meter)?;
+    }
     meter.stats.parts = prepared.parts.len();
     meter.stats.bytes = prepared.heap_bytes();
     ensure!(
         meter.stats.bytes <= meter.retained,
         "land remaining packet budget"
     );
-    prepared.parts.sort_unstable_by_key(|p|p.layer);
     prepared.stats = meter.stats;
     Ok(prepared)
 }

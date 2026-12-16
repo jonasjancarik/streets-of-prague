@@ -406,6 +406,17 @@ fn actual_source_zebra_building_visibility()->Result<()>{
             .with_land_use_request(crate::land_use::Request::Requested)
             .build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?;
         assert!(tile.physics.as_ref().is_ok_and(|p|p.is_some()));
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            let bank=tile.land_use.as_ref().map_err(|e|anyhow::anyhow!("{id:?} {e}"))?.as_ref().unwrap();
+            let shade=bank.parts.iter().filter(|p|usize::from(p.layer)==crate::land_use::WALL_SHADE);
+            let faces=shade.clone().map(|p|p.indices.len()/3).sum::<usize>();
+            let vertices=shade.clone().flat_map(|p|&p.vertices);
+            eprintln!("{id:?} wall shade faces={faces} bytes={} work={} peak={}",shade.map(|p|p.gpu_bytes()).sum::<usize>(),bank.stats.work,bank.stats.preparation_peak);
+            assert!(faces>0 && vertices.clone().any(|v|v.lay==0.) && vertices.clone().any(|v|v.lay==1.));
+            assert!(vertices.clone().all(|v|v.lay.is_finite()&&(-1e-5..=1.00001).contains(&v.lay)));
+            assert!(bank.parts.windows(2).all(|p|p[0].layer<=p[1].layer));
+        }
         let s=tile.world.road_markings;
         let drawn=tile.chunks.iter().filter(|c|matches!(c.material,crate::MaterialFamily::TactileStuds|crate::MaterialFamily::TactileRibs)).map(|c|c.indices.len()/3).sum::<usize>();
         let counts=[s.bars,s.ends,s.studs,s.ribs];

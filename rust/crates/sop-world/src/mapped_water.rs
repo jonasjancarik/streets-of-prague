@@ -223,7 +223,7 @@ fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Resu
 }
 // ground.ts finish() is shared by ordinary strips on dry ground and the
 // mapped shore. Only actual water surfaces use the afloat branch.
-fn drape(
+pub(crate) fn drape(
     mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,
     limits:g::Limits,cancel:&dyn Fn()->bool,
 )->Result<g::Arrays>{
