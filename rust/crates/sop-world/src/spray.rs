@@ -76,6 +76,7 @@ fn fresh_ring() -> u64 {
 pub struct State<K> {
     ring: u64,
     pub drops: Vec<Drop>,
+    keys: Vec<K>,
     owed: Vec<(K, f64)>,
     capacity: usize,
     rng: u32,
@@ -85,7 +86,16 @@ pub struct State<K> {
     pub emitted: u64,
     pub sequence: u64,
 }
-impl<K: Copy + Eq> State<K> {
+impl<K: Copy + Ord> State<K> {
+    pub const OWNER_BYTES: usize = std::mem::size_of::<(K, f64)>() + std::mem::size_of::<K>();
+
+    fn key_buffer(capacity: usize) -> Result<Vec<K>> {
+        let mut keys = Vec::new();
+        keys.try_reserve_exact(capacity)?;
+        ensure!(keys.capacity() == capacity, "Source spray exact validation capacity");
+        Ok(keys)
+    }
+
     pub fn new(capacity: usize, seed: u32) -> Result<Self> {
         ensure!(
             capacity > 0 && capacity <= LOGICAL_WORK_LIMIT,
@@ -110,6 +120,7 @@ impl<K: Copy + Eq> State<K> {
         Ok(Self {
             ring: fresh_ring(),
             drops,
+            keys: Self::key_buffer(capacity)?,
             owed,
             capacity,
             rng: seed.max(1),
@@ -127,7 +138,7 @@ impl<K: Copy + Eq> State<K> {
     pub fn grow_capacity(&mut self,capacity:usize)->Result<()>{
         ensure!(capacity>=self.capacity&&capacity<=LOGICAL_WORK_LIMIT,"Source spray census work bound");
         if capacity==self.capacity{return Ok(());}
-        let mut owed=Vec::new();owed.try_reserve_exact(capacity)?;ensure!(owed.capacity()==capacity,"Source spray exact grown owners");owed.extend_from_slice(&self.owed);self.owed=owed;self.capacity=capacity;Ok(())
+        let mut owed=Vec::new();owed.try_reserve_exact(capacity)?;ensure!(owed.capacity()==capacity,"Source spray exact grown owners");owed.extend_from_slice(&self.owed);self.keys=Self::key_buffer(capacity)?;self.owed=owed;self.capacity=capacity;Ok(())
     }
     pub fn reset(&mut self, time: f64) {
         self.ring = fresh_ring();
@@ -169,7 +180,7 @@ impl<K: Copy + Eq> State<K> {
     pub fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.drops.capacity() * DROP_BYTES
-            + self.owed.capacity() * std::mem::size_of::<(K, f64)>()
+            + self.owed.capacity() * Self::OWNER_BYTES
     }
     pub fn hash(&self) -> u64 {
         bytemuck::cast_slice::<Drop, u8>(&self.drops)
@@ -207,10 +218,13 @@ impl<K: Copy + Eq> State<K> {
             "Source spray time/wet/car envelope"
         );
         // Validate the WHOLE candidate before changing the retained ring or RNG.
-        for (i, c) in cars.iter().enumerate() {
+        self.keys.clear();
+        self.keys.extend(cars.iter().map(|c| c.key));
+        self.keys.sort_unstable();
+        ensure!(self.keys.windows(2).all(|p| p[0] != p[1]), "Source spray real unique emitter");
+        for c in cars {
             ensure!(
-                cars[..i].iter().all(|a| a.key != c.key)
-                    && c.point
+                c.point
                         .into_iter()
                         .chain(c.velocity)
                         .chain(c.dimensions)
@@ -224,9 +238,9 @@ impl<K: Copy + Eq> State<K> {
         let new = cars
             .iter()
             .filter(|c| {
-                !self.owed.iter().any(|(k, _)| *k == c.key)
-                    && !c.bike
+                !c.bike
                     && c.velocity[0].hypot(c.velocity[1]) >= 4.
+                    && self.owed.binary_search_by_key(&c.key, |p| p.0).is_err()
             })
             .count();
         ensure!(
@@ -238,13 +252,15 @@ impl<K: Copy + Eq> State<K> {
         if dt <= 0. || wet <= 0.05 {
             return Ok(());
         }
+        // Each key occurs once. Only the pre-picture prefix can contain it.
+        let retained = self.owed.len();
         let mut thrown = 0usize;
         for c in cars {
             let speed = c.velocity[0].hypot(c.velocity[1]);
             if speed < 4. || c.bike {
                 continue;
             }
-            let ix = if let Some(i) = self.owed.iter().position(|(k, _)| *k == c.key) {
+            let ix = if let Ok(i) = self.owed[..retained].binary_search_by_key(&c.key, |p| p.0) {
                 i
             } else {
                 self.owed.push((c.key, 0.));
@@ -288,6 +304,9 @@ impl<K: Copy + Eq> State<K> {
                 thrown += 1;
             }
             self.owed[ix].1 = if owe < 1. { owe } else { 1. };
+        }
+        if new > 0 {
+            self.owed.sort_unstable_by_key(|p| p.0);
         }
         if thrown > 0 {
             self.last = now;
@@ -362,6 +381,27 @@ mod tests {
         assert_eq!(ring.live(), 1);
         ring.update(LIFE, 0., 0., &[]).unwrap();
         assert_eq!(ring.live(), 0);
+    }
+
+    #[test]
+    fn interleaved_keys_preserve_draw_order_and_reject_duplicates_atomically() {
+        let mut ring = State::new(4, 7).unwrap();
+        let mut reference = State::new(4, 7).unwrap();
+        for (now, ids) in [(0.01, [3, 1]), (0.03, [2, 1]), (0.05, [3, 2])] {
+            let cars = ids.map(|id| {
+                let mut c = car(id);
+                c.point[0] += id as f64 * 20.;
+                c
+            });
+            ring.update(now, 1., 1., &cars).unwrap();
+            let renamed = cars.map(|mut c| {c.key = 4 - c.key; c});
+            reference.update(now, 1., 1., &renamed).unwrap();
+            assert_eq!(ring.hash(), reference.hash());
+            assert!(ring.owed.windows(2).all(|p| p[0].0 < p[1].0));
+        }
+        let before = (ring.time, ring.hash(), ring.rng, ring.owed.clone());
+        assert!(ring.update(0.06, 1., 1., &[car(4), car(2), car(4)]).is_err());
+        assert_eq!(before, (ring.time, ring.hash(), ring.rng, ring.owed));
     }
 
     #[test]

@@ -299,7 +299,7 @@ impl Renderer {
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn stage_spray<K: Copy + Eq>(
+    pub fn stage_spray<K: Copy + Ord>(
         &self,
         map: &Arc<MapIndex>,
         epoch: u32,

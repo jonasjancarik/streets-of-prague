@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Weak},
 };
 const CARS: usize = 2048;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Original,
     City(CityActorId),
@@ -51,7 +51,7 @@ impl State {
     pub fn new(cache: &Cache<PreparedTile>) -> Result<Self> {
         let bytes = size_of::<Self>()
             + spray::DROPS * spray::DROP_BYTES
-            + CARS * (size_of::<Emitter<Key>>() + size_of::<Key>() + size_of::<(Key, f64)>())
+            + CARS * (size_of::<Emitter<Key>>() + size_of::<Key>() + spray::State::<Key>::OWNER_BYTES)
             + size_of::<MapIndex>()
             + 16;
         let memory = cache

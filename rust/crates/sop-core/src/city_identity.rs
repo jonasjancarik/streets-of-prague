@@ -3,7 +3,7 @@ use crate::network::{GraphBudget, NetworkError, OwnedAllocation};
 use std::sync::{Arc, Mutex, Weak};
 mod source_loose;
 pub use source_loose::{SourceLoose, SourceLooseScope};
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 pub struct CityActorId {
     slot: u32,
     generation: u32,

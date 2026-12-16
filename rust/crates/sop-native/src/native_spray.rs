@@ -43,7 +43,7 @@ impl State {
         let bytes = size_of::<Self>()
             + spray::DROPS * spray::DROP_BYTES
             + skids::Tracks::<Key>::wheel_bytes(CARS) + sop_render::skids::BUFFER_BYTES as usize
-            + CARS * (size_of::<Emitter<Key>>() + size_of::<(Key, f64)>())
+            + CARS * (size_of::<Emitter<Key>>() + spray::State::<Key>::OWNER_BYTES)
             + size_of::<MapIndex>()
             + 16
             + 1024;
@@ -66,7 +66,7 @@ impl State {
         let count=count.max(CARS);if count>spray::LOGICAL_WORK_LIMIT{return Ok(false);}
         if slot.is_none(){let Some(state)=Self::try_new(cache)?else{return Ok(false);};*slot=Some(state);}
         let state=slot.as_mut().unwrap();if count<=state.ring.capacity(){return Ok(true);}
-        let bytes=skids::Tracks::<Key>::wheel_bytes(count)+count*(size_of::<Emitter<Key>>()+size_of::<(Key,f64)>())+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Option<TemporaryCpu>)>();
+        let bytes=skids::Tracks::<Key>::wheel_bytes(count)+count*(size_of::<Emitter<Key>>()+spray::State::<Key>::OWNER_BYTES)+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Vec<Key>,Option<TemporaryCpu>)>();
         let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
         let mut cars=Vec::new();cars.try_reserve_exact(count)?;ensure!(cars.capacity()==count,"Source spray grown emitters");cars.extend_from_slice(&state.cars);
         let install=state.tracks.prepare_growth(count)?;

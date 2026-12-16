@@ -1,7 +1,7 @@
 //! Source lamps.ts CoreCar head/tail pools and horizontal markers. No solver,
 //! gameplay timer/RNG, inferred vehicle, air beam or shadow blocker registry.
 /// Read-only genuine picture identity; this owns no actor or CityId lease.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub enum Key {
     Original,
     City(sop_core::city_identity::CityActorId),
