@@ -433,6 +433,8 @@ use winit::{
 struct Options {
     #[command(flatten)]
     launch: native_launch::Launch,
+    #[command(flatten)]
+    situation: native_launch::Situation,
     /// Start directly without loading a save or offering unsolicited jobs.
     #[arg(long, requires="stream", conflicts_with="resume")]
     go: bool,
@@ -13384,6 +13386,10 @@ impl ApplicationHandler<Event> for App {
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
+                if let Err(e) = self.apply_launch_situation() {
+                    self.fail(event_loop, format!("launch situation: {e:#}"));
+                    return;
+                }
                 self.launch_mission();
                 self.maybe_prepare_hospital();
                 let sim_at = Instant::now();

@@ -108,6 +108,21 @@ impl Default for State {
     }
 }
 impl State {
+    /// testkit.fromLink calls view(z) directly. The ordinary wheel limits
+    /// apply on the next zoom input, not while restoring a shared view.
+    pub fn linked_view(&mut self, epoch: u32, factor: f64, driving: bool) -> Result<(), Error> {
+        let height = if driving { 120. } else { BASE } * factor;
+        if !height.is_finite() || height <= 0. {
+            return Err(Error::Input);
+        }
+        if self.drive.is_none_or(|(scene, _)| scene != epoch) {
+            self.centre = None;
+        }
+        self.drive = Some((epoch, height));
+        self.wanted = height;
+        self.factor = factor;
+        Ok(())
+    }
     pub fn factor(&self) -> f64 {
         self.factor
     }
@@ -372,4 +387,15 @@ impl State {
         }
         Ok(radius)
     }
+}
+
+#[test]
+fn link_cuts_to_initial_car_height_before_the_speed_spring() {
+    let mut zoom = State::default();
+    zoom.linked_view(7, 1.25, true).unwrap();
+    assert_eq!(zoom.height(), 150.);
+    assert!(zoom.linked_view(7, f64::MAX, false).is_err());
+    assert_eq!(zoom.height(), 150.);
+    zoom.linked_view(8, 0.75, false).unwrap();
+    assert_eq!(zoom.height(), 75.);
 }

@@ -35,6 +35,70 @@ pub(super) struct Launch {
     money: Option<String>,
 }
 
+/// Source testkit.fromLink runs once, even after Continue. These are
+/// launch arguments only. A later in-game load owns all of its own state.
+#[derive(clap::Args, Debug, Default)]
+pub(super) struct Situation {
+    /// Initial player health after the chosen game has loaded.
+    #[arg(long, requires="stream", allow_negative_numbers=true)]
+    health: Option<String>,
+    /// Wanted stars at the start of play (0 to 5).
+    #[arg(long, requires="police", allow_negative_numbers=true)]
+    stars: Option<String>,
+    /// Street camera yaw and optional pitch in degrees.
+    #[arg(long, requires="stream", allow_negative_numbers=true)]
+    look: Option<String>,
+    /// Open overhead at this positive zoom factor.
+    #[arg(long, requires="stream", allow_negative_numbers=true)]
+    zoom: Option<String>,
+}
+
+fn numbers(value: Option<&str>) -> Option<[f64; 2]> {
+    let mut out = [0.; 2];
+    for (i, part) in value?.split(',').enumerate() {
+        let part = part.trim();
+        let n = if part.is_empty() { 0. } else { part.parse::<f64>().ok()? };
+        if !n.is_finite() { return None; }
+        if i < 2 { out[i] = n; }
+    }
+    Some(out)
+}
+
+impl crate::App {
+    pub(super) fn apply_launch_situation(&mut self) -> Result<()> {
+        let s = &self.options.situation;
+        if (s.health.is_none() && s.stars.is_none() && s.look.is_none() && s.zoom.is_none())
+            || self.start.holds() || self.startup_pending() || self.game.paused || self.menu_loading
+            || self.suspended || self.occluded || self.exit_requested
+            || self.city_continuation.is_some() || self.fixed_frame_held() {
+            return Ok(());
+        }
+        let s = std::mem::take(&mut self.options.situation);
+        if let Some([stars, _]) = numbers(s.stars.as_deref()) {
+            let heat = stars.clamp(0., 5.).powi(2);
+            if let Some(police) = self.police.owner.as_mut() {
+                police.wanted.import_heat(heat)?;
+                if stars == 0. { police.wanted.reset_scene(); }
+            } else {
+                self.police.heat = heat;
+            }
+        }
+        if let Some([health, _]) = numbers(s.health.as_deref()) {
+            self.progress.health.value = health.clamp(1., 100.);
+        }
+        if let Some([zoom, _]) = numbers(s.zoom.as_deref()).filter(|v| v[0] > 0.) {
+            self.overhead_zoom.linked_view(self.scene_epoch, zoom, self.game.driving)?;
+            self.native_follow.select_view(&mut self.game, crate::View::Overhead);
+        } else if self.game.view != crate::View::Overhead
+            && let Some([yaw, pitch]) = numbers(s.look.as_deref()) {
+            self.game.orbit_yaw = yaw.to_radians();
+            self.game.orbit_pitch = pitch.to_radians();
+            self.game.camera.fresh = true;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn mission(id: &str) -> Result<sop_core::taxi_mission::Family, String> {
     use sop_core::taxi_mission::Family::*;
     [Tram, Taxi, Ambulance, Fire, Courier, Tour, Fetch, Wreck, Getaway]
@@ -152,4 +216,12 @@ mod tests {
         assert_eq!(p.clock.t, 122400.);
         assert!(!p.parking_night);
     }
+}
+
+#[test]
+fn source_situation_list_rejects_the_whole_nonfinite_tuple() {
+    assert_eq!(numbers(Some("-23.5")), Some([-23.5, 0.]));
+    assert_eq!(numbers(Some(" ,12")), Some([0., 12.]));
+    assert_eq!(numbers(Some("1,2,NaN")), None);
+    assert_eq!(numbers(None), None);
 }

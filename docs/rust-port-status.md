@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R863 Apply linked street and overhead views and player state once (16 Dec 2026)
+
+Integrated Source --health, --stars, --look=yaw,pitch and --zoom on the published start, including Continue. Health and wanted heat use their actual owners. Shared overhead view takes the initial walking or driving height before normal easing. Linked zoom supersedes street look without persisting a view preference. Native and wasm strict checks and native/app test compilation passed. Verify held choices, restored camera, police response and first-frame timing. Direct spot and car transfer still require physical lifecycle review.
+
 ## R862 Launch Source jobs through native city life (16 Dec 2026)
 
 Native --mission selects any of the nine definitions after city startup and uses the real plan, progression, dialogue and activity owners without rotating or accepting a synthetic offer. --go skips the start screen, uses the direct start draw and disables automatic pitches. Explicit weather skips the start report. Strict native and wasm checks passed. Test code checked after comparing actual place fields. Recheck job starts, unavailable routes, saved counters, ordinary J/K, random ordering and held starts in stabilization.
