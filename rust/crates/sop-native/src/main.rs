@@ -10384,7 +10384,9 @@ impl App {
         #[cfg(windows)]
         if listening {
             if let Some(frame)=live {self.live_status.publish(frame);}
-            if pointer_panel!=native_pointer::Panel::Taxi {
+            if pointer_panel==native_pointer::Panel::None && (self.metro_trip.active() || fare_card.is_some()) {
+                self.live_status.transit(&self.metro_trip,fare_card,gpu.renderer.hud_lines().unwrap_or_default());
+            } else if pointer_panel!=native_pointer::Panel::Taxi {
                 self.live_status.panel(pointer_panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());
             }
         }

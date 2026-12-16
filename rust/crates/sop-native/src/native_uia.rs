@@ -145,6 +145,25 @@ impl Live {
         let Some(link) = &self.link else { return };
         self.status.update(frame, |id, line| notify(link, id, line));
     }
+    pub(super) fn transit(
+        &mut self,
+        metro: &crate::native_metro_trip::State,
+        card: Option<crate::native_fares::Card>,
+        visible: &[String],
+    ) {
+        let Some(link) = &self.link else { return };
+        let message = if let Some((phase, rows, first)) = metro.published_trip(visible) {
+            self.reader.metro(phase, rows, first)
+        } else if let Some(card) = card {
+            self.reader.fare(card, visible)
+        } else {
+            self.reader.reset();
+            None
+        };
+        if let Some(message) = message {
+            notify(link, "sop.panel", message);
+        }
+    }
     pub(super) fn panel(
         &mut self,
         panel: crate::native_pointer::Panel,

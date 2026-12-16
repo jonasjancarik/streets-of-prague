@@ -1,10 +1,21 @@
 //! Changes in the localized, published picture. Only inspect marker columns
 //! in authored control rows. Free text (queries, imports, names) is content.
-use crate::native_pointer::Panel;
+use crate::{
+    native_fares::{Card, Seat},
+    native_metro_trip::Phase,
+    native_pointer::Panel,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Panel(Panel, bool),
+    Metro(Phase),
+    Fare(Seat, bool),
+}
 
 #[derive(Default)]
 pub(super) struct Reader {
-    owner: Option<(Panel, bool)>,
+    owner: Option<Owner>,
     previous: Vec<String>,
     message: String,
 }
@@ -14,7 +25,49 @@ impl Reader {
         self.owner = None;
     }
     pub fn update(&mut self, panel: Panel, dialog: bool, rows: &[String]) -> Option<&str> {
-        let owner = (panel, dialog);
+        self.read(Owner::Panel(panel, dialog), rows, &[])
+    }
+
+    pub fn metro(&mut self, phase: Phase, rows: &[String], first: usize) -> Option<&str> {
+        let row = |i: usize| rows.get(i).map_or("", String::as_str);
+        let riding = matches!(phase, Phase::Ride | Phase::Arriving);
+        let start = first + 1 + usize::from(riding);
+        let footer = rows.len().checked_sub(2)?;
+        let focus = rows
+            .get(start..footer)?
+            .iter()
+            .find_map(|r| r.strip_prefix("> "))
+            .unwrap_or("");
+        let mut lines = [""; 9];
+        // Notes, rejected fares and streaming holds all precede the choices.
+        for (i, line) in rows.get(..first)?.iter().enumerate() {
+            lines[i] = line;
+        }
+        lines[4] = if riding {
+            row(first)
+                .rsplit_once("   ")
+                .map_or(row(first), |(name, _)| name)
+        } else {
+            row(first)
+        };
+        lines[5] = focus;
+        if riding && row(first + 1) != row(footer) {
+            lines[6] = row(first + 1);
+        }
+        lines[7] = row(footer);
+        lines[8] = row(footer + 1);
+        self.read(Owner::Metro(phase), &[], &lines)
+    }
+
+    pub fn fare(&mut self, card: Card, rows: &[String]) -> Option<&str> {
+        self.read(Owner::Fare(card.seat, card.fine), &[], &card.spoken(rows)?)
+    }
+
+    fn read(&mut self, owner: Owner, rows: &[String], transit: &[&str]) -> Option<&str> {
+        let (panel, dialog) = match owner {
+            Owner::Panel(p, d) => (p, d),
+            _ => (Panel::None, false),
+        };
         let fresh = self.owner != Some(owner);
         self.owner = Some(owner);
         self.message.clear();
@@ -40,7 +93,11 @@ impl Reader {
         let focused = |mut range: std::ops::Range<usize>| {
             range.find_map(|i| row(i).strip_prefix(" - ")).unwrap_or("")
         };
-        if dialog || matches!(panel, Panel::Help | Panel::Transfer) {
+        if !transit.is_empty() {
+            for line in transit {
+                add(line);
+            }
+        } else if dialog || matches!(panel, Panel::Help | Panel::Transfer) {
             // A new speaker or page can have some lines identical to the last.
             // Read the complete message once, including any closing actions.
             if !fresh
@@ -177,6 +234,87 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn metro_rejects_repeated_progress_and_preserves_czech_focus() {
+        let mut reader = Reader::default();
+        let mut lines = [
+            "[X] Metro - Muzeum",
+            "A/D: [A] B C   Přestup: Můstek",
+            "> Smíchov",
+            "  Dejvická",
+            "E jet",
+            "P nabídka",
+        ]
+        .map(String::from);
+        let first = reader.metro(Phase::Pick, &lines, 1).unwrap();
+        assert!(
+            first.contains("Můstek") && first.contains("Smíchov") && !first.contains("Dejvická")
+        );
+        lines[2] = "  Smíchov".into();
+        lines[3] = "> Dejvická".into();
+        assert_eq!(reader.metro(Phase::Pick, &lines, 1), Some("Dejvická"));
+        let mut train = [
+            "Metro - Muzeum",
+            "A směr Nemocnice Motol   1%",
+            "Příští: Můstek",
+            "> Muzeum",
+            "E přeskočit cestu",
+            "P nabídka",
+        ]
+        .map(String::from);
+        assert!(
+            reader
+                .metro(Phase::Ride, &train, 1)
+                .unwrap()
+                .contains("Příští: Můstek")
+        );
+        for pct in 2..100 {
+            train[1] = format!("A směr Nemocnice Motol   {pct}%");
+            assert_eq!(reader.metro(Phase::Ride, &train, 1), None);
+        }
+        train[2] = "Příjezd: Staroměstská".into();
+        train[3] = "> Můstek".into();
+        assert_eq!(
+            reader.metro(Phase::Ride, &train, 1),
+            Some("Můstek. Příjezd: Staroměstská")
+        );
+    }
+
+    #[test]
+    fn fare_actions_are_announced_without_timer_restarts() {
+        let mut reader = Reader::default();
+        for (seat, offset) in [
+            (Seat::Bus, 10),
+            (Seat::Tram, 9),
+            (Seat::Ferry, 4),
+            (Seat::Funicular, 4),
+            (Seat::Street, 1),
+        ] {
+            let mut rows = vec![String::new(); offset + 2];
+            if seat != Seat::Street {
+                rows[offset] = "1 30 min   2 90 min".into();
+                rows[offset + 1] = "3 24 h   4 72 h   8 s left".into();
+                let card = Card::from_rows(&rows, &rows, seat, false, 1).unwrap();
+                assert!(reader.fare(card, &rows).unwrap().contains("4 72 h"));
+                rows[offset + 1] = "3 24 h   4 72 h   7 s left".into();
+                assert_eq!(reader.fare(card, &rows), None);
+            }
+            rows[0] = "Revize!".into();
+            rows[offset] = "B zaplatit pokutu (1 200 Kč)".into();
+            rows[offset + 1] = "Odejít a utéct   6 s".into();
+            let card = Card::from_rows(&rows, &rows, seat, true, 2).unwrap();
+            let message = reader.fare(card, &rows).unwrap();
+            assert!(
+                message.contains("1 200 Kč")
+                    && message.contains("utéct")
+                    && !message.contains("6 s")
+            );
+            assert_eq!(message.contains("Revize!"), seat == Seat::Street);
+            rows[offset + 1] = "Odejít a utéct   5 s".into();
+            assert_eq!(reader.fare(card, &rows), None);
+        }
+    }
+
     #[test]
     fn menu_changes_confirmation_and_controller_focus() {
         let mut reader = Reader::default();

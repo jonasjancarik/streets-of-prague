@@ -163,6 +163,17 @@ impl Card {
         })
     }
 
+    #[cfg(windows)]
+    pub(super) fn spoken(self,visible:&[String])->Option<[&str;3]>{
+        let first=visible.get(self.first)?.as_str();
+        let second=visible.get(self.first+1)?.as_str();
+        let title=if self.seat==Seat::Street {visible.get(self.first.checked_sub(1)?)?.as_str()} else {""};
+        // Only the final field is a countdown. A controller ticket prompt
+        // places its entire countdown on a separate line.
+        let actions=second.rsplit_once("   ").map_or("",|(label,_)|label);
+        Some([title,first,actions])
+    }
+
     // Only the rendered fare spans. Never interpret a stop name, countdown,
     // keyboard separator, unpaid notice or partly clipped price as a button.
     pub fn hit(self, row: usize, column: usize, line: &str, visible: usize) -> Option<KeyCode> {

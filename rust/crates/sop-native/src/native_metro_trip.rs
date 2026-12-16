@@ -84,6 +84,12 @@ struct RowKey {
     affordable: u8,
     failed_ticket: Option<u8>,
 }
+#[cfg(not(target_arch="wasm32"))]
+impl RowKey {
+    fn first(self)->usize{
+        1+usize::from(self.note.is_some())+usize::from(self.failed_ticket.is_some())+usize::from(self.hold.is_some())
+    }
+}
 /// Keep the current row on-screen on short windows, in either direction.
 fn station_window(count:usize, selected:usize, room:usize)->std::ops::Range<usize>{
     let n=room.min(count);
@@ -108,18 +114,28 @@ fn tab_at(col:usize,pad:bool,selected:usize,labels:impl Iterator<Item=usize>)->O
 
 #[cfg(not(target_arch="wasm32"))]
 impl State {
+    #[cfg(windows)]
+    pub(super) fn published_trip<'a>(&'a self, visible:&[String])->Option<(Phase,&'a [String],usize)> {
+        let k=self.published_key(visible)?;
+        Some((k.phase?,&self.rows,k.first()))
+    }
+
+    fn published_key(&self, visible:&[String])->Option<RowKey>{
+        let k=self.row_key?;
+        (self.phase.is_some() && !self.rows.is_empty() && visible.ends_with(&self.rows)
+            && k.phase==self.phase && self.tab==k.tab && self.sel==k.sel && self.choice==k.choice
+            && self.hold==k.hold && k.note==self.note && k.failed_ticket==self.failed_ticket).then_some(k)
+    }
+
     // Match the exact published rows. On a ride the renderer can prepend
     // the actual street title. A hold, menu or stale frame is not clickable.
     pub(super) fn hit(&self, visible:&[String], row:usize, col:usize)->Option<Hit>{
-        let k=self.row_key?;
-        if self.rows.is_empty() || !visible.ends_with(&self.rows) || k.phase!=self.phase
-            || self.tab!=k.tab || self.sel!=k.sel || self.choice!=k.choice || self.hold!=k.hold
-            || k.note!=self.note || k.failed_ticket!=self.failed_ticket{return None;}
+        let k=self.published_key(visible)?;
         let row=row.checked_sub(visible.len()-self.rows.len())?;
         if row==0 && col<3 && matches!(self.phase,Some(Phase::Pick|Phase::Ticket)){
             return Some(Hit::Back);
         }
-        let first=1+usize::from(k.note.is_some())+usize::from(k.failed_ticket.is_some())+usize::from(k.hold.is_some());
+        let first=k.first();
         match self.phase? {
             Phase::Ticket=>{
                 let i=row.checked_sub(first+1)?;
@@ -1006,6 +1022,8 @@ mod fare_tests {
         state.key(key,false,&mut progress,&NoStreetQuery,None,&mut||panic!("fare RNG")).unwrap();
         assert_eq!(progress.wallet.balance,initial-46.);
         assert_eq!(state.hit(&rows,3,1),None);
+        #[cfg(windows)]
+        assert!(state.published_trip(&rows).is_none());
         for (pad,lang) in [(true,Lang::Cs),(false,Lang::En)] {
             for (tab,line) in net.lines().iter().enumerate(){
                 let rows=state.visible_rows(lang,&progress.wallet,pad,12).unwrap().to_vec();
@@ -1066,6 +1084,14 @@ mod fare_tests {
             assert!(rows[3].starts_with(&format!("> {}",net.stations()[a].name)));
             assert!(rows[4].contains(&net.stations()[b].name));
             rows.insert(0,"Street".into());
+            #[cfg(windows)] {
+                let mut reader=crate::native_live_panel::Reader::default();
+                let (phase,shown,first)=state.published_trip(&rows).unwrap();
+                let spoken=reader.metro(phase,shown,first).unwrap();
+                assert!(spoken.contains(&net.stations()[a].name) && spoken.contains("skip ride") && !spoken.contains('%'));
+                assert_eq!(reader.metro(phase,shown,first),None);
+                assert!(state.published_trip(&rows[..rows.len()-1]).is_none());
+            }
             assert_eq!(state.hit(&rows,rows.len()-2,1),Some(Hit::Skip));
             assert_eq!(state.hit(&rows,0,0),None);
             state.ground=Some(0.);

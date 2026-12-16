@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R710 Announce metro choices, stops and inspector actions on Windows (16 Dec 2026)
+
+Windows UI Automation reads the current localized fare, station, line and transfer, holds, next stop and exit instructions from the published metro rows. The pointer and reader share stale-picture checks. Passenger fares and inspection choices use the same rendered card as pointer input across tram, bus, ferry, cable car and street inspection. Changing fare countdowns and ride percentages do not restart speech.
+
+28 focused tests and the separate actual Prague metro test passed, including both directions, fare rejection of stale pictures and optional street heading. Native strict passed. Live assistive client delivery and natural inspections remain unverified.
+
 ## R709 Prepare only double-sided native tram finishes and enforce Centrum capture (16 Dec 2026)
 
 Source tramStreet and both production emitters use double-sided faces throughout. Native now prepares eight material pipelines instead of sixteen, checks incoming sidedness before upload and funds 104 heap slots instead of 112 across AA and shadow transitions. Browser variants unchanged. No draw or shader removed from the Source path.
