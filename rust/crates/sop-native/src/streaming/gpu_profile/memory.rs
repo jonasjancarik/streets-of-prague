@@ -85,6 +85,9 @@ impl Plan {
         let info = adapter.map(wgpu::Adapter::get_info);
         Self::refresh(
             ram(),
+            #[cfg(target_os = "macos")]
+            adapter.and_then(metal_local),
+            #[cfg(not(target_os = "macos"))]
             info.as_ref().and_then(local),
             info.as_ref()
                 .is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
@@ -223,11 +226,78 @@ fn local(info: &wgpu::AdapterInfo) -> Option<Local> {
         usage: read("mem_info_vram_used")?,
     })
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+// Apple Silicon shares the system pool. Without a verified local budget
+// keep even a discrete Mac in the conservative shared path in Plan::refresh.
+#[cfg(target_os = "macos")]
+fn ram() -> Option<Ram> {
+    use mach2::{kern_return::KERN_SUCCESS, mach_init::mach_host_self,
+        mach_port::mach_port_deallocate, traps::mach_task_self};
+    let mut total = 0_u64;
+    let mut bytes = size_of::<u64>();
+    // SAFETY: hw.memsize writes a single uint64_t into the supplied storage.
+    // No new value is supplied. sysconf returns the runtime VM page size.
+    let result = unsafe {
+        libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut total).cast(),
+            &mut bytes, std::ptr::null_mut(), 0)
+    };
+    if result != 0 || bytes != size_of::<u64>() { return None; }
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
+    // SAFETY: this is a C structure of integer counters. Initialize the
+    // tail for earlier kernels and pass capacity in Mach integer units.
+    let mut vm: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let status = unsafe {
+        let host = mach_host_self();
+        if host == 0 { return None; }
+        let result = libc::host_statistics64(host, libc::HOST_VM_INFO64,
+            (&raw mut vm).cast(), &mut count);
+        // Release the send right on failure too. This probe repeats in play.
+        mach_port_deallocate(mach_task_self(), host);
+        result
+    };
+    // These are the first three natural_t counters, including inactive.
+    if status != KERN_SUCCESS || count < 3 { return None; }
+    darwin_ram(total, page, vm.free_count, vm.inactive_count, vm.external_page_count)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn darwin_ram(total: u64, page: u64, free: u32, inactive: u32, external: u32) -> Option<Ram> {
+    if total == 0 || !page.is_power_of_two() { return None; }
+    // Estimate reclaimable cache conservatively. Never add speculative
+    // pages again, purgeable pages, compressed memory or swap.
+    let pages = u64::from(free) + u64::from(inactive.min(external));
+    let available = pages.checked_mul(page)?;
+    (available <= total).then_some(Ram { total, available })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn ram() -> Option<Ram> {
     None
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn metal_local(adapter: &wgpu::Adapter) -> Option<Local> {
+    use objc2_metal::MTLDevice;
+    if !objc2::available!(macos = 10.15) { return None; }
+    // SAFETY: query only the active adapter while holding wgpu's guard.
+    // No raw device or owned resources leave this call.
+    let hal = unsafe { adapter.as_hal::<wgpu::hal::api::Metal>() }?;
+    let device = hal.raw_device();
+    let budget = device.recommendedMaxWorkingSetSize();
+    let usage = device.currentAllocatedSize() as u64;
+    metal_budget(budget, usage, device.hasUnifiedMemory())
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn metal_budget(budget: u64, usage: u64, unified: bool) -> Option<Local> {
+    // The working set is a ceiling, never additional physical memory.
+    (budget != 0).then_some(Local {
+        dedicated: if unified { 0 } else { budget },
+        budget,
+        usage,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn local(_: &wgpu::AdapterInfo) -> Option<Local> {
     None
 }
@@ -235,6 +305,22 @@ fn local(_: &wgpu::AdapterInfo) -> Option<Local> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn darwin_counts_native_pages_once_and_shares_with_gpu() {
+        let total = 32 * 1024 * MIB;
+        let ram = darwin_ram(total, 16384, 65536, 524288, 393216).unwrap();
+        assert_eq!(ram.available, 7 * 1024 * MIB);
+        let plan = Plan::choose(Some(ram), metal_budget(16 * 1024 * MIB, 0, true), true);
+        let full = Plan::choose(Some(ram), metal_budget(4096*MIB, 4096*MIB, false), true);
+        assert!(!full.shared);
+        assert_eq!(full.gpu, 0);
+        assert!(metal_budget(0, 0, false).is_none());
+        assert!(plan.shared);
+        assert!(plan.cpu + plan.gpu <= (3 * 1024 * MIB) as usize);
+        assert_eq!(darwin_ram(total, 4096, 1024, 0, 2048).unwrap().available, 4*MIB);
+        assert!(darwin_ram(total, 0, 0, 0, 0).is_none());
+        assert!(darwin_ram(total, 16384, u32::MAX, 1, 1).is_none());
+    }
     #[test]
     fn linux_commit_and_parent_limits_do_not_add_memory() {
         let data="MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\nCommitLimit: 8388608 kB\nCommitted_AS: 7340032 kB";

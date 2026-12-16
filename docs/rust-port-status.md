@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R810 Sample Darwin memory and active Metal device budgets (16 Dec 2026)
+
+Connected Mach page counters, hardware memory size, Metal working-set recommendation and allocated bytes at device binding and pressure refresh. Unified adapters share the RAM pool. Reused four existing locked Apple dependencies with no version change. Native and renderer test code plus strict native and Wasm checks passed on Windows. The Apple API path is statically reviewed only. Verify target compilation, pressure behavior, device recovery and notices for Apple distribution. Previous Windows budgets unchanged.
+
 ## R809 Restore two-sided distant traffic paint and sun highlights (16 Dec 2026)
 
 Pinned car.ts uses double-sided paint and shadows with specular 0.22 and shininess 45. Integrated the missing direct highlight and oriented weather, wear and reflection normals through the shared traffic pipeline, reflected views and shadow recipe. Static inspection corrected the tracker inventory. The existing native shader adapter already installs the probe on all eight far bodies. Focused CPU material validation passed. Recheck distant body lighting, moving wet reflections, shadow silhouettes and GPU cost. Prior visual and performance evidence predates this change.
