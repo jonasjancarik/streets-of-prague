@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R774 Promote R773 and retain parking inputs through funded continuations (16 Dec 2026)
+
+R773 154f1e803 opt3 67f58f8f promoted with R753 preserved. Full native wet walking, driving, controls, recovery, save and fresh restore matched R753 sampled poses, velocity and damage (1797419971650-12624). T15 378 served Újezd through Vodičkova, 13 on and 16 off, 474 Kč once and 10428 Kč on both restores (1797420084652-41368). Both clean exits. 22464 commanded ticks in 369 s stepping, 3038 calls, 459 s overall. Different driver entry tick precludes equivalent-speed attribution. Exact R744 patrol transition unconfirmed. Night Ultra rain/snow recovery and Wenceslas guide 1650:1 passed (1797420558865-13960, 1797420702972-26644). Hard lamp bands remain, no visible snow driver. Ordinary Windows keyboard and pointer, 56/105 stored, F5 and exit clocks 127067.65/127078.55 Source validated. Saw incomplete scenery at 91% before play.
+
+Matched rainy Lidická 960×640 DX12 Immediate 10–40 s High/Auto 104.45/88.93 FPS, p95 13.10/14.40 ms, 59.14/58.77 solves/s at 17.84/18.25 CPU ms per solve. Physical start/peak/end 46/67/58 and 30/66/58. Two parking handle changes each in 478/485 comparisons. High first solve regressed 17.44 to 26.45 s, Auto 18.27 to 18.12. First gaps 143/129 ms. Auto 50_58 built once, prior 817 ms stall absent. Separate 251 ms upshift hold remains.
+
+R774 keeps the paid typed neighbor bank only across an immediate extra grant. A delayed waiter releases it. Still reads and authenticates all inputs and funds the full cold path. Two real adjacent homes retained identical input pointers across credit retry and matched cold car order, content and draws. 13 parking tests and strict native passed. Live effect pending.
+
 ## R773 Resolve passenger pictures independently of crowd simulation order (16 Dec 2026)
 
 Source people.ts and Core swap-remove, while the published crowd picture retains order and can omit unsupported actors. Passenger approach and departure now resolve the actual picture by full identity after retirement. Held actors reuse the same indexed lookup instead of scanning the old picture per person. Controller and bus exit clocks share one slot and generation hold table in prepaid graph memory, replacing per-tick sorting and searches. Initial synthetic path did not admit ambient walkers. The real crowd fixture passes two admissions, passenger spawn, earlier retirement, approach, departure, refresh and passenger retirement. 37 passed, 2 explicit asset skips and native strict passed. Live crowded rides and Eye clipping remain open.

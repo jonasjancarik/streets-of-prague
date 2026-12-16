@@ -134,6 +134,14 @@ pub(crate) enum ResultKind {
     Failed(Failure),
 }
 impl ResultKind {
+    // Keep the paid bank local to this completion event. A queued credit
+    // waiter must never compete for memory with its own optional acceleration.
+    pub fn take_retry_inputs(&mut self) -> Option<Previous> {
+        match self {
+            Self::MoreCredit { work, .. } => work.previous.take(),
+            _ => None,
+        }
+    }
     pub fn key(&self)->&Key{match self{
         Self::Complete(done)=>done.key(),
         Self::MoreCredit{work,..}|Self::GraphCredit{work}=>&work.key,
@@ -371,8 +379,7 @@ impl Work {
         let parse = self.buses.as_ref().filter(|_| hit.is_none());
         let needed=Self::typed_credit(base,self.raw.iter().map(|r|r.bytes.len()),parse.map(Vec::len))?;
         if needed>self.bytes(){
-            // Never strand optional inputs behind a required worker loan.
-            self.previous=None;
+            // The host can still fund this exact read in its completion event.
             return Err(producer::NeedCredit{bytes:needed}.into());
         }
         // Keep Source i-major/j-minor order even if the previous job used a

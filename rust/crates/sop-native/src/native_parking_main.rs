@@ -507,6 +507,7 @@ impl App {
         }
         #[cfg(feature="rapier-physics")]
         let joined = result.key().tile;
+        let retry_inputs = result.take_retry_inputs();
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
         if cohort.ready() {self.parking.previous=None;}
         if current == Some(true) && self.parking.live_mode {
@@ -520,11 +521,13 @@ impl App {
             && cohort.tickets_current(&stream.cache)
             && stream.parking_source_home_current(ticket)
             && stream.parking_wire_receipt(ticket).is_some()
-            && let Some(work) = cohort.resume_cpu_if_funded(stream.index(), &stream.cache)?
+            && let Some(mut work) = cohort.resume_cpu_if_funded(stream.index(), &stream.cache)?
         {
+            work.previous = retry_inputs;
             self.launch_parking_work(work, false);
             return Ok(());
         }
+        drop(retry_inputs);
         #[cfg(feature="rapier-physics")]
         if current == Some(true) && self.parking.live_mode
             && self.r2_prefix.is_some_and(|p| p.epoch == self.scene_epoch)

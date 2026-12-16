@@ -185,6 +185,17 @@ mod tests {
             .collect();
         assert!(!reused.is_empty());
         b.previous = Some(paid);
+        // Exercise the real typed-credit boundary. Even when all the raw
+        // bytes fit, the worker still owes the complete cold parser quote.
+        let initial = Work::initial_credit(b.home.bytes(), std::mem::size_of::<crate::native_parking_context::Snapshot>()).unwrap();
+        b.permit = Arc::new(cache.reserve_temporary_cpu(initial).unwrap());
+        let mut result = b.run();
+        let inputs = result.take_retry_inputs().expect("paid inputs survive the credit request");
+        let super::super::ResultKind::MoreCredit { mut work, bytes } = result else { panic!("expected typed credit") };
+        assert!(work.previous.is_none() && work.decoded.is_empty());
+        work.add_credit(cache.reserve_temporary_cpu(bytes - initial).unwrap(), bytes).unwrap();
+        work.previous = Some(inputs);
+        let mut b = work;
         let check = |w: &mut Work| {
             let started = std::time::Instant::now();
             let (out, _) = w.prepare().unwrap();
