@@ -717,9 +717,25 @@ impl World {
                 physics::append(&mut world.mesh, terrain, captured,render_profile)?;
             }
         }
+        let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
+        let outlines = (stroke_walls && world.tiles.len() == 1).then(|| crate::tile_grid::Outlines {
+            tile: &world.tiles[0].metadata, landmarks: &world.landmarks, shelter_rows: &surfaces.shelter_rows,
+        });
         let mut polys = Vec::new();
         for tile in &world.tiles {
             let m = &tile.metadata;
+            if let Some(o) = &outlines {
+                // Only partially replaced solids require point-wise ownership.
+                // All other polygons retain Canvas coverage until passage paint.
+                if o.surveyed() && !world.landmarks.replacements.is_empty() {
+                    let id = crate::streaming::TileId(m.i, m.j);
+                    polys.extend(m.solid.iter().enumerate()
+                        .filter(|(row,_)| !world.landmarks.excludes_solid(*row as u32)
+                            && world.landmarks.partial_solid_work(id,*row as u32)>0)
+                        .map(|(row,p)| (p, Some((id,row as u32)))));
+                }
+                continue;
+            }
             if m.solid.is_empty() {
                 polys.extend(
                     m.buildings.iter().enumerate()
@@ -779,8 +795,7 @@ impl World {
                 }
             }
         }
-        let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
-        if world.passages.prepared.is_some() || (!perimeter && pavement_budget.is_some()
+        if outlines.is_some() || world.passages.prepared.is_some() || (!perimeter && pavement_budget.is_some()
             && world.tiles.iter().any(|t| !t.metadata.sheds.is_empty()
                 || (stroke_walls && !t.metadata.walls.is_empty()))) {
             let scope = stage_scope!([
@@ -802,7 +817,7 @@ impl World {
             } else { &[] };
             for tile in &world.tiles {
                 let walls = if stroke_walls { tile.metadata.walls.as_slice() } else { &[] };
-                let stats = crate::tile_grid::paint_detail(geo, &mut world.cells, walls,
+                let stats = crate::tile_grid::paint_detail(geo, &mut world.cells, outlines.as_ref(), walls,
                     &tile.metadata.sheds, passages, available, &|| source_cancel.is_some_and(|f| f()))?;
                 if stats.peak > 0 {
                     world.sheds.mask_phase = world.sheds.mask_phase.max(

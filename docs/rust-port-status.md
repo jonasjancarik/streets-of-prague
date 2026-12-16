@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R834 Paint effective streamed water and building outlines (16 Dec 2026)
+
+Streamed Source ground now composes water before walls and effective grounded buildings before sheds. Mirrors tiles.ts present versus absent survey solids, noIpr additions, parts and 3 m clearance. Retains partial landmark cell exclusions and model authority. Uses preflighted worker scratch. Added mixed-outline comparison. Native and wasm strict checks and native/world test compilation passed. Pixel boundaries, generated tiles, replacements, worker pressure, seeded parking and R1/R2 journeys require new comparisons.
+
 ## R833 Compose streamed walls sheds and gateways before threshold (16 Dec 2026)
 
 Streamed half-metre occupancy carries opaque red through white wall and shed paints then square black passages before the single Source threshold. Worker credit includes the destination, temporary passage inputs and live paving. Shed counts now describe newly blocked cells before passage paint. Native and shared strict checks plus native/world test compilation passed before final allocation guard refinements. Recheck with the next batch. Polygon inputs remain partial. Recompare grid pixels, reachability, parking, foot and physical journeys before relying on old tile evidence.

@@ -110,11 +110,13 @@ fn shed(s: &[f64]) -> Result<Polygon> {
     ])
 }
 mod detail;
+mod outlines;
+pub(crate) use outlines::Outlines;
 pub(crate) use detail::paint_detail;
 
 #[cfg(test)]
 fn paint_walls(walls:&[crate::bounded::Barrier],geo:Geo,cells:&mut[u8],available:usize,cancelled:&dyn Fn()->bool)->Result<()> {
-    paint_detail(geo,cells,walls,&[],&[],available,cancelled)?;
+    paint_detail(geo,cells,None,walls,&[],&[],available,cancelled)?;
     Ok(())
 }
 

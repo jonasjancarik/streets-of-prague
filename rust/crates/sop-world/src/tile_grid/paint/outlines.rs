@@ -1,0 +1,183 @@
+//! tiles.ts outlines are independent of roof ownership and decorative parts.
+//! An explicitly empty IPR solid list is authoritative, an absent one isn't.
+use super::*;
+use crate::{TileMetadata, landmarks::Outcome, streaming::TileId};
+
+pub(crate) struct Outlines<'a> {
+    pub tile: &'a TileMetadata,
+    pub landmarks: &'a Outcome,
+    pub shelter_rows: &'a [u32],
+}
+impl Outlines<'_> {
+    pub(crate) fn surveyed(&self) -> bool {
+        self.tile.ipr.is_some() && self.tile.source_solid_present
+    }
+    pub(super) fn buildings(&self) -> impl Iterator<Item = &Polygon> + Clone {
+        let surveyed = self.surveyed();
+        let tile = TileId(self.tile.i, self.tile.j);
+        self.tile
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(move |(row, b)| {
+                b.minh < 3.
+                    && (!surveyed || b.no_ipr)
+                    && !self.shelter_rows.contains(&(*row as u32))
+                    && !self.landmarks.excludes_house(*row as u32)
+            })
+            .map(|(_, b)| &b.rings)
+            .chain(
+                self.tile
+                    .solid
+                    .iter()
+                    .enumerate()
+                    .filter(move |(row, _)| {
+                        // Partial replacements need cell-level exclusion against the
+                        // authored model footprint. The bounded scan handles those.
+                        surveyed
+                            && !self.landmarks.excludes_solid(*row as u32)
+                            && self.landmarks.partial_solid_work(tile, *row as u32) == 0
+                    })
+                    .map(|(_, p)| p),
+            )
+    }
+}
+
+pub(super) fn white<'a>(
+    geo: Geo,
+    red: Vec<u8>,
+    paths: impl Iterator<Item = &'a Polygon> + Clone,
+    scratch: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>> {
+    let mut count = Counts::default();
+    for p in paths.clone() {
+        ensure!(!cancelled(), "grid outline cancelled");
+        count.polygon(p, geo)?;
+    }
+    if count.polygons == 0 {
+        return Ok(red);
+    }
+    let bytes = count.polygons * size_of::<canvas_lines::Polygon>()
+        + count.contours * size_of::<canvas_lines::Ring>()
+        + count.vertices * size_of::<canvas_lines::Point>();
+    let scratch_bytes = scratch
+        .checked_sub(bytes)
+        .context("grid outline path credit")?;
+    ensure!(scratch_bytes >= red.len(), "grid outline canvas credit");
+    let mut polygons = Vec::new();
+    polygons.try_reserve_exact(count.polygons)?;
+    ensure!(
+        polygons.capacity() == count.polygons,
+        "grid outline table credit"
+    );
+    for p in paths {
+        let poly = polygon(p, geo);
+        ensure!(
+            poly.capacity() == poly.len() && poly.iter().all(|r| r.capacity() == r.len()),
+            "grid outline capacity"
+        );
+        polygons.push(poly);
+    }
+    let [width, height] = geo.dimensions();
+    let limits = Limits::default();
+    let work = limits
+        .work
+        .checked_sub((count.vertices * 2 + count.contours + count.polygons) as u64)
+        .context("grid outline work")?;
+    Ok(canvas_lines::render_opaque_over(
+        width,
+        height,
+        &[Draw::Fill {
+            polygons: &polygons,
+            paint: Paint::White,
+        }],
+        Limits {
+            scratch_bytes,
+            work,
+            ..limits
+        },
+        Some(red),
+    )?
+    .red)
+}
+
+#[test]
+fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
+    let square =
+        |x: f64| serde_json::json!([[[x, 2.1], [x + 1.23, 2.1], [x + 1.23, 4.4], [x, 4.4]]]);
+    let mut tile: TileMetadata = serde_json::from_value(serde_json::json!({
+        "i":0,"j":0,"box":[0,0,10,10],"ipr":{"triangles":2,"buildings":1},
+        "areas":{"water":[square(0.13)]},
+        "buildings":[{"rings":square(2.2)},{"rings":square(4.25),"part":true,"minh":2.99,"noIpr":true},
+            {"rings":square(6.11),"minh":3.0,"noIpr":true}]
+    }))?;
+    let marks = Outcome::default();
+
+    assert_eq!(
+        Outlines {
+            tile: &tile,
+            landmarks: &marks,
+            shelter_rows: &[]
+        }
+        .buildings()
+        .count(),
+        2
+    );
+    tile.source_solid_present = true;
+    assert_eq!(
+        Outlines {
+            tile: &tile,
+            landmarks: &marks,
+            shelter_rows: &[]
+        }
+        .buildings()
+        .count(),
+        1
+    );
+    tile.solid.push(serde_json::from_value(square(8.13))?);
+    let geo = Geo {
+        size: [10., 10.],
+        origin: [0., 0.],
+    };
+    let mut cells = [0u8; 400];
+    paint_detail(
+        geo,
+        &mut cells,
+        Some(&Outlines {
+            tile: &tile,
+            landmarks: &marks,
+            shelter_rows: &[],
+        }),
+        &[],
+        &[],
+        &[],
+        1 << 20,
+        &|| false,
+    )?;
+    let expected = paint(&Input {
+        size: geo.size,
+        origin: geo.origin,
+        areas: Areas {
+            water: tile.areas["water"].clone(),
+            bridge: vec![],
+        },
+        roads: Roads { bridge: vec![] },
+        levels: true,
+        walls: vec![],
+        buildings: vec![
+            Footprint {
+                rings: tile.buildings[1].rings.clone(),
+            },
+            Footprint {
+                rings: tile.solid[0].clone(),
+            },
+        ],
+        sheds: vec![],
+        passages: vec![],
+    })?;
+    for (cell, red) in cells.iter().zip(expected.red.rchunks_exact(20).flatten()) {
+        assert_eq!(*cell, u8::from(*red > 100));
+    }
+    Ok(())
+}

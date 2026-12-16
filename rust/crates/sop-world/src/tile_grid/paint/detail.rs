@@ -11,9 +11,11 @@ pub(crate) struct ShedStats {
     pub peak: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_detail(
     geo: Geo,
     cells: &mut [u8],
+    outlines: Option<&Outlines<'_>>,
     walls: &[Barrier],
     sheds: &[Vec<f64>],
     passages: &[Path],
@@ -46,6 +48,15 @@ pub(crate) fn paint_detail(
         red.extend(row.iter().map(|&v| if v == 0 { 0 } else { 255 }));
     }
     let mut stats = ShedStats::default();
+    if let Some(o) = outlines {
+        red = outlines::white(
+            geo,
+            red,
+            o.tile.areas.get("water").into_iter().flatten(),
+            scratch,
+            cancelled,
+        )?;
+    }
     if !walls.is_empty() {
         let mut count = Counts::default();
         for wall in walls {
@@ -86,6 +97,9 @@ pub(crate) fn paint_detail(
             Some(red),
         )?
         .red;
+    }
+    if let Some(o) = outlines {
+        red = outlines::white(geo, red, o.buildings(), scratch, cancelled)?;
     }
     if !sheds.is_empty() {
         ensure!(!cancelled(), "shed mask cancelled");
@@ -196,6 +210,7 @@ fn streamed_detail_matches_ordered_canvas() -> Result<()> {
     paint_detail(
         geo,
         &mut cells,
+        None,
         &[Barrier {
             pts: pts.clone(),
             kind: String::new(),
