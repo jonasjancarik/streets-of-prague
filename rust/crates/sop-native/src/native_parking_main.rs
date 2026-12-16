@@ -7,8 +7,8 @@ use sop_core::city_identity::CityIds;
 use sop_world::{parking_inputs::context::Home, streaming::TemporaryCpu};
 use std::sync::{Weak, atomic::AtomicBool};
 
-struct PlacementOwner {
-    source: Arc<native_street_lamps::Placement>,
+pub(super) struct PlacementOwner {
+    pub(super) source: Arc<native_street_lamps::Placement>,
     _memory: Option<TemporaryCpu>,
 }
 pub(super) struct PlacementFinished {
@@ -28,7 +28,7 @@ pub(super) struct State {
     pub(super) cold: Option<Box<Cohort>>,
     pub(super) candidate: Option<Box<Candidate>>,
     pub live: Option<Box<native_parking_registry::Registry>>,
-    placement: Option<PlacementOwner>,
+    pub(super) placement: Option<PlacementOwner>,
     zones: Option<Arc<native_parking_job::PaidZones>>,
     placement_pending: Option<(u64, Weak<sop_world::MapIndex>)>,
     serial: u64,

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R735 Check standing street posts before accepting mission car placements (16 Dec 2026)
+
+Source missions.ts placeCar rejects padded body overlap with posts even when the occupancy samples are clear. On the existing Fetch, Wreck and Fire fallback paths, native now collects standing lamps, wires, signals, stop posts, breakable trees, sign legs and chalkboards from current owners. The bounded temporary list is charged before constructor draws. Candidate rejection reuses the parking footprint rule and preserves the physical clearance query, RNG order and existing vehicle preference.
+
+29 native and 22 physics checks passed (2 and 6 ignored), including post then obstacle then free placement, readiness and credit refusal, and board detachment. Native and shared web strict checks passed. Live seams, down/repair and timed job journeys remain open. R717 remains delivered. Retired three generated unit-test executables and eight superseded R312–315 unoptimized scratch libraries after checking rustc inputs, preserving current dependencies, Cargo caches and receipts.
+
 ## R734 Preserve minimap scale and coherent marks across graph refusals (16 Dec 2026)
 
 Source keeps the 150 CSS pixel canvas at full display scale while capping the street raster at 2×. Native now magnifies the capped layer with its dots, route, goals and hit disk without increasing storage. A failed graph read leaves actor, look, scale and goal with the last route and police marks. Successful Source looks keep their normal cadence.

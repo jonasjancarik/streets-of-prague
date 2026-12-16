@@ -401,8 +401,11 @@ impl State {
     }
     pub(crate) fn parking_recipe_count_bound(&self)->usize{self.heads.len()}
     pub(crate) fn parking_recipe_owns(&self,index:&Arc<MapIndex>)->bool{self.source.owns(index)}
+    pub(crate) fn parking_ready_for(&self,bounds:[f64;4])->bool {
+        !self.heads.iter().any(|h|h.road && inside(h.point,bounds))
+    }
     pub(crate) fn parking_posts(&self,bounds:[f64;4],mut visit:impl FnMut([f64;2],u32))->Result<()>{
-        ensure!(!self.heads.iter().any(|h|h.road && inside(h.point,bounds)), "parking actual signal pole pavement preparing");
+        ensure!(self.parking_ready_for(bounds), "parking actual signal pole pavement preparing");
         for (p,_) in self.poles.cells.values() {
             if inside(p.point,bounds) { visit(p.point,p.id); }
         }

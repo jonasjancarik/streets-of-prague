@@ -194,6 +194,8 @@ mod native_mission_passenger;
 mod native_mission_ready;
 mod native_mission_carry;
 mod native_mission_handoff;
+#[cfg(feature="rapier-physics")]
+mod native_mission_posts;
 mod native_foot_courier;
 mod native_mission_walk;
 mod native_bag_placement;
@@ -5224,6 +5226,19 @@ impl App {
 
             #[cfg(not(feature="rapier-physics"))] let default_placement=native_fire_jobs::Placement(&contact_physics);
             #[cfg(not(feature="rapier-physics"))] let contact_placement:&dyn native_mission_fetch::PlacementQueries=&default_placement;
+            #[cfg(feature="rapier-physics")]
+            let job_posts=native_mission_posts::Placement::new(contact_placement,&stream.cache,self.scene_epoch,|bounds,visit|{
+                let physics=contact_physics.borrow();
+                native_mission_posts::Street{
+                    epoch:self.scene_epoch,stream,physics:&physics,lamps:&self.street_lamps,
+                    source:self.parking.placement.as_ref().map(|p|p.source.as_ref())
+                        .or_else(||self.street_lamp_source.as_ref().map(|s|s.placement.as_ref())),
+                    signals:self.signal_head_placement.as_ref(),
+                    stops:self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?,
+                }.visit(bounds,visit)
+            });
+            #[cfg(feature="rapier-physics")]
+            let contact_placement:&dyn native_mission_fetch::PlacementQueries=&job_posts;
             let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
                 .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
             if !contacts_resume&&(!cycle_consumers || !receipt.updated)
@@ -8324,6 +8339,18 @@ impl App {
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?;
         let mission_physics=std::cell::RefCell::new(&mut self.physics);
         let placement=native_fire_jobs::Placement(&mission_physics);
+        #[cfg(feature="rapier-physics")]
+        let placement=native_mission_posts::Placement::new(&placement,&stream.cache,self.scene_epoch,|bounds,visit|{
+            let physics=mission_physics.borrow();
+            native_mission_posts::Street{
+                epoch:self.scene_epoch,stream,physics:&physics,lamps:&self.street_lamps,
+                source:self.parking.placement.as_ref().map(|p|p.source.as_ref())
+                    .or_else(||self.street_lamp_source.as_ref().map(|s|s.placement.as_ref())),
+                signals:self.signal_head_placement.as_ref(),
+                stops:self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?,
+            }.visit(bounds,visit)
+        });
+
         let fire_view=self.camera.zip(gpu).map(|(camera,gpu)|self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width.max(1) as f64/gpu.config.height.max(1) as f64).map(|r|self.street_lamps.city_view(self.scene_epoch,camera,r))).transpose()?;
         let job_offscreen=|p:[f64;2]|fire_view.is_some_and(|(centre,radius)|(p[0]-centre[0]).hypot(p[1]-centre[1])>radius);
         let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),if fire_view.is_some(){self.fire.fires.as_deref_mut()}else{None},self.fire.sources.as_deref_mut(),&mission_physics,&job_offscreen);

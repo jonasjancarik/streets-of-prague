@@ -132,6 +132,19 @@ impl Scene {
     pub fn retains_board(&self, b: &Board) -> bool {
         self.props.iter().filter_map(of).any(|o| same(&o, b))
     }
+    /// signFalls.addBoards publishes the horizontal centre of the authored
+    /// bounds through a Float32 array. A detached board is still a Rapier
+    /// obstacle, but is no longer a standing post at its old fixing.
+    pub fn standing_board_posts(&self, epoch:u64) -> Result<[Option<[f64;2]>; CAPACITY],Error> {
+        self.check_epoch(epoch)?;
+        let mut points=[None;CAPACITY];
+        for (i,p) in self.props.iter().filter(|p| !p.detached && matches!(p.source,PropSource::Board(_))).enumerate(){
+            let board=of(p).ok_or(Error::ForeignSource)?;
+            let [x,_,z]=board.centre();
+            *points.get_mut(i).ok_or(Error::Limit)?=Some([f64::from(x as f32),-f64::from(z as f32)]);
+        }
+        Ok(points)
+    }
     pub fn board_pose(&self, epoch: u64, b: &Board) -> Result<Option<[[f64; 4]; 4]>, Error> {
         self.check_epoch(epoch)?;
         let Some(p) = self
@@ -577,6 +590,9 @@ mod tests {
         scene.prepare_close(1, &[], &boards, None).unwrap();
         assert_eq!(scene.props[0].body.body, handle);
         let c = board.centre();
+        assert_eq!(scene.standing_board_posts(1).unwrap().into_iter().flatten().collect::<Vec<_>>(),
+            [[f64::from(c[0] as f32),-f64::from(c[2] as f32)]]);
+        assert!(scene.standing_board_posts(2).is_err());
         let walker = sop_core::player::Walker {
             x: c[0] - 0.2,
             y: -c[2],
@@ -596,6 +612,7 @@ mod tests {
         assert_eq!(draws,1);
         assert!((scene.backend.world.bodies[handle].angvel().y-0.21).abs()<1e-8);
         assert!(scene.props[0].detached);
+        assert!(scene.standing_board_posts(1).unwrap().into_iter().flatten().next().is_none());
         let first = scene.board_pose(1, board).unwrap().unwrap();
         scene.prepare_step(1, None).unwrap().run().unwrap();
         assert_ne!(scene.board_pose(1, board).unwrap().unwrap(), first);
