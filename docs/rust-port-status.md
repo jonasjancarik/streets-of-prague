@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R888 Free retired map surveys while authenticating pedestrian density (16 Dec 2026)
+
+Footfall workers copy map bounds at reservation and retain only weak Arc identity, also for published and anywhere fields. The graph still pays the retained allocation header and rejects different map, epoch and graph owners. Removed the incomplete hand-count of nested map buffers and unrelated tile-count barrier. Native and wasm strict and native/world test code passed with inherited warnings. Recheck crowd and Metro lifecycle and memory on actual maps.
+
 ## R887 Read countryside street junctions and relief edges at the survey boundary (16 Dec 2026)
 
 Close street plates now request generated neighbors in the authenticated three-by-three scope. The job funds generation in addition to facade preparation and borrows available cache scratch through the read. Shared lattice shading includes archived and generated neighbors at signed tile coordinates. Extended dynamic country test code. Native and wasm strict checks and native and world test compilation passed with inherited warnings. Existing boundary appearance and pressure evidence needs replay.

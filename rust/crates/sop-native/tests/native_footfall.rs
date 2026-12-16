@@ -30,6 +30,7 @@ async fn actual_praha_decode_and_owner_publication_release_the_same_budget() {
     let budget = GraphBudget::new(GraphLimits::default());
     let graph = WalkGraph::with_budget(budget.clone());
     let work = Work::reserve(index.clone(), &graph, 7).unwrap();
+    assert_eq!(Arc::strong_count(&index), 1, "worker must not pin city surveys");
     assert_eq!(work.epoch(), 7);
     assert_eq!(budget.usage().bytes, WORKER_BYTES);
     let source =
@@ -39,6 +40,7 @@ async fn actual_praha_decode_and_owner_publication_release_the_same_budget() {
     assert_eq!(p, png);
     let prepared = work.run(m, p).publish(7, &index, &graph).unwrap();
     assert!(prepared.owns(&index, &graph));
+    assert_eq!(Arc::strong_count(&index), 1, "published density is independent of survey storage");
     assert_eq!(
         prepared.field(&index, &graph).unwrap().dimensions(),
         [1382, 1048]

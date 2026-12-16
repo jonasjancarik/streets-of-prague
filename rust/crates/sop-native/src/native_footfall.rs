@@ -1,5 +1,5 @@
 //! Cold actual-map Footfall provider. A job reserves on the SAME graph budget
-//! before reads/decode. It owns actual MapIndex and graph pins through completion;
+//! before reads/decode. Weak map identity plus copied bounds authenticate publication;
 //! no absent raster or unready World becomes fabricated uniform busyness.
 use anyhow::{Context, Result, ensure};
 use sop_core::{
@@ -11,7 +11,7 @@ use std::{
     io::Cursor,
     mem::size_of,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -21,11 +21,14 @@ pub const PNG_LIMIT: usize = 1024 * 1024;
 /// job/pins/metadata below remaining5MiB. Actual retained raster is charged
 /// separately before allocation. No global or graph allowance is increased.
 pub const WORKER_BYTES: usize = 32 * 1024 * 1024;
-const MAX_INDEX_PIN: usize = 4 * 1024 * 1024;
+// A weak witness can retain the Arc allocation after the city drops,
+// never the Vec buffers or the attached surveys inside that MapIndex.
+const INDEX_HEADER: usize = size_of::<MapIndex>();
 const DECODER_BYTES: usize = 8 * 1024 * 1024;
 pub struct Work {
     epoch: u32,
-    index: Arc<MapIndex>,
+    index: Weak<MapIndex>,
+    bounds: [f64; 4],
     graph: WalkGraphIdentity,
     budget: GraphBudget,
     cancel: Arc<AtomicBool>,
@@ -36,13 +39,12 @@ pub struct Finished {
     result: Result<Prepared>,
 }
 pub struct Prepared {
-    index: Arc<MapIndex>,
+    index: Weak<MapIndex>,
     graph: WalkGraphIdentity,
     field: Footfall,
     meta_hash: [u8; 32],
     png_hash: [u8; 32],
     _memory: GraphMemory,
-    index_bytes: usize,
 }
 #[derive(serde::Deserialize)]
 struct Meta {
@@ -53,14 +55,15 @@ struct Meta {
 impl Work {
     pub fn reserve(index: Arc<MapIndex>, graph: &WalkGraph, epoch: u32) -> Result<Self> {
         ensure!(epoch > 0, "Footfall scene epoch");
-        let _ = index_pin_bytes(&index)?;
+        let [x, y] = index.origin;
         let stage = graph
             .budget()
             .reserve_memory(WORKER_BYTES)
             .context("Footfall worker reservation")?;
         Ok(Self {
             epoch,
-            index,
+            index: Arc::downgrade(&index),
+            bounds: [-x, -y, index.size[0] - x, index.size[1] - y],
             graph: graph.identity(),
             budget: graph.budget().clone(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -105,12 +108,7 @@ impl Work {
         let m: Meta = serde_json::from_slice(meta).context("actual Footfall metadata")?;
         // build_footfall.py writes this map's local box rounded to centimetres.
         // Equal raster dimensions alone do not authenticate a different map.
-        let expected = [
-            -self.index.origin[0],
-            -self.index.origin[1],
-            self.index.size[0] - self.index.origin[0],
-            self.index.size[1] - self.index.origin[1],
-        ];
+        let expected = self.bounds;
         ensure!(
             m.r#box
                 .into_iter()
@@ -134,10 +132,9 @@ impl Work {
         );
         // Reserve Prepared/identity/header before any output allocation. Index's
         // actual existing allocation is a pin, not a copied map or graph.
-        let index_bytes = index_pin_bytes(&self.index)?;
         let memory = self
             .budget
-            .reserve_memory(size_of::<Prepared>() + 4 * size_of::<usize>() + index_bytes)
+            .reserve_memory(size_of::<Prepared>() + 4 * size_of::<usize>() + INDEX_HEADER)
             .context("Footfall owner reservation")?;
         let mut decoder = png::Decoder::new_with_limits(
             Cursor::new(png),
@@ -196,7 +193,6 @@ impl Work {
             meta_hash: sha256(meta),
             png_hash: sha256(png),
             _memory: memory,
-            index_bytes,
         })
     }
     fn check_cancel(&self) -> Result<()> {
@@ -219,7 +215,7 @@ impl Finished {
         self.work.check_cancel()?;
         ensure!(
             epoch == self.work.epoch
-                && Arc::ptr_eq(index, &self.work.index)
+                && self.work.index.ptr_eq(&Arc::downgrade(index))
                 && graph.owns_identity(&self.work.graph)
                 && graph.budget().same_owner(&self.work.budget),
             "foreign/stale Footfall completion"
@@ -230,14 +226,13 @@ impl Finished {
 impl Prepared {
     pub fn source_anywhere_absent(index:Arc<MapIndex>,graph:&WalkGraph)->Result<Self>{
         ensure!(index.is_source_anywhere()&&index.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()),"Footfall absence requires authenticated Source anywhere");
-        let index_bytes=index_pin_bytes(&index)?;
-        let memory=graph.budget().reserve_memory(size_of::<Self>()+4*size_of::<usize>()+index_bytes)?;
+        let memory=graph.budget().reserve_memory(size_of::<Self>()+4*size_of::<usize>()+INDEX_HEADER)?;
         let field=Footfall::without_map(graph.budget())?;
-        Ok(Self{index,graph:graph.identity(),field,meta_hash:sha256(b"Source anywhere: no Footfall metadata"),png_hash:sha256(b"Source anywhere: no Footfall raster"),_memory:memory,index_bytes})
+        Ok(Self{index:Arc::downgrade(&index),graph:graph.identity(),field,meta_hash:sha256(b"Source anywhere: no Footfall metadata"),png_hash:sha256(b"Source anywhere: no Footfall raster"),_memory:memory})
     }
 
     pub fn owns(&self, index: &Arc<MapIndex>, graph: &WalkGraph) -> bool {
-        Arc::ptr_eq(index, &self.index)
+        self.index.ptr_eq(&Arc::downgrade(index))
             && graph.owns_identity(&self.graph)
             && self.field.same_budget(graph.budget())
     }
@@ -256,42 +251,10 @@ impl Prepared {
             .context("Source people sampler")
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + 4 * size_of::<usize>() + self.index_bytes + self.field.retained_bytes()
+        size_of::<Self>() + 4 * size_of::<usize>() + INDEX_HEADER + self.field.retained_bytes()
             - size_of::<Footfall>()
     }
     pub fn hashes(&self) -> ([u8; 32], [u8; 32]) {
         (self.meta_hash, self.png_hash)
     }
-}
-
-/// Conservative actual retained MapIndex pin; no whole-index clone is made.
-fn index_pin_bytes(index: &MapIndex) -> Result<usize> {
-    ensure!(index.tiles.len() <= 65_536, "Footfall map index tile bound");
-    let mut n = size_of::<MapIndex>()
-        + index.area.capacity()
-        + index.built.capacity()
-        + index.tiles.capacity() * size_of::<Vec<u32>>();
-    for row in &index.tiles {
-        n = n
-            .checked_add(row.capacity() * size_of::<u32>())
-            .context("Footfall index bytes")?;
-    }
-    for strings in [
-        index.terrain.structures.as_ref(),
-        index.tin.as_ref().map(|t| &t.tiles),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        n = n
-            .checked_add(strings.capacity() * size_of::<String>())
-            .context("Footfall index bytes")?;
-        for s in strings {
-            n = n
-                .checked_add(s.capacity())
-                .context("Footfall index bytes")?;
-        }
-    }
-    ensure!(n <= MAX_INDEX_PIN, "Footfall map index pin bound");
-    Ok(n)
 }
