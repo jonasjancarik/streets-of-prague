@@ -513,6 +513,15 @@ impl Bank {
         self.queue
             .on_submitted_work_done(move || ready.store(true, Ordering::Release));
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn loading_picture(&mut self, picture: Picture) -> bool {
+        // Cold stage snapshots start at the age of the loading page.
+        // Continue the same motion clock on the interactive menu.
+        self.motion.start.get_or_insert(0.);
+        self.update(Some(picture));
+        self.inner.status().quads != 0
+    }
+
     fn update(&mut self, picture: Option<Picture>) {
         if picture.is_none() {
             self.inner.hide();
@@ -561,6 +570,34 @@ impl Bank {
 }
 
 impl crate::Renderer {
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn start_poster_funded<T>(&self, cache: &sop_world::streaming::Cache<T>) -> bool {
+        self.start_poster.as_ref().is_some_and(|b| {
+            cache.owns_temporary_cpu(&b.loan._cpu) && cache.owns_temporary_gpu(&b.loan._gpu)
+        })
+    }
+    // Only on the cold device worker. Each stripe is bounded and acknowledged
+    // before reusing its staging credit. No waits in the window event loop.
+    #[cfg(not(target_arch="wasm32"))]
+    pub async fn upload_loading_poster(&mut self) -> Result<()> {
+        for _ in 0..16 {
+            let Some(bank) = self.start_poster.as_mut() else {
+                return Ok(());
+            };
+            if bank.source.is_none() {
+                return Ok(());
+            }
+            bank.update(None);
+            self.wait_source_preparation().await?;
+        }
+        ensure!(
+            self.start_poster
+                .as_ref()
+                .is_none_or(|b| b.source.is_none()),
+            "cold poster upload did not finish"
+        );
+        Ok(())
+    }
     pub fn install_start_poster(
         &mut self,
         sheet: Sheet,

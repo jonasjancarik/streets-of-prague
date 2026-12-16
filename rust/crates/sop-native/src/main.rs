@@ -6623,6 +6623,7 @@ impl App {
             self.streaming.as_ref().and_then(|stream| stream.cache.reserve_temporary_cpu(native_materials::early::BYTES))
                 .map(|credit| self.runtime.spawn(native_materials::early::cold(local,credit,startup.clone())))
         } else { None };
+        let mut cold_poster=if show_loading { self.cold_start_poster() } else {None};
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
                 let mut began = Instant::now();
@@ -6794,7 +6795,7 @@ impl App {
                 }
                 let mut surface=surface;
                 if show_loading {surface.configure(&renderer.device,&config);}
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface).await?;}
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface,&mut cold_poster).await?;}
                 let mut sky_source = cached_sky;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
@@ -6853,7 +6854,7 @@ impl App {
                             .await?;
                         renderer.install_atmosphere(ready)?;
                         stage("gpu_city_atmosphere");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface).await?;}
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Streets,&mut renderer,surface,&mut cold_poster).await?;}
                         let mut materials = match preload {
                             Some(task) => {
                                 let result=task.await.context("local production materials worker")?;
@@ -7001,7 +7002,7 @@ impl App {
                         SourceProfile::BaseLightingNoPost
                     };
                     stage("gpu_streets");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface).await?;}
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Setup,&mut renderer,surface,&mut cold_poster).await?;}
                     let ready = renderer.prepare_source_scene_with_samples(
                         profile, &packet, render_samples,
                     ).await?;
@@ -7091,7 +7092,7 @@ impl App {
                     renderer.install_native_wires(ready)?;
                 }
                 stage("gpu_effects");
-                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface).await?;}
+                if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::View,&mut renderer,surface,&mut cold_poster).await?;}
                 if let Some(source) = stop_sign_source {
                     let ready = renderer.prepare_stop_signs(&source).await?;
                     renderer.install_stop_signs(ready, &source)?;
@@ -12656,6 +12657,7 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("Recovering city vehicle motion: {e:#}"));
                     return;
                 }
+                self.adopt_start_poster(&mut gpu.renderer);
                 self.gpu = Some(gpu);
                 self.prepare_metro_trip_gpu();
                 if let Err(error) = self.maybe_commit_menu_load() {

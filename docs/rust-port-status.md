@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R782 Carry one paid launch illustration through native loading and menu handoff (16 Dec 2026)
+
+Ordinary local starts can overlap poster decoding with graphics preparation. Each cold stage checks for a finished worker without waiting. The device worker uploads in 2 MiB acknowledged stripes, then lends the same bank, surface and HUD for each real stage. Publication checks current cache and menu ownership. Denied or late pictures retain stage text. The focused DX12 upload took 3.84 ms excluding decoding and pipeline creation. Eight renderer cases passed including the real HUD loan and return, ownership mismatch and full release. Strict native passed, shared Clippy flagged a native-only method and passed after target gating. Live cold window, transition to a playable view and device loss remain open.
+
 ## R781 Fit bilingual Bebas Neue titles and pointer controls to the illustrated start menu (16 Dec 2026)
 
 The prepared menu now draws the Source two-line English or Czech title from the bundled Bebas Neue outlines with paper, red and offset shadows. The same HUD retains the accessible strings, highlights selection and derives visible cells and hits from one responsive layout. No new font dependency or GPU bank. A solid-letter stress fixture exceeded the existing vertex limit, now checked as a rejection. A first pointer layout exceeded 256 bytes. Recomputing from accepted columns preserves that limit. 35 HUD checks, seven poster checks including two shared HUD cases and real DX12 bilingual fixture readbacks, 31 native checks and both strict targets passed. No live window acceptance yet. Small viewports retain text fallback. Earlier loading, title motion and exact layout remain.

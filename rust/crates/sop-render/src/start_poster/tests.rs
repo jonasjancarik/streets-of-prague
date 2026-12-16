@@ -41,13 +41,12 @@ fn dx12_start_poster_upload_display_and_release() {
             })
             .unwrap();
     };
-    for _ in 0..20 {
-        r.update_start_poster(None);
-        wait(&r);
-        if r.start_poster.as_ref().unwrap().source.is_none() {
-            break;
-        }
-    }
+    let start = std::time::Instant::now();
+    ready(r.upload_loading_poster()).unwrap();
+    eprintln!("cold acknowledged poster {:?}", start.elapsed());
+    assert!(r.start_poster_funded(&cache));
+    let other = Cache::<()>::new(Budget::default()).unwrap();
+    assert!(!r.start_poster_funded(&other));
     assert_eq!(cache.counts().cpu_bytes, CPU_BYTES);
     assert_eq!(
         r.start_poster_status().unwrap().upload_bytes,
@@ -65,6 +64,12 @@ fn dx12_start_poster_upload_display_and_release() {
         count: 0,
         state: crate::hud::State::new(),
     });
+    let page = r.take_loading_hud().unwrap();
+    assert!(r.start_poster_status().is_none());
+    assert!(r.hud.is_none());
+    r.return_loading_hud(page);
+    assert!(r.start_poster_funded(&cache));
+    assert!(r.hud.is_some());
     let mut previous = None;
     for (name, width, height, light, weather, season, seconds) in [
         (

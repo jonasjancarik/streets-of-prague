@@ -6,18 +6,21 @@ pub struct LoadingHud {
     hud: Hud,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    poster: Option<Box<crate::start_poster::Bank>>,
 }
 
 impl Renderer {
     pub fn take_loading_hud(&mut self) -> Option<LoadingHud> {
         Some(LoadingHud {
             hud: self.hud.take()?,
+            poster: self.start_poster.take(),
             device: self.device.clone(),
             queue: self.queue.clone(),
         })
     }
     pub fn return_loading_hud(&mut self, mut page: LoadingHud) {
-        assert!(self.hud.is_none() && self.device == page.device);
+        assert!(self.hud.is_none() && self.start_poster.is_none() && self.device == page.device);
+        self.start_poster = page.poster.take();
         page.hud.state.invalidate();
         page.hud.count = 0;
         self.hud = Some(page.hud);
@@ -40,12 +43,29 @@ fn placement(lines: &[String], w: u32, h: u32) -> Option<HudPlacement> {
     })
 }
 impl LoadingHud {
-    pub fn present(&mut self, frame: wgpu::SurfaceTexture, lines: &[String]) {
+    pub fn present(
+        &mut self,
+        frame: wgpu::SurfaceTexture,
+        lines: &[String],
+        picture: Option<crate::start_poster::Picture>,
+        cs: bool,
+    ) {
         let (w, h) = (frame.texture.width(), frame.texture.height());
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        let layout = placement(lines, w, h);
-        let text = layout.is_some() && self.hud.state.update_at(lines, w, h, layout).is_ok();
+        let poster = picture.and_then(|picture| {
+            self.poster
+                .as_mut()
+                .filter(|_| picture.extent == [w, h])
+                .and_then(|b| b.loading_picture(picture).then_some(b))
+        });
+        let text = if poster.is_some() {
+            self.hud.state.update_start(lines, w, h, cs).is_ok()
+        } else {
+            let layout = placement(lines, w, h);
+            layout.is_some() && self.hud.state.update_at(lines, w, h, layout).is_ok()
+        };
+        let drawn;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Source loading status"),
@@ -65,6 +85,13 @@ impl LoadingHud {
                 })],
                 ..Default::default()
             });
+            drawn = poster.as_ref().and_then(|b| {
+                b.draw(
+                    &mut pass,
+                    frame.texture.format(),
+                    crate::portraits::Output::Hud,
+                )
+            });
             if text {
                 let v = self.hud.state.vertices();
                 self.queue
@@ -75,6 +102,9 @@ impl LoadingHud {
             }
         }
         self.queue.submit([encoder.finish()]);
+        if let (Some(b), Some(drawn)) = (poster, drawn) {
+            b.submitted(drawn);
+        }
         self.queue.present(frame);
     }
 }

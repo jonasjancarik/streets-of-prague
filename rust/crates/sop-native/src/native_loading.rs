@@ -24,7 +24,13 @@ pub(super) async fn show(
     stage: Stage,
     renderer: &mut Renderer,
     surface: wgpu::Surface<'static>,
+    cold: &mut Option<crate::native_start_poster::Cold>,
 ) -> Result<wgpu::Surface<'static>> {
+    if let Err(error) = crate::native_start_poster::install_if_ready(cold, renderer).await {
+        renderer.release_start_poster();
+        tracing::warn!(%error,"cold illustration unavailable");
+    }
+    renderer.upload_loading_poster().await?;
     let hud = renderer
         .take_loading_hud()
         .context("missing prepared foreground HUD")?;
@@ -167,7 +173,14 @@ impl App {
             {
                 match surface.get_current_texture() {
                     Texture::Success(frame) | Texture::Suboptimal(frame) => {
-                        hud.present(frame, &rows)
+                        let picture =
+                            self.poster_picture([frame.texture.width(), frame.texture.height()])?;
+                        hud.present(
+                            frame,
+                            &rows,
+                            picture,
+                            self.pause_menu.status().language == Lang::Cs,
+                        )
                     }
                     Texture::Timeout | Texture::Occluded | Texture::Outdated => {}
                     Texture::Lost | Texture::Validation => {

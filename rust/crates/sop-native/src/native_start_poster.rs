@@ -4,10 +4,28 @@ use crate::{App, assets::Assets, native_start_place, streaming::ActorGpuRequest}
 use anyhow::{Context, Result, ensure};
 use sop_app::start::{Phase, Time};
 use sop_render::start_poster::{self as poster, Light, Pick, Picture, Sheet};
-use sop_world::streaming::TemporaryCpu;
+use sop_world::streaming::{TemporaryCpu, TemporaryGpu};
 use tokio::sync::oneshot;
 
 type PaidSheet = (Sheet, TemporaryCpu);
+pub(super) struct Cold {
+    worker: tokio::task::JoinHandle<Result<PaidSheet>>,
+    cpu: TemporaryCpu,
+    gpu: TemporaryGpu,
+}
+
+pub(super) async fn install_if_ready(
+    task: &mut Option<Cold>,
+    renderer: &mut sop_render::Renderer,
+) -> Result<()> {
+    if task.as_ref().is_none_or(|p| !p.worker.is_finished()) {
+        return Ok(());
+    }
+    let Cold { worker, cpu, gpu } = task.take().unwrap();
+    let (sheet, credit) = worker.await.context("cold poster decoder")??;
+    renderer.install_start_poster(sheet, credit, cpu, gpu)?;
+    Ok(())
+}
 #[derive(Default)]
 pub struct State {
     pick: Option<Pick>,
@@ -33,6 +51,49 @@ async fn read(assets: Assets, pick: Pick, credit: TemporaryCpu) -> Result<PaidSh
 }
 
 impl App {
+    // Optional cold overlap uses only spare capacity after mandatory kits.
+    // A denial leaves no waiter. The normal live owner retries after adoption.
+    pub(super) fn cold_start_poster(&mut self) -> Option<Cold> {
+        if !self.start.holds()
+            || self.start.screen.phase() != Phase::Choosing
+            || self.start.poster.failed
+            || self.start.poster.worker.is_some()
+            || self.start.poster.decoded.is_some()
+        {
+            return None;
+        }
+        let assets @ Assets::Local(_) = Assets::new(&self.options.assets).ok()? else {
+            return None;
+        };
+        let stream = self.streaming.as_mut()?;
+        let cpu = stream.cache.reserve_temporary_cpu(poster::CPU_BYTES)?;
+        let credit = stream.cache.reserve_temporary_cpu(poster::WORKER_BYTES)?;
+        let mut funding = stream.actor_funding();
+        let mut pending = None;
+        let Ok(Some(gpu)) = funding.reserve_scoped(poster::GPU_BYTES, &mut pending) else {
+            funding.cancel_scoped(&mut pending);
+            return None;
+        };
+        let pick = *self.start.poster.pick.get_or_insert_with(select);
+        Some(Cold {
+            worker: self.runtime.spawn(read(assets, pick, credit)),
+            cpu,
+            gpu,
+        })
+    }
+
+    pub(super) fn adopt_start_poster(&self, renderer: &mut sop_render::Renderer) {
+        if !self.start.holds()
+            || self.start.screen.phase() != Phase::Choosing
+            || !self
+                .streaming
+                .as_ref()
+                .is_some_and(|s| renderer.start_poster_funded(&s.cache))
+        {
+            renderer.release_start_poster();
+        }
+    }
+
     pub(super) fn release_start_poster(&mut self) {
         let state = &mut self.start.poster;
         if let Some(stream) = &mut self.streaming {
@@ -47,6 +108,9 @@ impl App {
     }
 
     pub(super) fn start_poster_frame(&mut self) {
+        if self.initializing && self.loading_page.is_some() && self.gpu.is_none() {
+            return;
+        }
         if self.start.screen.phase() != Phase::Choosing || self.start.poster.failed {
             return;
         }
@@ -114,6 +178,21 @@ impl App {
             gpu.renderer
                 .install_start_poster(sheet, credit, cpu, loan)?;
         }
+        let extent = [gpu.config.width, gpu.config.height];
+        let picture = self.poster_picture(extent)?;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.renderer.update_start_poster(picture);
+        }
+        Ok(())
+    }
+    pub(super) fn poster_picture(&self, extent: [u32; 2]) -> Result<Option<Picture>> {
+        if !self.start.holds()
+            || self.start.screen.phase() != Phase::Choosing
+            || self.start.place.map_up()
+            || self.start.screen.picker_open()
+        {
+            return Ok(None);
+        }
         let (time, weather, season) = self.start.screen.poster_look();
         let light = match time {
             Time::Morning => Light::Morning,
@@ -122,15 +201,13 @@ impl App {
             Time::Night => Light::Night,
             Time::Now => anyhow::bail!("unresolved Prague poster hour"),
         };
-        let show = !self.start.place.map_up() && !self.start.screen.picker_open();
-        gpu.renderer.update_start_poster(show.then_some(Picture {
-            extent: [gpu.config.width, gpu.config.height],
+        Ok(Some(Picture {
+            extent,
             light,
             weather,
             season,
             seconds: self.launched.elapsed().as_secs_f32(),
             reduced_motion: self.reduced_motion.value == Some(true),
-        }));
-        Ok(())
+        }))
     }
 }
