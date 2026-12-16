@@ -870,3 +870,29 @@ fn one_e_choice_keeps_source_service_order_bag_priority_and_live_ids() {
     assert!(ids.is_live(engine.id()) && ids.is_live(ambulance.id()));
     assert_eq!(ids.available(),2);
 }
+
+#[test]
+fn original_hatch_exit_keeps_the_same_body_and_source_jump_threshold() {
+    for speed in [2.5, 2.51, 3.99, 4., 15.] {
+        let mut game=Game::default();
+        game.car=Car::new(0.,0.,0.);
+        game.car.vx=speed;
+        let graph=GraphBudget::new(GraphLimits::default());
+        let ids=CityIds::new(&graph,8).unwrap();
+        game.car.append_source_loose(&ids).unwrap();
+        game.take_seat();
+        let mut player=NativePlayerVehicle::default();
+        let effect=player.original_immediate_exit(&mut game,&Flat).unwrap();
+        if speed<=2.5 {
+            assert!(effect.is_none() && game.driving);
+            continue;
+        }
+        let effect=effect.unwrap();
+        assert!(!game.driving && game.car.source_loose().is_member());
+        assert_eq!(game.car.vx,speed);
+        assert_eq!(effect.hurt_points,if speed>=4. {speed*1.2} else {0.});
+        assert_eq!(game.walker.down>0.,speed>=4.);
+        assert_eq!(game.walker_support.height,Some(2.));
+        assert!(player.original_immediate_exit(&mut game,&Flat).unwrap().is_none());
+    }
+}

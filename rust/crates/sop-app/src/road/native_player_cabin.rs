@@ -515,17 +515,14 @@ impl NativePlayerVehicle {
     ) -> Result<PlayerOutcome, Error> {
         let id = self.city_id().ok_or(Error::NotControlled)?;
         let placement = super::seat::prepare_exit(game, world)?;
-        let speed = sop_core::interaction::distance(game.car.vx, game.car.vy);
+        let impact = FallOut::from_car(&game.car)?;
         let outcome = PlayerOutcome {
             vehicle: id,
             cause: ExitCause::Exit,
-            hurt_points: if speed >= 4. { speed * 1.2 } else { 0. },
-            shake: if speed >= 4. { 0.6 } else { 0. },
-            knock_velocity: (speed >= 4.).then_some([game.car.vx * 0.6, game.car.vy * 0.6]),
+            hurt_points: impact.hurt_points,
+            shake: impact.shake,
+            knock_velocity: impact.knock_velocity,
         };
-        if !speed.is_finite() || !outcome.hurt_points.is_finite() {
-            return Err(Error::InvalidGame);
-        }
         motion
             .return_ready(self.return_slot.as_ref().ok_or(Error::Reservation)?)
             .map_err(Error::Motion)?;

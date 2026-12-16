@@ -565,7 +565,15 @@ impl WebGame {
         if let Some(city)=source.traffic.as_mut(){
             if !city.ready(){return false;}
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
-            let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer,&mut self.session.random)})();
+            let mut original_exit=None;
+            let result=(||{let physics=source.physics.as_mut().context("actual Traffic Scene")?;let roads=self.van.as_ref().context("actual Traffic road bank")?;let gpu=self.gpu.as_ref().context("actual Traffic renderer")?;city.interact(physics,&self.mvp,&mut self.game,&ground,roads,&gpu.renderer,&mut self.session.random,&mut original_exit)})();
+            if result.is_ok() && let Some(impact)=original_exit {
+                if impact.hurt_points>0. && let Err(error)=source.hurt_foot(&mut self.game,&mut self.session.progress,impact.hurt_points,&mut self.session.random){
+                    web_sys::console::error_1(&js_error(error));
+                    return false;
+                }
+                self.haptic_impact=self.haptic_impact.max(impact.shake);
+            }
             if result.is_ok()&&let Some(outcome)=source.physics.as_mut().and_then(|p|p.owner.as_mut()).and_then(|o|o.outcome.take()){if let Err(error)=source.hurt_foot(&mut self.game,&mut self.session.progress,outcome.hurt_points,&mut self.session.random){web_sys::console::error_1(&js_error(error));return false;}self.haptic_impact=self.haptic_impact.max(outcome.shake);outcome.after_hurt(&mut self.game);}
             return match result{Ok(changed)=>changed,Err(e)=>{web_sys::console::error_1(&js_error(e));false}};
         }

@@ -22,6 +22,7 @@ impl City {
         roads: &crate::van::Assets,
         r: &sop_render::Renderer,
         random:&mut SessionRandom,
+        original_exit:&mut Option<sop_app::road_player::FallOut>,
     ) -> Result<bool> {
         if !physics.credit_ready(){self.wait=Some("capturing_worker_shape_credit");return Ok(false);}
 
@@ -47,7 +48,9 @@ impl City {
         // GetIn. Original has no City lease, so its exit/cancel must reach the
         // same Core cabin authority before that selector (as Native does).
         if owner.player.original_present() && (game.driving || game.boarding.active()) {
-            return Ok(game.interact(world));
+            *original_exit=owner.player.original_immediate_exit(game,world)
+                .map_err(|e|anyhow::anyhow!("startup car exit: {e:?}"))?;
+            return Ok(original_exit.is_some() || game.interact(world));
         }
         let bags=if self.carried.carried().is_some(){&[][..]}else{self.contacts.bags()};
         let police=self.wanted.police().context("same ready Police E provider")?;

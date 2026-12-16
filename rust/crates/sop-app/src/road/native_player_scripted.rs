@@ -157,6 +157,40 @@ impl NativePlayerVehicle {
         }
         Ok(())
     }
+    /// E in the startup hatch when GetIn.exit declines. A scripted leave
+    /// uses the same placement and loose-car ownership, without fallOut.
+    pub fn original_immediate_exit(
+        &mut self, game:&mut Game, world:&impl Ground,
+    ) -> Result<Option<FallOut>, Error> {
+        if self.city.is_some() || !self.original_present() || game.paused ||
+            !game.driving || game.boarding.active() || game.walker.flight.is_some() {
+            return Ok(None);
+        }
+        if !game.car.overturned() && game.interaction_plan(world).is_some() {
+            return Ok(None);
+        }
+        let impact = FallOut::from_car(&game.car)?;
+        let placement = seat::prepare_exit(game,world)?;
+        self.leave_original(game,placement)?;
+        if let Some([vx,vy])=impact.knock_velocity { game.walker.knock(vx,vy); }
+        Ok(Some(impact))
+    }
+    fn leave_original(&mut self,game:&mut Game, placement:seat::ExitPlacement)->Result<(),Error>{
+        if self.fault.is_some() {return Err(Error::InvalidGame);}
+        sop_core::driving::body_contact::validate(&game.car).map_err(|_|Error::InvalidGame)?;
+        if game.car.source_loose().is_bound() && !game.car.source_loose().is_member() {
+            game.car.reappend_source_loose().map_err(|_|Error::Reservation)?;
+        }
+        game.car.leave_seat().map_err(|_|Error::InvalidGame)?;
+        game.car_support=placement.car_support;
+        game.driving=false;
+        self.original_motion.settled=false;
+        [game.walker.x,game.walker.y]=placement.point;
+        game.walker.h=placement.heading;
+        game.walker_support=placement.support;
+        game.boarding_camera_transition();
+        Ok(())
+    }
     pub fn leave_for_script(
         &mut self,
         game: &mut Game,
@@ -198,7 +232,11 @@ impl NativePlayerVehicle {
             });
         }
         let placement = super::seat::prepare_exit_at(game, world, at)?;
-        if self.city.is_some() {
+        if self.city.is_none() {
+            self.leave_original(game,placement)?;
+            return Ok(ScriptLeave { key, outcome:None });
+        }
+        {
             self.script_return_ready(
                 motion,
                 self.return_slot.as_ref().ok_or(Error::Reservation)?,
@@ -208,12 +246,7 @@ impl NativePlayerVehicle {
         sop_core::driving::body_contact::validate(&game.car).map_err(|_| Error::InvalidGame)?;
         game.car_support = placement.car_support;
         game.car.leave_seat().map_err(|_| Error::InvalidGame)?;
-        if self.city.is_some() {
-            self.publish_script_return(game, motion, world, step, false, false)?;
-        } else {
-            game.driving = false;
-            self.original_motion.settled = false;
-        }
+        self.publish_script_return(game, motion, world, step, false, false)?;
         [game.walker.x, game.walker.y] = placement.point;
         game.walker.h = placement.heading;
         game.walker_support = placement.support;

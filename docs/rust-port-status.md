@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R896 Share moving exit consequences with the original hatchback (17 Dec 2026)
+
+The original hatchback now takes the immediate exit path on rollover, motion or unavailable door walk. Shared seat release retains the car and applies Source knockdown, velocity, damage and shake at the same threshold as city cars. Both hosts consume the outcome. Direct native entries announce the variant. Added threshold and identity regression coverage. Recheck timed exits, blocked doors and moving R2 handoffs in discovery.
+
 ## R895 Allow the selected street bus to transfer its actual driver (16 Dec 2026)
 
 On-foot E can now take a scheduled Bus or Minibus when no passenger boarding is available and the actual service car wins ordinary selection. The graph-bound permit rejects hired, overturned, unreachable and missing vehicles. Street E uses real front doors when available. Passenger F keeps its separate direct handoff. Both require current R2 readback and prepared body, crowd and return owners. Strict native and web checks and native/app/core test compilation passed. Focused shared controller and bus permit regression passed. Retest seat, stop queues, cancellation and ownership in production.

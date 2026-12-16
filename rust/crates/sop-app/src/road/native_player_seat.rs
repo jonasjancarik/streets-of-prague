@@ -29,6 +29,22 @@ pub enum ExitCause {
     ControllerFall(Fall),
     ContactThrow,
 }
+/// Source fallOut is independent of the vehicle's storage owner.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct FallOut {
+    pub hurt_points: f64,
+    pub shake: f64,
+    pub knock_velocity: Option<[f64;2]>,
+}
+impl FallOut {
+    pub(super) fn from_car(car:&Car) -> Result<Self,Error> {
+        let speed=sop_core::interaction::distance(car.vx,car.vy);
+        let hurt_points=speed*1.2;
+        if !hurt_points.is_finite() { return Err(Error::InvalidGame); }
+        if speed<4. {return Ok(Self::default());}
+        Ok(Self {hurt_points,shake:0.6,knock_velocity:Some([car.vx*0.6,car.vy*0.6])})
+    }
+}
 #[derive(Debug, serde::Serialize)]
 pub struct PlayerOutcome {
     pub vehicle: CityActorId,

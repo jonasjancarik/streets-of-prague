@@ -1640,6 +1640,15 @@ impl App {
     }
 
     fn interact_native(&mut self) -> Result<bool> {
+        let driving = self.game.driving;
+        let result = self.interact_street();
+        if !driving && self.game.driving { self.announce_seat(); }
+        result
+    }
+    fn announce_seat(&mut self) {
+        self.ticket_notice.seated(self.game.car.four_wheel().and_then(|p|p.variant.as_ref()));
+    }
+    fn interact_street(&mut self) -> Result<bool> {
         if self.police.cancel_take(){return Ok(true);}
         if self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),self.streaming.as_ref().map(|s|s.index()).or_else(||self.mvp.as_ref().map(|m|&m.world.index)))?{return Ok(true);}
         anyhow::ensure!(self.city_continuation.is_none()&&self.tram_service.takeover.is_none(),"city Source phase is preparing");
@@ -1872,6 +1881,17 @@ impl App {
                         anyhow::bail!("unexpected exit during new cabin selection")
                     }
                 }
+            }
+        }
+        if self.game.driving && !self.game.boarding.active() {
+            #[cfg(feature="rapier-physics")]
+            if self.r2_prefix.is_some() {return Ok(true);}
+            if let Some(impact) = self.player_vehicle.original_immediate_exit(&mut self.game,&world)
+                .map_err(|e|anyhow::anyhow!("starting car exit: {e:?}"))? {
+                if impact.hurt_points>0. { self.hurt_on_foot(impact.hurt_points)?; }
+                self.camera_shake=self.camera_shake.max(impact.shake);
+                self.foreground_bodies=None;
+                return Ok(true);
             }
         }
         Ok(self.game.interact(&world))
@@ -3968,7 +3988,7 @@ impl App {
         }
         if self.game.boarding.direct_driver() && self.game.paused { return Ok(false); }
         if !self.prepare_bus_eviction(dt,false)?{return Ok(false);}
-        if self.game.boarding.direct_driver() { self.finish_direct_driver()?; }
+        if self.game.boarding.direct_driver() { self.finish_direct_driver()?; self.announce_seat(); }
         let Some(mvp) = self.mvp.clone() else {
             return Ok(false);
         };
