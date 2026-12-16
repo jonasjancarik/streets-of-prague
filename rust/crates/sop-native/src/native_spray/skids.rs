@@ -32,7 +32,7 @@ pub(super) struct Car<K> {
     pub traffic: bool,
 }
 
-impl<K: Copy + Eq> Tracks<K> {
+impl<K: Copy + Ord> Tracks<K> {
     pub fn wheel_bytes(n: usize) -> usize {
         n * size_of::<(K, [Wheel; 4])>()
     }
@@ -113,18 +113,19 @@ impl<K: Copy + Eq> Tracks<K> {
             0.
         };
         let front = if c.speed > 1. { c.front } else { 0. };
-        let idx = if let Some(i) = self.wheels.iter().position(|(key, _)| *key == c.key) {
-            i
-        } else {
-            if back <= 0. && front <= 0. {
-                return Ok(());
+        // Parked rows query previous wheel runs too. Keep this sparse
+        // bank ordered independently of the visible draw order.
+        let idx = match self.wheels.binary_search_by_key(&c.key, |p| p.0) {
+            Ok(i) => i,
+            Err(_) if back <= 0. && front <= 0. => return Ok(()),
+            Err(i) => {
+                ensure!(
+                    self.wheels.len() < self.wheels.capacity(),
+                    "Source skid owner capacity"
+                );
+                self.wheels.insert(i, (c.key, [Wheel::default(); 4]));
+                i
             }
-            ensure!(
-                self.wheels.len() < self.wheels.capacity(),
-                "Source skid owner capacity"
-            );
-            self.wheels.push((c.key, [Wheel::default(); 4]));
-            self.wheels.len() - 1
         };
         let (fy, fx) = c.heading.sin_cos();
         let length = c.dimensions[0] * 0.5 - if c.two { 0.3 } else { 0.75 };

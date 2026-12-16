@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R870 Restore drawn vehicle order before spray and skid emission (16 Dec 2026)
+
+Native gathers the accepted visible fleet once into paid storage and orders controlled, loose by authentic append, traffic by agent, then police, fire and medical before both tyre effects. Ordered wheel histories and lazy ground lookup preserve real supports. Standalone unbound loose or unmatched traffic retain picture order within their group. Native strict and test code checks passed. Repeat mixed-fleet effects and pressure after stabilization.
+
 ## R869 Index live tyre spray debts without reordering emissions (16 Dec 2026)
 
 Shared spray validates a precharged sorted key buffer, then reads the sorted retained prefix in original picture order. Both hosts pay for validation storage and native growth keeps old and new storage covered. Added interleaving and atomic duplicate regression. Strict native/wasm and native, render and world test code checks passed. Native picture order across families still needs correction and rainy journeys remain open.

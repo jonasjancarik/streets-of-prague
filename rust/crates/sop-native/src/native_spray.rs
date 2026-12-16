@@ -26,7 +26,26 @@ fn emitter(key: Key, ground: f64, car: &sop_core::driving::Car) -> Emitter<Key> 
     }
 }
 
+// The light packet groups models by renderer. Restore main.ts drawn order
+// before consuming either the skid ring or the spray random stream.
+struct Drawn {
+    family: u8,
+    order: u64,
+    ordinal: usize,
+    row: Emitter<Key>,
+    back: f64,
+    front: f64,
+}
+
+fn draw_buffer(count: usize) -> Result<Vec<Drawn>> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(count)?;
+    ensure!(buffer.capacity() == count, "exact drawn vehicle order capacity");
+    Ok(buffer)
+}
+
 pub struct State {
+    drawn: Vec<Drawn>,
     ring: spray::State<Key>,
     tracks: skids::Tracks<Key>,
     cars: Vec<Emitter<Key>>,
@@ -43,7 +62,7 @@ impl State {
         let bytes = size_of::<Self>()
             + spray::DROPS * spray::DROP_BYTES
             + skids::Tracks::<Key>::wheel_bytes(CARS) + sop_render::skids::BUFFER_BYTES as usize
-            + CARS * (size_of::<Emitter<Key>>() + spray::State::<Key>::OWNER_BYTES)
+            + CARS * (size_of::<Drawn>() + size_of::<Emitter<Key>>() + spray::State::<Key>::OWNER_BYTES)
             + size_of::<MapIndex>()
             + 16
             + 1024;
@@ -52,6 +71,7 @@ impl State {
         cars.try_reserve_exact(CARS)?;
         ensure!(cars.capacity() == CARS, "spray exact emitter capacity");
         Ok(Some(Self {
+            drawn: draw_buffer(CARS)?,
             _memory: memory,
             tracks: skids::Tracks::new(CARS)?,
             ring: spray::State::new(CARS, 0x53505259)?,
@@ -66,14 +86,15 @@ impl State {
         let count=count.max(CARS);if count>spray::LOGICAL_WORK_LIMIT{return Ok(false);}
         if slot.is_none(){let Some(state)=Self::try_new(cache)?else{return Ok(false);};*slot=Some(state);}
         let state=slot.as_mut().unwrap();if count<=state.ring.capacity(){return Ok(true);}
-        let bytes=skids::Tracks::<Key>::wheel_bytes(count)+count*(size_of::<Emitter<Key>>()+spray::State::<Key>::OWNER_BYTES)+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Vec<Key>,Option<TemporaryCpu>)>();
+        let bytes=skids::Tracks::<Key>::wheel_bytes(count)+count*(size_of::<Drawn>()+size_of::<Emitter<Key>>()+spray::State::<Key>::OWNER_BYTES)+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Vec<Key>,Vec<Drawn>,Option<TemporaryCpu>)>();
         let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
         let mut cars=Vec::new();cars.try_reserve_exact(count)?;ensure!(cars.capacity()==count,"Source spray grown emitters");cars.extend_from_slice(&state.cars);
+        let drawn = draw_buffer(count)?;
         let install=state.tracks.prepare_growth(count)?;
-        state.ring.grow_capacity(count)?;install();state.cars=cars;state.logical_memory=Some(memory);Ok(true)
+        state.ring.grow_capacity(count)?;install();state.drawn=drawn;state.cars=cars;state.logical_memory=Some(memory);Ok(true)
     }
     pub fn status(&self, epoch: u32, map: &Arc<MapIndex>) -> serde_json::Value {
-        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"skid_pieces":self.tracks.pieces.len(),"skid_laid":self.tracks.laid,"skid_missing":self.tracks.missing,"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"logical_capacity":self.ring.capacity(),"logical_credit":self.logical_memory.as_ref().map(|m|m.bytes()),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()+self.tracks.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
+        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"skid_pieces":self.tracks.pieces.len(),"skid_laid":self.tracks.laid,"skid_missing":self.tracks.missing,"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"logical_capacity":self.ring.capacity(),"logical_credit":self.logical_memory.as_ref().map(|m|m.bytes()),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()+self.tracks.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+self.drawn.capacity()*size_of::<Drawn>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
     }
 }
 impl App {
@@ -207,44 +228,70 @@ impl App {
             let world=self.streaming.as_ref().context("skid world unavailable")?;
             state.cars.clear();
             let cut = self.standing_tree_cut()?;
-            // Source order: controlled, loose, traffic, police, fire, medical. Within a
-            // family use the current actual picture order; never add an Original alias.
+            let scope = self.city_ids.as_ref().map(|ids| ids.source_loose_scope()).transpose()?;
             let mut parked = self.parking.live.iter().flat_map(|r| r.logical());
-            for family in 0..6 {
-                let mut failure = None;
-                self.street_lamps.vehicles.spray_bodies(|key, ground, loose| {
-                    if failure.is_some() { return; }
-                    let controlled = self.game.driving && match key {
-                        Key::Original => self.player_vehicle.city_id().is_none(),
-                        Key::City(id) => self.player_vehicle.city_id() == Some(id),
-                    };
-                    let rank = if controlled { 0 } else if loose { 1 }
-                    else if matches!(key, Key::City(id) if self.police.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 3 }
-                    else if matches!(key, Key::City(id) if self.fire.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 4 }
-                    else if matches!(key, Key::City(id) if self.medical.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 5 }
-                    else { 2 };
-                    if rank != family { return; }
-                    let Some((car,support)) = self.spray_body(key, &mut parked) else {
-                        failure = Some(anyhow::anyhow!("spray actual picture Car absent")); return;
-                    };
-                    if !crate::native_vehicle_lights::drawn(view, cut, controlled, [car.x,car.y], ground) {
-                        return;
-                    }
-                    if state.cars.len() == state.cars.capacity() {
-                        failure = Some(anyhow::anyhow!("spray actual visible Car capacity")); return;
-                    }
-                    let row = emitter(key, ground, car);
-                    let tyre=skids::Car{key,point:row.point,heading:row.heading,dimensions:row.dimensions,
-                        speed:car.vx.hypot(car.vy),back:car.skid_back,front:car.skid_front,two:row.two,bike:row.bike,traffic:rank==2};
-                    if let Err(e)=state.tracks.update(now,snow,tyre,|x,y|{
-                        use sop_core::play::Ground;
-                        world.ready(x,y).then(||support.view(world).height(x,y))
-                    }){failure=Some(e);return;}
-                    state.cars.push(row);
-                });
-                if let Some(e) = failure {
-                    return Err(e);
+            state.drawn.clear();
+            let mut gather = |key, ground, loose: bool| -> Result<()> {
+                let controlled = self.game.driving && match key {
+                    Key::Original => self.player_vehicle.city_id().is_none(),
+                    Key::City(id) => self.player_vehicle.city_id() == Some(id),
+                };
+                let (car, _) = self.spray_body(key, &mut parked)
+                    .context("spray actual picture Car absent")?;
+                if !crate::native_vehicle_lights::drawn(view, cut, controlled, [car.x,car.y], ground) {
+                    return Ok(());
                 }
+                let ordinal = state.drawn.len();
+                ensure!(ordinal < state.drawn.capacity(), "spray actual visible Car capacity");
+                let loose_position = scope.as_ref()
+                    .map(|s| s.position(car.source_loose())).transpose()?.flatten();
+                let (family, order) = if controlled {
+                    (0, 0)
+                } else if let Some(position) = loose_position {
+                    (1, position)
+                } else if loose {
+                    // A standalone scene can predate the city namespace.
+                    (1, u64::MAX)
+                } else if let Key::City(id) = key {
+                    if self.police.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some()) {
+                        (3, ordinal as u64)
+                    } else if self.fire.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some()) {
+                        (4, ordinal as u64)
+                    } else if self.medical.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some()) {
+                        (5, ordinal as u64)
+                    } else {
+                        let agent = self.city_traffic.as_ref().and_then(|t|
+                            t.agents().iter().position(|a| a.vehicle().id() == id));
+                        (2, agent.map_or(u64::MAX, |index| index as u64))
+                    }
+                } else {
+                    (1, u64::MAX)
+                };
+                state.drawn.push(Drawn {
+                    family, order, ordinal, row: emitter(key, ground, car),
+                    back: car.skid_back, front: car.skid_front,
+                });
+                Ok(())
+            };
+            self.street_lamps.vehicles.spray_bodies(&mut gather)?;
+            state.drawn.sort_unstable_by_key(|d| (d.family, d.order, d.ordinal));
+            for d in &state.drawn {
+                let row = d.row;
+                let tyre = skids::Car {
+                    key: row.key, point: row.point, heading: row.heading, dimensions: row.dimensions,
+                    speed: row.velocity[0].hypot(row.velocity[1]), back: d.back, front: d.front,
+                    two: row.two, bike: row.bike, traffic: d.family == 2,
+                };
+                // Sorted order need not match parking storage. Query the actual
+                // support lazily, only for a wheel about to lay geometry.
+                let support = std::cell::OnceCell::new();
+                state.tracks.update(now, snow, tyre, |x,y| {
+                    use sop_core::play::Ground;
+                    let (_, support) = (*support.get_or_init(||
+                        self.spray_body(row.key, &mut std::iter::empty())))?;
+                    world.ready(x,y).then(||support.view(world).height(x,y))
+                })?;
+                state.cars.push(row);
             }
             let conditions = self.progress.weather.conditions();
             let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);

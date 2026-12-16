@@ -335,7 +335,12 @@ impl State {
     /// Exact accepted Body order; encoded includes the real generation. No
     /// current actor/terrain lookup is permitted on this retained picture.
     pub(crate) fn visit_light_fx(&self,mut visit:impl FnMut(Key,sop_render::light_fx::Roof,Option<Mount>,bool,u8,bool)->Result<()>)->Result<()>{for b in &self.bodies{let owner=match b.key{Key::Original=>2,Key::City(id)=>id.encoded()};visit(b.key,sop_render::light_fx::Roof{point:b.point,heading:b.heading,ground:b.ground,size:[b.length,b.width,b.height],owner},b.mount(),b.two,b.broken,!(b.loose&&b.speed<0.5))?;}Ok(())}
-    pub fn spray_bodies(&self,mut visit:impl FnMut(Key,f64,bool)){for b in &self.bodies{visit(b.key,b.ground,b.loose);}}
+    pub fn spray_bodies(&self, mut visit: impl FnMut(Key, f64, bool) -> Result<()>) -> Result<()> {
+        for b in &self.bodies {
+            visit(b.key, b.ground, b.loose)?;
+        }
+        Ok(())
+    }
     pub fn shadow_bodies(&self,mut visit:impl FnMut(Key,[f64;2],f64,[f64;2],f64,f64,bool)){for b in &self.bodies{let halves=if b.two{[-0.38*b.length,-0.1*b.width]}else{[b.length*0.5*if b.shaped{-1.}else{1.},b.width*0.5]};visit(b.key,b.point,b.heading,halves,b.ground,if b.two{1.1f64.min(b.height*0.7)}else{b.height},b.two&&!b.loose);}}
     pub fn samples(&self) -> [Option<Sample>; 8] {
         let mut out = [None; 8];
