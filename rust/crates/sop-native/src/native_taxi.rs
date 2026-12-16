@@ -261,7 +261,10 @@ impl State {
         Some((DIGITS[index], witness))
     }
     pub(super) fn interaction_held(&self)->bool {
+        // Source takes the seat synchronously. Until the native traffic
+        // boundary accepts it, another interaction must not acquire it too.
         self.landing_needed.is_some() || self.preparing()
+            || matches!(self.pending, Some(Action::Board | Action::Call(_)))
     }
     pub(super) fn preparing(&self) -> bool {
         self.spawn.is_some()
@@ -1124,6 +1127,12 @@ mod tests {
         let mut s = State { phase: Phase::Menu, ..Default::default() };
         assert!(s.choice(KeyCode::Space));
         assert!(matches!(s.pending, Some(Action::Call(_))));
+        assert!(s.interaction_held());
+        s.phase = Phase::Waiting;
+        s.pending = Some(Action::Board);
+        assert!(s.interaction_held());
+        s.pending = None;
+        assert!(!s.interaction_held());
     }
     #[test]
     fn list_navigation_wraps_without_booking_or_walking() {

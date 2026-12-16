@@ -230,14 +230,16 @@ impl App {
     }
 
     pub(super) fn update_satnav(&mut self, dt: f64) {
-        if self.metro_trip.active() || self.city_continuation.is_some() || self.tram_service.frame_pending() {
+        // Source still updates the pin and route clock under the Metro UI.
+        // Never sample the provisional walker during a streamed arrival.
+        if self.metro_trip.arrival.is_some() || self.city_continuation.is_some() || self.tram_service.frame_pending() {
             return;
         }
         let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
             return;
         };
         let ground = GroundView::new(&mvp.world, Some(stream));
-        let job = self.missions.as_ref().and_then(|m| m.target());
+        let job = self.missions.as_ref().filter(|_| !self.metro_trip.active()).and_then(|m| m.target());
         let contact = match self
             .missions
             .as_ref()
@@ -247,7 +249,7 @@ impl App {
             Some(false) => Contact::Approach,
             None => Contact::None,
         };
-        let actor=crate::native_satnav::Actor::sample(&self.game,self.navigation_air(),self.navigation_passenger());
+        let actor=crate::native_satnav::Actor::sample(&self.game,self.navigation_air(),self.surface_ride() || self.metro_trip.trip.is_some());
         self.satnav.update(
             if self.game.paused { 0. } else { dt },
             &mvp.world.index,

@@ -3834,9 +3834,12 @@ impl App {
         if self.metro_trip.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
             self.input=Default::default();self.tick_metro_trip(dt)?;
-            let actual_dt=if self.game.paused{0.}else{dt.min(0.05)};
-            if !self.suspended && !self.occluded {self.step_district(actual_dt);}
-            self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(actual_dt,actual_dt)?;return Ok(true);
+            if !self.suspended && !self.occluded && !self.game.paused {
+                self.step_district(dt);
+                self.step_navigation_indicators(dt);
+                self.update_satnav(dt);
+            }
+            return Ok(true);
         }
         if self.options.rapier_r1 && self.game.paused {
             native_physics_main::clock::FixedClock::scripted(dt)?;

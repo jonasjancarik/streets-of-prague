@@ -269,10 +269,10 @@ impl App {
         let input = self.navigation_indicator_input();
         let dt = if self.game.paused { 0. } else { dt };
         self.navigation_indicators.step(dt, input);
-        if !self.metro_trip.active() {
-            if self.missions.as_ref().and_then(|m|m.target()).is_some() {self.navigation_indicators.marker_clocks[0]+=dt;}
-            if self.satnav.goal().is_some() {self.navigation_indicators.marker_clocks[1]+=dt;}
+        if !self.metro_trip.active() && self.missions.as_ref().and_then(|m|m.target()).is_some() {
+            self.navigation_indicators.marker_clocks[0]+=dt;
         }
+        if self.satnav.goal().is_some() {self.navigation_indicators.marker_clocks[1]+=dt;}
     }
     /// marker.ts and Satnav.pin are independent of route calculation. A
     /// chosen pin may still be visible while the job's target also moves.

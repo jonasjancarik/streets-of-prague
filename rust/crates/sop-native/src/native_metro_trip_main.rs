@@ -275,6 +275,18 @@ impl App {
         ensure!(dt.is_finite() && (0. ..=0.05).contains(&dt),"Metro real dt");
         if dt > 0. {
             self.begin_passenger_frame(dt)?;
+            // main.ts suppresses simulate() underground, but still decays
+            // street fast-wait, updates an ordered taxi and samples weather
+            // against the clock BEFORE the train advances it. Metro owns
+            // input, so no brake/fast request carries over from the street.
+            let (scale, _) = crate::native_transit_input::wait_frame(
+                self.tram_service.wait_scale, dt, None, self.taxi.coming(), false, 0.,
+            );
+            self.tram_service.wait_scale = scale;
+            self.tram_service.waiting_for_tram = false;
+            self.taxi_frame(dt, &mut crate::streaming::PassengerAhead::default())?;
+            self.update_weather_conditions(dt * scale, dt)?;
+            self.weather.borrow_mut().advance(dt)?;
         }
         let mvp = self.mvp.as_ref().context("Metro actual world absent")?;
         let stream = self
@@ -283,7 +295,6 @@ impl App {
             .context("Metro graph owner absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let result = (|| -> Result<bool> {
-            // Main applies the one weather tail after Metro changes the clock.
             if let Some(station) = self.metro_trip.tick_after_wallet(&mut self.progress, &world, dt)? {
                 self.ticket_notice.metro_station(station);
             }

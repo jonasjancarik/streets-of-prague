@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R812 Keep real-time street services and guidance in Metro frame order (16 Dec 2026)
+
+Metro now decays fast waiting, advances the outstanding cab and samples weather before train clock changes. The route pin and blinkers keep their clocks while mission targets stay hidden. Provisional station arrivals do not enter routing. Pending taxi calls and seat requests exclude competing interactions. Strict native and test code passed with existing standalone warnings. Recheck earlier Metro timing, weather rollover, pending seat input, taxi timeout and navigation across arrival. No gameplay qualification.
+
 ## R811 Preserve oversized unreadable Windows saves on linkless volumes (16 Dec 2026)
 
 Integrated a separate 64 MiB streamed recovery ceiling for the default Windows profile on filesystems reporting unsupported hard links. Save decoding remains capped at 16 MiB. Explicit smaller stores retain their own limits. Reject reparse points on the opened handle. A failed or larger copy blocks replacement. Added an oversized opaque recovery regression. App test code and strict native checks passed. Linkless media, failure and retry behavior remain unverified.
