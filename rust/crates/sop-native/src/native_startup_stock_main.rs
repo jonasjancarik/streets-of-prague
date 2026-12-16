@@ -241,7 +241,7 @@ impl App {
         if !ready{return Ok(false);}
         let replay = (kind != native_startup_stock::Kind::FreshFoot)
             .then_some(self.options.profile_population_time_ms).flatten();
-        let night = parking_night(&self.civil_clock, replay, self.progress.clock.night())?;
+        let night = parking_night(&self.civil_clock, replay, self.progress.parking_night)?;
         if !self.poll_parking_constructors(u32::try_from(epoch)?,target,night)?{return Ok(false);}
         if self.options.crowd {self.poll_source_constructors(u32::try_from(epoch)?,target,kind)}else{Ok(true)}
     }

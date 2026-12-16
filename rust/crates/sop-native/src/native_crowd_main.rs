@@ -218,7 +218,7 @@ impl App {
             let mut random = self.random;
             let before = random.draws();
             let progress = if kind == native_startup_stock::Kind::FreshFoot { self.progress.clone() }
-                else { let now = if let Some(ms)=self.options.test_initial_time_ms.or(self.options.profile_population_time_ms) {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?}; sop_app::progress::Progress::new(now.time, f64::from(now.season_day))? };
+                else { let now = if let Some(ms)=self.options.test_initial_time_ms.or(self.options.profile_population_time_ms) {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?}; self.options.launch.resume_base(now, &self.progress)? };
             let trams = self.construct_tram_candidate(epoch, &progress.clock, &mut random)?;
             let mut people=native_person_contacts::NativePersonContacts::new_population(Default::default(),self.source_crowd_settings().capacity(),stream.navigation.drive.budget())?;
             let mut traffic=native_traffic::NativeTraffic::new(&stream.navigation.drive,ids.clone(),Default::default())?;

@@ -20,6 +20,7 @@ mod assets;
 mod audio;
 mod benchmark;
 mod civil_time;
+mod native_launch;
 mod lighting;
 mod native_ambience;
 mod native_built_up;
@@ -428,6 +429,8 @@ use winit::{
 #[derive(Parser, Debug)]
 #[command(about = "Native Újezd third-person walking and Physical driving MVP")]
 struct Options {
+    #[command(flatten)]
+    launch: native_launch::Launch,
     /// Source ?touch. Show touch controls from launch, also usable with the mouse.
     #[arg(long)]
     touch: bool,
@@ -2407,7 +2410,7 @@ impl App {
             game.walker.h=stock.heading().context("startup heading absent")?;
             anyhow::ensure!(stock.ready(stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&world)?,"Source startup readiness changed");Default::default()
         }else{Default::default()};
-        let progress = if let Some(cold)=&source_cold {cold.progress.clone()}else {let now=if let Some(ms)=self.options.test_initial_time_ms.or(self.options.profile_population_time_ms) {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};sop_app::progress::Progress::new(now.time,f64::from(now.season_day))?};
+        let progress = if let Some(cold)=&source_cold {cold.progress.clone()}else {let now=if let Some(ms)=self.options.test_initial_time_ms.or(self.options.profile_population_time_ms) {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};self.options.launch.resume_base(now, &self.progress)?};
         let mut startup_random=source_startup.then_some(source_cold.as_ref().map_or((self.random.draws(),self.random),|c|(c.before,c.random)));
         let trams=if let Some(cold)=&mut source_cold{cold.trams.take()}else if let Some((_,random))=&mut startup_random{self.construct_tram_candidate(self.scene_epoch.checked_add(1).context("tram epoch exhausted")?,&progress.clock,random)?}else{None};
         let starter=if let Some((_,random))=&mut startup_random{
@@ -14303,7 +14306,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let civil_clock = civil_time::PragueClock::new()?;
     let civil_now = if let Some(ms)=options.test_initial_time_ms { civil_clock.at_millis(ms)? } else { civil_clock.now()? };
     let progress =
-        sop_app::progress::Progress::new(civil_now.time, f64::from(civil_now.season_day))?;
+        options.launch.new_game(civil_now, options.source_atmosphere)?;
     let saves = saves::Session::new(if source_anywhere{None}else{options.save_dir.clone()});
     let audio_preferences = native_audio_preferences::Session::load(
         options.save_dir.as_deref(),

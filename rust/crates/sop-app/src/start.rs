@@ -438,6 +438,18 @@ impl Screen {
             ..Self::default()
         };
     }
+    /// Source startScreen keeps the civil Now label even for a linked
+    /// clock. A linked date, unlike Today, must survive midnight unchanged.
+    pub fn launch_choices(&mut self, date: Option<f64>, weather: Option<Kind>) {
+        if self.supports.season && let Some(day) = date.filter(|&d| sop_core::season::Season::at(d).is_some()) {
+            self.day = day;
+            self.use_today = false;
+        }
+        if self.supports.weather && let Some(kind) = weather {
+            self.weather = kind;
+        }
+        self.touch();
+    }
     /// A report offers a separate choice after Clear. Its arrival never
     /// changes the selected weather or a choice already handed to the host.
     pub fn offer_live(&mut self, kind: Kind, today:f64) {

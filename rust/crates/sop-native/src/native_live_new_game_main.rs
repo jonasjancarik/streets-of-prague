@@ -121,7 +121,7 @@ impl App {
             "New game start has no indexed ground"
         );
         let now = self.civil_clock.now()?;
-        let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
+        let progress = self.options.launch.new_game(now, self.options.source_atmosphere)?;
         let mut game = Game::default();
         game.view = self.game.view;
         game.paused = true;

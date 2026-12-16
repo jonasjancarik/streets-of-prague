@@ -118,6 +118,7 @@ impl App {
             },
             if saving { Saved::Reading } else { Saved::Off },
         );
+        self.options.launch.screen(&mut self.start.screen);
         if !self.audio_preferences.beta_seen(){self.start.screen.offer_beta();}
         self.game.paused = true;
         self.sync_start_quality();
@@ -349,13 +350,10 @@ impl App {
             "start season day"
         );
         let now = self.civil_clock.now()?;
-        match c.time {
-            Some(seconds) => self.progress.clock.set_time(seconds),
-            None => {
-                let initial = if let Some(ms)=self.options.test_initial_time_ms {self.civil_clock.at_millis(ms)?} else {now};
-                self.progress.clock = sop_core::clock::Clock::new(Default::default(), initial.time);
-            }
-        }
+        let initial = if let Some(ms) = self.options.test_initial_time_ms {
+            self.civil_clock.at_millis(ms)?
+        } else { now };
+        self.options.launch.choose_time(&mut self.progress, c.time, initial);
         self.progress.season_day = c.season_day;
         if self.start_supports().weather {
             self.progress

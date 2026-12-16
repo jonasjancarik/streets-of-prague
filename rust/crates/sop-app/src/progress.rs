@@ -15,6 +15,8 @@ use sop_core::{
 #[derive(Clone)]
 pub struct Progress {
     pub clock: Clock,
+    /// TileWorld.night is sampled on start and restore, not on every streamed tile.
+    pub parking_night: bool,
     pub wallet: Wallet,
     pub health: Health,
     pub season_day: f64,
@@ -23,6 +25,12 @@ pub struct Progress {
 }
 impl Progress {
     pub fn new(now: PragueTime, season_day: f64) -> Result<Self> {
+        Self::at_launch(now, season_day, ClockOptions::default(), Some(Kind::Clear), 11)
+    }
+    pub fn at_launch(
+        now: PragueTime, season_day: f64, options: ClockOptions<'_>,
+        asked: Option<Kind>, weather_seed: u32,
+    ) -> Result<Self> {
         ensure!(
             (0..7).contains(&now.day)
                 && now.seconds.is_finite()
@@ -33,17 +41,18 @@ impl Progress {
             season_day.is_finite() && (1. ..=365.).contains(&season_day),
             "invalid source season day"
         );
-        let clock = Clock::new(ClockOptions::default(), now);
-        // Current native profile: actual source fixed-clear state. Other
-        // presentation/ambient-randomness producers remain separately gated.
+        let mut clock = Clock::new(options, now);
+        // Source accepts minutes up to 99. Only a Sunday overflow can
+        // exceed the weekly interval expected by weather and timetables.
+        if clock.t >= sop_core::clock::WEEK {
+            clock.advance(0.);
+        }
         let weather = Weather::new(
-            Some(Kind::Clear),
-            clock.t,
-            Season::at(season_day).expect("validated source season"),
-            11,
+            asked, clock.t, Season::at(season_day).expect("validated source season"), weather_seed,
         )?;
         Ok(Self {
             clock,
+            parking_night: options.night || clock.night(),
             wallet: Wallet::default(),
             health: Health::new(),
             season_day,

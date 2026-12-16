@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R859 Start native games with Source weather and calendar choices (16 Dec 2026)
+
+Native Source starts draw an independent automatic forecast instead of fixed clear seed 11. Clear remains the unlinked start-screen selection. Integrated --date, --season, --time, --day, --night, --weather and --money through direct and held new games, timetable constructors, saved-game precedence and parking. Night parking now follows the sampled world setting through tile turnover. Sunday time overflow wraps to the valid weekly interval. Recheck earlier deterministic startup, weather, schedule and parking evidence. No gameplay qualification.
+
 ## R858 Budget and bound road sign polygon queries (16 Dec 2026)
 
 Native sign preparation uses the shared Source onPolygons bounding boxes for both road and building queries, preserving order and holes. Actual borrowed storage and query work replace the old 4096 outline gate. Direction ids use local membership. Release catalogue and UV mapping before mounting, charge overlapping storage and reuse credit for occupancy. The previous qualification remains historical. Recheck dense placement, wall mounts, collisions and recovery.

@@ -899,3 +899,19 @@ fn software_renderer_warning_follows_device_and_language_without_moving_controls
     s.software_graphics(false);
     assert!(s.portrait_rows(true)[ITEM_ROW - 1].is_empty());
 }
+
+#[test]
+fn linked_start_keeps_date_across_midnight_and_allows_explicit_season_changes() {
+    let mut s = open(Saved::Off, ALL);
+    s.launch_choices(Some(TODAY), Some(Kind::Snow));
+    assert_eq!(s.poster_look().1, Kind::Snow);
+    let choice = s.press(TODAY + 1.);
+    assert_eq!(choice.season_day, TODAY);
+    assert_eq!(choice.time, None);
+    assert_eq!(choice.weather, Kind::Snow);
+    let mut s = open(Saved::Off, ALL);
+    s.launch_choices(Some(110.), None);
+    select(&mut s, Item::Season);
+    s.input(Key::Right, TODAY);
+    assert_eq!(s.press(TODAY+1.).season_day, TODAY+1.);
+}

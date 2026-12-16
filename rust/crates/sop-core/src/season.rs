@@ -74,3 +74,36 @@ impl Season {
         })
     }
 }
+
+/// Source season.ts parseDay. The calendar deliberately uses the same
+/// non-leap offsets for every year, including February 29 and day overflow.
+pub fn parse_day(text: &str) -> Option<f64> {
+    const BEFORE: [u16; 12] = [0,31,59,90,120,151,181,212,243,273,304,334];
+    match text {
+        "spring" => return Some(110.),
+        "summer" => return Some(196.),
+        "autumn" => return Some(293.),
+        "winter" => return Some(15.),
+        _ => {}
+    }
+    let digits = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some((month, date)) = text.split_once('-')
+        && digits(month) && digits(date)
+        && let (Ok(m @ 1..=12), Ok(d @ 1..=31)) = (month.parse::<usize>(), date.parse::<u16>())
+    {
+        return Some(f64::from((BEFORE[m - 1] + d).min(365)));
+    }
+    let day = crate::money::number_from_string(text);
+    ((1. ..=365.).contains(&day) && day.fract() == 0.).then_some(day)
+}
+
+#[test]
+fn linked_seasons_follow_source_calendar_and_number_rules() {
+    for (s, day) in [("winter",15.), ("2-29",60.), ("02-31",62.), ("12-31",365.),
+        ("0x10",16.), ("1e-0",1.), (" 23 ",23.), ("spring",110.)] {
+        assert_eq!(parse_day(s), Some(day), "{s}");
+    }
+    for s in ["Winter", "1-0", "13-02", "02-32", "1.5", "366", "", "-0"] {
+        assert_eq!(parse_day(s), None, "{s}");
+    }
+}

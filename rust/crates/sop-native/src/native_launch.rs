@@ -1,0 +1,145 @@
+//! Source URL inputs shared by native direct play and the held start screen.
+//! Weather has its own initial roll, independent of the city sequence.
+use crate::civil_time::PragueNow;
+use anyhow::Result;
+use sop_app::progress::Progress;
+use sop_core::{
+    clock::{Clock, ClockOptions},
+    money::Wallet,
+    season::parse_day,
+    weather::Kind,
+};
+
+#[derive(clap::Args, Debug, Default)]
+pub(super) struct Launch {
+    /// Source start clock (HH:MM or HH.MM).
+    #[arg(long)]
+    time: Option<String>,
+    /// Source timetable day (mon through sun).
+    #[arg(long)]
+    day: Option<String>,
+    /// Start at 01:30 unless --time is present. Use night parking on a new game.
+    #[arg(long)]
+    night: bool,
+    /// Source date (MM-DD, day number or season name).
+    #[arg(long)]
+    date: Option<String>,
+    /// Source seasonal start when --date is absent or invalid.
+    #[arg(long)]
+    season: Option<String>,
+    /// Source fixed forecast (clear, cloudy, rain, storm, mist or snow).
+    #[arg(long, requires = "source_atmosphere")]
+    weather: Option<String>,
+    /// Initial Source wallet balance. Saved progress takes precedence.
+    #[arg(long, allow_negative_numbers = true)]
+    money: Option<String>,
+}
+
+impl Launch {
+    fn clock(&self) -> ClockOptions<'_> {
+        ClockOptions {
+            time: self.time.as_deref(),
+            day: self.day.as_deref(),
+            night: self.night,
+        }
+    }
+    fn date(&self) -> Option<f64> {
+        self.date
+            .as_deref()
+            .and_then(parse_day)
+            .or_else(|| self.season.as_deref().and_then(parse_day))
+    }
+    fn weather(&self) -> Option<Kind> {
+        self.weather.as_deref().and_then(Kind::parse)
+    }
+    pub(super) fn screen(&self, screen: &mut sop_app::start::Screen) {
+        screen.launch_choices(self.date(), self.weather());
+    }
+    pub(super) fn new_game(&self, now: PragueNow, atmosphere: bool) -> Result<Progress> {
+        let seed = if atmosphere {
+            let draw = crate::native_start_place::draw_entropy();
+            1 + ((u128::from(draw) * 2_147_483_646) >> 64) as u32
+        } else {
+            11
+        };
+        let mut p = Progress::at_launch(
+            now.time,
+            self.date().unwrap_or(f64::from(now.season_day)),
+            self.clock(),
+            if atmosphere {
+                self.weather()
+            } else {
+                Some(Kind::Clear)
+            },
+            seed,
+        )?;
+        p.wallet = Wallet::from_money_param(self.money.as_deref());
+        Ok(p)
+    }
+    // Continue builds the Source population before restoring the save clock.
+    // Keep the independent forecast sequence across candidate retries.
+    pub(super) fn resume_base(&self, now: PragueNow, current: &Progress) -> Result<Progress> {
+        let mut p = Progress::at_launch(
+            now.time,
+            self.date().unwrap_or(f64::from(now.season_day)),
+            self.clock(),
+            Some(Kind::Clear),
+            11,
+        )?;
+        p.weather = current.weather.clone();
+        Ok(p)
+    }
+    pub(super) fn choose_time(&self, p: &mut Progress, seconds: Option<f64>, now: PragueNow) {
+        if let Some(seconds) = seconds {
+            p.clock.set_time(seconds);
+        } else if self.time.is_none() && !self.night {
+            p.clock = Clock::new(self.clock(), now.time);
+        }
+        p.parking_night = self.night || p.clock.night();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn now(day: i32) -> PragueNow {
+        PragueNow {
+            time: sop_core::clock::PragueTime {
+                day,
+                seconds: 36000.,
+            },
+            season_day: 110,
+            at_millis: 0,
+        }
+    }
+    #[test]
+    fn linked_start_overrides_now_but_a_chip_replaces_only_the_hour() {
+        let l = Launch {
+            time: Some("12.34".into()),
+            day: Some("Friday".into()),
+            night: true,
+            date: Some("13-1".into()),
+            season: Some("winter".into()),
+            weather: Some("snow".into()),
+            money: Some("31.8".into()),
+        };
+        let mut p = l.new_game(now(0), true).unwrap();
+        l.choose_time(&mut p, None, now(1));
+        assert_eq!(p.clock.t, 4. * 86400. + 45240.);
+        assert_eq!(p.season_day, 15.);
+        assert_eq!(p.wallet.balance, 31.);
+        assert!(p.weather.fixed && p.weather.kind() == Kind::Snow);
+        l.choose_time(&mut p, Some(43200.), now(2));
+        assert_eq!(p.clock.t, 4. * 86400. + 43200.);
+        assert!(p.parking_night);
+    }
+    #[test]
+    fn default_forecast_changes_and_now_follows_civil_midnight() {
+        let l = Launch::default();
+        let mut p = l.new_game(now(0), true).unwrap();
+        assert!(!p.weather.fixed);
+        l.choose_time(&mut p, None, now(1));
+        assert_eq!(p.clock.t, 122400.);
+        assert!(!p.parking_night);
+    }
+}

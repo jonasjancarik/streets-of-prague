@@ -312,7 +312,7 @@ impl App {
         let census=self.parking.live.as_ref().unwrap().census();
         if !self.prepare_parking_picture_census(census)?{return Ok(false);}
         let target=self.live_parking_target();
-        let ready = self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)?;
+        let ready = self.poll_parking_work(self.scene_epoch,target,self.progress.parking_night,true)?;
         if ready && let Some(stream) = &mut self.streaming {
             stream.view_distance.parking_ready();
         }

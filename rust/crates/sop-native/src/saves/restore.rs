@@ -224,6 +224,7 @@ impl Resume {
         // source cold resume calls enterOrExit() with quick=true.
         game.paused = false;
         progress.clock.t = self.plan.clock_t;
+        progress.parking_night = progress.clock.night();
         // Source load begins/settles at the loaded weekly clock, then restores fixed.
         // Source resumes automatic mist as cloudy; only kind/fixed are persisted.
         let kind=if self.weather_fixed{self.weather_kind}else{self.weather_kind.automatic()};
