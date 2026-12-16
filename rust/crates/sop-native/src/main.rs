@@ -14718,7 +14718,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
-    if app.options.touch {
+    if app.options.touch || (app.options.stream && !app.options.scripted && native_street_touch::primary_touch()) {
         app.street_touch.enable();
         app.settings_panel.expose_touch_drive(app.audio_preferences.touch_stick());
     }

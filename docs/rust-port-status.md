@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R884 Show native touch controls at Windows tablet startup (16 Dec 2026)
+
+Source touch.ts startup primary pointer sampling now uses the ready touch digitizer, slate posture, mobile platform role and rotation state on Windows. Remote sessions and scripted runs keep explicit activation. First tap and --touch remain available. Native strict and test code passed with inherited warnings. Hardware checks and other platforms remain open.
+
 ## R883 Separate tracked impact heights from loose glass support (16 Dec 2026)
 
 Native shatter dispatch resolves the vehicle and its deck separately from loose glass at the contact point. The sealed contact terrain survives cache retirement. Prop bursts use untracked heights and chips fall back to terrain beyond tracked decks. No solve or draw sequence changed. Native strict and test code passed with inherited warnings. Earlier bounded shelter evidence remains historical pending replay.

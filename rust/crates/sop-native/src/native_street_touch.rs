@@ -8,6 +8,74 @@ use crate::{App, native_pointer::Panel};
 use sop_app::{mvp::TouchPhase as Phase, touch::Raw};
 use sop_render::street_touch::{Action, Buttons, Layout, Picture, Point, Target};
 use winit::{event_loop::ActiveEventLoop, keyboard::KeyCode};
+/// Source touch.ts samples the primary pointer once before the first press.
+/// An attached digitizer alone does not make a laptop a touch-first device.
+#[cfg(windows)]
+mod primary {
+    use windows_sys::Win32::{
+        Devices::Display::{AR_LAPTOP, AR_NOSENSOR, AR_NOT_SUPPORTED, GetAutoRotationState},
+        System::Power::{
+            POWER_PLATFORM_ROLE_V2, PlatformRoleMobile, PlatformRoleSlate,
+            PowerDeterminePlatformRoleEx,
+        },
+        UI::{
+            HiDpi::GetSystemMetricsForDpi,
+            WindowsAndMessaging::{
+                NID_EXTERNAL_TOUCH, NID_INTEGRATED_TOUCH, NID_READY,
+                SM_CONVERTIBLESLATEMODE, SM_DIGITIZER, SM_REMOTESESSION,
+            },
+        },
+    };
+
+    fn coarse(flags: u32, mobile: bool, slate: bool, rotation: Option<i32>) -> bool {
+        flags & NID_READY != 0
+            && flags & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH) != 0
+            && mobile && slate
+            && rotation.is_none_or(|state| state & (AR_LAPTOP | AR_NOSENSOR | AR_NOT_SUPPORTED) == 0)
+    }
+
+    pub(super) fn detect() -> bool {
+        // SAFETY: these are scalar queries, except for a single writable
+        // AR_STATE. The device flags and posture are independent of DPI.
+        unsafe {
+            let flags = GetSystemMetricsForDpi(SM_DIGITIZER, 96) as u32;
+            if flags & NID_READY == 0 || GetSystemMetricsForDpi(SM_REMOTESESSION, 96) != 0 {
+                return false;
+            }
+            let role = PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2);
+            let mut rotation = 0;
+            coarse(
+                flags,
+                role == PlatformRoleMobile || role == PlatformRoleSlate,
+                GetSystemMetricsForDpi(SM_CONVERTIBLESLATEMODE, 96) == 0,
+                (GetAutoRotationState(&mut rotation) != 0).then_some(rotation),
+            )
+        }
+    }
+
+    #[test]
+    fn only_a_ready_touch_tablet_starts_with_controls() {
+        let ready = NID_READY | NID_INTEGRATED_TOUCH;
+        assert!(coarse(ready, true, true, Some(0)));
+        assert!(coarse(NID_READY | NID_EXTERNAL_TOUCH, true, true, None));
+        assert!(!coarse(NID_READY, true, true, None));
+        assert!(!coarse(NID_INTEGRATED_TOUCH, true, true, None));
+        assert!(!coarse(ready, false, true, Some(0)));
+        assert!(!coarse(ready, true, false, Some(0)));
+        for state in [AR_LAPTOP, AR_NOSENSOR, AR_NOT_SUPPORTED] {
+            assert!(!coarse(ready, true, true, Some(state)));
+        }
+    }
+}
+
+pub(super) fn primary_touch() -> bool {
+    #[cfg(windows)]
+    { primary::detect() }
+    // Elsewhere keep the first real touch as the activation witness.
+    #[cfg(not(windows))]
+    { false }
+}
+
 pub(super) fn buttons(
     surface: Option<Surface>,
     prompt: Option<crate::native_game_hud::FootPrompt>,
