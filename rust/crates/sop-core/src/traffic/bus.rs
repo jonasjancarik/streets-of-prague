@@ -384,7 +384,23 @@ mod tests {
         let at = [a.vehicle().car.x, a.vehicle().car.y];
         let mut ride = crate::buses::Ride::new(&g);
         assert_eq!(ride.boardable(&t, at).unwrap(), Some(id));
+        struct Street;
+        impl crate::play::Ground for Street {
+            fn height(&self,_:f64,_:f64)->f64 {0.}
+            fn solid(&self,_:f64,_:f64)->bool {false}
+        }
+        let mut game=crate::play::Game::default();
+        [game.walker.x,game.walker.y]=at;
+        assert!(ride.street_driver_permit(&t,id,&game,&Street).is_err());
+        let dwell=t.bus_agent(id).unwrap().bus().unwrap().dwell;
+        t.agents_mut_bus(id).unwrap().dwell=0.;
+        let street=ride.street_driver_permit(&t,id,&game,&Street).unwrap();
+        assert_eq!(street.id(),id);
+        game.walker.x+=100.;
+        assert!(ride.street_driver_permit(&t,id,&game,&Street).is_err());
+        t.agents_mut_bus(id).unwrap().dwell=dwell;
         ride.board(&mut t, id, at).unwrap();
+        assert!(street.release(&mut t).is_err(),"an intervening passenger owns this bus");
         assert!(t.bus_agent(id).unwrap().hired());
         ride.pick(&t, 1).unwrap();
         assert_eq!(ride.destination, Some(1));

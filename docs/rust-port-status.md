@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R895 Allow the selected street bus to transfer its actual driver (16 Dec 2026)
+
+On-foot E can now take a scheduled Bus or Minibus when no passenger boarding is available and the actual service car wins ordinary selection. The graph-bound permit rejects hired, overturned, unreachable and missing vehicles. Street E uses real front doors when available. Passenger F keeps its separate direct handoff. Both require current R2 readback and prepared body, crowd and return owners. Strict native and web checks and native/app/core test compilation passed. Focused shared controller and bus permit regression passed. Retest seat, stop queues, cancellation and ownership in production.
+
 ## R894 Transfer occupied cabins without inventing door approaches (16 Dec 2026)
 
 Direct entry distinguishes missing street support from unreachable front doors. F on a passenger bus uses Source quick entry. Occupied cars and refuse trucks keep timed doors where reachable. All publish the actual displaced driver once before immediate seating. Bus and refuse cancellation and support holds retain spawnAt progress. Vacated responder vehicles finish immediate seating before physical admission. The two focused core regressions passed, alongside strict native and wasm checks and native/app/core test compilation with inherited warnings. Earlier timed F and blocked cabin evidence needs replay with police, cancellation, moving buses and return ownership.

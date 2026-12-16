@@ -8,7 +8,7 @@ use sop_core::{
     presentation,
 };
 #[derive(Clone, Copy)]
-enum DriverKind { Bus, Refuse, Ordinary }
+enum DriverKind { Bus, StreetBus, Refuse, Ordinary }
 
 impl NativePlayerVehicle {
     fn prepare_cabin(
@@ -41,6 +41,27 @@ impl NativePlayerVehicle {
         Ok((support, pose))
     }
 
+    /// Street E and passenger F share the same body preflight before
+    /// detachment. Only the passenger shortcut omits the door comparison.
+    pub fn preflight_bus_entry(&self, game:&Game, vehicle:&CityVehicle, world:&impl Ground, quick:bool)->Result<(),Error>{
+        if !CityVehicle::supported_bus_body(&vehicle.car) {return Err(Error::InvalidGame);}
+        self.prepare_occupied_entry(game,vehicle,world,Look::SOURCE_SELF,quick).map(|_|())
+    }
+    fn prepare_occupied_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look,quick:bool)->Result<(Support,presentation::Transform),Error>{
+        self.validate_adoption_state(game,look)?;
+        if self.original_present() && self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
+        native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
+        let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
+        let pose=presentation::car_transform(&vehicle.car,&support,world).map_err(|_|Error::Unready)?;
+        let reachable=if quick {game.quick_entry_available(&vehicle.car,&support,world)}
+            else {matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{..}))};
+        if !reachable {return Err(Error::Unreachable);}
+        Ok((support,pose))
+    }
+    #[allow(clippy::result_large_err)]
+    pub fn enter_street_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground)->Result<(),RejectedControl>{
+        self.enter_source_driver(game,transfer,motion,world,Look::SOURCE_SELF,DriverKind::StreetBus)
+    }
     /// Source F has left the actual passenger ride and released this exact lease.
     /// Its driver leaves directly before takeSeat, without a GetIn door phase.
     #[allow(clippy::result_large_err)]
@@ -53,19 +74,10 @@ impl NativePlayerVehicle {
     fn enter_source_driver(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look,kind:DriverKind)->Result<(),RejectedControl>{
         let quick = matches!(kind,DriverKind::Bus);
         let prepared=(|| {
-            self.validate_adoption_state(game,look)?;
             let v=transfer.vehicle();
-            let pending=match kind {DriverKind::Bus=>v.pending_bus_driver(),DriverKind::Refuse=>v.pending_refuse_driver()&&v.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Garbage),DriverKind::Ordinary=>v.pending_ordinary_driver()};
+            let pending=match kind {DriverKind::Bus|DriverKind::StreetBus=>v.pending_bus_driver(),DriverKind::Refuse=>v.pending_refuse_driver()&&v.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Garbage),DriverKind::Ordinary=>v.pending_ordinary_driver()};
             if !pending{return Err(Error::Occupied);}
-            if self.original_present() && self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
-            let v=transfer.vehicle();
-            native_car::readiness(&v.car,world,0.05).map_err(|_|Error::Unready)?;
-            let support=super::seat::tracked(&v.car,&v.support,world)?;
-            let pose=presentation::car_transform(&v.car,&support,world).map_err(|_|Error::Unready)?;
-            let allowed = if quick { game.quick_entry_available(&v.car,&support,world) }
-                else { matches!(game.interaction_plan_for_car(&v.car,&support,world),Some(sop_core::interaction::Plan::Enter{..})) };
-            if !allowed {return Err(Error::Unreachable);}
-            Ok((support,pose))
+            self.prepare_occupied_entry(game,v,world,look,quick)
         })();
         let (support,pose)=match prepared {Ok(p)=>p,Err(error)=>return Err(RejectedControl{error,transfer})};
         self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;

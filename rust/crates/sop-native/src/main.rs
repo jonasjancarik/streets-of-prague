@@ -1710,6 +1710,9 @@ impl App {
         };
         if let Some(native_motion::Key::City(id))=selected {
             let v=self.street_vehicle(id).context("selected street vehicle lost its owner")?;
+            if self.city_traffic.as_ref().is_some_and(|t|t.core_traffic().bus_agent(id).is_some()) {
+                return self.street_bus_entry(id);
+            }
             if self.options.police && sop_core::traffic::CityVehicle::supported_police_body(&v.car) {
                 return self.police_interact(id);
             }

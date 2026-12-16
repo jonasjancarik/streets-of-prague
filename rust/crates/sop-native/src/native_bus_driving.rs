@@ -13,27 +13,25 @@ impl App {
         {
             return Ok(true);
         }
-        ensure!(
-            self.options.rapier_r2,
-            "bus driving requires the admitted Rapier R2 authority"
-        );
-        ensure!(
-            self.bus_service.driver.is_none() && self.player_vehicle.city_id().is_none(),
-            "actual bus driver owner occupied"
-        );
-        let owner = self.bus_service.owner.as_ref().unwrap();
-        ensure!(
-            self.gpu
-                .as_ref()
-                .is_some_and(|g| owner.pictures_ready(&g.renderer)),
-            "actual bus body/captions preparing"
-        );
-        let permit = owner.ride.takeover_permit(
-            self.city_traffic
-                .as_ref()
-                .context("actual bus Traffic")?
-                .core_traffic(),
-        )?;
+        self.take_scheduled_bus(None)
+    }
+    pub(crate) fn street_bus_entry(&mut self, id:sop_core::city_identity::CityActorId) -> Result<bool> {
+        self.take_scheduled_bus(Some(id))
+    }
+    fn take_scheduled_bus(&mut self, street:Option<sop_core::city_identity::CityActorId>) -> Result<bool> {
+        ensure!(self.options.rapier_r2 && self.player_vehicle.city_id().is_none()
+            && self.service_driver().is_none() && !self.traffic_take.active(), "bus driver owner unavailable");
+        let owner = self.bus_service.owner.as_ref().context("scheduled bus service absent")?;
+        ensure!(self.gpu.as_ref().is_some_and(|g| owner.pictures_ready(&g.renderer) &&
+            g.renderer.simple_people_ready() && g.renderer.detailed_avatar_active()),
+            "actual bus body and occupant pictures preparing");
+        let traffic=self.city_traffic.as_ref().context("actual bus Traffic")?.core_traffic();
+        let permit=if let Some(id)=street {
+            let world=GroundView::new(&self.mvp.as_ref().context("bus world")?.world,self.streaming.as_ref());
+            owner.ride.street_driver_permit(traffic,id,&self.game,&world)?
+        } else {
+            owner.ride.takeover_permit(traffic)?
+        };
         let id = permit.id();
         let reservation = self
             .city_motion
@@ -44,7 +42,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("bus return: {e:?}"))?;
         // F deliberately leaves even between stops, exactly before ordinary
         // enterOrExit restricted to this same car. No alternative is selected.
-        self.bus_alight()?;
+        if street.is_none() && !self.bus_alight()? { return Ok(true); }
         let world = GroundView::new(
             &self.mvp.as_ref().context("actual bus World")?.world,
             self.streaming.as_ref(),
@@ -55,10 +53,21 @@ impl App {
             .unwrap()
             .vehicle(id)
             .context("actual bus after Source leave")?;
-        if !self.game.quick_entry_available(&v.car, &v.support, &world)
+        if street.is_none() && !self.game.quick_entry_available(&v.car, &v.support, &world)
         {
             return Ok(true);
         }
+        #[cfg(feature="rapier-physics")]
+        ensure!(self.r2_prefix.is_none() && self.physics.r2_ridden_ids().any(|key|key==id)
+            && v.car.physical.is_none() && v.car.external_motion.is_some_and(|m|
+                m.owner==u64::from(self.scene_epoch) && m.wheel_count==4 && m.valid_wheels()
+                && self.physics.r2_next_sequence().is_ok_and(|s|m.sequence.checked_add(1)==Some(s))),
+            "scheduled bus physical readback preparing");
+        if self.player_vehicle.original_present() && self.player_vehicle.retained_transform(native_motion::Key::Foreground).is_none(){
+            self.player_vehicle.prepare_original(&mut self.game,&world).map_err(|e|anyhow::anyhow!("bus original: {e:?}"))?;
+        }
+        self.player_vehicle.preflight_bus_entry(&self.game,v,&world,street.is_none())
+            .map_err(|e|anyhow::anyhow!("scheduled bus cabin: {e:?}"))?;
         let graph = &self
             .streaming
             .as_ref()
@@ -88,13 +97,16 @@ impl App {
         let motion = &mut self.city_motion.as_mut().unwrap().0;
         let transfer = reservation.attach(vehicle);
         self.bus_service.driver = Some((authority, driver));
-        if let Err(r) = self.player_vehicle.enter_scheduled_bus(
+        let entry = if street.is_some() {
+            self.player_vehicle.enter_street_bus(&mut self.game,transfer,motion,&world)
+        } else {self.player_vehicle.enter_scheduled_bus(
             &mut self.game,
             transfer,
             motion,
             &world,
             sop_core::crowd::Look::SOURCE_SELF,
-        ) {
+        )};
+        if let Err(r)=entry {
             let error = self.player_vehicle.retain_bus_refusal(r);
             anyhow::bail!("preflighted bus takeover changed, actual owner retained: {error:?}");
         }

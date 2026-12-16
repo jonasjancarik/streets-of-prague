@@ -62,6 +62,25 @@ impl Ride {
         let a = self.actual(t)?;
         Ok(Takeover { owner: self.owner.clone(), id: a.vehicle().id() })
     }
+    /// Street E reaches allCars only after passenger boarding has lost
+    /// precedence. Bind the caller's winning car to this actual run. Never
+    /// convert a class, loose vehicle or arbitrary actor key into a driver.
+    pub fn street_driver_permit(
+        &self, t:&Traffic, id:CityActorId, game:&crate::play::Game, ground:&impl crate::play::Ground,
+    ) -> Result<Takeover,NetworkError> {
+        self.check(t)?;
+        if self.vehicle.is_some() || self.boardable(t,[game.walker.x,game.walker.y])?.is_some() {
+            return Err(NetworkError::Invalid("bus passenger has priority"));
+        }
+        let v = t.bus_agent(id).filter(|a| !a.hired()).map(Agent::vehicle)
+            .ok_or(NetworkError::Invalid("street bus agent"))?;
+        if !CityVehicle::supported_bus_body(&v.car) || v.car.overturned()
+            || !matches!(game.interaction_plan_for_car(&v.car,&v.support,ground),
+                Some(crate::interaction::Plan::Enter{..})) {
+            return Err(NetworkError::Invalid("street bus out of reach"));
+        }
+        Ok(Takeover { owner:self.owner.clone(), id })
+    }
     pub fn boardable(
         &self,
         t: &Traffic,
@@ -268,7 +287,7 @@ impl Takeover {
     pub fn id(&self) -> CityActorId { self.id }
     pub fn release(self, t: &mut Traffic) -> Result<(CityVehicle, crate::traffic::BusDriver), NetworkError> {
         if !t.owns_identity(&self.owner) || t.bus_agent(self.id).is_none_or(|a| a.hired()) {
-            return Err(NetworkError::Invalid("bus takeover requires completed actual passenger leave"));
+            return Err(NetworkError::Invalid("bus takeover requires the same unreserved scheduled agent"));
         }
         t.detach_passenger_bus(self.id)
     }

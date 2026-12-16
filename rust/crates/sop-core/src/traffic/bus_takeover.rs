@@ -1,4 +1,4 @@
-//! Source passenger F releases the SAME scheduled car and its actual driver.
+//! Source passenger F and on-foot E release the SAME scheduled car and its actual driver.
 //! Generic player admission stays narrow; this provenance is not inferred from
 //! class, loose mode, missing cabin geometry, or absent Rider Look.
 use super::*;
@@ -20,11 +20,11 @@ impl Traffic {
             .bus_agent(id)
             .is_none_or(|a| a.hired() || !CityVehicle::supported_bus_body(&a.vehicle().car))
         {
-            return Err(NetworkError::Invalid("actual released passenger bus"));
+            return Err(NetworkError::Invalid("actual unreserved scheduled bus"));
         }
         let mut v = self
             .detach(id)
-            .ok_or(NetworkError::Invalid("passenger bus owner"))?;
+            .ok_or(NetworkError::Invalid("scheduled bus owner"))?;
         v.cabin = CabinProvenance::BusDriverPending;
         Ok((v, BusDriver { id }))
     }
