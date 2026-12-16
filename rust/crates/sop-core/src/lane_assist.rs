@@ -2,7 +2,6 @@
 //! owns no car, solver, movement, clock, RNG, saved field or Satnav goal.
 use crate::network::{
     DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, PathPoint, Projection,
-    project,
 };
 use std::{mem::size_of, sync::Arc};
 pub type Error = NetworkError;
@@ -13,8 +12,8 @@ pub fn speed_limit(edge:Option<&crate::network::RawStreetEdge>)->f64 {
     })
 }
 pub const ACQUIRE_RADIUS: f64 = 40.;
-const MAX_WORK: usize = 100_000;
-const MAX_CANDIDATES: usize = 4096;
+const MAX_WORK: usize = 262_144;
+const MAX_JUNCTION: usize = 4096;
 const MAX_TRANSITIONS: usize = 64;
 pub type Visitor<'a> = dyn FnMut(&Arc<DriveEdge>) -> Result<(), Error> + 'a;
 #[derive(Clone, Copy, Debug)]
@@ -146,8 +145,9 @@ impl Work {
         s0: f64,
         s1: f64,
     ) -> Result<Projection, Error> {
-        self.charge(e.path().pts().len())?;
-        Ok(project(e.path(), car.x, car.y, s0, s1))
+        let window = e.path().window(s0, s1);
+        self.charge(window.cost())?;
+        Ok(window.project(car.x, car.y))
     }
 }
 fn turn(a: f64, b: f64) -> f64 {
@@ -250,9 +250,8 @@ fn acquire(
     let mut score = f64::INFINITY;
     near(&mut |e| {
         work.candidates += 1;
-        if work.candidates > MAX_CANDIDATES {
-            return Err(Error::Limit("lane assist candidates"));
-        }
+        // Candidates are borrowed and projected immediately. The aggregate
+        // work guard already charges at least one unit per occurrence.
         if !live(graph, e) {
             return Err(Error::Invalid("foreign/stale lane candidate"));
         }
@@ -290,7 +289,7 @@ fn choose(
     };
     let all = graph.outgoing(&e.raw().v);
     work.charge(all.len())?;
-    if all.len() > MAX_CANDIDATES {
+    if all.len() > MAX_JUNCTION {
         return Err(Error::Limit("lane assist junction"));
     }
     if cursor.intent.abs() <= 0.3
@@ -483,7 +482,15 @@ mod tests {
             }
             Ok(())
         };
+        let mut dense = State::new(&g).unwrap();
+        let same = dense.steer(&g, car, 1., &mut |visit| {
+            for e in batch.edges().iter().cycle().take(4097) { visit(e)?; }
+            Ok(())
+        }).unwrap().unwrap();
+        assert_eq!(same.candidates, 4097);
+        drop(dense);
         let out = s.steer(&g, car, 1., &mut { near }).unwrap().unwrap();
+        assert_eq!(same.steer, out.steer);
         assert_eq!(s.next().unwrap().raw().id, "left");
         assert_eq!(out.intent, 1.);
         assert_eq!(out.limit_kmh, 50.);

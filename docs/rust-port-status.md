@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R868 Window dense lane and bus searches and fund shared route spans (16 Dec 2026)
+
+Shared assist and bus searches partition whole polyline segments including equal stations. Assist now accounts actual candidate and segment work across dense sibling lanes. The wasm caller supplies coverage and pays for the shared long ribbon index. Native and wasm strict checks passed and native/core test code compiled. Recheck dense junctions, turns, bus detours and long guidance after stabilization.
+
 ## R867 Finish long route ribbons across continuous tile changes (16 Dec 2026)
 
 Long drives now index contiguous tile spans independently of streaming changes in paid, bounded slices. Height and level sampling uses one current resident snapshot, skipping absent spans and retaining per-point readiness. Terrain-only refreshes reuse the completed index. The minimap remains available while indexing. Strict native and test compilation passed. Recheck cross-city driving, updates, indicators and device loss. The 32768 resident vertex bound remains.

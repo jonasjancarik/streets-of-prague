@@ -2369,7 +2369,7 @@ impl WebGame {
                 drawn.then_some(pose)
             });
             let terrain=crate::directions::terrain_stamp(streets.cache);
-            d.present(&mut gpu.renderer,streets.cache,&ground,nav_owner.map_or(0,|o|o.epoch),terrain,self.graphics_generation,directions_window&&!immersive,&self.game,nav_owner,pose);
+            d.present(&mut gpu.renderer,streets.cache,streets.coverage,&ground,nav_owner.map_or(0,|o|o.epoch),terrain,self.graphics_generation,directions_window&&!immersive,&self.game,nav_owner,pose);
         }
 
         if let Some(sky)=&post_sky{

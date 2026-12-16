@@ -270,30 +270,58 @@ pub struct Projection {
     pub ang: f64,
 }
 pub fn project(path: &Polyline, x: f64, y: f64, s0: f64, s1: f64) -> Projection {
-    let mut best = Projection {
-        s: 0.,
-        d: f64::INFINITY,
-        ang: 0.,
-    };
-    for (i, p) in path.pts.windows(2).enumerate() {
-        if path.cum[i + 1] < s0 || path.cum[i] > s1 {
-            continue;
-        }
-        let dx = p[1][0] - p[0][0];
-        let dy = p[1][1] - p[0][1];
-        let len2 = dx * dx + dy * dy;
-        let len2 = if len2 == 0. { 1. } else { len2 };
-        let t = clamp(((x - p[0][0]) * dx + (y - p[0][1]) * dy) / len2, 0., 1.);
-        let d = distance(x - p[0][0] - dx * t, y - p[0][1] - dy * t);
-        if d < best.d {
-            best = Projection {
-                s: path.cum[i] + t * len2.sqrt(),
-                d,
-                ang: dy.atan2(dx),
-            };
+    path.window(s0, s1).project(x, y)
+}
+
+/// Both assist.ts and buses.ts keep whole segments touching either end,
+/// including repeated stations. They differ in distance arithmetic.
+pub(crate) struct Window<'a> {
+    pub(crate) path: &'a Polyline,
+    pub(crate) from: f64,
+    pub(crate) segments: std::ops::Range<usize>,
+}
+impl Polyline {
+    pub(crate) fn window(&self, from: f64, to: f64) -> Window<'_> {
+        let n = self.cum.len() - 1;
+        let start = if from <= 0. { 0 } else { self.cum[1..].partition_point(|s| *s < from) };
+        let end = if to >= self.length || to.is_nan() { n }
+            else { self.cum[..n].partition_point(|s| *s <= to) };
+        Window { path: self, from, segments: start..end }
+    }
+}
+impl Window<'_> {
+    pub(crate) fn cost(&self) -> usize {
+        if self.segments.start == 0 && self.segments.end == self.path.pts.len()-1 {
+            self.path.pts.len()
+        } else {
+            self.segments.len() + 2 * (1 + self.path.pts.len().ilog2() as usize)
         }
     }
-    best
+    pub(crate) fn project(self, x: f64, y: f64) -> Projection {
+        let path = self.path;
+        let mut best = Projection {
+            s: 0.,
+            d: f64::INFINITY,
+            ang: 0.,
+        };
+        for i in self.segments {
+            let p = &path.pts[i..=i+1];
+            let dx = p[1][0] - p[0][0];
+            let dy = p[1][1] - p[0][1];
+            let len2 = dx * dx + dy * dy;
+            let len2 = if len2 == 0. { 1. } else { len2 };
+            let t = clamp(((x - p[0][0]) * dx + (y - p[0][1]) * dy) / len2, 0., 1.);
+            let d = distance(x - p[0][0] - dx * t, y - p[0][1] - dy * t);
+            if d < best.d {
+                best = Projection {
+                    s: path.cum[i] + t * len2.sqrt(),
+                    d,
+                    ang: dy.atan2(dx),
+                };
+            }
+        }
+        best
+    }
 }
 pub fn seg_dist(x: f64, y: f64, a: Point, b: Point) -> f64 {
     let dx = b[0] - a[0];

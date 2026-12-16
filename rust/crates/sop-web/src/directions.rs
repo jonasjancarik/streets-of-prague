@@ -58,8 +58,6 @@ pub const RETAINED_CPU: usize =
     navigation_route::RETAINED_CPU_BYTES + navigation_indicators::RETAINED_CPU_BYTES;
 /// Shader sources/modules while both kits are prepared.
 pub const COLD_CPU: usize = navigation_route::COLD_CPU_BYTES + navigation_indicators::COLD_CPU_BYTES;
-/// The shared route-line owner's own retained allowance (native_navigation_line).
-const LINE_BYTES: usize = 3 * 1024 * 1024;
 /// The open map's street picture (native_navigation_map's allowance).
 const MAP_BYTES: usize = 4 * 1024 * 1024;
 
@@ -275,6 +273,7 @@ impl Directions {
         &mut self,
         renderer: &mut sop_render::Renderer,
         cache: &Cache<PreparedTile>,
+        coverage: &Coverage,
         ground: &impl Ground,
         epoch: u64,
         terrain: u64,
@@ -285,15 +284,20 @@ impl Directions {
         pose: Option<Transform>,
     ) {
         // Route values: prepaid while a destination exists, never otherwise.
+        let bytes = crate::native_navigation_line::reservation(self.satnav.drawn());
+        if self.line_budget.as_ref().is_some_and(|b| b._credit.bytes() < bytes) {
+            self.line.reset();
+            self.line_budget = None;
+        }
         if self.satnav.target().is_none() {
             self.line.reset();
             self.line_budget = None;
             self.line_error = None;
         } else if self.satnav.drawn().is_some() && self.line_budget.is_none() {
-            match cache.reserve_temporary_cpu(LINE_BYTES) {
+            match cache.reserve_temporary_cpu(bytes) {
                 Some(credit) => {
                     self.line_budget = Some(LineBudget {
-                        budget: GraphBudget::new(GraphLimits { bytes: LINE_BYTES, ..Default::default() }),
+                        budget: GraphBudget::new(GraphLimits { bytes, ..Default::default() }),
                         _credit: credit,
                     })
                 }
@@ -303,7 +307,11 @@ impl Directions {
         if let Some(b) = &self.line_budget {
             self.line_error = self
                 .line
-                .update(&b.budget, epoch, self.satnav.plan_serial(), terrain, self.satnav.drawn(), ground)
+                .update(&b.budget, epoch, self.satnav.plan_serial(), terrain, self.satnav.drawn(), ground,
+                    crate::native_navigation_line::Tiles {
+                        at: &|p| coverage.at(p),
+                        resident: &|id| cache.resident(id).is_some_and(|r| r.payload.is_some()),
+                    })
                 .err()
                 .map(|_| "route line unavailable");
         }
@@ -384,7 +392,7 @@ impl Directions {
             "satnav":self.satnav.status(),
             "lane_assist":self.lane.status(),
             "line":self.line.status(),"line_error":self.line_error,
-            "line_budget":self.line_budget.as_ref().map(|b|serde_json::json!({"limit":LINE_BYTES,"used":b.budget.usage().bytes})),
+            "line_budget":self.line_budget.as_ref().map(|b|serde_json::json!({"limit":b._credit.bytes(),"used":b.budget.usage().bytes})),
             "ribbon":{"visible":self.ribbon_visible,"render":renderer.and_then(|r|r.navigation_route_status())},
             "indicators":{"rate":indicators::RATE,"owner":self.blink.owner(),"clock":self.blink.clock(),"frame":self.frame,"steps":self.steps,"frames":self.frames,"render":renderer.map(|r|r.navigation_indicators_status())},
             "kit":self.kit,"uploads":self.uploads,

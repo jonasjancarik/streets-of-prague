@@ -53,6 +53,18 @@ struct Build {
     missing: usize,
 }
 const BYTES: usize = 3 * 1024 * 1024;
+/// Cache-backed consumers need to fund the same graph leases before
+/// constructing a private route budget.
+#[cfg(target_arch="wasm32")]
+pub fn reservation(way: Option<&Way>) -> usize {
+    let Some(Way::Drive(w)) = way else { return BYTES };
+    let n = (w.line().length() / STEP).ceil().max(1.);
+    if n < MAX_PROBES as f64 && n >= PROBES_PER_SLICE as f64 {
+        BYTES + (n as usize + 1) * std::mem::size_of::<Span>()
+    } else {
+        BYTES
+    }
+}
 struct Values {
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
