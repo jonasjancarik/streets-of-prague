@@ -552,7 +552,7 @@ impl App {
                 self.native_follow
                     .reset()
                     .map_err(|e| anyhow::anyhow!("aircraft camera attachment: {e:?}"))?;
-                self.eye_camera = Default::default();
+                // Source eyeH and forward clearance survive boarding and exit.
                 Ok(true)
             }
             Ok(None) => Ok(owner.occupied().is_some()),

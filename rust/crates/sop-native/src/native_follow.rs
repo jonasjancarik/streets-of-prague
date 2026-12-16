@@ -30,6 +30,61 @@ fn view_choices_replace_free_look_without_turning_or_moving_the_player() {
     }
 }
 
+/// Source main.ts eyeH also advances during chase, ready for the next
+/// on-foot frame. Read the selected tunnel floor without retracking a body.
+#[cfg_attr(test,allow(dead_code,reason="Standalone camera tests omit the native app"))]
+pub fn eye_base(game: &Game, world: &impl Ground, air_z: Option<f64>) -> f64 {
+    if let Some(z) = air_z {
+        return z;
+    }
+    let (x, y, support, offset) = if game.driving {
+        (game.car.x, game.car.y, &game.car_support, 0.)
+    } else {
+        let w = &game.walker;
+        (w.x, w.y, &game.walker_support, w.z + w.perch + 1.75)
+    };
+    let floor = if support.level.is_some_and(|level| level < 0)
+        && let Some(z) = support.height
+        && world.terrain_height(x, y) - z > sop_core::support::CLIMB
+    {
+        z
+    } else {
+        support.view(world).height(x, y)
+    };
+    floor + offset
+}
+
+#[test]
+fn eye_height_continues_through_aircraft_and_uses_tracked_tunnel_floor() {
+    struct Street(f64);
+    impl Ground for Street {
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn height(&self, _: f64, _: f64) -> f64 { self.0 }
+        fn level_height(&self, _: f64, _: f64, level: i32) -> f64 {
+            if level < 0 { 180.25 } else { self.0 }
+        }
+    }
+    let mut game = Game::default();
+    game.driving = false;
+    game.walker.z = 0.;
+    game.walker.perch = 0.;
+    let mut eye = sop_core::camera::EyeCamera::default();
+    let street = Street(190.);
+    for (air, expected) in [(Some(220.), 220.), (Some(190.), 190.), (None, 190.35)] {
+        assert!(eye.follow_height(eye_base(&game, &street, air), 1. / 60.));
+        assert_eq!(eye.height(), expected);
+    }
+    game.walker_support.level = Some(-1);
+    game.walker_support.height = Some(180.);
+    assert_eq!(eye_base(&game, &street, None), 181.75);
+    assert_eq!(eye_base(&game, &Street(181.5), None), 182.);
+    game.driving = true;
+    game.car_support.level = Some(-1);
+    game.car_support.height = Some(180.);
+    assert_eq!(eye_base(&game, &street, None), 180.);
+    assert_eq!(eye_base(&game, &Street(181.5), None), 180.25);
+}
+
 /// Source main.ts carried actors outside the player's own vehicle.
 /// Taxi.seat updates the walker and consequently stays on the shoulder path.
 pub enum Transit<'a> {

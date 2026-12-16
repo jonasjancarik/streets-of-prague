@@ -9408,24 +9408,16 @@ impl App {
             camera.target[2] += self.camera_jitter[1];
         }
         self.eye_error = None;
-        if self.game.view != View::Overhead && self.metro_trip.trip.is_none() && !self.player_air.active() {
+        if self.game.view != View::Overhead && self.metro_trip.trip.is_none() {
             let g = &self.game;
             let w = &g.walker;
-            let base = if g.driving {
-                g.car_support.view(&world).height(g.car.x, g.car.y)
-            } else {
-                g.walker_support.view(&world).height(w.x, w.y) + w.z + w.perch + 1.75
-            };
-            let camera_dt = if g.paused || self.suspended || self.occluded {
-                0.
-            } else {
-                dt
-            };
+            let air_z = self.player_air.current().map(|(_, air)| air.z);
+            let base = native_follow::eye_base(g, &world, air_z);
             assert!(
                 self.eye_camera.follow_height(base, camera_dt),
                 "finite authoritative eye base"
             );
-            if g.view == View::Eye && !g.driving {
+            if g.view == View::Eye && !g.driving && air_z.is_none() {
                 let aspect = self
                     .window
                     .as_ref()

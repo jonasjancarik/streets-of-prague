@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R718 Promote R717 and preserve eye height through flight and tunnel transitions (16 Dec 2026)
+
+R717 a0fe51e9b frozen ceb3fd00 opt3. Matched DX12 Immediate 960×640 rainy Lidická replay against R694 in the last 30 s. High 108.93 vs 113.20 FPS, frame p95 12.60 vs 12.34 ms, 1,779 solves at 59.32 vs 59.30 ticks/s. Auto High to Ultra 98.23 vs 91.57 FPS, 13.92 vs 13.96 ms, 1,755 solves at 58.50 vs 59.27 ticks/s. Windows CPU ms/tick in nearby sampled windows 17.62 vs 17.77 High and 19.47 vs 17.55 Auto. Four-wheelers start/peak/end 29/63/50 and 31/58/55, parking 9/27/14 and 8/23/20, ending awake 4 and 8. Parking wakes 25 and 22, changed handles 0 and 1 across 458 and 456 comparisons. No sustained throughput gain claimed.
+
+Donor hits High/Auto 8/8 to 18/15. Repeat tile builds 8/10 to 2/3. First physics 26.96/19.83 to 27.15/18.68 s. Tick 1 to 2 still 301/334 ms. Auto at tick 1260 paused 241 ms during 49_57 and 50_58 demand, 114 frames reporting missing tiles. The first 49_57 result had been stale. No proof of a single cause.
+
+Zborovská night [rain and snow](evidence/rust-rapier-r2-smoke/1797384479117-21120/result.json) passed real device recovery. Hard light bands remain on parked cars. First [controller run](evidence/rust-rapier-r2-smoke/1797384385441-30780/result.json) failed an obsolete pre-R696 camera order expectation. [Revised journey](evidence/rust-rapier-r2-smoke/1797384626351-23004/result.json) matched main.ts Third → Overhead → Eye → Third. Wet driving, touch, map, Photo, street save, menu load and fresh process passed. Reviewed street and normal overhead views. High submitted 54,697 wear and 74,205 building shade triangles.
+
+The [Wenceslas walk](evidence/rust-rapier-r2-smoke/1797384735785-39296/result.json) reached guide 1139:1 at 2.22 m and retained the umbrella during rain. Ordinary Windows Continue, V through three views, F11 mouse FOV 56 and sensitivity 105, F5 and close passed. Source validated manual and exit clocks 127079.88 and 127085.83. Promoted R717 with 11 receipts, preserving R694. No full release claim.
+
+After freezing, corrected native eyeH per main.ts. Aircraft altitude feeds street camera smoothing across boarding and exit, and buried actors use their tracked floor past the CLIMB threshold. Twelve follow checks and strict native passed. The preview excludes this change. Actual flight and tunnel transitions remain pending.
+
 ## R717 Lay lane wear and gutter shade beneath street paint (16 Dec 2026)
 
 Native Source ground now uses positional lane wear, junction queues, bends and trenches from ground.ts. The existing kerb classification supplies a charged gutter bit per edge. Draw the draped shade above asphalt and below markings. Physical surfaces and simulation RNG stay unchanged.
