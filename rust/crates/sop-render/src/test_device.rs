@@ -13,8 +13,24 @@ pub fn ready<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn native_shader_optimization_preserves_all_validation() {
+    use wgpu::InstanceFlags as F;
+    let release=crate::native_device_flags(false);
+    assert!(release.contains(F::VALIDATION | F::VALIDATION_INDIRECT_CALL));
+    assert_eq!(release ^ crate::native_device_flags(true),F::DEBUG);
+    assert_eq!(release | F::DEBUG,F::debugging());
+}
+
 pub fn dx12() -> crate::Renderer {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    #[cfg(not(target_arch="wasm32"))]
+    if let Ok(mode)=std::env::var("SOP_TEST_DX12_SHADERS") {
+        assert!(matches!(mode.as_str(),"debug"|"optimized"));
+        descriptor.flags=crate::native_device_flags(mode=="debug");
+        eprintln!("DX12 FXC {mode} {:?}",descriptor.flags);
+    }
     descriptor.backends = wgpu::Backends::DX12;
     descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
     let instance = wgpu::Instance::new(descriptor);

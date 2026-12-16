@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R794 Select optimized release shaders while retaining native validation (16 Dec 2026)
+
+The pinned DX12 compiler disables shader optimization under DEBUG. Native release now clears just that flag on creation and recovery, records the mode and supports --debug-shaders for comparison. Both modes passed eight RTX 5060 Ti checks each with validation retained. Cold facade prep grew from 261 to 437 ms and 1x post from 261 to 312 ms. Runtime benefit and overall startup tradeoff remain unverified pending matched gameplay. R790 stays delivered.
+
 ## R793 Restore street corner controls for mouse and touch (16 Dec 2026)
 
 The Source street now has fullscreen, sound, pause/settings and feedback buttons above the minimap. Feedback opens the native services panel only. Shared physical hit rectangles, state and viewport checks, cancellation on replacement, no speech repetition on a stationary Windows pointer. The borrowed HUD suffix reserves no new GPU storage. Tight overlaps decline the strip rather than obscuring driving controls. 10 renderer tests and 43 native checks plus strict passed. Ordinary input, visual placement, device audio and actual reader still need review.

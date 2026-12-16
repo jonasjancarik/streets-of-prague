@@ -636,6 +636,10 @@ struct Options {
     /// Explicit backend for matched presentation profiles. Auto keeps wgpu defaults.
     #[arg(long,default_value="auto",value_parser=["auto","vulkan","dx12"])]
     gpu_backend: String,
+    /// Include debug information in shader builds (DX12 skips optimization).
+    /// Backend and indirect-call validation stay enabled in either mode.
+    #[arg(long,default_value_t=cfg!(debug_assertions))]
+    debug_shaders: bool,
     /// Source start/continue/new-game screen: `auto` shows it on ordinary
     /// interactive launches (not scripted/test API/capture/benchmark/--resume);
     /// `on` opts a scenario in to the same keys; `off` keeps the direct start.
@@ -6562,7 +6566,7 @@ impl App {
         // winit window handles must be accessed on the event-loop thread.
         let mut descriptor =
             wgpu::InstanceDescriptor::new_with_display_handle(Box::new(self.display.clone()));
-        descriptor.flags = wgpu::InstanceFlags::debugging();
+        descriptor.flags = sop_render::native_device_flags(self.options.debug_shaders);
         match self.options.gpu_backend.as_str() {
             "dx12" => descriptor.backends = wgpu::Backends::DX12,
             "vulkan" => descriptor.backends = wgpu::Backends::VULKAN,
@@ -14552,6 +14556,8 @@ fn main() -> Result<()> {
             metadata["physics"] = app.physics_status();
             metadata["save_transfer"] = app.transfer.status();
         }
+        metadata["debug_shaders"] = app.options.debug_shaders.into();
+        metadata["instance_flags"] = format!("{:?}",sop_render::native_device_flags(app.options.debug_shaders)).into();
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["detailed_avatar"] = detailed_avatar;
         metadata["shared_lighting"] = shared_lighting;
@@ -14587,6 +14593,15 @@ fn main() -> Result<()> {
 mod startup_tests {
     use super::{Options, startup_position};
     use clap::Parser;
+
+    #[test]
+    fn shader_debug_switch_keeps_the_native_profile() {
+        let ordinary = Options::try_parse_from(["sop-native"]).unwrap();
+        assert_eq!(ordinary.debug_shaders, cfg!(debug_assertions));
+        let explicit = Options::try_parse_from(["sop-native", "--debug-shaders"]).unwrap();
+        assert!(explicit.debug_shaders);
+        assert_eq!(ordinary.profile, explicit.profile);
+    }
 
     #[test]
     fn production_state_layout() {

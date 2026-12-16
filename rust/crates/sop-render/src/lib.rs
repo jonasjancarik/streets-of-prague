@@ -79,6 +79,14 @@ mod gpu_ready;
 mod road_pose;
 mod portable_depth;
 pub mod source_post;
+/// Keep backend and indirect-dispatch validation in every native profile.
+/// On DX12 shader debug data also forces FXC/DXC to skip optimization.
+#[cfg(not(target_arch="wasm32"))]
+pub fn native_device_flags(debug_shaders: bool) -> wgpu::InstanceFlags {
+    let mut flags = wgpu::InstanceFlags::debugging();
+    flags.set(wgpu::InstanceFlags::DEBUG, debug_shaders);
+    flags
+}
 #[cfg(test)]
 mod test_device;
 pub mod source_mirror;
