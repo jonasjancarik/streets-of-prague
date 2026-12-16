@@ -8,6 +8,7 @@ use sop_core::{
     vehicle::{self, FourWheelClass},
 };
 use std::mem::size_of;
+mod packed;
 #[derive(Clone, Copy)]
 struct Segment {
     a: [f64; 2],
@@ -22,6 +23,7 @@ struct Cell {
 pub struct Clearance {
     segments: Vec<Segment>,
     cells: Vec<Cell>,
+    packed: Option<packed::Grid>,
     pub work: usize,
 }
 fn charge(work: &mut usize, n: usize) -> Result<()> {
@@ -275,6 +277,9 @@ fn visit(
 }
 impl Clearance {
     pub fn prepare(graph: &DriveGraph, bounds: [f64; 4], available: usize) -> Result<Self> {
+        Self::build(graph, bounds, available, true)
+    }
+    fn build(graph: &DriveGraph, bounds: [f64; 4], available: usize, pack: bool) -> Result<Self> {
         ensure!(
             bounds.into_iter().all(f64::is_finite)
                 && bounds[0] < bounds[2]
@@ -286,20 +291,43 @@ impl Clearance {
         const SCRATCH: usize = 8192;
         ensure!(available >= SCRATCH, "parking corridor scratch preparing");
         let (mut segments, mut cells, mut work) = (0usize, 0usize, 0usize);
+        let mut staging = pack.then(packed::Staging::default);
+        let budget = available.saturating_sub(SCRATCH + size_of::<Self>());
         visit(graph, bounds, &mut work, &mut |s| {
             segments = segments
                 .checked_add(1)
                 .context("parking segment count overflow")?;
             let [lo, hi] = cell_span(s);
-            let count = (hi[0] - lo[0] + 1)
-                .checked_mul(hi[1] - lo[1] + 1)
+            let count = hi[0]
+                .checked_sub(lo[0])
+                .and_then(|n| n.checked_add(1))
+                .and_then(|width| width.checked_mul(hi[1].checked_sub(lo[1])?.checked_add(1)?))
                 .and_then(|n| usize::try_from(n).ok())
                 .context("parking corridor cells overflow")?;
             cells = cells
                 .checked_add(count)
                 .context("parking cell count overflow")?;
+            if let Some(bank) = &mut staging
+                && !bank.push(s, lo, hi, budget)
+            {
+                staging = None;
+            }
             Ok(())
         })?;
+        if let Some(bank) = staging
+            && let Some((segments, grid)) = bank.finish(cells, budget)
+        {
+            // Charge the same two traversals as the sparse path. A faster
+            // index must not admit geometry beyond the original work limit.
+            let first = work;
+            charge(&mut work, first)?;
+            return Ok(Self {
+                segments,
+                cells: Vec::new(),
+                packed: Some(grid),
+                work,
+            });
+        }
         let bytes = segments
             .checked_mul(size_of::<Segment>())
             .and_then(|n| n.checked_add(cells.checked_mul(2 * size_of::<Cell>())?))
@@ -312,6 +340,7 @@ impl Clearance {
         let mut out = Self {
             segments: Vec::new(),
             cells: Vec::new(),
+            packed: None,
             work,
         };
         out.segments.try_reserve_exact(segments)?;
@@ -352,6 +381,7 @@ impl Clearance {
         size_of::<Self>()
             + self.segments.capacity() * size_of::<Segment>()
             + self.cells.capacity() * size_of::<Cell>()
+            + self.packed.as_ref().map_or(0, packed::Grid::bytes)
     }
     pub fn clear(&self, point: [f64; 2], radius: f64) -> Result<bool> {
         ensure!(
@@ -359,6 +389,15 @@ impl Clearance {
             "parking actual corridor query"
         );
         let key = point.map(|v| (v / 10.).floor() as i64);
+        if let Some(grid) = &self.packed {
+            for &id in grid.at(key) {
+                let s = self.segments[id as usize];
+                if segment_distance(point, s.a, s.b) < radius + s.clearance {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
         let start = self.cells.partition_point(|c| c.at < key);
         for entry in self.cells[start..].iter().take_while(|c| c.at == key) {
             let s = self.segments[entry.segment as usize];

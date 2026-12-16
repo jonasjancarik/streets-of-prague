@@ -360,6 +360,7 @@ impl Work {
         ],self.bytes())
     }
     fn prepare(&mut self) -> Result<(producer::Output, Option<parking_inputs::stops::Zones>)> {
+        let decode = crate::native_cpu_phase("parking_worker_inputs");
         ensure!(!self.cancelled(), "parking Source preparation cancelled");
         let base = self.home.bytes()
             + size_of::<Self>()
@@ -429,6 +430,8 @@ impl Work {
             neighbors.insert(Neighbor::metadata(m))?;
         }
         let used = self.used_inputs(metadata, zones)?;
+        drop(decode);
+        let _constructor = crate::native_cpu_phase("parking_worker_constructor");
         let result = producer::prepare(
             producer::Frame {
                 home: &self.home,

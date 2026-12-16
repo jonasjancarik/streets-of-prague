@@ -178,7 +178,16 @@ impl App {
             self.physics.r2_consumer_wait(Some("bridge_roof_support"));
             return Ok(false);
         }
-        if !self.retire_parking_tiles()?||!self.poll_live_parking()?{self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));return Ok(false);}
+        if !self.retire_parking_tiles()? {
+            let _held = crate::native_cpu_phase("parking_held_retire");
+            self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));
+            return Ok(false);
+        }
+        if !self.poll_live_parking()? {
+            let _held = crate::native_cpu_phase("parking_held_live");
+            self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));
+            return Ok(false);
+        }
         // Parked contacts need the full swept jump and descent on the first attempt.
         if !self.prepare_walker_flight()? || !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
