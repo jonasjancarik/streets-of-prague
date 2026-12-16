@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R734 Preserve minimap scale and coherent marks across graph refusals (16 Dec 2026)
+
+Source keeps the 150 CSS pixel canvas at full display scale while capping the street raster at 2×. Native now magnifies the capped layer with its dots, route, goals and hit disk without increasing storage. A failed graph read leaves actor, look, scale and goal with the last route and police marks. Successful Source looks keep their normal cadence.
+
+19 native tests, 5 renderer tests and a separate DX12 FXC check passed. The latter published 200/300/400/200% with one mask rebuild, one route segment and one mark, checking goal projection and hits. Both strict targets passed. No device pixel or journey acceptance claimed.
+
 ## R733 Keep touch minimap, route marks and pointer on the same disk (16 Dec 2026)
 
 Native control changes now move the minimap from 58 to 64 logical pixels below the top edge on touch as in index.html, even between Source looks. The hit disk, road layer, marks and route use the same inset and positive half-up diameter at fractional scaling. Route dot indexing uses the existing capacity as a vertex constant. Browser keeps its prior desktop layout. No extra street queries, texture allocations or simulation ticks.

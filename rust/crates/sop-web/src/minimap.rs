@@ -248,6 +248,7 @@ impl Minimap {
             height,
             dpr: p.dpr,
             touch: false,
+            magnification: 1.,
             offset: p.offset,
             heading: p.heading,
             goal: p.goal,

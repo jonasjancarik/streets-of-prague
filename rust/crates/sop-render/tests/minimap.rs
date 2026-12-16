@@ -18,6 +18,7 @@ fn shader_and_fixed_packet_layout_validate_without_device() {
         height: 640,
         dpr: 1.25,
         touch: false,
+        magnification: 1.,
         offset: [0., 0.],
         heading: 0.,
         goal: None,

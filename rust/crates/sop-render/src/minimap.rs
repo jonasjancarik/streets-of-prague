@@ -75,6 +75,8 @@ pub struct Frame {
     pub height: u32,
     pub dpr: f32,
     pub touch: bool,
+    /// Window scaling beyond the 2x Source street texture limit.
+    pub magnification: f32,
     /// Actual actor position relative to retained layer centre, in metres.
     pub offset: [f32; 2],
     pub heading: f32,
@@ -86,6 +88,8 @@ impl Frame {
     pub fn validate(self) -> Result<Self> {
         ensure!(self.width > 0 && self.height > 0, "minimap output extent");
         ensure!((0.5..=2.).contains(&self.dpr), "minimap pixel ratio");
+        ensure!(self.magnification == 1. || self.dpr == 2. && self.magnification > 1.
+            && (self.magnification * MASK_SIZE as f32).is_finite(), "minimap display scale");
         ensure!(
             self.offset.iter().all(|v| v.is_finite()) && self.heading.is_finite(),
             "minimap actor pose"
@@ -98,16 +102,18 @@ impl Frame {
         );
         Ok(self)
     }
+    fn display_dpr(self) -> f32 { self.dpr * self.magnification }
+    fn diameter(self) -> f32 { (SIZE * self.dpr).round() * self.magnification }
     // index.html reserves an extra 6 CSS pixels below touch controls.
     fn top(self) -> f32 {
-        (if self.touch { 64. } else { 58. }) * self.dpr
+        (if self.touch { 64. } else { 58. }) * self.display_dpr()
     }
     /// Same physical pixels as minimap.wgsl. The CSS disk excludes its shadow.
     pub fn contains_pixel(self, x: f64, y: f64) -> bool {
         if self.validate().is_err() || !(0.0..f64::from(self.width)).contains(&x)
             || !(0.0..f64::from(self.height)).contains(&y) { return false; }
-        let r = (SIZE*self.dpr).round()*0.5;
-        let cx = self.width as f32 - 12.*self.dpr-r;
+        let r = self.diameter()*0.5;
+        let cx = self.width as f32 - 12.*self.display_dpr()-r;
         let cy = self.top()+r;
         (x-f64::from(cx)).hypot(y-f64::from(cy)) <= f64::from(r)
     }
@@ -115,12 +121,12 @@ impl Frame {
     /// Called only on an already validated retained frame for explicit status.
     fn goal_pixels(self) -> Option<[f32; 2]> {
         self.goal.map(|p| {
-            let size = (SIZE * self.dpr).round();
+            let size = self.diameter();
             let scale = size / (2. * RADIUS as f32);
             let mut x = p[0] * scale;
             let mut y = -p[1] * scale;
             let d = x.hypot(y);
-            let edge = size / 2. - 7. * self.dpr;
+            let edge = size / 2. - 7. * self.display_dpr();
             if d > edge {
                 x *= edge / d;
                 y *= edge / d;
@@ -470,7 +476,7 @@ impl Gpu {
                 bytemuck::cast_slice(&[
                     frame.width as f32,
                     frame.height as f32,
-                    frame.dpr,
+                    frame.display_dpr(),
                     frame.top(),
                     route.map_or(0.,|r|r.offset[0] as f32),
                     route.map_or(0.,|r|r.offset[1] as f32),
@@ -487,7 +493,7 @@ impl Gpu {
                 extent: [
                     frame.width as f32,
                     frame.height as f32,
-                    frame.dpr,
+                    frame.display_dpr(),
                     frame.top(),
                 ],
                 layer: [frame.offset[0], frame.offset[1], cos, sin],
@@ -802,9 +808,33 @@ fn route_resources(
 #[cfg(test)]
 mod goal_tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a Windows DX12 GPU and FXC"]
+    fn dx12_display_rescale_reuses_capped_streets_and_reprojects_marks() {
+        use crate::test_device::{dx12,ready};
+        let r=dx12();
+        let check=r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut map=Gpu::new(&r.device,wgpu::TextureFormat::Bgra8Unorm);
+        let layer=Layer{revision:1,segments:&[Segment{a:[0.,0.],b:[200.,20.]}],ends:[1;3]};
+        let line=Route{owner:1,revision:1,segments:&[RouteSegment{
+            a:[0.,0.],b:[200.,20.],stations:[0.,201.]}],offset:[0.;2],station:0.,job:false};
+        for magnification in [1.,1.5,2.,1.] {
+            let frame=Frame{width:2880,height:1920,dpr:2.,touch:true,magnification,
+                offset:[0.;2],heading:0.,goal:Some([2200.,0.])};
+            map.update_navigation(&r.device,&r.queue,Some(layer),Some(frame),Some(line),false,
+                &[Dot::new([10.,30.],true)]).unwrap();
+            let status=map.status();
+            assert_eq!(status.rebuilds,1);
+            assert_eq!(status.goal,Some([136.*magnification,0.]));
+            assert_eq!((status.dots,status.route_segments),(1,1));
+            assert!(map.hit([2880,1920],2880.-174.*f64::from(magnification),128.*f64::from(magnification)));
+        }
+        assert!(ready(check.pop()).is_none());
+    }
     #[test]
     fn corner_map_hit_uses_published_disk_and_physical_pixels() {
-        let f=Frame {width:960,height:640,dpr:1.,touch:false,offset:[0.;2],heading:0.,goal:None};
+        let f=Frame {width:960,height:640,dpr:1.,touch:false,magnification:1.,offset:[0.;2],heading:0.,goal:None};
         let touch=Frame{touch:true,..f};
         assert!(f.contains_pixel(873.,58.));
         assert!(!touch.contains_pixel(873.,58.));
@@ -814,6 +844,13 @@ mod goal_tests {
         assert_eq!((SIZE*fractional.dpr).round(),263.);
         assert!(fractional.contains_pixel(807.5,112.));
         assert!(!fractional.contains_pixel(807.5,111.99));
+        let large=Frame{width:2880,height:1920,dpr:2.,magnification:1.5,goal:Some([2200.,0.]),..touch};
+        assert_eq!(large.validate().unwrap().goal_pixels(),Some([204.,0.]));
+        assert!(large.contains_pixel(2619.,192.));
+        assert!(!large.contains_pixel(2619.,191.9));
+        assert!(large.contains_pixel(2619.,642.));
+        assert!(Frame{magnification:1.5,..f}.validate().is_err());
+        assert!(Frame{magnification:f32::INFINITY,..large}.validate().is_err());
         assert!(f.contains_pixel(873.,133.));
         assert!(f.contains_pixel(948.,133.));
         assert!(!f.contains_pixel(948.1,133.));
@@ -831,6 +868,7 @@ mod goal_tests {
             height: 640,
             dpr: 1.,
             touch: false,
+            magnification: 1.,
             offset: [0.; 2],
             heading: 0.,
             goal: Some([0., 0.]),

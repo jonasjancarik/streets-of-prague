@@ -15,7 +15,7 @@ fn centre(size:f32)->vec2<f32>{
 @vertex fn vertex(@location(0) a:vec2<f32>, @location(1) b:vec2<f32>,
                   @location(2) station:vec2<f32>, @builtin(vertex_index) v:u32,
                   @builtin(instance_index) instance:u32)->Out {
-    let size=floor(150.*view.extent.z+.5);
+    let size=floor(150.*min(view.extent.z,2.)+.5)*max(1.,view.extent.z*.5);
     let scale=size/1120.;
     let c=centre(size);
     var o:Out;
@@ -42,7 +42,7 @@ fn centre(size:f32)->vec2<f32>{
     return o;
 }
 @fragment fn fragment(o:Out)->@location(0) vec4<f32>{
-    let size=floor(150.*view.extent.z+.5);
+    let size=floor(150.*min(view.extent.z,2.)+.5)*max(1.,view.extent.z*.5);
     if(length(o.clip.xy-centre(size))>size*.5-view.extent.z){discard;}
     var alpha:f32;
     var c:vec3<f32>;

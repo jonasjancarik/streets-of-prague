@@ -176,6 +176,7 @@ pub struct State {
     built_at: f64,
     dpr: f32,
     pub touch: bool,
+    magnification: f32,
     status: Status,
 }
 impl State {
@@ -206,6 +207,7 @@ impl State {
             built_at: f64::NEG_INFINITY,
             dpr: 1.,
             touch: false,
+            magnification: 1.,
             status: Status::default(),
         })
     }
@@ -265,6 +267,7 @@ impl State {
                 && dt >= 0.
                 && dpr.is_finite()
                 && dpr >= 0.5
+                && (dpr * 0.5 * sop_render::minimap::MASK_SIZE as f32).is_finite()
                 && [actor.x, actor.y, actor.h].iter().all(|x| x.is_finite()),
             "invalid minimap frame"
         );
@@ -281,13 +284,10 @@ impl State {
             return Ok(false);
         }
         self.wait = TICK;
+        // Source caps canvas pixels, while CSS still occupies 150 logical pixels.
+        let magnification = (dpr * 0.5).max(1.);
         let dpr = dpr.min(2.);
         let resized = self.dpr != dpr;
-        self.dpr = dpr;
-        self.actor = Some(actor);
-        self.goal = goal.map(|p| [p[0] as f32, p[1] as f32]);
-        self.status.target = target;
-        self.status.looks += 1;
         let far = self.centre.is_none_or(|c| {
             !((actor.x - c[0]).abs() < RADIUS * 0.45 && (actor.y - c[1]).abs() < RADIUS * 0.45)
         });
@@ -345,6 +345,14 @@ impl State {
                 }
             }
         }
+        // A refused graph read cannot move the arrow or goal while
+        // retaining the previous look's route station and police markers.
+        self.dpr = dpr;
+        self.magnification = magnification;
+        self.actor = Some(actor);
+        self.goal = goal.map(|p| [p[0] as f32, p[1] as f32]);
+        self.status.target = target;
+        self.status.looks += 1;
         Ok(true)
     }
     pub fn layer(&self) -> Option<Layer<'_>> {
@@ -365,6 +373,7 @@ impl State {
             height,
             dpr: self.dpr,
             touch: self.touch,
+            magnification: self.magnification,
             offset: [(a.x - c[0]) as f32, (a.y - c[1]) as f32],
             heading: a.h as f32,
             goal: self.goal,
@@ -465,6 +474,28 @@ mod tests {
         }
         map.reset_scene();
         assert_eq!(map.route_station(2),None);
+    }
+    #[test]
+    fn failed_recentre_retains_the_sample_and_scale_only_changes_reuse_the_mask() {
+        let mut map=State::new().unwrap();
+        let mut actor=Actor{x:0.,y:0.,h:0.};
+        let roads=|_p,_r,_b:&mut Builder<'_>|Ok(KnownRoads{known_tiles:1,missing_tiles:0});
+        map.update_with_target(0.,true,actor,1,1.,Some([90.,0.]),roads).unwrap();
+        map.sample_route(7,12.,true);
+        map.sample_dots([[30.,0.]],None,false).unwrap();
+        let before=map.frame(1600,900);
+        actor.x=300.;
+        assert!(map.update_with_target(0.1,true,actor,1,3.,None,|_,_,_|anyhow::bail!("missing")).is_err());
+        assert_eq!(map.frame(1600,900),before);
+        assert_eq!(map.status.looks,1);
+        assert_eq!(map.status.target,Some([90.,0.]));
+        assert_eq!(map.route_station(7),Some(12.));
+        assert_eq!(map.dots[0].offset,[30.,0.]);
+        assert!(map.update(0.1,true,actor,1,3.,roads).unwrap());
+        assert!(map.update(0.1,true,actor,1,4.,|_,_,_|panic!("backing already at 2x")).unwrap());
+        let shown=map.frame(1600,900).unwrap();
+        assert_eq!((shown.dpr,shown.magnification),(2.,2.));
+        assert_eq!(map.status.rebuilds,2);
     }
     #[test]
     fn city_marks_share_look_and_recentre_without_retaining_a_stale_job(){
