@@ -1578,6 +1578,10 @@ impl Streaming {
                     && (!cold_support || (self.memory.auto_expansion() && self.donor_room()))
                 {
                     support_residency::reuse_support(&self.cache, &mut demand);
+                    if self.memory.auto_expansion() && self.donor_room() {
+                        let kept=support_residency::retain_expansion(&self.cache,&mut demand);
+                        if kept!=0 {self.source.trace.span("auto_retained_render_cpu",Instant::now(),Some(kept));}
+                    }
                 }
             }
             let retired=if let Some((union,_ground,_credit))=&render_union{self.cache.reconcile_render_union(demand,union.slice())?}else{drop(demand);Vec::new()};

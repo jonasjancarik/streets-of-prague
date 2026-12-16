@@ -68,12 +68,35 @@ pub(super) fn defer_images<T>(
     }
 }
 
+const IDLE:u64=u64::MAX-1;
+
+/// Auto can widen the view shortly after constructor pages leave it.
+/// Keep their already paid CPU payloads behind active support, never
+/// their image intent. The caller runs ordinary queue-fenced GPU retirement
+/// immediately after reconciliation. No extra tickets or new fetches.
+pub(super) fn retain_expansion<T>(cache:&Cache<T>,demand:&mut Vec<Demand>)->usize{
+    let limit=demand.capacity().min(cache.tile_limit()).min(49);
+    let mut spare=WORKER_BYTES;
+    let mut kept=0;
+    for r in cache.residents(){
+        if demand.len()>=limit {break;}
+        if !r.gpu_requested() || r.payload.is_none() || r.cpu_rejection.is_some()
+            || !matches!(r.readiness,Readiness::Collision|Readiness::Coarse|Readiness::Fine)
+            || (r.gpu_bytes==0 && r.readiness!=Readiness::Collision)
+            || demand.iter().any(|d|d.tile==r.ticket.tile){continue;}
+        let Some(left)=spare.checked_sub(r.cpu_bytes) else{continue};
+        spare=left;
+        demand.push(Demand{tile:r.ticket.tile,priority:IDLE,required:false,cpu_required:false,gpu_requested:false});
+        kept+=r.cpu_bytes;
+    }
+    kept
+}
+
 /// Keep already-paid collision worlds when a transient support request ends.
 /// This runs only after the actual rendering, ground and actor union is final.
 /// No new job, render page, slot reservation or physics obligation is created.
 /// A subsequent request for the tile reinstates its ordinary priority.
 pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
-    const IDLE: u64 = u64::MAX - 1;
     let limit = demand.capacity().min(cache.tile_limit()).min(49);
     if cache.cpu_headroom() < WORKER_BYTES
         || cache.residents().any(|r| r.cpu_rejection.is_some())
@@ -127,6 +150,48 @@ pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
 mod tests {
     use super::*;
     use sop_world::streaming::Budget;
+
+    #[test]
+    fn auto_keeps_cpu_across_image_retirement_and_wider_view(){
+        let mut cache=Cache::new(Budget{tiles:3,jobs:2,cpu_bytes:3*WORKER_BYTES,gpu_bytes:128}).unwrap();
+        let image=|x|Demand{tile:TileId(x,58),priority:2,required:false,cpu_required:false,gpu_requested:true};
+        cache.reconcile([image(50),image(51)]).unwrap();
+        let tickets=cache.requests();
+        let old=tickets[0];
+        let second=tickets[1];
+        assert!(cache.finish(old,Ok(((),40))));
+        assert!(cache.finish(second,Ok(((),60))));
+        assert!(cache.reserve_upload(old,80));
+        assert!(cache.coarse_ready(old,80));
+        let mut rows=Vec::with_capacity(3);
+        rows.push(image(52));
+        let ptr=rows.as_ptr();
+        reuse_support(&cache,&mut rows);
+        assert_eq!(rows.len(),1);
+        assert_eq!(retain_expansion(&cache,&mut rows),100);
+        assert_eq!(ptr,rows.as_ptr());
+        assert!(cache.reconcile_render_union(rows,&[image(52).tile]).unwrap().is_empty());
+        assert!(!cache.resident(old.tile).unwrap().gpu_requested());
+        let fence=cache.retire_render(old).unwrap();
+        assert_eq!(fence.bytes(),80);
+        assert_eq!(cache.resident(old.tile).unwrap().readiness,Readiness::Collision);
+        let mut held=Vec::with_capacity(3);
+        held.push(image(52));
+        reuse_support(&cache,&mut held);
+        assert_eq!(held.len(),3);
+        assert!(cache.reconcile(held).unwrap().is_empty());
+        assert!(cache.reconcile([image(50),image(51),image(52)]).unwrap().is_empty());
+        assert_eq!(cache.resident(old.tile).unwrap().ticket,old);
+        assert!(!cache.reserve_upload(old,80));
+        drop(fence);
+        assert!(cache.reserve_upload(old,80));
+        let jobs=cache.requests();
+        assert_eq!(jobs.len(),1);
+        assert_eq!(jobs[0].tile,image(52).tile);
+        let mut mandatory=vec![image(51),image(52),image(53)];
+        assert_eq!(retain_expansion(&cache,&mut mandatory),0);
+        assert_eq!(cache.reconcile(mandatory).unwrap(),[old]);
+    }
 
     #[test]
     fn idle_support_reuses_only_paid_spare_rows_and_yields_to_pressure() {

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R752 Retain paid CPU worlds across Auto image retirement (16 Dec 2026)
+
+R744 Auto installed 50_58 for navigation before first solve, then built it again for 576 ms during expansion. Existing idle reuse admitted only CPU-required or already idle collision tickets. When accepted Auto High has donor room, also let unused image tickets transfer their paid payload to idle CPU demand within the same vector, behind active obligations. Limit each transfer batch to one worker's bytes. Render credit still retires on queue completion.
+
+24 focused checks passed, one historical R237 fixture ignored. The test widens the view after retirement, retains both CPU identities, verifies queue credit cannot be reused early, and displaces idle support on a full union. Strict native passed. The original retirement branch is uncertain. Check auto_retained_render_cpu, 50_58 rebuilds and actual hold lengths in the matched journey.
+
 ## R751 Allow required collision cooking alongside an unrelated visual replacement (16 Dec 2026)
 
 At the first R744 Auto observation the required 51_58 was absent from installed support while a render-only replacement of 55_57 held one cache job. The scheduler excluded even independent resident cooks until that replacement retired. Allow the second job only beside non-capturing, non-Scene work outside current required support. Use a fresh source, conversion and construction pin. Require room for a maximum cook under the current CPU target and an additional full worker under the hard limit. No priority, ticket, publication or physics checks bypassed.
