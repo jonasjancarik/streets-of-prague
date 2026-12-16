@@ -10097,9 +10097,10 @@ impl App {
         } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
             let first = if self.start.screen.picker_open() { 4 } else { sop_app::start::ROWS - 4 };
-            let illustrated = !self.start.screen.picker_open() && self.start.screen.phase()==sop_app::start::Phase::Choosing;
+            let illustrated = !self.start.screen.picker_open() && (self.start.screen.phase()==sop_app::start::Phase::Choosing
+                || gpu.renderer.start_poster_status().is_some_and(|s|s.quads!=0));
             let cs=self.start.screen.language()==sop_app::persistence::preferences::Lang::Cs;
-            let rows = self.start.screen.portrait_rows(ready);
+            let rows = if illustrated||self.start.screen.picker_open(){self.start.screen.portrait_rows(ready)}else{self.start.screen.rows(ready)};
             let rows=self.pad_hints.rows(rows,self.pad.using_pad(),first);
             pointer_layout=if illustrated {
                 gpu.renderer.start_hud(rows,gpu.config.width,gpu.config.height,cs)

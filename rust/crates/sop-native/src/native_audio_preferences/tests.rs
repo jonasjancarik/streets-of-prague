@@ -459,6 +459,22 @@ impl Parameters for Sink {
 fn loaded(store: Store) -> Session<Store> {
     Session::from_store(store, ProfileMode::Ready, None, false, context())
 }
+#[test]
+fn beta_preference_is_independent_and_denial_keeps_next_launch_eligible(){
+    for blocked in [false,true]{
+        let mut store=Store::default();
+        store.map.insert("character".into(),"existing".into());
+        if blocked{store.write_fail.insert("beta-note".into());}
+        let mut session=loaded(store);
+        assert!(!session.beta_seen());
+        session.beta_shown();
+        assert_eq!(session.beta_seen(),!blocked);
+        assert_eq!(session.store.inner.map["character"],"existing");
+        let reopened=loaded(session.store.inner);
+        assert_eq!(reopened.beta_seen(),!blocked);
+    }
+}
+
 fn command(e: &Value) -> PreferenceEdit {
     match e["op"].as_str().unwrap() {
         "toggle" => PreferenceEdit::ToggleSound,

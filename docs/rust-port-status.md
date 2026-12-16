@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R790 Show the first-run beta note and keep paid launch artwork through publication (16 Dec 2026)
+
+Source betanote.ts now gates the first native Start or Continue. The English/Czech panel holds play and save loading, defaults to dismissal and offers the existing hosted newsletter only on explicit selection. Profile key beta-note=seen is independent of saves. Read-only storage stays eligible next launch. Dismissal rechecks midnight and live weather. Start checks now assert first-use pause and unchanged auto. An installed poster can remain through publication while its cache has spare capacity, yielding to pressure and retiring on close. 62 shared checks, 38 native checks before the final artwork handoff and strict native/shared checks passed. Live keyboard, pointer, GPU handoff and hosted completion remain open.
+
 ## R789 Keep interrupted poster fades continuous and animate both title lines (16 Dec 2026)
 
 The loading and menu artwork now uses the displayed sRGB filter, disc and weather weights on retarget. A fixed five-row upload fits the existing portrait buffer. Both localized title lines enter on the illustration clock with Source delays. Storm flashes use the Source envelope, disabled with reduced motion. 46 checks include repeated retargeting, DX12 upload/release and HUD layout. Settled DX12 rain matches R782 exactly, day and snow differ by at most 1/255. Cold snapshots still update only at stage boundaries. CSS interpolation and actual window timing remain unqualified.

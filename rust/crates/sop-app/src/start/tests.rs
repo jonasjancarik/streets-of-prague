@@ -28,6 +28,52 @@ fn open(saved: Saved, supports: Supports) -> Screen {
     s
 }
 #[test]
+fn beta_note_holds_start_through_language_link_failure_and_midnight(){
+    let mut s=open(Saved::None,ALL);
+    s.offer_beta();
+    s.offer_live(Kind::Snow,TODAY);
+    select(&mut s,Item::Weather);
+    s.input(Key::Activate,TODAY);
+    assert!(s.using_live);
+    select(&mut s,Item::Go);
+    assert_eq!(s.input(Key::Activate,TODAY),Action::BetaShown);
+    assert!(s.items(true).items.is_empty());
+    for lang in [Lang::En,Lang::Cs]{
+        s.set_language(lang);
+        let rows=s.portrait_rows(true);
+        assert!(rows.iter().all(|l|l.chars().count()<=WIDTH));
+        assert!(rows[11].ends_with("Jonáš"));
+        assert!(rows[16].starts_with(" - "));
+        assert!(s.pointer_item(6).is_none());
+        assert_eq!(s.pointer_choice(0,TODAY),Some(Action::Consumed));
+        let id=s.pointer_item(17).unwrap();
+        assert_eq!(s.pointer_choice(id,TODAY),Some(Action::Newsletter));
+        s.beta_browser(false);
+        assert_eq!(s.portrait_rows(true)[18],crate::credits::Destination::Newsletter.url());
+    }
+    let id=s.pointer_item(16).unwrap();
+    let Some(Action::Start(choice))=s.pointer_choice(id,TODAY+1.)else{panic!()};
+    assert!(!choice.live&&!choice.resume);
+    assert_eq!(choice.season_day,TODAY+1.);
+    assert_eq!(choice.weather,Kind::Clear);
+    assert_eq!(s.input(Key::Activate,TODAY+1.),Action::Consumed);
+}
+#[test]
+fn beta_continue_waits_for_dismissal_and_does_not_repeat_on_failed_read(){
+    let mut s=open(found(),ALL);
+    s.offer_beta();
+    assert_eq!(s.input(Key::Activate,TODAY),Action::BetaShown);
+    assert_eq!(s.input(Key::Down,TODAY),Action::Consumed);
+    assert_eq!(s.input(Key::Activate,TODAY),Action::Newsletter);
+    s.beta_browser(true);
+    assert!(s.beta_note().unwrap().browser_opened.unwrap());
+    assert!(matches!(s.input(Key::Back,TODAY),Action::Start(c) if c.resume));
+    s.continue_failed(Notice::ReadFailed);
+    assert!(s.beta_note().is_none());
+    assert!(matches!(s.input(Key::Activate,TODAY),Action::Start(_)));
+}
+
+#[test]
 fn live_is_an_offer_and_manual_selection_is_independent_even_for_the_same_kind(){
     let mut s=open(Saved::Off,ALL);
     select(&mut s,Item::Weather);
@@ -281,6 +327,11 @@ fn saved_game_continues_and_new_game_brings_the_choices_back() {
     let rows = shown(&mut s);
     assert!(rows.iter().any(|r| r == "Loading..."));
     assert!(!rows.iter().any(|r| r.contains("Continue")));
+    let rows=s.portrait_rows(true);
+    assert_eq!(rows[0],"Streets of Prague");
+    assert_eq!(rows[2],"Saved game");
+    assert!(rows.iter().any(|r|r=="Loading..."));
+    assert!(!rows.iter().any(|r|r.contains("Continue")));
 }
 
 #[test]

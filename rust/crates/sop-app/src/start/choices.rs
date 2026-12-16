@@ -73,6 +73,11 @@ impl Screen {
         {
             return None;
         }
+        if self.beta_note().is_some(){
+            if self.beta_id(id).is_none(){return Some(Action::Consumed)}
+            self.beta_focus(id);
+            return Some(self.input(Key::Activate,today));
+        }
         if let Some(index) = id.checked_sub(BASE) {
             let (item, _, count, _) = self.expanded_grid()?;
             if !self.editable(item)

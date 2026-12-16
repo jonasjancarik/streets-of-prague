@@ -259,6 +259,12 @@ where
             touch_stick,
         }
     }
+    pub(super) fn beta_seen(&self)->bool{
+        self.store.get_item("beta-note").ok().flatten().as_deref()==Some("seen")
+    }
+    pub(super) fn beta_shown(&mut self){
+        let _=self.store.set_item("beta-note","seen");
+    }
     pub(super) fn load_times(&self) -> Option<String> {
         self.store.get_item("loadTimes").ok().flatten()
     }

@@ -118,6 +118,7 @@ impl App {
             },
             if saving { Saved::Reading } else { Saved::Off },
         );
+        if !self.audio_preferences.beta_seen(){self.start.screen.offer_beta();}
         self.game.paused = true;
         self.sync_start_quality();
         // Source: your avatar loads with the map, in the stored pick (or anyone).
@@ -191,6 +192,11 @@ impl App {
 
     fn apply_start_choice(&mut self,action:start::Action)->Result<()> {
         match action {
+            start::Action::BetaShown => self.audio_preferences.beta_shown(),
+            start::Action::Newsletter => {
+                let result=self.source_links.open(sop_app::credits::Destination::Newsletter);
+                self.start.screen.beta_browser(result.is_ok());
+            }
             start::Action::Graphics(choice) => {
                 if self.start_quality_boundary()
                     && let Some(receipt) = self.graphics_edit(sop_app::settings::Edit::ManualQuality(choice))
@@ -210,7 +216,7 @@ impl App {
     /// Source: the View is kept for next time as the settings' Camera view is,
     /// and the sound toggle applies with the press, for either game.
     fn start_pressed(&mut self, choice: start::Choice) -> Result<()> {
-        self.release_start_poster();
+        self.stop_poster_preparation();
         let view = choice
             .view
             .native_view()
@@ -229,6 +235,9 @@ impl App {
     pub(super) fn start_screen_frame(&mut self) {
         if !self.start.screen.is_open() {
             return;
+        }
+        if self.start.screen.phase()==start::Phase::Starting{
+            self.starting_poster_frame();
         }
         if self.start.holds() {
             // The clock stays where it is until the chosen game is live.
@@ -259,6 +268,7 @@ impl App {
         {
             let resumed = self.start.pending.is_some_and(|c| c.resume);
             self.start.screen.close();
+            self.release_start_poster();
             self.portraits_release();
             self.start_place_release();
             self.start.pending = None;

@@ -25,6 +25,8 @@ const LABEL: usize = 13;
 const MAX_ITEMS: usize = 10;
 const ITEM_ROW: usize = 6;
 mod choices;
+mod beta;
+pub use beta::BetaView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -262,6 +264,8 @@ pub enum Phase {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    BetaShown,
+    Newsletter,
     Graphics(Preset),
     Ignored,
     Consumed,
@@ -285,6 +289,7 @@ struct DisplayKey {
 }
 
 pub struct Screen {
+    beta: beta::Beta,
     graphics: Option<(Preset, Tier)>,
     highlighted: Option<Preset>,
     requested: Option<Preset>,
@@ -323,6 +328,7 @@ pub struct Screen {
 impl Default for Screen {
     fn default() -> Self {
         Self {
+            beta: beta::Beta::Off,
             graphics: None,
             expanded: None,
             highlighted: None,
@@ -460,17 +466,20 @@ impl Screen {
         (self.open&&self.phase==Phase::Choosing&&self.cache.is_some()&&if self.picker.is_open()&&self.cache.is_some_and(|k|k.poster){row==5}else{row==ROWS-2||row==ROWS-1}).then(||self.lines[row].as_str())
     }
     pub fn pointer_identity(&self,item:usize)->Option<u64>{
+        if self.beta_note().is_some(){return self.beta_id(item);}
         if let Some(id)=self.chip_identity(item){return Some(id);}
         if self.picker.is_open(){return (item<=character::COUNT+1).then_some(64+item as u64);}
         let (items,n)=self.items_visible();(item<n).then(||items[item] as u64)
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
         if !self.open||self.phase!=Phase::Choosing||self.cache.is_none(){return None;}
+        if self.beta_note().is_some(){return self.beta_item(row);}
         if self.picker.is_open(){return if self.cache.is_some_and(|k|k.poster){(row==3).then_some(character::COUNT+1)}else{row.checked_sub(3).filter(|i|*i<=character::COUNT+1)};}
         self.choice_row(row)
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
         if !self.open||self.phase!=Phase::Choosing{return false;}
+        if self.beta_note().is_some(){return self.beta_focus(item);}
         if self.picker.is_open(){
             let changed=self.picker.pointer_focus(item);if changed{self.touch();}return changed;
         }
@@ -636,6 +645,7 @@ impl Screen {
         if self.phase != Phase::Choosing || self.graphics_pending() {
             return Action::Consumed;
         }
+        if self.beta_note().is_some(){return self.beta_input(key,today);}
         self.expire_live(today);
         if self.expanded.take().is_some(){
             self.touch();
@@ -705,7 +715,7 @@ impl Screen {
                 self.touch();
                 return Action::Graphics(next);
             }
-            Item::Go if step == 0 => return Action::Start(self.press(today)),
+            Item::Go if step == 0 => return self.go(today),
             // Source: pressing the map chip opens the map; Enter on the row
             // does the same (the chip most worth a press). Arrows walk the
             // chips; Link and Random apply at once and forget the spot.
@@ -1014,6 +1024,11 @@ impl Screen {
             line.clear();
         }
         let t = |en| text(self.lang, en);
+        if let Some(view)=self.beta_note(){
+            self.beta_rows(&mut lines,view);
+            self.lines=lines;
+            return &self.lines;
+        }
         if self.phase == Phase::Choosing && self.picker.is_open() {
             if picker_rows{self.picker.write_poster_rows(self.lang,&mut lines,WIDTH);}
             else{self.picker.write_rows(self.lang, &mut lines, WIDTH);}
@@ -1021,7 +1036,7 @@ impl Screen {
             self.lines = lines;
             return &self.lines[..count];
         }
-        let title = poster && self.phase == Phase::Choosing;
+        let title = poster;
         if title {
             push_hud(&mut lines[0], t("Streets of Prague"));
         }
@@ -1095,11 +1110,14 @@ impl Screen {
     pub fn items(&self, ready: bool) -> Items {
         let t = |en| text(self.lang, en);
         let (visible, n) = self.items_visible();
+        let beta=self.beta_note();
+        let n=if beta.is_some(){0}else{n};
         Items {
+            beta,
             open: self.open,
             phase: self.phase,
             resuming: self.resuming,
-            card: self.card(),
+            card: if beta.is_some(){None}else{self.card()},
             lost: matches!(self.saved, Saved::Lost)
                 .then(|| t("The saved game from an earlier version can’t be opened.")),
             items: visible[..n]
@@ -1117,7 +1135,7 @@ impl Screen {
                 })
                 .collect(),
             load: t(self.load(ready)),
-            message: t(self.message()),
+            message: if beta.is_some(){""}else{t(self.message())},
             picker: self.picker.is_open().then(|| self.picker.view(self.lang)),
             place: self.place_view(),
         }
@@ -1204,6 +1222,7 @@ pub struct ItemView {
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Items {
+    pub beta: Option<BetaView>,
     pub open: bool,
     pub phase: Phase,
     pub resuming: bool,

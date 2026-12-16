@@ -112,6 +112,25 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     assert(!s.error, `start_screen ${action}: ${s.error}`);
     return s;
   }
+  async function pressGo(before) {
+    const path = join(profile, `kv-${Buffer.from('beta-note').toString('hex')}.json`);
+    const first = stored(path) !== 'seen';
+    const heldAuto = stored(autoPath(profile));
+    const s = await act('activate');
+    const t = s.start_screen;
+    assert.equal(!!t.screen.beta, first, 'first press must show the beta note exactly once per profile');
+    if (!first) return s;
+    assert(t.open && t.holds && s.game.paused && !t.released && !t.pending && !t.reading);
+    assert.equal(t.screen.beta.newsletter_selected, false);
+    assert.equal(t.screen.beta.browser_opened, null);
+    assert.equal(t.screen.items.length, 0);
+    assert.equal(s.progress.clock, before.progress.clock);
+    assert.equal(s.game.elapsed, before.game.elapsed);
+    assert.equal(stored(path), 'seen');
+    assert.equal(stored(autoPath(profile)), heldAuto);
+    receipt.beta_note = {held:true, seen:true, resume:t.resuming};
+    return act('activate'); // Default dismissal, no link activation.
+  }
   async function select(s, item) {
     for (let i = 0; i < 12 && s.start_screen.selected !== item; i++) s = await act('down');
     assert.equal(s.start_screen.selected, item);
@@ -265,7 +284,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     assert.equal(s.start_screen.saved,'none');assert(!s.start_screen.resuming);assert.equal(s.start_screen.selected,'go');
     const firstPlace=initialStartPlace(s,linkedPoint);
     receipt.first_start={place:firstPlace,saved:s.start_screen.saved,clock:s.progress.clock,capture:(await shot('start-screen-first-run')).capture_samples??null};
-    s=await act('activate');assert.equal(s.start_screen.phase,'starting');assert(!s.start_screen.pending?.resume);s=await live('first-started');
+    s=await pressGo(s);assert.equal(s.start_screen.phase,'starting');assert(!s.start_screen.pending?.resume);s=await live('first-started');
     receipt.first_start.dressed=dressed(s,'first product start');
     if(afterLive)receipt.first_start.actual_step=await afterLive('first-started',s);
     if(returnMenu&&returnMenuAt==='first-started')await verifyReturnMenu('first-started');
@@ -390,7 +409,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   s = await select(s, 'go');
   receipt.continue_capture = (await shot('start-screen-continue')).capture_samples ?? null;
   assert.equal(readFileSync(autoPath(profile), 'utf8'), autoBefore, 'the held start screen wrote the auto slot');
-  s = await act('activate');
+  s = await pressGo(s);
   assert.equal(s.start_screen.phase, 'starting');
   assert(s.start_screen.pending?.resume);
   s = await live('continued');

@@ -295,6 +295,12 @@ impl Streaming {
     }
     pub(crate) fn parking_should_yield(&self)->bool{self.required_source_cpu_wait()||self.worker_pool.priority()}
     pub(crate) fn parking_cpu_donor_should_yield(&self,held_fixed:bool,paused_parking:bool)->bool{worker_pool::yield_parking_for_cpu_donor(&self.cache,held_fixed,paused_parking)}
+    pub(crate) fn start_poster_spare(&self)->bool{
+        !self.memory.pressure() && !self.actor_gpu_waiting() && self.shadow_wait.is_none()
+            && !self.required_source_cpu_wait()
+            && self.cache.gpu_limit().saturating_sub(self.cache.counts().gpu_bytes)
+                >= sop_render::start_poster::GPU_BYTES
+    }
     pub(crate) fn parking_cache_spare(&self) -> bool {
         !self.memory.pressure() && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES
     }

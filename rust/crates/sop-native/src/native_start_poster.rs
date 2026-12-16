@@ -94,7 +94,7 @@ impl App {
         }
     }
 
-    pub(super) fn release_start_poster(&mut self) {
+    pub(super) fn stop_poster_preparation(&mut self) {
         let state = &mut self.start.poster;
         if let Some(stream) = &mut self.streaming {
             stream.actor_funding().cancel_scoped(&mut state.request);
@@ -102,8 +102,29 @@ impl App {
         // A cancelled receiver never takes the worker's memory permit.
         state.worker = None;
         state.decoded = None;
+    }
+
+    pub(super) fn release_start_poster(&mut self) {
+        self.stop_poster_preparation();
         if let Some(gpu) = &mut self.gpu {
             gpu.renderer.release_start_poster();
+        }
+    }
+
+    /// Keep a completed, paid illustration over the unpublished scene after
+    /// the press. Never queue work or retain a claim needed by the new game.
+    pub(super) fn starting_poster_frame(&mut self) {
+        let Some(gpu)=&self.gpu else{return};
+        let Some(status)=gpu.renderer.start_poster_status() else{return};
+        if status.quads==0 || !self.streaming.as_ref().is_some_and(|s|
+            gpu.renderer.start_poster_funded(&s.cache) && s.start_poster_spare())
+        {
+            self.release_start_poster();
+            return;
+        }
+        let size=[gpu.config.width,gpu.config.height];
+        if let Ok(Some(picture))=self.poster_picture(size) && let Some(gpu)=&mut self.gpu {
+            gpu.renderer.update_start_poster(Some(picture));
         }
     }
 
@@ -186,8 +207,7 @@ impl App {
         Ok(())
     }
     pub(super) fn poster_picture(&self, extent: [u32; 2]) -> Result<Option<Picture>> {
-        if !self.start.holds()
-            || self.start.screen.phase() != Phase::Choosing
+        if !self.start.screen.is_open()
             || self.start.place.map_up()
             || self.start.screen.picker_open()
         {
