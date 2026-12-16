@@ -11,11 +11,54 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 impl App {
+    fn begin_map_paste(&mut self) {
+        if !self.input_focused || self.suspended || self.occluded || self.exit_requested {
+            return;
+        }
+        let Some(request) = self.navigation_map.search_mut().and_then(|s| s.begin_paste()) else {
+            return;
+        };
+        if cfg!(windows) {
+            self.finish_map_paste(request, super::native_map_search_clipboard::read().ok());
+        } else {
+            let proxy = self.proxy.clone();
+            self.runtime.spawn_blocking(move || {
+                if request.valid() {
+                    let value = super::native_map_search_clipboard::read().ok();
+                    let _ = proxy.send_event(Event::MapPaste(request, value));
+                }
+            });
+        }
+    }
+
+    pub(super) fn finish_map_paste(&mut self, request: native_map_search::Paste, text: Option<String>) {
+        if !self.input_focused || self.suspended || self.occluded || self.exit_requested
+            || !self.navigation_map.search_active()
+            || !self.navigation_map.search().is_some_and(|s| s.accepts_paste(&request))
+        {
+            return;
+        }
+        if let Some(value) = text {
+            if let Err(error) = self.map_search_action(Input::Text { value }) {
+                tracing::debug!(%error,"search paste refused");
+            }
+        } else {
+            self.navigation_map.search_mut().unwrap().paste_failed();
+            self.refresh(0.);
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
+    }
+
     pub(super) fn map_search_action(&mut self, input: Input) -> Result<()> {
         ensure!(
             self.navigation_map.active() && !self.start_map_up(),
             "open the navigation map first"
         );
+        if let Some(search) = self.navigation_map.search_mut() {
+            search.cancel_paste();
+        }
         let stream = self
             .streaming
             .as_ref()
@@ -203,7 +246,8 @@ impl App {
                 self.navigation_map
                     .search_mut()
                     .unwrap()
-                    .set_control(modifiers.state().control_key());
+                    .set_control(modifiers.state().control_key()
+                        || (cfg!(target_os="macos") && modifiers.state().super_key()));
                 true
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
@@ -255,23 +299,8 @@ impl App {
                         && !self.navigation_map.search().unwrap().composing()
                     {
                         if self.navigation_map.search().unwrap().control() {
-                            if key == KeyCode::KeyV {
-                                match super::native_map_search_clipboard::read() {
-                                    Ok(value) => {
-                                        if let Err(error) =
-                                            self.map_search_action(Input::Text { value })
-                                        {
-                                            tracing::debug!(%error,"search paste refused");
-                                        }
-                                    }
-                                    Err(_) => {
-                                        self.navigation_map.search_mut().unwrap().paste_failed();
-                                        self.refresh(0.);
-                                        if let Some(window) = &self.window {
-                                            window.request_redraw();
-                                        }
-                                    }
-                                }
+                            if key == KeyCode::KeyV && !event.repeat {
+                                self.begin_map_paste();
                             }
                         } else if let Some(text) = event.text.as_deref().filter(|s| {
                             s.len() <= native_map_search::QUERY_LIMIT

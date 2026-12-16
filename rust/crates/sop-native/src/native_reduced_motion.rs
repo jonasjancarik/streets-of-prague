@@ -1,7 +1,7 @@
 //! Platform reduce-motion request for Source "Use device setting" (the browser's
 //! prefers-reduced-motion). On Windows, browsers derive that media feature from
 //! the "Show animations in Windows" setting (SPI_GETCLIENTAREAANIMATION); this
-//! reads the same value. AppKit and GNOME settings queries run off the game
+//! reads the same value. AppKit and Linux settings queries run off the game
 //! thread. Unknown settings stay distinct from explicit animation preferences.
 
 /// Some(true) when the user asked the OS for less motion. One cheap system
@@ -80,29 +80,71 @@ mod desktop {
     enum Setting {
         ReduceMotion,
         EnableAnimations,
+        Portal,
     }
     impl Setting {
         fn parse(self, bytes: &[u8]) -> Option<bool> {
+            if matches!(self, Self::Portal) {
+                // Settings.ReadOne returns a single variant, not the nested
+                // variant returned by the deprecated Settings.Read method.
+                return match bytes.trim_ascii() {
+                    b"(<uint32 1>,)" => Some(true),
+                    b"(<uint32 0>,)" => Some(false),
+                    _ => None,
+                };
+            }
             let on = match bytes.trim_ascii() {
                 b"true" => true,
                 b"false" => false,
                 _ => return None,
             };
             Some(match self {
-                Self::ReduceMotion => on,
+                Self::ReduceMotion | Self::Portal => on,
                 Self::EnableAnimations => !on,
             })
         }
     }
 
+    use std::time::{Duration, Instant};
+
+    fn linux(
+        desktop: Option<&str>,
+        mut query: impl FnMut(&str, &[&str], Setting) -> Option<bool>,
+    ) -> Option<bool> {
+        if desktop.is_some_and(|s| s.split(':').any(|n| n.eq_ignore_ascii_case("GNOME")))
+            && let Some(value) = query(
+                "/usr/bin/gsettings",
+                &["get", "org.gnome.desktop.interface", "enable-animations"],
+                Setting::EnableAnimations,
+            )
+        {
+            return Some(value);
+        }
+        query(
+            "/usr/bin/gdbus",
+            &[
+                "call",
+                "--session",
+                "--timeout",
+                "1",
+                "--dest",
+                "org.freedesktop.portal.Desktop",
+                "--object-path",
+                "/org/freedesktop/portal/desktop",
+                "--method",
+                "org.freedesktop.portal.Settings.ReadOne",
+                "org.freedesktop.appearance",
+                "reduced-motion",
+            ],
+            Setting::Portal,
+        )
+    }
+
     pub(super) fn read() -> Option<bool> {
-        use std::{
-            io::Read,
-            process::{Command, Stdio},
-            time::{Duration, Instant},
-        };
-        let (program, args, setting): (&str, &[&str], Setting) = if cfg!(target_os = "macos") {
-            (
+        let deadline = Instant::now() + Duration::from_secs(2);
+        if cfg!(target_os = "macos") {
+            query(
+                deadline,
                 "/usr/bin/osascript",
                 &[
                     "-l",
@@ -112,20 +154,24 @@ mod desktop {
                 ],
                 Setting::ReduceMotion,
             )
-        } else if cfg!(target_os = "linux")
-            && std::env::var("XDG_CURRENT_DESKTOP")
-                .ok()?
-                .split(':')
-                .any(|name| name.eq_ignore_ascii_case("GNOME"))
-        {
-            (
-                "/usr/bin/gsettings",
-                &["get", "org.gnome.desktop.interface", "enable-animations"],
-                Setting::EnableAnimations,
+        } else if cfg!(target_os = "linux") {
+            linux(
+                std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+                |program, args, setting| query(deadline, program, args, setting),
             )
         } else {
-            return None;
+            None
+        }
+    }
+
+    fn query(deadline: Instant, program: &str, args: &[&str], setting: Setting) -> Option<bool> {
+        use std::{
+            io::Read,
+            process::{Command, Stdio},
         };
+        if Instant::now() >= deadline {
+            return None;
+        }
         let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::null())
@@ -133,7 +179,6 @@ mod desktop {
             .stderr(Stdio::null())
             .spawn()
             .ok()?;
-        let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => break,
@@ -154,6 +199,50 @@ mod desktop {
             return None;
         }
         setting.parse(&bytes)
+    }
+
+    #[test]
+    fn desktop_request_uses_portal_without_guessing_an_unrelated_gnome_preference() {
+        for desktop in [None, Some("KDE"), Some("sway:wlroots"), Some("XFCE")] {
+            for value in [true, false] {
+                let result = linux(desktop, |program, args, setting| {
+                    assert_eq!(program, "/usr/bin/gdbus");
+                    assert!(args.ends_with(&[
+                        "org.freedesktop.portal.Settings.ReadOne",
+                        "org.freedesktop.appearance",
+                        "reduced-motion"
+                    ]));
+                    setting.parse(if value {
+                        b"(<uint32 1>,)\n"
+                    } else {
+                        b"(<uint32 0>,)\n"
+                    })
+                });
+                assert_eq!(result, Some(value));
+            }
+        }
+        for malformed in [
+            "true",
+            "1",
+            "(<uint32 11>,)",
+            "(<<uint32 1>>,)",
+            "(<uint32 1>,)junk",
+        ] {
+            assert_eq!(Setting::Portal.parse(malformed.as_bytes()), None);
+        }
+        let desktop = Some("ubuntu:gnome");
+        assert_eq!(
+            linux(desktop, |p, _, s| {
+                assert_eq!(p, "/usr/bin/gsettings");
+                s.parse(b"true")
+            }),
+            Some(false)
+        );
+        assert_eq!(
+            linux(desktop, |_, _, s| s.parse(b"(<uint32 1>,)")),
+            Some(true)
+        );
+        assert_eq!(linux(desktop, |_, _, _| None), None);
     }
 
     #[cfg(windows)]

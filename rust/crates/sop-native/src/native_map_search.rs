@@ -36,6 +36,17 @@ struct Scope {
     map: Weak<MapIndex>,
     _memory: GraphMemory,
 }
+// A single request owns the paid clipboard scratch through event delivery.
+// Invalidation cannot release it early or apply it to a reopened search.
+pub struct Paste {
+    _scope: Arc<Scope>,
+    valid: Arc<std::sync::atomic::AtomicBool>,
+}
+impl Paste {
+    pub fn valid(&self) -> bool {
+        self.valid.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
 struct Pending {
     serial: u64,
     abort: Option<AbortHandle>,
@@ -67,6 +78,7 @@ pub struct State {
     query: String,
     preedit: String,
     composing: bool,
+    paste: Weak<std::sync::atomic::AtomicBool>,
     control: bool,
     endpoint: Option<Box<str>>,
     names: Option<Names>,
@@ -132,6 +144,7 @@ impl State {
         self.revision
     }
     fn changed(&mut self) -> Result<()> {
+        self.cancel_paste();
         self.revision = self
             .revision
             .checked_add(1)
@@ -152,6 +165,23 @@ impl State {
     }
     pub fn paste_failed(&mut self) {
         self.note = Some("paste_error");
+    }
+    pub fn begin_paste(&mut self) -> Option<Paste> {
+        if !self.active || self.composing || self.paste.upgrade().is_some() {
+            return None;
+        }
+        let valid = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        self.paste = Arc::downgrade(&valid);
+        Some(Paste { _scope: self.scope.clone()?, valid })
+    }
+    pub fn cancel_paste(&mut self) {
+        if let Some(flag) = self.paste.upgrade() {
+            flag.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+    pub fn accepts_paste(&self, paste: &Paste) -> bool {
+        self.active && !self.composing && paste.valid()
+            && self.paste.ptr_eq(&Arc::downgrade(&paste.valid))
     }
     pub fn outside(&mut self) {
         self.note = Some("outside");
@@ -207,6 +237,7 @@ impl State {
         self.names_attempted = false;
     }
     fn cancel(&mut self) {
+        self.cancel_paste();
         if let Some(p) = self.pending.take()
             && let Some(abort) = p.abort
         {
@@ -266,6 +297,7 @@ impl State {
         Ok(())
     }
     pub fn preedit(&mut self, text: &str) -> Result<()> {
+        self.cancel_paste();
         ensure!(text.len() <= QUERY_LIMIT, "map search composition limit");
         self.preedit.clear();
         self.preedit.push_str(text);
@@ -831,6 +863,38 @@ mod tests {
             std::fs::read(root.join("names.json")).unwrap(),
         )
     }
+    #[test]
+    fn late_paste_cannot_cross_input_focus_composition_or_map_lifetimes() {
+        let (index, _) = actual();
+        let budget = GraphBudget::new(GraphLimits::default());
+        let base = budget.usage().bytes;
+        let mut s = State::default();
+        s.open(&index, 2, &budget, DEFAULT_ENDPOINT).unwrap();
+        for action in 0..5 {
+            let request = s.begin_paste().unwrap();
+            assert!(s.accepts_paste(&request));
+            assert!(s.begin_paste().is_none());
+            match action {
+                0 => s.text("Ž").unwrap(),
+                1 => s.cancel_paste(),
+                2 => {
+                    s.preedit("ř").unwrap();
+                    assert!(s.begin_paste().is_none());
+                    s.preedit("").unwrap();
+                }
+                3 => { s.close(); s.open(&index,2,&budget,DEFAULT_ENDPOINT).unwrap(); }
+                _ => s.open(&index,3,&budget,DEFAULT_ENDPOINT).unwrap(),
+            }
+            assert!(!s.accepts_paste(&request));
+        }
+        let request=s.begin_paste().unwrap();
+        drop(s);
+        assert!(!request.valid());
+        assert!(budget.usage().bytes>base);
+        drop(request);
+        assert_eq!(budget.usage().bytes,base);
+    }
+
     #[test]
     fn actual_source_names_rank_and_paid_work_cancel_without_publishing_a_stale_epoch() {
         let (index, raw) = actual();

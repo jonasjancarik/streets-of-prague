@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R757 Read Linux motion preferences and support desktop map paste (16 Dec 2026)
+
+Linux now reads the XDG reduced-motion setting where available, keeping GNOME animation preference and a shared two-second deadline. Focused place search accepts explicit Command+V on macOS and Ctrl+V on Linux through a bounded worker for pbpaste, wl-paste or xclip. No automatic submission. Late text is discarded after edits, composition, focus loss or search replacement. Windows retains synchronous Unicode paste. Native strict and 23 focused checks passed with one public tile test ignored. Tests read no clipboard. Platform builds, installed helpers and real preferences still need device verification.
+
 ## R756 Keep the bus destination visible after a next-stop request (16 Dec 2026)
 
 BusRide.render retains the headsign when E requests the next stop without a selection. The shared HUD overwrote it. Keep the line, highlighted next stop, request, pick, speed and takeover controls in separate available space in Czech and English, including touch and pad. Bound RB substitutions to 64 cells without splitting Unicode. Forty-six focused checks plus native and shared wasm strict passed. Live bus input, fares and display remain open.

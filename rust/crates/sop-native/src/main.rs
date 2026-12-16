@@ -681,6 +681,7 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
 enum Event {
     PublishedVersion(Box<native_update::Finished>),
     MapSearch(Box<native_map_search::Finished>),
+    MapPaste(native_map_search::Paste, Option<String>),
     ParkingPlacement(Box<native_parking_main::PlacementFinished>),
     ParkingPictureReady(Box<native_parking_picture::Finished>),
     ParkingReady(Box<native_parking_job::ResultKind>),
@@ -12003,6 +12004,7 @@ impl ApplicationHandler<Event> for App {
             Event::ParkingPictureReady(done)=>{if let Err(error)=self.parking_picture_finished(*done){self.fail(event_loop,format!("parking car picture capacity: {error:#}"));return;}
                 if let Some(window)=&self.window{window.request_redraw();}},
             Event::PublishedVersion(done)=>{self.published_version_finished(*done);},
+            Event::MapPaste(request, text) => self.finish_map_paste(request, text),
             Event::MapSearch(done)=>{if let Some(search)=self.navigation_map.search_mut(){search.finish(*done);}self.refresh(0.);if let Some(window)=&self.window{window.request_redraw();}},
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
             Event::MissionPortraitDecoded(decoded)=>self.mission_portrait_decoded(*decoded),
