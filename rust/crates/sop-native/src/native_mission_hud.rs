@@ -232,6 +232,8 @@ impl State {
                 } else if !k.busy {
                     self.scratch[0].push_str(if self.touch {
                         text(k.lang,"Tap here: look for work","Klepni sem: hledat práci")
+                    } else if self.pad {
+                        text(k.lang, "DPAD>  look for work", "DPAD>  hledat práci")
                     } else { text(k.lang, "J  look for work", "J  hledat práci") });
                 }
             }
@@ -823,6 +825,20 @@ mod tests {
                 Family::Fire => assert_eq!(card.scratch[1],"Jeď k požáru, hoří poblíž: Újezd"),
                 _ => unreachable!(),
             }
+        }
+    }
+
+    #[test]
+    fn idle_prompt_tracks_device_and_busy_state() {
+        let mut card = State::default();
+        let idle = Cache { state:MissionState::Idle, family:None, offer:None, ..offer_key() };
+        for (touch,pad,label) in [(false,false,"J  hledat práci"),(false,true,"DPAD>  hledat práci"),
+            (true,false,"Klepni sem: hledat práci")] {
+            card.set_device(touch,pad);
+            card.render(idle).unwrap();
+            assert_eq!(card.scratch[0],label);
+            card.render(Cache{busy:true,..idle}).unwrap();
+            assert!(card.scratch.iter().all(String::is_empty));
         }
     }
 

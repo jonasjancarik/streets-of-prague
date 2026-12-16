@@ -62,6 +62,7 @@ pub(super) struct Frame<'a> {
     pub radio: Option<(u64, &'a str)>,
     pub title: &'a str,
     pub action: &'a str,
+    pub work: &'a str,
     pub offer: Option<(u64, &'a [String])>,
     pub job: Option<(u64, [&'a str; 8])>,
 }
@@ -132,6 +133,7 @@ pub(super) struct Status {
     radio: String,
     title: String,
     action: String,
+    work: String,
     offer: Option<u64>,
     job: SpokenJob,
 }
@@ -171,6 +173,7 @@ impl Status {
         for (id, old, line) in [
             ("sop.district", &mut self.title, frame.title),
             ("sop.action", &mut self.action, frame.action),
+            ("sop.job", &mut self.work, frame.work),
         ] {
             if old != line {
                 line.clone_into(old);
@@ -218,7 +221,7 @@ mod tests {
         let mut state = SpokenJob::default();
         let read = |state: &mut SpokenJob, id, lines: &[String], mask| {
             let mut frame=Frame{epoch:1,lang:Lang::Cs,money:0.,stars:0,title:"",action:"",
-                offer:None,job:None,directions:None,radio:None};
+                work:"",offer:None,job:None,directions:None,radio:None};
             frame.running_job(id, lines, mask);
             let mut heard = Vec::new();
             state.update(frame.job, |s| heard.push(s.to_owned()));
@@ -276,7 +279,7 @@ mod tests {
     fn radio_uses_presented_label_and_full_car_identity() {
         let mut status=Status::default();
         let mut heard=Vec::new();
-        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",offer:None,job:None,directions:None,radio},
+        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",work:"",offer:None,job:None,directions:None,radio},
             |id,line|if id=="sop.radio"{heard.push(line.to_owned())});
         send(Lang::En,Some((4,"[<][>][RADIO] [Jazz LOADING]   R NEXT")));
         send(Lang::En,Some((4,"[<][>][RADIO] [Jazz]   SHIFT R PREV")));
@@ -288,6 +291,18 @@ mod tests {
         send(Lang::Cs,Some((5,"[<][>][RÁDIO] [VYPNUTÉ]")));
         assert_eq!(heard,["Radio: Jazz LOADING","Radio: Jazz","Radio: Jazz","Radio: Jazz","Rádio: VYPNUTÉ"]);
     }
+    #[test]
+    fn work_prompt_speaks_on_appearance_and_device_change() {
+        let mut status=Status::default();
+        let mut spoken=Vec::new();
+        for work in ["J JOBS","J JOBS","DPAD> JOBS","","","DPAD> JOBS"] {
+            status.update(Frame {epoch:1,lang:Lang::En,money:0.,stars:0,title:"",action:"",work,
+                offer:None,job:None,directions:None,radio:None},
+                |id,line| if id=="sop.job" {spoken.push(line.to_owned())});
+        }
+        assert_eq!(spoken,["J JOBS","DPAD> JOBS","DPAD> JOBS"]);
+    }
+
     #[test]
     fn only_status_changes_speak_and_restore_republishes() {
         let mut status = Status::default();
@@ -305,6 +320,7 @@ mod tests {
             title: "Smíchov",
             action: "X GET IN",
             offer: Some((13, &card)),
+            work: "",
             job: None,
         };
         let mut lines = Vec::new();

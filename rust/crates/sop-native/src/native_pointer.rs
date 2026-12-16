@@ -58,6 +58,10 @@ pub(super) struct JobCard {
     revision:u64,
 }
 impl JobCard {
+    pub fn work_prompt(self, visible:&[String], revision:u64)->Option<&str> {
+        if self.revision != revision {return None;}
+        job_label(visible.get(self.first)?)
+    }
     pub fn spoken(self, visible: &[String], revision: u64) -> Option<(u64, &[String])> {
         // A one-line street shortcut is not a running job or an offer.
         if self.revision != revision || !(2..=native_mission_hud::ROWS).contains(&self.count) {
@@ -77,10 +81,7 @@ impl JobCard {
                 renderer.stage_row_action(rows.len()-1-i,line);
             }
         };
-        if let Some(runtime)=mission.filter(|m|{
-            let s=m.snapshot();
-            s.state!=sop_core::taxi_mission::State::Idle || s.note_left>0.
-        }){
+        if let Some(runtime)=mission {
             let tone=runtime.job_tone();
             let id=runtime.pointer_card();
             let card=runtime.rows()?;
@@ -153,9 +154,13 @@ impl JobCard {
     }
 }
 fn job_suffix(line:&str)->Option<usize>{
+    job_label(line).map(|label| line[..line.len()-label.len()].chars().count())
+}
+fn job_label(line:&str)->Option<&str>{
     ["Tap here: look for work","Klepni sem: hledat práci","Tap: jobs","Klepni: práce",
+        "J  look for work","J  hledat práci","DPAD>  look for work","DPAD>  hledat práci",
         "J JOBS","J ZAKÁZKY","DPAD> JOBS","DPAD> ZAKÁZKY"].into_iter()
-        .find_map(|s|line.strip_suffix(s).filter(|p|p.is_empty()||p.ends_with("  ")).map(|p|p.chars().count()))
+        .find_map(|s|line.strip_suffix(s).filter(|p|p.is_empty()||p.ends_with("  ")).map(|_|s))
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct Street {
@@ -1537,8 +1542,11 @@ mod tests {
                 assert_eq!(card.hit(7,col,line).unwrap().key,key);
             }
         }
-        for suffix in ["Tap here: look for work","Klepni sem: hledat práci","Klepni: práce","J JOBS","DPAD> ZAKÁZKY"]{
+        for suffix in ["J  look for work","DPAD>  hledat práci","Tap here: look for work","Klepni sem: hledat práci","Klepni: práce","J JOBS","DPAD> ZAKÁZKY"]{
             let line=format!("N MAPA   {suffix}");
+            let shown=std::array::from_fn::<_,6,_>(|i|if i==5{line.clone()}else{String::new()});
+            assert_eq!(reminder.work_prompt(&shown,6),Some(suffix));
+            assert_eq!(reminder.work_prompt(&shown,7),None);
             assert!(reminder.hit(5,8,&line).is_none());
             assert_eq!(reminder.hit(5,9,&line).unwrap().key,KeyCode::KeyJ);
             assert!(reminder.hit(5,line.chars().count(),&line).is_none());

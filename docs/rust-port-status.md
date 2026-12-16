@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R813 Keep work prompts interactive alongside transit controls (16 Dec 2026)
+
+Restored missions.card idle reminders on eligible platform and passenger HUDs with the actual admission and busy gates. Added localized pad hints, rendered-row pointer targeting and change-only narration for idle work on the street and in transit. Added device, busy, revision and spoken reminder tests. Native strict and test code passed. Recheck previous HUD evidence for crowded stops, small windows, control changes, narration and fare hits. No runtime qualification.
+
 ## R812 Keep real-time street services and guidance in Metro frame order (16 Dec 2026)
 
 Metro now decays fast waiting, advances the outstanding cab and samples weather before train clock changes. The route pin and blinkers keep their clocks while mission targets stay hidden. Provisional station arrivals do not enter routing. Pending taxi calls and seat requests exclude competing interactions. Strict native and test code passed with existing standalone warnings. Recheck earlier Metro timing, weather rollover, pending seat input, taxi timeout and navigation across arrival. No gameplay qualification.
