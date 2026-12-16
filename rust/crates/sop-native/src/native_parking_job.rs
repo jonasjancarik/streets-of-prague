@@ -714,6 +714,25 @@ mod worker_invoice_tests{
         assert!(!cohort.owns_pending(&key,&index));assert!(cohort.error.is_none());
         let before=cache.counts().cpu_bytes;drop(retry);assert_eq!(cache.counts().cpu_bytes,before-(required-initial),"only dropped extra payload refunds; escaped original loan remains");
         drop(permit);assert!(joined.bytes()>=initial);drop(joined);
+        #[cfg(feature="rapier-physics")]
+        {
+            assert!(cohort.after_join(ticket.tile,&index,2,&cache).is_none());
+            let tile=cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+            let home=Home::pin(&index,ticket,tile,home_bytes).unwrap();
+            let snapshot=crate::native_parking_context::Snapshot{candidate_epoch:None,posts:Vec::new(),stamp:0};
+            let permit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+            let work=Work::new(Start{epoch:2,serial:cohort.next_serial().unwrap(),home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit}).unwrap();
+            cohort.begin(&work,&index).unwrap();
+            let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let work=rt.block_on(work.read()).ok().unwrap();
+            cohort.finish(work.run(),&index,&cache,Some(true),&graph).unwrap();
+            let next=cohort.after_join(ticket.tile,&index,2,&cache).unwrap();
+            assert_eq!(next,cohort.tickets()[1]);
+            assert!(!cohort.ready());
+            assert!(cohort.after_join(next.tile,&index,2,&cache).is_none());
+            assert!(cohort.after_join(ticket.tile,&other,2,&cache).is_none());
+            assert!(cohort.after_join(ticket.tile,&index,3,&cache).is_none());
+        }
         cache.reconcile([]).unwrap();assert!(!cohort.tickets_current(&cache),"real retirement still invalidates an obsolete choice");
     }
 

@@ -427,16 +427,26 @@ impl App {
         if let Some(work) = cohort.retry_graph(stream.navigation.drive.budget()) {
             cohort.resume(&work, stream.index())?; self.launch_parking_work(work, false); return Ok(false);
         }
-        let Some(ticket) = cohort.next() else { return Ok(false); };
+        self.start_parking_home(epoch, live)?;
+        Ok(false)
+    }
+    // A worker continuation can only prepare the next recipe. Keep the
+    // census, registry publication and random draws in poll_parking_work.
+    fn start_parking_home(&mut self, epoch:u32, live:bool)->Result<()>{
+        let (Some(stream), Some(mvp), Some(cohort), Some(placement), Some(_)) =
+            (&mut self.streaming, &self.mvp, &mut self.parking.cold, &self.parking.placement, &self.signal_head_placement)
+            else { return Ok(()); };
+        let source = &placement.source;
+        let Some(ticket) = cohort.next() else { return Ok(()); };
         stream.set_parking_wire_home(Some(ticket))?;
         let prepared = stream.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).context("parking next accepted World retired")?;
         let bounds=prepared.world.bounds;let bounds=[bounds[0]-26.,bounds[1]-26.,bounds[2]+26.,bounds[3]+26.];
         if !self.signal_head_placement.as_mut().unwrap().prepare_parking_region(&GroundView::new(&mvp.world,Some(stream)),bounds)?{
-            self.parking.needed=Some([[bounds[0],bounds[1]],[bounds[2],bounds[3]]]);self.parking.wait=Some("actual parking signal pavement support");return Ok(false);
+            self.parking.needed=Some([[bounds[0],bounds[1]],[bounds[2],bounds[3]]]);self.parking.wait=Some("actual parking signal pavement support");return Ok(());
         }
         self.parking.needed=None;
-        if !self.street_lamps.parking_recipe_ready(source, &prepared.world) { self.parking.wait = Some("actual parking original post recipes"); return Ok(false); }
-        let Some(wires) = stream.parking_wire_receipt(ticket).cloned() else { self.parking.wait = Some("actual parking wire recipe"); return Ok(false); };
+        if !self.street_lamps.parking_recipe_ready(source, &prepared.world) { self.parking.wait = Some("actual parking original post recipes"); return Ok(()); }
+        let Some(wires) = stream.parking_wire_receipt(ticket).cloned() else { self.parking.wait = Some("actual parking wire recipe"); return Ok(()); };
         let stops=if live{self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?}else{None};
         let mut platforms=0usize;
         if let Some(s)=stops {
@@ -449,7 +459,7 @@ impl App {
         let assets = stream.parking_source();
         if assets.dynamic_country().is_some() && assets.needs_country_worker(ticket.tile) { bytes = bytes.max(sop_world::tile_job::physics_budget::WORKER_BYTES); }
         if !stream.parking_cache_spare() { self.parking.zones = None; self.parking.previous=None; }
-        let Some(permit) = stream.parking_credit(ticket, bytes, live, self.physics.pending_jobs()) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(false); };
+        let Some(permit) = stream.parking_credit(ticket, bytes, live, self.physics.pending_jobs()) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(()); };
         let prepared = stream.cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
         let home = if live{Home::pin(stream.index(),ticket,prepared,home_bytes)?}else{Home::pin_pristine(stream.index(), epoch, ticket, prepared, home_bytes)?};
         let context = native_parking_context::Sources { epoch, page: home.page(), lamps: &self.street_lamps, lamp_source: source,
@@ -467,7 +477,7 @@ impl App {
         // and actual registry publication. A funded worker is not publication.
         // Cancel/required-World yield/scene replacement releases it explicitly.
         self.launch_parking_work(work, true);
-        Ok(false)
+        Ok(())
     }
     fn launch_parking_work(&self, work: Work, read: bool) {
         let proxy = self.proxy.clone();
@@ -495,6 +505,8 @@ impl App {
             if let Some(zones)=done.take_zones(&stream.cache){self.parking.zones=Some(zones);}
             self.parking.previous=done.take_previous(&stream.cache);
         }
+        #[cfg(feature="rapier-physics")]
+        let joined = result.key().tile;
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
         if cohort.ready() {self.parking.previous=None;}
         if current == Some(true) && self.parking.live_mode {
@@ -511,6 +523,20 @@ impl App {
             && let Some(work) = cohort.resume_cpu_if_funded(stream.index(), &stream.cache)?
         {
             self.launch_parking_work(work, false);
+            return Ok(());
+        }
+        #[cfg(feature="rapier-physics")]
+        if current == Some(true) && self.parking.live_mode
+            && self.r2_prefix.is_some_and(|p| p.epoch == self.scene_epoch)
+            && !stream.parking_should_yield() && stream.parking_cache_spare()
+            && !stream.parking_cpu_donor_should_yield(true, false)
+            && let Some(next) = cohort.after_join(joined,stream.index(),self.scene_epoch,&stream.cache)
+            && stream.parking_source_home_current(next)
+            && stream.parking_wire_receipt(next).is_some()
+            && let Some(signals) = &mut self.signal_head_placement
+        {
+            signals.sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
+            self.start_parking_home(self.scene_epoch,true)?;
         }
         Ok(())
     }

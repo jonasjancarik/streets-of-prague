@@ -180,6 +180,12 @@ impl Cohort {
             .zip(&self.recipes)
             .find_map(|(&t, r)| r.is_none().then_some(t))
     }
+    #[cfg(feature="rapier-physics")]
+    pub fn after_join(&self, joined:sop_world::streaming::TileId, index:&Arc<MapIndex>, epoch:u32, cache:&Cache<PreparedTile>)->Option<Ticket>{
+        let next = self.next()?;
+        (self.same_scene(index, epoch) && self.homes.iter().zip(&self.recipes)
+            .any(|(t,r)| t.tile == joined && r.is_some()) && self.tickets_current(cache)).then_some(next)
+    }
     pub fn next_serial(&self) -> Result<u64> {
         self.serial
             .checked_add(1)

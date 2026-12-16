@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R742 Continue held parking construction on worker completion (16 Dec 2026)
+
+During a retained R2 tick the next paid live parking recipe can start at the preceding worker join. Both paths use the same signal, wire, platform, terrain and loan checks. Only the ordinary simulation poll can publish the registry or consume departure randomness. Required Worlds, pressure and stale claims retain priority.
+
+35 native regressions passed including a real two-home Újezd job, credit retry, cancellation, stale map and epoch and unpublished second ticket. Native strict passed. The R717 Auto expansion delay still needs a matched measurement.
+
 ## R741 Scale job and navigation arrows in logical pixels (16 Dec 2026)
 
 Destination arrows now follow Source marker CSS sizing through display changes. Both the mission target and the user pin use the logical viewport for offsets, icon size and label spacing. Kilometre text follows the original binary64 toFixed(1) rounding at boundaries including 1150 m.
