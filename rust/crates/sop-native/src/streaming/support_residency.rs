@@ -80,14 +80,17 @@ pub(super) fn retain_expansion<T>(cache:&Cache<T>,demand:&mut Vec<Demand>)->usiz
     let mut kept=0;
     for r in cache.residents(){
         if demand.len()>=limit {break;}
-        if !r.gpu_requested() || r.payload.is_none() || r.cpu_rejection.is_some()
+        // Image deferral may have stripped GPU intent one pass before
+        // the CPU claim expired. A collision payload is still reusable.
+        if r.payload.is_none() || r.cpu_rejection.is_some()
             || !matches!(r.readiness,Readiness::Collision|Readiness::Coarse|Readiness::Fine)
             || (r.gpu_bytes==0 && r.readiness!=Readiness::Collision)
             || demand.iter().any(|d|d.tile==r.ticket.tile){continue;}
         let Some(left)=spare.checked_sub(r.cpu_bytes) else{continue};
         spare=left;
         demand.push(Demand{tile:r.ticket.tile,priority:IDLE,required:false,cpu_required:false,gpu_requested:false});
-        kept+=r.cpu_bytes;
+        // Report newly retained bytes only, never recount idle renewals.
+        if r.priority()!=IDLE { kept+=r.cpu_bytes; }
     }
     kept
 }
@@ -150,6 +153,35 @@ pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
 mod tests {
     use super::*;
     use sop_world::streaming::Budget;
+
+    #[test]
+    fn auto_keeps_paid_cpu_through_wire_wait_without_restarting_an_image() {
+        let mut cache = Cache::new(Budget { tiles: 3, jobs: 2, cpu_bytes: 3*WORKER_BYTES, gpu_bytes: 128 }).unwrap();
+        let row = |x| Demand { tile: TileId(x,58), priority: 1, required: false, cpu_required: false, gpu_requested: false };
+        let mut view = row(50);
+        view.gpu_requested = true;
+        cache.reconcile([view, row(51)]).unwrap();
+        let tickets = cache.requests();
+        assert_eq!(tickets.len(), 2);
+        for &ticket in &tickets { assert!(cache.finish(ticket,Ok(((),40)))); }
+        let mut support = view;
+        support.cpu_required = true;
+        defer_images(&cache, std::slice::from_mut(&mut support), None, false);
+        assert!(!support.gpu_requested);
+        cache.reconcile([support,row(51)]).unwrap();
+        for pass in 0..3 {
+            let mut rows = Vec::with_capacity(3);
+            rows.push(row(52));
+            assert_eq!(retain_expansion(&cache, &mut rows),if pass==0 {80} else {0});
+            assert_eq!(rows.len(),3);
+            assert!(rows[1..].iter().all(|d| !d.required && !d.cpu_required && !d.gpu_requested));
+            assert!(cache.reconcile(rows).unwrap().is_empty());
+        }
+        assert_eq!(cache.resident(view.tile).unwrap().ticket,tickets[0]);
+        cache.reconcile([view]).unwrap();
+        assert!(cache.requests().is_empty());
+        assert!(cache.reserve_upload(tickets[0],80));
+    }
 
     #[test]
     fn auto_keeps_cpu_across_image_retirement_and_wider_view(){

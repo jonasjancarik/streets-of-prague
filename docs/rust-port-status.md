@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R755 Keep paid Auto CPU tiles across transient image and wire waits (16 Dec 2026)
+
+The R753 Auto run consumed the warm 50_58 result at 16.049 s but the tile was already absent at solve 7. A GPU deferral or an unfinished wire could drop a CPU payload even with ample CPU space. Auto High now reuses collision-only and demoted pages after the mandatory union, within one worker budget, under both targets and with two workers free. Pressure, real CPU waits and failed reservations still win. Twenty-one cache and governor tests and strict native passed. The measured stall remains open until an integrated replay.
+
 ## R754 Promote R753 and keep distant responders physical through contact (16 Dec 2026)
 
 R753 8c4490031 opt3 09b561e9 promoted with 11 receipts. [Driving](evidence/rust-rapier-r2-smoke/1797409808565-29828/result.json) passed interaction, wet braking, pad, pointer, touch, Photo, menu save/load and fresh restore. R744 matched position and damage at solves 48 and 365. Fresh 24 differed by under 0.000001 m. [Rain and snow](evidence/rust-rapier-r2-smoke/1797409916173-32044/result.json) passed recovery. Night car shadow bands remain and snow driver visibility was unexercised. [Guide](evidence/rust-rapier-r2-smoke/1797410069923-26540/result.json) 1528:1 at 2.90 m held an umbrella in rain. Reviewed overhead, street and cab. Windows Continue, three views, F11 pointer 56/105, F5 and close passed. Source accepted clocks 127095.22 and 127101.47. R717 preserved.

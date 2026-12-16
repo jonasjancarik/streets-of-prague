@@ -1492,7 +1492,10 @@ impl Streaming {
             let parking = self.parking_wire_priority();
             let parking_pressure = parking.is_some_and(|ticket|
                 self.parking_recipe_blocked || self.parking_wire_receipt(ticket).is_none());
-            let needs_room=self.memory.pressure()||self.actor_gpu_waiting()||parking_pressure||!density_ready||self.required_source_cpu_wait()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait();
+            let cpu_blocked = self.memory.pressure() || (parking.is_some() && self.parking_recipe_blocked)
+                || self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
+                || self.poles_cpu_wait();
+            let needs_room=cpu_blocked||self.actor_gpu_waiting()||parking_pressure||!density_ready;
             let mandatory_residency=needs_room||parking.is_some()||self.worker_pool.priority()||self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
@@ -1566,21 +1569,25 @@ impl Streaming {
                     self.view_distance.refusal_logged=true;
                 }
                 self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
-            if render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
-                if !cold_support {
+            if render_union.is_some() && !cpu_blocked && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
+                if !cold_support && !needs_room {
                     self.retain_openings(&mut demand);
                 }
                 // During Auto startup an accepted parking support world can
                 // lose its last pin just before the first wider view needs it.
                 // Keep only paid collision rows, with the same spare capacity
                 // required for private cold donors. No extra opening requests.
-                if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_))
-                    && (!cold_support || (self.memory.auto_expansion() && self.donor_room()))
-                {
-                    support_residency::reuse_support(&self.cache, &mut demand);
-                    if self.memory.auto_expansion() && self.donor_room() {
+                if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_)) {
+                    // A missing parking wire or actor image can suspend new
+                    // work without needing CPU bytes. Only retain paid CPU
+                    // rows after the whole mandatory union has been funded.
+                    let expansion = self.memory.auto_expansion() && self.donor_room();
+                    if !needs_room && (!cold_support || expansion) {
+                        support_residency::reuse_support(&self.cache, &mut demand);
+                    }
+                    if expansion {
                         let kept=support_residency::retain_expansion(&self.cache,&mut demand);
-                        if kept!=0 {self.source.trace.span("auto_retained_render_cpu",Instant::now(),Some(kept));}
+                        if kept!=0 {self.source.trace.span("auto_retained_expansion_cpu",Instant::now(),Some(kept));}
                     }
                 }
             }
