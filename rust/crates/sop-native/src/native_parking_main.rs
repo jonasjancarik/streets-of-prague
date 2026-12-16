@@ -30,6 +30,7 @@ pub(super) struct State {
     pub live: Option<Box<native_parking_registry::Registry>>,
     pub(super) placement: Option<PlacementOwner>,
     zones: Option<Arc<native_parking_job::PaidZones>>,
+    previous: Option<native_parking_job::Previous>,
     placement_pending: Option<(u64, Weak<sop_world::MapIndex>)>,
     serial: u64,
     pub(super) live_mode:bool,
@@ -66,7 +67,7 @@ impl State {
         anyhow::ensure!(self.candidate.as_ref().is_none_or(|c| c.epoch == epoch), "parking candidate epoch");
         Ok(self.candidate.as_deref_mut())
     }
-    pub fn cancel_candidate(&mut self,stream:Option<&mut Streaming>) { self.cold = None; self.candidate = None; self.live_mode=false; self.wait = None;if let Some(stream)=stream{stream.clear_parking_source_claims();} }
+    pub fn cancel_candidate(&mut self,stream:Option<&mut Streaming>) { self.previous=None; self.cold = None; self.candidate = None; self.live_mode=false; self.wait = None;if let Some(stream)=stream{stream.clear_parking_source_claims();} }
     pub fn bind_queries(&mut self,stream:&Streaming,epoch:u32,traffic:&mut native_traffic::NativeTraffic,people:&mut native_person_contacts::NativePersonContacts)->Result<()>{
         let Some(c)=self.candidate_mut(epoch)? else{return Ok(());};
         anyhow::ensure!(c.registry.owns(stream.index(),epoch),"parking same candidate query source");
@@ -329,7 +330,7 @@ impl App {
         let held_fixed=false;
         let (Some(stream),Some(cohort))=(&mut self.streaming,&mut self.parking.cold)else{return;};
         if stream.parking_should_yield()||stream.parking_cpu_donor_should_yield(held_fixed,cohort.needed_cpu().is_some()){
-            cohort.yield_required_world();
+            cohort.yield_required_world();self.parking.previous=None;
             stream.clear_parking_source_claims();
             self.parking.wait=Some("actual required World worker before parking");
         }
@@ -375,16 +376,17 @@ impl App {
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
             }
         }
-        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.cold=None;self.parking.live_mode=false;stream.clear_parking_source_claims();self.parking.wait=Some("actual parking source page retired");return Ok(false);}
+        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.previous=None;self.parking.cold=None;self.parking.live_mode=false;stream.clear_parking_source_claims();self.parking.wait=Some("actual parking source page retired");return Ok(false);}
         let cohort = self.parking.cold.as_mut().unwrap();
         stream.set_parking_source_homes(cohort.tickets())?;
-        if stream.parking_should_yield(){cohort.yield_required_world();stream.clear_parking_source_claims();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
+        if stream.parking_should_yield(){cohort.yield_required_world();self.parking.previous=None;stream.clear_parking_source_claims();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
         if let Some(replacement) = stream.crowd_constructor_replacement().filter(|r|stream.cache.replacement_published(r)) { cohort.follow_published(&stream.cache, replacement)?; }
         if let Some(done) = cohort.waiting_publication() {
             let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.stop_placement.platforms(self.departures.prepared.as_ref(),&self.stop_waiting,self.tram_service.owner.as_ref())?, done)?;
             cohort.retry_publication(stream.index(), &stream.cache, current)?;
         }
         if cohort.ready() {
+            self.parking.previous=None;
             let census = cohort.census(stream.index(), &stream.cache)?;
             if live{
                 let mut total=self.parking.live.as_ref().unwrap().census();total.accepted+=census.accepted;total.four_wheel+=census.four_wheel;total.moto+=census.moto;
@@ -446,7 +448,7 @@ impl App {
         let mut bytes = Work::initial_credit(home_bytes, post_bytes)?;
         let assets = stream.parking_source();
         if assets.dynamic_country().is_some() && assets.needs_country_worker(ticket.tile) { bytes = bytes.max(sop_world::tile_job::physics_budget::WORKER_BYTES); }
-        if !stream.parking_cache_spare() { self.parking.zones = None; }
+        if !stream.parking_cache_spare() { self.parking.zones = None; self.parking.previous=None; }
         let Some(permit) = stream.parking_credit(ticket, bytes, live, self.physics.pending_jobs()) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(false); };
         let prepared = stream.cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
         let home = if live{Home::pin(stream.index(),ticket,prepared,home_bytes)?}else{Home::pin_pristine(stream.index(), epoch, ticket, prepared, home_bytes)?};
@@ -459,6 +461,7 @@ impl App {
         let mut work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
         work.zones = self.parking.zones.clone();
+        work.previous=self.parking.previous.take();
         cohort.begin(&work, stream.index())?;self.parking.serial=work.key.serial;
         // The SAME claim now spans the asynchronous read, MoreCredit retries
         // and actual registry publication. A funded worker is not publication.
@@ -488,11 +491,12 @@ impl App {
         } else { None };
         if current == Some(true) && stream.parking_cache_spare()
             && let ResultKind::Complete(done) = &mut result
-            && let Some(zones) = done.take_zones(&stream.cache)
         {
-            self.parking.zones = Some(zones);
+            if let Some(zones)=done.take_zones(&stream.cache){self.parking.zones=Some(zones);}
+            self.parking.previous=done.take_previous(&stream.cache);
         }
         cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
+        if cohort.ready() {self.parking.previous=None;}
         if current == Some(true) && self.parking.live_mode {
             stream.view_distance.parking_home_joined(std::time::Instant::now());
         }

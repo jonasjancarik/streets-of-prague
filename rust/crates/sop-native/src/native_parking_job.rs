@@ -48,7 +48,10 @@ impl Key {
             && self.map.ptr_eq(&other.map)
     }
 }
-// Only immutable stop geometry can cross parking jobs. Each worker still
+#[path="native_parking_reuse.rs"]
+mod reuse;
+pub(crate) use reuse::Previous;
+// Immutable stop geometry can cross parking jobs. Each worker still
 // reads the current optional source, including absence and parse failures.
 pub(crate) struct PaidZones {
     zones: parking_inputs::stops::Zones,
@@ -85,6 +88,8 @@ pub(crate) struct Work {
     graph: GraphBudget,
     cancel: Arc<AtomicBool>,
     raw: Vec<Raw>,
+    pub previous:Option<Previous>,
+    decoded:Vec<Metadata>,
     buses: Option<Vec<u8>>,
     pub zones: Option<Arc<PaidZones>>,
     permit: Arc<TemporaryCpu>,
@@ -116,6 +121,7 @@ pub(crate) struct Completed {
     pub post_stamp: u64,
     pub output: producer::Output,
     fresh_zones: Option<parking_inputs::stops::Zones>,
+    decoded:Vec<Metadata>,
     permit: Arc<TemporaryCpu>,
     extra: [Option<TemporaryCpu>; 2],
 }
@@ -206,6 +212,8 @@ impl Work {
             permit,
             extra: [None, None],
             raw,
+            previous:None,
+            decoded:Vec::new(),
             buses: None,
             zones: None,
         })
@@ -343,7 +351,7 @@ impl Work {
             zones.retained_bytes(),
         ],self.bytes())
     }
-    fn prepare(&self) -> Result<(producer::Output, Option<parking_inputs::stops::Zones>)> {
+    fn prepare(&mut self) -> Result<(producer::Output, Option<parking_inputs::stops::Zones>)> {
         ensure!(!self.cancelled(), "parking Source preparation cancelled");
         let base = self.home.bytes()
             + size_of::<Self>()
@@ -362,31 +370,42 @@ impl Work {
             .is_some_and(|bytes| z.matches(&self.index, bytes, &self.permit)));
         let parse = self.buses.as_ref().filter(|_| hit.is_none());
         let needed=Self::typed_credit(base,self.raw.iter().map(|r|r.bytes.len()),parse.map(Vec::len))?;
-        if needed>self.bytes(){return Err(producer::NeedCredit{bytes:needed}.into());}
-        let mut metadata = Vec::new();
-        metadata.try_reserve_exact(self.raw.len())?;
-        let mut used = base + metadata.capacity() * size_of::<Metadata>();
-        for r in &self.raw {
-            let m = Metadata::prepare_checked(
-                &self.index,
-                r.tile,
-                &r.bytes,
-                self.bytes()
-                    .checked_sub(used)
-                    .context("parking adjacent typed credit")?,
-                &|| self.cancelled(),
-            )?;
-            if r.tile == self.key.tile {
-                ensure!(
-                    m.receipt.json_sha256() == self.home.page().receipt().json_sha256(),
-                    "parking home/neighbor actual JSON revision"
-                );
-            }
-            used = used
-                .checked_add(m.retained_bytes())
-                .context("parking adjacent typed overlap")?;
-            metadata.push(m);
+        if needed>self.bytes(){
+            // Never strand optional inputs behind a required worker loan.
+            self.previous=None;
+            return Err(producer::NeedCredit{bytes:needed}.into());
         }
+        // Keep Source i-major/j-minor order even if the previous job used a
+        // different centre. Transfer only after funding the full cold path.
+        // On a constructor credit retry the identical bytes are still owned.
+        let mut used = base + self.raw.len() * size_of::<Metadata>();
+        if self.decoded.is_empty() {
+            let mut previous=self.previous.take();
+            self.decoded.try_reserve_exact(self.raw.len())?;
+            ensure!(self.decoded.capacity()==self.raw.len(),"parking typed row storage");
+            for r in &self.raw {
+                ensure!(!self.cancelled(),"parking adjacent preparation cancelled");
+                let available=self.bytes().checked_sub(used).context("parking adjacent typed credit")?;
+                let m=match previous.as_mut().and_then(|bank|bank.take(&self.index,r,&self.permit,available)){
+                    Some(m)=>m,
+                    None=>Metadata::prepare_checked(&self.index,r.tile,&r.bytes,available,&|| self.cancelled())?,
+                };
+                if r.tile == self.key.tile {
+                    ensure!(
+                        m.receipt.json_sha256() == self.home.page().receipt().json_sha256(),
+                        "parking home/neighbor actual JSON revision"
+                    );
+                }
+                used=used.checked_add(m.retained_bytes()).context("parking adjacent typed overlap")?;
+                self.decoded.push(m);
+            }
+        } else {
+            ensure!(self.decoded.len()==self.raw.len(),"parking incomplete retry cohort");
+            for m in &self.decoded {
+                used=used.checked_add(m.retained_bytes()).context("parking retry overlap")?;
+            }
+        }
+        let metadata=&self.decoded;
         let fresh = if let Some(bytes) = parse {
             Some(parking_inputs::stops::Zones::prepare(
                 &self.index,
@@ -399,10 +418,10 @@ impl Work {
         let absent = parking_inputs::stops::Zones::absent(&self.index);
         let zones = fresh.as_ref().or_else(||hit.map(|z| &z.zones)).unwrap_or(&absent);
         let mut neighbors = Neighborhood::new(self.key.tile);
-        for m in &metadata {
+        for m in metadata {
             neighbors.insert(Neighbor::metadata(m))?;
         }
-        let used = self.used_inputs(&metadata, zones)?;
+        let used = self.used_inputs(metadata, zones)?;
         let result = producer::prepare(
             producer::Frame {
                 home: &self.home,
@@ -431,10 +450,11 @@ impl Work {
         );
         Ok((result?, fresh))
     }
-    pub fn run(self) -> ResultKind {
+    pub fn run(mut self) -> ResultKind {
         match self.prepare() {
             Ok((output, fresh_zones)) => ResultKind::Complete(Completed {
                 fresh_zones,
+                decoded:self.decoded,
                 key: self.key,
                 home: self.home,
                 posts: self.posts,
@@ -492,6 +512,9 @@ pub(crate) struct Recipe {
     _credit: [Option<TemporaryCpu>; 3],
 }
 impl Completed {
+    pub fn take_previous<T>(&mut self, cache:&sop_world::streaming::Cache<T>)->Option<Previous>{
+        Previous::retain(cache,std::mem::take(&mut self.decoded))
+    }
     pub fn take_zones<T>(&mut self, cache: &sop_world::streaming::Cache<T>) -> Option<Arc<PaidZones>> {
         PaidZones::retain(cache, self.fresh_zones.take()?)
     }
@@ -503,9 +526,11 @@ impl Completed {
             post_stamp,
             output,
             fresh_zones,
+            decoded,
             permit,
             mut extra,
         } = self;
+        drop(decoded);
         drop(fresh_zones);
         let mut credit = [
             Some(

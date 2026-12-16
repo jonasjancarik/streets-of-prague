@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R739 Reuse authenticated parking inputs across adjacent worker jobs (16 Dec 2026)
+
+R717 Auto had 31 R2 prefix retries before parked admission at tick 1260. Retain at most the preceding job's nine immutable parking metadata rows within a cohort, subject to spare Cache credit. Read each source again and require matching SHA-256, map, tile, cache and prepaid headroom. Move matching rows in current Source order. Retire on cancellation, pressure, required work, insufficient typed credit and cohort completion. Reuse an already decoded set on same-job constructor retry.
+
+31 worker/parking checks and native strict passed. Újezd 2_2 fresh, adjacent and retry outputs matched 165 cars in order and 2,668 draws. Adjacent Prague 52_58 to 53_58, 12 paired warm samples on the existing optimized world library with six hits, median typed input phase 5.370 to 2.172 ms (.codex-attachments/r739-paired.log). Excludes I/O and gameplay. The full 241 ms hold is not attributed to parsing. Matched player checks pending.
+
 ## R738 Respect standing sign and tree reach when leaving pavement parking (16 Dec 2026)
 
 Source pavement.ts uses posts.near while missions.ts uses posts.touches. Share the live seven-family visitor and give departing drivers the sign's 0.5 m reach, Float32 worker tree reach and standing chalkboards. Keep placement radii, the 8 m near-cell rule, physical contacts and pending departure cursor. tiles.ts finishes parking before registering its own treeFalls and signFalls, so the pristine constructor stays separate.
