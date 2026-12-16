@@ -428,6 +428,12 @@ use winit::{
 #[derive(Parser, Debug)]
 #[command(about = "Native Újezd third-person walking and Physical driving MVP")]
 struct Options {
+    /// Source ?touch. Show touch controls from launch, also usable with the mouse.
+    #[arg(long)]
+    touch: bool,
+    /// Source ?guide=off hides the steering forecast without changing input.
+    #[arg(long, default_value = "on", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
+    guide: bool,
     /// Source ?dpr: fix the world pixel ratio for this run, leaving HUD/input alone.
     #[arg(long)]
     dpr:Option<f64>,
@@ -3998,7 +4004,7 @@ impl App {
         let ctl=if let Some(stream)=&self.streaming {
             self.lane_assist.filter_with_satnav(Some((&stream.navigation,&stream.coverage)),&self.game,assist_body,ctl,Some(&self.satnav))
         }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
-        self.steer_guide.hold((self.scene_epoch,assist_body),stick,was_driving && self.lane_assist.hint().is_none());
+        self.steer_guide.hold((self.scene_epoch,assist_body),stick,self.options.guide && was_driving && self.lane_assist.hint().is_none());
         let ctl=if self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)&& (self.player_vehicle.city_id().is_some_and(|id|self.stop_waiting.driven_doors_open(id))||self.game.car.door.is_some_and(|d|d[2]+d[3]>0.02)){Controls{throttle:0.,handbrake:true,..ctl}}else{ctl};
         #[allow(unused_mut,reason="Only the compiled R2 step invokes the occupied driver hook")]
         let mut bus_evicted:Option<anyhow::Result<(sop_core::city_identity::CityActorId,bool)>>=None;
@@ -14615,6 +14621,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
+    if app.options.touch {
+        app.street_touch.enable();
+        app.settings_panel.expose_touch_drive(app.audio_preferences.touch_stick());
+    }
     app.transfer.set_language(language);
     // Source initialView: an explicitly stored camera choice; otherwise the
     // native TPV default remains (ViewOrigin::SourceDefault / imported VR).

@@ -81,7 +81,8 @@ pub(super) struct Surface {
 }
 #[derive(Clone, Copy)]
 struct Finger {
-    id: u64,
+    // None is the mouse. Every u64 remains available for physical contacts.
+    id: Option<u64>,
     target: Target,
     at: Point,
 }
@@ -125,6 +126,12 @@ pub(super) struct State {
     push: Point,
 }
 impl State {
+    pub(super) fn enable(&mut self) {
+        self.enabled = true;
+    }
+    fn mouse_held(&self) -> bool {
+        self.fingers.iter().flatten().any(|f| f.id.is_none())
+    }
     pub(super) fn enabled(&self) -> bool {
         self.enabled
     }
@@ -137,7 +144,7 @@ impl State {
         if self.enabled || !matches!(phase, Phase::Start) {
             return false;
         }
-        self.enabled = true;
+        self.enable();
         true
     }
     pub(super) fn reset_vehicle(&mut self) {
@@ -166,7 +173,8 @@ impl State {
             self.cancel();
         }
     }
-    fn update(&mut self, id: u64, phase: Phase, at: Point) -> bool {
+    fn update(&mut self, id: impl Into<Option<u64>>, phase: Phase, at: Point) -> bool {
+        let id = id.into();
         let Some(surface) = self.published else {
             return false;
         };
@@ -288,7 +296,8 @@ impl State {
         merged.run |= self.assist == Some(s.seat) || self.down(Action::Fast);
         merged
     }
-    fn pressed(&self, id: u64) -> Option<Action> {
+    fn pressed(&self, id: impl Into<Option<u64>>) -> Option<Action> {
+        let id = id.into();
         self.fingers.iter().flatten().find_map(|f| match f.target {
             Target::Button(a) if f.id == id => Some(a),
             _ => None,
@@ -299,7 +308,8 @@ impl State {
     fn click(action:Action)->bool {
         matches!(action,Action::Ticket|Action::Fine|Action::Taxi|Action::CancelTaxi)
     }
-    fn contact(&mut self,id:u64,phase:Phase,at:Point)->(bool,Option<Action>) {
+    fn contact(&mut self,id:impl Into<Option<u64>>,phase:Phase,at:Point)->(bool,Option<Action>) {
+        let id = id.into();
         let captured=self.pressed(id);
         let consumed=self.update(id,phase,at);
         if !consumed {return (false,None);}
@@ -799,13 +809,7 @@ impl App {
                 return true;
             }
         }
-        let (mut consumed,action) = self.street_touch.contact(id,phase,at);
-        if let Some(a) = action
-            && let Err(error) = self.street_button(a)
-        {
-            tracing::warn!(%error,?a,"touch action unavailable");
-        }
-        self.sync_touch_horn();
+        let mut consumed = self.control_contact(Some(id), phase, at);
         if !consumed {
             self.street_touch.camera.sync(self.touch_camera_frame());
             if (!matches!(phase, Phase::Start) || self.street_touch_background(at))
@@ -841,11 +845,62 @@ impl App {
                     true
                 })
     }
+    fn control_contact(&mut self, id: Option<u64>, phase: Phase, at: Point) -> bool {
+        let (consumed,action) = self.street_touch.contact(id,phase,at);
+        if let Some(a) = action
+            && let Err(error) = self.street_button(a)
+        {
+            tracing::warn!(%error,?a,"touch action unavailable");
+        }
+        self.sync_touch_horn();
+        consumed
+    }
+    // touch.ts captures pointer controls, but only real touches can own
+    // the background camera. Leave HUD, menus and ordinary mouse look alone.
+    fn control_mouse(&mut self, event: &WindowEvent) -> bool {
+        use winit::event::{ElementState, MouseButton};
+        let held = self.street_touch.mouse_held();
+        let (phase, at) = match event {
+            WindowEvent::MouseInput { button: MouseButton::Left, state: ElementState::Pressed, .. }
+                if !held && !self.desktop.grabbed && self.desktop.drag.is_none() => {
+                    let Some(at) = self.pointer.map_position() else { return false };
+                    if self.dialogue_hit(at).is_some() { return false; }
+                    (Phase::Start, at)
+                }
+            WindowEvent::CursorMoved { position, .. } if held => (Phase::Move, [position.x, position.y]),
+            WindowEvent::MouseInput { button: MouseButton::Left, state: ElementState::Released, .. }
+                if held => (Phase::End, self.pointer.map_position().unwrap_or([f64::NAN; 2])),
+            WindowEvent::CursorLeft { .. } if held => (Phase::Cancel, [0.; 2]),
+            _ => return false,
+        };
+        let surface = self.touch_surface();
+        if self.street_touch.published != surface && !held { return false; }
+        self.street_touch.sync(surface);
+        let consumed = self.control_contact(None, phase, at);
+        if consumed || held {
+            if matches!(phase, Phase::Start) {
+                self.pad.keyboard_used();
+                self.profiler.input("mouse");
+                self.audio_gesture();
+            }
+            self.key_controls();
+            if let Some(w) = &self.window { w.request_redraw(); }
+        }
+        // Leaving the window cancels only this control. A physical finger
+        // can still be steering. Focus loss separately cancels every input.
+        if held && matches!(phase, Phase::Cancel) {
+            self.pointer.cancel();
+            return true;
+        }
+        // Keep the ordinary cursor position current for release and hover.
+        (consumed || held) && matches!(phase, Phase::Start | Phase::End)
+    }
     pub(super) fn street_touch_window(
         &mut self,
         event: &WindowEvent,
         event_loop: &ActiveEventLoop,
     ) -> bool {
+        if self.options.touch && self.control_mouse(event) { return true; }
         match event {
             WindowEvent::Touch(t) => {
                 let phase = match t.phase {
@@ -921,6 +976,20 @@ mod tests {
             published: Some(Surface { layout, seat }),
             ..Default::default()
         }
+    }
+    #[test]
+    fn mouse_does_not_alias_any_touch_or_release_its_stick() {
+        let mut s = ready(Seat::Street, 1.);
+        s.buttons.taxi = Some(Action::Taxi);
+        assert!(s.update(u64::MAX, Phase::Start, [100., 443.]));
+        let at = [865., 538.];
+        assert_eq!(s.contact(None, Phase::Start, at), (true, None));
+        assert!(s.mouse_held());
+        assert_eq!(s.contact(None, Phase::End, at), (true, Some(Action::Taxi)));
+        assert!(!s.mouse_held());
+        assert!(s.held());
+        assert!(s.update(u64::MAX, Phase::End, [100., 443.]));
+        assert!(!s.held());
     }
     #[test]
     fn fare_and_taxi_clicks_require_the_same_live_control_on_release() {

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R853 Expose Source touch and steering forecast launch choices (16 Dec 2026)
+
+Native --touch exposes the touch layout and saved drive setting at launch. Left mouse contacts in this mode use the published controls, including click-release ownership, pedal movement and cancellation, independently of physical touch IDs. Camera gestures remain touch-only on that surface. --guide=off suppresses the steering forecast without changing vehicle controls. Added hybrid contact coverage. Native strict and test code passed with inherited test warnings. Recheck real hybrid devices, focus loss, gestures, settings and steering guides. Existing default activation on the first physical touch remains.
+
 ## R852 Carry driving directions across unloaded gaps and long plans (16 Dec 2026)
 
 The road ribbon now charges vertex capacity only for actual resident samples. Plans beyond the former 40957.5 m cutoff continue in bounded 16384-probe slices, restarting on owner, plan or terrain changes. The full minimap line remains available during preparation. Loaded level boundaries use surfaceAt semantics and the shared shader interpolates Source vertex alpha at the exact 2.5 m stations including the final short interval. Missing Worlds break the strip. Retain the 1048576-probe safety guard and 32768 resident vertex envelope. Native and wasm strict checks and native test code passed with inherited test warnings. The CPU navigation shader validation passed. Recheck distant routes under continuous terrain turnover, indicator visibility, weather and elevated approaches. Saturated resident geometry and restart starvation remain unverified.
