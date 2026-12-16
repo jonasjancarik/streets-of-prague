@@ -5,6 +5,7 @@ mod decks;
 mod finish;
 mod geometry;
 mod paint;
+mod railway;
 use crate::{bounded::World, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -51,6 +52,16 @@ pub enum Kind {
     SurveyPavement,
     SurveyRoad,
     Paint,
+    DeckBallast,
+    DeckSteel,
+    StationBed,
+    StationSleeper,
+    StationSteel,
+}
+impl Kind {
+    pub fn railway(self) -> bool {
+        matches!(self, Self::DeckBallast | Self::DeckSteel | Self::StationBed | Self::StationSleeper | Self::StationSteel)
+    }
 }
 pub struct Part {
     pub vertices: Vec<Vertex>,

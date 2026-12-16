@@ -170,12 +170,14 @@ pub(super) fn lines(all: &[Edge<'_>], trams: &[&[Point]], m: &mut Meter<'_>) -> 
     Ok(out)
 }
 fn quads(
-    lines: &[Vec<Point>],
+    lines: &[impl AsRef<[Point]>],
+    half: f64,
     dash: bool,
     m: &mut Meter<'_>,
     mut emit: impl FnMut(Point, Point) -> Result<()>,
 ) -> Result<()> {
     for pts in lines {
+        let pts = pts.as_ref();
         let mut drawing = true;
         let mut left = 3.;
         for (i, pair) in pts.windows(2).enumerate() {
@@ -184,8 +186,8 @@ fn quads(
             if !dash {
                 let len = (b[0] - a[0]).hypot(b[1] - a[1]);
                 let len = if len == 0. { 1. } else { len };
-                let ex = (b[0] - a[0]) / len * 0.065;
-                let ey = (b[1] - a[1]) / len * 0.065;
+                let ex = (b[0] - a[0]) / len * half;
+                let ey = (b[1] - a[1]) / len * half;
                 emit(
                     if i > 0 { [a[0] - ex, a[1] - ey] } else { a },
                     if i + 1 < pts.len() - 1 {
@@ -217,13 +219,14 @@ fn quads(
     }
     Ok(())
 }
-fn geometry(
-    lines: &[Vec<Point>],
+pub(super) fn strips(
+    lines: &[impl AsRef<[Point]>],
+    half: f64,
     dash: bool,
     m: &mut Meter<'_>,
 ) -> Result<crate::ground_subdivision::Geometry> {
     let mut n = 0;
-    quads(lines, dash, m, |_, _| {
+    quads(lines, half, dash, m, |_, _| {
         n += 1;
         ensure!(n <= 8192, "deck paint quad limit");
         Ok(())
@@ -232,11 +235,11 @@ fn geometry(
     let mut g = crate::ground_subdivision::Geometry::default();
     g.positions.try_reserve_exact(n * 4)?;
     g.indices.try_reserve_exact(n * 6)?;
-    quads(lines, dash, m, |a, b| {
+    quads(lines, half, dash, m, |a, b| {
         let len = (b[0] - a[0]).hypot(b[1] - a[1]);
         let len = if len == 0. { 1. } else { len };
-        let nx = (b[1] - a[1]) / len * 0.065;
-        let ny = -(b[0] - a[0]) / len * 0.065;
+        let nx = (b[1] - a[1]) / len * half;
+        let ny = -(b[0] - a[0]) / len * half;
         let i = g.positions.len();
         g.positions.extend([
             [a[0] + nx, 0., -a[1] - ny],
@@ -260,7 +263,7 @@ pub(super) fn append(
 ) -> Result<()> {
     let retained = out.retained_bytes();
     m.external_bytes += retained;
-    let g = geometry(lines, dash, m)?;
+    let g = strips(lines, 0.065, dash, m)?;
     m.external_bytes -= retained;
     if g.indices.is_empty() {
         return Ok(());

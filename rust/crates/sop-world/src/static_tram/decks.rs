@@ -252,6 +252,7 @@ pub(super) fn prepare(
     if let Some(rs) = railway {
         ensure!(
             rs.len() <= 4096
+                && rs.iter().all(|r| r.level > 0 && r.pts.len() >= 2)
                 && rs.iter().map(|r| r.pts.len()).sum::<usize>() <= 32768
                 && rs
                     .iter()
@@ -288,10 +289,9 @@ pub(super) fn prepare(
         .enumerate()
         .filter(|(i, _)| t.structures[*i].kind == crate::levels::Kind::Bridge)
     {
-        ensure!(
-            railway.is_none_or(|rs| !rs.iter().any(|r| r.level == t.structures[i].level)),
-            "general deck railway/station finish remains unavailable"
-        );
+        let trains=railway.into_iter().flatten()
+            .filter(|r|r.level==t.structures[i].level)
+            .map(|r|r.pts.as_slice()).collect::<Vec<_>>();
         m.stats.decks += 1;
         let trams = trams.iter().map(Vec::as_slice).collect::<Vec<_>>();
         let mut edges = Vec::new();
@@ -308,7 +308,7 @@ pub(super) fn prepare(
         m.external_bytes = m
             .external_bytes
             .checked_add(
-                trams.capacity() * size_of::<&[Point]>()
+                (trams.capacity()+trains.capacity()) * size_of::<&[Point]>()
                     + edges.capacity() * size_of::<Edge<'_>>()
                     + edges.iter().map(|e| e.pts.capacity() * 16).sum::<usize>(),
             )
@@ -318,7 +318,8 @@ pub(super) fn prepare(
         if edges.is_empty() {
             m.stats.plain_decks += 1;
             let g = geometry::polygons(&structure.polys, m)?;
-            finish::append(out, world, g, Kind::DeckAsphalt, Some(i), order, m)?;
+            let kind=if trains.is_empty(){Kind::DeckAsphalt}else{Kind::DeckBallast};
+            finish::append(out, world, g, kind, Some(i), order, m)?;
             order += 1;
         } else {
             m.stats.road_decks += 1;
@@ -370,6 +371,13 @@ pub(super) fn prepare(
         let g = geometry::ribbons(&trams, &[[-0.648, -0.792], [0.648, 0.792]], true, m)?;
         finish::append(out, world, g, Kind::Rail, Some(i), order, m)?;
         order += 1;
+        if !trains.is_empty() {
+            super::railway::layers(&trains,t.station.is_some(),m,|g,kind,m|{
+                finish::append(out,world,g,kind,Some(i),order,m)?;
+                order+=1;
+                Ok(())
+            })?;
+        }
         let outputs = out.retained_bytes();
         m.external_bytes += outputs;
         let marks = super::paint::lines(&edges, &trams, m)?;

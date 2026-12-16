@@ -28,7 +28,23 @@ const FAMILIES: [(Kind, &str); 8] = [
 ];
 
 pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
+// The same gravel receiver can shade both ballast and unpatterned
+// railway strips. Pass a draw-constant material id without extra vertices.
+fn instance(kind:Kind,level:i32)->u32 {
+    match kind {
+        Kind::DeckBallast=>2,
+        Kind::DeckSteel=>3,
+        Kind::StationBed=>4,
+        Kind::StationSleeper=>5,
+        Kind::StationSteel=>6,
+        _=>u32::from(level==0),
+    }
+}
 fn slot(kind:Kind,top_only:bool)->usize {
+    if kind.railway() {
+        debug_assert!(top_only);
+        return slot(Kind::Trambed,SIDES.len()==2);
+    }
     debug_assert!(!top_only || SIDES.len() == 2);
     kind as usize * SIDES.len() + usize::from(top_only)
 }
@@ -229,7 +245,7 @@ impl Ready {
             p.set_vertex_buffer(1, hold.slice(..));
         }
         p.set_index_buffer(part.indices.slice(..), part.index_format);
-        let first=u32::from(part.level==0);
+        let first=instance(part.kind,part.level);
         let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
         if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,first..first+1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[slot(part.kind,part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
         if selected<part.count{p.draw_indexed(selected..part.count, 0, first..first+1);}
@@ -671,7 +687,7 @@ impl crate::Renderer {
             "tram upload order/source"
         );
         let part = bank.upload_part(at)?;
-        ensure!(SIDES.contains(&part.top_only), "unexpected single-sided Source tram part");
+        ensure!(if part.kind.railway() {part.top_only && part.level>0} else {SIDES.contains(&part.top_only)}, "invalid Source deck sidedness or level");
         ensure!(part.charles_setts<=part.indices.len()&&part.charles_setts.is_multiple_of(3)&&(part.charles_setts==0||part.kind==Kind::DeckAsphalt),"Charles genuine deck index prefix");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -755,6 +771,17 @@ const _: () = assert!(
 #[cfg(test)]
 mod tests {
     use wgpu::naga;
+    #[test]
+    fn railway_layers_use_the_existing_gravel_slot_only_on_decks() {
+        use super::{Kind,slot,instance};
+        assert_eq!(instance(Kind::Trambed,0),1);
+        assert_eq!(instance(Kind::Rail,2),0);
+        for (i,k) in [Kind::DeckBallast,Kind::DeckSteel,Kind::StationBed,Kind::StationSleeper,Kind::StationSteel].into_iter().enumerate() {
+            assert_eq!(instance(k,1),2+i as u32);
+            assert!(k.railway());
+            assert_eq!(slot(k,true),slot(Kind::Trambed,super::SIDES.len()==2));
+        }
+    }
     #[test]
     fn source_tram_material_entries_validate_without_device() {
         for (i,(kind,_)) in super::FAMILIES.iter().enumerate() {

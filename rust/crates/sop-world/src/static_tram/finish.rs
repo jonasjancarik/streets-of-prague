@@ -199,7 +199,7 @@ pub(super) fn append(
         charles_setts:0,
         level: deck.map_or(0, |d| t.structures[d].level),
         order,
-        top_only: false,
+        top_only: kind.railway(),
     };
     part.vertices.try_reserve_exact(n)?;
     m.phase(

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R730 Finish railway bridge layers on declared track levels (16 Dec 2026)
+
+Static deck preparation now handles railway spans, retaining road, tram, survey and held paint order. Track beds, sleepers and both gauge strips share the bounded strip emitter. The existing gravel slot reads a flat material tag and rejects the underside for railway draws. No new default pipelines or physical surfaces.
+
+The actual TypeScript readers reject the optional Prague bridge and station files built 6 Nov against the 29 Nov index. They were used only as raw geometry fixtures. All four bridge and six station bridge tile sets matched Source Float32 position and Uint32 index digests before draping (784 and 9,510 triangles). Four world and 18 renderer checks passed including real Újezd and Centrum packets, projection and shader validation. Both strict checks passed. No preview injected or qualification claimed. Version-matched overlay loading, ground station surfaces, live deck views, weather and recovery remain open.
+
 ## R729 Use spare cold CPU slots for the outer actor support tiles (16 Dec 2026)
 
 In the R717 High and Auto captures the first interactive tick had one missing tile. 56_60 returned 209 and 242 ms later. Both then spent about 84 ms in a held fixed phase before tick two. Keep all existing private neighbours first. On larger CPU caches only, include a second border in Source distance order bounded by the current view, two tile widths and the same eight metre actor footprint. Keep two jobs, existing byte loans, cache limits, pressure and expiry, revalidation and the ordinary live request. No new resident, physical or visual demand.

@@ -31,6 +31,26 @@ fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
 @fragment fn fs_tram_survey_road(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(98.,98.,100.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_keep(i.world);return c;}
 fn tram_hash32(p:vec2<f32>)->vec3<f32>{var q=fract(vec3(p.x,p.y,p.x)*vec3(.1031,.1030,.0973));q+=vec3(dot(q,q.yxz+vec3(33.33)));return fract((q.xxy+q.yzz)*q.zyx);}
 fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;var d2=64.;var id=0.;for(var y= -1;y<=1;y++){for(var x= -1;x<=1;x++){let g=vec2(f32(x),f32(y));let h=tram_hash32(i+g);let r=g+h.xy*.8+vec2(.1)-f;let d=dot(r,r);if(d<d1){d2=d1;d1=d;id=h.z;}else if(d<d2){d2=d;}}}return vec2(sqrt(d2)-sqrt(d1),id);}
-@fragment fn fs_tram_gravel(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let p=vec2(i.world.x,-i.world.z);let d=1.-smoothstep(.01,.035,length(fwidth(p)));let c=tram_linear(vec3(153.,148.,138.)/255.);var g=c;if(d>0.){let s=tram_stones(p*22.);g=c*(s.y*.3+.84)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}g=mix(c*(road_noise(p*4.)*.1+.93),g,d)*(road_fbm(p*.35)*.16+.9)*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));return tram_lit(i,g,11u,front);}
+@fragment fn fs_tram_gravel(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+    // The instance tag is flat and identical for the entire draw. Zero
+    // and one retain the original deck and projected street semantics.
+    let tag=i.source_ground;
+    var material=i;
+    if(tag>=2u){material.source_ground=0u;}
+    let p=vec2(i.world.x,-i.world.z);
+    let d=1.-smoothstep(.01,.035,length(fwidth(p)));
+    let c=tram_linear(select(vec3(153.,148.,138.),vec3(93.,87.,80.),tag==4u)/255.);
+    var g=c;
+    if(d>0.){let s=tram_stones(p*22.);g=c*(s.y*.3+.84)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}
+    g=mix(c*(road_noise(p*4.)*.1+.93),g,d)*(road_fbm(p*.35)*.16+.9)*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));
+    if(tag==3u){g=tram_linear(vec3(58.,59.,61.)/255.);}
+    if(tag==5u){g=tram_linear(vec3(139.,129.,117.)/255.);}
+    if(tag==6u){g=tram_linear(vec3(196.,190.,177.)/255.);}
+    let lit=tram_lit(material,g,11u,front);
+    // Keep derivative evaluation uniform. The native two-sided variant
+    // must not show railway paint through the underside of a bridge.
+    if(tag>=2u && !front){discard;}
+    return lit;
+}
 
 @fragment fn fs_deck_paint(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let p=vec2(i.world.x,-i.world.z);var c=tram_linear(vec3(239.,237.,228.)/255.);c*=vec3(.93,.92,.88)*(.88+.14*road_fbm(p*.35));let wear=smoothstep(.5,.8,road_fbm(p*1.1+vec2(13.))*.7+road_noise(p*4.3)*.3);let near=tram_detail(p,.04);let flaky=smoothstep(.45,.7,road_fbm(p*2.3+vec2(5.)));let chips=smoothstep(.55,.7,road_noise(p*34.))*flaky*near;let specks=smoothstep(.86,.95,road_noise(p*61.+vec2(7.)))*near;c=mix(c,vec3(.3,.3,.29),clamp(wear*.72+chips*.7,0.,.85))*(1.-specks*.35);if(asphalt_frame.control.z>.5){for(var j=0;j<2;j++){let g=textureSample(asphalt_grit,asphalt_noise_sampler,(p+vec2(f32(j)*41.))/512.).rg;c*=(1.-g.x*.22)*(1.-g.y*.12*tram_detail(p,.6));}}return tram_lit(i,c,22u,front);}
