@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R707 Avoid repeated city road searches while a booked cab loads (16 Dec 2026)
+
+While an app taxi waits for terrain, the host now checks its retained candidate footprint before constructing pickup reachability. Revalidate on admission. Source pickupNodes now uses two flat index arrays, traversing incoming edges in insertion order with exact endpoint checks. Temporary index payload on x64 falls from 32 to 16 bytes per road. No changes to candidate order, RNG, fare or physical control.
+
+Native and shared web strict, nine routing and taxi tests including 323 directed roads with cycles, duplicates, disconnected branches and budget failures passed. A focused optimized comparison of the traversal loops without budget bookkeeping on 14,325 distinct production roads around 55_60 matched all 44 reached sets. Last 40 alternating pairs median 3.829 to 2.728 ms and p95 4.240 to 3.232 ms (r707-compare.log). These are search costs only. Cold admission and full destination journeys remain unverified including R666 Radlická.
+
 ## R706 Announce menu focus, save confirmations, search and dialogue (16 Dec 2026)
 
 Windows UIA reads the current localized selection, changes and confirmations from the published start and character picker, pause, camera, sound, graphics, weather, saves, transfer, help, search, taxi and mission dialogue rows. Respect the active panel, controller label and actual taxi column, keep the moving meter out of destination readings and read new dialogue as a whole. Focus loss clears retained panel selection. No input, fare or simulation change.

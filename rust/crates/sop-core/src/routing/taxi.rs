@@ -107,19 +107,24 @@ impl<'a> Pickup<'a> {
             .ok_or(NetworkError::Invalid("unloaded taxi pickup"))?;
         let mut scratch = Scratch::new_actual(graph.budget(), limits)?;
         let edges = graph.edges();
-        // A flat reverse index avoids a Vec allocation per junction. Only
-        // reachability matters here. Route search keeps graph insertion order.
+        // Source pickupNodes only needs predecessor membership. Chain edge
+        // indices in reverse insertion order so a bucket scan sees Source
+        // order. A hash collision never establishes reachability. No per-node
+        // allocation, sorting or gameplay random draws.
+        use std::hash::{BuildHasher, RandomState};
         scratch.add(
-            edges
-                .len()
-                .checked_mul(std::mem::size_of::<(&str, &str)>())
+            edges.len().checked_mul(std::mem::size_of::<[usize; 2]>())
                 .ok_or(NetworkError::Limit("taxi reach bytes"))?,
         )?;
-        let mut incoming = Vec::with_capacity(edges.len());
-        for edge in edges {
-            incoming.push((edge.raw().v.as_str(), edge.raw().u.as_str()));
+        let hash = RandomState::new();
+        // The target edge above proves the graph is nonempty.
+        let bucket = |key: &str| hash.hash_one(key) as usize % edges.len();
+        let mut heads = vec![usize::MAX; edges.len()];
+        let mut next = vec![usize::MAX; edges.len()];
+        for (i, edge) in edges.iter().enumerate().rev() {
+            let slot = &mut heads[bucket(&edge.raw().v)];
+            next[i] = std::mem::replace(slot, i);
         }
-        incoming.sort_unstable_by_key(|e| e.0);
         let start = target.raw().u.as_str();
         if limits.nodes == 0 {
             return Err(NetworkError::Limit("taxi pickup nodes"));
@@ -130,11 +135,14 @@ impl<'a> Pickup<'a> {
         let mut at = 0;
         while at < queue.len() {
             let end = queue[at];
-            let first = incoming.partition_point(|e| e.0 < end);
-            for &(v, node) in &incoming[first..] {
-                if v != end {
-                    break;
+            let mut i = heads[bucket(end)];
+            while i != usize::MAX {
+                let edge = edges[i].raw();
+                i = next[i];
+                if edge.v != end {
+                    continue;
                 }
+                let node = edge.u.as_str();
                 if !reached.contains(node) {
                     if queue.len() >= limits.nodes {
                         return Err(NetworkError::Limit("taxi pickup nodes"));

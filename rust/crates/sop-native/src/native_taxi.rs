@@ -492,6 +492,16 @@ impl App {
         );
         let w = &self.game.walker;
         let at = [w.x, w.y];
+        // A staged app cab already passed the spawn predicate and owns its
+        // exact candidate. Do not rebuild city reachability on every terrain
+        // wait. Revalidate against the current graph once admission is possible.
+        if let Some((candidate, _)) = &self.taxi.spawn {
+            let p = candidate.edge().path().at(candidate.station());
+            if !native_traffic::traffic_footprint_ready_at(&world, [p.x, p.y]) {
+                self.taxi.pending = Some(Action::Call(firm));
+                return Ok(());
+            }
+        }
         let staged = self.taxi.spawn.take();
         let Some(kerb) = (match &staged {
             Some((_, stop)) => Some(stop.clone()),

@@ -208,3 +208,53 @@ fn partial_destination_and_failed_plan_leave_no_unpaid_path() {
     drop(g.release(batch).unwrap());
     drop(foreign.release(other).unwrap());
 }
+
+#[test]
+fn reverse_pickup_matches_directed_closure_across_branches_cycles_and_islands() {
+    let (mut g, _batch) = graph(false);
+    // Each island has two directions, duplicate destinations and a self
+    // loop. Only the even-numbered components have a route to the kerb.
+    let mut list = Vec::new();
+    for i in 0..64 {
+        let start = format!("junction-{i}");
+        let other = format!("crossing-{i}");
+        let exit = if i % 2 == 0 { "a" } else { "i" };
+        for (j, (u, v)) in [
+            (start.as_str(), other.as_str()),
+            (&other, &start),
+            (&other, &other),
+            (&start, exit),
+            ("b", &other),
+        ].into_iter().enumerate() {
+            list.push(serde_json::from_value(serde_json::json!({
+                "id":format!("edge-{i}-{j}"), "u":u,"v":v,
+                "pts":[[0.,100.],[100.,100.]],"hw":"residential",
+                "width":6,"lanes":1,"oneway":true
+            })).unwrap());
+        }
+    }
+    let more = g.add_batch(list).unwrap();
+    let baseline = g.budget().usage().bytes;
+    for target in g.edges().iter().step_by(7) {
+        let mut expected = HashSet::from([target.raw().u.as_str()]);
+        loop {
+            let before = expected.len();
+            for e in g.edges() {
+                if expected.contains(e.raw().v.as_str()) {
+                    expected.insert(&e.raw().u);
+                }
+            }
+            if before == expected.len() {break;}
+        }
+        let stop = Stop { edge: target.clone(), station: 20. };
+        let pickup = Pickup::new(&g, stop, SearchLimits::default()).unwrap();
+        assert_eq!(pickup.reached, expected);
+    }
+    assert_eq!(g.budget().usage().bytes, baseline);
+    let tiny = SearchLimits { bytes: 32, ..Default::default() };
+    assert!(Pickup::new(&g, stop(&g), tiny).is_err());
+    assert_eq!(g.budget().usage().bytes, baseline);
+    drop(g.release(more).unwrap());
+    assert_eq!(Pickup::new(&g, stop(&g), Default::default()).unwrap().reached,
+        HashSet::from(["a","c"]));
+}
