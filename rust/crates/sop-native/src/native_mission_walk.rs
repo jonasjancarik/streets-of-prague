@@ -229,6 +229,17 @@ impl<G: Ground> Foot<'_, G> {
         self.charge(1)?;
         Ok(self.world.level_height(p[0], p[1], level))
     }
+    // tiles.ts surfaceAt(a, level) may start just outside the level mask.
+    // Only the origin gets terrain. Every forward sample is a strict levelAt.
+    #[expect(clippy::result_large_err, reason = "bounded synchronous command reply")]
+    fn surface(&self, p: Point, level: i32) -> Result<f64, Reply> {
+        let z = self.level(p, level)?;
+        if z.is_finite() || level == 0 {
+            return Ok(z);
+        }
+        self.charge(1)?;
+        Ok(self.world.terrain_height(p[0], p[1]))
+    }
     /// Source walkAccess probes centre, both shoulders and standing sections.
     /// Boat landing search additionally requires the entire dry foot stencil.
     #[expect(clippy::result_large_err, reason = "bounded synchronous command reply")]
@@ -251,7 +262,7 @@ impl<G: Ground> Foot<'_, G> {
         let steps = ((d / 0.4).ceil() as usize).max(1);
         let nx = -0.25 * dy / if d == 0. { 1. } else { d };
         let ny = 0.25 * dx / if d == 0. { 1. } else { d };
-        let mut previous = self.level(a, level)?;
+        let mut previous = self.surface(a, level)?;
         if !previous.is_finite() {
             return Ok(false);
         }
@@ -381,12 +392,12 @@ fn start(nav: &Navigation, coverage: &Coverage, world: &impl Ground, game: &Game
         queries: Cell::new(0),
         limit:MAX_WORLD_CALLS,dry:None,
     };
-    let height = foot.level(p, level)?;
+    let height = foot.surface(p, level)?;
     if !height.is_finite() {
         return Err(Reply::Unready {
             revision,
             point: p,
-            reason: "actual walker level unavailable",
+            reason: "actual walker surface unavailable",
         });
     }
     let from = WalkSpot {

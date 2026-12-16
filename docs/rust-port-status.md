@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R850 Sample the real approach into a bridge or tunnel walk (16 Dec 2026)
+
+Native walking directions use tiles.ts surfaceAt for the connector origin and strict levelAt for every forward step. Missing World readiness still holds the query. Existing streamed fence queries already exclude fallen sections. Added bridge and tunnel tests at and beyond the 0.75 m step and for a missing forward level. Native strict and test code passed with inherited test warnings. Recheck route choices and wall, stair, level and fence boundaries in play. Distant unloaded endpoints still need separate treatment.
+
 ## R849 Release withdrawn route ownership and gather full service demand (16 Dec 2026)
 
 Native streaming now stages ordered police, medical, fire, traffic, bus and startup tile requests through the prepaid union scratch, up to 1024 distinct service tiles instead of 128. Empty demand and scene cancellation signal the worker immediately and release metadata owners and table credit after any held city update. Live World ownership and pending worker acknowledgement survive. A regression case covers these simultaneous owners. Native strict, native test code and wasm strict checks passed with inherited test warnings. Recheck service-heavy startup, route clearing, held city transitions and graph pressure before reusing runtime evidence. Other navigation gaps remain unassessed.

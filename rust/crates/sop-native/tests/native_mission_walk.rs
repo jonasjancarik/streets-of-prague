@@ -46,6 +46,7 @@ fn setup(second: bool, level: i32) -> (Navigation, Coverage) {
     (nav, coverage)
 }
 struct Cells {
+    approach: Option<(f64, f64)>,
     level: i32,
     wall: bool,
     fence:bool,
@@ -70,9 +71,13 @@ impl Ground for Cells {
         assert!(self.ready(x, y));
         0.
     }
+    fn terrain_height(&self, x: f64, y: f64) -> f64 {
+        assert!(self.ready(x, y));
+        self.approach.unwrap().1
+    }
     fn level_height(&self, x: f64, y: f64, l: i32) -> f64 {
         assert!(self.ready(x, y));
-        if l == self.level {
+        if l == self.level && self.approach.is_none_or(|(edge, _)| y > edge) {
             f64::from(l) * 10.
         } else {
             f64::NAN
@@ -99,6 +104,7 @@ fn game(level: i32) -> Game {
 }
 fn cells(level: i32) -> Cells {
     Cells {
+        approach: None,
         level,
         wall: false,
         fence:false,
@@ -112,6 +118,22 @@ fn goal() -> WalkSpot {
         x: 450.,
         y: 55.,
         level: None,
+    }
+}
+
+#[test]
+fn connector_uses_terrain_only_at_the_level_boundary() {
+    for level in [-1, 1] {
+        let (nav, coverage) = setup(true, level);
+        let mut world = cells(level);
+        let me = game(level);
+        let z = me.walker_support.height.unwrap();
+        world.approach = Some((45., z - 0.75));
+        assert!(matches!(query(&nav, &coverage, &world, &me, goal()), Reply::Ready { .. }));
+        world.approach = Some((45., z - 0.751));
+        assert!(matches!(query(&nav, &coverage, &world, &me, goal()), Reply::NoRoute { .. }));
+        world.approach = Some((46., z));
+        assert!(matches!(query(&nav, &coverage, &world, &me, goal()), Reply::NoRoute { .. }));
     }
 }
 
