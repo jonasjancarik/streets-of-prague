@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R726 Announce live bus and tram boards, stops and cab actions on Windows (16 Dec 2026)
+
+Windows readers now receive the submitted compact or expanded board with live and scheduled rows, boarding action, passenger destination and next stop, PID choices, cab door and selected turn changes. The host excludes unrelated district and job rows and leaves inspection decisions to the fare reader. Waiting multipliers, travel speeds, approaching distances, boarding counts and fare timers do not restart speech.
+
+66 focused native checks and strict native lint passed. Both modes of transport still need live reader checks in both languages on the platform, on board and driving. No promotion or qualification change.
+
 ## R725 Expose visible gauges and radio changes to Windows readers (16 Dec 2026)
 
 The native window provider now exposes the current health and fire tank labels on demand from the HUD packet. One atomic percentage pair distinguishes hidden from empty without speaking every change. The visible radio row announces station, loading, failure and off against the car's identity, ignoring input shortcut changes. English and Czech follow the published labels.

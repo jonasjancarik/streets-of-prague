@@ -9721,6 +9721,7 @@ impl App {
         let page_sign=self.page_sign();
         let mut transit_card=None;
         let mut fare_card=None;
+        #[cfg(windows)] let mut spoken_ride=None;
         let radio_car=self.game.driving.then(||self.car_key());
         let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
         // Choosing a firm hides the street controls but still receives HUD taps.
@@ -10170,6 +10171,12 @@ impl App {
                 };
                 }
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
+                #[cfg(windows)]
+                if listening && (riding || driven.is_some()) && passenger_hud.decision.is_none(){
+                    spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Bus,driven.is_some());
+                } else if listening && passenger_hud.decision.is_none() {
+                    spoken_ride=native_live_panel::Ride::platform(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Bus);
+                }
                 let choices=choices.or_else(||native_transit_input::Choices::board(page_sign,rows));
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
@@ -10201,6 +10208,12 @@ impl App {
                 };
                 }
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
+                #[cfg(windows)]
+                if listening && (riding || driving) && passenger_hud.decision.is_none(){
+                    spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Tram,driving);
+                } else if listening && passenger_hud.decision.is_none() {
+                    spoken_ride=native_live_panel::Ride::platform(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Tram);
+                }
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
                 timetable_button=timetable.and_then(|board|board.published(&gpu.renderer,rows,passenger_hud.lang==sop_app::persistence::preferences::Lang::Cs));
                 if driving && let Some(offset)=rows.len().checked_sub(native_mission_hud::ROWS) {
@@ -10390,8 +10403,8 @@ impl App {
                 self.live_status.map(start_map,visible,&self.navigation_map,&gpu.renderer,self.pause_menu.status().language);
             } else if plain && self.photo.active() && !self.navigation_map.active() {
                 self.live_status.photo(&self.photo,visible);
-            } else if plain && !self.navigation_map.active() && (self.metro_trip.active() || fare_card.is_some()) {
-                self.live_status.transit(&self.metro_trip,fare_card,gpu.renderer.hud_lines().unwrap_or_default());
+            } else if plain && !self.navigation_map.active() && (self.metro_trip.active() || fare_card.is_some() || spoken_ride.is_some()) {
+                self.live_status.transit(&self.metro_trip,fare_card,spoken_ride,gpu.renderer.hud_lines().unwrap_or_default());
             } else if pointer_panel!=native_pointer::Panel::Taxi {
                 self.live_status.panel(pointer_panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());
             }

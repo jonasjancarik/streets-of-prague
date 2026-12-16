@@ -6,11 +6,56 @@ use crate::{
     native_pointer::Panel,
 };
 
+/// Only a complete submitted bus/tram picture can supply spoken controls.
+/// A leading district or job card must never be treated as a stop.
+#[derive(Clone, Copy)]
+pub(super) struct Ride {
+    first: usize,
+    seat: Seat,
+    driver: bool,
+    platform: bool,
+}
+impl Ride {
+    pub fn platform(visible: &[String], rows: &[String], seat: Seat) -> Option<Self> {
+        if !matches!(rows.len(), 4 | 12)
+            || !matches!(seat, Seat::Tram | Seat::Bus)
+            || !visible.ends_with(rows)
+        {
+            return None;
+        }
+        Some(Self {
+            first: visible.len() - rows.len(),
+            seat,
+            driver: false,
+            platform: true,
+        })
+    }
+
+    pub fn published(
+        visible: &[String],
+        rows: &[String],
+        seat: Seat,
+        driver: bool,
+    ) -> Option<Self> {
+        if rows.len() < 12 || !matches!(seat, Seat::Tram | Seat::Bus) || !visible.ends_with(rows) {
+            return None;
+        }
+        Some(Self {
+            first: visible.len() - rows.len(),
+            seat,
+            driver,
+            platform: false,
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Panel(Panel, bool),
     Metro(Phase),
     Fare(Seat, bool),
+    Ride(Seat, bool),
+    Platform(Seat, usize),
     Map(bool),
     Photo,
 }
@@ -101,6 +146,90 @@ impl Reader {
         lines[7] = row(footer);
         lines[8] = row(footer + 1);
         self.read(Owner::Metro(phase), &[], &lines)
+    }
+
+    pub fn ride(&mut self, ride: Ride, visible: &[String], card: Option<Card>) -> Option<&str> {
+        let Ride {
+            first,
+            seat,
+            driver,
+            platform,
+        } = ride;
+        if platform {
+            let rows = visible.get(first..)?;
+            if !matches!(rows.len(), 4 | 12) {
+                return None;
+            }
+            let mut lines = [""; 12];
+            for (slot, row) in lines.iter_mut().zip(rows) {
+                *slot = row;
+            }
+            let action = if seat == Seat::Bus { 1 } else { 2 };
+            // A wait multiplier changes every few frames. Only remove that
+            // suffix from the action slot, never a station or destination.
+            if let Some((label, _)) = lines[action].split_once(" · ")
+                && matches!(
+                    label,
+                    "WAITING FOR A BUS"
+                        | "WAITING FOR A TRAM"
+                        | "ČEKÁNÍ NA AUTOBUS"
+                        | "ČEKÁNÍ NA TRAMVAJ"
+                )
+            {
+                lines[action] = label;
+            }
+            return self.read(Owner::Platform(seat, rows.len()), &[], &lines[..rows.len()]);
+        }
+        let rows = visible.get(first..first + 12)?;
+        let tram = seat == Seat::Tram;
+        let mut lines = [""; 12];
+        let mut title = rows[0].split("   ");
+        lines[0] = title.next()?;
+        // The bus line follows the balance. Velocity, speed-up and fare
+        // countdowns are not focus changes.
+        if !tram && !driver {
+            lines[1] = title.nth(1).unwrap_or("");
+        }
+        lines[2] = &rows[1];
+        lines[3] = &rows[2];
+        if driver {
+            if tram {
+                lines[4] = rows[4..7]
+                    .iter()
+                    .find_map(|s| s.strip_prefix("> "))
+                    .unwrap_or("");
+                let stop = rows[7].as_str();
+                lines[7] = if stop.starts_with("NEXT STOP: ")
+                    || stop.starts_with("PŘÍŠTÍ ZASTÁVKA: ")
+                {
+                    stop.rsplit_once(", ").map_or(stop, |(name, _)| name)
+                } else {
+                    stop
+                };
+                lines[8] = rows[8].split("   ").next()?;
+            } else {
+                lines[4] = &rows[3];
+            }
+        } else {
+            if tram {
+                lines[4] = &rows[11];
+            } else {
+                lines[4] = &rows[9];
+            }
+            // Speak the next actual stop and any highlighted destination.
+            // User-authored stop names are never parsed as controls.
+            lines[5] = &rows[3];
+            lines[6] = rows[4..9]
+                .iter()
+                .find_map(|s| s.strip_prefix("> "))
+                .unwrap_or("");
+            if let Some(card) = card.filter(|c| c.seat == seat) {
+                lines[9..].copy_from_slice(&card.spoken(visible)?);
+            } else {
+                lines[9] = &rows[if tram { 9 } else { 10 }];
+            }
+        }
+        self.read(Owner::Ride(seat, driver), &[], &lines)
     }
 
     pub fn fare(&mut self, card: Card, rows: &[String]) -> Option<&str> {
@@ -370,6 +499,96 @@ mod tests {
             reader.metro(Phase::Ride, &train, 1),
             Some("Můstek. Příjezd: Staroměstská")
         );
+    }
+
+    #[test]
+    fn spoken_board_prioritizes_real_door_and_preserves_platform_names() {
+        for seat in [Seat::Bus, Seat::Tram] {
+            let mut reader = Reader::default();
+            let action = if seat == Seat::Bus { 1 } else { 2 };
+            let mut rows = vec![String::new(); 4];
+            rows[0] = "+ TIMETABLE   BUS   200 Kč".into();
+            rows[action] = "WAITING FOR A BUS · 2× SPEED".into();
+            rows[3 - action] = "Újezd · A".into();
+            rows[3] = "> 3  NOW Dvorce".into();
+            let board = Ride::platform(&rows, &rows, seat).unwrap();
+            let msg = reader.ride(board, &rows, None).unwrap();
+            assert!(
+                msg.contains("Újezd · A")
+                    && msg.contains("3  NOW Dvorce")
+                    && !msg.contains("SPEED")
+            );
+            rows[action] = "WAITING FOR A BUS · 9× SPEED".into();
+            assert!(reader.ride(board, &rows, None).is_none());
+            rows[action] = "E GET ON THE 3 TO Dvorce · B".into();
+            assert_eq!(reader.ride(board, &rows, None), Some(rows[action].as_str()));
+            rows.resize(12, String::new());
+            rows[11] = "SAT 09:00 Dvorce · SCHEDULED".into();
+            let full = Ride::platform(&rows, &rows, seat).unwrap();
+            assert!(reader.ride(full, &rows, None).unwrap().contains("09:00"));
+            assert!(Ride::platform(&rows, &rows[1..], seat).is_none());
+        }
+    }
+
+    #[test]
+    fn spoken_rides_follow_visible_actions_without_motion_noise() {
+        for seat in [Seat::Bus, Seat::Tram] {
+            let tram = seat == Seat::Tram;
+            let mut reader = Reader::default();
+            let mut rows = vec![String::new(); 12];
+            rows[0] = if tram {
+                "TRAM 22   90 Kč   5 KM/H"
+            } else {
+                "BUS   90 Kč   119   5 KM/H"
+            }
+            .into();
+            rows[1] = "SMĚR CENTRUM".into();
+            rows[2] = "E VYSTOUPIT   ZASTÁVKA Újezd".into();
+            rows[3] = "> Národní".into();
+            rows[5] = "> Karlovo náměstí".into();
+            let price = if tram { 9 } else { 10 };
+            rows[price] = "1 30 min 36 Kč".into();
+            rows[price + 1] = "3 24 h   zbývá 9 s".into();
+            let mut visible = vec!["> unrelated".to_string()];
+            visible.extend_from_slice(&rows);
+            assert!(Ride::published(&visible, &rows[..11], seat, false).is_none());
+            let ride = Ride::published(&visible, &rows, seat, false).unwrap();
+            let card = Card::from_rows(&visible, &rows, seat, false, 1);
+            let speech = reader.ride(ride, &visible, card).unwrap();
+            for label in [
+                "Újezd",
+                "Národní",
+                "Karlovo náměstí",
+                "3 24 h",
+                if tram { "22" } else { "119" },
+            ] {
+                assert!(speech.contains(label));
+            }
+            for noise in ["unrelated", "KM/H", "zbývá"] {
+                assert!(!speech.contains(noise));
+            }
+            visible[1] = visible[1].replace("5 KM/H", "18 KM/H   4× SPEED");
+            visible[price + 2] = "3 24 h   zbývá 8 s".into();
+            assert!(Ride::published(&visible, &rows, seat, false).is_none());
+            assert!(reader.ride(ride, &visible, card).is_none());
+            visible[6] = "> Anděl".into();
+            assert_eq!(reader.ride(ride, &visible, card), Some("Anděl"));
+            rows[1] = "OPEN DOORS".into();
+            rows[2] = "AT Újezd".into();
+            rows[4..].fill(String::new());
+            rows[7] = "PŘÍŠTÍ ZASTÁVKA: Praha, Smíchov, 30 M".into();
+            rows[8] = "DVEŘE OTEVŘENÉ   1 VYSTOUPILO".into();
+            rows[9] = "job".into();
+            let cab = Ride::published(&rows, &rows, seat, true).unwrap();
+            let speech = reader.ride(cab, &rows, None).unwrap();
+            assert!(speech.contains("OPEN DOORS") && !speech.contains("job"));
+            assert_eq!(speech.contains("Praha, Smíchov"), tram);
+            rows[7] = rows[7].replace("30 M", "13 M");
+            rows[8] = rows[8].replace("1 ", "3 ");
+            assert!(reader.ride(cab, &rows, None).is_none());
+            rows[4] = "> [LEFT]".into();
+            assert_eq!(reader.ride(cab, &rows, None), tram.then_some("[LEFT]"));
+        }
     }
 
     #[test]

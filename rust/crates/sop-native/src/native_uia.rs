@@ -324,11 +324,14 @@ impl Live {
         &mut self,
         metro: &crate::native_metro_trip::State,
         card: Option<crate::native_fares::Card>,
+        ride: Option<crate::native_live_panel::Ride>,
         visible: &[String],
     ) {
         let Some(link) = &self.link else { return };
         let message = if let Some((phase, rows, first)) = metro.published_trip(visible) {
             self.reader.metro(phase, rows, first)
+        } else if let Some(ride) = ride {
+            self.reader.ride(ride, visible, card)
         } else if let Some(card) = card {
             self.reader.fare(card, visible)
         } else {
