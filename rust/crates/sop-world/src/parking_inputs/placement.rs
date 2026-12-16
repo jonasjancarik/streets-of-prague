@@ -172,7 +172,22 @@ fn construct(slot: Slot, kind: Option<Kind>, random: &mut dyn FnMut() -> f64) ->
         pavement: None,
     })
 }
-fn on_carriageway(point: [f64; 2], edges: &[Arc<DriveEdge>]) -> bool {
+#[cfg(test)]
+#[path="carriageway_tests.rs"]
+mod carriageway_tests;
+
+// Source parking.ts asks a pure "any sample on any carriageway" question.
+// Reject a segment against the actual sample bounds once per car. Keep the
+// per-point box test too: a kerb can be narrower than the 0.5 m distance floor.
+fn on_carriageway(car: &Car, edges: &[Arc<DriveEdge>]) -> bool {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for p in car.world_samples() {
+        for i in 0..2 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
     for e in edges {
         let raw = e.raw();
         if raw.bridge || raw.tunnel {
@@ -184,19 +199,23 @@ fn on_carriageway(point: [f64; 2], edges: &[Arc<DriveEdge>]) -> bool {
         for pair in raw.pts.windows(2) {
             let a = pair[0];
             let b = pair[1];
-            if point[0] < a[0].min(b[0]) - reach
-                || point[0] > a[0].max(b[0]) + reach
-                || point[1] < a[1].min(b[1]) - reach
-                || point[1] > a[1].max(b[1]) + reach
-            {
-                continue;
-            }
-            let on_left =
-                (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]) > 0.;
-            if super::offers::segment_distance(point, a, b)
-                < (if on_left { left } else { right } - 0.8).max(0.5)
-            {
-                return true;
+            let x0 = a[0].min(b[0]) - reach;
+            let x1 = a[0].max(b[0]) + reach;
+            if hi[0] < x0 || lo[0] > x1 { continue; }
+            let y0 = a[1].min(b[1]) - reach;
+            let y1 = a[1].max(b[1]) + reach;
+            if hi[1] < y0 || lo[1] > y1 { continue; }
+            for point in car.world_samples() {
+                if point[0] < x0 || point[0] > x1 || point[1] < y0 || point[1] > y1 {
+                    continue;
+                }
+                let on_left =
+                    (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]) > 0.;
+                if super::offers::segment_distance(point, a, b)
+                    < (if on_left { left } else { right } - 0.8).max(0.5)
+                {
+                    return true;
+                }
             }
         }
     }
@@ -249,6 +268,10 @@ fn place(
     for obstacle in env.obstacles() {
         let dx = obstacle.x - car.x;
         let dy = obstacle.y - car.y;
+        // A rotated half box fits inside this L1 bound, with an extra
+        // metre to keep every near-boundary decision on the exact path.
+        let reach = hl + hw + obstacle.radius + 1.;
+        if dx.abs() > reach || dy.abs() > reach { continue; }
         let x = dx * c + dy * s;
         let y = -dx * s + dy * c;
         let d = hypot2((x.abs() - hl).max(0.), (y.abs() - hw).max(0.));
@@ -282,7 +305,7 @@ fn place(
     if cars.crowded(slot.point, if slot.bay { 2.4 } else { 4.8 }) || !env.posts_clear(car)? {
         return Ok(false);
     }
-    if slot.forward && car.world_samples().any(|p| on_carriageway(p, edges)) {
+    if slot.forward && on_carriageway(car, edges) {
         return Ok(false);
     }
     let (dx, dy) = (c / 2., s / 2.);

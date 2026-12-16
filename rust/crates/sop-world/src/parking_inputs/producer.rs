@@ -54,7 +54,14 @@ impl placement::Environment for Environment<'_> {
         self.home.height(p)
     }
     fn posts_clear(&mut self, car: &Car) -> Result<bool> {
-        Ok(!self.posts.iter().any(|&p| touches(car, p)))
+        let d = car.dimensions();
+        let bound = (d.length + d.width) / 2. + 2. * 0.15 + 1.;
+        Ok(!self.posts.iter().any(|&p| {
+            let reach = bound + p.radius;
+            (car.x - p.point[0]).abs() <= reach
+                && (car.y - p.point[1]).abs() <= reach
+                && touches(car, p)
+        }))
     }
     fn obstacles(&self) -> &[Shape] {
         self.obstacles

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R740 Batch parking carriageway tests over the actual car sample envelope (16 Dec 2026)
+
+A forward parking offer used to scan the entire adjacent road graph for each point of the same car. Visit segments once against actual sample bounds, retaining each exact asymmetric kerb, side, distance and level test. Conservative bounds also reject distant posts and obstacles before local transforms. No changes to candidate order or random draws.
+
+604 Újezd queries matched the former scalar order. Two world and 35 native checks passed, including 165 cars and 2,668 draws after the change. Native and shared web strict passed. A standalone optimized comparison on Prague 52_58, 195 edges and 307 pavement offers agreed on every result including 40 hits. Median of 12 paired passes 2.095 to 0.363 ms for the isolated carriageway check (.codex-attachments/r740b-paired.log). Integrated timings pending.
+
 ## R739 Reuse authenticated parking inputs across adjacent worker jobs (16 Dec 2026)
 
 R717 Auto had 31 R2 prefix retries before parked admission at tick 1260. Retain at most the preceding job's nine immutable parking metadata rows within a cohort, subject to spare Cache credit. Read each source again and require matching SHA-256, map, tile, cache and prepaid headroom. Move matching rows in current Source order. Retire on cancellation, pressure, required work, insufficient typed credit and cohort completion. Reuse an already decoded set on same-job constructor retry.
