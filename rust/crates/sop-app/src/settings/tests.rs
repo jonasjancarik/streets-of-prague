@@ -1094,3 +1094,26 @@ fn population_navigation_needs_no_sharpness_and_coexists_with_shadows(){
  p.input(Key::Right,both);assert_eq!(p.page(),Page::Materials);assert!(p.back());
  p.input(Key::Activate,both);assert_eq!(p.page(),Page::Shadows);
 }
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+fn detailed_models_follow_source_order_and_wait_for_publication() {
+    for lang in [Lang::En, Lang::Cs] {
+        let mut s=snap();
+        s.supports.manual_quality=true;
+        s.graphics.street_models=Some(0);
+        let mut p=Panel::default();
+        p.set_language(lang);
+        graphics_page(&mut p);
+        for k in [Key::Left,Key::Down,Key::Down] { p.input(k,s); }
+        assert_eq!(p.selected(),Row::StreetModels);
+        assert_eq!(p.input(Key::Left,s),Action::Consumed);
+        for i in [1,2,3,4,5,0] {
+            assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::StreetModels(i)));
+            s.graphics.street_models=Some(i);
+            assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));
+        }
+        s.graphics.ground_preparing=true;
+        assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+    }
+}

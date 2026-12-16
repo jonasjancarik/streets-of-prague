@@ -693,7 +693,7 @@ impl<S: Storage> Settings<S> {
                 every_frame:self.shadow_quality.sun_every_frame,lamp_size:self.shadow_quality.lamp_size,
                 lamp_level:self.shadow_quality.lamp_level,lamp_fixed:false},
             materials:material,
-            street_distance:g.effective().ok().and_then(|e|sop_app::persistence::graphics::view_distance_chip(e.view)),street_distance_ready:false,
+            street_distance:g.effective().ok().and_then(|e|sop_app::persistence::graphics::view_distance_chip(e.view)),street_distance_ready:false,street_models:None,
             samples:g.effective().ok().map(|e|e.samples),
             probe:g.effective().ok().map(|e|e.probe),
             people_simple:g.effective().ok().map(|e|e.people_simple),

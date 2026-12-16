@@ -665,3 +665,26 @@ fn actual_population_factors_preserve_opaque_source_members_and_constructor_inte
  let before=prefs.custom().unwrap().to_owned();let writes=saved.log.len();for hundredths in [1,26,1001,u16::MAX]{let edit=PopulationEdit{kind:PopulationKind::Crowd,hundredths};assert!(prefs.with_population(edit).is_err());assert_eq!(prefs.edit_population(edit,&mut saved),PersistenceOutcome::Failed);}assert_eq!(prefs.custom(),Some(before.as_str()));assert_eq!(saved.log.len(),writes);
  let opaque=GraphicsPrefs::load(&store(&[("graphics","high"),("graphicsCustom",r#"{"crowd":"future","future":{"keep":7}}"#)]));assert!(opaque.saved_crowd_at_start().is_err());assert_eq!(member(opaque.custom().unwrap(),"crowd"),r#""future""#);
 }
+
+#[test]
+fn street_model_candidates_preserve_custom_fields_and_commit_only_after_acceptance() {
+    let mut storage=store(&[("graphics","high"),("graphicsCustom",r#"{"street":"medium","view":700,"ground":1,"future":23}"#)]);
+    let mut prefs=GraphicsPrefs::load(&storage);
+    assert!(prefs.with_street_models(6).is_err());
+    for (chip,key) in STREETS.iter().enumerate() {
+        let prior=prefs.clone();
+        let candidate=prefs.with_street_models(chip as u8).unwrap();
+        let effective=candidate.effective().unwrap();
+        assert_eq!(effective.street,Street::from_source(key).unwrap());
+        assert_eq!(effective.street.model_chip(),Some(chip as u8));
+        assert_eq!(prefs.choice,prior.choice);
+        assert_eq!(prefs.custom(),prior.custom());
+        assert_eq!(prefs.accept_custom_candidate(candidate,&mut storage),PersistenceOutcome::Stored);
+        let loaded=GraphicsPrefs::load(&storage);
+        assert_eq!(loaded.effective().unwrap(),effective);
+        let json:serde_json::Value=serde_json::from_str(loaded.custom().unwrap()).unwrap();
+        assert_eq!(json["view"],700);
+        assert_eq!(json["ground"],1);
+        assert_eq!(json["future"],23);
+    }
+}

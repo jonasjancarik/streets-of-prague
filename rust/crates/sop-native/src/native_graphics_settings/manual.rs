@@ -14,7 +14,7 @@ use probe_anchor::ProbeAnchor;
 pub(super) struct State { pub(super) request:Option<Request>, shortcut:Option<Choice>, device_failed:bool }
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("ManualQuality").field("pending",&self.request.is_some()).finish()}}
 pub(super) struct Request {
-    prefs:GraphicsPrefs, inputs:Effective, previous:Option<Spacing>, clutter:bool,
+    prefs:GraphicsPrefs, write_custom:bool, inputs:Effective, previous:Option<Spacing>, clutter:bool,
     epoch:u32, generation:u64, pub(super) display:RetainedSourceDisplay,
     boundary:ManualBoundary, probe_anchor:Option<ProbeAnchor>,
     rollback:bool, cancel:bool, resume:bool, _cpu:TemporaryCpu,
@@ -173,6 +173,12 @@ impl App {
         }
     }
     pub(crate) fn graphics_manual_quality(&mut self,choice:Choice)->Option<Persistence>{
+        self.request_quality(choice,None)
+    }
+    pub(super) fn graphics_street_models(&mut self,chip:u8)->Option<Persistence>{
+        self.request_quality(Choice::Custom,Some(chip))
+    }
+    fn request_quality(&mut self,choice:Choice,models:Option<u8>)->Option<Persistence>{
         let candidate=(||->Result<Request>{
             ensure!(!self.manual_quality_pending()&&self.manual_quality_available(),"actual manual Quality owners are busy or unavailable");
             ensure!(choice!=Choice::Auto,"Source Auto performance stepping is not connected");
@@ -180,7 +186,11 @@ impl App {
             ensure!(self.r2_prefix.is_none(),"held Source contact prefix; accepted quality kept");
             let stream=self.streaming.as_ref().context("manual Quality Source Cache absent")?;
             let cpu=stream.cache.reserve_temporary_cpu(REQUEST_BYTES).context("complete manual Quality request CPU credit")?;
-            let prefs=self.audio_preferences.graphics().with_manual_choice(choice).map_err(anyhow::Error::msg)?;
+            let current=self.audio_preferences.graphics();
+            let prefs=match models {
+                Some(chip)=>current.with_street_models(chip),
+                None=>current.with_manual_choice(choice),
+            }.map_err(anyhow::Error::msg)?;
             let inputs=prefs.effective().map_err(anyhow::Error::msg)?;
             sop_app::ground_controls::from_effective(&inputs)?;
             self.preflight_probe_extent(inputs.probe)?;
@@ -193,7 +203,7 @@ impl App {
             self.preflight_manual_population(inputs)?;
             // Validate adapters/formats before any world descriptor changes.
             gpu.renderer.manual_quality_invoice(self.manual_quality_gpu_request(inputs)?)?;
-            Ok(Request{prefs,inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
+            Ok(Request{prefs,write_custom:models.is_some(),inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
                 boundary:ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},
                 probe_anchor,display,rollback:false,cancel:false,resume:false,_cpu:cpu})
         })();
@@ -209,7 +219,7 @@ impl App {
                         &&(!r.inputs.probe||self.car_probe_content_ready()))})();
                 match same{
                     Ok(true)=>{let crowd=self.preflight_manual_population(r.inputs).expect("same exclusive preflight boundary");
-                        return Some(self.publish_manual_quality_scalars(r.prefs,r.inputs,crowd));},
+                        return Some(self.publish_manual_quality_scalars(r.prefs,r.write_custom,r.inputs,crowd));},
                     Ok(false)=>{},Err(e)=>{self.graphics_settings.refuse(Row::Quality,&e);return None;}
                 }
                 let spacing=sop_app::ground_controls::from_effective(&r.inputs).expect("validated ground").spacing();
@@ -322,15 +332,15 @@ impl App {
         // All fallible preparation has completed; no await/RNG/roster changes
         // occur between resource publication, scalar commit and the Source key.
         let r=self.graphics_settings.manual.request.take().unwrap();
-        self.settings_receipt=Some(self.publish_manual_quality_scalars(r.prefs,inputs,crowd));
+        self.settings_receipt=Some(self.publish_manual_quality_scalars(r.prefs,r.write_custom,inputs,crowd));
         self.sync_view_distance();self.sync_car_probe_interest();
         self.street_lamps.input=None;
         Ok(true)
     }
-    pub(super) fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
+    pub(super) fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,write_custom:bool,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
         self.commit_quality_population(crowd,inputs.traffic);
         self.post.tier_glow=inputs.post;self.post.ao_level=inputs.ao;
-        let receipt=self.audio_preferences.set_manual_quality(prefs);
+        let receipt=self.audio_preferences.set_manual_quality(prefs,write_custom);
         self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();
         receipt
     }

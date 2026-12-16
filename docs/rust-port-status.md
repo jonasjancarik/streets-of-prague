@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R831 Expose all six Source close model budgets in native graphics settings (16 Dec 2026)
+
+The native Quality page now edits Custom.street independently of view distance and ground spacing. Bilingual selection includes Furthest with 48 avatars and 54 facade walls. Reuses the manual quality preparation, cancellation and recovery path. Writes the Custom object only on acceptance and retains opaque preferences. Native and wasm strict checks and native/app test compilation passed with inherited test warnings. Browser controls unchanged. Verify tier transitions, live draw budgets, overhead, cancellation, reload and device loss. Other Custom edits can still refuse when a previous Custom recipe needs multiple owners.
+
 ## R830 Apply street occupancy to pavement departures and person contact probes (16 Dec 2026)
 
 Connected both pavement-driver side probes and untracked person displacement checks to Source grid.at. Kept height-aware Walker checks, service clearance radius, fences, standing posts and real loose-car envelopes. Restored Source distance and addition order for departure comparisons. Native strict and test compilation passed with inherited test warnings. Revisit vehicle merges, responder corner projection, tram and funicular contact targets near bridges and enclosed ground.

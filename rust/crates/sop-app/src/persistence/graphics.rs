@@ -133,6 +133,10 @@ impl Street{
             .then_some(CloseFacades{walls:usize::from(self.walls),reach:self.wall_reach})
     }
 
+    pub fn model_chip(self) -> Option<u8> {
+        STREETS.iter().position(|key|Self::from_source(key)==Some(self)).map(|i|i as u8)
+    }
+
     pub fn from_source(key:&str)->Option<Self>{
         let (avatars,avatar_reach,car_reach,walls,wall_reach,castings,few_reach,tree_wood,vr_scale)=match key{
             "lowest"=>(2,8.,12.,0,0.,0.,1.,0.5,0.45),
@@ -645,6 +649,18 @@ impl GraphicsPrefs {
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
+    /// settings.ts Detailed models up close changes only Custom.street. In
+    /// particular the separate ground mesh and view distance remain intact.
+    pub fn with_street_models(&self, chip: u8) -> Result<Self, &'static str> {
+        let key = STREETS.get(usize::from(chip)).ok_or("Source street model chip")?;
+        let mut next = self.with_manual_choice(Choice::Custom)?;
+        let mut o = object(next.custom.as_deref().ok_or("Source Custom absent")?)
+            .ok_or("Source Custom object")?;
+        o.set("street", raw(&format!("\"{key}\""))).map_err(|_|"Source street preference")?;
+        next.custom = Some(o.encode());
+        next.refresh();
+        Ok(next)
+    }
     pub fn with_view_distance(&self,chip:u8)->Result<Self,&'static str>{
         let distance=VIEW_DISTANCE_CHIPS.get(usize::from(chip)).ok_or("Source street distance chip")?;
         let mut next=self.clone();next.custom_memory(CustomEdit::default());
@@ -652,7 +668,14 @@ impl GraphicsPrefs {
         o.set("view",raw(&distance.to_string())).expect("Source view key");next.custom=Some(o.encode());next.refresh();Ok(next)
     }
     pub fn edit_view_distance(&mut self,chip:u8,store:&mut impl Storage)->PersistenceOutcome{
-        let Ok(next)=self.with_view_distance(chip)else{return PersistenceOutcome::Failed;};let switched=self.choice!=Choice::Custom;*self=next;
+        let Ok(next)=self.with_view_distance(chip)else{return PersistenceOutcome::Failed;};
+        self.accept_custom_candidate(next,store)
+    }
+    /// Publish an already prepared setCustom candidate only after its consumers accept it.
+    pub fn accept_custom_candidate(&mut self, next:Self, store:&mut impl Storage)->PersistenceOutcome {
+        if next.choice!=Choice::Custom || next.custom.is_none() {return PersistenceOutcome::Failed;}
+        let switched=self.choice!=Choice::Custom;
+        *self=next;
         let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}

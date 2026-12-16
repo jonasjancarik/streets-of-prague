@@ -68,7 +68,7 @@ pub enum Row {
     // Graphics page, Source Display order.
     /// Source 'Graphics' (Auto/Ultra/.../Custom).
     Quality,
-    ManualQuality, StreamingMemory, QualityBack,
+    ManualQuality, StreamingMemory, StreetModels, QualityBack,
     /// Custom 'Glow round bright lights'.
     Glow,
     /// Custom 'AO (shade in corners and under cars)'.
@@ -103,6 +103,7 @@ pub const GRAPHICS_ORDER: [Row; 6] = [
     Row::MotionBlur,
 ];
 const SHADOW_ORDER:[Row;8]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::CarProbe,Row::ShadowBack];
+const MODEL_LABELS:[&str;6]=["Lowest","Low","Medium","High","Ultra","Furthest (demanding)"];
 const SUN_SIZES:[u32;5]=[512,1024,2048,4096,8192];
 const SUN_NAMES:[&str;5]=["Very coarse (512)","Coarse (1024)","Normal (2048)","Sharp (4096)","Sharpest (8192, demanding)"];
 const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
@@ -111,7 +112,7 @@ pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_s
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;9]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::Above,Row::MaterialBack];
 #[cfg(not(target_arch="wasm32"))]
-const QUALITY_ORDER:[Row;3]=[Row::ManualQuality,Row::StreamingMemory,Row::QualityBack];
+const QUALITY_ORDER:[Row;4]=[Row::ManualQuality,Row::StreamingMemory,Row::StreetModels,Row::QualityBack];
 #[cfg(target_arch="wasm32")]
 const QUALITY_ORDER:[Row;2]=[Row::ManualQuality,Row::QualityBack];
 pub(crate) const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
@@ -146,6 +147,8 @@ pub enum Edit {
     GroundFine(u8),
     #[cfg(not(target_arch="wasm32"))]
     StreamingMemory(u8),
+    #[cfg(not(target_arch="wasm32"))]
+    StreetModels(u8),
     StreetDistance(u8),
     Roof(crate::persistence::graphics::RoofEdit),
     Canopy(bool),
@@ -231,6 +234,7 @@ pub struct Graphics {
     pub streaming_memory:Option<u8>,
     pub street_distance:Option<u8>,
     pub street_distance_ready:bool,
+    pub street_models:Option<u8>,
     pub samples:Option<u32>,
     pub people_simple:Option<bool>,
     pub probe:Option<bool>,
@@ -273,7 +277,7 @@ impl Default for Graphics {
             materials:Default::default(),
             ground_preparing:false,
             filtering:Some(2),
-            streaming_memory:None,street_distance:None,street_distance_ready:false,
+            streaming_memory:None,street_distance:None,street_distance_ready:false,street_models:None,
             sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),probe:Some(false),probe_preparing:false,
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
@@ -540,7 +544,9 @@ impl Panel {
             Row::CanopyLeaves=>on_off(g.materials.canopy,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Canopy(on))),
             Row::RoofClutter=>on_off(g.materials.clutter,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(on)))),
             #[cfg(target_arch="wasm32")]
-            Row::StreamingMemory=>Action::Consumed,
+            Row::StreamingMemory|Row::StreetModels=>Action::Consumed,
+            #[cfg(not(target_arch="wasm32"))]
+            Row::StreetModels=>chip(usize::from(g.street_models.unwrap_or(4)),MODEL_LABELS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreetModels(i as u8))),
             #[cfg(not(target_arch="wasm32"))]
             Row::StreamingMemory=>chip(usize::from(g.streaming_memory.unwrap_or(0)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreamingMemory(i as u8))),
             Row::StreetDistance=>chip(usize::from(g.street_distance.unwrap_or(2)),VIEW_DISTANCE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreetDistance(i as u8))),
@@ -740,6 +746,7 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>) -> (&'static str, &'static s
         Row::Above=>("Street models from above",if g.materials.above{"When zoomed in (demanding)"}else{"Off"}),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
         Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
+        Row::StreetModels=>("Detailed models up close",g.street_models.and_then(|i|MODEL_LABELS.get(usize::from(i)).copied()).unwrap_or("Custom (kept)")),
         Row::StreamingMemory=>("Streaming memory",if g.choice==Choice::Custom {match g.streaming_memory{Some(1)=>"2 GiB",Some(2)=>"3 GiB",Some(3)=>"4 GiB",Some(4)=>"6 GiB",_=>"Auto"}}else{"Auto"}),
         Row::StreetDistance=>("View distance from the street",match g.street_distance{Some(0)=>"250 m",Some(1)=>"300 m",Some(2)=>"400 m",Some(3)=>"500 m",Some(4)=>"700 m (demanding)",Some(5)=>"1000 m (demanding)",_=>"Custom (kept)"}),
         Row::PopulationControls=>("People and moving cars","ENTER"),
@@ -813,6 +820,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
+        Row::StreetModels=>s.graphics.street_models.is_some()&&s.supports.manual_quality&&!s.graphics.ground_preparing,
         Row::ManualQuality=>s.supports.manual_quality&&!s.graphics.ground_preparing,
         Row::StreamingMemory=>s.graphics.choice==Choice::Custom&&s.graphics.streaming_memory.is_some()&&!s.graphics.ground_preparing,
         Row::QualityBack=>true,
@@ -865,8 +873,9 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Tunnels=>"NOT AVAILABLE IN THIS GAME YET",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
         Row::Quality if s.supports.manual_quality=>"LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES",
-        Row::ManualQuality if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
-        Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::ManualQuality|Row::StreetModels if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
+        Row::ManualQuality|Row::StreetModels if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::StreetModels=>custom,
         Row::ManualQuality if s.supports.automatic_quality=>"AUTO USES ACTUAL FRAMES - TEXTURES NEXT START",
         Row::ManualQuality=>"MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING",
         Row::StreamingMemory if g.choice!=Choice::Custom=>"SELECT CUSTOM TO LIMIT STREAMING MEMORY",
@@ -1030,6 +1039,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Auto (medium)" => "Auto (střední)",
         "Auto (low)" => "Auto (nízká)",
         "Auto (lowest)" => "Auto (nejnižší)",
+        "Detailed models up close" => "Podrobné modely zblízka",
+        "Furthest (demanding)" => "Nejdál (náročné)",
         "Ultra" => "Nejvyšší",
         "High" => "Vysoká",
         "Medium" => "Střední",
