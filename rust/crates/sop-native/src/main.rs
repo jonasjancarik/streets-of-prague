@@ -1536,10 +1536,9 @@ impl App {
         use native_game_hud::FootPrompt as Prompt;
         use native_player_vehicle::{BagAction, InteractionChoice};
         let game=&self.game;
-        if game.driving || game.paused || game.boarding.active() || game.walker.flight.is_some()
+        if !self.transit_on_foot() || game.paused || game.boarding.active() || game.walker.flight.is_some()
             || self.progress.health.dead() || self.recovery.state.frozen>0. || self.city_continuation.is_some()
-            || self.player_air.active() || self.metro_trip.active() || self.tram_service.active()
-            || self.bus_service.active() || self.ferries.active() || self.boats.active() || self.funicular.active()
+            || self.player_air.pending() || self.metro_trip.active() || self.police.active()
             || self.cycle_take.active() || self.traffic_take.active() || self.police.pending_take.is_some() {
             return None;
         }
@@ -9723,6 +9722,7 @@ impl App {
             None // Source gives the parcel handoff priority over vehicle or bag offers.
         }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
+        let street_foot=render_life_size && self.transit_on_foot() && !self.metro_trip.active();
         let touch_overlay=self.touch_overlay();
         let transport_buttons=self.touch_transport(touch_overlay);
         let touch_foot=touch_overlay.is_some() && self.transit_on_foot();
@@ -9850,10 +9850,8 @@ impl App {
             #[cfg(windows)]
             if let Some(frame)=&mut live {frame.stars=stars;}
             feedback.blink_dim=self.game_hud.wanted(stars,seen,self.launched.elapsed());
-            let street_foot=render_life_size && !g.driving && !self.player_air.active()
-                && !self.tram_service.active() && !self.metro_trip.active() && !self.bus_service.active()
-                && !self.taxi.riding() && !self.boats.active() && !self.funicular.active() && !self.ferries.active();
-            if !street_foot {
+            // index.html hides #tally on the street and on all touch layouts.
+            if !street_foot && !self.street_touch.enabled() {
                 feedback.tally=[self.wrecked,self.police.arrest.as_ref().map_or(0,|a|a.busted),self.recovery.wasted];
             }
             #[cfg(windows)]
@@ -10041,15 +10039,12 @@ impl App {
         );
         let boat_near=nearby==Some(native_interaction::Offer::Boat);
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
-        transport_buttons.attach(&mut touch_buttons,board.is_some(),touch_foot);
+        transport_buttons.foot_action(boarding,touch_bus,foot_prompt,boat_near)
+            .attach(&mut touch_buttons,board.is_some(),touch_foot);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
             && !air.wrecked && sop_core::helicopter::surface(&world,air.point,air.z)
                 .is_ok_and(|under|air.z-under.height>=2.) {
             touch_buttons.action=Some(sop_render::street_touch::Action::BailOut);
-        }
-        if touch_foot && boarding && !handoff {
-            if touch_bus {touch_buttons.action=Some(sop_render::street_touch::Action::Ride);}
-            else if boat_near {touch_buttons.action=Some(sop_render::street_touch::Action::Enter);}
         }
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         self.mission_portraits.dialogue=None;

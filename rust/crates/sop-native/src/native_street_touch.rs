@@ -376,6 +376,20 @@ pub(super) struct Transport {
     coming: bool,
 }
 impl Transport {
+    // Resolve competing offers in enterOrExit order. A waiting taxi already
+    // owns Enter, while an open ferry or cabin supplied Ride. Only a street
+    // surface can have a boardable bus, aircraft or boat here.
+    pub(super) fn foot_action(mut self, boarding: bool, bus: bool,
+        prompt: Option<crate::native_game_hud::FootPrompt>, boat: bool) -> Self {
+        if boarding {
+            if bus {
+                self.primary = Some(Action::Ride);
+            } else if boat || matches!(prompt, Some(crate::native_game_hud::FootPrompt::Helicopter)) {
+                self.primary = Some(Action::Enter);
+            }
+        }
+        self
+    }
     pub(super) fn attach(self, b: &mut Buttons, board: bool, foot: bool) {
         b.limit_kmh = self.limit_kmh;
         if !matches!(b.action, Some(Action::TakeParcel | Action::Deliver)) {
@@ -1043,6 +1057,27 @@ mod tests {
         s.reset_vehicle();
         s.published = Some(same);
         assert!(!s.merge(Default::default(), 0., 0.).run);
+    }
+    #[test]
+    fn competing_street_offers_match_the_single_interact_action() {
+        use crate::native_game_hud::FootPrompt::{Helicopter, Cycle};
+        let street = ready(Seat::Street, 1.).published;
+        for (primary,bus,prompt,boat,expected) in [
+            (Action::Ride,false,Helicopter,false,Action::Enter),
+            (Action::Enter,true,Helicopter,false,Action::Ride),
+            (Action::Ride,false,Cycle,true,Action::Enter),
+            (Action::Ride,false,Cycle,false,Action::Ride),
+            (Action::Enter,false,Cycle,false,Action::Enter),
+        ] {
+            for parcel in [None,Some(Handoff::TakeParcel)] {
+                let mut b=buttons(street,Some(prompt),parcel,bus,true,None);
+                Transport{primary:Some(primary),..Default::default()}
+                    .foot_action(true,bus,Some(prompt),boat).attach(&mut b,false,true);
+                assert_eq!(b.action,Some(if parcel.is_some(){Action::TakeParcel}else{expected}));
+            }
+        }
+        let rider=Transport{primary:Some(Action::GetOff),..Default::default()};
+        assert_eq!(rider.foot_action(false,true,Some(Helicopter),true).primary,Some(Action::GetOff));
     }
     #[test]
     fn only_a_boardable_door_replaces_the_actual_foot_action() {

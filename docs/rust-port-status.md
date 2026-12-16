@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R743 Resolve competing touch offers through the live walking seat (16 Dec 2026)
+
+The foot prompt uses the shared pedestrian predicate including taxi passengers. Arrest and pending aircraft transitions suppress street offers. In touch mode a bus door outranks a waiting taxi, and a nearby aircraft or pedal boat keeps Enter over a ferry or cabin. Parcel exchange still wins. The tally follows the Source touch stylesheet.
+
+42 focused host checks and native strict passed. Live overlapping vehicles and touch layout checks remain open.
+
 ## R742 Continue held parking construction on worker completion (16 Dec 2026)
 
 During a retained R2 tick the next paid live parking recipe can start at the preceding worker join. Both paths use the same signal, wire, platform, terrain and loan checks. Only the ordinary simulation poll can publish the registry or consume departure randomness. Required Worlds, pressure and stale claims retain priority.
