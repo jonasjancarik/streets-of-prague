@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R811 Preserve oversized unreadable Windows saves on linkless volumes (16 Dec 2026)
+
+Integrated a separate 64 MiB streamed recovery ceiling for the default Windows profile on filesystems reporting unsupported hard links. Save decoding remains capped at 16 MiB. Explicit smaller stores retain their own limits. Reject reparse points on the opened handle. A failed or larger copy blocks replacement. Added an oversized opaque recovery regression. App test code and strict native checks passed. Linkless media, failure and retry behavior remain unverified.
+
 ## R810 Sample Darwin memory and active Metal device budgets (16 Dec 2026)
 
 Connected Mach page counters, hardware memory size, Metal working-set recommendation and allocated bytes at device binding and pressure refresh. Unified adapters share the RAM pool. Reused four existing locked Apple dependencies with no version change. Native and renderer test code plus strict native and Wasm checks passed on Windows. The Apple API path is statically reviewed only. Verify target compilation, pressure behavior, device recovery and notices for Apple distribution. Previous Windows budgets unchanged.

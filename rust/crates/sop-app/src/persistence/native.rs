@@ -8,6 +8,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 pub const MAX_STORED_BYTES: usize = 16 * 1024 * 1024;
+// An unsupported slot may be larger than any valid decoded game. Limit
+// synchronous recovery I/O independently from the decoder and JSON buffers.
+// Oversized sparse or runaway files must still fail before copying.
+#[cfg(windows)]
+const MAX_OPAQUE_COPY: u64 = 64 * 1024 * 1024;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 enum Publication {
@@ -109,10 +114,15 @@ fn publish_move(source: &Path, destination: &Path, mode: Publication) -> io::Res
 pub struct FileStorage {
     root: PathBuf,
     max_bytes: usize,
+    #[cfg(windows)]
+    recovery_limit: u64,
 }
 impl FileStorage {
     pub fn open(root: impl AsRef<Path>) -> io::Result<Self> {
-        Self::open_with_limit(root, MAX_STORED_BYTES)
+        let store = Self::open_with_limit(root, MAX_STORED_BYTES)?;
+        #[cfg(windows)]
+        let store = Self { recovery_limit: MAX_OPAQUE_COPY, ..store };
+        Ok(store)
     }
     pub fn open_with_limit(root: impl AsRef<Path>, max_bytes: usize) -> io::Result<Self> {
         if max_bytes == 0 || max_bytes == usize::MAX {
@@ -129,28 +139,36 @@ impl FileStorage {
                 "save location is not a directory",
             ));
         }
-        Ok(Self { root, max_bytes })
+        Ok(Self {
+            root, max_bytes,
+            // Explicit limits also constrain recovery for small stores.
+            #[cfg(windows)]
+            recovery_limit: max_bytes.min(MAX_STORED_BYTES) as u64,
+        })
     }
     pub fn root(&self) -> &Path {
         &self.root
     }
     #[cfg(windows)]
     fn recover_without_links(&self, source: &Path, recovery: &Path) -> io::Result<()> {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
 
         // A filesystem without links can still preserve a bounded opaque file.
         // Keep the source exclusively readable until the copy is durable.
         let mut original = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(source)?;
         let metadata = original.metadata()?;
-        if !metadata.is_file() {
+        if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let len = metadata.len();
-        if len > self.max_bytes.min(MAX_STORED_BYTES) as u64 {
+        if len > self.recovery_limit {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         let staged = Staged::write(recovery, |file| {
@@ -651,6 +669,34 @@ mod tests {
         for file in [first, winner, recovery] {
             fs::remove_file(file)?;
         }
+        fs::remove_dir(dir)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn opaque_recovery_does_not_expand_game_decode_limits() -> io::Result<()> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests")
+            .join(format!("opaque-{}-{}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(dir.parent().unwrap())?;
+        fs::create_dir(&dir)?;
+        let store = FileStorage::open(&dir)?;
+        let source = store.path("save:auto");
+        let mut original = File::create_new(&source)?;
+        let len = MAX_STORED_BYTES as u64 + 1;
+        original.set_len(len)?;
+        original.write_all(b"\xffopaque")?;
+        drop(original);
+        assert_eq!(store.get_item("save:auto").unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        let backup = store.recover_unreadable("save:auto", |from,to|
+            store.recover_without_links(from,to))?.unwrap();
+        assert_eq!(fs::metadata(&backup)?.len(), len);
+        let mut prefix = [0; 7];
+        File::open(&backup)?.read_exact(&mut prefix)?;
+        assert_eq!(&prefix, b"\xffopaque");
+        assert_eq!(fs::metadata(&source)?.len(), len);
+        fs::remove_file(backup)?;
+        fs::remove_file(source)?;
         fs::remove_dir(dir)
     }
 
