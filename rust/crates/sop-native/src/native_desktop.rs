@@ -45,7 +45,35 @@ pub(super) fn phone_key(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SearchKey {
+    Text,
+    Paste,
+    Ignore,
+}
+
 impl Desktop {
+    // main.ts KeyV leaves OS shortcuts alone. Apply only to physical
+    // keyboard presses, never a pointer or controller camera action.
+    fn modified_view(&self, key: PhysicalKey) -> bool {
+        key == PhysicalKey::Code(KeyCode::KeyV)
+            && (self.modifiers.control_key() || self.modifiers.super_key() || self.modifiers.alt_key())
+    }
+
+    pub(super) fn search_key(&self, key: KeyCode, repeat: bool) -> SearchKey {
+        let m = self.modifiers;
+        // AltGr can arrive as Ctrl+Alt. On a Czech keyboard AltGr+V
+        // types @. It must never ask the OS for clipboard contents.
+        if !m.super_key() && (m.alt_key() || !m.control_key()) {
+            SearchKey::Text
+        } else if key == KeyCode::KeyV && !repeat && !m.alt_key()
+            && (!m.super_key() || cfg!(target_os = "macos") && !m.control_key())
+        {
+            SearchKey::Paste
+        } else {
+            SearchKey::Ignore
+        }
+    }
     pub(super) fn shift_held(&self) -> bool { self.modifiers.shift_key() }
     fn release_keyboard(&mut self) {
         self.modifiers = ModifiersState::empty();
@@ -284,6 +312,9 @@ impl App {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
+                if !self.navigation_map.search_active() && self.desktop.modified_view(event.physical_key) {
+                    return true;
+                }
                 if self.desktop.grabbed && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
                 {
                     self.release_look();
@@ -338,6 +369,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_and_altgr_never_change_camera_or_replay_clipboard() {
+        use ModifiersState as M;
+        let mut d = Desktop::default();
+        for (mods, action, blocked) in [
+            (M::empty(), SearchKey::Text, false),
+            (M::SHIFT, SearchKey::Text, false),
+            (M::CONTROL, SearchKey::Paste, true),
+            (M::CONTROL | M::SHIFT, SearchKey::Paste, true),
+            (M::CONTROL | M::ALT, SearchKey::Text, true),
+            (M::ALT, SearchKey::Text, true),
+            (M::SUPER, if cfg!(target_os = "macos") { SearchKey::Paste } else { SearchKey::Ignore }, true),
+            (M::SUPER | M::ALT, SearchKey::Ignore, true),
+        ] {
+            d.modifiers = mods;
+            assert_eq!(d.modified_view(PhysicalKey::Code(KeyCode::KeyV)), blocked);
+            assert!(!d.modified_view(PhysicalKey::Code(KeyCode::KeyW)));
+            assert_eq!(d.search_key(KeyCode::KeyV, false), action);
+            assert_ne!(d.search_key(KeyCode::KeyV, true), SearchKey::Paste);
+            assert_ne!(d.search_key(KeyCode::KeyC, false), SearchKey::Paste);
+        }
+        d.release_keyboard();
+        assert_eq!(d.search_key(KeyCode::KeyV, false), SearchKey::Text);
+    }
 
     #[test]
     fn bumper_pressed_during_phone_waits_for_a_new_gameplay_press() {

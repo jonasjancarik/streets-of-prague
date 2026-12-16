@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R768 Separate desktop paste, AltGr text and camera shortcuts (16 Dec 2026)
+
+Desktop search now uses the current window modifiers even when held across map entry. Ctrl+Alt text no longer requests clipboard contents. Ctrl, Alt or Super with V cannot switch the camera from the keyboard. Shift+V, unmodified V, pointer and controller routing remain independent. Native and shared strict checks plus 32 desktop, search, gamepad and satnav tests passed. Real keyboard layouts remain to check.
+
 ## R767 Resume walking directions across live navigation updates (16 Dec 2026)
 
 Native satnav now advances one Source walkingSearch slice per update. A pending replacement retains the previous line, initial origin and job endpoint while the pin follows the job. Arrival, mode, graph or picked target changes release the paid search. The diagnostic query still drains the same engine. Deterministic yields matched the full reply and released both graph budgets, including cancellation, replacement and missing ground. Live frame cost and the earlier obstructed walk remain unverified.

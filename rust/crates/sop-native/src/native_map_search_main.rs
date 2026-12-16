@@ -237,19 +237,11 @@ impl App {
         match event {
             WindowEvent::Focused(false) => {
                 if let Some(search) = self.navigation_map.search_mut() {
-                    search.set_control(false);
                     let _ = search.preedit("");
                 }
                 false
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.navigation_map
-                    .search_mut()
-                    .unwrap()
-                    .set_control(modifiers.state().control_key()
-                        || (cfg!(target_os="macos") && modifiers.state().super_key()));
-                true
-            }
+            WindowEvent::ModifiersChanged(_) => true, // already recorded by desktop_event
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 if let Err(error) = self.navigation_map.search_mut().unwrap().preedit(text) {
                     tracing::debug!(%error,"search composition refused");
@@ -295,14 +287,14 @@ impl App {
                     ) {
                         return self.map_search_key(key, event.state, event.repeat, false);
                     }
-                    if event.state == ElementState::Pressed
-                        && !self.navigation_map.search().unwrap().composing()
-                    {
-                        if self.navigation_map.search().unwrap().control() {
-                            if key == KeyCode::KeyV && !event.repeat {
-                                self.begin_map_paste();
-                            }
-                        } else if let Some(text) = event.text.as_deref().filter(|s| {
+                    if event.state == ElementState::Pressed {
+                        use crate::native_desktop::SearchKey;
+                        match self.desktop.search_key(key, event.repeat) {
+                            SearchKey::Paste => { self.begin_map_paste(); return true; }
+                            SearchKey::Ignore => return true,
+                            SearchKey::Text => {}
+                        }
+                        if let Some(text) = event.text.as_deref().filter(|s| {
                             s.len() <= native_map_search::QUERY_LIMIT
                                 && !s.chars().any(char::is_control)
                         }) && let Err(error) = self.map_search_action(Input::Text {

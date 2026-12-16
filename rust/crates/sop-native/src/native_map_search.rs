@@ -79,7 +79,6 @@ pub struct State {
     preedit: String,
     composing: bool,
     paste: Weak<std::sync::atomic::AtomicBool>,
-    control: bool,
     endpoint: Option<Box<str>>,
     names: Option<Names>,
     names_pending: Option<Pending>,
@@ -151,12 +150,6 @@ impl State {
             .context("map search input revision exhausted")?;
         Ok(())
     }
-    pub fn control(&self) -> bool {
-        self.control
-    }
-    pub fn set_control(&mut self, control: bool) {
-        self.control = control;
-    }
     pub fn memory_wait(&mut self) {
         self.note = Some("memory");
     }
@@ -224,13 +217,11 @@ impl State {
         self.selected = None;
         self.preedit.clear();
         self.composing = false;
-        self.control = false;
         self.local();
         Ok(())
     }
     pub fn close(&mut self) {
         self.active = false;
-        self.control = false;
         self.composing = false;
         self.preedit.clear();
         self.cancel();
