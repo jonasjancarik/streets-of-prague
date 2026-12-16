@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R802 Fit the street HUD to visible content and distinguish driving speed (16 Dec 2026)
+
+Native street and combined job panels now fit the visible rows with Source paper, edge, clock, wallet and contrasting speed digits. Empty or relocated prompts expose the street. The host marks only the street suffix and retains existing radio, route, spoken and mission rows. Heading fallback, Czech and English, controller and action layouts passed 40 renderer and 60 native tests plus strict native and shared Wasm. Overhead and Eye production inspection remains open.
+
 ## R801 Fit bilingual feedback labels and compact street controls (16 Dec 2026)
 
 Street controls now show FEEDBACK or PŘIPOMÍNKY on desktop and larger touch screens. A phone-sized touch screen uses the Source bubble. Narrow space falls back to four icons and then two rows, subject to HUD and touch clearance and existing vertex capacity. Pointer and UIA follow the fitted geometry. Layout or language changes cancel an armed press. Live checks at both camera heights are pending.

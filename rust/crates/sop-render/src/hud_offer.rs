@@ -112,6 +112,7 @@ pub enum JobTone {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Marks {
+    pub(super) street_rows: u8,
     late: u32,
     warning: u32,
     good: u32,
@@ -159,6 +160,9 @@ impl Marks {
 }
 
 impl State {
+    pub(crate) fn stage_street(&mut self, rows: usize) {
+        self.next_marks.street_rows = if rows <= super::MAX_ROWS { rows as u8 } else { 0 };
+    }
     pub(crate) fn stage_job(
         &mut self,
         tone: JobTone,

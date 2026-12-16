@@ -9,6 +9,8 @@ mod district;
 mod start;
 #[path="hud_feedback.rs"]
 mod feedback;
+#[path="hud_street.rs"]
+mod street;
 #[cfg(not(target_arch="wasm32"))]
 #[path="hud_touch.rs"]
 pub mod touch;
@@ -419,7 +421,12 @@ fn build(
     // A boarding or station prompt now lives at the bottom. Measure only
     // the glyphs still drawn at the top, leaving the view behind the old
     // label clear. Row origins and the navigation/radio hit grid stay fixed.
-    if (transit || action.is_some()) && !lines.is_empty()
+    let street = street::Panel::fit(lines, marks.street_rows, expected);
+    if let Some(panel) = &street {
+        let before = out.len();
+        panel.paint(out, (width, height), lines, action.map(|(i, n, _, _)| (i, n)));
+        expected = expected - 6 + out.len() - before;
+    } else if (transit || action.is_some()) && !lines.is_empty()
         && expected + 6 * (lines.len() - 1) <= MAX_VERTICES
     {
         expected -= 6;
@@ -447,10 +454,13 @@ fn build(
         quad(ORIGIN, ORIGIN, (plan.columns as f32 * 6. + 4.) * scale,
             (lines.len() as f32 * 10. + 3.) * scale, colour);
     }
+    let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
     for (row, line) in lines.iter().enumerate() {
         for (col, ch) in line.as_ref().chars().enumerate() {
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
                 [108. / 255., 196. / 255., 1.]
+            } else if let Some(panel) = &street && row == panel.status {
+                panel.ink(col)
             } else {
                 marks.colour(lines.len()-1-row, col)
             };

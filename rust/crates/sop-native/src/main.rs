@@ -10464,16 +10464,19 @@ impl App {
                 } else {
                     gpu.renderer.stage_foot_action(rows.len(), action);
                 }
+                gpu.renderer.stage_street_status(rows.len());
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
                 } else {
                     gpu.renderer.stage_foot_action(0, None);
+                    gpu.renderer.stage_street_status(0);
                     if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,false,0);}
                     if parcel {gpu.renderer.stage_row_action(1, &card[6]);}
                     gpu.renderer.gameplay_hud(heading,card,gpu.config.width,gpu.config.height);
                     job_card=native_pointer::JobCard::published(&gpu.renderer,card,0,card_id);
                 }
             } else {
+                gpu.renderer.stage_street_status(rows.len());
                 if let Some(line) = door {
                     // A long tram can still be within reach between timetable
                     // samples. Keep wallet, navigation and save feedback live.
@@ -10481,6 +10484,7 @@ impl App {
                     let card = std::slice::from_ref(&self.boarding_hint);
                     if gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height).is_none() {
                         gpu.renderer.stage_foot_action(0, None);
+                        gpu.renderer.stage_street_status(rows.len());
                         gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
                     }
                 } else {
