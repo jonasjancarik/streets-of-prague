@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R816 Borrow prepaid country generation scratch from resident budgets (16 Dec 2026)
+
+Integrated elastic scratch for streamed terrain, R1 replacement, wires, parking, navigation metadata and country names. A 32 MiB starting envelope can use up to 128 MiB with an independent debit from available cache or graph capacity. Cold seed uses at most one third of the existing maximum worker before geometry. Archive, geometry and output safety limits remain. Test code covers exhaustion and refunds. Recheck dense generation, memory pressure and cancellation in stabilization.
+
 ## R815 Stream dated Protomaps countryside through the native generator (16 Dec 2026)
 
 Implemented and integrated the explicit development feed from data.ts, including dated catalogue selection, strong object identity across ranged reads and rebinding, bounded session caching, archive-derived coverage and coordinate parsing. Regional pinned checks remain independent. Native and shared type checks passed. Verify upstream availability, validator drift, attribution, generated travel and device recovery separately. No updated gameplay evidence.

@@ -115,7 +115,7 @@ impl<S: Inputs> Generator<S> {
         limit: usize,
     ) -> Result<Self> {
         ensure!(
-            (4 * 1024 * 1024..=super::memory::WORKING_BYTES).contains(&limit),
+            (4 * 1024 * 1024..=super::memory::MAX_WORKING_BYTES).contains(&limit),
             "country actual borrowed generation allowance"
         );
         ensure!(

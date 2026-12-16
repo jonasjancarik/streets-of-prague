@@ -25,7 +25,7 @@ pub async fn load_seed(
     if data.inner.dynamic_country().is_some(){
         let home=sop_world::streaming::Coverage::new(&index).at(at).ok_or_else(||anyhow::anyhow!("initial position outside actual country domain"))?;
         // This is the existing one-home cold Source worker recipe, before
-        // Streaming/actors exist; its32MiB generation phase is not a new pool.
+        // Streaming/actors exist; generation borrows up to one third before geometry starts.
         let scope=data.inner.scoped_country(index.clone(),home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
         let bounded=CountryCapped{scope:&scope,trace:&data.trace};
         return sop_app::mvp::load_streamed_from_index(index,&bounded,assets,at,facades,true,requested,standing,shell,ground_work).await;

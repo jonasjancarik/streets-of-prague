@@ -290,7 +290,7 @@ impl Work {
             Err(e) => ResultKind::Failed(self.failure(e)),
         }
     }
-    async fn read_inner(&mut self) -> Result<()> {
+    async fn read_inner(&mut self, scratch: Option<&TemporaryCpu>) -> Result<()> {
         ensure!(!self.cancelled(), "parking Source job cancelled");
         let dynamic = self.source.dynamic_country().is_some()
             && self.source.needs_country_worker(self.key.tile);
@@ -302,7 +302,7 @@ impl Work {
                 self.key.tile,
                 self.cancel.clone(),
                 crate::assets::dynamic_country::Credit::Worker(self.permit.as_ref()),
-            )?)
+            )?.with_scratch(scratch)?)
         } else {
             None
         };
@@ -325,8 +325,11 @@ impl Work {
         drop(scoped);
         Ok(())
     }
-    pub async fn read(mut self) -> Result<Self, Failure> {
-        match self.read_inner().await {
+    pub fn country_scratch<T>(&self, cache: &sop_world::streaming::Cache<T>) -> Option<TemporaryCpu> {
+        self.source.country_scratch(cache, self.key.tile)
+    }
+    pub async fn read(mut self, scratch: Option<TemporaryCpu>) -> Result<Self, Failure> {
+        match self.read_inner(scratch.as_ref()).await {
             Ok(()) => Ok(self),
             Err(error) => Err(self.failure(error)),
         }

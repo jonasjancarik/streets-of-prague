@@ -7,7 +7,12 @@ use super::{
 };
 use serde_json::Value;
 use std::mem::size_of;
+/// Baseline generation phase included in the existing worker invoice.
 pub const WORKING_BYTES: usize = 32 * 1024 * 1024;
+/// Additional scratch requires its own live loan. Does not change archive,
+/// topology, vertex, decompression or encoded publication limits.
+pub const MAX_WORKING_BYTES: usize = 128 * 1024 * 1024;
+pub const EXTRA_BYTES: usize = MAX_WORKING_BYTES - WORKING_BYTES;
 pub fn polygon(p: &Vec<Vec<[f64; 2]>>) -> usize {
     p.iter().map(|r| r.capacity() * 16).sum::<usize>() + p.capacity() * size_of::<Vec<[f64; 2]>>()
 }

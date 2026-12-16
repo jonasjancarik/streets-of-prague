@@ -283,7 +283,7 @@ impl Streaming {
     pub fn country_place(&self,p:[f64;2])->Option<&str>{self.country_places.at(p)}
     pub fn complete_country_places(&mut self,done:crate::native_country_places::Finished){self.country_places.complete(done,&self.index);}
     pub fn countryside_status(&self)->serde_json::Value{
-        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"daily":c.dynamic_source().and_then(|d|d.daily.as_ref()).map(|b|serde_json::json!({"build":b.key(),"attribution":b.attribution()})),"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"places":self.country_places.status(),"built_up":self.built_up.status(self.navigation.revision())}))
+        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"daily":c.dynamic_source().and_then(|d|d.daily.as_ref()).map(|b|serde_json::json!({"build":b.key(),"attribution":b.attribution()})),"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size(),"dynamic":c.dynamic_source().is_some(),"generation_phase_bytes":sop_world::countryside::memory::WORKING_BYTES,"generation_max_with_loan":sop_world::countryside::memory::MAX_WORKING_BYTES,"places":self.country_places.status(),"built_up":self.built_up.status(self.navigation.revision())}))
     }
     fn poles_cpu_wait(&self)->bool{
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
@@ -1153,14 +1153,17 @@ impl Streaming {
             let staged=if !cold && !capture && !warm && retry_permit.is_none(){
                 permit.as_ref().and_then(|loan|self.donors.take(ticket.tile,ground_work,&index,loan))
             }else{None};
+            let scratch = if source_worker && staged.is_none() {
+                source.inner.country_scratch(&self.cache, ticket.tile)
+            } else { None };
             let prior=previous.take();
             let job=runtime.spawn(async move {
                 let build=|capture:bool|{
                     let facades=facades.clone();let index=index.clone();let sources=sources.clone();
                     let catalogue=catalogue.clone();let cancel=cancel.clone();let source=source.clone();
-                    let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;
+                    let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;let scratch=scratch.as_ref();
                     async move {
-                    let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
+                    let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?.with_scratch(scratch)?)}else{None};
                     let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
                     bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
                     if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell_reusing(&crate::native_physics_io::Capped(&source),&index,shell_request,map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
@@ -1200,6 +1203,7 @@ impl Streaming {
                     result=>result,
                 }};
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
+                drop(scratch);
                 let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
                 let retry_permit=retry_permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined retained retry still borrowed")));
                 if let Some(job)=donor{
@@ -2074,10 +2078,11 @@ impl Streaming {
         let key = work.completion_key();
         let source = self.source.clone();
         let proxy = proxy.clone();
+        let scratch = source.inner.country_scratch(&self.cache, work.ticket().tile);
         runtime.spawn(async move {
             let fetched = async {
                 anyhow::ensure!(!work.cancelled(), "fine-wire fetch cancelled");
-                let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(work.index(),work.ticket().tile,work.cancel_flag(),crate::assets::dynamic_country::Credit::Worker(work.permit()))?)}else{None};
+                let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(work.index(),work.ticket().tile,work.cancel_flag(),crate::assets::dynamic_country::Credit::Worker(work.permit()))?.with_scratch(scratch.as_ref())?)}else{None};
                 let bounded = crate::native_wire_assets::Bounded::new(
                     &source,
                     work.ticket().tile,
@@ -2087,6 +2092,7 @@ impl Streaming {
                 TileBytes::fetch(&bounded, &work.index(), work.ticket().tile).await
             }
             .await;
+            drop(scratch);
             let result = match fetched {
                 Ok(bytes) => tokio::task::spawn_blocking(move || work.prepare(bytes))
                     .await

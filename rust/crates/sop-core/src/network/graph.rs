@@ -56,6 +56,15 @@ pub struct GraphMemory {
     _lease: Lease,
 }
 impl GraphMemory{
+    /// Optional worker scratch. Leave at least three quarters of the current
+    /// free allowance to graph publication, routes and independent consumers.
+    pub fn borrow_scratch(&self, ceiling: usize) -> Option<Self> {
+        let budget = self._lease.budget();
+        let spare = budget.limits().bytes.saturating_sub(budget.usage().bytes);
+        let bytes = ceiling.min(spare / 4);
+        if bytes == 0 { return None; }
+        budget.reserve_memory(bytes).ok()
+    }
     /// Actual bytes retained by this non-clone reservation; no credit is moved.
     pub fn bytes(&self)->usize{self._lease.bytes}
     /// Retain only a prepaid escaping byte payload; never acquires new credit.

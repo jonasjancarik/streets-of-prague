@@ -40,6 +40,27 @@ pub(crate) enum Credit<'a> {
     Places(&'a sop_core::network::GraphMemory),
     Initial(sop_world::tile_job::physics_budget::WorkerBudget),
 }
+enum Scratch<'a> {
+    Baseline,
+    Worker(&'a TemporaryCpu),
+    Graph(sop_core::network::GraphMemory),
+}
+impl Scratch<'_> {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Baseline => 0,
+            Self::Worker(p) => p.bytes(),
+            Self::Graph(p) => p.bytes(),
+        }
+    }
+}
+
+fn reserve_scratch<T>(cache: &sop_world::streaming::Cache<T>) -> Option<TemporaryCpu> {
+    let free = cache.cpu_limit().saturating_sub(cache.counts().cpu_bytes);
+    let bytes = countryside::memory::EXTRA_BYTES.min(free / 4);
+    if bytes == 0 { return None; }
+    cache.reserve_temporary_cpu(bytes)
+}
 impl Credit<'_> {
     fn bytes(&self) -> usize {
         match self {
@@ -56,6 +77,7 @@ pub(crate) struct Scoped<'a> {
     home: TileId,
     cancel: Arc<AtomicBool>,
     _credit: Credit<'a>,
+    scratch: Scratch<'a>,
 }
 struct RangeSource {
     source: Assets,
@@ -399,6 +421,13 @@ impl Assets {
             })
         })
     }
+    pub(crate) fn country_scratch<T>(&self, cache: &sop_world::streaming::Cache<T>, home: TileId) -> Option<TemporaryCpu> {
+        if self.dynamic_country().is_some() && self.needs_country_worker(home) {
+            reserve_scratch(cache)
+        } else {
+            None
+        }
+    }
     pub(crate) fn scoped_country<'a>(
         &'a self,
         index: Arc<MapIndex>,
@@ -433,7 +462,15 @@ impl Assets {
                 "dynamic country actual worker/Graph/map scope"
             );
         }
+        let scratch = match &credit {
+            Credit::Places(p) | Credit::Metadata(p)
+                if self.dynamic_country().is_some() && self.needs_country_worker(home) =>
+                p.borrow_scratch(countryside::memory::EXTRA_BYTES)
+                    .map_or(Scratch::Baseline, Scratch::Graph),
+            _ => Scratch::Baseline,
+        };
         Ok(Scoped {
+            scratch,
             assets: self,
             index,
             home,
@@ -497,6 +534,18 @@ fn tile_path(path: &str) -> Option<(TileId, bool, bool)> {
     let id = TileId(i.parse().ok()?, j.parse().ok()?);
     (format!("{}_{}", id.0, id.1) == key).then_some((id, json, height))
 }
+impl<'a> Scoped<'a> {
+    pub(crate) fn with_scratch(mut self, extra: Option<&'a TemporaryCpu>) -> Result<Self> {
+        if let Some(extra) = extra {
+            ensure!(matches!(self._credit, Credit::Worker(worker)
+                if worker.same_cache_as(extra) && !std::ptr::eq(worker, extra))
+                && extra.bytes() <= countryside::memory::EXTRA_BYTES,
+                "country generation needs an independent same-cache loan");
+            self.scratch = Scratch::Worker(extra);
+        }
+        Ok(self)
+    }
+}
 impl Scoped<'_> {
     pub(crate) async fn read_bounded(&self, path: &str, limit: usize) -> Result<Vec<u8>> {
         validate_path(path)?;
@@ -509,7 +558,17 @@ impl Scoped<'_> {
             .retained_bytes()?
             .checked_add(Assets::country_source_bytes_dynamic() + 8192)
             .context("country scope retained pins")?;
-        countryside::memory::WORKING_BYTES
+        // Cold single-home seed runs before Streaming. It owns the maximum
+        // worker recipe and fetches sequentially before the geometry phase.
+        // Leave the entire remainder for inputs and retained tile neighbors.
+        let allowance = if matches!(self._credit, Credit::Initial(
+            sop_world::tile_job::physics_budget::WorkerBudget::Maximum
+        )) {
+            countryside::memory::MAX_WORKING_BYTES.min(self._credit.bytes() / 3)
+        } else {
+            countryside::memory::WORKING_BYTES + self.scratch.bytes()
+        };
+        allowance
             .checked_sub(pins)
             .context("country actual Source scope pin allowance")
     }
@@ -731,6 +790,35 @@ fn encode_bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generation_scratch_tracks_free_bytes_and_refunds_on_drop() -> Result<()> {
+        use sop_core::network::{GraphBudget, GraphLimits};
+        use sop_world::streaming::{Budget, Cache};
+        let cache = Cache::<()>::new(Budget::default())?;
+        let base = cache.reserve_temporary_cpu(countryside::memory::WORKING_BYTES).unwrap();
+        let spare = cache.cpu_limit() - base.bytes();
+        let loan = reserve_scratch(&cache).unwrap();
+        assert_eq!(loan.bytes(), spare / 4);
+        assert!(loan.same_cache_as(&base));
+        assert_eq!(cache.counts().cpu_bytes, base.bytes() + loan.bytes());
+        drop(loan);
+        let full = cache.reserve_temporary_cpu(spare).unwrap();
+        assert!(reserve_scratch(&cache).is_none());
+        drop(full);
+        assert_eq!(cache.counts().cpu_bytes, base.bytes());
+
+        let graph = GraphBudget::new(GraphLimits::default());
+        let owner = graph.reserve_memory(1024)?;
+        let room = graph.limits().bytes - owner.bytes();
+        let credit = owner.borrow_scratch(4096).unwrap();
+        assert_eq!(credit.bytes(), (room / 4).min(4096));
+        assert_eq!(graph.usage().bytes, owner.bytes() + credit.bytes());
+        drop(credit);
+        let _busy = graph.reserve_memory(room)?;
+        assert!(owner.borrow_scratch(4096).is_none());
+        Ok(())
+    }
     struct Measured<'a> {
         source: &'a Source,
         reads: std::sync::atomic::AtomicUsize,
