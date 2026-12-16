@@ -279,6 +279,10 @@ impl App {
                 stream.joined(),
                 self.satnav.drawn(),
                 &ground,
+                crate::native_navigation_line::Tiles {
+                    at: &|p| stream.coverage.at(p),
+                    resident: &|id| stream.cache.resident(id).is_some_and(|r| r.payload.is_some()),
+                },
             )
             .err()
             .map(|e| format!("{e:#}"));

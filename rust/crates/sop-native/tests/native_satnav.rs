@@ -272,7 +272,8 @@ fn route_uses_actual_level_height_and_never_joins_unready_gap() {
     let budget = graph.budget();
     let before = budget.usage().bytes;
     let mut s = native_navigation_line::State::default();
-    s.update(budget, 1, 1, 1, Some(&way), &Terrain).unwrap();
+    let tiles = || native_navigation_line::Tiles { at: &|_|unreachable!(), resident: &|_|unreachable!() };
+    s.update(budget, 1, 1, 1, Some(&way), &Terrain, tiles()).unwrap();
     let g = s.geometry().unwrap();
     assert!(s.status()["unready_samples"].as_u64().unwrap() > 0);
     for tri in g.indices.as_chunks::<3>().0 {
@@ -287,21 +288,21 @@ fn route_uses_actual_level_height_and_never_joins_unready_gap() {
         assert!(!(lo < 40. && hi > 60.));
     }
     let revision = g.revision;
-    s.update(budget, 1, 1, 1, Some(&way), &Terrain).unwrap();
+    s.update(budget, 1, 1, 1, Some(&way), &Terrain, tiles()).unwrap();
     assert_eq!(s.geometry().unwrap().revision, revision);
     let map = s.minimap([10., 4.], 2., false).unwrap();
     let identity = (map.revision, map.segments.as_ptr(), map.offset);
-    s.update(budget, 1, 1, 2, Some(&way), &Terrain).unwrap();
+    s.update(budget, 1, 1, 2, Some(&way), &Terrain, tiles()).unwrap();
     assert_ne!(s.geometry().unwrap().revision, revision);
     let joined = s.minimap([10., 4.], 3., true).unwrap();
     assert_eq!((joined.revision, joined.segments.as_ptr(), joined.offset), identity);
     assert_eq!(joined.station, 3.);
     assert!(joined.job);
-    s.update(budget, 1, 2, 2, Some(&way), &Terrain).unwrap();
+    s.update(budget, 1, 2, 2, Some(&way), &Terrain, tiles()).unwrap();
     let new = s.minimap([10., 4.], 0., false).unwrap();
     assert_ne!(new.revision, identity.0);
     assert_eq!(new.offset, identity.2);
-    s.update(budget, 1, 2, 2, None, &Terrain).unwrap();
+    s.update(budget, 1, 2, 2, None, &Terrain, tiles()).unwrap();
     assert!(s.minimap([10., 4.], 0., false).is_none());
     assert!(s.geometry().is_none());
     s.reset();
@@ -309,7 +310,7 @@ fn route_uses_actual_level_height_and_never_joins_unready_gap() {
 }
 
 #[test]
-fn distant_ribbon_retains_absolute_samples_across_gaps_and_restarts_on_world_change() {
+fn distant_ribbon_retains_absolute_samples_across_gaps_through_continuous_world_changes() {
     use sop_core::{
         network::{DriveGraph, RawStreetEdge},
         play::Ground,
@@ -351,12 +352,18 @@ fn distant_ribbon_retains_absolute_samples_across_gaps_and_restarts_on_world_cha
     );
     let budget = graph.budget();
     let mut state = native_navigation_line::State::default();
-    for terrain in [1, 2] {
-        state.update(budget, 3, 5, terrain, Some(&way), &Terrain).unwrap();
-        assert!(state.geometry().is_none());
-        assert!(!state.minimap([0., 0.], 0., false).unwrap().segments.is_empty());
-    }
-    state.update(budget, 3, 5, 2, Some(&way), &Terrain).unwrap();
+    use sop_world::streaming::TileId;
+    let tiles = || native_navigation_line::Tiles {
+        at: &|p| Some(TileId((p[0] / 250.).floor() as i32, 0)),
+        resident: &|id| id.0 >= 164,
+    };
+    state.update(budget, 3, 5, 1, Some(&way), &Terrain, tiles()).unwrap();
+    assert!(state.geometry().is_none());
+    assert!(!state.minimap([0., 0.], 0., false).unwrap().segments.is_empty());
+    state.update(budget, 3, 5, 2, Some(&way), &Terrain, tiles()).unwrap();
+    let revision = state.geometry().unwrap().revision;
+    state.update(budget, 3, 5, 3, Some(&way), &Terrain, tiles()).unwrap();
+    assert_ne!(revision, state.geometry().unwrap().revision);
     let g = state.geometry().unwrap();
     assert!(!g.indices.is_empty());
     assert!(g.vertices.first().unwrap().station > 41_000.);

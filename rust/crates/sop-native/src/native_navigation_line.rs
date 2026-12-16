@@ -15,6 +15,36 @@ const STEP: f64 = 2.5;
 // vertices. Unloaded gaps on long plans must not consume GPU capacity.
 const PROBES_PER_SLICE: usize = MAX_VERTICES / 2;
 const MAX_PROBES: usize = 1 << 20;
+use sop_world::streaming::TileId;
+pub struct Tiles<'a> {
+    pub at: &'a dyn Fn([f64;2]) -> Option<TileId>,
+    pub resident: &'a dyn Fn(TileId) -> bool,
+}
+struct Span {
+    tile: Option<TileId>,
+    end: u32,
+}
+struct Index {
+    key: (u64, u64),
+    spans: Vec<Span>,
+    memory: GraphMemory,
+}
+impl Index {
+    fn new(budget: &GraphBudget, key: (u64,u64), probes: usize) -> Result<Self> {
+        let memory = budget.reserve_memory(probes * std::mem::size_of::<Span>())?;
+        let mut spans = Vec::new();
+        spans.try_reserve_exact(probes)?;
+        ensure!(spans.capacity() == probes, "route tile index capacity");
+        Ok(Self { key, spans, memory })
+    }
+    fn push(&mut self, tile: Option<TileId>, end: usize) {
+        if let Some(last) = self.spans.last_mut() && last.tile == tile {
+            last.end = end as u32;
+        } else {
+            self.spans.push(Span { tile, end: end as u32 });
+        }
+    }
+}
 struct Build {
     stamp: (u64, u64, u64),
     next: usize,
@@ -65,6 +95,7 @@ pub struct State {
     samples: usize,
     missing: usize,
     building: Option<Build>,
+    index: Option<Index>,
 }
 impl State {
     pub fn reset(&mut self) {
@@ -79,9 +110,10 @@ impl State {
         terrain: u64,
         way: Option<&Way>,
         ground: &impl Ground,
+        tiles: Tiles<'_>,
     ) -> Result<()> {
         self.visible = false;
-        let Some(way) = way else { self.building = None; return Ok(()) };
+        let Some(way) = way else { self.building = None; self.index = None; return Ok(()) };
         self.drive = matches!(way, Way::Drive(_));
         // Elevation affects the driving ribbon only. The minimap polyline
         // belongs to the path, and a walking path has no ground ribbon.
@@ -111,13 +143,11 @@ impl State {
         let r = self.resources.as_mut().unwrap();
         let s = &mut r.stage;
         let stamp = (owner, plan, terrain);
-        let mut build = self.building.take().filter(|b| b.stamp == stamp).unwrap_or(Build {
+        let mut build = self.building.take().filter(|b| (b.stamp.0,b.stamp.1) == (owner,plan)).unwrap_or(Build {
             stamp, next: 0, seg: 1, previous: None, missing: 0,
         });
-        if build.next == 0 {
-            s.vertices.clear();
-            s.indices.clear();
-        }
+        s.vertices.clear();
+        s.indices.clear();
         if !same_plan && build.next == 0 {
             s.map.clear();
             s.origin = way.line().pts()[0];
@@ -139,50 +169,83 @@ impl State {
             let intervals = (w.line().length() / STEP).ceil().max(1.);
             ensure!(intervals < MAX_PROBES as f64, "route sampling work bound");
             let wanted = intervals as usize + 1;
-            let end = wanted.min(build.next + PROBES_PER_SLICE);
-            for i in build.next..end {
-                let station = i as f64 * STEP;
-                let d = station.min(w.line().length());
-                let p = w.line().at(d);
-                while build.seg < w.line().cum().len() - 1 && w.line().cum()[build.seg] < d {
-                    build.seg += 1;
+            // The tile address of each station belongs to the plan. A join
+            // changes heights and availability, never these addresses. Finish
+            // the index across joins, then sample a single resident snapshot.
+            if wanted > PROBES_PER_SLICE {
+                if self.index.as_ref().is_none_or(|idx| idx.key != (owner, plan)) {
+                    self.index = None;
+                    self.index = Some(Index::new(budget, (owner,plan), wanted)?);
                 }
-                let level = w.levels()[build.seg - 1];
-                let h = if ground.ready(p.x, p.y) {
-                    let z = ground.level_height(p.x, p.y, level);
-                    if z.is_finite() { z } else { ground.terrain_height(p.x, p.y) }
-                } else {
-                    f64::NAN
-                };
-                if !h.is_finite() {
-                    build.missing += 1;
+                let index = self.index.as_mut().unwrap();
+                let first = index.spans.last().map_or(0, |span| span.end as usize);
+                let end = wanted.min(first + PROBES_PER_SLICE);
+                for i in first..end {
+                    let p = w.line().at((i as f64 * STEP).min(w.line().length()));
+                    index.push((tiles.at)([p.x,p.y]), i+1);
+                }
+                if end < wanted {
+                    build.next = end;
+                    self.building = Some(build);
+                    return Ok(());
+                }
+            } else {
+                self.index = None;
+            }
+            let mut first = 0;
+            let spans = self.index.as_ref().map(|idx|idx.spans.as_slice()).unwrap_or_default();
+            let runs = spans.iter().map(|span| (span.end as usize, span.tile.is_some_and(tiles.resident)))
+                .chain(spans.is_empty().then_some((wanted, true)));
+            for (end, resident) in runs {
+                let start = first;
+                first = end;
+                if !resident {
+                    build.missing += end - start;
                     build.previous = None;
                     continue;
                 }
-                let (nx, ny) = (-p.ang.sin(), p.ang.cos());
-                ensure!(s.vertices.len() + 2 <= MAX_VERTICES, "resident route vertex capacity");
-                let start = s.vertices.len() as u32;
-                s.vertices.push(Vertex {
-                    position: [(p.x + nx) as f32, (h + 0.25) as f32, (-p.y - ny) as f32],
-                    uv: [(d / 3.) as f32, 1.],
-                    station: station as f32,
-                });
-                s.vertices.push(Vertex {
-                    position: [(p.x - nx) as f32, (h + 0.25) as f32, (-p.y + ny) as f32],
-                    uv: [(d / 3.) as f32, 0.],
-                    station: station as f32,
-                });
-                if let Some(a) = build.previous {
-                    s.indices
-                        .extend_from_slice(&[a, a + 1, start, a + 1, start + 1, start]);
+                for i in start..end {
+                    let station = i as f64 * STEP;
+                    let d = station.min(w.line().length());
+                    let p = w.line().at(d);
+                    while build.seg < w.line().cum().len() - 1 && w.line().cum()[build.seg] < d {
+                        build.seg += 1;
+                    }
+                    let level = w.levels()[build.seg - 1];
+                    let h = if ground.ready(p.x, p.y) {
+                        let z = ground.level_height(p.x, p.y, level);
+                        if z.is_finite() { z } else { ground.terrain_height(p.x, p.y) }
+                    } else {
+                        f64::NAN
+                    };
+                    if !h.is_finite() {
+                        build.missing += 1;
+                        build.previous = None;
+                        continue;
+                    }
+                    let (nx, ny) = (-p.ang.sin(), p.ang.cos());
+                    ensure!(s.vertices.len() + 2 <= MAX_VERTICES, "resident route vertex capacity");
+                    let start = s.vertices.len() as u32;
+                    s.vertices.push(Vertex {
+                        position: [(p.x + nx) as f32, (h + 0.25) as f32, (-p.y - ny) as f32],
+                        uv: [(d / 3.) as f32, 1.],
+                        station: station as f32,
+                    });
+                    s.vertices.push(Vertex {
+                        position: [(p.x - nx) as f32, (h + 0.25) as f32, (-p.y + ny) as f32],
+                        uv: [(d / 3.) as f32, 0.],
+                        station: station as f32,
+                    });
+                    if let Some(a) = build.previous {
+                        s.indices
+                            .extend_from_slice(&[a, a + 1, start, a + 1, start + 1, start]);
+                    }
+                    build.previous = Some(start);
                 }
-                build.previous = Some(start);
             }
-            build.next = end;
-            if end < wanted {
-                self.building = Some(build);
-                return Ok(());
-            }
+            build.next = wanted;
+        } else {
+            self.index = None;
         }
         Geometry {
             owner,
@@ -238,6 +301,7 @@ impl State {
         })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_source_route_values","visible":self.visible,"driving":self.drive,"revision":self.revision,"stamp":self.stamp,"samples":self.samples,"unready_samples":self.missing,"omitted_samples":0,"preparing_samples":self.building.as_ref().map(|b|b.next),"vertices":self.resources.as_ref().map_or(0,|r|r.front.vertices.len()),"triangles":self.resources.as_ref().map_or(0,|r|r.front.indices.len()/3),"retained_bytes":self.resources.as_ref().map_or(0,|r|r.front.bytes()+r.stage.bytes()+std::mem::size_of::<Resources>()),"reserved_bytes":if self.resources.is_some(){BYTES}else{0}})
+        let index = self.index.as_ref().map_or(0, |idx|idx.memory.bytes());
+        serde_json::json!({"profile":"native_known_source_route_values","visible":self.visible,"driving":self.drive,"revision":self.revision,"stamp":self.stamp,"samples":self.samples,"unready_samples":self.missing,"omitted_samples":0,"preparing_samples":self.building.as_ref().map(|b|b.next),"vertices":self.resources.as_ref().map_or(0,|r|r.front.vertices.len()),"triangles":self.resources.as_ref().map_or(0,|r|r.front.indices.len()/3),"retained_bytes":index+self.resources.as_ref().map_or(0,|r|r.front.bytes()+r.stage.bytes()+std::mem::size_of::<Resources>()),"reserved_bytes":if self.resources.is_some(){BYTES+index}else{0}})
     }
 }

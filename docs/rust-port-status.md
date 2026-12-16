@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R867 Finish long route ribbons across continuous tile changes (16 Dec 2026)
+
+Long drives now index contiguous tile spans independently of streaming changes in paid, bounded slices. Height and level sampling uses one current resident snapshot, skipping absent spans and retaining per-point readiness. Terrain-only refreshes reuse the completed index. The minimap remains available while indexing. Strict native and test compilation passed. Recheck cross-city driving, updates, indicators and device loss. The 32768 resident vertex bound remains.
+
 ## R866 Transfer changed spray and skid ranges across retained frames (16 Dec 2026)
 
 Production spray now tracks the last emission received by each alternate GPU buffer. Source ring wrap, skipped presentation, reset, held camera and owner replacement use exact changed ranges or a complete rebind. Staging copies changed skid rows as well. Updated the shared caller signature for wasm. Strict native and wasm plus native/world/render test compilation passed. Retest device replacement and heavy rain, visible wheel history and actual upload counters. No performance claims.
