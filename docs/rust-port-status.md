@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R852 Carry driving directions across unloaded gaps and long plans (16 Dec 2026)
+
+The road ribbon now charges vertex capacity only for actual resident samples. Plans beyond the former 40957.5 m cutoff continue in bounded 16384-probe slices, restarting on owner, plan or terrain changes. The full minimap line remains available during preparation. Loaded level boundaries use surfaceAt semantics and the shared shader interpolates Source vertex alpha at the exact 2.5 m stations including the final short interval. Missing Worlds break the strip. Retain the 1048576-probe safety guard and 32768 resident vertex envelope. Native and wasm strict checks and native test code passed with inherited test warnings. The CPU navigation shader validation passed. Recheck distant routes under continuous terrain turnover, indicator visibility, weather and elevated approaches. Saturated resident geometry and restart starvation remain unverified.
+
 ## R851 End distant walking directions at the last accessible path (16 Dec 2026)
 
 Shared WalkingSearch distinguishes the initial projection from the final off-network leg. Native and shared cache-backed ground distinguish an indexed, unloaded tile from work in progress. Only an unloaded final connector becomes nearest-path as in tiles.ts and walkingDirections.ts. No new geometry is assumed, start support and pending pin support still hold. Extended missing-goal coverage. Native and wasm strict checks and native, core, app and world test code passed with inherited test warnings. Recheck distant pins, jobs, tile arrival, failed loads and near-path arrival before reusing route evidence.

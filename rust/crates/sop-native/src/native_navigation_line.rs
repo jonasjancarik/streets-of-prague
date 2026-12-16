@@ -1,5 +1,5 @@
 //! Retained route values from the actual plan and composed NativeKnown ground.
-//! Missing level/World data produces a visible gap, never ground zero or a join.
+//! Loaded level boundaries use surfaceAt. Missing World data breaks the strip.
 use anyhow::{Result, ensure};
 use sop_core::{
     network::{GraphBudget, GraphMemory},
@@ -10,6 +10,18 @@ use sop_render::{
     minimap::{MAX_ROUTE_SEGMENTS, Route, RouteSegment},
     navigation_route::{Geometry, MAX_INDICES, MAX_VERTICES, Vertex},
 };
+const STEP: f64 = 2.5;
+// Limit per-frame probes independently of the actual number of resident
+// vertices. Unloaded gaps on long plans must not consume GPU capacity.
+const PROBES_PER_SLICE: usize = MAX_VERTICES / 2;
+const MAX_PROBES: usize = 1 << 20;
+struct Build {
+    stamp: (u64, u64, u64),
+    next: usize,
+    seg: usize,
+    previous: Option<u32>,
+    missing: usize,
+}
 const BYTES: usize = 3 * 1024 * 1024;
 struct Values {
     vertices: Vec<Vertex>,
@@ -52,7 +64,7 @@ pub struct State {
     drive: bool,
     samples: usize,
     missing: usize,
-    omitted_samples: usize,
+    building: Option<Build>,
 }
 impl State {
     pub fn reset(&mut self) {
@@ -69,12 +81,13 @@ impl State {
         ground: &impl Ground,
     ) -> Result<()> {
         self.visible = false;
-        let Some(way) = way else { return Ok(()) };
+        let Some(way) = way else { self.building = None; return Ok(()) };
         self.drive = matches!(way, Way::Drive(_));
         // Elevation affects the driving ribbon only. The minimap polyline
         // belongs to the path, and a walking path has no ground ribbon.
         let same_plan = self.stamp.is_some_and(|(o, p, _)| (o, p) == (owner, plan));
         if same_plan && (!self.drive || self.stamp == Some((owner, plan, terrain))) {
+            self.building = None;
             self.visible = true;
             return Ok(());
         }
@@ -97,9 +110,15 @@ impl State {
         }
         let r = self.resources.as_mut().unwrap();
         let s = &mut r.stage;
-        s.vertices.clear();
-        s.indices.clear();
-        if !same_plan {
+        let stamp = (owner, plan, terrain);
+        let mut build = self.building.take().filter(|b| b.stamp == stamp).unwrap_or(Build {
+            stamp, next: 0, seg: 1, previous: None, missing: 0,
+        });
+        if build.next == 0 {
+            s.vertices.clear();
+            s.indices.clear();
+        }
+        if !same_plan && build.next == 0 {
             s.map.clear();
             s.origin = way.line().pts()[0];
             for (i, pair) in way.line().pts().windows(2).enumerate() {
@@ -116,49 +135,53 @@ impl State {
                 });
             }
         }
-        let mut missing = 0;
-        let mut samples = 0;
-        let mut omitted_samples = 0;
         if let Way::Drive(w) = way {
-            let wanted = (w.line().length() / 2.5).ceil().max(1.) as usize + 1;
-            let n = wanted.min(MAX_VERTICES / 2);
-            omitted_samples = wanted - n;
-            let (mut seg, mut previous) = (1usize, None);
-            for i in 0..n {
-                samples += 1;
-                let d = (i as f64 * 2.5).min(w.line().length());
+            let intervals = (w.line().length() / STEP).ceil().max(1.);
+            ensure!(intervals < MAX_PROBES as f64, "route sampling work bound");
+            let wanted = intervals as usize + 1;
+            let end = wanted.min(build.next + PROBES_PER_SLICE);
+            for i in build.next..end {
+                let station = i as f64 * STEP;
+                let d = station.min(w.line().length());
                 let p = w.line().at(d);
-                while seg < w.line().cum().len() - 1 && w.line().cum()[seg] < d {
-                    seg += 1;
+                while build.seg < w.line().cum().len() - 1 && w.line().cum()[build.seg] < d {
+                    build.seg += 1;
                 }
-                let level = w.levels()[seg - 1];
+                let level = w.levels()[build.seg - 1];
                 let h = if ground.ready(p.x, p.y) {
-                    ground.raw_level_height(p.x, p.y, level)
+                    let z = ground.level_height(p.x, p.y, level);
+                    if z.is_finite() { z } else { ground.terrain_height(p.x, p.y) }
                 } else {
                     f64::NAN
                 };
                 if !h.is_finite() {
-                    missing += 1;
-                    previous = None;
+                    build.missing += 1;
+                    build.previous = None;
                     continue;
                 }
                 let (nx, ny) = (-p.ang.sin(), p.ang.cos());
+                ensure!(s.vertices.len() + 2 <= MAX_VERTICES, "resident route vertex capacity");
                 let start = s.vertices.len() as u32;
                 s.vertices.push(Vertex {
                     position: [(p.x + nx) as f32, (h + 0.25) as f32, (-p.y - ny) as f32],
                     uv: [(d / 3.) as f32, 1.],
-                    station: d as f32,
+                    station: station as f32,
                 });
                 s.vertices.push(Vertex {
                     position: [(p.x - nx) as f32, (h + 0.25) as f32, (-p.y + ny) as f32],
                     uv: [(d / 3.) as f32, 0.],
-                    station: d as f32,
+                    station: station as f32,
                 });
-                if let Some(a) = previous {
+                if let Some(a) = build.previous {
                     s.indices
                         .extend_from_slice(&[a, a + 1, start, a + 1, start + 1, start]);
                 }
-                previous = Some(start);
+                build.previous = Some(start);
+            }
+            build.next = end;
+            if end < wanted {
+                self.building = Some(build);
+                return Ok(());
             }
         }
         Geometry {
@@ -176,9 +199,8 @@ impl State {
         } else {
             std::mem::swap(&mut r.front, &mut r.stage);
         }
-        self.samples = samples;
-        self.omitted_samples = omitted_samples;
-        self.missing = missing;
+        self.samples = build.next;
+        self.missing = build.missing;
         self.revision = self
             .revision
             .checked_add(1)
@@ -199,17 +221,23 @@ impl State {
     }
     pub fn minimap(&self, me: [f64; 2], station: f64, job: bool) -> Option<Route<'_>> {
         let r = self.resources.as_ref()?;
-        let (owner, plan, _) = self.stamp?;
-        self.visible.then_some(Route {
+        // The entire map line is ready before the first terrain slice.
+        let (owner, plan, _) = self.building.as_ref().map(|b| b.stamp).or(self.stamp)?;
+        let bank = if self.stamp.is_some_and(|(o, p, _)| (o, p) == (owner, plan)) {
+            &r.front
+        } else {
+            &r.stage
+        };
+        (self.visible || self.building.is_some()).then_some(Route {
             owner,
             revision: plan,
-            segments: &r.front.map,
-            offset: [me[0] - r.front.origin[0], me[1] - r.front.origin[1]],
+            segments: &bank.map,
+            offset: [me[0] - bank.origin[0], me[1] - bank.origin[1]],
             station,
             job,
         })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_source_route_values","visible":self.visible,"driving":self.drive,"revision":self.revision,"stamp":self.stamp,"samples":self.samples,"unready_samples":self.missing,"omitted_samples":self.omitted_samples,"vertices":self.resources.as_ref().map_or(0,|r|r.front.vertices.len()),"triangles":self.resources.as_ref().map_or(0,|r|r.front.indices.len()/3),"retained_bytes":self.resources.as_ref().map_or(0,|r|r.front.bytes()+r.stage.bytes()+std::mem::size_of::<Resources>()),"reserved_bytes":if self.resources.is_some(){BYTES}else{0}})
+        serde_json::json!({"profile":"native_known_source_route_values","visible":self.visible,"driving":self.drive,"revision":self.revision,"stamp":self.stamp,"samples":self.samples,"unready_samples":self.missing,"omitted_samples":0,"preparing_samples":self.building.as_ref().map(|b|b.next),"vertices":self.resources.as_ref().map_or(0,|r|r.front.vertices.len()),"triangles":self.resources.as_ref().map_or(0,|r|r.front.indices.len()/3),"retained_bytes":self.resources.as_ref().map_or(0,|r|r.front.bytes()+r.stage.bytes()+std::mem::size_of::<Resources>()),"reserved_bytes":if self.resources.is_some(){BYTES}else{0}})
     }
 }

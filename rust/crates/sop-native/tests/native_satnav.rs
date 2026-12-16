@@ -307,3 +307,61 @@ fn route_uses_actual_level_height_and_never_joins_unready_gap() {
     s.reset();
     assert_eq!(budget.usage().bytes, before);
 }
+
+#[test]
+fn distant_ribbon_retains_absolute_samples_across_gaps_and_restarts_on_world_change() {
+    use sop_core::{
+        network::{DriveGraph, RawStreetEdge},
+        play::Ground,
+        routing::{Driver, SearchLimits, find_way},
+        satnav::Way,
+    };
+    struct Terrain;
+    impl Ground for Terrain {
+        fn height(&self, x: f64, _: f64) -> f64 {
+            10. + x * 0.01
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x > 41_000.
+        }
+        fn level_height(&self, _: f64, _: f64, _: i32) -> f64 {
+            f64::NAN
+        }
+    }
+    let mut graph = DriveGraph::default();
+    let raw:RawStreetEdge=serde_json::from_value(serde_json::json!({"id":"a","u":"0","v":"1","pts":[[0.,0.],[42000.,0.]],"hw":"residential","width":6,"lanes":2})).unwrap();
+    let _batch = graph.add_batch(vec![raw]).unwrap();
+    let way = Way::Drive(
+        find_way(
+            &graph,
+            &mut |_, _| graph.edges().to_vec(),
+            Driver {
+                x: 0.,
+                y: 0.,
+                h: 0.,
+            },
+            [41999., 0.],
+            SearchLimits::default(),
+        )
+        .unwrap()
+        .unwrap(),
+    );
+    let budget = graph.budget();
+    let mut state = native_navigation_line::State::default();
+    for terrain in [1, 2] {
+        state.update(budget, 3, 5, terrain, Some(&way), &Terrain).unwrap();
+        assert!(state.geometry().is_none());
+        assert!(!state.minimap([0., 0.], 0., false).unwrap().segments.is_empty());
+    }
+    state.update(budget, 3, 5, 2, Some(&way), &Terrain).unwrap();
+    let g = state.geometry().unwrap();
+    assert!(!g.indices.is_empty());
+    assert!(g.vertices.first().unwrap().station > 41_000.);
+    let last = g.vertices.last().unwrap();
+    assert_eq!(last.station, 42_000.);
+    assert_eq!(last.position[0], 41_999.);
+    assert_eq!(last.position[1], (10. + 41999. * 0.01 + 0.25) as f32);
+}
