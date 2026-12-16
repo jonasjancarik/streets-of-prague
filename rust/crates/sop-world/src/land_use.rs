@@ -246,10 +246,9 @@ pub fn validate_extra(raw: &[u8], budget: usize) -> Result<usize> {
     );
     Ok(peak)
 }
-// Still capped by the real remaining384MiB worker loan. Actual Ujezd1_2's
-// requested complete green layer needs35,661,906B during vector growth, above
-// the former32MiB family allowance; retain the complete geometry and batches.
-pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
+// A ceiling, never a reservation. The tile job lends only the remaining
+// worker bytes after live geometry, captures and sibling buffers.
+pub const PREPARATION_BYTES: usize = (if cfg!(target_arch="wasm32"){64}else{192}) * 1024 * 1024;
 // Whole-worker ground/paved preparation is carried into this bound. Actual
 // Ujezd1_2 consumes79.6M before its requested dry land layers even start;
 // the former100M total could permanently refuse ordinary walking residency.
@@ -377,17 +376,28 @@ mod cover_tests {
 fn mesh_bytes(m: &Mesh) -> usize {
     pavement_laying::mesh_bytes(m)
 }
-// Dense real Source55_54 park needs more than262144 raw corners; the
-// complete layer still fits64MiB including old/new Vec overlap. Draws retain
-// the same8192-triangle chunks and2048-part guard.
-fn append(out: &mut Mesh, t: [[f64; 3]; 3]) -> Result<()> {
-    ensure!(
-        out.vertices.len() + 3 <= 524288,
-        "land complete layer corners"
-    );
-    if out.vertices.capacity() < out.vertices.len() + 3 {
-        let n = (out.vertices.capacity().max(64) * 2).min(524288);
-        out.vertices.try_reserve_exact(n - out.vertices.len())?;
+// Only surfaces requiring connected-component laying need whole-layer
+// topology. Other layers pack complete triangles as soon as a batch fills.
+const BATCH_CORNERS:usize=8*3*crate::chunks::MAX_CHUNK_TRIANGLES;
+fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<'_>,live:usize)->Result<()> {
+    let first=out.vertices.len();
+    let extend=out.visibility.last().is_some_and(|r|r.policy==policy && r.vertices.end==first);
+    if !extend && out.visibility.len()==out.visibility.capacity(){
+        let n=out.visibility.capacity().max(4)*2;
+        meter.phase(live+mesh_bytes(out)+n*size_of::<crate::VisibilityRange>())?;
+        out.visibility.try_reserve_exact(n-out.visibility.len())?;
+    }
+    if out.vertices.capacity()<first+3 {
+        let n=(out.vertices.capacity().max(64)*2).min(BATCH_CORNERS.max(pavement_laying::Limits::default().corners));
+        ensure!(n>=first+3,"land connected laying topology exceeds corner budget");
+        meter.phase(live+mesh_bytes(out)+n*size_of::<GeneralVertex>())?;
+        out.vertices.try_reserve_exact(n-first)?;
+    }
+    meter.phase(live+mesh_bytes(out))?;
+    if extend {
+        out.visibility.last_mut().unwrap().vertices.end=first+3;
+    }else{
+        out.visibility.push(crate::VisibilityRange{vertices:first..first+3,policy});
     }
     out.triangle(
         t.map(|p| sop_core::render_position(p[0], p[1], p[2])),
@@ -490,7 +500,7 @@ pub fn prepare(
         if polys.is_empty() {
             continue;
         }
-        ensure!(polys.len() <= 4096, "land authored polygons");
+        meter.work(polys.len() as u64)?;
         meter.stats.authored_polygons += polys.len();
         let mut output = Mesh::default();
         for ((ground, index), &policy) in meshes.iter().zip(&indices).zip(&policies) {
@@ -515,6 +525,8 @@ pub fn prepare(
                 let mut work = 0;
                 index.query(b, &mut nearby, &mut work, cancel)?;
                 meter.work(work)?;
+                let scratch=fixed+nearby.capacity()*size_of::<u32>()+9*1024*1024;
+                meter.phase(scratch+prepared.heap_bytes()+mesh_bytes(&output)+nearby.len()*size_of::<[[f64;3];3]>())?;
                 let mut candidates = Vec::new();
                 candidates.try_reserve_exact(nearby.len())?;
                 for &id in &nearby {
@@ -530,41 +542,19 @@ pub fn prepare(
                         ]
                     }));
                 }
-                let first = output.vertices.len();
+                let active=scratch+candidates.capacity()*size_of::<[[f64;3];3]>();
+                let mut live=active+prepared.heap_bytes();
                 authored.intersect_source_cancellable(&candidates, Some(cancel), |t| {
-                    let next = if output.vertices.capacity() < output.vertices.len() + 3 {
-                        (output.vertices.capacity().max(64) * 2).min(524288)
-                            * size_of::<GeneralVertex>()
-                    } else {
-                        0
-                    };
-                    meter.phase(
-                        fixed
-                            + prepared.heap_bytes()
-                            + mesh_bytes(&output)
-                            + next
-                            + candidates.capacity() * 72
-                            + 9 * 1024 * 1024,
-                    )?;
-                    append(&mut output, t)
+                    if !spec.laid() && output.vertices.len()>=BATCH_CORNERS {
+                        compact(&output,layer as u16,&mut prepared,&mut meter,active)?;
+                        output.vertices.clear();
+                        output.visibility.clear();
+                        live=active+prepared.heap_bytes();
+                    }
+                    meter.work(9)?;
+                    append(&mut output,t,policy,&mut meter,live)
                 }).with_context(||format!("land {} ground intersection, {} candidates, remaining work {}, fixed {}, retained {}, output {}",spec.name,candidates.len(),meter.left(),fixed,prepared.heap_bytes(),mesh_bytes(&output)))?;
                 meter.work(authored.work())?;
-                meter.work(((output.vertices.len() - first) / 3 * 9) as u64)?;
-                if output.vertices.len() > first {
-                    if let Some(r) = output
-                        .visibility
-                        .last_mut()
-                        .filter(|r| r.policy == policy && r.vertices.end == first)
-                    {
-                        r.vertices.end = output.vertices.len();
-                    } else {
-                        output.visibility.try_reserve(1)?;
-                        output.visibility.push(crate::VisibilityRange {
-                            vertices: first..output.vertices.len(),
-                            policy,
-                        });
-                    }
-                }
             }
         }
         if output.vertices.is_empty() {
@@ -775,6 +765,8 @@ fn compact(
             ensure!(out.parts.len() < MAX_PARTS, "land retained part cap");
             if out.parts.len() == out.parts.capacity() {
                 let next = (out.parts.capacity().max(4) * 2).min(MAX_PARTS);
+                meter.phase(fixed+out.heap_bytes()+mesh_bytes(input)+groups_bound
+                    +next*size_of::<Part>()+exact.capacity()*size_of::<Vertex>()+indices.capacity()*size_of::<u32>())?;
                 out.parts.try_reserve_exact(next - out.parts.len())?;
             }
             meter.stats.triangles += indices.len() / 3;
@@ -793,6 +785,7 @@ fn compact(
                 out.heap_bytes() <= meter.retained,
                 "land retained packet bytes"
             );
+            meter.phase(fixed+out.heap_bytes()+mesh_bytes(input)+groups_bound)?;
             meter.work(corners as u64)?;
         }
     }
