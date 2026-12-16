@@ -4,6 +4,7 @@ use super::*;
 use crate::{TileMetadata, landmarks::Outcome, streaming::TileId};
 
 pub(crate) struct Outlines<'a> {
+    pub levels: bool,
     pub tile: &'a TileMetadata,
     pub landmarks: &'a Outcome,
     pub sources: Option<&'a crate::tile_sources::TileSources>,
@@ -19,7 +20,8 @@ impl Outlines<'_> {
         // tiles.ts appends solid monuments on every touched tile, even
         // without a resident model or an OSM/IPR building at this point.
         let monuments = self.sources.map(|s| s.wire_solids(tile)).transpose()?;
-        Ok(self.tile
+        Ok(self
+            .tile
             .buildings
             .iter()
             .enumerate()
@@ -48,9 +50,10 @@ impl Outlines<'_> {
     }
 }
 
-pub(super) fn white<'a>(
+pub(super) fn fill<'a>(
     geo: Geo,
     red: Vec<u8>,
+    paint: Paint,
     paths: impl Iterator<Item = &'a Polygon> + Clone,
     scratch: usize,
     cancelled: &dyn Fn() -> bool,
@@ -95,7 +98,7 @@ pub(super) fn white<'a>(
         height,
         &[Draw::Fill {
             polygons: &polygons,
-            paint: Paint::White,
+            paint,
         }],
         Limits {
             scratch_bytes,
@@ -121,6 +124,7 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
 
     assert_eq!(
         Outlines {
+            levels: true,
             tile: &tile,
             landmarks: &marks,
             sources: None,
@@ -133,6 +137,7 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
     tile.source_solid_present = true;
     assert_eq!(
         Outlines {
+            levels: true,
             tile: &tile,
             landmarks: &marks,
             sources: None,
@@ -159,6 +164,7 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
         geo,
         &mut cells,
         Some(&Outlines {
+            levels: true,
             tile: &tile,
             landmarks: &marks,
             sources: Some(&sources),
@@ -187,13 +193,74 @@ fn survey_presence_clearance_and_mask_coverage() -> Result<()> {
             Footprint {
                 rings: tile.solid[0].clone(),
             },
-            Footprint { rings: serde_json::from_value(monument)? },
+            Footprint {
+                rings: serde_json::from_value(monument)?,
+            },
         ],
         sheds: vec![],
         passages: vec![],
     })?;
     for (cell, red) in cells.iter().zip(expected.red.rchunks_exact(20).flatten()) {
         assert_eq!(*cell, u8::from(*red > 100));
+    }
+    Ok(())
+}
+
+#[test]
+fn unlevelled_bridge_opens_water_and_walls_before_buildings() -> Result<()> {
+    let square = |x: f64, width: f64| {
+        serde_json::json!([[[x, 1.1], [x + width, 1.1], [x + width, 5.2], [x, 5.2]]])
+    };
+    let tile: TileMetadata = serde_json::from_value(serde_json::json!({
+        "i":0,"j":0,"box":[0,0,10,10],
+        "areas":{"water":[square(0.13, 9.5)], "bridge":[square(2.12, 2.6)]},
+        "roads":{"bridge":[square(5.15, 2.7)]},
+        "buildings":[{"rings":square(5.6, 1.1)}]
+    }))?;
+    let geo = Geo::from_bounds(tile.r#box);
+    let marks = Outcome::default();
+    let pts = vec![[0., 3.2], [9., 3.2]];
+    let walls = [serde_json::from_value(serde_json::json!({"pts":pts}))?];
+    for levels in [false, true] {
+        let o = Outlines {
+            levels,
+            tile: &tile,
+            landmarks: &marks,
+            sources: None,
+            shelter_rows: &[],
+        };
+        let mut cells = [0u8; 400];
+        paint_detail(
+            geo,
+            &mut cells,
+            Some(&o),
+            &walls,
+            &[],
+            &[],
+            1 << 20,
+            &|| false,
+        )?;
+        let expected = paint(&Input {
+            size: geo.size,
+            origin: geo.origin,
+            levels,
+            areas: Areas {
+                water: tile.areas["water"].clone(),
+                bridge: tile.areas["bridge"].clone(),
+            },
+            roads: Roads {
+                bridge: tile.roads["bridge"].clone(),
+            },
+            walls: vec![Wall { pts: pts.clone() }],
+            buildings: vec![Footprint {
+                rings: tile.buildings[0].rings.clone(),
+            }],
+            sheds: vec![],
+            passages: vec![],
+        })?;
+        for (cell, red) in cells.iter().zip(expected.red.rchunks_exact(20).flatten()) {
+            assert_eq!(*cell, u8::from(*red > 100));
+        }
     }
     Ok(())
 }

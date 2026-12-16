@@ -23,6 +23,7 @@ use anyhow::{Context, Result, ensure};
 pub use close::{Leaf, Patch, Skin, QUAD_INDICES as HEDGE_QUAD_INDICES};
 pub use geometry::{KINDS, Kind, Section, Vertex};
 mod contact;
+pub(crate) mod places;
 pub use contact::HEDGE_FACES;
 /// Preserve section order and exact terrain heights at the panel boundaries.
 pub(crate) fn capture_sections(
@@ -462,13 +463,14 @@ mod tests {
             .unwrap(),
         );
         let mut previous: Option<Box<Prepared>> = None;
+        // Source streetRailings followed by fenceArrays on the same Ujezd JSON.
         for (id, capture, full_seed, sections, counts) in [
-            (TileId(2, 1), true, true, 196, [2352, 0, 0, 0, 0]),
-            (TileId(2, 1), true, false, 196, [2352, 0, 0, 0, 0]),
-            (TileId(2, 2), true, false, 96, [1152, 0, 0, 0, 0]),
-            (TileId(1, 1), true, false, 242, [2808, 1152, 0, 0, 0]),
-            (TileId(2, 1), false, false, 196, [2352, 0, 0, 0, 0]),
-            (TileId(2, 2), false, false, 96, [1152, 0, 0, 0, 0]),
+            (TileId(2, 1), true, true, 199, [2280, 0, 0, 1620, 0]),
+            (TileId(2, 1), true, false, 199, [2280, 0, 0, 1620, 0]),
+            (TileId(2, 2), true, false, 99, [1020, 0, 0, 2520, 0]),
+            (TileId(1, 1), true, false, 254, [2424, 1152, 0, 7920, 0]),
+            (TileId(2, 1), false, false, 199, [2280, 0, 0, 1620, 0]),
+            (TileId(2, 2), false, false, 99, [1020, 0, 0, 2520, 0]),
         ] {
             let mut input = ready(TileBytes::fetch(&data, &index, id))
                 .unwrap()

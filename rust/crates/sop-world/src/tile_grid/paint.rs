@@ -150,7 +150,7 @@ mod wall_tests {
     fn wall_credit_cancellation_and_row_order() {
         let geo = Geo { size: [4., 4.], origin: [0., 0.] };
         let walls = [crate::bounded::Barrier {
-            pts: vec![[1., 1.], [3., 1.]], kind: String::new(), h: None, look: None,
+            pts: vec![[1., 1.], [3., 1.]], s: None, kind: String::new(), h: None, look: None,
         }];
         let mut cells = [0; 64];
         cells[63] = 1;

@@ -49,9 +49,10 @@ pub(crate) fn paint_detail(
     }
     let mut stats = ShedStats::default();
     if let Some(o) = outlines {
-        red = outlines::white(
+        red = outlines::fill(
             geo,
             red,
+            Paint::White,
             o.tile.areas.get("water").into_iter().flatten(),
             scratch,
             cancelled,
@@ -99,7 +100,14 @@ pub(crate) fn paint_detail(
         .red;
     }
     if let Some(o) = outlines {
-        red = outlines::white(geo, red, o.buildings()?, scratch, cancelled)?;
+        // tiles.ts tests the index profile, including a present empty
+        // structures array. A tile with no local decks may still be levelled.
+        if !o.levels {
+            let bridges = o.tile.areas.get("bridge").into_iter().flatten()
+                .chain(o.tile.roads.get("bridge").into_iter().flatten());
+            red = outlines::fill(geo, red, Paint::Black, bridges, scratch, cancelled)?;
+        }
+        red = outlines::fill(geo, red, Paint::White, o.buildings()?, scratch, cancelled)?;
     }
     if !sheds.is_empty() {
         ensure!(!cancelled(), "shed mask cancelled");
@@ -213,7 +221,7 @@ fn streamed_detail_matches_ordered_canvas() -> Result<()> {
         None,
         &[Barrier {
             pts: pts.clone(),
-            kind: String::new(),
+            s: None, kind: String::new(),
             h: None,
             look: None,
         }],

@@ -298,6 +298,18 @@ pub fn prepare<'a>(
     cancel: &dyn Fn() -> bool,
     mut blocked: impl FnMut(Point, u64, &mut u64) -> Result<bool>,
 ) -> Result<Output<'a>> {
+    let mut out = crossings(input, work, cancel)?;
+    let mut m = Meter { work: out.work, limit: work.min(20_000_000), cancel };
+    tactile(&mut out, &mut blocked, &mut m)?;
+    out.work = m.work;
+    Ok(out)
+}
+
+pub(crate) fn crossings<'a>(
+    input: Input<'_, 'a>,
+    work: u64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Output<'a>> {
     ensure!(!cancel(), "crossing cancelled before preparation");
     let Input {
         crossings,
@@ -432,7 +444,6 @@ pub fn prepare<'a>(
             }
         }
     }
-    tactile(&mut out, &mut blocked, &mut m)?;
     out.work = m.work;
     Ok(out)
 }

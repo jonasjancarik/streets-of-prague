@@ -37,8 +37,7 @@ fn charge(work:&mut u64,limit:u64,n:usize)->Result<()>{
     ensure!(*work<=limit,"tactile footprint work bound");
     Ok(())
 }
-fn input_bytes(world: &World) -> Result<(usize, usize)> {
-    let t = &world.tiles[0].metadata;
+fn input_bytes(t: &crate::TileMetadata) -> Result<(usize, usize)> {
     let points = t.drive.iter().try_fold(0usize, |sum, e| {
         sum.checked_add(e.pts.len() + e.levels.as_ref().map_or(0, |l| l.len() * 4) + 8)
             .context("crossing street count")
@@ -168,38 +167,27 @@ impl Finish<'_> {
         Ok(())
     }
 }
-pub(crate) fn prepare(
-    world: &World,
-    sources: &TileSources,
-    available: usize,
-    cancel: &dyn Fn() -> bool,
-) -> Result<(Mesh, Stats)> {
-    ensure!(!cancel(), "crossing cancelled before preparation");
-    ensure!(
-        world.tiles.len() == 1 && sources.known(),
-        "crossing actual source owner/manifest"
-    );
-    let t = &world.tiles[0].metadata;
-    let mut stats = Stats {
-        requested: true,
-        crossings: t.crossings.len(),
-        ..Default::default()
-    };
-    if t.crossings.is_empty() {
-        return Ok((Mesh::default(), stats));
-    }
-    let (points, base) = input_bytes(world)?;
+pub(crate) struct Approaches<'a> {
+    pub points: usize,
+    pub base: usize,
+    pub edges: Vec<zebra::Edge<'a>>,
+    pub road: Vec<&'a Polygon>,
+}
+/// Ground layers request lower edges. tileWorker's streetRailings gets
+/// the complete clipped list and crossingHits itself skips bridges/tunnels.
+pub(crate) fn approaches<'a>(t: &'a crate::TileMetadata, lower_only: bool,
+    available: usize, cancel: &dyn Fn() -> bool) -> Result<Approaches<'a>> {
+    let (points, base) = input_bytes(t)?;
     ensure!(
         base <= available,
         "crossing source scratch before allocation"
     );
-    stats.scratch_bound = base;
     let mut edges = Vec::new();
     edges.try_reserve_exact(points)?;
     for e in &t.drive {
         ensure!(!cancel(), "crossing cancelled");
         for span in crate::roads::by_level(e) {
-            if !crate::roads::lower_ground(e,span.level){continue;}
+            if lower_only && !crate::roads::lower_ground(e,span.level){continue;}
             for pts in crate::roads::clip_line(&span.pts, t.r#box) {
                 ensure!(edges.len() < points, "crossing street span bound");
                 edges.push(zebra::Edge {
@@ -227,6 +215,31 @@ pub(crate) fn prepare(
             .flatten()
             .chain(t.roads.get("sett").into_iter().flatten()),
     );
+    Ok(Approaches { points, base, edges, road })
+}
+
+pub(crate) fn prepare(
+    world: &World,
+    sources: &TileSources,
+    available: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(Mesh, Stats)> {
+    ensure!(!cancel(), "crossing cancelled before preparation");
+    ensure!(
+        world.tiles.len() == 1 && sources.known(),
+        "crossing actual source owner/manifest"
+    );
+    let t = &world.tiles[0].metadata;
+    let mut stats = Stats {
+        requested: true,
+        crossings: t.crossings.len(),
+        ..Default::default()
+    };
+    if t.crossings.is_empty() {
+        return Ok((Mesh::default(), stats));
+    }
+    let Approaches { points, base, edges, road } = approaches(t, true, available, cancel)?;
+    stats.scratch_bound = base;
     let mut edge_work = (points as u64) * 8;
     let footprints=ground_footprints::prepare(t,true,available-base,|n|{
         ensure!(!cancel(),"crossing cancelled");

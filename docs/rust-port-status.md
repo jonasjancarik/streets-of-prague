@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R872 Place surveyed chains and zebra railings before building fence sections (16 Dec 2026)
+
+Production mapped-fence preparation classifies survey groups including legacy one-metre lines, propagates chains through eligible gaps, and styles sections by geographic core. Actual clipped road spans feed crossing ends and paid kerb, neighbor and obstruction queries. The resulting lines reach standing and fallen presentation, clearance and physical section capture. Unlevelled profiles also reopen bridge polygons between wall and building paint. Native and wasm strict checks and native/world test compilation passed. Source streetRailings plus fenceArrays returned 199, 99 and 254 sections on Ujezd 2_1, 2_2 and 1_1. Updated fixture expectations for next check. Prior mapped fence counts, collision, appearance and dense memory evidence require recheck.
+
 ## R871 Separate Source placement outlines from physical landmark substitutions (16 Dec 2026)
 
 Source placement now retains packed pre-fence coverage where legacy panel strokes or authored models differ. Model tiles repaint complete surveyed outlines with passages under worker credit. Steps remain shared. Parking, street flood and crowd placement consume this view. Neighbor readiness and physical replacement masks remain in force. Added whole-cell baseline comparison. Strict native/wasm and native/world test compilation passed. Repeat old-town and dense parking evidence including seeded arrivals.
