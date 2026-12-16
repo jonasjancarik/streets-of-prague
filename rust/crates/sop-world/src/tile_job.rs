@@ -13,7 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
-    survey: Option<crate::road_surfaces::Prepared<'static>>,
+    preview_digest: Option<[u8;32]>,
     signs:Option<Result<crate::traffic_signs::inputs::Inputs,String>>,
     signs_flags:crate::sign_placement::parking::Flags,
     landmarks:Option<crate::landmarks::Inputs>,
@@ -257,7 +257,7 @@ impl TileBytes {
         let key = format!("tiles/{}_{}", id.0, id.1);
         let (metadata,generated_heights)=if let Some((metadata,heights))=generated{(metadata,heights)}else{(source.read(&format!("{key}.json")).await.with_context(||key.clone())?,None)};
         // Metadata controls optional file presence, never a failed optional read.
-        let tile = TileMetadata::decode(&metadata, index, id.0, id.1)?;
+        let tile = TileMetadata::decode_original(&metadata, index, id.0, id.1)?;
         let suffix = if index.gzip { ".gz" } else { "" };
         let heights = if let Some(heights)=generated_heights{heights}else{source.read(&format!("{key}.height.bin{suffix}")).await?};
         let ipr = if tile.ipr.is_some() {
@@ -312,7 +312,7 @@ impl TileBytes {
             ground_spacing:Default::default(),roof_clutter:true,
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
-            survey: None,
+            preview_digest: index.bridge_preview.as_ref().map(|p|p.identity()),
             support_world_only:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             ground_work:Default::default(),
@@ -393,6 +393,13 @@ impl TileBytes {
             }
         }
         let base=crate::asset_hash::sha256(&identity);
+        let base = if let Some(preview) = self.preview_digest {
+            let mut effective = [0;65];
+            effective[0] = 2;
+            effective[1..33].copy_from_slice(&base);
+            effective[33..].copy_from_slice(&preview);
+            crate::asset_hash::sha256(&effective)
+        } else { base };
         if let Some(p)=&self.passages.prepared{let mut full=[0u8;65];full[0]=1;full[1..33].copy_from_slice(&base);full[33..].copy_from_slice(&p.artifact());crate::asset_hash::sha256(&full)}else{base}
     }
     /// A bounded optional fine job over the EXISTING immutable native World.
@@ -425,6 +432,7 @@ impl TileBytes {
             .ok_or(Error::Invalid("home tile"))?
             .metadata;
         if !Arc::ptr_eq(&index, &world.index)
+            || self.preview_digest != index.bridge_preview.as_ref().map(|p|p.identity())
             || self.id != home.provenance().ticket.tile
             || self.id != TileId(meta.i, meta.j)
         {
@@ -545,6 +553,8 @@ impl TileBytes {
         ensure!(!matches!(self.worker_budget,physics_budget::WorkerBudget::SourceGround|physics_budget::WorkerBudget::SourceSupport|physics_budget::WorkerBudget::SourceGroundWithin{..})
             || self.source_ground_requested && !capture_physics && self.ground_spacing.is_none(),
             "support worker requires ordinary Source ground without an IR Collector");
+        ensure!(self.preview_digest == index.bridge_preview.as_ref().map(|p|p.identity()),
+            "tile fetched for another bridge preview");
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
         let mut metadata_budget = decoded_metadata
@@ -555,7 +565,14 @@ impl TileBytes {
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
         let relief_input_bytes=self.relief_input_bytes();
         metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes,relief_input_bytes,sign_neighbor_bytes])?;
-        let mut tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let mut tile = TileMetadata::decode_original(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let fits = if let Some(p) = &index.bridge_preview {
+            let mut left = physics_budget::INPUT_BYTES.checked_sub(metadata_budget)
+                .context("bridge preview metadata allowance")?;
+            let fits = p.apply_metered(&index, &mut tile, None, None, &mut left)?;
+            metadata_budget = physics_budget::INPUT_BYTES - left;
+            fits
+        } else { None };
         let hides=sources.as_deref().map(|s|s.shelter_hides(self.id).map(|v|v.collect::<Vec<_>>())).transpose()?.unwrap_or_default();
         let shelter_inputs=crate::stop_shelters::Inputs::decode(&index,self.id,&decoded_metadata,&hides,sources.as_ref().is_some_and(|s|s.shelter_porch(self.id)),crate::stop_shelters::PREPARATION_BYTES)?.source_digest(source_digest);
         if shelter_inputs.has_glass(){ensure!(sources.as_ref().is_some_and(|s|s.known()),"Source shelter requires actual effective landmark context");}
@@ -668,11 +685,22 @@ impl TileBytes {
             |e| e.capacity(),
             crate::sound_surface::PreparedTile::retained_bytes,
         );
+        if let Some(p) = &index.bridge_preview {
+            let extra = p.street_bytes(&index,&tile.drive,&tile.walk)?;
+            ensure!(checked_bytes([metadata_budget,extra])? <= physics_budget::INPUT_BYTES,
+                "bridge graph copy staging limit");
+        }
         let navigation = crate::navigation::Input::prepare(&tile).map_err(|e| format!("{e:#}"));
         let navigation_bytes = navigation
             .as_ref()
             .map_or_else(|e| e.capacity(), crate::navigation::Input::retained_bytes);
-        let grid = HeightGrid::decode(&unpack(&self.heights)?, &index.terrain, index.reference())?;
+        let grid = {
+            let mut height = unpack(&self.heights)?;
+            if let Some(p) = &index.bridge_preview {
+                p.patch_grid(&index, &tile, Some(&mut height), None)?;
+            }
+            HeightGrid::decode(&height, &index.terrain, index.reference())?
+        };
         let source_capture = matches!(&capture, Ok(Some(_)));
         let source_render=source_capture||self.source_ground_requested||self.passages.prepared.is_some();
         let captured_input = if source_render {
@@ -717,7 +745,7 @@ impl TileBytes {
         } else {
             self.tin.as_ref().map(|bytes|crate::tin::File::decode(&unpack(bytes)?,tile.r#box)?.build()).transpose()?
         };
-        let captured_levels = if source_render {
+        let mut captured_levels = if source_render {
             physics_budget::levels(self.levels.as_deref(), &tile, &index)?
         } else {
             None
@@ -726,15 +754,18 @@ impl TileBytes {
             .levels
             .as_ref()
             .map(|bytes| {
-                let ordinary = if source_render {
+                let mut ordinary = if source_render {
                     None
                 } else {
                     Some(unpack(bytes)?)
                 };
                 let decoded = captured_levels
-                    .as_deref()
-                    .or(ordinary.as_deref())
+                    .as_deref_mut()
+                    .or(ordinary.as_deref_mut())
                     .context("required level bytes missing")?;
+                if let Some(p) = &index.bridge_preview {
+                    p.patch_grid(&index, &tile, None, Some(decoded))?;
+                }
                 crate::levels::decode(
                     decoded,
                     &index.terrain,
@@ -870,8 +901,13 @@ impl TileBytes {
         ]);
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{actual_phases:self.worker_budget.actual_phases(),external_bytes,phase_base,phase_limit:worker_bytes,ground_work:self.ground_work})});
         let has_passages=self.passages.prepared.is_some();
+        let survey = fits.map(|p| {
+            let left = physics_budget::INPUT_BYTES.checked_sub(metadata_budget)
+                .context("bridge survey input allowance")?;
+            p.to_tile_owned(left)
+        }).transpose()?;
         let surfaces = crate::bounded::TileSurfaces {
-            survey: self.survey.take(),
+            survey,
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
             ground_spacing:self.ground_spacing,
             section_fences:self.mapped_fences_request==crate::mapped_fences::Request::Requested,
@@ -989,7 +1025,10 @@ impl TileBytes {
                 self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),heights_bound+1,self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
                 captured_ipr.as_ref().map_or(0,|b|b.capacity()),facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
             let available=worker_bytes.checked_sub(live).context("ground relief same actual worker envelope")?;
-            let heights=physics_budget::decoded(&self.heights,heights_bound).context("ground relief own lattice decode")?;
+            let mut heights=physics_budget::decoded(&self.heights,heights_bound).context("ground relief own lattice decode")?;
+            if let Some(p) = &world.index.bridge_preview {
+                p.patch_grid(&world.index, &world.tiles[0].metadata, Some(&mut heights), None)?;
+            }
             ensure!(heights.capacity()<=heights_bound+1,"ground relief lattice decode exceeded its charge");
             let (prepared,field)=crate::ground_relief::prepare(&world,&heights,&inputs.around,shapes,shapes_digest,source_digest,available,&cancelled)?;
             if shared{relief_field=Some(field);}

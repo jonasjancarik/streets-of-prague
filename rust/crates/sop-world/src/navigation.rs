@@ -144,8 +144,17 @@ impl Input {
             "navigation metadata decoded staging limit"
         );
         ensure!(!cancel(), "navigation metadata cancelled");
-        let drive: Vec<crate::roads::Street> = serde_json::from_str(h.drive.get())?;
-        let walk: Vec<crate::roads::Street> = serde_json::from_str(h.walk.get())?;
+        let mut drive: Vec<crate::roads::Street> = serde_json::from_str(h.drive.get())?;
+        let mut walk: Vec<crate::roads::Street> = serde_json::from_str(h.walk.get())?;
+        let output = if let Some(p) = &index.bridge_preview {
+            let extra = p.street_bytes(index,&drive,&walk)?;
+            // Both the decoded streets and the graph copy own their spans.
+            ensure!(crate::streaming::checked_bytes([dto,extra,extra])? <= peak_limit
+                && crate::streaming::checked_bytes([fingerprint,extra])? <= peak_limit,
+                "bridge navigation staging limit");
+            p.patch_streets(&mut drive,&mut walk);
+            output + extra
+        } else { output };
         let input = Self::prepare_streets(&drive, &walk)?;
         ensure!(
             input.retained_bytes() <= output,

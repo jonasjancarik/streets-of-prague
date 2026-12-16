@@ -132,8 +132,11 @@ impl Inputs {
                 }
                 let raw = source.read(&format!("tiles/{i}_{j}.height.bin{suffix}")).await?;
                 ensure!(raw.len() <= NEIGHBOR_BYTES, "ground relief neighbour height bound");
-                let raw = crate::tile_job::physics_budget::decoded(&raw, decoded_bound)
+                let mut raw = crate::tile_job::physics_budget::decoded(&raw, decoded_bound)
                     .context("ground relief neighbour decoded bound")?;
+                if let Some(p) = &index.bridge_preview {
+                    p.patch_relief(index,i,j,&mut raw)?;
+                }
                 *slot = Some(raw);
             }
         }

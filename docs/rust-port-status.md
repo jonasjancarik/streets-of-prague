@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R798 Bind bridge previews to streamed tiles, relief and route graphs (16 Dec 2026)
+
+One revision-bound MapIndex owner now funds private metadata, decoded approach grids, level planes, ordered ground surveys and adjacent relief. The tile digest distinguishes accepted bridge and station files. Both graph readers apply identical drive and walk spans before graph ownership. Parking's lots, rails, driveways and buildings remain original inputs. The synthetic worker fixture initially expected storage for an all-zero label plane. Preserving an unrelated second label now verifies both removal and retention. Native opt-ins and matched map qualification remain open.
+
 ## R797 Carry bounded road surveys through world, capture and weather (16 Dec 2026)
 
 Private ordered survey fits now survive file release with per-tile credit and retained-byte accounting. Ground sampling and physical capture apply them before grades and bridge walks, weather takes the same owner, and render refinement receives survey boxes first. A synthetic tile checks lower-only precedence, automatic terrace labels versus numeric zero, water, boundary and credit refusal. Production preview selection and tile input wiring remain pending. The supplied optional files still fail their build match as expected.

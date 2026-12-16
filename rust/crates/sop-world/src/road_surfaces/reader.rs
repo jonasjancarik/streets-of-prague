@@ -16,6 +16,13 @@ pub struct File {
     lookup: BTreeMap<String, usize>,
 }
 impl File {
+    pub(crate) fn allocation_bytes(&self) -> usize {
+        self.patches.capacity()*size_of::<Patch>() + self.tiles.capacity()*size_of::<Tile>()
+            + self.patches.iter().map(|p| p.id.capacity()+p.weights.capacity()
+                + p.heights.as_ref().map_or(0, |h|h.capacity()*8)).sum::<usize>()
+            + self.tiles.iter().map(|t|t.key.capacity()+t.patches.capacity()*size_of::<usize>()).sum::<usize>()
+            + self.lookup.keys().map(|key|key.capacity()+256+11*size_of::<(String,usize)>()).sum::<usize>()
+    }
     pub fn patches(&self) -> &[Patch] {
         &self.patches
     }

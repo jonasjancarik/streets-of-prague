@@ -167,6 +167,8 @@ pub struct TerrainMetadata {
 #[derive(Clone, Debug, Deserialize)]
 pub struct MapIndex {
     #[serde(skip)]
+    pub bridge_preview:Option<std::sync::Arc<bridge_preview::Preview>>,
+    #[serde(skip)]
     pub countryside:Option<std::sync::Arc<countryside::Extent>>,
     pub format: u32,
     pub area: String,
@@ -379,6 +381,13 @@ pub struct TileMetadata {
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
+        let mut tile = Self::decode_original(bytes,index,i,j)?;
+        if let Some(p) = &index.bridge_preview {
+            p.apply(index,&mut tile,None,None,crate::tile_job::physics_budget::INPUT_BYTES)?;
+        }
+        Ok(tile)
+    }
+    pub(crate) fn decode_original(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
         let decoded=unpack(bytes)?;
         let mut t:Self=serde_json::from_slice(&decoded).context("invalid tile JSON")?;
         #[derive(Deserialize)]struct SolidPresence{solid:Option<serde::de::IgnoredAny>}

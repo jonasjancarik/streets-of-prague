@@ -17,12 +17,17 @@ pub const FILE_LIMIT: usize = 1024 * 1024;
 mod tests;
 type Levels<T> = BTreeMap<String, T>;
 type Nodes = Vec<(usize, f64)>;
+#[derive(Debug)]
 struct Approach {
     pads: [bool; 256],
     ground: Nodes,
     decks: Levels<Nodes>,
 }
+#[derive(Debug)]
 pub struct Preview {
+    allocation: std::sync::OnceLock<usize>,
+    bridge_digest: [u8; 32],
+    station_digest: Option<[u8; 32]>,
     area: String,
     built: String,
     decks: BTreeMap<String, Levels<Vec<Polygon>>>,
@@ -169,6 +174,9 @@ impl Preview {
         v.as_object_mut()?.insert("patches".into(), patches);
         let ground = road_surfaces::read(&v, area, Some(built)).ok()??;
         Some(Self {
+            bridge_digest: crate::asset_hash::sha256(bytes),
+            allocation: Default::default(),
+            station_digest: None,
             area: area.into(),
             built: built.into(),
             decks,
@@ -180,17 +188,156 @@ impl Preview {
         })
     }
     pub fn with_station(mut self, bytes: &[u8]) -> Self {
+        self.allocation.take();
         self.station = if self.area == "praha" {
             document(bytes, &self.area, &self.built)
                 .and_then(|v| table(v.get("tiles")?, tile, station))
         } else {
             None
         };
+        self.station_digest = self
+            .station
+            .as_ref()
+            .map(|_| crate::asset_hash::sha256(bytes));
         self
     }
     pub fn station_ready(&self) -> bool {
         self.station.is_some()
     }
+    pub(crate) fn identity(&self) -> [u8; 32] {
+        let Some(station) = self.station_digest else {
+            return self.bridge_digest;
+        };
+        let mut bytes = [0; 65];
+        bytes[0] = 1;
+        bytes[1..33].copy_from_slice(&self.bridge_digest);
+        bytes[33..].copy_from_slice(&station);
+        crate::asset_hash::sha256(&bytes)
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        *self.allocation.get_or_init(|| self.measure())
+    }
+
+    fn measure(&self) -> usize {
+        // Upper bound one complete BTree node (including child links) per
+        // entry, even for one-key nested tables. Charge vector capacities.
+        fn table_bytes<T>(rows: &Levels<T>, heap: impl Fn(&T) -> usize) -> usize {
+            rows.iter()
+                .map(|(k, v)| 256 + 11 * size_of::<(String, T)>() + k.capacity() + heap(v))
+                .sum()
+        }
+        let nodes = |v: &Nodes| v.capacity() * size_of::<(usize, f64)>();
+        let lines = |v: &Vec<Vec<[f64; 2]>>| {
+            v.capacity() * size_of::<Vec<[f64; 2]>>()
+                + v.iter().map(|l| l.capacity() * 16).sum::<usize>()
+        };
+        let polys = |v: &Vec<Polygon>| {
+            v.capacity() * size_of::<Polygon>() + v.iter().map(lines).sum::<usize>()
+        };
+        let rails = |v: &Vec<DeckRail>| {
+            v.capacity() * size_of::<DeckRail>()
+                + v.iter().map(|l| l.pts.capacity() * 16).sum::<usize>()
+        };
+        size_of::<Self>()
+            + self.area.capacity()
+            + self.built.capacity()
+            + self.ground.allocation_bytes()
+            + table_bytes(&self.decks, |v| table_bytes(v, polys))
+            + table_bytes(&self.tracks, rails)
+            + table_bytes(&self.approaches, |a| {
+                nodes(&a.ground) + table_bytes(&a.decks, nodes)
+            })
+            + table_bytes(&self.spans, |v| v.capacity() * size_of::<(f64, i32)>())
+            + self.station.as_ref().map_or(0, |v| {
+                table_bytes(v, |s| {
+                    lines(&s.rails)
+                        + lines(&s.platform_edges)
+                        + polys(&s.platforms)
+                        + s.bridge_tracks.as_ref().map_or(0, rails)
+                })
+            })
+    }
+
+    pub(crate) fn street_bytes(
+        &self,
+        index: &MapIndex,
+        drive: &[crate::roads::Street],
+        walk: &[crate::roads::Street],
+    ) -> Result<usize> {
+        ensure!(
+            index.area == self.area && index.built == self.built,
+            "stale bridge streets"
+        );
+        drive.iter().chain(walk).try_fold(0usize, |n, edge| {
+            let extra = self
+                .spans
+                .get(&edge.id)
+                .map_or(0, |span| size_of_val(span.as_slice()));
+            n.checked_add(extra).context("bridge span storage")
+        })
+    }
+
+    pub(crate) fn patch_streets(
+        &self,
+        drive: &mut [crate::roads::Street],
+        walk: &mut [crate::roads::Street],
+    ) {
+        for e in drive.iter_mut().chain(walk) {
+            if let Some(span) = self.spans.get(&e.id) {
+                e.bridge = true;
+                e.level = Some(span[0].1);
+                e.levels = Some(span.clone());
+            }
+        }
+    }
+
+    pub(crate) fn patch_relief(
+        &self,
+        index: &MapIndex,
+        i: i32,
+        j: i32,
+        height: &mut [u8],
+    ) -> Result<()> {
+        ensure!(
+            index.area == self.area && index.built == self.built,
+            "stale bridge relief"
+        );
+        if let Some(a) = self.approaches.get(&format!("{i}_{j}")) {
+            let n = index.terrain.n;
+            a.patch(
+                n.checked_mul(n).context("bridge relief grid")?,
+                &[],
+                Some(height),
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn patch_grid(
+        &self,
+        index: &MapIndex,
+        t: &TileMetadata,
+        height: Option<&mut [u8]>,
+        levels: Option<&mut [u8]>,
+    ) -> Result<()> {
+        ensure!(
+            index.area == self.area && index.built == self.built,
+            "stale bridge lattice"
+        );
+        if let Some(a) = self.approaches.get(&format!("{}_{}", t.i, t.j)) {
+            let n = index.terrain.n;
+            a.patch(
+                n.checked_mul(n).context("bridge preview grid")?,
+                &t.structures,
+                height,
+                levels,
+            );
+        }
+        Ok(())
+    }
+
     /// Called on private, unpacked worker inputs before constructing either
     /// navigation or geometry. Both buffers are already owned by this tile.
     /// Returned survey fits precede ordinary road trials in tiles.ts.
@@ -201,6 +348,17 @@ impl Preview {
         height: Option<&mut [u8]>,
         levels: Option<&mut [u8]>,
         credit: usize,
+    ) -> Result<Option<road_surfaces::Prepared<'a>>> {
+        let mut left = credit;
+        self.apply_metered(index, t, height, levels, &mut left)
+    }
+    pub(crate) fn apply_metered<'a>(
+        &'a self,
+        index: &MapIndex,
+        t: &mut TileMetadata,
+        height: Option<&mut [u8]>,
+        levels: Option<&mut [u8]>,
+        left: &mut usize,
     ) -> Result<Option<road_surfaces::Prepared<'a>>> {
         ensure!(
             index.area == self.area && index.built == self.built,
@@ -213,9 +371,8 @@ impl Preview {
         let approach = self.approaches.get(&key);
         let lookup = |l: i32| decks?.get(&l.to_string());
         // Count each copy even for repeated street ids or structure levels.
-        let mut left = credit;
         let mut bill = |n: usize| -> Result<()> {
-            left = left.checked_sub(n).context("bridge preview tile credit")?;
+            *left = left.checked_sub(n).context("bridge preview tile credit")?;
             Ok(())
         };
         let lines = |r: &[Vec<[f64; 2]>]| {
@@ -249,11 +406,7 @@ impl Preview {
                 bill(polygons(p))?;
             }
         }
-        for e in t.drive.iter().chain(&t.walk) {
-            if let Some(span) = self.spans.get(&e.id) {
-                bill(size_of_val(span.as_slice()))?;
-            }
-        }
+        bill(self.street_bytes(index, &t.drive, &t.walk)?)?;
         let fits = self.ground.prepare_tile(&key, index.reference())?;
         let n = index.terrain.n;
         let size = n.checked_mul(n).context("bridge preview grid")?;
@@ -268,13 +421,7 @@ impl Preview {
                 s.polys = p.clone();
             }
         }
-        for e in t.drive.iter_mut().chain(&mut t.walk) {
-            if let Some(span) = self.spans.get(&e.id) {
-                e.bridge = true;
-                e.level = Some(span[0].1);
-                e.levels = Some(span.clone());
-            }
-        }
+        self.patch_streets(&mut t.drive, &mut t.walk);
         if let Some(a) = approach {
             if let Some(rows) = &mut t.terraces {
                 rows.retain(|p| !a.pads[p.label as usize]);

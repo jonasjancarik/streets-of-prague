@@ -13,6 +13,79 @@ fn read(v: &Value) -> Option<Preview> {
 }
 
 #[test]
+fn worker_and_graph_use_one_preview_revision() -> Result<()> {
+    use crate::{AssetSource, navigation::Input, streaming::TileId, tile_job::TileBytes};
+    use std::{
+        sync::Arc,
+        task::{Context as Task, Poll, Waker},
+    };
+    struct Data(Vec<u8>);
+    impl AssetSource for Data {
+        async fn read(&self, path: &str) -> Result<Vec<u8>> {
+            match path {
+                "tiles/1_2.json" => Ok(self.0.clone()),
+                "tiles/1_2.height.bin" => {
+                    let mut h = vec![0; 27];
+                    h[18] = 7;
+                    h[19] = 6; // Keep a second, unaffected label in the compact grid.
+                    Ok(h)
+                }
+                _ => anyhow::bail!("unexpected read {path}"),
+            }
+        }
+    }
+    let edge =
+        json!({"id":"A","u":"10","v":"11","hw":"residential","width":4,"pts":[[10,20],[19,29]]});
+    let data = Data(serde_json::to_vec(
+        &json!({"i":1,"j":2,"box":[10,20,20,30],
+        "rails":[],"drive":[edge],"walk":[edge],"terraces":[{"label":7,"polys":[]}]}),
+    )?);
+    let mut index: MapIndex = serde_json::from_value(
+        json!({"area":"praha","built":"trial","format":2,"size":[20.,30.],"origin":[0.,0.],"tile":10.,"cols":2,"rows":3,"tiles":[[1,2]],"terrain":{"n":3,"step":5.,"unit":0.1}}),
+    )?;
+    let id = TileId(1, 2);
+    let fetch = |index: &MapIndex| {
+        let mut f = std::pin::pin!(TileBytes::fetch(&data, index, id));
+        let Poll::Ready(tile) = f.as_mut().poll(&mut Task::from_waker(Waker::noop())) else {
+            panic!()
+        };
+        tile
+    };
+    let plain = fetch(&index)?;
+    let original = plain.source_digest();
+    assert!(!Input::prepare_metadata(&index, id, &data.0, &|| false)?.drive[0].bridge);
+    let mut v = sample();
+    v["ground"] = json!([{"id":"trial","n":[3,3],"box":[14,24,16,26],
+        "weights":[0,0,0,0,255,0,0,0,0],"z":[182,0,0,0,0,0],"tiles":["1_2"]}]);
+    let preview = read(&v).unwrap();
+    let base_cost = index.retained_bytes()?;
+    let charge = preview.retained_bytes();
+    index.bridge_preview = Some(Arc::new(preview));
+    assert!(index.retained_bytes()? >= base_cost + charge);
+    let index = Arc::new(index);
+    assert!(plain.build(index.clone()).is_err());
+    let bytes = fetch(&index)?;
+    assert_ne!(original, bytes.source_digest());
+    let graph = Input::prepare_metadata(&index, id, &data.0, &|| false)?;
+    let built = bytes.build(index)?;
+    let tile = &built.world.tiles[0];
+    assert_eq!(&tile.grid.labels.as_ref().unwrap()[..2], &[0, 6]);
+    assert!((tile.grid.heights[0] - 15.8).abs() < 0.0001);
+    assert_eq!(built.world.ground(15., 25.), 2.);
+    assert!(tile.metadata.terraces.as_ref().unwrap().is_empty());
+    let full = Input::prepare(&tile.metadata)?;
+    for (a, b) in [(&full.drive, &graph.drive), (&full.walk, &graph.walk)] {
+        assert!(a[0].bridge && b[0].bridge);
+        assert_eq!(a[0].levels, b[0].levels);
+        assert_eq!(
+            a[0].levels.as_deref(),
+            Some([(0., 0), (22.072, 3)].as_slice())
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_partial_files_and_station_does_not_replace_base_tracks_on_failure() {
     let bad = [
         ("/built", json!("old")),
