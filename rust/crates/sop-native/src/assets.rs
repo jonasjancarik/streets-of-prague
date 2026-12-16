@@ -64,7 +64,7 @@ impl Assets {
     /// A cold subsystem may admit less than the general world-asset byte limit.
     pub async fn read_bounded(&self, path: &str, limit: usize) -> Result<Vec<u8>> {
         ensure!(
-            limit <= MAX_ASSET_BYTES,
+            limit <= MAX_ASSET_BYTES || (path == "road-fit.json" && limit <= sop_world::road_surfaces::SURVEY_LIMIT),
             "asset byte limit exceeds world budget"
         );
         validate_path(path)?;

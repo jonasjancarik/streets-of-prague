@@ -23,6 +23,10 @@ impl File {
             + self.tiles.iter().map(|t|t.key.capacity()+t.patches.capacity()*size_of::<usize>()).sum::<usize>()
             + self.lookup.keys().map(|key|key.capacity()+256+11*size_of::<(String,usize)>()).sum::<usize>()
     }
+    pub(super) fn single(mut self) -> (Patch,Vec<Tile>) {
+        debug_assert_eq!(self.patches.len(),1);
+        (self.patches.pop().expect("single validated patch"),self.tiles)
+    }
     pub fn patches(&self) -> &[Patch] {
         &self.patches
     }
@@ -126,6 +130,10 @@ pub fn read(value: &Value, area: &str, built: Option<&str>) -> Result<Option<Fil
     let Some(patches) = value.get("patches").and_then(Value::as_array) else {
         return Ok(None);
     };
+    read_patches(patches, area, built, None)
+}
+
+pub(super) fn read_patches(patches:&[Value], area:&str, built:&str, mut packed: Option<&mut Option<super::trial::Deltas>>) -> Result<Option<File>> {
     ensure!(
         patches.len() <= 4096,
         "road surface file patch-count budget"
@@ -270,16 +278,9 @@ pub fn read(value: &Value, area: &str, built: Option<&str>) -> Result<Option<Fil
                 let Some(raw) = bytes(text, nx * ny * 2)? else {
                     return Ok(None);
                 };
-                let mut at = 0i16;
-                for (i, v) in raw.as_chunks::<2>().0.iter().enumerate() {
-                    let d = i16::from_le_bytes([v[0], v[1]]);
-                    at = if i % nx == 0 { d } else { at.wrapping_add(d) };
-                    let v = base + f64::from(at) * step;
-                    if !v.is_finite() {
-                        return Ok(None);
-                    }
-                    heights.push(v);
-                }
+                let data=super::trial::Deltas {base,step,raw};
+                if !data.expand(nx, &mut heights){return Ok(None);}
+                if let Some(slot)=packed.as_deref_mut(){*slot=Some(data);}
             }
             (Some(heights), None, lower)
         } else {

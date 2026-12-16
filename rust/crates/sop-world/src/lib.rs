@@ -169,6 +169,8 @@ pub struct MapIndex {
     #[serde(default)]
     pub power: bool,
     #[serde(skip)]
+    pub road_trial: Option<std::sync::Arc<road_surfaces::Survey>>,
+    #[serde(skip)]
     pub(crate) transmission: Option<std::sync::Arc<transmission::Grid>>,
     #[serde(skip)]
     pub bridge_preview:Option<std::sync::Arc<bridge_preview::Preview>>,

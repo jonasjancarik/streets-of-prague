@@ -13,6 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    trial_digest: Option<[u8;32]>,
     preview_digest: Option<[u8;32]>,
     signs:Option<Result<crate::traffic_signs::inputs::Inputs,String>>,
     signs_flags:crate::sign_placement::parking::Flags,
@@ -312,6 +313,7 @@ impl TileBytes {
             ground_spacing:Default::default(),roof_clutter:true,
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
+            trial_digest: index.road_trial.as_ref().map(|p|p.identity()),
             preview_digest: index.bridge_preview.as_ref().map(|p|p.identity()),
             support_world_only:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
@@ -393,6 +395,13 @@ impl TileBytes {
             }
         }
         let base=crate::asset_hash::sha256(&identity);
+        let base = if let Some(trial)=self.trial_digest {
+            let mut effective=[0;65];
+            effective[0]=3;
+            effective[1..33].copy_from_slice(&base);
+            effective[33..].copy_from_slice(&trial);
+            crate::asset_hash::sha256(&effective)
+        } else {base};
         let base = if let Some(preview) = self.preview_digest {
             let mut effective = [0;65];
             effective[0] = 2;
@@ -432,6 +441,7 @@ impl TileBytes {
             .ok_or(Error::Invalid("home tile"))?
             .metadata;
         if !Arc::ptr_eq(&index, &world.index)
+            || self.trial_digest != index.road_trial.as_ref().map(|p|p.identity())
             || self.preview_digest != index.bridge_preview.as_ref().map(|p|p.identity())
             || self.id != home.provenance().ticket.tile
             || self.id != TileId(meta.i, meta.j)
@@ -553,6 +563,7 @@ impl TileBytes {
         ensure!(!matches!(self.worker_budget,physics_budget::WorkerBudget::SourceGround|physics_budget::WorkerBudget::SourceSupport|physics_budget::WorkerBudget::SourceGroundWithin{..})
             || self.source_ground_requested && !capture_physics && self.ground_spacing.is_none(),
             "support worker requires ordinary Source ground without an IR Collector");
+        ensure!(self.trial_digest == index.road_trial.as_ref().map(|p|p.identity()), "road trial revision changed");
         ensure!(self.preview_digest == index.bridge_preview.as_ref().map(|p|p.identity()),
             "tile fetched for another bridge preview");
         let source_digest = self.source_digest();
@@ -903,11 +914,14 @@ impl TileBytes {
         ]);
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{actual_phases:self.worker_budget.actual_phases(),external_bytes,phase_base,phase_limit:worker_bytes,ground_work:self.ground_work})});
         let has_passages=self.passages.prepared.is_some();
-        let survey = fits.map(|p| {
+        let survey = if let Some(trial)=&index.road_trial {
+            let left=physics_budget::INPUT_BYTES.checked_sub(metadata_budget).context("road survey input allowance")?;
+            trial.append(&index,self.id,fits.as_ref(),left,&cancelled)?
+        } else {fits.map(|p| {
             let left = physics_budget::INPUT_BYTES.checked_sub(metadata_budget)
                 .context("bridge survey input allowance")?;
             p.to_tile_owned(left)
-        }).transpose()?;
+        }).transpose()?};
         let surfaces = crate::bounded::TileSurfaces {
             survey,
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,

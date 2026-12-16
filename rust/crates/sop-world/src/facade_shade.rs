@@ -509,7 +509,7 @@ mod needed_union_tests {
     #[test]
     fn known_needed_owner_never_elides_later_face_or_missing_map_validation() {
         let index = MapIndex {
-            power: false, transmission: None,
+            power: false, transmission: None, road_trial: None,
             bridge_preview: None,
             countryside: None, format: 2, area: "needed union".into(), built: String::new(),
             size: [20., 10.], origin: [0.; 2], bbox_wgs84: None, tile: 10., cols: 2, rows: 1,

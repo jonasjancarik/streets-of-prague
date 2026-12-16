@@ -8,8 +8,49 @@ use sop_world::{
 };
 use std::{sync::Arc, time::Instant};
 
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum Corridors {
+    On,
+    Trial,
+}
+
+#[derive(Clone, Copy, Debug, Default, clap::Args)]
+pub(super) struct RoadSurveys {
+    /// Select matching Source road surveys, falling back to road-surfaces.json.
+    #[arg(long, requires = "stream")]
+    roadsurfaces: bool,
+    #[arg(long, requires = "roadsurfaces")]
+    roadfit: bool,
+    #[arg(long, requires = "roadsurfaces")]
+    roadshelves: bool,
+    #[arg(long, requires="roadsurfaces",num_args=0..=1,default_missing_value="on",require_equals=true)]
+    roadcorridors: Option<Corridors>,
+    #[arg(long, requires = "roadsurfaces")]
+    roadcorridor: bool,
+    #[arg(long, requires = "roadsurfaces")]
+    roadjunctions: bool,
+}
+impl RoadSurveys {
+    fn paths(self) -> impl Iterator<Item = &'static str> {
+        [
+            self.roadfit.then_some("road-fit.json"),
+            self.roadshelves.then_some("road-shelves.json"),
+            self.roadcorridors.map(|c| match c {
+                Corridors::On => "road-corridors.json",
+                Corridors::Trial => "road-corridors-trial.json",
+            }),
+            self.roadcorridor.then_some("road-corridor.json"),
+            self.roadjunctions.then_some("road-junctions.json"),
+            Some("road-surfaces.json"),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Request {
+    pub roads: RoadSurveys,
     pub power: bool,
     pub bridges: bool,
     pub station: bool,
@@ -35,6 +76,37 @@ impl Request {
             })
             .await
             .map(Arc::new);
+        if self.roads.roadsurfaces && !index.built.is_empty() {
+            for path in self.roads.paths() {
+                let start = Instant::now();
+                let limit = if path == "road-fit.json" {
+                    sop_world::road_surfaces::SURVEY_LIMIT
+                } else {
+                    sop_world::MAX_ASSET_BYTES
+                };
+                let bytes = data.inner.read_bounded(path, limit).await;
+                data.trace.span(
+                    format!("survey:{path}"),
+                    start,
+                    bytes.as_ref().ok().map(Vec::len),
+                );
+                let Ok(bytes) = bytes else { continue };
+                match sop_world::road_surfaces::Survey::read(&bytes, &index) {
+                    Ok(trial) => {
+                        tracing::info!(
+                            path,
+                            bytes = trial.retained_bytes(),
+                            "accepted Source road trial"
+                        );
+                        index.road_trial = Some(Arc::new(trial));
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::warn!(path,%error,"road survey unavailable, invalid or stale")
+                    }
+                }
+            }
+        }
         Ok(Arc::new(index))
     }
 
@@ -100,6 +172,7 @@ mod tests {
             let actual = rt.block_on(
                 Request {
                     bridges,
+                    roads: Default::default(),
                     power: true,
                     station: tracks,
                 }

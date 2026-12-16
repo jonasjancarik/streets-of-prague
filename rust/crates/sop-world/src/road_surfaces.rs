@@ -5,6 +5,8 @@ use crate::source_data::Slice;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 mod reader;
+mod trial;
+pub use trial::{Survey, SURVEY_LIMIT};
 pub use reader::{File, Tile, read};
 
 #[derive(Clone, Debug, Deserialize)]

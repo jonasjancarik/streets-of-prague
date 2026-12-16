@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R878 Load ordered road fits into native streamed terrain (16 Dec 2026)
+
+Source --roadsurfaces now selects --roadfit, --roadshelves, --roadcorridors[=trial], --roadcorridor and --roadjunctions in order before road-surfaces.json, rejecting stale builds. Only road-fit.json has the larger 112 MiB transport allowance. The matching Prague fit contains 1532 patches. Validate one patch at a time, retain signed packed deltas in a charged shared index, expand selected rows after bridge fits under worker credit and bind the digest to tile receipts. The existing ground, physical capture and weather samplers consume the resulting surfaces. Added ordered merge regression. Native and wasm strict checks and native/world test compilation passed with inherited test warnings. Runtime, memory pressure, contact and visual seam checks pending.
+
 ## R877 Stream surveyed transmission towers and clipped power lines (16 Dec 2026)
 
 Integrated map/powerGrid.ts into the shared map index and native streamed worker. Optional matching area/build power.json supplies tapered lattice legs on local slopes, arms, insulators and three sagging strands clipped against original tower references. Map retained bytes and staged picture allocations are charged. Opaque receiving geometry has no sun casting, roof or physical authority. Native --nopower skips the layer. The local praha-lattice_now sample advertises power, ordinary praha_now does not. Strict native and shared wasm plus native/world/render test compilation passed including a new seam and slope test. Runtime, readability, seams, replacement and cancellation unverified.
