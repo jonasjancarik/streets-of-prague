@@ -100,6 +100,34 @@ fn shown(s: &mut Screen) -> Vec<String> {
 }
 
 #[test]
+fn graphics_keeps_the_accepted_level_until_publication_in_both_launch_modes() {
+    for saved in [found(), Saved::None] {
+        let mut s = open(saved, ALL);
+        s.graphics_status(Preset::Auto, Tier::High, false);
+        select(&mut s, Item::Graphics);
+        assert_eq!(s.shown(Item::Graphics).1, "Auto (high)");
+        for _ in 0..7 { assert_eq!(s.input(Key::Right, TODAY), Action::Consumed); }
+        assert_eq!(s.shown(Item::Graphics).1, "Custom");
+        assert_eq!(s.input(Key::Activate, TODAY), Action::Graphics(Preset::Custom));
+        s.graphics_status(Preset::Auto, Tier::High, true);
+        assert_eq!(s.input(Key::Down, TODAY), Action::Consumed);
+        assert_eq!(s.selected(), Item::Graphics);
+        assert_eq!(s.message(), "PREPARING GRAPHICS - ESC CANCEL");
+        s.graphics_status(Preset::Auto, Tier::High, false);
+        assert_eq!(s.message(), "GRAPHICS UNCHANGED - TRY AGAIN");
+        s.set_language(Lang::Cs);
+        assert_eq!(s.shown(Item::Graphics).1, "Auto (vysoká)");
+        assert_eq!(s.input(Key::Activate, TODAY), Action::Graphics(Preset::Ultra));
+        s.graphics_status(Preset::Ultra, Tier::Ultra, false);
+        assert_eq!(s.shown(Item::Graphics).1, "Nejvyšší");
+        assert!(!s.graphics_pending());
+        assert_eq!(s.input(Key::Right, TODAY), Action::Consumed);
+        assert_eq!(s.input(Key::Back, TODAY), Action::Consumed);
+        assert_eq!(s.shown(Item::Graphics).1, "Nejvyšší");
+    }
+}
+
+#[test]
 fn saved_game_continues_and_new_game_brings_the_choices_back() {
     let mut s = open(found(), ALL);
     assert!(s.resuming());

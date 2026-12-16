@@ -472,7 +472,8 @@ impl App {
     }
     pub(super) fn sharpness_edit_available(&self)->bool{
         self.options.source_atmosphere&&self.game.paused&&!self.initializing&&!self.suspended&&!self.menu_loading
-        &&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
+        &&self.menu_candidate.is_none()&&self.pending_restore.is_none()
+        &&(self.cold_startup.is_none() || self.start_quality_boundary() && self.start.screen.graphics_pending())
         &&self.graphics_settings.pending_ground.is_none()&&self.streaming.is_some()
         &&self.window.as_ref().is_some_and(|w|{let s=w.inner_size();s.width>0&&s.height>0})
         &&self.gpu.as_ref().is_some_and(|g|g.source_target.is_some()&&g.target_credit.is_some()&&g.target_failed_credit.is_none())

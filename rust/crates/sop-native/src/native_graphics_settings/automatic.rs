@@ -51,6 +51,14 @@ impl State {
     pub(super) fn cancel_for_resize(&mut self)->bool{if self.pending(){self.cancel();self.resize=true;true}else{false}}
 }
 impl App {
+    pub(crate) fn cancel_start_quality(&mut self) {
+        if self.start.screen.graphics_pending() {
+            self.graphics_settings.manual.cancel();
+            if self.graphics_settings.automatic.request.as_ref().is_some_and(|r| !r.published) {
+                self.graphics_settings.automatic.cancel();
+            }
+        }
+    }
     /// A suspended/retired actual device cannot leave borrowed current images
     /// alive in a worker after their installed ledger receipts are refunded.
     pub(crate) fn cancel_auto_quality_for_exit(&mut self){self.graphics_settings.automatic.cancel();}
@@ -72,7 +80,8 @@ impl App {
     /// below still requires its actual completed owner. Cold manual starts must
     /// not hide Auto just because they have never requested an Ultra probe.
     pub(crate) fn auto_quality_selectable(&self)->bool{
-        !self.exit_requested&&(self.auto_quality_pending()||self.options.source_atmosphere&&!self.initializing&&!self.suspended&&!self.menu_loading&&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
+        !self.exit_requested&&(self.auto_quality_pending()||self.options.source_atmosphere&&!self.initializing&&!self.suspended&&!self.menu_loading&&self.menu_candidate.is_none()&&self.pending_restore.is_none()
+            &&(self.cold_startup.is_none() || self.start_quality_boundary() && self.start.screen.graphics_pending())
             &&self.presentation_frame_ready&&self.graphics_settings.pending_ground.is_none()&&self.graphics_settings.input_error.is_none()
             &&self.look_consumers_ready()&&self.graphics_view_reflections_ready()
             &&self.gpu.as_ref().zip(self.streaming.as_ref()).is_some_and(|(g,s)|g.auto_metrics.is_some()&&g.source_target.is_some()
@@ -221,8 +230,8 @@ impl App {
                                 // no draw can still use them past this real fence.
                                 drop(retired);*slot.value.lock().unwrap()=Some(result.map(|()|Finished::Retired));
                             });
-                            if let Some(crowd)=crowd{self.city_crowd.as_mut().unwrap().commit_source_factor(crowd);self.population_quality.crowd=crowd;}
-                            self.population_quality.traffic=request.inputs.traffic;self.post.tier_glow=request.inputs.post;self.post.ao_level=request.inputs.ao;
+                            self.commit_quality_population(crowd,request.inputs.traffic);
+                            self.post.tier_glow=request.inputs.post;self.post.ao_level=request.inputs.ao;
                             if let Some(selection)=request.selection.take(){let mut session=request.session;self.settings_receipt=Some(self.audio_preferences.select_auto_session(selection,&mut session));}
                             else{self.audio_preferences.publish_auto_session(request.inputs,self.image_quality.half()).expect("exact Auto session preflight");}
                             self.graphics_settings.read_inputs(Ok(request.inputs));self.graphics_settings.accepted();
@@ -254,6 +263,7 @@ impl App {
         if self.exit_requested{return;}
         if self.graphics_settings.automatic.resize{self.graphics_settings.automatic.resize=false;if let(Some(gpu),Some(window),Some(stream))=(&mut self.gpu,&self.window,&self.streaming)&&let Err(error)=gpu.resize(window.inner_size(),&self.runtime,Some(&stream.cache),window.scale_factor()){self.graphics_settings.refuse(Row::Quality,&error);}}
         if self.gpu.is_none()&&!self.initializing&&!self.suspended&&self.graphics_settings.automatic.deferred.is_none(){self.initialize();}
+        if self.cold_startup.is_some() {return;}
         if self.audio_preferences.graphics().choice!=Choice::Auto{self.graphics_settings.automatic.admitted=None;self.graphics_settings.automatic.desired=None;return;}
         if self.graphics_settings.automatic.admitted!=Some((self.scene_epoch,self.generation)){
             if !self.auto_quality_available(){return;}

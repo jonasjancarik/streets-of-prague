@@ -12,6 +12,7 @@
 pub mod place;
 use crate::{
     character::{self, Character, Picker},
+    persistence::graphics::{Choice as Preset, Tier},
     persistence::preferences::{Lang, SourceView},
 };
 use sop_core::{season::Name as Season, weather::Kind};
@@ -228,6 +229,7 @@ pub enum Phase {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Graphics(Preset),
     Ignored,
     Consumed,
     /// Begin this game once the host is ready (the button may come first).
@@ -250,6 +252,10 @@ struct DisplayKey {
 }
 
 pub struct Screen {
+    graphics: Option<(Preset, Tier)>,
+    highlighted: Option<Preset>,
+    requested: Option<Preset>,
+    refused: bool,
     lang: Lang,
     open: bool,
     phase: Phase,
@@ -283,6 +289,10 @@ pub struct Screen {
 impl Default for Screen {
     fn default() -> Self {
         Self {
+            graphics: None,
+            highlighted: None,
+            requested: None,
+            refused: false,
             lang: Lang::En,
             open: false,
             phase: Phase::Choosing,
@@ -320,6 +330,21 @@ impl Default for Screen {
     }
 }
 impl Screen {
+    /// Only the renderer can accept a preset. Never display an uncommitted
+    /// choice as active, including after a resize or device loss.
+    pub fn graphics_status(&mut self, choice: Preset, tier: Tier, pending: bool) {
+        let accepted = Some((choice, tier));
+        if self.graphics != accepted || (!pending && self.requested.is_some()) {
+            self.graphics = accepted;
+            if !pending && let Some(requested) = self.requested.take() {
+                self.refused = requested != choice;
+            }
+            self.touch();
+        }
+    }
+    pub fn graphics_pending(&self) -> bool {
+        self.requested.is_some()
+    }
     /// Source startScreen(): opens on the loading screen with these inputs.
     pub fn open(&mut self, o: Open, saved: Saved) {
         *self = Self {
@@ -549,7 +574,7 @@ impl Screen {
             Item::View => self.supports.view,
             Item::Character => self.supports.character,
             Item::Place => self.supports.place,
-            Item::Graphics => false,
+            Item::Graphics => self.graphics.is_some(),
         }
     }
     /// One key. `today` is Prague's day of the year now (Source pragueToday()).
@@ -557,7 +582,7 @@ impl Screen {
         if !self.open {
             return Action::Ignored;
         }
-        if self.phase != Phase::Choosing {
+        if self.phase != Phase::Choosing || self.graphics_pending() {
             return Action::Consumed;
         }
         self.expire_live(today);
@@ -568,6 +593,8 @@ impl Screen {
         let n = n as u8;
         let step: i8 = match key {
             Key::Up | Key::Down => {
+                self.highlighted = None;
+                self.refused = false;
                 self.selected = if key == Key::Down {
                     (self.selected + 1) % n
                 } else {
@@ -577,6 +604,10 @@ impl Screen {
                 return Action::Consumed;
             }
             Key::Back => {
+                if self.highlighted.take().is_some() {
+                    self.touch();
+                    return Action::Consumed;
+                }
                 // Back from the new-game choices to the saved game it left.
                 if !self.resuming && matches!(self.saved, Saved::Found(_)) {
                     self.resuming = true;
@@ -595,6 +626,26 @@ impl Screen {
             return Action::Consumed;
         }
         match item {
+            Item::Graphics => {
+                let choices = &crate::settings::AUTO_CHOICES;
+                let current = self.graphics.unwrap().0;
+                let at = choices.iter().position(|&p| p == self.highlighted.unwrap_or(current));
+                if step != 0 {
+                    self.highlighted = Some(choices[cycle(at, step, choices.len())]);
+                    self.refused = false;
+                    self.touch();
+                    return Action::Consumed;
+                }
+                let next = self.highlighted.take().unwrap_or_else(|| crate::settings::next_graphics_choice(current));
+                if next == current {
+                    self.touch();
+                    return Action::Consumed;
+                }
+                self.requested = Some(next);
+                self.refused = false;
+                self.touch();
+                return Action::Graphics(next);
+            }
             Item::Go if step == 0 => return Action::Start(self.press(today)),
             // Source: pressing the map chip opens the map; Enter on the row
             // does the same (the chip most worth a press). Arrows walk the
@@ -757,6 +808,10 @@ impl Screen {
                     Some(c) => Value::Text(character::look(Lang::En, c)),
                 },
             ),
+            Item::Graphics if self.graphics.is_some() => {
+                let (choice, tier) = self.graphics.unwrap();
+                ("Graphics", Value::Text(crate::settings::text(self.lang, crate::settings::preset_label(self.highlighted.unwrap_or(choice), tier))))
+            }
             Item::Character | Item::Graphics => (
                 if item == Item::Character {
                     "Character"
@@ -788,6 +843,9 @@ impl Screen {
         }
     }
     fn message(&self) -> &'static str {
+        if self.graphics_pending() { return "PREPARING GRAPHICS - ESC CANCEL"; }
+        if self.highlighted.is_some() { return "ENTER APPLY GRAPHICS - ESC CANCEL"; }
+        if self.refused && self.selected() == Item::Graphics { return "GRAPHICS UNCHANGED - TRY AGAIN"; }
         if self.phase == Phase::Starting {
             return "";
         }
@@ -1186,6 +1244,9 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "View" => "Pohled",
         "Character" => "Postava",
         "Graphics" => "Grafika",
+        "PREPARING GRAPHICS - ESC CANCEL" => "PŘÍPRAVA GRAFIKY - ESC ZRUŠIT",
+        "ENTER APPLY GRAPHICS - ESC CANCEL" => "ENTER POUŽÍT GRAFIKU - ESC ZRUŠIT",
+        "GRAPHICS UNCHANGED - TRY AGAIN" => "GRAFIKA BEZE ZMĚNY - ZKUSTE TO ZNOVU",
         "Language" => "Jazyk",
         "Location from link" => "Místo z odkazu",
         "Spring" => "Jaro",

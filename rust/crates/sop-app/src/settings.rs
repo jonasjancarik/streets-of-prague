@@ -114,7 +114,7 @@ const MATERIAL_ORDER:[Row;9]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDeta
 const QUALITY_ORDER:[Row;3]=[Row::ManualQuality,Row::StreamingMemory,Row::QualityBack];
 #[cfg(target_arch="wasm32")]
 const QUALITY_ORDER:[Row;2]=[Row::ManualQuality,Row::QualityBack];
-const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
+pub(crate) const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
 const MANUAL_CHOICES:[Choice;6]=[Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
 const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::PopulationBack];
 const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
@@ -697,8 +697,11 @@ pub fn next_graphics_choice(current: Choice) -> Choice {
     AUTO_CHOICES[(i+1)%AUTO_CHOICES.len()]
 }
 pub fn choice_label(g: Graphics) -> &'static str {
-    match g.choice {
-        Choice::Auto => match g.auto_tier {
+    preset_label(g.choice, g.auto_tier)
+}
+pub(crate) fn preset_label(choice: Choice, auto_tier: Tier) -> &'static str {
+    match choice {
+        Choice::Auto => match auto_tier {
             Tier::Ultra => "Auto (ultra)",
             Tier::High => "Auto (high)",
             Tier::Medium => "Auto (medium)",

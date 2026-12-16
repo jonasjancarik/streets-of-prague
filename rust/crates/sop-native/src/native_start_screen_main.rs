@@ -41,6 +41,22 @@ pub(super) fn read_card(root: &std::path::Path, area: &str) -> Saved {
 }
 
 impl App {
+    // Only the unpublished launch can change constructor factors without
+    // updating live owners. Never treat a partial restore as an empty city.
+    pub(crate) fn start_quality_boundary(&self) -> bool {
+        self.held_start_preview() && self.city_crowd.is_none()
+            && self.start.screen.phase() == start::Phase::Choosing
+            && !self.start_map_up() && !self.exit_requested
+    }
+
+    fn sync_start_quality(&mut self) {
+        if self.options.stream && self.options.source_atmosphere {
+            let prefs = self.audio_preferences.graphics();
+            self.start.screen.graphics_status(prefs.choice, prefs.tier(),
+                self.manual_quality_pending() || self.auto_quality_pending());
+        }
+    }
+
     /// The ordinary menu previews SELF before stock/Scene publication. A live,
     /// restored or released owner must use the normal gameplay extraction.
     pub(crate) fn held_start_preview(&self) -> bool {
@@ -101,6 +117,7 @@ impl App {
             if saving { Saved::Reading } else { Saved::Off },
         );
         self.game.paused = true;
+        self.sync_start_quality();
         // Source: your avatar loads with the map, in the stored pick (or anyone).
         if self.character_supported() {
             self.start.character.begin();
@@ -134,6 +151,10 @@ impl App {
         self.pointer.invalidate();
         use sop_app::mvp::StartScreenAction as A;
         anyhow::ensure!(self.start.screen.is_open(), "start screen is not open");
+        if self.start.screen.graphics_pending() {
+            if matches!(action, A::Back) { self.cancel_start_quality(); }
+            return Ok(());
+        }
         // Source pickStart is modal over the screen.
         if self.start_map_up() {
             return self.start_map_panel(action);
@@ -154,6 +175,14 @@ impl App {
         };
         let today = f64::from(self.civil_clock.now()?.season_day);
         match self.start.screen.input(key, today) {
+            start::Action::Graphics(choice) => {
+                if self.start_quality_boundary()
+                    && let Some(receipt) = self.graphics_edit(sop_app::settings::Edit::ManualQuality(choice))
+                {
+                    self.settings_receipt = Some(receipt);
+                }
+                self.sync_start_quality();
+            }
             start::Action::Start(choice) => self.start_pressed(choice)?,
             start::Action::Language => self.switch_language(),
             start::Action::Character(c) => self.character_pick(c),
@@ -187,6 +216,7 @@ impl App {
         if self.start.holds() {
             // The clock stays where it is until the chosen game is live.
             self.game.paused = true;
+            self.sync_start_quality();
             self.character_frame();
             self.portraits_frame();
             // Source locationPicked: the held start follows the Place row.

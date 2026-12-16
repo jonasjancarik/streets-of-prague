@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R776 Connect launch Graphics to accepted native presets (16 Dec 2026)
+
+Source startscreen.ts offers graphics for both Continue and New Game. Replace the dash on the full native path with the shared seven Source choices, bilingual Auto level and staged arrow selection. Enter applies and Escape cancels before publication. Use the existing manual retained frame or Auto worker, GPU and page checks and write-on-acceptance. Only a held unconstructed start can update future population factors without a live owner. Retain the constructor room and block launch during publication. The first test incorrectly expected Left to wrap at Auto. Verified bounded arrow selection, skipped intermediate choices, refusal and cancellation in 85 shared and 15 native focused tests. Strict native and shared wasm passed. Real cold preset changes and rollback pending.
+
 ## R775 Hold the start preview for real street imagery and reuse crowd membership (16 Dec 2026)
 
 R773 Windows Continue showed SELF over empty ground at 91% while collision was available. Gate the held street preview on the renderable home generation or its authenticated fallback, leaving uploads, gameplay and the place picker independent. The civilian picture now updates poses in encounter order and reuses sorted membership only for identical full IDs. Recheck rider overlap every time and invalidate on overflow or duplicates. 47 focused tests passed including device loss, stale tickets, moving pedestrians, changed riders and retry, two donor tests ignored. Strict native passed. Windows cold preview and live costs pending.

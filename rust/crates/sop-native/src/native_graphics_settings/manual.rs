@@ -78,7 +78,10 @@ impl App {
         let pause=self.pause_snapshot();
         self.sync_audio_state();
         let Some(gpu)=&mut self.gpu else{return;};
-        let layout=if self.graphics_settings.manual.shortcut.is_some(){
+        let layout=if self.start.screen.graphics_pending(){
+            let rows=self.start.screen.portrait_rows(true);
+            gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad(),sop_app::start::ROWS-4),gpu.config.width,gpu.config.height)
+        }else if self.graphics_settings.manual.shortcut.is_some(){
             let line=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
                 "PŘÍPRAVA GRAFIKY    ESC ZRUŠIT"
             }else{
@@ -143,7 +146,7 @@ impl App {
             &&self.city_continuation.is_none()&&self.contact_prefix.is_none()
             &&!self.scene_stop.pending_reset&&!self.scene_stop.holds_picture()
             &&self.source_crowd.cold.is_none()&&!self.source_crowd.constructing()
-            &&(!self.options.traffic||self.city_traffic.as_ref().is_some_and(|t|t.population_edit_ready()))
+            &&self.quality_population_ready()
             &&self.streaming.as_ref().zip(self.gpu.as_ref()).is_some_and(|(s,g)|s.manual_quality_pages_ready(&g.renderer))
             // A live probe flight delays publication, not this paid intent.
             // Request owns the accepted canvas and drains it in try_publish.
@@ -219,13 +222,32 @@ impl App {
         }
         None
     }
+    fn quality_population_ready(&self) -> bool {
+        !self.options.traffic || self.city_traffic.as_ref().is_some_and(|t| t.population_edit_ready())
+            || self.start_quality_boundary() && self.start.screen.graphics_pending()
+    }
+    pub(super) fn commit_quality_population(&mut self, crowd: Option<sop_core::crowd::population::Settings>, traffic: f64) {
+        if let Some(settings) = crowd {
+            if let Some(live) = &mut self.city_crowd {
+                live.commit_source_factor(settings);
+            } else {
+                debug_assert!(self.start_quality_boundary());
+            }
+            self.population_quality.crowd = settings;
+        }
+        self.population_quality.traffic = traffic;
+    }
     pub(super) fn preflight_manual_population(&self,inputs:Effective)->Result<Option<sop_core::crowd::population::Settings>>{
         ensure!(self.city_continuation.is_none()&&self.contact_prefix.is_none()&&!self.scene_stop.pending_reset
             &&!self.scene_stop.holds_picture()&&self.source_crowd.cold.is_none()&&!self.source_crowd.constructing()
-            &&(!self.options.traffic||self.city_traffic.as_ref().is_some_and(|t|t.population_edit_ready())),"Source population phase changed; accepted preset kept");
+            &&self.quality_population_ready(),"Source population phase changed; accepted preset kept");
         #[cfg(feature="rapier-physics")]
         ensure!(self.r2_prefix.is_none(),"held Source population contact prefix");
         if self.options.crowd&&!self.population_quality.crowd_override{
+            if self.start_quality_boundary() && self.start.screen.graphics_pending() {
+                return Ok(Some(self.population_quality.crowd.with_factor(inputs.crowd)
+                    .map_err(|e| anyhow::anyhow!("start Crowd factor: {e:?}"))?));
+            }
             Ok(Some(self.city_crowd.as_ref().context("actual Source Crowd absent")?.preflight_source_factor(inputs.crowd)?))
         }else{Ok(None)}
     }
@@ -240,7 +262,8 @@ impl App {
     }
     pub(crate) fn poll_manual_quality(&mut self){
         let Some(mut r)=self.graphics_settings.manual.request.take()else{return;};
-        if r.epoch!=self.scene_epoch||r.generation!=self.generation||(self.graphics_settings.manual.shortcut.is_none()&&!self.settings_panel.is_open()){r.cancel=true;}
+        let launch = self.start.screen.graphics_pending() && self.start_quality_boundary();
+        if r.epoch!=self.scene_epoch||r.generation!=self.generation||(self.graphics_settings.manual.shortcut.is_none()&&!self.settings_panel.is_open()&&!launch){r.cancel=true;}
         let Some(stream)=self.streaming.as_mut()else{return;};
         if !r.rollback&&(r.cancel||stream.ground_spacing_failed().is_some()){
             if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(Row::Quality,&anyhow::anyhow!("{error}"));}
@@ -304,8 +327,7 @@ impl App {
         Ok(true)
     }
     pub(super) fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
-        if let Some(crowd)=crowd{self.city_crowd.as_mut().unwrap().commit_source_factor(crowd);self.population_quality.crowd=crowd;}
-        self.population_quality.traffic=inputs.traffic;
+        self.commit_quality_population(crowd,inputs.traffic);
         self.post.tier_glow=inputs.post;self.post.ao_level=inputs.ao;
         let receipt=self.audio_preferences.set_manual_quality(prefs);
         self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();
