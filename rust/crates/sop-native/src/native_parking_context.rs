@@ -201,7 +201,7 @@ impl DepartureContext<'_>{
         #[cfg(not(feature="rapier-physics"))]let _=self.physics;
         let a=[p[0]+n[0]*half,p[1]+n[1]*half];let b=[p[0]-n[0]*half,p[1]-n[1]*half];
         if [p,a,b].into_iter().any(|q|!self.ground.ready(q[0],q[1])){return Ok(Clearance::Pending);}
-        if self.ground.solid(a[0],a[1])||self.ground.solid(b[0],b[1]){return Ok(Clearance::Blocked("Source solid ground sides"));}
+        if self.ground.grid_at(a[0],a[1])!=0||self.ground.grid_at(b[0],b[1])!=0{return Ok(Clearance::Blocked("Source solid ground sides"));}
         let mut covered=false;let radius=half+0.2;
         let probe=Probe::departure(p,radius);
         #[cfg(feature="rapier-physics")]

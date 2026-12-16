@@ -206,7 +206,7 @@ impl Registry {
                     let car = e.owner.as_ref().map(|p| p.car())
                         .or_else(|| e.active.and_then(|id| motion.vehicle(id).map(|v| &v.car)));
                     let Some(c) = car else { state.search.unavailable += 1; continue; };
-                    let d = (c.x - point[0]).hypot(c.y - point[1]);
+                    let d = sop_core::interaction::distance(c.x - point[0], c.y - point[1]);
                     if !(d > 15. && d < 80.) { state.search.distance += 1; continue; }
                     let stopped = c.speed() < 0.1;
                     if c.two_wheel().is_some() || !stopped || c.damage != 0. {
@@ -360,14 +360,13 @@ impl Registry {
                     crate::native_parking_context::Clearance::Clear => {}
                 }
                 if d <= chosen.run.check_others_until() {
-                    let radius = half + 0.3;
                     let overlaps = |other: &sop_core::driving::Car| {
                         (other.x - car.x).abs() < chosen.run.run + 10.
                             && (other.y - car.y).abs() < chosen.run.run + 10.
                             && (other.x - p[0]).abs() < 4.
                             && (other.y - p[1]).abs() < 4.
-                            && (other.x - p[0]).hypot(other.y - p[1])
-                                <= radius + other.dimensions().width / 2.
+                            && sop_core::interaction::distance(other.x - p[0], other.y - p[1])
+                                <= half + other.dimensions().width / 2. + 0.3
                     };
                     if original.is_some_and(overlaps)
                         || self.logical().any(|o| o.id() != id && overlaps(o.car()))

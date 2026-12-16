@@ -473,7 +473,7 @@ impl NativePersonContacts {
     }
     fn free(&mut self, ground: &impl Ground, point: [f64; 2]) -> Result<bool, NetworkError> {
         self.charge()?;
-        Ok(ground.ready(point[0], point[1]) && ground.base_cell(point[0], point[1]) == 0)
+        Ok(ground.ready(point[0], point[1]) && ground.grid_at(point[0], point[1]) == 0)
     }
     // Source's car projection can put a centre in a free cell while the
     // officer's real radius intersects a wall, trapping the next axis walk.
@@ -489,7 +489,7 @@ impl NativePersonContacts {
         }
         for [x, y] in sop_core::police::foot_samples(point) {
             self.charge()?;
-            if !ground.ready(x, y) || ground.base_cell(x, y) != 0 {
+            if !ground.ready(x, y) || ground.grid_at(x, y) != 0 {
                 return Ok(false);
             }
         }
@@ -1069,9 +1069,9 @@ mod officer_projection_tests {
         let free = |p: [f64; 2]| {
             sop_core::police::foot_samples(p)
                 .into_iter()
-                .all(|[x, y]| world.ready(x, y) && world.base_cell(x, y) == 0)
+                .all(|[x, y]| world.ready(x, y) && world.grid_at(x, y) == 0)
         };
-        assert_eq!(world.base_cell(stalled[0], stalled[1]), 0);
+        assert_eq!(world.grid_at(stalled[0], stalled[1]), 0);
         assert!(!free(stalled));
         let graph = sop_core::network::DriveGraph::default();
         let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1).unwrap();
@@ -1121,7 +1121,7 @@ mod officer_projection_tests {
             if let Some(hit) = capsule
                 .hit(original, Some(world.height(original[0], original[1])), 0.3)
                 .unwrap()
-                && world.base_cell(hit.target[0], hit.target[1]) == 0
+                && world.grid_at(hit.target[0], hit.target[1]) == 0
             {
                 original = hit.target;
             }

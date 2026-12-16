@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R830 Apply street occupancy to pavement departures and person contact probes (16 Dec 2026)
+
+Connected both pavement-driver side probes and untracked person displacement checks to Source grid.at. Kept height-aware Walker checks, service clearance radius, fences, standing posts and real loose-car envelopes. Restored Source distance and addition order for departure comparisons. Native strict and test compilation passed with inherited test warnings. Revisit vehicle merges, responder corner projection, tram and funicular contact targets near bridges and enclosed ground.
+
 ## R829 Populate street bicycles and motorbikes after pedestrian scatter (16 Dec 2026)
 
 Integrated Source parkTwoWheelers into native full-population cold and candidate startup and the half-second life callback before shared rentals. Uses per-tile Walk occurrences, original six-draw constructor and early three-draw refusal, 330 m population count, 30 tries toward ten, actual loose and parked footprints, offscreen refill and retained support waits. Accepted cycles enter the existing city identity, loose order, presentation and physical owner. Strict native and shared wasm passed and core/app/world/native tests compiled with inherited warnings. Fresh and restored starts, RNG, mounting, contact, far retirement, save and shared rental coexistence need journeys. Downstream seeded evidence may change.
