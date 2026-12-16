@@ -4372,21 +4372,35 @@ impl App {
             let camera=self.camera.context("actual shelter listener camera")?;let random=&mut self.random;
             self.physics.with_shelter_shatters(u64::from(self.scene_epoch),|sequence,hit|{
                 let centre=self.street_lamps.city_view(self.scene_epoch,camera,0.).0;
-                let paint=match hit.by{
-                    None=>self.player_vehicle.original_paint().or_else(||self.mvp.as_ref().map(|m|m.car_paint.as_str())),
-                    Some(id) if self.player_vehicle.city_id()==Some(id)=>self.player_vehicle.city_paint(),
-                    Some(id)=>self.city_motion.as_ref().and_then(|(motion,_)|motion.vehicle(id))
+                let body=hit.by.map_or(native_motion::Key::Foreground,native_motion::Key::City);
+                let (paint,level)=if let Some((_,support))=self.player_vehicle.body(&self.game,body) {
+                    let paint=if hit.by.is_some(){self.player_vehicle.city_paint()}else{
+                        self.player_vehicle.original_paint().or_else(||self.mvp.as_ref().map(|m|m.car_paint.as_str()))
+                    };
+                    (paint,support.level)
+                }else if let Some(id)=hit.by{
+                    self.city_motion.as_ref().and_then(|(motion,_)|motion.vehicle(id))
                         .or_else(||self.city_traffic.as_ref().and_then(|t|t.vehicle(id)))
                         .or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id)))
                         .or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id)))
-                        .or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id))).map(|v|v.paint()),
-                };
-                stream.shelter_effects.shatter(self.scene_epoch,sequence,hit,centre,self.fire.particles.as_deref_mut(),paint,events,board_listener,board_sound.as_deref_mut(),random)
+                        .or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)))
+                        .map_or((None,None),|v|(Some(v.paint()),v.support.level))
+                }else{(self.player_vehicle.original_paint(),None)};
+                // main.ts tracks the car for onCrash, then emits untracked
+                // glass at the same XY. The tip can be in a neighbouring tile.
+                let (x,y)=(hit.point[0],-hit.point[2]);
+                let surfaces=stream.coverage.at([x,y]).and_then(|id|stream.cache.resident(id))
+                    .and_then(|r|r.payload.as_ref()).map_or((hit.ground,hit.ground),|p|{
+                        let world=p.world.as_ref();
+                        let spill=sop_core::support::guess(world,x,y).1;
+                        (level.map_or(spill,|l|sop_core::support::surface(world,x,y,l)),spill)
+                    });
+                stream.shelter_effects.shatter(self.scene_epoch,sequence,hit,centre,self.fire.particles.as_deref_mut(),paint,surfaces,events,board_listener,board_sound.as_deref_mut(),random)
             })?;
         }
         if !self.game.paused && let Some(stream)=&mut self.streaming {
             let (cache,coverage)=(&stream.cache,&stream.coverage);
-            stream.shelter_effects.advance(self.scene_epoch,dt,|x,y|coverage.at([x,y]).filter(|id|cache.playable(*id)).and_then(|id|cache.resident(id)).and_then(|r|r.payload.as_ref()).map_or(f64::NAN,|p|p.world.ground(x,y)))?;
+            stream.shelter_effects.advance(self.scene_epoch,dt,|x,y|coverage.at([x,y]).filter(|id|cache.playable(*id)).and_then(|id|cache.resident(id)).and_then(|r|r.payload.as_ref()).map_or(f64::NAN,|p|sop_core::support::guess(p.world.as_ref(),x,y).1))?;
         }
         // Optional city graph/bank waits do not stop the source job clock.
         // Existing CPU owners can update an accepted job while new acceptance

@@ -82,6 +82,7 @@ impl State {
         centre: [f64;2],
         particles: Option<&mut crate::native_fire_particles::Particles>,
         paint:Option<&str>,
+        (impact, ground): (f64, f64),
         events: &mut crate::native_audio::Events,
         listener: crate::audio::PassingListener,
         sound: Option<&mut crate::audio::Sound>,
@@ -107,9 +108,8 @@ impl State {
             .context("actual shelter pane identity")?;
         // The sealed Scene receipt already retains its actual Source ground;
         // an unrelated visual-cache retirement cannot erase that evidence.
-        let ground = hit.ground;
         ensure!(
-            pane.broken() && ground.is_finite(),
+            pane.broken() && impact.is_finite() && ground.is_finite(),
             "actual shatter and Source ground"
         );
         let key = crate::audio::crash::ShelterKey {
@@ -127,7 +127,7 @@ impl State {
             if let Some(particles) = particles {
                 // Source orders the impact before the glass spill. Both compete
                 // with loose furniture and car debris in the same 900-chip FIFO.
-                particles.panel(hit, paint, &mut || random.draw());
+                particles.panel(hit, impact, paint, &mut || random.draw());
                 particles.spill_pane(point, hit.velocity, hit.crumbs, random)?;
                 self.shared_emitted = self.shared_emitted.checked_add(u64::from(hit.crumbs))
                     .context("shelter chip count")?;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R883 Separate tracked impact heights from loose glass support (16 Dec 2026)
+
+Native shatter dispatch resolves the vehicle and its deck separately from loose glass at the contact point. The sealed contact terrain survives cache retirement. Prop bursts use untracked heights and chips fall back to terrain beyond tracked decks. No solve or draw sequence changed. Native strict and test code passed with inherited warnings. Earlier bounded shelter evidence remains historical pending replay.
+
 ## R882 Select Source surfaces for signal posts and street wildlife (16 Dec 2026)
 
 Shared bridge selection now drives both standing signal bodies and refreshed heads. Ordinary heads stay on terrain. Native birds and terrace placements follow the untracked surface rule. Strict native and wasm checks plus native and world test code passed with inherited test warnings. Repeat deck, flyover, water and streaming journeys before relying on earlier placement evidence.

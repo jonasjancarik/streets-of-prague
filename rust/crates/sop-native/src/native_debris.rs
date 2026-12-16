@@ -61,8 +61,11 @@ impl Particles {
         }
         let key = hit.car.map(|_| hit.key);
         let under = |x, y| {
-            let h = world.level_height(x, y, hit.level);
-            if h.is_finite() { h } else { world.height(x, y) }
+            if hit.car.is_some() {
+                sop_core::support::surface(world, x, y, hit.level)
+            } else {
+                sop_core::support::guess(world, x, y).1
+            }
         };
         let z = under(x, y)
             + hit
@@ -94,6 +97,7 @@ impl Particles {
     pub(crate) fn panel(
         &mut self,
         hit: &crate::native_physics::shelters::Shatter,
+        ground: f64,
         paint: Option<&str>,
         r: &mut dyn FnMut() -> f64,
     ) {
@@ -101,9 +105,9 @@ impl Particles {
         // It has zero velocity. Use the actual impulse readback at shatter,
         // even if the car has already changed owner when the batch drains.
         self.burst(
-            [hit.point[0], -hit.point[2], hit.ground + hit.height],
+            [hit.point[0], -hit.point[2], ground + hit.height],
             hit.velocity.map(|v| v * 0.05),
-            hit.ground,
+            ground,
             Some(hit.by.map_or(Key::Original, Key::City)),
             hit.speed,
             true,
@@ -448,6 +452,27 @@ mod tests {
             assert_eq!(draws,expected);
         }
     }
+    #[test]
+    fn loose_impacts_choose_a_low_deck_but_tracked_impacts_keep_the_street() {
+        struct Deck;
+        impl Ground for Deck {
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn height(&self, _: f64, _: f64) -> f64 { 2. }
+            fn each_level(&self, _: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) {
+                visit(1, 2.2);
+            }
+        }
+        let car = Car::new(0., 0., 0.);
+        for (actor, floor) in [(None, 2.2), (Some(&car), 2.)] {
+            let mut effects = Particles::new(&DriveGraph::default(), 1).unwrap();
+            let mut hit = Hit::rail([0.; 2], 8.);
+            hit.car = actor;
+            effects.hit(hit, [0.; 2], &Deck, &mut || 0.5);
+            let chip = effects.lists[3].front().unwrap();
+            assert_eq!(chip.floor, Some(floor + chip.lift));
+        }
+    }
+
     #[test]
     fn spills_start_on_the_detaching_actor_surface_and_keep_the_same_draws() {
         struct Decks;

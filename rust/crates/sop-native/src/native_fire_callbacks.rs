@@ -640,7 +640,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 return z.is_finite().then_some(z);
             };
             let level = self.sources.level(key)?;
-            let z = world.level_height(p[0], p[1], level);
+            let z = sop_core::support::surface(world, p[0], p[1], level);
             z.is_finite().then_some(z)
         })?;
         Ok(())
