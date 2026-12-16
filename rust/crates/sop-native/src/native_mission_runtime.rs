@@ -536,7 +536,6 @@ impl NativeMissionRuntime {
             _ => None,
         }
     }
-    #[cfg(windows)]
     pub fn occupied_job_rows(&self) -> [bool; hud::ROWS] {
         self.hud.occupied_rows()
     }

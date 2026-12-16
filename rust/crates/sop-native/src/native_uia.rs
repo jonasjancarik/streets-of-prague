@@ -1,12 +1,18 @@
 //! Source status regions on the native window. UIA owns no game state.
 use crate::native_live_status::{Frame, Status};
+use std::time::Instant;
+use winit::window::Window;
+#[cfg(not(windows))]
+use crate::native_speech::{Link, notify};
+#[cfg(windows)]
 use std::{
     sync::{
         Arc,
         atomic::{AtomicIsize, AtomicU32, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(windows)]
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
@@ -15,23 +21,24 @@ use windows::{
     },
     core::{BSTR, IUnknown, Result, implement},
 };
+#[cfg(windows)]
 use windows_sys::Win32::UI::{
     Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
     WindowsAndMessaging::{WM_GETOBJECT, WM_NCDESTROY},
 };
-use winit::{
-    raw_window_handle::{HasWindowHandle, RawWindowHandle},
-    window::Window,
-};
+#[cfg(windows)]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 // A provider can be queried from another thread. Only copy the two
 // percentages shown by the HUD, in a single coherent localized snapshot.
 // Zero encodes absence, so the empty tank and zero health remain readable.
+#[cfg(windows)]
 #[derive(Default)]
 struct WindowStatus {
     hwnd: AtomicIsize,
     gauges: AtomicU32,
 }
+#[cfg(windows)]
 impl WindowStatus {
     fn set(&self, feedback: sop_render::HudFeedback) {
         let value = |v: Option<u8>| v.map_or(0, |n| u32::from(n) + 1);
@@ -54,8 +61,10 @@ impl WindowStatus {
     }
 }
 
+#[cfg(windows)]
 #[implement(IRawElementProviderSimple)]
 struct Root(Arc<WindowStatus>);
+#[cfg(windows)]
 impl IRawElementProviderSimple_Impl for Root_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> {
         Ok(ProviderOptions_ServerSideProvider)
@@ -85,12 +94,15 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
     }
 }
 
+#[cfg(windows)]
 struct Link {
     status: Arc<WindowStatus>,
     provider: IRawElementProviderSimple,
 }
+#[cfg(windows)]
 type Handle = windows_sys::Win32::Foundation::HWND;
 
+#[cfg(windows)]
 unsafe extern "system" fn messages(
     hwnd: Handle,
     msg: u32,
@@ -225,7 +237,9 @@ pub(super) struct Live {
     corner: Option<&'static str>,
     cue: MapCue,
     link: Option<Link>,
+    #[cfg(windows)]
     last_check: Option<Instant>,
+    #[cfg(windows)]
     listening: bool,
     status: Status,
     reader: crate::native_live_panel::Reader,
@@ -238,6 +252,17 @@ impl Live {
             if let (Some(link),Some(label))=(&self.link,next){notify(link,"sop.corner",label);}
         }
     }
+    pub(super) fn language(&mut self, lang: sop_app::persistence::preferences::Lang) {
+        #[cfg(not(windows))]
+        if let Some(link) = &mut self.link { link.language(lang); }
+        #[cfg(windows)]
+        let _ = lang;
+    }
+    #[cfg(not(windows))]
+    pub(super) fn attach(&mut self, _: &Window) {
+        *self = Self { link: Link::open(), ..Default::default() };
+    }
+    #[cfg(windows)]
     pub(super) fn attach(&mut self, window: &Window) {
         *self = Self::default();
         let Ok(handle) = window.window_handle() else {
@@ -249,6 +274,7 @@ impl Live {
         // SAFETY: the winit handle belongs to the current event-loop thread.
         unsafe { self.install(raw.hwnd.get() as _) };
     }
+    #[cfg(windows)]
     unsafe fn install(&mut self, window: Handle) {
         let status = Arc::new(WindowStatus { hwnd: AtomicIsize::new(window as isize), ..Default::default() });
         let provider: IRawElementProviderSimple = Root(status.clone()).into();
@@ -268,6 +294,19 @@ impl Live {
         self.link = Some(Link { status, provider });
     }
     pub(super) fn begin(&mut self, enabled: bool) -> bool {
+        if !enabled {
+            self.reader.reset();
+            self.status = Status::default();
+            self.cue = MapCue::default();
+            self.corner = None;
+        }
+        #[cfg(not(windows))]
+        { self.link.as_mut().is_some_and(|link| link.begin(enabled)) }
+        #[cfg(windows)]
+        self.clients(enabled)
+    }
+    #[cfg(windows)]
+    fn clients(&mut self, enabled: bool) -> bool {
         if !enabled
             || self
                 .link
@@ -291,8 +330,11 @@ impl Live {
         }
         self.listening
     }
-    pub(super) fn gauges(&self, feedback: sop_render::HudFeedback) {
+    pub(super) fn gauges(&mut self, feedback: sop_render::HudFeedback) {
+        #[cfg(windows)]
         if let Some(link) = &self.link { link.status.set(feedback); }
+        #[cfg(not(windows))]
+        if let Some(link) = &mut self.link { link.gauges(feedback); }
     }
     pub(super) fn publish(&mut self, frame: Frame<'_>) {
         let Some(link) = &self.link else { return };
@@ -380,6 +422,7 @@ impl Live {
         }
     }
 }
+#[cfg(windows)]
 fn notify(link: &Link, id: &str, line: &str) {
     // SAFETY: UI thread retains both the provider and UTF-16 strings
     // throughout this synchronous call. No borrowed gameplay data escapes.
@@ -396,6 +439,7 @@ fn notify(link: &Link, id: &str, line: &str) {
     }
 }
 
+#[cfg(windows)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,7 +518,7 @@ mod tests {
             assert!(!hwnd.is_null());
             live.install(hwnd);
             assert!(!live.begin(false));
-            let root = &live.link.as_ref().unwrap().provider;
+            let root = live.link.as_ref().unwrap().provider.clone();
             assert_eq!(
                 root.ProviderOptions().unwrap(),
                 ProviderOptions_ServerSideProvider

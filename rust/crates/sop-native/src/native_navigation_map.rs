@@ -360,7 +360,6 @@ impl State {
     pub fn note(&self) -> Option<&'static str> {
         self.note
     }
-    #[cfg(windows)]
     pub(super) fn spoken_view(&self, status:sop_render::navigation_map::Status,start:bool)
         ->Option<(Frame,bool)>{
         if !self.active || self.search_active() || self.dirty || self.start!=start{return None}
@@ -371,7 +370,6 @@ impl State {
             || sent.me!=f.me{return None}
         Some((f,status.vector_ready && self.ready_poster()))
     }
-    #[cfg(windows)]
     pub(super) fn spoken_name(&self,f:Frame,lang:Lang,ready:bool)->Option<Box<str>>{
         let p=self.prepared.as_ref()?;
         let geo=p.projection.to_lon_lat(f.centre[0],f.centre[1]).ok()?;

@@ -192,10 +192,6 @@ impl PeerView {
     pub fn vehicle(self, v: &sop_core::traffic::CityVehicle) -> bool {
         v.support.height.is_none_or(|z| self.includes([v.car.x, v.car.y], z))
     }
-
-    pub fn pose(self,p:&crate::native_traffic::Pose)->bool {
-        self.includes([p.x,p.y],p.height)
-    }
 }
 
 /// src/main.ts appends inCar before see(). Only peers are tested against

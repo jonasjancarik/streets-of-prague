@@ -41,6 +41,12 @@ separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution a
 full-city native performance remain separate milestones. The [Stage 3 qualification](rust-stage3.md)
 documents reproducible native timing, capability selection, measured MVP headroom
 and remaining pacing/coverage limits. Physical is the only handling mode.
+
+Windows publishes live HUD and menu announcements through UI Automation.
+On Linux or macOS, set `SOP_NARRATION=1` before launch for local spoken
+announcements. Linux uses `espeak-ng` on PATH with the game language.
+macOS uses the system voice through `/usr/bin/say`. Choose a matching
+voice in System Settings. Losing focus interrupts narration.
 Streamed Source play (`--stream` after Cargo's separator) selects Rapier R2 before
 loading its world and actors. The normal Native build includes `rapier-physics`; `--no-default-features` keeps the declared
 foundation/demo build available but cannot run streamed Source play. Explicit

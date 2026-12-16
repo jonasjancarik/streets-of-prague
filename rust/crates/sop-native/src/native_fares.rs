@@ -163,7 +163,6 @@ impl Card {
         })
     }
 
-    #[cfg(windows)]
     pub(super) fn spoken(self,visible:&[String])->Option<[&str;3]>{
         let first=visible.get(self.first)?.as_str();
         let second=visible.get(self.first+1)?.as_str();

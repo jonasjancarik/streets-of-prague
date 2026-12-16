@@ -58,7 +58,6 @@ pub(super) struct JobCard {
     revision:u64,
 }
 impl JobCard {
-    #[cfg(windows)]
     pub fn spoken(self, visible: &[String], revision: u64) -> Option<(u64, &[String])> {
         // A one-line street shortcut is not a running job or an offer.
         if self.revision != revision || !(2..=native_mission_hud::ROWS).contains(&self.count) {
@@ -169,7 +168,6 @@ pub(super) struct Street {
 // station at press time so a delayed release cannot toggle a replacement.
 const RADIO_ACTIONS:usize=5+sop_app::sound::radio::STATIONS.len();
 impl Street {
-    #[cfg(windows)]
     pub fn published_directions(self, rows:&[String], turn:Option<(u64,u64)>)
         ->Option<crate::native_live_status::Directions<'_>>
     {
@@ -183,7 +181,6 @@ impl Street {
             head:field(first)?, onto:field(first+1)?, destination:field(first+2)?, turn,
         })
     }
-    #[cfg(windows)]
     pub fn published_radio(self,rows:&[String])->Option<(u64,&str)> {
         let (row,owner,_)=self.radio?;
         Some((owner,rows.get(row)?.as_str()))
@@ -1436,7 +1433,6 @@ mod tests {
             }
         }
     }
-    #[cfg(windows)]
     #[test]
     fn spoken_directions_respect_card_offset_and_reused_weather_row() {
         let lines=["Job","Wallet","◎ Destination ahead  50 m","WEATHER LOADING","Praha","Other"].map(str::to_owned);
@@ -1507,7 +1503,6 @@ mod tests {
                             let mut visible=vec!["J  give up".to_string();heading+count];
                             visible.extend_from_slice(&rows);
                             let job=JobCard::from_rows(&visible,count,&rows,Some((5,false)),7).unwrap();
-                            #[cfg(windows)]
                             {
                                 assert_eq!(job.spoken(&visible,7),Some((5,&visible[heading..heading+count])));
                                 assert!(job.spoken(&visible,8).is_none());

@@ -177,7 +177,6 @@ impl State {
     pub fn rebuilds(&self) -> u64 {
         self.rebuilds
     }
-    #[cfg(windows)]
     pub fn occupied_rows(&self) -> [bool; ROWS] {
         std::array::from_fn(|i| !self.rows[i].is_empty())
     }

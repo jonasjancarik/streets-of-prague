@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use sop_world::streaming::NATIVE_CPU_WORLDS as CPU_WORLDS;
 #[path = "../src/native_static_tram_jobs.rs"]
 mod native_static_tram_jobs;
 #[path = "../src/streaming/overlay_ground.rs"]

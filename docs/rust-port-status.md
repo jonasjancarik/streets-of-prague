@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R804 Share native announcements and cancel desktop narration across focus changes (16 Dec 2026)
+
+Integrated opt-in Linux espeak-ng and macOS say narration with published localized HUD, jobs, rides, menus, map and gauges. One worker coalesces by region and stops on focus loss, suspension or exit. Windows keeps UI Automation. Reconnected standalone lighting, controller and tram test targets to production types. Windows native binary and test code type-checked with R803 margin routing, with unused warnings in test targets. No tests run. Unix builds, voices, cancellation, UIA and all production interactions remain unverified. R790 remains delivered.
+
 ## R803 Place desktop job offers and their live choices above the bottom edge (16 Dec 2026)
 
 User-requested pause checkpoint. The ordinary desktop street now docks eligible compact job offers below the play area with sender, accept and another-job controls, live drain and whole-card click routing. Published row geometry follows the street and offer independently. Tight windows, touch, conflicting actions and overlays retain inline cards. Before final margin routing, 41 renderer, 66 native and strict native/shared Wasm checks passed. Final renderer suite passed 41 including the painted choice boundary and drain clicks. The final native job_cell_at call still needs compilation, strict checks and production interaction. R790 remains delivered, no production evidence transfers to changed behavior. Plan 042 remains incomplete.

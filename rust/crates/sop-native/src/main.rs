@@ -120,12 +120,11 @@ mod native_character_main;
 mod native_character_portraits;
 mod native_character_portraits_main;
 mod native_game_hud;
-#[cfg(windows)]
 mod native_live_panel;
-#[cfg(windows)]
 mod native_live_status;
-#[cfg(windows)]
 mod native_uia;
+#[cfg(any(not(windows),test))]
+mod native_speech;
 mod native_scripted_wait;
 mod native_scripted_batch;
 mod native_scripted_fault;
@@ -152,6 +151,13 @@ mod native_lamp_shadows_main;
 mod native_generated_lamps;
 mod native_lamp_cables;
 mod native_vehicle_lights;
+
+impl native_vehicle_lights::PeerView {
+    fn pose(self,p:&crate::native_traffic::Pose)->bool {
+        self.includes([p.x,p.y],p.height)
+    }
+}
+
 mod native_tram_lights;
 mod native_street_lamps_main;
 mod native_sun_shadows;
@@ -1012,7 +1018,6 @@ struct App {
     proxy: EventLoopProxy<Event>,
     display: winit::event_loop::OwnedDisplayHandle,
     window: Option<Arc<Window>>,
-    #[cfg(windows)]
     live_status: native_uia::Live,
     scene: Option<Arc<Scene>>,
     mvp: Option<Arc<Mvp>>,
@@ -6060,6 +6065,7 @@ impl App {
         if self.transfer.busy() || self.saved_io.is_some() {
             self.exit_previous_pause = self.game.paused;
             self.exit_requested = true;
+            self.live_status.begin(false);
             self.game.paused = true;
             self.clear_play_input();
             return;
@@ -6084,6 +6090,7 @@ impl App {
             self.exit_write_started = true;
         }
         self.exit_requested = true;
+        self.live_status.begin(false);
         self.exit_previous_pause = self.game.paused;
         self.game.paused = true;
         self.sync_audio_state();
@@ -9806,8 +9813,8 @@ impl App {
         let page_sign=self.page_sign();
         let mut transit_card=None;
         let mut fare_card=None;
-        #[cfg(windows)] let mut spoken_ride=None;
-        #[cfg(windows)] let mut spoken_taxi=false;
+        let mut spoken_ride=None;
+        let mut spoken_taxi=false;
         let radio_car=self.game.driving.then(||self.car_key());
         let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
         // Choosing a firm hides the street controls but still receives HUD taps.
@@ -9887,10 +9894,9 @@ impl App {
             gpu.renderer.prepare_street_visibility(camera,&stream.cache,self.game.paused);
         }
         let progress_hud = self.progress.hud();
-        #[cfg(windows)]
+        self.live_status.language(self.pause_menu.status().language);
         let listening=self.live_status.begin(self.input_focused && !self.options.scripted
             && !self.suspended && !self.occluded && !self.exit_requested);
-        #[cfg(windows)]
         let mut live=(listening && !self.game.paused && !self.photo.active()
             && !self.start.screen.is_open()).then(||native_live_status::Frame {
                 epoch:self.scene_epoch,lang:self.pause_menu.status().language,money:progress_hud.rounded_money,
@@ -9902,18 +9908,15 @@ impl App {
             let mut feedback=native_game_hud::feedback(progress_hud,tank,self.pause_menu.status().language);
             let (stars,seen)=self.police.owner.as_ref().map_or((0,false),|p|(p.wanted.stars(),p.wanted.seen()));
             feedback.stars=stars;
-            #[cfg(windows)]
             if let Some(frame)=&mut live {frame.stars=stars;}
             feedback.blink_dim=self.game_hud.wanted(stars,seen,self.launched.elapsed());
             // index.html hides #tally on the street and on all touch layouts.
             if !street_foot && !self.street_touch.enabled() {
                 feedback.tally=[self.wrecked,self.police.arrest.as_ref().map_or(0,|a|a.busted),self.recovery.wasted];
             }
-            #[cfg(windows)]
             self.live_status.gauges(if self.start.screen.is_open() { Default::default() } else { feedback });
             gpu.renderer.gameplay_feedback(feedback);
         } else {
-            #[cfg(windows)]
             self.live_status.gauges(Default::default());
             gpu.renderer.gameplay_feedback(Default::default());
         }
@@ -10215,7 +10218,6 @@ impl App {
         } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
-                #[cfg(windows)]
                 if listening && (pointer_panel==native_pointer::Panel::Taxi ||
                     (live.is_some() && pointer_panel==native_pointer::Panel::None && rows.len()==2)) {
                     // Dispatch, kerb and cancellation are status-only rows.
@@ -10229,20 +10231,17 @@ impl App {
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
-                #[cfg(windows)]
                 if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,true);}}
         } else if self.boats.active()||boat_near{if let Some(rows)=self.boats.rows(&world,g,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
-                #[cfg(windows)]
                 if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,false);}}
         } else if self.ferries.active()||nearby==Some(native_interaction::Offer::Ferry){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|!self.progress.health.dead() && self.recovery.pending.is_none()),None,false){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Ferry,passenger_hud.decision.is_some());
-                #[cfg(windows)]
                 if listening && passenger_hud.decision.is_none(){
                     spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Ferry,false);
                 }}
@@ -10251,7 +10250,6 @@ impl App {
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Funicular,passenger_hud.decision.is_some());
-                #[cfg(windows)]
                 if listening && passenger_hud.decision.is_none(){
                     spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Funicular,false);
                 }}
@@ -10284,7 +10282,6 @@ impl App {
                 };
                 }
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Bus,passenger_hud.decision.is_some());
-                #[cfg(windows)]
                 if listening && (riding || driven.is_some()) && passenger_hud.decision.is_none(){
                     spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Bus,driven.is_some());
                 } else if listening && passenger_hud.decision.is_none() {
@@ -10321,7 +10318,6 @@ impl App {
                 };
                 }
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Tram,passenger_hud.decision.is_some());
-                #[cfg(windows)]
                 if listening && (riding || driving) && passenger_hud.decision.is_none(){
                     spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Tram,driving);
                 } else if listening && passenger_hud.decision.is_none() {
@@ -10427,7 +10423,6 @@ impl App {
             }, self.pad.using_pad(), self.audio_preferences.help_folded());
             let action = foot_prompt.filter(|_| door.is_none() && phase == Phase::Active && actor == Actor::Foot)
                 .map(|offer| offer.action_cells(self.pause_menu.status().language));
-            #[cfg(windows)]
             if let Some(frame)=&mut live && phase==Phase::Active && !touch_hints {
                 frame.action=door.or_else(||action.and_then(|n|{
                     let row=rows.get(1)?;
@@ -10502,7 +10497,6 @@ impl App {
                 .then(||self.audio_preferences.help_folded());
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,hints,buttons);
         }
-        #[cfg(windows)]
         if listening {
             if let Some(mut frame)=live {
                 if let Some(job)=job_card
@@ -10550,7 +10544,6 @@ impl App {
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);
         self.pointer.publish_corners(corners);
-        #[cfg(windows)]
         self.live_status.corners(if listening {corners.zip(self.pointer.map_position())} else {None},
             self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
         self.pointer.job=job_card;
@@ -11908,7 +11901,6 @@ impl ApplicationHandler<Event> for App {
                     .with_inner_size(PhysicalSize::new(self.options.width, self.options.height)),
             ) {
                 Ok(window) => {
-                    #[cfg(windows)]
                     self.live_status.attach(&window);
                     self.window = Some(Arc::new(window));
                 },
@@ -11926,6 +11918,7 @@ impl ApplicationHandler<Event> for App {
         self.retire_auto_quality_device();
         self.pad.focus_lost();
         self.suspended = true;
+        self.live_status.begin(false);
         self.loading_page = None;
         self.observe_visibility();
         self.generation += 1;
@@ -12826,6 +12819,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Occluded(value) => {
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if value{native_auto_metrics::Blocked::Hidden}else{native_auto_metrics::Blocked::Loading});}
                 self.occluded = value;
+                if value { self.live_status.begin(false); }
                 self.observe_visibility();
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
@@ -12838,6 +12832,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Focused(false) => {
                 self.input_focused = false;
+                self.live_status.begin(false);
                 self.observe_visibility();
                 self.sync_haptics();
                 self.pad.focus_lost();
@@ -14245,7 +14240,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         display: event_loop.owned_display_handle(),
         proxy,
         window: None,
-        #[cfg(windows)]
         live_status: Default::default(),
         scene: None,
         mvp: None,

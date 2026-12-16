@@ -81,3 +81,28 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
         Some(&rows[..])
 
 }
+
+#[cfg(test)]
+mod controller_tests {
+    use crate::native_gamepad::Hints;
+    #[test]
+    fn bus_exit_preserves_headsign_across_pad_and_keyboard_changes() {
+        use crate::native_bus_hud::departure::Journey;
+        let mut h=Hints::default();
+        for cs in [false,true] {
+            for dest in [None, Some("Žluťoučký kůň"), Some("Příliš žluťoučký kůň úpěl ďábelské ódy na dlouhé pražské zastávce")] {
+                let mut lines:[String;12]=std::array::from_fn(|_|String::with_capacity(256));
+                lines[1].push_str("F TAKE OVER");
+                Journey { tram:false, waiting:false, scale:1., at:None, can_leave:false,
+                    requested:dest.is_none(), next:false, destination:dest }.draw(&mut lines,cs,false);
+                let pad=h.transit(&lines,true,false,false,true);
+                assert_eq!(pad[1],lines[1]);
+                assert!(pad[9].contains("RB ") && pad[9].chars().count()<=64);
+                assert_eq!(pad[9].contains("DPAD"),dest.is_none());
+                assert_eq!(pad[9].contains("LB "),dest.is_none());
+                assert_eq!(h.transit(&lines,false,false,false,true),lines);
+            }
+        }
+    }
+
+}

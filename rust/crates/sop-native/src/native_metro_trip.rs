@@ -115,7 +115,6 @@ fn tab_at(col:usize,pad:bool,selected:usize,labels:impl Iterator<Item=usize>)->O
 
 #[cfg(not(target_arch="wasm32"))]
 impl State {
-    #[cfg(windows)]
     pub(super) fn published_trip<'a>(&'a self, visible:&[String])->Option<(Phase,&'a [String],usize)> {
         let k=self.published_key(visible)?;
         Some((k.phase?,&self.rows,k.first()))
@@ -1078,7 +1077,6 @@ mod fare_tests {
         state.key(key,false,&mut progress,&NoStreetQuery,None,&mut||panic!("fare RNG")).unwrap();
         assert_eq!(progress.wallet.balance,initial-46.);
         assert_eq!(state.hit(&rows,3,1),None);
-        #[cfg(windows)]
         assert!(state.published_trip(&rows).is_none());
         for (pad,lang) in [(true,Lang::Cs),(false,Lang::En)] {
             for (tab,line) in net.lines().iter().enumerate(){
@@ -1140,7 +1138,7 @@ mod fare_tests {
             assert!(rows[3].starts_with(&format!("> {}",net.stations()[a].name)));
             assert!(rows[4].contains(&net.stations()[b].name));
             rows.insert(0,"Street".into());
-            #[cfg(windows)] {
+            {
                 let mut reader=crate::native_live_panel::Reader::default();
                 let (phase,shown,first)=state.published_trip(&rows).unwrap();
                 let spoken=reader.metro(phase,shown,first).unwrap();
