@@ -5,7 +5,12 @@ use crate::{bounded::Polygon, ground_subdivision as g};
 use anyhow::{Context, Result, ensure};
 type Point = [f64; 2];
 
-fn skirt(mesh: &mut g::Geometry, ring: &[Point], outer: bool) -> Result<()> {
+pub(super) fn skirt(
+    mesh: &mut g::Geometry,
+    ring: &[Point],
+    outer: bool,
+    gutter: Option<(&[u8], usize)>,
+) -> Result<()> {
     let n = ring.len();
     ensure!(
         n >= 2
@@ -24,7 +29,8 @@ fn skirt(mesh: &mut g::Geometry, ring: &[Point], outer: bool) -> Result<()> {
         })
         .sum::<f64>()
         > 0.;
-    let d = if outer == ccw { 1.8 } else { -1.8 };
+    let width = if gutter.is_some() { -1.1 } else { 1.8 };
+    let d = if outer == ccw { width } else { -width };
     let base = mesh.positions.len();
     let alpha = mesh.extra.as_mut().context("wall shade alpha")?;
     // Equivalent to offsetLine([...ring, ring[0], ring[1]], d).slice(1,-1).
@@ -33,7 +39,18 @@ fn skirt(mesh: &mut g::Geometry, ring: &[Point], outer: bool) -> Result<()> {
         let q = sop_core::network::offset_point(&[ring[i], p, ring[(i + 2) % n]], 1, d);
         mesh.positions
             .extend([[p[0], 0., -p[1]], [q[0], 0., -q[1]]]);
-        alpha.extend([1., 0.]);
+        alpha.extend([if gutter.is_some() { 0.9 } else { 1. }, 0.]);
+        if let Some((bits, base)) = gutter {
+            let edge = base + (i + 1) % n;
+            if bits
+                .get(edge / 8)
+                .context("gutter classification missing")?
+                & (1 << (edge % 8))
+                == 0
+            {
+                continue;
+            }
+        }
         let a = base + i * 2;
         let b = base + (i + 1) % n * 2;
         mesh.indices.extend([a, a + 1, b + 1, a, b + 1, b]);
@@ -82,21 +99,49 @@ fn batch(
     mesh.extra = Some(alpha);
     for rings in group {
         for (k, ring) in rings.iter().enumerate() {
-            skirt(&mut mesh, ring, k == 0)?
+            skirt(&mut mesh, ring, k == 0, None)?
         }
     }
+    drape(world, mesh, out, meter, prior, WALL_SHADE)
+}
+pub(super) fn drape(
+    world: &World,
+    mesh: g::Geometry,
+    out: &mut Prepared,
+    meter: &mut Meter<'_>,
+    prior: usize,
+    layer: usize,
+) -> Result<()> {
+    if mesh.indices.is_empty() {
+        return Ok(());
+    }
+    meter.phase(prior + mesh.retained_bytes())?;
     let limits = g::Limits {
         bytes: meter.limit - prior,
         work: meter.left().min(100_000_000),
         ..Default::default()
     };
-    let a = crate::mapped_water::drape(mesh, world, true, false, limits, meter.cancel)?;
+    let a = crate::mapped_water::drape(
+        mesh,
+        world,
+        true,
+        false,
+        layer == super::STREET_WEAR,
+        limits,
+        meter.cancel,
+    )?;
     meter.phase(prior + a.peak_bytes)?;
     meter.work(a.work)?;
-    publish(a, out, meter)
+    publish(a, out, meter, layer, prior - out.heap_bytes())
 }
 
-fn publish(a: g::Arrays, out: &mut Prepared, meter: &mut Meter<'_>) -> Result<()> {
+fn publish(
+    a: g::Arrays,
+    out: &mut Prepared,
+    meter: &mut Meter<'_>,
+    layer: usize,
+    scratch: usize,
+) -> Result<()> {
     let alpha = a.alpha.as_ref().context("wall shade lost alpha")?;
     ensure!(
         alpha.len() == a.positions.len()
@@ -109,7 +154,7 @@ fn publish(a: g::Arrays, out: &mut Prepared, meter: &mut Meter<'_>) -> Result<()
         "wall shade drape"
     );
     meter.work((a.positions.len() + a.indices.len()) as u64)?;
-    let live = 4096
+    let live = scratch
         + a.positions.capacity() * 12
         + a.normals.capacity() * 12
         + a.indices.capacity() * 4
@@ -168,7 +213,7 @@ fn publish(a: g::Arrays, out: &mut Prepared, meter: &mut Meter<'_>) -> Result<()
             indices,
             bounds,
             visibility: Default::default(),
-            layer: WALL_SHADE as u16,
+            layer: layer as u16,
         });
         ensure!(
             out.heap_bytes() <= meter.retained,
@@ -190,7 +235,7 @@ mod tests {
                 ..Default::default()
             };
             for outer in [true, false] {
-                skirt(&mut mesh, &ring, outer).unwrap()
+                skirt(&mut mesh, &ring, outer, None).unwrap()
             }
             assert_eq!(mesh.extra.unwrap(), [1., 0.].repeat(8));
             assert_eq!(&mesh.indices[18..24], &[6, 7, 1, 6, 1, 0]);

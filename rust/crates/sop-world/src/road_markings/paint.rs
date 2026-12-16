@@ -162,7 +162,7 @@ fn edge_lines(hw: &str) -> bool {
         "motorway" | "trunk" | "primary" | "motorway_link" | "trunk_link"
     )
 }
-fn cobbled(e: &Street) -> bool {
+pub(crate) fn cobbled(e: &Street) -> bool {
     matches!(
         e.surface.as_deref(),
         Some("sett" | "cobblestone" | "unhewn_cobblestone" | "paving_stones")

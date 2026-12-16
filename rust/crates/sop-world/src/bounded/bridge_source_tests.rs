@@ -409,6 +409,11 @@ fn actual_source_zebra_building_visibility()->Result<()>{
         #[cfg(not(target_arch="wasm32"))]
         {
             let bank=tile.land_use.as_ref().map_err(|e|anyhow::anyhow!("{id:?} {e}"))?.as_ref().unwrap();
+            let wear=bank.parts.iter().filter(|p|usize::from(p.layer)==crate::land_use::STREET_WEAR);
+            let faces=wear.clone().map(|p|p.indices.len()/3).sum::<usize>();
+            let bytes=wear.clone().map(|p|p.gpu_bytes()).sum::<usize>();
+            eprintln!("{id:?} street wear faces={faces} bytes={bytes}");
+            assert!(faces>0&&wear.flat_map(|p|&p.vertices).all(|p|(-1e-5..=0.95001).contains(&p.lay)));
             let shade=bank.parts.iter().filter(|p|usize::from(p.layer)==crate::land_use::WALL_SHADE);
             let faces=shade.clone().map(|p|p.indices.len()/3).sum::<usize>();
             let vertices=shade.clone().flat_map(|p|&p.vertices);

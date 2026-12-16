@@ -151,11 +151,11 @@ impl Ready {
         main: crate::source_scene::MainView<'_>,
         view: (bool, bool),
         stats: &mut crate::diagnostics::DrawStats,
-        late: Option<(&wgpu::BindGroup,bool)>,
+        late: Option<(&wgpu::BindGroup,bool,bool)>,
     ) {
         use sop_world::land_use::{EARLY_LAYERS,SPECS};
-        let layers = if let Some((ground,mirror))=late {
-            // Last in the sorted bank. Leave bindings intact if neither late layer is present.
+        let layers = if let Some((ground,mirror,_))=late {
+            // The late layers form a contiguous tail of each sorted bank.
             if !pages.values().any(|page|page.renderable() && page.land.last().is_some_and(|p|usize::from(p.layer)>=EARLY_LAYERS)){return;}
             p.set_bind_group(2,ground,&[]);
             stats.ground_mirror_binds+=u64::from(mirror);
@@ -164,6 +164,8 @@ impl Ready {
         p.set_pipeline(&self.pipeline);
         for layer in sop_world::land_use::source_layers().map(|(i,_)|i)
             .chain(EARLY_LAYERS..SPECS.len()).filter(|i|layers.contains(i)) {
+            #[cfg(not(target_arch="wasm32"))]
+            if let Some((_,_,wear))=late && (layer==sop_world::land_use::STREET_WEAR)!=wear{continue}
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
             for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);
@@ -186,6 +188,9 @@ impl Ready {
                     if layer==sop_world::land_use::FUNICULAR{
                         stats.funicular_bed_draws+=1;
                         stats.funicular_bed_triangles+=u64::from(c.count)/3;
+                    }else if layer==sop_world::land_use::STREET_WEAR{
+                        stats.street_wear_draws+=1;
+                        stats.street_wear_triangles+=u64::from(c.count)/3;
                     }else if layer==sop_world::land_use::WALL_SHADE{
                         stats.wall_shade_draws+=1;
                         stats.wall_shade_triangles+=u64::from(c.count)/3;

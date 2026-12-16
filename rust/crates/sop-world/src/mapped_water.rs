@@ -171,6 +171,7 @@ impl Meter<'_> {
 struct Source<'a> {
     world: &'a World,
     sides: Option<crate::steps::Sides<'a>>,
+    street:bool,
     cancel: &'a dyn Fn() -> bool,
 }
 impl Source<'_> {
@@ -215,7 +216,7 @@ impl g::DrapeSource for Source<'_> {
         Source::height(self, x, y, s)
     }
     fn depth(&mut self, x: f64, y: f64) -> Result<f64> {
-        Ok(self.world.tram_depth(x, y, false))
+        Ok(self.world.tram_depth(x, y, self.street))
     }
 }
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {
@@ -224,7 +225,7 @@ fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Resu
 // ground.ts finish() is shared by ordinary strips on dry ground and the
 // mapped shore. Only actual water surfaces use the afloat branch.
 pub(crate) fn drape(
-    mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,
+    mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,street:bool,
     limits:g::Limits,cancel:&dyn Fn()->bool,
 )->Result<g::Arrays>{
     for t in mesh.indices.as_chunks_mut::<3>().0 {
@@ -237,7 +238,7 @@ pub(crate) fn drape(
     }
     let d = &world.tiles[0].metadata;
     let mut source = Source {
-        world,
+        world,street,
         sides: crate::steps::Sides::new(
             if worker_recipe {
                 world
@@ -288,7 +289,7 @@ pub(crate) fn drape_strips(
     world:&World,lines:&[&[[f64;2]]],width:f64,limits:g::Limits,cancel:&dyn Fn()->bool,
 )->Result<g::Arrays>{
     let mesh=geometry::strip_lines(lines.iter().copied(),width,true)?;
-    drape(mesh,world,true,false,limits,cancel)
+    drape(mesh,world,true,false,false,limits,cancel)
 }
 
 #[derive(Clone,Copy)]
@@ -323,7 +324,7 @@ fn finish(
             .context("water output overlap")?,
         work: m.work_limit - m.stats.work,
     };
-    let a=drape(mesh,world,worker_recipe,afloat,limits,m.cancel)?;
+    let a=drape(mesh,world,worker_recipe,afloat,false,limits,m.cancel)?;
     m.work(a.work)?;
     m.phase(prior + a.peak_bytes)?;
     let mut part = Part {

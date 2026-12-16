@@ -2203,10 +2203,24 @@ impl Renderer {
                     kit.draw(&mut pass,&self.pages,camera,input,main_view,&mut stats);
                     pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
                 }
+                // ground.ts: the joint gutter/oil shade lies on asphalt but
+                // under lane, parking and zebra paint on every visible page.
+                let split=cfg!(not(target_arch="wasm32"))&&land_use.is_some()&&ground_bind.is_some();
+                for painted in 0..=u8::from(split){
+                if painted!=0{
+                    if let (Some(kit),Some(ground))=(land_use,ground_bind){
+                        kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),true)));
+                    }
+                    pass.set_pipeline(&source.world[0]);
+                    pass.set_bind_group(1,&source.empty,&[]);
+                    pass.set_bind_group(2,&source.empty,&[]);
+                }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 let mut first_instance = 0u32;
                 for page in self.pages.values().filter(|p|p.renderable()) {
                     for chunk in &page.chunks {
+                        use sop_world::render_roles::Role;
+                        if split && (painted!=0)!=matches!(chunk.role,Role::GroundRoadPaint|Role::RoadLanePaint|Role::RoadParkingPaint|Role::RoadArrowPaint|Role::GroundUtility){continue}
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
                         if land_use.is_some()&&page.land_source&&chunk.role==sop_world::render_roles::Role::GroundBase{continue;}
                         stats.world_chunks += 1;
@@ -2277,6 +2291,7 @@ impl Renderer {
                         if chunk.role==sop_world::render_roles::Role::GroundTactile{stats.tactile_draws+=1;stats.tactile_triangles+=u64::from(chunk.count)/3;}
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
+                }
                 }
                 pass.set_bind_group(2, &source.empty, &[]);
                 let mut facade_state = None;
@@ -2402,7 +2417,7 @@ impl Renderer {
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some())));
+                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),false)));
                 }
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,&mut stats);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,main_view,&mut stats);}

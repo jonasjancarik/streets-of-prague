@@ -7,6 +7,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 #[cfg(not(target_arch="wasm32"))]
 mod shade;
+#[cfg(not(target_arch="wasm32"))]
+mod wear;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,
@@ -108,14 +110,18 @@ pub const SPECS: &[Spec] = &[
     #[cfg(not(target_arch="wasm32"))]
     spec!("funicular", 9, [110, 106, 98], 0),
     #[cfg(not(target_arch="wasm32"))]
+    Spec{name:"street_wear",pattern:255,rgb:[0;3],alpha:0.42,season:0},
+    #[cfg(not(target_arch="wasm32"))]
     Spec{name:"wall_shade",pattern:255,rgb:[0;3],alpha:0.5,season:0},
 ];
 // The concrete bed and wall contact shade follow the grooved rails.
-pub const EARLY_LAYERS:usize=SPECS.len()-2*cfg!(not(target_arch="wasm32")) as usize;
+pub const EARLY_LAYERS:usize=SPECS.len()-3*cfg!(not(target_arch="wasm32")) as usize;
 #[cfg(not(target_arch="wasm32"))]
 pub const FUNICULAR:usize=EARLY_LAYERS;
 #[cfg(not(target_arch="wasm32"))]
-pub const WALL_SHADE:usize=FUNICULAR+1;
+pub const STREET_WEAR:usize=FUNICULAR+1;
+#[cfg(not(target_arch="wasm32"))]
+pub const WALL_SHADE:usize=STREET_WEAR+1;
 /// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
 pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
  let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
@@ -564,6 +570,9 @@ pub fn prepare(
         drop(indices);
         drop(meshes);
         drop(policies);
+        if world.source_ground{
+            wear::prepare(world,&mut prepared,&mut meter)?;
+        }
         shade::walls(world,&mut prepared,&mut meter)?;
     }
     meter.stats.parts = prepared.parts.len();

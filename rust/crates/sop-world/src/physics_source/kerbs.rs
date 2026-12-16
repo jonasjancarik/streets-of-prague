@@ -33,6 +33,9 @@ impl Prepared {
     /// Source tiles.ts recipe. Required roads/areas presence and effective data
     /// selection must be checked before passing this actual decoded tile.
     pub fn prepare(tile: &TileMetadata, cancelled: impl Fn() -> bool) -> Result<Self, Error> {
+        Self::with_gutter(tile,cancelled,None)
+    }
+    pub(crate) fn with_gutter(tile:&TileMetadata,cancelled:impl Fn()->bool,mut gutter:Option<&mut Vec<u8>>)->Result<Self,Error>{
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -102,6 +105,15 @@ impl Prepared {
             let ny = dx / len * 0.6;
             carriage(mx + nx, my + ny) == carriage(mx - nx, my - ny)
         };
+        // Keep only the already classified edge bits for ground.ts skirtParts.
+        // Do not run a second carriageway rasterization in the land worker.
+        if let Some(bits)=gutter.as_deref_mut(){
+            let n=r("road").iter().chain(r("sett")).chain(a("parking")).chain(r("trambed")).flatten().map(Vec::len).sum::<usize>();
+            if n>MAX_POINTS{return Err(Error::Limit)}
+            bits.try_reserve_exact(n.div_ceil(8)).map_err(|_|Error::Limit)?;
+            bits.resize(n.div_ceil(8),0);
+        }
+        let mut ordinal=0usize;
         let mut lines = Vec::new();
         let mut points = 0usize;
         let mut keep = |cur: &mut Vec<[f64; 2]>| -> Result<(), Error> {
@@ -142,7 +154,12 @@ impl Prepared {
                     }
                     let a = ring[i];
                     let b = ring[(i + 1) % ring.len()];
-                    if plain(a, b) {
+                    let skip=plain(a,b);
+                    if let Some(bits)=gutter.as_deref_mut(){
+                        bits[ordinal/8]|=u8::from(!skip)<<(ordinal%8);
+                        ordinal+=1;
+                    }
+                    if skip {
                         keep(&mut cur)?;
                         continue;
                     }

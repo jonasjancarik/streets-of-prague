@@ -152,6 +152,8 @@ pub struct World {
     carriageway: Option<crate::carriageway::Mask>,
     carriageway_error: Option<String>,
     kerbs: Option<Arc<crate::kerb_height::Raster>>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) gutter_edges:Vec<u8>,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -415,6 +417,7 @@ impl World {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
+        let mut gutter_edges=Vec::new();
         let source_kerbs = if source_ground {
             ensure!(
                 !perimeter
@@ -423,9 +426,10 @@ impl World {
                         .flat_map(|s|s.polys.iter().flatten()).map(Vec::len).sum::<usize>()<=512,
                 "R1 source capture declared levels/tunnel polygon bound"
             );
-            Some(crate::physics_source::kerbs::Prepared::prepare(
+            Some(crate::physics_source::kerbs::Prepared::with_gutter(
                 &tiles[0].metadata,
                 || source_cancel.is_some_and(|f|f()),
+                (cfg!(not(target_arch="wasm32"))&&markings_requested).then_some(&mut gutter_edges),
             )?)
         } else {
             None
@@ -482,6 +486,8 @@ impl World {
             water,
             carriageway: None,
             carriageway_error: None,
+            #[cfg(not(target_arch="wasm32"))]
+            gutter_edges,
             kerbs: source_kerbs.as_ref().and_then(|k| k.raster.clone()),
         };
         let mut passage_state=std::mem::take(&mut world.passages);
@@ -1932,6 +1938,8 @@ impl World {
         crate::streaming::checked_bytes([
             self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::heap_bytes),
             self.render_bore.retained_bytes(),
+            #[cfg(not(target_arch="wasm32"))]
+            self.gutter_edges.capacity(),
             self.osm_buildings.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()),
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),

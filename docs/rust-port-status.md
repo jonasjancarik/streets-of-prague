@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R717 Lay lane wear and gutter shade beneath street paint (16 Dec 2026)
+
+Native Source ground now uses positional lane wear, junction queues, bends and trenches from ground.ts. The existing kerb classification supplies a charged gutter bit per edge. Draw the draped shade above asphalt and below markings. Physical surfaces and simulation RNG stay unchanged.
+
+Four synthetic lane layouts match the TypeScript mesh digests. Seven production tiles add 44,526 faces and 1,057,640 GPU bytes. Six world checks, four production packet checks, four shader checks and native and shared web strict checks passed. The separate Újezd work failure remains open. Eye and overhead views, weather, recovery and timing await integration.
+
 ## R716 Restore soft contact shading around buildings and courtyards (16 Dec 2026)
 
 Draw the 1.8 m ground.ts shade on the actual standing building rings, including reversed courtyards. Retire ground preparation indices first, drape bounded groups using the existing terrain cuts and bill compact indexed pages. Native uses the land overlay with soft.ts squared alpha, exposure and cutaway. No additional pipeline or physical layer.
