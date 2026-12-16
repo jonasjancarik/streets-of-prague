@@ -32,6 +32,9 @@ impl CacheGround<'_> {
     }
 }
 impl Ground for CacheGround<'_> {
+    fn unloaded_tile(&self, x: f64, y: f64) -> bool {
+        self.coverage.at([x, y]).is_some_and(|id| self.coverage.contains_tile(id) && self.cache.resident(id).is_none())
+    }
     fn ready_region(&self, b: [[f64; 2]; 2]) -> bool {
         if !b.iter().flatten().all(|v| v.is_finite()) || (0..2).any(|a| b[0][a] > b[1][a]) {
             return false;

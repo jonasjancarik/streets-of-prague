@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R851 End distant walking directions at the last accessible path (16 Dec 2026)
+
+Shared WalkingSearch distinguishes the initial projection from the final off-network leg. Native and shared cache-backed ground distinguish an indexed, unloaded tile from work in progress. Only an unloaded final connector becomes nearest-path as in tiles.ts and walkingDirections.ts. No new geometry is assumed, start support and pending pin support still hold. Extended missing-goal coverage. Native and wasm strict checks and native, core, app and world test code passed with inherited test warnings. Recheck distant pins, jobs, tile arrival, failed loads and near-path arrival before reusing route evidence.
+
 ## R850 Sample the real approach into a bridge or tunnel walk (16 Dec 2026)
 
 Native walking directions use tiles.ts surfaceAt for the connector origin and strict levelAt for every forward step. Missing World readiness still holds the query. Existing streamed fence queries already exclude fallen sections. Added bridge and tunnel tests at and beyond the 0.75 m step and for a missing forward level. Native strict and test code passed with inherited test warnings. Recheck route choices and wall, stair, level and fence boundaries in play. Distant unloaded endpoints still need separate treatment.

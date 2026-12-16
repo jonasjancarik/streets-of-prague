@@ -131,6 +131,12 @@ struct Parts {
     streets: usize,
     nearest_path: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WalkConnector {
+    Start,
+    Destination,
+}
+
 impl WalkingSearch {
     /// Same resumable Source search; only actual allocation obligations are
     /// admitted. The caller prepays each returned nearby reference Vec.
@@ -155,6 +161,18 @@ impl WalkingSearch {
         g: &WalkGraph,
         near: &mut impl FnMut(Point, f64) -> Vec<Arc<WalkEdge>>,
         access: &mut impl FnMut(Point, Point, i32) -> bool,
+        clock_ms: &mut impl FnMut() -> f64,
+    ) -> Result<WalkingStep, NetworkError> {
+        self.resume_with_connectors(g, near, &mut |_, a, b, level| access(a, b, level), clock_ms)
+    }
+
+    /// The start projection must be accessible. The final off-network leg
+    /// may instead end at the nearest path (walkingDirections.ts follow).
+    pub fn resume_with_connectors(
+        &mut self,
+        g: &WalkGraph,
+        near: &mut impl FnMut(Point, f64) -> Vec<Arc<WalkEdge>>,
+        access: &mut impl FnMut(WalkConnector, Point, Point, i32) -> bool,
         clock_ms: &mut impl FnMut() -> f64,
     ) -> Result<WalkingStep, NetworkError> {
         if matches!(self.phase, Phase::Finished) {
@@ -198,7 +216,7 @@ impl WalkingSearch {
                             [self.from.x, self.from.y],
                             self.from.level,
                             30.,
-                            &mut *access,
+                            |a, b, level| access(WalkConnector::Start, a, b, level),
                         )?
                         else {
                             return Ok(Ok(None));
@@ -242,7 +260,7 @@ impl WalkingSearch {
                                     to: p.s,
                                 }],
                                 Some(self.goal),
-                                access,
+                                &mut |a, b, level| access(WalkConnector::Destination, a, b, level),
                                 self.limits,
                                 &mut scratch,
                             )?));
@@ -383,7 +401,7 @@ impl WalkingSearch {
                         return Ok(Ok(follow(
                             &legs,
                             if reached { Some(self.goal) } else { None },
-                            access,
+                            &mut |a, b, level| access(WalkConnector::Destination, a, b, level),
                             self.limits,
                             &mut scratch,
                         )?));

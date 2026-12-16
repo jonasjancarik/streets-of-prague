@@ -2592,6 +2592,9 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn unloaded_tile(&self, x: f64, y: f64) -> bool {
+        matches!(self, Self::Stream(w) if w.unloaded_tile(x, y))
+    }
     fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
         match self {Self::Stream(w)=>w.walker_cell_at(x,y,level,z),Self::Bounded(w)=>w.walker_cell_at(x,y,level,z)}
     }
@@ -2711,6 +2714,9 @@ impl Streaming {
     }
 }
 impl Ground for Streaming {
+    fn unloaded_tile(&self, x: f64, y: f64) -> bool {
+        self.coverage.at([x, y]).is_some_and(|id| self.coverage.contains_tile(id) && self.cache.resident(id).is_none())
+    }
     fn base_cell(&self,x:f64,y:f64)->u8 {
         let Some((id, world))=self.resident_world(x,y) else {return 255};
         let base=match self.landmark_base_cell_in(id,x,y) {

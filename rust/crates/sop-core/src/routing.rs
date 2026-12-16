@@ -7,7 +7,7 @@ mod driving;
 pub mod taxi;
 pub use driving::{DriveWay, Driver, find_way, find_way_actual, turn_at};
 mod walking;
-pub use walking::{WalkSpot, WalkingSearch, WalkingStep, WalkingWay};
+pub use walking::{WalkConnector, WalkSpot, WalkingSearch, WalkingStep, WalkingWay};
 #[derive(Clone, Copy, Debug)]
 pub struct SearchLimits {
     pub nodes: usize,

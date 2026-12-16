@@ -445,7 +445,7 @@ pub(crate) fn advance(
         world, coverage, revision, queries: Cell::new(cursor.queries), limit: MAX_WORLD_CALLS, dry: None,
     };
     let failed = RefCell::new(None);
-    let step = cursor.search.resume(
+    let step = cursor.search.resume_with_connectors(
         &nav.walk,
         &mut |point, radius| {
             if failed.borrow().is_some() {
@@ -464,12 +464,17 @@ pub(crate) fn advance(
                 }
             }
         },
-        &mut |a, b, l| {
+        &mut |connector, a, b, l| {
             if failed.borrow().is_some() {
                 return false;
             }
             match foot.access(a, b, l) {
                 Ok(clear) => clear,
+                // Source cellAt is solid outside loaded World tiles. Never
+                // draw a connector there, and never discard a pending load.
+                Err(Reply::Unready { point, .. })
+                    if connector == sop_core::routing::WalkConnector::Destination
+                        && world.unloaded_tile(point[0], point[1]) => false,
                 Err(e) => {
                     *failed.borrow_mut() = Some(e);
                     false

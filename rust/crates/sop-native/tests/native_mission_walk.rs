@@ -52,9 +52,11 @@ struct Cells {
     fence:bool,
     missing: bool,
     missing_goal: bool,
+    unloaded: bool,
     calls: Cell<usize>,
 }
 impl Ground for Cells {
+    fn unloaded_tile(&self, x: f64, y: f64) -> bool { self.unloaded && !self.ready(x, y) }
     fn crowd_fence(&self,x:f64,y:f64,r:f64,up:f64,_:&dyn Fn(i32,i32)->bool)->Result<bool,sop_core::network::NetworkError>{
         assert_eq!((r,up),(0.15,0.));
         Ok(self.fence&&x>440.&&y>52.)
@@ -110,6 +112,7 @@ fn cells(level: i32) -> Cells {
         fence:false,
         missing: false,
         missing_goal: false,
+        unloaded: false,
         calls: Cell::new(0),
     }
 }
@@ -305,6 +308,12 @@ fn missing_graph_support_outside_and_known_blocked_goal_remain_distinct() {
         ),
         "unknown goal approach became clear/nearest-path"
     );
+    missing_pin.unloaded = true;
+    let remote = serde_json::to_value(query(&nav, &coverage, &missing_pin, &me, goal())).unwrap();
+    assert_eq!(remote["nearest_path"], true);
+    assert_eq!(remote["gap"], 5.);
+    missing_pin.missing = true;
+    assert!(matches!(query(&nav, &coverage, &missing_pin, &me, goal()), Reply::Unready { .. }));
 }
 
 struct Files(std::path::PathBuf);

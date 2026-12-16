@@ -23,6 +23,9 @@ pub trait Ground {
     }
     fn height(&self, x: f64, y: f64) -> f64;
     fn solid(&self, x: f64, y: f64) -> bool;
+    /// A known tile outside current residency, distinct from pending
+    /// preparation, failed support and a provider with unknown coverage.
+    fn unloaded_tile(&self, _x: f64, _y: f64) -> bool { false }
     fn ready(&self, _x: f64, _y: f64) -> bool {
         true
     }
@@ -84,6 +87,9 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         (**self).solid(x, y)
+    }
+    fn unloaded_tile(&self, x: f64, y: f64) -> bool {
+        (**self).unloaded_tile(x, y)
     }
     fn ready(&self, x: f64, y: f64) -> bool {
         (**self).ready(x, y)
