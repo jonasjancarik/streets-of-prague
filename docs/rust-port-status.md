@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R893 Fund larger map sheets and cancel superseded downloads (16 Dec 2026)
+
+Source poster sheets now reserve actual excess pixels above 4K up to 8192 by 4320 and bound coverage independently at 256 tiles. Up to three encoded tile requests run together when prepaid, with ordered painting and a serial path at lower capacity. Panning interrupts pending catalogue, font and tile requests and clears the previous view retry timer. Strict native and wasm plus native/world test compilation passed with inherited warnings. External service availability, cancellation, high-resolution labels and display remain unverified.
+
 ## R892 Page the offline city map from paid learned roads (16 Dec 2026)
 
 The full map now counts and fills stable road groups from the learned graph in bounded slices. Revision changes cancel borrowed work. The exact segment arrays and duplicate table use Graph credit. Cache-funded GPU pages upload four MiB per update and complete the entire casing before the fill. Queue completion releases page and old sheet credit. A pressure hold keeps the vector poster and selection available. Limits of two million receipt entries and segments remain. Strict native and web checks and native/render test compilation passed with inherited warnings. Recheck full-city zoom, rapid pan, offline coverage and device loss before relying on old map results.

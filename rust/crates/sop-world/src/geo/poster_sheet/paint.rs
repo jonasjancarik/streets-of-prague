@@ -75,7 +75,7 @@ impl Canvas {
             features: 0,
             clip: vec![[0, w as usize]; h as usize],
             crossings: Vec::new(),
-            remaining: 400_000_000,
+            remaining: 400_000_000 + ((w * h) as usize).saturating_sub(super::BASE_PIXELS) * 40,
         }
     }
     fn spend(&mut self, n: usize) -> Result<()> {

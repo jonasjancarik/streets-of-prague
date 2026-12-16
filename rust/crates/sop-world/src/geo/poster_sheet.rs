@@ -11,8 +11,11 @@ mod paint;
 use paint::Canvas;
 pub use paint::labels::{Fonts, STACKS};
 pub const MAX_TILE: usize = 2 * 1024 * 1024;
-pub const MAX_PIXELS: usize = 4096 * 2160;
-pub const MAX_TILES: usize = 64;
+const BASE_PIXELS: usize = 4096 * 2160;
+pub const MAX_PIXELS: usize = 8192 * 4320;
+// A low-DPR UHD view just above an integer zoom can span 17 by 10
+// source tiles plus projection skew. Bound the total independently.
+pub const MAX_TILES: usize = 256;
 const SOURCE_MAX_ZOOM: f64 = 14.;
 pub const WORKER_BYTES: usize = 112 * 1024 * 1024;
 pub const PAPER: [u8; 4] = [236, 228, 214, 255];
@@ -44,6 +47,15 @@ pub struct Plan {
     projection: LocalProjection,
 }
 impl Plan {
+    /// The original worker quote already includes one 4K RGBA canvas.
+    /// Additional pixels and concurrent encoded replies are prepaid.
+    pub fn worker_bytes(&self, extra_requests: usize) -> usize {
+        let [w, h] = self.view.size;
+        let pixels = (w as usize).saturating_mul(h as usize).min(MAX_PIXELS);
+        WORKER_BYTES + pixels.saturating_sub(BASE_PIXELS)*4
+            + extra_requests.min(2) * (MAX_TILE + 128*1024)
+    }
+
     pub fn new(projection: &LocalProjection, view: View) -> Result<Self> {
         let [w, h] = view.size;
         ensure!(
@@ -245,6 +257,19 @@ mod tests {
             },
         )
         .unwrap()
+    }
+    #[test]
+    fn large_poster_quotes_pixels_and_parallel_transport_before_allocation() {
+        let projection = LocalProjection::new([14.2, 49.9, 14.7, 50.2]).unwrap();
+        let mut view = plan().view;
+        view.size = [7680,4320];
+        view.pixels_per_metre = 0.335;
+        let p = Plan::new(&projection,view).unwrap();
+        assert!(p.tiles.len()>64);
+        assert_eq!(p.worker_bytes(0), WORKER_BYTES+4*(7680*4320-BASE_PIXELS));
+        assert!(p.worker_bytes(2)>=p.worker_bytes(0)+2*MAX_TILE);
+        view.size = [8192,4321];
+        assert!(Plan::new(&projection,view).is_err());
     }
     #[test]
     fn exact_prague_tile_and_stale_or_truncated_inputs() {

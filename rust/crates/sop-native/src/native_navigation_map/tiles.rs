@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use sop_world::{
     geo::{
         LocalProjection,
-        poster_sheet::{Builder, Fonts, Key, MAX_TILE, Plan, STACKS, Sheet, View, WORKER_BYTES},
+        poster_sheet::{Builder, Fonts, Key, MAX_TILE, Plan, STACKS, Sheet, View},
     },
     streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
@@ -88,10 +88,31 @@ async fn fetch(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<
     let mut data = Vec::with_capacity(r.content_length().unwrap_or(0) as usize);
     while let Some(b) = r.chunk().await? {
         ensure!(b.len() <= limit - data.len(), "poster read limit");
+        if data.len() + b.len() > data.capacity() {
+            let target = (data.len() + b.len()).next_power_of_two().min(limit);
+            data.try_reserve_exact(target - data.len())?;
+        }
         data.extend_from_slice(&b);
     }
     ensure!(!data.is_empty(), "empty poster reply");
     Ok(data)
+}
+/// A pan or close invalidates the whole view, including requests already
+/// waiting for headers. Drop those futures without losing the tile store.
+async fn current<T>(
+    cancelled: &AtomicBool,
+    request: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
+    tokio::pin!(request);
+    loop {
+        tokio::select! {
+            result = &mut request => return result,
+            () = tokio::time::sleep(Duration::from_millis(32)) => {
+                ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
+            }
+        }
+    }
 }
 async fn load_fonts(
     client: &reqwest::Client,
@@ -146,36 +167,71 @@ impl Store {
             .timeout(Duration::from_secs(8))
             .build()?;
         if self.template.is_none() {
-            self.template = Some(provider(&rt.block_on(fetch(&client, ROOT, 128 * 1024))?)?);
+            self.template = Some(provider(
+                &rt.block_on(current(cancelled, fetch(&client, ROOT, 128 * 1024)))?,
+            )?);
         }
         let root = self.template.as_ref().unwrap();
+        let width = if credit.bytes() >= plan.worker_bytes(2) {
+            3
+        } else {
+            1
+        };
         let tiles = plan.tiles.clone();
         let mut builder = Builder::new(plan);
-        for key in tiles {
-            ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
-            let data = if let Some(i) = self.rows.iter().position(|(id, _)| *id == key) {
-                let (_, bytes) = self.rows.remove(i).unwrap();
-                self.used -= bytes.capacity();
-                bytes
-            } else {
+        for group in tiles.chunks(width) {
+            let client = &client;
+            let rows = &self.rows;
+            let request = |i: usize| async move {
+                let Some(&key) = group.get(i) else {
+                    return Ok(None);
+                };
+                if rows.iter().any(|(id, _)| *id == key) {
+                    return Ok(None);
+                }
                 let Key(z, x, y) = key;
-                rt.block_on(fetch(&client, &format!("{root}/{z}/{x}/{y}.pbf"), MAX_TILE))?
+                fetch(client, &format!("{root}/{z}/{x}/{y}.pbf"), MAX_TILE)
+                    .await
+                    .map(Some)
             };
-            let result = if cancelled.load(Ordering::Acquire) {
-                Ok(())
-            } else {
-                builder.add(key, &data)
-            };
-            result?;
-            while self.used + data.capacity() > CACHE || self.rows.len() >= 128 {
-                let (_, removed) = self.rows.pop_front().context("poster data exceeds cache")?;
-                self.used -= removed.capacity();
+            let (a, b, c) = rt.block_on(current(cancelled, async {
+                tokio::try_join!(request(0), request(1), request(2))
+            }))?;
+            let mut replies = [a, b, c];
+            // Protect later hits in this group before inserting any misses.
+            // No cache mutation on transport failure or cancellation.
+            for (&key, data) in group.iter().zip(&mut replies) {
+                if data.is_none() {
+                    let i = self
+                        .rows
+                        .iter()
+                        .position(|(id, _)| *id == key)
+                        .context("poster cache order")?;
+                    let (_, bytes) = self.rows.remove(i).unwrap();
+                    self.used -= bytes.capacity();
+                    *data = Some(bytes);
+                }
             }
-            self.used += data.capacity();
-            self.rows.push_back((key, data));
+            for (&key, data) in group.iter().zip(replies) {
+                let data = data.context("poster group missing tile")?;
+                if !cancelled.load(Ordering::Acquire) {
+                    builder.add(key, &data)?;
+                }
+                while self.used + data.capacity() > CACHE || self.rows.len() >= 128 {
+                    let (_, removed) =
+                        self.rows.pop_front().context("poster data exceeds cache")?;
+                    self.used -= removed.capacity();
+                }
+                self.used += data.capacity();
+                self.rows.push_back((key, data));
+            }
         }
+        ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
         let pages = builder.font_pages()?;
-        rt.block_on(load_fonts(&client, cancelled, &mut self.fonts, pages))?;
+        rt.block_on(current(
+            cancelled,
+            load_fonts(&client, cancelled, &mut self.fonts, pages),
+        ))?;
         ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
         let pixels = Arc::new(builder.finish(&self.fonts)?);
         credit.shrink_to(pixels.rgba.capacity() + pixels.names.retained_bytes() + 4096)?;
@@ -204,6 +260,8 @@ impl Maps {
         let now = Instant::now();
         if self.wanted.is_none_or(|(v, _)| v != view) {
             self.wanted = Some((view, now));
+            self.retry = None;
+            self.error = None;
             if let Some(job) = &self.pending {
                 job.cancelled.store(true, Ordering::Release);
             }
@@ -261,11 +319,8 @@ impl Maps {
                 return;
             }
         };
-        let Some(credit) = cache.reserve_temporary_cpu(WORKER_BYTES) else {
-            self.error = Some("waiting for poster worker memory".into());
-            self.retry = Some(now + Duration::from_secs(1));
-            return;
-        };
+        // Keep the paid serial path when two extra responses would displace
+        // the tile store. Acquire both credits before starting any request.
         let mut store = if let Some(s) = self.cache.take() {
             s
         } else {
@@ -281,6 +336,18 @@ impl Maps {
                 used: 0,
                 credit,
             }
+        };
+        let concurrent = if plan.tiles.len() > 1 {
+            cache.reserve_temporary_cpu(plan.worker_bytes(2))
+        } else {
+            None
+        };
+        let Some(credit) = concurrent.or_else(|| cache.reserve_temporary_cpu(plan.worker_bytes(0)))
+        else {
+            self.cache = Some(store);
+            self.error = Some("waiting for poster worker memory".into());
+            self.retry = Some(now + Duration::from_secs(1));
+            return;
         };
         let (tx, rx) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -342,6 +409,18 @@ mod tests {
         assert_eq!(cache.counts().cpu_bytes, before);
     }
     #[tokio::test]
+    async fn superseded_requests_cancel_without_waiting_for_the_service() {
+        let cancelled = AtomicBool::new(false);
+        let pending = async {
+            cancelled.store(true, Ordering::Release);
+            std::future::pending::<Result<()>>().await
+        };
+        let result = tokio::time::timeout(Duration::from_secs(2), current(&cancelled, pending))
+            .await
+            .unwrap();
+        assert_eq!(result.unwrap_err().to_string(), "poster superseded");
+    }
+    #[tokio::test]
     async fn redirected_tile_bytes_never_enter_the_paid_map_cache() -> Result<()> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -356,13 +435,30 @@ mod tests {
                     assert!(n > 0);
                     received += n;
                 }
-                socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 3\r\nConnection: close\r\n\r\npbf").as_bytes()).await.unwrap();
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: 3\r\nConnection: close\r\n\r\npbf"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
             }
         });
-        let client = reqwest::Client::builder().no_proxy()
-            .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(2)).build()?;
-        assert!(fetch(&client,&url,3).await.unwrap_err().to_string().contains("302"));
-        assert_eq!(fetch(&client,&url,3).await?,b"pbf");
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(2))
+            .build()?;
+        assert!(
+            fetch(&client, &url, 3)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("302")
+        );
+        assert_eq!(fetch(&client, &url, 3).await?, b"pbf");
         replies.await?;
         Ok(())
     }
