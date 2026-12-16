@@ -196,11 +196,18 @@ impl Reader {
                 return None;
             };
             let flight = kind == Owner::Aircraft;
-            let name = name.split("   ").next()?;
+            let mut title = name.split("   ");
+            let name = title.next()?;
+            let health = if flight { title.nth(1).unwrap_or("") } else { "" };
+            let condition = if flight {
+                status.split_once("   ").map_or("", |(_, damage)| damage)
+            } else {
+                status.as_str()
+            };
             return self.read(
                 kind,
                 &[],
-                &[name, controls, if flight { "" } else { status }, exit],
+                &[name, controls, condition, exit, health],
             );
         }
         let Owner::Ride(seat, driver) = kind else {
@@ -235,10 +242,23 @@ impl Reader {
         lines[3] = &rows[2];
         if driver {
             if tram {
-                lines[4] = rows[4..7]
-                    .iter()
-                    .find_map(|s| s.strip_prefix("> "))
-                    .unwrap_or("");
+                // Stable direction slots announce the available branches once.
+                // A steering change then speaks only the new selection.
+                let turns = &rows[4..7];
+                for (slot, turn) in lines[4..7].iter_mut().zip(turns) {
+                    *slot = turn.strip_prefix("> ").unwrap_or(turn).trim();
+                }
+                if turns.iter().filter(|s| !s.is_empty()).count() > 1 {
+                    lines[9] = match turns.iter().find_map(|s| s.strip_prefix("> ")) {
+                        Some("[LEFT]") => "Selected left",
+                        Some("[STRAIGHT]") => "Selected straight",
+                        Some("[RIGHT]") => "Selected right",
+                        Some("[VLEVO]") => "Vybráno vlevo",
+                        Some("[ROVNĚ]") => "Vybráno rovně",
+                        Some("[VPRAVO]") => "Vybráno vpravo",
+                        other => other.unwrap_or(""),
+                    };
+                }
                 let stop = rows[7].as_str();
                 lines[7] = if stop.starts_with("NEXT STOP: ")
                     || stop.starts_with("PŘÍŠTÍ ZASTÁVKA: ")
@@ -601,6 +621,32 @@ mod tests {
         assert!(reader.ride(flight, &rows, None).is_none());
         rows[1] = "SELHÁNÍ MOTORU".into();
         assert_eq!(reader.ride(flight, &rows, None), Some(rows[1].as_str()));
+    }
+
+    #[test]
+    fn cockpit_changes_announce_damage_health_and_turns_without_motion_noise() {
+        let mut reader = Reader::default();
+        let mut rows = ["HELICOPTER   9 KM/H   HP 82", "CLIMB", "5 M UP   DAMAGE 1%", "EXIT"].map(str::to_string);
+        let ride = Ride::vehicle(&rows,&rows,true).unwrap();
+        assert_eq!(reader.ride(ride,&rows,None),Some("HELICOPTER. CLIMB. DAMAGE 1%. EXIT. HP 82"));
+        rows[0]="HELICOPTER   15 KM/H   HP 82".into();
+        rows[2]="19 M UP   DAMAGE 1%".into();
+        assert!(reader.ride(ride,&rows,None).is_none());
+        rows[2]="20 M UP   DAMAGE 23%".into();
+        assert_eq!(reader.ride(ride,&rows,None),Some("DAMAGE 23%"));
+        rows[0]="HELICOPTER   15 KM/H   HP 77".into();
+        assert_eq!(reader.ride(ride,&rows,None),Some("HP 77"));
+        let mut rows=vec![String::new();12];
+        rows[4]="  [VLEVO]".into();
+        rows[6]="> [VPRAVO]".into();
+        let cab=Ride::published(&rows,&rows,Seat::Tram,true).unwrap();
+        let speech=reader.ride(cab,&rows,None).unwrap();
+        assert!(speech.contains("[VLEVO]") && speech.contains("[VPRAVO]"));
+        rows[3]="KŘIŽOVATKA ZA 70 M".into();
+        assert!(reader.ride(cab,&rows,None).is_none());
+        rows[4]="> [VLEVO]".into();
+        rows[6]="  [VPRAVO]".into();
+        assert_eq!(reader.ride(cab,&rows,None),Some("Vybráno vlevo"));
     }
 
     #[test]

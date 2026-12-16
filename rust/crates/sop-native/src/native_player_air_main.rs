@@ -148,21 +148,11 @@ impl State {
         hud: crate::native_passenger_hud::PassengerHud,
     ) -> Option<&[String]> {
         use sop_core::helicopter;
-        use std::fmt::Write;
         let (_, s) = self.current()?;
         let landed = helicopter::landed(world, s).ok()?;
         let under = helicopter::surface(world, s.point, s.z).ok()?;
         let height = s.z - under.height;
-        self.rows[0].clear();
-        self.rows[2].clear();
-        let _ = write!(
-            self.rows[0], "{}   {:.0} KM/H   HP {:.0}",
-            hud.text("HELICOPTER", "VRTULNÍK"), (s.speed() * 3.6).round(), hp
-        );
-        let _ = write!(
-            self.rows[2], "{:.0} {}   {} {:.0}%", height, hud.text("M UP", "M NAD ZEMÍ"),
-            hud.text("DAMAGE", "POŠKOZENÍ"), s.damage
-        );
+        hud.flight_gauges(&mut self.rows, s.speed(), hp, height, s.damage);
         hud.flight_prompts(
             &mut self.rows, landed, height < 1. && under.level == helicopter::ROOFTOP,
             s.damage >= 100., !s.wrecked && height >= 2.,

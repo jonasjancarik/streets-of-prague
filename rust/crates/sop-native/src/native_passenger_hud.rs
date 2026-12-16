@@ -225,6 +225,23 @@ impl PassengerHud {
         Some(())
     }
 
+    pub fn flight_gauges(
+        self, rows: &mut [String; 4], speed: f64, hp: f64, height: f64, damage: f64,
+    ) {
+        use sop_core::money::js_round;
+        rows[0].clear();
+        rows[2].clear();
+        let _ = write!(
+            rows[0], "{}   {:.0} KM/H   HP {:.0}",
+            self.text("HELICOPTER", "VRTULNÍK"), js_round(speed * 3.6), hp.ceil()
+        );
+        // JS string conversion suppresses the sign of a rounded negative zero.
+        let _ = write!(
+            rows[2], "{:.0} {}   {} {:.0}%", js_round(height) + 0., self.text("M UP", "M NAD ZEMÍ"),
+            self.text("DAMAGE", "POŠKOZENÍ"), js_round(damage)
+        );
+    }
+
     pub fn flight_prompts(
         self,
         rows: &mut [String; 4],
@@ -392,6 +409,18 @@ impl PassengerHud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flight_gauges_use_source_rounding_and_health_ceiling() {
+        let mut rows = std::array::from_fn(|_| String::new());
+        let hud = PassengerHud {lang:Lang::En, pad:false, touch:false, decision:None};
+        hud.flight_gauges(&mut rows, 0., 30.1, 2.5, 12.5);
+        assert_eq!(rows[0], "HELICOPTER   0 KM/H   HP 31");
+        assert_eq!(rows[2], "3 M UP   DAMAGE 13%");
+        PassengerHud {lang:Lang::Cs, ..hud}.flight_gauges(&mut rows, 0., 0.1, -0.5, 0.);
+        assert_eq!(rows[0], "VRTULNÍK   0 KM/H   HP 1");
+        assert_eq!(rows[2], "0 M NAD ZEMÍ   POŠKOZENÍ 0%");
+    }
 
     #[test]
     fn touch_preserves_live_status_without_duplicate_keyboard_actions() {

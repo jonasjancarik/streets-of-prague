@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R753 Announce tram branches and aircraft condition from the published cockpit (16 Dec 2026)
+
+The Windows reader now announces available tram turns and the selected branch, plus helicopter damage and health changes. Speed, altitude and junction distance changes stay silent. Flight gauges use the Source health ceiling and altitude and damage rounding, including negative zero.
+
+26 focused reader, passenger HUD and aircraft checks passed. Actual assistive-device output, both camera views and integrated driving remain pending. The next candidate includes R745–R753.
+
 ## R752 Retain paid CPU worlds across Auto image retirement (16 Dec 2026)
 
 R744 Auto installed 50_58 for navigation before first solve, then built it again for 576 ms during expansion. Existing idle reuse admitted only CPU-required or already idle collision tickets. When accepted Auto High has donor room, also let unused image tickets transfer their paid payload to idle CPU demand within the same vector, behind active obligations. Limit each transfer batch to one worker's bytes. Render credit still retires on queue completion.
