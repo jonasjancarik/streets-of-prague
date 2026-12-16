@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R801 Fit bilingual feedback labels and compact street controls (16 Dec 2026)
+
+Street controls now show FEEDBACK or PŘIPOMÍNKY on desktop and larger touch screens. A phone-sized touch screen uses the Source bubble. Narrow space falls back to four icons and then two rows, subject to HUD and touch clearance and existing vertex capacity. Pointer and UIA follow the fitted geometry. Layout or language changes cancel an armed press. Live checks at both camera heights are pending.
+
 ## R800 Refresh illustrated progress between native loading stages (16 Dec 2026)
 
 The cold page now uses the title’s 200 ms progress ticks while the worker prepares models, streets, setup and view. It borrows the same surface, HUD and poster through a weak window reference. Reclaim waits for an in-flight presentation and propagates surface failure. Cancellation releases the page without another window event. The next ordinary Windows start still needs live presentation and timing checks.

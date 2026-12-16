@@ -574,6 +574,7 @@ impl App {
         let g=&self.gpu.as_ref()?.config;
         if (g.width,g.height)!=(size.width,size.height) {return None;}
         Some(Corners {size:[size.width,size.height],scale:w.scale_factor(),touch:self.street_touch.enabled(),
+            cs:self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,fit:Default::default(),
             fullscreen:w.fullscreen().is_some(),sound:self.audio_clock.on()})
     }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
@@ -600,7 +601,7 @@ impl App {
         if panel==Panel::None && state.panel==panel && self.desktop.drag.is_none()
             && let Some(corners)=state.corners()
             && let Some(button)=corners.hit([x,y])
-            && self.street_corners(panel)==Some(corners) {
+            && self.street_corners(panel).is_some_and(|request| corners.matches_request(request)) {
             return Some(Target::corner(button,self.scene_epoch));
         }
         if panel == Panel::None && state.panel == panel && self.desktop.drag.is_none()
@@ -1330,7 +1331,7 @@ mod tests {
     use super::*;
     #[test]
     fn corner_commits_only_the_same_icon_owner_and_layout() {
-        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true};
+        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,fit:Default::default()};
         let mut p=State::default();
         p.publish_corners(Some(c));
         for action in [Corner::Settings,Corner::Fullscreen,Corner::Feedback,Corner::Sound] {
@@ -1340,6 +1341,12 @@ mod tests {
             p.pressed=Some(t);
             p.publish_corners(Some(c));
             assert_eq!(p.release(Some(t)),Some(t));
+            for changed in [Corners{cs:true,..c}, Corners{fit:sop_render::street_touch::corners::Fit::Compact,..c}] {
+                p.pressed=Some(t);
+                p.publish_corners(Some(changed));
+                assert_eq!(p.release(Some(t)),None);
+                p.publish_corners(Some(c));
+            }
             p.capture=Capture::Touch(7,t);
             p.publish_corners(Some(Corners{touch:true,..c}));
             assert_eq!(p.finish_touch(7,false),None);

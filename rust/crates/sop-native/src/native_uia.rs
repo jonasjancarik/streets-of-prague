@@ -402,7 +402,8 @@ mod tests {
     #[test]
     fn street_names_follow_only_the_rendered_icon_and_live_state() {
         use sop_render::street_touch::corners::Corners;
-        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true};
+        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,fit:Default::default()};
+        assert_eq!(corner_label(c,[720.,30.],false),Some("Feedback and web services"));
         assert_eq!(corner_label(c,[930.,30.],true),Some("Pauza a nastavení"));
         assert_eq!(corner_label(c,[888.,30.],false),Some("Sound on (M)"));
         assert_eq!(corner_label(Corners{sound:false,..c},[888.,30.],true),Some("Zvuk vypnutý (M)"));

@@ -318,6 +318,9 @@ impl Paint<'_> {
             self.rect(Rect(l + 2., t + 2., r - 2., b - 2.), DARK, 0.94);
         }
         let ink = if down { DARK } else { PAPER };
+        self.caption(rect, text, ink);
+    }
+    fn caption(&mut self, Rect(l,t,r,b): Rect, text: &str, ink: [f32;3]) {
         let cells = text.chars().count() as f64;
         let unit = 2_f64
             .min((r - l - 8.) / (6. * cells - 1.))
