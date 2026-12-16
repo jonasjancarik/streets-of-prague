@@ -1,30 +1,28 @@
 //! Source busStart/busAt on the actual ordered road receipts. Preparation does
 //! not select a line, draw random values or construct any vehicle.
-use super::{project, Line, Run};
+use super::{Line, Run, project};
 use crate::network::{
     DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, PathPoint,
 };
 use std::{mem::size_of, sync::Arc};
 const LANES: usize = 65_536;
-const SPANS: usize = 100_000;
+const POINT_WORK: usize = 16_777_216;
 struct Lane {
     edge: Arc<DriveEdge>,
     bounds: [f64; 4],
 }
-struct Span {
-    line: Arc<Line>,
-    from: f64,
-    to: f64,
-}
 struct Group {
+    line: Arc<Line>,
     first: usize,
-    end: usize,
     total: f64,
+}
+fn inside(bounds: &[f64; 4], p: &[f64; 2]) -> bool {
+    p[0] > bounds[0] && p[0] < bounds[2] && p[1] > bounds[1] && p[1] < bounds[3]
 }
 pub struct Starts {
     owner: DriveGraphIdentity,
     lanes: Vec<Lane>,
-    spans: Vec<Span>,
+    bounds: [f64; 4],
     groups: Vec<Group>,
     _memory: GraphMemory,
 }
@@ -36,6 +34,10 @@ pub struct Start {
     pub along: f64,
 }
 impl Starts {
+    /// Waiting passengers and timetable injections already chose a line.
+    pub fn for_stop(g: &DriveGraph, edges: &[Arc<DriveEdge>]) -> Result<Self, NetworkError> {
+        Self::prepare(g, &[], edges)
+    }
     pub fn prepare(
         g: &DriveGraph,
         lines: &[Arc<Line>],
@@ -58,32 +60,27 @@ impl Starts {
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
         ];
-        for e in edges
-            .iter()
-            .filter(|e| !e.raw().bridge && !e.raw().tunnel && e.path().length() >= 16.)
-        {
-            for p in e.path().pts() {
-                bounds[0] = bounds[0].min(p[0]);
-                bounds[1] = bounds[1].min(p[1]);
-                bounds[2] = bounds[2].max(p[0]);
-                bounds[3] = bounds[3].max(p[1]);
-            }
-        }
-        let inside = |p: &[f64; 2]| {
-            p[0] > bounds[0] && p[0] < bounds[2] && p[1] > bounds[1] && p[1] < bounds[3]
+        // Charge actual traversal, including repeated lane occurrences and up to
+        // twelve line-local selections. Line vertices already belong to Line.
+        let mut work = POINT_WORK;
+        let mut spend = |n: usize| -> Result<(), NetworkError> {
+            work = work
+                .checked_sub(n)
+                .ok_or(NetworkError::Limit("bus selection point work"))?;
+            Ok(())
         };
-        let count = lines
-            .iter()
-            .map(|l| l.path.pts().iter().skip(1).filter(|p| inside(p)).count())
-            .sum::<usize>();
-        if count > SPANS {
-            return Err(NetworkError::Limit("bus source selection spans"));
+        for edge in edges {
+            spend(edge.path().pts().len())?;
         }
+        let mut longest = 0;
+        for line in lines {
+            let n = line.path.pts().len();
+            spend(n)?;
+            longest = longest.max(n);
+        }
+        spend(12 * longest)?;
         let memory = g.budget().reserve_memory(
-            size_of::<Self>()
-                + lane_count * size_of::<Lane>()
-                + count * size_of::<Span>()
-                + lines.len() * size_of::<Group>(),
+            size_of::<Self>() + lane_count * size_of::<Lane>() + lines.len() * size_of::<Group>(),
         )?;
         let mut lanes = Vec::with_capacity(lane_count);
         for e in edges
@@ -102,32 +99,29 @@ impl Starts {
                 b[2] = b[2].max(p[0]);
                 b[3] = b[3].max(p[1]);
             }
+            bounds[0] = bounds[0].min(b[0]);
+            bounds[1] = bounds[1].min(b[1]);
+            bounds[2] = bounds[2].max(b[2]);
+            bounds[3] = bounds[3].max(b[3]);
             lanes.push(Lane {
                 edge: e.clone(),
                 bounds: b,
             });
         }
-        let mut spans = Vec::with_capacity(count);
         let mut groups = Vec::with_capacity(lines.len());
         for line in lines {
-            let first = spans.len();
+            let mut first = None;
             let mut total = 0.;
             for (i, p) in line.path.pts().iter().enumerate().skip(1) {
-                if inside(p) {
-                    let from = line.path.cum()[i - 1];
-                    let to = line.path.cum()[i];
-                    total += to - from;
-                    spans.push(Span {
-                        line: line.clone(),
-                        from,
-                        to,
-                    });
+                if inside(&bounds, p) {
+                    first.get_or_insert(i);
+                    total += line.path.cum()[i] - line.path.cum()[i - 1];
                 }
             }
-            if spans.len() > first {
+            if let Some(first) = first {
                 groups.push(Group {
+                    line: line.clone(),
                     first,
-                    end: spans.len(),
                     total,
                 });
             }
@@ -135,7 +129,7 @@ impl Starts {
         Ok(Self {
             owner: g.identity(),
             lanes,
-            spans,
+            bounds,
             groups,
             _memory: memory,
         })
@@ -215,25 +209,31 @@ impl Starts {
         for _ in 0..12 {
             let group = &self.groups[(sample(random)? * self.groups.len() as f64).floor() as usize];
             let mut pick = sample(random)? * group.total;
-            let mut span = &self.spans[group.first];
-            for sp in &self.spans[group.first..group.end] {
-                pick -= sp.to - sp.from;
-                if pick < 0. {
-                    span = sp;
-                    break;
+            // Repeat Source's ordered subtraction, including the first-span
+            // fallback on a rounded total. No cumulative search or extra draws.
+            let line = &group.line;
+            let cum = line.path.cum();
+            let mut end = group.first;
+            for (i, p) in line.path.pts().iter().enumerate().skip(group.first) {
+                if inside(&self.bounds, p) {
+                    pick -= cum[i] - cum[i - 1];
+                    if pick < 0. {
+                        end = i;
+                        break;
+                    }
                 }
             }
-            let along = span.from + sample(random)? * (span.to - span.from);
-            if running(&span.line, along) {
+            let along = cum[end - 1] + sample(random)? * (cum[end] - cum[end - 1]);
+            if running(line, along) {
                 continue;
             }
-            let p = span.line.path.at(along);
+            let p = line.path.at(along);
             if !ok(p.x, p.y) {
                 continue;
             }
             if let Some((edge, station)) = self.lane_at(p) {
                 return Ok(Some(Start {
-                    line: span.line.clone(),
+                    line: line.clone(),
                     edge,
                     station,
                     along,

@@ -354,7 +354,7 @@ impl State {
         if self.assets.service.routes.pilot.is_some() && source.reference == "227" {
             return Ok(false);
         }
-        let starts = Starts::prepare(g, std::slice::from_ref(&source), edges)?;
+        let starts = Starts::for_stop(g, edges)?;
         let mut ok = |x, y| {
             avoid(x, y)
                 && !t
@@ -669,7 +669,10 @@ impl State {
                 return Ok(BusRefill::Pending);
             }
         } else {
-            if t.agents().iter().filter(|a| a.bus().is_some()).count() >= 3 {
+            use sop_core::vehicle::FourWheelClass;
+            if t.agents().iter().filter(|a| a.vehicle().car.four_wheel().is_some_and(|c| {
+                matches!(c.class, FourWheelClass::Bus | FourWheelClass::Minibus)
+            })).nth(2).is_some() {
                 return Ok(BusRefill::Complete(None));
             }
             if !self.can_select(r) {

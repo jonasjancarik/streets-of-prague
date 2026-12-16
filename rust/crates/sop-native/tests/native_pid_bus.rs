@@ -127,7 +127,7 @@ fn andel_waiting_search_matches_source_bus_at_in_both_directions() {
             edges.extend(batch.edges().iter().cloned());
             roads.push(batch);
         }
-        let starts = Starts::prepare(&graph, std::slice::from_ref(line), &edges).unwrap();
+        let starts = Starts::for_stop(&graph, &edges).unwrap();
         let hit = starts.at(&graph, line.clone(), along, f64::INFINITY, &mut |x,y| {
             let d = (x - player.x).hypot(y - player.y);
             d > 25. && d < 330.
@@ -201,7 +201,7 @@ fn hajova_real_trip_uses_graph_lane_and_matches_platform_across_clock_seek() {
         edges.extend(batch.edges().iter().cloned());
         roads.push(batch);
     }
-    let starts = Starts::prepare(&graph, std::slice::from_ref(line), &edges).unwrap();
+    let starts = Starts::for_stop(&graph, &edges).unwrap();
     let mut clearance = |x: f64, y: f64| (x - at.x).hypot(y - at.y) > 25.;
     let start = loop {
         let q = pilot.next_request().unwrap();

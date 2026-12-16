@@ -193,7 +193,7 @@ impl State {
                     return Ok(BusRefill::Pending);
                 }
                 let edges = nav.traffic_edges_within(coverage, centre, 190., &mut self.nearby)?;
-                let starts = Starts::prepare(&nav.drive, std::slice::from_ref(&source), &edges)?;
+                let starts = Starts::for_stop(&nav.drive, &edges)?;
                 let mut clear = |x, y| {
                     avoid(x, y)
                         && !traffic.agents().iter().any(|a| {
