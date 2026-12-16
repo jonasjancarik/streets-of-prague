@@ -11,6 +11,7 @@ use sop_render::{mapped_fences, standing_trees};
 use sop_world::{models::standing_trees::PreparedTrees, streaming::TemporaryCpu};
 use std::{sync::Arc, time::Instant};
 
+pub mod early;
 type Loan = Option<Arc<TemporaryCpu>>;
 type Pending<T> = Option<Result<Arc<T>>>;
 

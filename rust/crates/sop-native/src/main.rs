@@ -6615,6 +6615,13 @@ impl App {
                 .map(|credit| self.runtime.spawn(native_materials::Batch::cold(local,credit,startup.clone())))
         } else { None };
         let wood_cold=wood_cold.map(|credit| self.runtime.spawn(native_standing_trees::cold_wood(credit)));
+        let early = if source_lighting && prepare_stone && prepare_asphalt && cached_displays.is_none()
+            && cached_vegetation.is_none() && vegetation_credit.is_some()
+            && let Ok(local @ assets::Assets::Local(_))=assets::Assets::new(&material_assets)
+        {
+            self.streaming.as_ref().and_then(|stream| stream.cache.reserve_temporary_cpu(native_materials::early::BYTES))
+                .map(|credit| self.runtime.spawn(native_materials::early::cold(local,credit,startup.clone())))
+        } else { None };
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
                 let mut began = Instant::now();
@@ -6685,22 +6692,22 @@ impl App {
                     renderer.install_lighting(ready)?;
                 }
                 let mut display_source = cached_displays;
+                let mut early = match early {
+                    Some(task) => task.await.context("local early materials worker")?,
+                    None => native_materials::early::Early::default(),
+                };
+                let dimension = renderer.device.limits().max_texture_dimension_2d;
                 // Source loadStrips(): the cars' street strips (reflections.ts),
                 // prepared before any car family; the facade displays adopt the
                 // same texture. Without them the cars keep the made-up street.
                 if source_lighting {
                     let strips = async {
                         if display_source.is_none() {
-                            let assets = assets::Assets::new(&material_assets)?;
-                            let (shops, strips) = tokio::try_join!(
-                                assets.read("shop-displays.webp"),
-                                assets.read("reflections.webp"),
-                            )?;
-                            display_source = Some(Arc::new(
-                                sop_render::display_textures::CanonicalDisplayTextures::decode(
-                                    &shops, &strips, renderer.device.limits().max_texture_dimension_2d,
-                                )?,
-                            ));
+                            anyhow::ensure!(dimension >= 1024,"Source display texture dimension");
+                            display_source = Some(match early.displays.take() {
+                                Some(decoded) => decoded?,
+                                None => native_materials::early::displays(&assets::Assets::new(&material_assets)?,None,dimension).await?,
+                            });
                         }
                         renderer.prepare_car_environment(display_source.as_deref()).await
                     }
@@ -6861,13 +6868,11 @@ impl App {
                     if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),render_samples).await?;}
                         if prepare_stone {
                             let stone = async {
-                                let encoded = assets::Assets::new(&material_assets)?
-                                    .read("street-plaster.webp")
-                                    .await?;
-                                let base = sop_render::building_plaster_base::CanonicalPlasterBase::decode(
-                                    &encoded,
-                                    renderer.device.limits().max_texture_dimension_2d,
-                                )?;
+                                anyhow::ensure!(dimension >= sop_render::building_plaster_base::WIDTH,"Source plaster dimension");
+                                let base = match early.stone.take() {
+                                    Some(decoded) => decoded?,
+                                    None => native_materials::early::stone(&assets::Assets::new(&material_assets)?,None,dimension).await?,
+                                };
                                 let frame = sop_render::native_stone::NativeStoneFrame::new(
                                     initial_camera.context("initial stone camera absent")?,
                                     extent.width() as f32 / extent.height() as f32,
@@ -6884,16 +6889,7 @@ impl App {
                             if renderer.native_stone_ready() {
                                 let displays = async {
                                     if display_source.is_none() {
-                                        let assets = assets::Assets::new(&material_assets)?;
-                                        let (shops,strips) = tokio::try_join!(
-                                            assets.read("shop-displays.webp"),
-                                            assets.read("reflections.webp"),
-                                        )?;
-                                        display_source = Some(Arc::new(
-                                            sop_render::display_textures::CanonicalDisplayTextures::decode(
-                                                &shops, &strips, renderer.device.limits().max_texture_dimension_2d,
-                                            )?,
-                                        ));
+                                        display_source = Some(native_materials::early::displays(&assets::Assets::new(&material_assets)?,None,dimension).await?);
                                     }
                                     renderer.prepare_native_displays(
                                         display_source.as_deref().context("canonical displays absent")?,
@@ -6988,7 +6984,11 @@ impl App {
                             None=>native_materials::Streets::default(),
                         };
                         if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,render_samples,streets.fences.take()).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
+                        if let Some(decoded)=early.vegetation.take() {
+                            street_vegetation_source=Some(decoded.context("required Source street vegetation")?);
+                        }
                         if prepare_asphalt&&let Some(credit)=vegetation_credit.as_ref(){native_street_vegetation::prepare(&mut renderer,&mut street_vegetation_source,&material_assets,render_samples,credit).await.context("required Source street vegetation")?;}
+                        drop(early);
                         drop(vegetation_credit);
                         if prepare_asphalt {
                             if let Some(task)=wood_cold {standing_wood=Some(task.await.context("Source treeWood worker")??);}

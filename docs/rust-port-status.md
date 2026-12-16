@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R778 Overlap cold car reflections, plaster and grass with device setup (16 Dec 2026)
+
+The native local cold path can decode three independent production banks sequentially beside device startup under an additional temporary 80 MiB loan. Adapter limits, hashes, dimensions and per-family failure handling still apply. Retained, remote and denied paths keep point-of-use preparation. The two production material checks passed including missing-file release and shared street credit. Early images alone took 226 ms and retained 12,299,532 bytes in a focused test. Native release Clippy passed. No startup saving claimed until integrated High and Auto runs. R773 Auto also spent 1.22 s and 1.10 s in its longest responder and transport extraction calls before the first solve, including nested GPU preparation.
+
 ## R777 Draw the authored launch skyline, illustrated cast and saved weather (16 Dec 2026)
 
 Source portraits.ts and startscreen.ts now drive a native menu poster. Independent launch entropy, four skylines with mark framing, 22 cast members and the lookalike exclusion. Continue reads validated clock, weather and season leaves. New Game uses its selected look. No gameplay clock or RNG changes. Paid off-thread decode, 2 MiB maximum outstanding texture stripe, 21,953,792 B resident GPU, fenced retirement and reduced motion. Fixed the picker-only debug invoice caught by the first real device test. DX12 readbacks at 1280×720 day, 960×640 rainy night and 512×896 snow showed 3/2/1 portraits and both ledgers returned to zero. All 26 WebPs checked. 86 shared, 24 native and four render tests passed, both strict targets clean. Final composite with the menu, cold loading page, device recovery, layout transitions and Source typography remain open.
