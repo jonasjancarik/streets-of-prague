@@ -27,6 +27,36 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 #[test]
+fn patch_screen_matches_ordered_production_manifest_and_rejects_reversed_ownership() {
+    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap();
+    let raw = ready(files.read("landmarks.json")).unwrap();
+    let sources = crate::tile_sources::TileSources::decode(Some(&raw)).unwrap();
+    let mut donors = Vec::new();
+    for x in -1..=(index.size[0] / index.tile).ceil() as i32 {
+        for y in -1..=(index.size[1] / index.tile).ceil() as i32 {
+            let tile = TileId(x, y);
+            let mut rows = sources.landmark_entries(tile).unwrap()
+                .filter(|e| e.tiles.len() == 2 && e.home != Some(tile));
+            let first = rows.next();
+            assert_eq!(super::may_receive_patch(tile), first.is_some(), "{tile:?}");
+            if let Some(entry) = first {
+                assert_eq!(super::coupled_neighbor(entry), Some(tile));
+                assert!(rows.next().is_none());
+                donors.push((entry.name.as_str(), tile));
+            }
+        }
+    }
+    assert_eq!(donors, [("rudolfinum", TileId(55,65)), ("tyn", TileId(57,64)),
+        ("muzeum", TileId(59,61)), ("ludmila", TileId(60,59)), ("fantova", TileId(60,63))]);
+    let mut manifest: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let row = manifest.as_array_mut().unwrap().iter_mut().find(|r| r["name"] == "ludmila").unwrap();
+    row["home"] = "60_59".into();
+    let changed = crate::tile_sources::TileSources::decode(Some(&serde_json::to_vec(&manifest).unwrap())).unwrap();
+    let entry = changed.all_landmark_entries().unwrap().find(|e| e.name == "ludmila").unwrap();
+    assert_eq!(super::coupled_neighbor(entry), None);
+}
+#[test]
 fn actual_native_bank_duplicate_interests_keep_complete_landmark_family() {
     use crate::streaming::{Budget, Cache, Coverage, Demand};
     let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");

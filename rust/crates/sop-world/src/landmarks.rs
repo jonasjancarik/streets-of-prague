@@ -63,17 +63,29 @@ pub fn source_demands<'a>(
     }
     Ok(())
 }
+// Name, home, donor. The manifest lists each pair in tile order, which
+// puts Ludmila's donor first. Keep the query filter and identity check tied.
+const COUPLED: [(&str, TileId, TileId); COUPLED_HOMES] = [
+    ("tyn", TileId(56, 64), TileId(57, 64)),
+    ("fantova", TileId(60, 62), TileId(60, 63)),
+    ("rudolfinum", TileId(54, 65), TileId(55, 65)),
+    ("muzeum", TileId(59, 60), TileId(59, 61)),
+    ("ludmila", TileId(61, 59), TileId(60, 59)),
+];
 pub fn coupled_neighbor(entry: &LandmarkEntry) -> Option<TileId> {
-    match (entry.name.as_str(), entry.home, entry.tiles.as_slice()) {
-        ("tyn", Some(TileId(56, 64)), [TileId(56, 64), TileId(57, 64)]) => Some(TileId(57, 64)),
-        ("fantova", Some(TileId(60, 62)), [TileId(60, 62), TileId(60, 63)]) => Some(TileId(60, 63)),
-        ("rudolfinum", Some(TileId(54, 65)), [TileId(54, 65), TileId(55, 65)]) => {
-            Some(TileId(55, 65))
-        }
-        ("muzeum", Some(TileId(59, 60)), [TileId(59, 60), TileId(59, 61)]) => Some(TileId(59, 61)),
-        ("ludmila", Some(TileId(61, 59)), [TileId(60, 59), TileId(61, 59)]) => Some(TileId(60, 59)),
-        _ => None,
-    }
+    let home = entry.home?;
+    let [a, b] = entry.tiles.as_slice() else { return None };
+    COUPLED.iter().find_map(|&(name, owner, donor)| {
+        (home == owner && *a == owner.min(donor) && *b == owner.max(donor)
+            && entry.name == name).then_some(donor)
+    })
+}
+
+/// Only a non-home tile can read an authored patch from another World.
+/// A positive result still requires the live manifest, ticket and digest.
+#[inline]
+pub fn may_receive_patch(tile: TileId) -> bool {
+    COUPLED.iter().any(|&(_, _, donor)| donor == tile)
 }
 /// A larger encoded read is reserved for an exact declared and validated map
 /// asset, never an extension-derived exemption for ordinary tile inputs.

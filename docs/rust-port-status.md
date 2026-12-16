@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R766 Reuse ground tile lookups and restrict landmark scans to actual donor grids (16 Dec 2026)
+
+Previously a ready sample looked up its coverage twice and walked the 19-entry landmark manifest. Vehicle placement can ask five times per actor. Reuse the resolved tile for readiness, walker, crowd and constructor queries and screen with the same five ordered neighbor definitions. Unknown manifests still block, positive candidates still need current replacement, donor ticket, World and digest. The installed map plus boundary ring matched at all 15087 positions, including reversed ownership rejection in a separate fixture. Duplicate interests and Týn actual grid retarget passed. Strict native and shared wasm passed. Compare CPU on matched High and Auto before attributing any speedup.
+
 ## R765 Keep paused profile actions outside partially consumed simulation ticks (16 Dec 2026)
 
 Pause Save, Load, New Game, Return, direct capture, hidden writes and periodic autosave now share a guard covering retained R2 and tram prefixes as well as aircraft and city service continuations. A visible paused game with a pending tick tells the player to resume briefly in English or Czech and declines close while the guard owns that menu. Ordinary running close still drains the real tick. A suspended or occluded close that cannot progress keeps the last good slot and awaits any owned writer. No forced tick or format change. Thirty-seven focused checks and strict native passed, including repeated confirmations across both languages. OS interruption during the prefix remains to verify.

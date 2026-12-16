@@ -85,9 +85,18 @@ impl Streaming {
         let Some(id) = self.coverage.at([x, y]) else {
             return BaseCell::Unchanged;
         };
+        self.landmark_base_cell_in(id, x, y)
+    }
+    pub(super) fn landmark_base_cell_in(&self, id: TileId, x: f64, y: f64) -> BaseCell {
         let Some(sources) = self.sources.as_ref() else {
             return BaseCell::Unchanged;
         };
+        if !sources.known() {
+            return BaseCell::Unready;
+        }
+        if !sop_world::landmarks::may_receive_patch(id) {
+            return BaseCell::Unchanged;
+        }
         let Ok(entries) = sources.landmark_entries(id) else {
             return BaseCell::Unready;
         };

@@ -1898,12 +1898,13 @@ impl Streaming {
         self.ready = ready;
         Ok(())
     }
+    fn resident_world(&self, x: f64, y: f64) -> Option<(TileId, &World)> {
+        let id = self.coverage.at([x, y])?;
+        let tile = self.cache.resident(id)?.payload.as_ref()?;
+        Some((id, &tile.world))
+    }
     fn world(&self, x: f64, y: f64) -> Option<&World> {
-        self.coverage
-            .at([x, y])
-            .and_then(|id| self.cache.resident(id))
-            .and_then(|e| e.payload.as_ref())
-            .map(|p| p.world.as_ref())
+        self.resident_world(x, y).map(|(_, world)| world)
     }
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.world(x, y).map_or(0., |w| w.ground(x, y))
@@ -2416,12 +2417,11 @@ impl Ground for ConstructorGrid<'_> {
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.0.standing_fence(x,y,radius,up,include)
     }
-    fn ready(&self,x:f64,y:f64)->bool {self.0.world(x,y).is_some()&&!matches!(self.0.landmark_base_cell(x,y),landmarks::BaseCell::Unready)}
+    fn ready(&self,x:f64,y:f64)->bool {self.0.ready(x,y)}
     fn height(&self,_x:f64,_y:f64)->f64 {f64::NAN}
     fn solid(&self,x:f64,y:f64)->bool {self.base_cell(x,y)!=0}
     fn base_cell(&self,x:f64,y:f64)->u8 {
-        let base=match self.0.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
-        let cell=if self.0.world(x,y).is_none_or(|w|w.blocked_with_base(x,y,base)){255}else{0};
+        let cell=self.0.crowd_cell(x,y);
         self.0.benches.overlay_cell(&self.0.cache,self.0.close.overlay_cell(cell,x,y,0),x,y,0)
     }
 }
@@ -2630,13 +2630,7 @@ impl GroundView<'_> {
 }
 impl Streaming {
     fn overlay_cell_at(&self, x: f64, y: f64, level: i32, z: f64,walker:bool) -> u8 {
-        if self
-            .coverage
-            .at([x, y])
-            .is_none_or(|id| self.cache.resident(id).is_none_or(|r| r.payload.is_none()))
-        {
-            return 255;
-        }
+        let Some((id, world)) = self.resident_world(x, y) else { return 255 };
         if level == sop_core::support::ROOFTOP {
             return if (self.rooftop_at(x, y) - z).abs() <= sop_core::support::CLIMB {
                 0
@@ -2644,14 +2638,15 @@ impl Streaming {
                 255
             };
         }
-        let base=match self.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
-        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|if walker{w.walker_cell_with_base(x,y,level,z,base)}else{w.cell_at_with_base(x,y,level,z,base)}),x,y,level),x,y,level)
+        let base=match self.landmark_base_cell_in(id,x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
+        let cell=if walker {world.walker_cell_with_base(x,y,level,z,base)} else {world.cell_at_with_base(x,y,level,z,base)};
+        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(cell,x,y,level),x,y,level)
     }
 }
 impl Ground for Streaming {
     fn crowd_cell(&self,x:f64,y:f64)->u8 {
-        let Some(world)=self.world(x,y) else { return 255; };
-        let base=match self.landmark_base_cell(x,y) {
+        let Some((id, world))=self.resident_world(x,y) else { return 255; };
+        let base=match self.landmark_base_cell_in(id,x,y) {
             landmarks::BaseCell::Unready => return 255,
             landmarks::BaseCell::Unchanged => None,
             landmarks::BaseCell::Authored(blocked) => Some(blocked),
@@ -2700,9 +2695,8 @@ impl Ground for Streaming {
         self.world(x, y).map_or(f64::NAN, |w| w.water_height(x, y))
     }
     fn ready(&self, x: f64, y: f64) -> bool {
-        self.coverage
-            .at([x, y])
-            .is_some_and(|id| self.cache.resident(id).is_some_and(|r| r.payload.is_some()))&&!matches!(self.landmark_base_cell(x,y),landmarks::BaseCell::Unready)
+        self.resident_world(x, y).is_some_and(|(id, _)|
+            !matches!(self.landmark_base_cell_in(id,x,y),landmarks::BaseCell::Unready))
     }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
