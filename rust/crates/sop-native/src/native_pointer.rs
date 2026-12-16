@@ -152,6 +152,20 @@ pub(super) struct Street {
 const RADIO_ACTIONS:usize=5+sop_app::sound::radio::STATIONS.len();
 impl Street {
     #[cfg(windows)]
+    pub fn published_directions(self, rows:&[String], turn:Option<(u64,u64)>)
+        ->Option<crate::native_live_status::Directions<'_>>
+    {
+        if self.nav == 0 {return None;}
+        let first = self.nav.trailing_zeros() as usize;
+        let field = |i:usize| {
+            if self.nav & 1u32.checked_shl(i as u32)? == 0 {Some("")}
+            else {Some(rows.get(i)?.as_str())}
+        };
+        Some(crate::native_live_status::Directions {
+            head:field(first)?, onto:field(first+1)?, destination:field(first+2)?, turn,
+        })
+    }
+    #[cfg(windows)]
     pub fn published_radio(self,rows:&[String])->Option<(u64,&str)> {
         let (row,owner,_)=self.radio?;
         Some((owner,rows.get(row)?.as_str()))
@@ -1310,6 +1324,16 @@ mod tests {
                 assert_eq!(folded.shortcut(row,4,&format!("E   {show}"),17,true).unwrap().key,KeyCode::KeyH);
             }
         }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn spoken_directions_respect_card_offset_and_reused_weather_row() {
+        let lines=["Job","Wallet","◎ Destination ahead  50 m","WEATHER LOADING","Praha","Other"].map(str::to_owned);
+        let s=Street {revision:1,nav:0b10100,hints:None,radio:None};
+        let d=s.published_directions(&lines,None).unwrap();
+        assert_eq!((d.head,d.onto,d.destination),("◎ Destination ahead  50 m","","Praha"));
+        assert!(s.published_directions(&lines[..4],None).is_none());
+        assert!(Street{nav:0,..s}.published_directions(&lines,None).is_none());
     }
     #[test]
     fn street_clicks_ignore_other_notices_and_car_or_station_changes(){

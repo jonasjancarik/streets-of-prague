@@ -114,6 +114,8 @@ pub struct State {
     walk_contact: bool,
     pin_distance: Option<f64>,
     arrival_notice: Option<ArrivalNotice>,
+    #[cfg(windows)]
+    spoken_turn: Option<(u64,u64)>,
     hud: [String; 18],
 }
 /// Same actual immutable coordinate domain, not merely a matching area label.
@@ -264,6 +266,10 @@ impl State {
     pub fn station(&self) -> f64 {
         self.core.station()
     }
+    #[cfg(windows)]
+    pub fn spoken_turn(&self) -> Option<(u64,u64)> {
+        self.spoken_turn
+    }
     pub fn plan_serial(&self) -> u64 {
         self.plans
     }
@@ -336,6 +342,8 @@ impl State {
         let i = base.len();
         let w = self.core.way().filter(|_| self.hold.is_none() && (self.core.walking() || self.core.driving()));
         let next = w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.));
+        #[cfg(windows)]
+        { self.spoken_turn=next.map(|turn|(self.plans,turn.at.to_bits())); }
         let final_approach = self.hold.is_none() && self.core.walking() && next.is_none()
             && w.is_some_and(|w| w.reached() && w.line().length()-self.core.station()<4.)
             && self.pin_distance.is_some_and(|d| d>7.);

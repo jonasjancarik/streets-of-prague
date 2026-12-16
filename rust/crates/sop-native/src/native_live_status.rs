@@ -1,11 +1,64 @@
 //! Source #money, #wanted, #district, #act and #offer live regions.
 use sop_app::persistence::preferences::Lang;
 
+
+// Borrow the exact submitted text. A weather or police notice can occupy
+// an unused slot in a directions card. The link mask excludes those slots.
+#[derive(Clone, Copy)]
+pub(super) struct Directions<'a> {
+    pub head: &'a str,
+    pub onto: &'a str,
+    pub destination: &'a str,
+    pub turn: Option<(u64, u64)>,
+}
+
+#[derive(Default)]
+struct SpokenDirections {
+    instruction: String,
+    onto: String,
+    destination: String,
+    turn: Option<(u64, u64)>,
+    near: bool,
+}
+impl SpokenDirections {
+    fn update(&mut self, current: Option<Directions<'_>>, mut speak: impl FnMut(&str)) {
+        let Some(card) = current else {
+            self.instruction.clear();
+            return;
+        };
+        // Source nav-turn puts one icon before the localized instruction.
+        let Some((_, text)) = card.head.split_once(' ') else { return };
+        let (instruction, distance) = text.split_once("  ").unwrap_or((text, ""));
+        let near = matches!(distance, "10 m" | "20 m" | "30 m");
+        // Adjacent identical turns on the same retained line are distinct.
+        // Partial routes may refresh continuously as more streets load.
+        let changed_turn = matches!((self.turn, card.turn),
+            (Some((a, x)), Some((b, y))) if a == b && x != y);
+        self.turn = card.turn;
+        let changed = changed_turn || instruction != self.instruction
+            || card.onto != self.onto || card.destination != self.destination;
+        if !changed && (!near || self.near) { return; }
+        self.near = near;
+        instruction.clone_into(&mut self.instruction);
+        card.onto.clone_into(&mut self.onto);
+        card.destination.clone_into(&mut self.destination);
+        let mut message = text.replace("  ", " ");
+        for extra in [card.onto, card.destination] {
+            if !extra.is_empty() {
+                message.push_str(". ");
+                message.push_str(extra);
+            }
+        }
+        speak(&message);
+    }
+}
+
 pub(super) struct Frame<'a> {
     pub epoch: u32,
     pub lang: Lang,
     pub money: f64,
     pub stars: u8,
+    pub directions: Option<Directions<'a>>,
     pub radio: Option<(u64, &'a str)>,
     pub title: &'a str,
     pub action: &'a str,
@@ -17,6 +70,7 @@ pub(super) struct Status {
     context: Option<(u32, Lang)>,
     money: Option<f64>,
     stars: u8,
+    directions: SpokenDirections,
     radio_owner: Option<u64>,
     radio: String,
     title: String,
@@ -84,6 +138,7 @@ impl Status {
         } else {
             self.radio_owner = None;
         }
+        self.directions.update(frame.directions, |line| announce("sop.directions", line));
         // Each reroll is a fresh offer even if the route repeats. Changing
         // seconds on the same offer must never restart the reading.
         let id = frame.offer.map(|(id, _)| id);
@@ -100,10 +155,35 @@ impl Status {
 mod tests {
     use super::*;
     #[test]
+    fn spoken_turns_ignore_distance_churn_but_keep_same_street_turns_and_returns() {
+        let mut state = SpokenDirections::default();
+        let mut heard = Vec::new();
+        let mut send = |current| state.update(current, |line| heard.push(line.to_owned()));
+        let mut d = Directions {head:"↰ Odboč vlevo  130 m", onto:"Lidická", destination:"Anděl", turn:Some((1,9))};
+        send(Some(d));
+        d.head="↰ Odboč vlevo  80 m";
+        send(Some(d));
+        d.turn=Some((2,6));
+        send(Some(d));
+        d.head="↰ Odboč vlevo  30 m";
+        send(Some(d));
+        d.head="↰ Odboč vlevo  40 m";
+        send(Some(d));
+        d.head="↰ Odboč vlevo  20 m";
+        send(Some(d));
+        d.turn=Some((2,7));
+        send(Some(d));
+        send(None);
+        send(Some(d));
+        send(Some(Directions{head:"◎ Walk toward the marker",onto:"",destination:"",turn:None}));
+        assert_eq!(heard,["Odboč vlevo 130 m. Lidická. Anděl","Odboč vlevo 30 m. Lidická. Anděl",
+            "Odboč vlevo 20 m. Lidická. Anděl","Odboč vlevo 20 m. Lidická. Anděl","Walk toward the marker"]);
+    }
+    #[test]
     fn radio_uses_presented_label_and_full_car_identity() {
         let mut status=Status::default();
         let mut heard=Vec::new();
-        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",offer:None,radio},
+        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",offer:None,directions:None,radio},
             |id,line|if id=="sop.radio"{heard.push(line.to_owned())});
         send(Lang::En,Some((4,"[<][>][RADIO] [Jazz LOADING]   R NEXT")));
         send(Lang::En,Some((4,"[<][>][RADIO] [Jazz]   SHIFT R PREV")));
@@ -127,6 +207,7 @@ mod tests {
             lang: Lang::En,
             money: 1300.,
             stars: 2,
+            directions: None,
             radio: None,
             title: "Smíchov",
             action: "X GET IN",

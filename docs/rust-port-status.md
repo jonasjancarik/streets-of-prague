@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R732 Announce published walking and driving directions on Windows (16 Dec 2026)
+
+Windows UIA reads the localized instruction, distance, next street and destination from the submitted street card. The same row mask as pointer input handles job and door offsets and skips weather or police text in blank slots. Retained turn stations distinguish consecutive identical turns. Distance changes alone only prompt once within the displayed last 30 m. This reminder is a native accessibility choice. No navigation decisions change.
+
+27 native tests and strict compilation passed, including repeated approaches, same-street turns, replan, hidden card, both languages, reused rows and HWND retirement. Live reader timing on walking and driving routes remains open.
+
 ## R731 Filter finite vehicle pairs in Source order before exact sweeps (16 Dec 2026)
 
 R717 Auto spent 2,599 ms across 2,157 R2 prepare calls in the sampled window. The resident closure now intersects periodic axis masks with current pending owners in provider order, refreshing after every successful callback. Each ordinary pair spans at most 30 m against 32 m cells. Exceptional sweeps stay eligible everywhere. Primary tests, full-ID lookup, exact height and motion tests, ownership, oversize roster fallback and the 96 KiB scratch ceiling remain intact.

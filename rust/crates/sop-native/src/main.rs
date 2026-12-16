@@ -9808,7 +9808,7 @@ impl App {
         let mut live=(listening && !self.game.paused && !self.photo.active()
             && !self.start.screen.is_open()).then(||native_live_status::Frame {
                 epoch:self.scene_epoch,lang:self.pause_menu.status().language,money:progress_hud.rounded_money,
-                stars:0,radio:None,title:district_title.as_ref().map_or("",|t|t.text()),action:"",offer:None,
+                stars:0,radio:None,directions:None,title:district_title.as_ref().map_or("",|t|t.text()),action:"",offer:None,
             });
         if !self.game.paused && !self.photo.active() {
             let tank=(g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&g.car))
@@ -10414,6 +10414,9 @@ impl App {
         if listening {
             if let Some(mut frame)=live {
                 frame.radio=street.and_then(|s|s.published_radio(gpu.renderer.hud_lines()?));
+                if let Some(s)=street && let Some(lines)=gpu.renderer.hud_lines() {
+                    frame.directions=s.published_directions(lines,self.satnav.spoken_turn());
+                }
                 self.live_status.publish(frame);
             }
             let start_map=pointer_panel==native_pointer::Panel::StartMap;
