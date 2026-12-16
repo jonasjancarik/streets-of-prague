@@ -79,7 +79,7 @@ struct Row {
     ready: Option<Arc<Prepared>>,
     cpu: usize,
     cpu_meta: usize,
-    gpu: Option<Upload>,
+    gpu: Option<(Upload, sop_render::PageRetirement)>,
     restoring: bool,
     error: Option<String>,
     gpu_error: Option<String>,
@@ -189,7 +189,7 @@ impl State {
     pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
         for r in &mut self.rows {
             if r.seen.ticket == ticket {
-                if let Some(upload) = r.gpu.take() { renderer.forget_mapped_water(&upload); }
+                if let Some((upload, _)) = r.gpu.take() { renderer.forget_mapped_water(&upload); }
                 r.restoring = false;
                 r.gpu_error = None;
             }
@@ -218,16 +218,13 @@ impl State {
         renderer: Option<&mut Renderer>,
     ) -> Result<()> {
         let current = r.seen.base(cache);
-        if let Some(u) = r.gpu.take()
+        if let Some((u, fence)) = r.gpu.take()
             && let Some(g) = renderer
             && g.owns_mapped_water_upload(&u)
         {
             g.forget_mapped_water(&u);
             if current {
-                ensure!(
-                    cache.release_fine_gpu_bytes(u.ticket(), u.bytes()),
-                    "water GPU release accounting"
-                );
+                fence.retire(g,cache,u.ticket(),u.bytes())?;
             }
         }
         // Destroy real CPU ownership before returning its resident credit.
@@ -479,13 +476,17 @@ impl State {
             // transfer. Other active jobs may now hold all remaining headroom.
             // GPU reset/retirement keeps this reservation for repeat upload.
             ensure!(meta <= r.cpu_meta, "water GPU metadata reservation changed");
+            let Some(fence) = sop_render::PageRetirement::reserve(cache) else {
+                self.backpressure = Some("overlay retirement CPU credit");
+                break;
+            };
             if !cache.add_fine_gpu_bytes(r.seen.ticket, bytes) {
                 self.backpressure = Some("shared GPU budget");
                 break;
             }
             match renderer.install_mapped_water(r.seen.ticket, bank) {
                 Ok(u) => {
-                    r.gpu = Some(u);
+                    r.gpu = Some((u, fence));
                     r.restoring = false;
                     *left -= bytes;
                 }
@@ -501,7 +502,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_target":mapped_water::OUTPUT_BYTES,"aux_limit":mapped_water::PAIR_LIMIT,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"cpu_borrowed_bytes":r.cpu.saturating_sub(mapped_water::OUTPUT_BYTES),"gpu_borrowed_bytes":r.gpu.as_ref().map_or(0,Upload::bytes).saturating_sub(mapped_water::OUTPUT_BYTES),"gpu_cpu_metadata_reserved":r.cpu_meta,"pair":r.ready.as_ref().and_then(|p|p.pair()).map(|p|p.stats),"gpu_bytes":r.gpu.as_ref().map_or(0,Upload::bytes),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
+        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_target":mapped_water::OUTPUT_BYTES,"aux_limit":mapped_water::PAIR_LIMIT,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"cpu_borrowed_bytes":r.cpu.saturating_sub(mapped_water::OUTPUT_BYTES),"gpu_borrowed_bytes":r.gpu.as_ref().map_or(0,|(u,_)|u.bytes()).saturating_sub(mapped_water::OUTPUT_BYTES),"gpu_cpu_metadata_reserved":r.cpu_meta,"pair":r.ready.as_ref().and_then(|p|p.pair()).map(|p|p.stats),"gpu_bytes":r.gpu.as_ref().map_or(0,|(u,_)|u.bytes()),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

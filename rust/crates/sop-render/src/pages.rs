@@ -13,6 +13,30 @@ pub(crate) mod fallback_retirement;
 pub use replacement::PreparedTileReplacement;
 #[cfg(not(target_arch="wasm32"))]
 pub use replacement::{PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
+
+/// Callback storage follows an independently replaceable overlay. The GPU
+/// debit stays in the page until the last draw has been encoded. Whole-page
+/// retirement already fences all its overlays together.
+#[cfg(not(target_arch="wasm32"))]
+pub struct PageRetirement(sop_world::streaming::TemporaryCpu);
+#[cfg(not(target_arch="wasm32"))]
+impl PageRetirement {
+    pub const BYTES: usize = std::mem::size_of::<(sop_world::streaming::TemporaryGpu,Self)>()
+        + 6 * std::mem::size_of::<Box<dyn FnOnce()+Send>>();
+
+    pub fn reserve<T>(cache: &sop_world::streaming::Cache<T>) -> Option<Self> {
+        cache.reserve_temporary_cpu(Self::BYTES).map(Self)
+    }
+
+    pub fn retire<T>(self, renderer:&Renderer, cache:&mut sop_world::streaming::Cache<T>, ticket:Ticket, bytes:usize) -> anyhow::Result<()> {
+        if bytes != 0 {
+            let gpu = cache.retire_fine_gpu_bytes(ticket, bytes)?;
+            renderer.queue.submit([]);
+            renderer.queue.on_submitted_work_done(move || drop((gpu, self.0)));
+        }
+        Ok(())
+    }
+}
 #[derive(Default)]
 pub(super) struct Page {
     pub chimney:Option<crate::chimney_smoke::Page>,

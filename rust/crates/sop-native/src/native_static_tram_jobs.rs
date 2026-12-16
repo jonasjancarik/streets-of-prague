@@ -173,7 +173,7 @@ struct Row {
     ready: Option<Arc<RasterProjection>>,
     signature: Option<Signature>,
     cpu_bytes: usize,
-    gpu: Option<Upload>,
+    gpu: Option<(Upload, sop_render::PageRetirement)>,
     error: Option<String>,
     gpu_error: Option<String>,
 }
@@ -295,7 +295,7 @@ impl State {
     pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
         for row in &mut self.rows {
             if row.home.ticket == ticket {
-                if let Some(upload) = row.gpu.take() {
+                if let Some((upload, _)) = row.gpu.take() {
                     renderer.forget_static_tram(&upload);
                 }
                 row.gpu_error = None;
@@ -314,13 +314,13 @@ impl State {
         renderer: Option<&mut Renderer>,
     ) -> Result<(), Error> {
         let base_current = row.home.base_current(cache);
-        if let Some(upload) = row.gpu.take()
+        if let Some((upload, fence)) = row.gpu.take()
             && let Some(renderer) = renderer
             && renderer.owns_static_tram_upload(&upload)
         {
             renderer.forget_static_tram(&upload);
-            if base_current && !cache.release_fine_gpu_bytes(upload.ticket(), upload.bytes()) {
-                return Err(Error::Accounting);
+            if base_current {
+                fence.retire(renderer,cache,upload.ticket(),upload.bytes()).map_err(|_|Error::Accounting)?;
             }
         }
         // Renderer ownership is Weak. Destroy the retained CPU payload before
@@ -744,13 +744,17 @@ impl State {
                 self.backpressure = Some("frame upload allowance");
                 break;
             }
+            let Some(fence) = sop_render::PageRetirement::reserve(cache) else {
+                self.backpressure = Some("overlay retirement CPU credit");
+                break;
+            };
             if !cache.add_fine_gpu_bytes(row.home.ticket, bytes) {
                 self.backpressure = Some("shared GPU budget");
                 break;
             }
             match renderer.install_static_tram_overlay(row.home.ticket, self.kind, geometry) {
                 Ok(upload) => {
-                    row.gpu = Some(upload);
+                    row.gpu = Some((upload, fence));
                     *bytes_left -= bytes;
                 }
                 Err(e) => {
@@ -773,7 +777,7 @@ impl State {
         let mut loans=Vec::new();
         for ticket in tiles {
             let owned=|s:&Self|s.rows.iter().find(|r|r.home.ticket==ticket)
-                .map_or((0,0),|r|(r.cpu_bytes,r.gpu.as_ref().map_or(0,Upload::bytes)));
+                .map_or((0,0),|r|(r.cpu_bytes,r.gpu.as_ref().map_or(0,|(u,_)|u.bytes())));
             let (a,b)=owned(self);
             let (c,d)=owned(peer);
             let ram=(a+c).saturating_sub(budget::TARGET);

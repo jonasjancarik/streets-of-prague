@@ -201,7 +201,7 @@ struct Row {
     ready: Option<Arc<Prepared>>,
     signature: Option<Signature>,
     cpu_bytes: usize,
-    gpu: Option<Upload>,
+    gpu: Option<(Upload, sop_render::PageRetirement)>,
     error: Option<String>,
     gpu_error: Option<String>,
 }
@@ -362,7 +362,7 @@ impl State {
     pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
         for row in &mut self.rows {
             if row.home.ticket == ticket {
-                if let Some(upload) = row.gpu.take() { renderer.forget_foot_shade(&upload); }
+                if let Some((upload, _)) = row.gpu.take() { renderer.forget_foot_shade(&upload); }
                 row.gpu_error = None;
             }
         }
@@ -379,15 +379,16 @@ impl State {
         renderer: Option<&mut Renderer>,
     ) -> Result<(), Error> {
         let base_current = row.home.base_current(cache);
-        if let Some(upload) = row.gpu.take()
+        if let Some((upload, fence)) = row.gpu.take()
             && let Some(renderer) = renderer
             && renderer.owns_foot_shade_upload(&upload)
         {
             renderer.forget_foot_shade(&upload);
-            if base_current && !cache.release_fine_gpu_bytes(upload.ticket(), upload.bytes()) {
-                return Err(Error::Accounting);
+            if base_current {
+                fence.retire(renderer,cache,upload.ticket(),upload.bytes()).map_err(|_|Error::Accounting)?;
             }
         }
+        row.ready = None;
         if row.cpu_bytes != 0 {
             // A new base may already have removed the old charge. Never subtract
             // from it merely because the numerical tile ticket is unchanged.
@@ -396,7 +397,6 @@ impl State {
             }
             row.cpu_bytes = 0;
         }
-        row.ready = None;
         row.signature = None;
         Ok(())
     }
@@ -710,13 +710,17 @@ impl State {
                 self.backpressure = Some("frame upload allowance");
                 break;
             }
+            let Some(fence) = sop_render::PageRetirement::reserve(cache) else {
+                self.backpressure = Some("overlay retirement CPU credit");
+                break;
+            };
             if !cache.add_fine_gpu_bytes(row.home.ticket, bytes) {
                 self.backpressure = Some("shared GPU budget");
                 break;
             }
             match renderer.install_foot_shade(row.home.ticket, geometry) {
                 Ok(upload) => {
-                    row.gpu = Some(upload);
+                    row.gpu = Some((upload, fence));
                     *bytes_left -= bytes;
                 }
                 Err(e) => {

@@ -791,18 +791,27 @@ impl State {
             }
             // Reserve enough publication ordinals before any GPU commit.
             self.serial.checked_add(proposed.len() as u64).context("street plate order overflow")?;
-            if !cache.add_fine_gpu_bytes(ticket, expected) {
+            // Candidates use mapped-at-creation buffers. An unsubmitted
+            // candidate owns its entire overlap until dropped or published.
+            let Some(mut claim) = cache.reserve_temporary_gpu(expected) else {
                 self.gpu_wait.get_or_insert((ticket, expected));
                 self.backpressure = Some("shared close GPU overlap budget");
                 continue;
-            }
+            };
+            let retirement = if old != 0 {
+                let Some(fence) = sop_render::PageRetirement::reserve(cache) else {
+                    self.backpressure = Some("close retirement CPU credit");
+                    continue;
+                };
+                Some(fence)
+            } else { None };
             let mut board_additions=Vec::new();
             for b in &board_sources {if !self.boards.iter().any(|o|boards::same(&o.source,b)){
                 let Some(kept)=boards::Kept::prepare(cache,b.clone())? else {self.backpressure=Some("independent board CPU budget");break;};board_additions.push(kept);
             }}
-            if board_additions.len()!=board_sources.iter().filter(|b|!self.boards.iter().any(|o|boards::same(&o.source,b))).count(){ensure!(cache.release_fine_gpu_bytes(ticket,expected),"board budget page GPU release");continue;}
+            if board_additions.len()!=board_sources.iter().filter(|b|!self.boards.iter().any(|o|boards::same(&o.source,b))).count(){continue;}
             let board_draws=board_sources.iter().map(|b|{let kept=self.boards.iter().chain(&board_additions).find(|o|boards::same(&o.source,b)).unwrap();sop_render::frontage_boards::Draw{source:&kept.source,chunks:&kept.chunks}}).collect::<Vec<_>>();
-            let board_gpu=match renderer.prepare_frontage_boards(&board_draws){Ok(p)=>p,Err(e)=>{ensure!(cache.release_fine_gpu_bytes(ticket,expected),"board GPU preparation release");return Err(e);}};
+            let board_gpu=renderer.prepare_frontage_boards(&board_draws)?;
             let prepared = match renderer.prepare_close_page(
                 ticket,
                 &source,
@@ -817,10 +826,6 @@ impl State {
             ) {
                 Ok(p) => p.with_frontage_boards(board_gpu),
                 Err(e) => {
-                    ensure!(
-                        cache.release_fine_gpu_bytes(ticket, expected),
-                        "close rejected GPU release"
-                    );
                     self.backpressure = Some("complete material/page readiness");
                     tracing::debug!(%e,"close page remains coarse/current");
                     continue;
@@ -851,34 +856,20 @@ impl State {
                     .count()
             {
                 drop(prepared);
-                ensure!(
-                    cache.release_fine_gpu_bytes(ticket, expected),
-                    "close held draw GPU release"
-                );
                 continue;
             }
-            let admitted = match physics.prepare_close(epoch, &flights,&board_sources, cache, walker) {
-                Ok(value) => value,
-                Err(error) => {
-                    drop(prepared);
-                    ensure!(
-                        cache.release_fine_gpu_bytes(ticket, expected),
-                        "close refused physics GPU release"
-                    );
-                    return Err(error);
-                }
-            };
-            if !admitted {
-                drop(prepared);
-                ensure!(
-                    cache.release_fine_gpu_bytes(ticket, expected),
-                    "close physics hold GPU release"
-                );
+            ensure!(prepared.replaces_bytes()==old && prepared.bytes()==expected,
+                "close page invoice changed during preparation");
+            if !physics.prepare_close(epoch, &flights,&board_sources, cache, walker)? {
                 self.backpressure = Some("actual independent physics source/support readiness");
                 continue;
             }
-            let old = prepared.replaces_bytes();
+            ensure!(cache.add_fine_gpu_from_claim(ticket,expected,&mut claim),
+                "close page lost its reserved generation");
             prepared.publish();
+            if let Some(fence) = retirement {
+                fence.retire(renderer,cache,ticket,old)?;
+            }
             self.live_plates.retain(|(t,_)| *t != ticket);
             for g in &groups {
                 for (i,p) in g.plates.iter().enumerate() {
@@ -888,10 +879,6 @@ impl State {
                 }
             }
             self.dirty.retain(|t| *t != ticket);
-            ensure!(
-                cache.release_fine_gpu_bytes(ticket, old),
-                "close replaced GPU accounting"
-            );
             for c in &proposed {
                 if !c.labels.streets.is_empty()
                     && let Some(row) = self.rows.iter_mut().find(|r| r.key == c.primary.key)

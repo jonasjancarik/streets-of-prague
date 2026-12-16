@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R806 Retain live overlay and close facade GPU credit through queue completion (16 Dec 2026)
+
+Independent tram overlays, foot shade and mapped water prepay callback storage before installation and transfer live retained bytes when the underlying tile survives. Close facade candidates own cancellable overlap through board, stair and physics admission, then transfer to the live ticket and fence replaced buffers. Whole-page teardown uses R805. Native and targeted overlay test code type-checked. Delayed queue, dependency churn, device loss, camera and pressure checks remain outstanding.
+
 ## R805 Fence whole-tile eviction and adapt streaming to available memory (16 Dec 2026)
 
 Native whole-tile eviction and optional R1 replacement now transfer even partially uploaded GPU bytes into queue-owned permits. Renderer cleanup releases auxiliary images with the base. The governor coalesces settings and pressure resampling, defers unprotected view prefetch, and considers Linux strict commit and standard cgroup v2 ancestry. R1 room selection accepts the full 65-slot envelope. Windows native and shared Wasm checks passed, native and world test code compiled with unused warnings. No runtime tests. Recheck streaming, replacement, recovery, delayed acknowledgement and prior performance evidence on the next candidate.
