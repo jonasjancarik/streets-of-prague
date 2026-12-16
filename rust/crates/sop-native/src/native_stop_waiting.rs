@@ -19,7 +19,8 @@ use sop_world::timetables::buses::StopView;
 #[cfg(target_arch="wasm32")]
 const MAX_QUEUES: usize = 32;
 #[cfg(not(target_arch="wasm32"))]
-const MAX_QUEUES: usize = sop_world::models::stop_bank::CITY_LABEL_SLOTS;
+// Initial Graph credit only. Queue growth is independent of GPU array layers.
+const MAX_QUEUES: usize = 128;
 const MAX_SPOTS: usize = 24;
 // Source WAITING.most, independent of Native's historical eight-person roster.
 const MAX_PEOPLE: usize = 10;
@@ -1340,7 +1341,7 @@ mod tests{
         let [far,icon]=bank.tram_shared.unwrap();
         assert!(bank.template(decode(bank.distant)?,decode(bank.icon)?).is_err());
         let template=bank.template_with_trams(decode(bank.distant)?,decode(bank.icon)?,Some([decode(far)?,decode(icon)?]))?;
-        assert_eq!(template.array_capacities(),Some([18,128,2]));
+        assert_eq!(template.array_capacities(),Some([18,stop_bank::CITY_LABEL_SLOTS,2]));
         let plan=sop_render::stop_signs::plan(&template,&wgpu::Limits::default())?;
         assert!(plan.retained_textures>stop_bank::gpu_texture_bytes());
         for i in [0,3101,3102,3333,3721] {

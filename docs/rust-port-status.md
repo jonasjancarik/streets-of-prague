@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R864 Admit dense stop labels and prioritize visible route plates (16 Dec 2026)
+
+Mixed tram and bus signs use 256 paid label layers within the existing GPU envelope. Visible then nearest labels and prints take precedence through decoder and upload, with publication still in catalogue order. Bus-only decoder retirement respects its smaller actual array. Queue credit remains independent. Strict native and wasm plus native/world/render test compilation passed. Retest city density, device loss, publication, close print hysteresis and queue turnover. Extreme views beyond 256 signs or 16 simultaneous close plates still require paging.
+
 ## R863 Apply linked street and overhead views and player state once (16 Dec 2026)
 
 Integrated Source --health, --stars, --look=yaw,pitch and --zoom on the published start, including Continue. Health and wanted heat use their actual owners. Shared overhead view takes the initial walking or driving height before normal easing. Linked zoom supersedes street look without persisting a view preference. Native and wasm strict checks and native/app test compilation passed. Verify held choices, restored camera, police response and first-frame timing. Direct spot and car transfer still require physical lifecycle review.

@@ -14,7 +14,9 @@ mod descriptor {
 pub const LABEL_SLOTS: usize = 32;
 // The mixed platform bank covers the zoomed-out city, including tram hubs.
 // Only the small name strips scale. The full route plate pool stays bounded.
-pub const CITY_LABEL_SLOTS: usize = 128;
+// One complete standard wgpu array. The mixed pose block (64 + 48*n)
+// also stays within a 16 KiB uniform binding on storage-less devices.
+pub const CITY_LABEL_SLOTS: usize = 256;
 pub fn label_slots(modes: usize) -> usize {
     if modes == 2 { CITY_LABEL_SLOTS } else { LABEL_SLOTS }
 }

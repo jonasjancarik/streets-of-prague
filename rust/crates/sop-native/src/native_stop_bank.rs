@@ -221,6 +221,7 @@ pub fn read_image(
 struct Pool {
     scope: Arc<()>,
     serial: u64,
+    label_limit: usize,
     labels: [Cell; LABEL_SLOTS],
     prints: [Cell; PRINT_SLOTS],
 }
@@ -229,6 +230,7 @@ impl Pool {
         Self {
             scope: Arc::new(()),
             serial: 0,
+            label_limit: LABEL_SLOTS,
             labels: std::array::from_fn(|_| Cell::new()),
             prints: std::array::from_fn(|_| Cell::new()),
         }
@@ -249,7 +251,7 @@ impl Pool {
         let cells = if print {
             &mut self.prints[..]
         } else {
-            &mut self.labels[..]
+            &mut self.labels[..self.label_limit]
         };
         let Some(n) = cells.iter().position(|c| c.key.strong_count() == 0) else {
             return Ok(None);
@@ -369,7 +371,27 @@ impl Pool {
             .sum()
     }
 }
+// Keep a bounded, distance-ordered cohort. The slot budget can fill even
+// before the tram catalogue is visited. A closer platform must still enter.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Request {
+    speculative: bool,
+    distance_bits: u64,
+    key: u32,
+}
+impl Request {
+    fn insert(list: &mut Vec<Self>, limit: usize, visible: bool, key: u32, distance: f64) {
+        // hypot is nonnegative, so bits have the same ordering as distance.
+        let row = Self { speculative: !visible, distance_bits: distance.to_bits(), key };
+        let i = list.partition_point(|old| *old < row);
+        if i >= limit { return; }
+        if list.len() == limit { list.pop(); }
+        list.insert(i, row);
+    }
+}
 struct Record {
+    rank: usize,
+    want_print: bool,
     key: u32,
     label: Lease,
     print: Option<Lease>,
@@ -400,7 +422,7 @@ pub struct Runtime {
     resident: Arc<TemporaryCpu>,
     workers: Workers,
     records: Vec<Record>,
-    wanted: Vec<u32>,
+    wanted: Vec<Request>,
     bindings: Vec<Binding>,
     instances: Vec<Instance>,
     until: f64,
@@ -411,7 +433,7 @@ impl Runtime {
     #[cfg(target_arch="wasm32")]
     pub(crate) fn image_credit_bytes(&self)->usize{self.pool.labels.iter().chain(&self.pool.prints).filter_map(|c|c.data.as_ref()).map(|d|d._cpu.bytes()).sum()}
     pub fn retained_bytes_bound(path:&std::path::Path)->usize{
-        std::mem::size_of::<Self>()+LABEL_SLOTS*(std::mem::size_of::<Record>()+std::mem::size_of::<u32>()+std::mem::size_of::<Binding>()+std::mem::size_of::<Instance>()+2*(std::mem::size_of::<Key>()+2*std::mem::size_of::<usize>()))
+        std::mem::size_of::<Self>()+LABEL_SLOTS*(std::mem::size_of::<Record>()+std::mem::size_of::<Request>()+std::mem::size_of::<Binding>()+std::mem::size_of::<Instance>()+2*(std::mem::size_of::<Key>()+2*std::mem::size_of::<usize>()))
             +std::mem::size_of::<PathBuf>()+2*path.as_os_str().len()+64+8*std::mem::size_of::<usize>()
     }
     pub fn new(
@@ -468,65 +490,58 @@ impl Runtime {
         self.wanted.clear();
         self.status.overflow = false;
         let capacity = sop_world::models::stop_bank::label_slots(1 + usize::from(self.bank.tram_shared.is_some()));
-        let mut requested = 0;
-        // A padded cohort covers the time between reconciliations. Reserve
-        // visible signs before speculative work at a dense interchange.
-        for visible in [true,false] {
-            let outer = if visible {p.view} else {p.view.expanded(50.)};
-            let mut request = |key:usize,x:f64,y:f64| {
-                if visible || !p.view.shows(x,y) {
-                    if self.wanted.len() < capacity {
-                        self.wanted.push(key as u32);
-                        requested += 1;
-                    } else if visible {
-                        requested += 1;
-                        self.status.overflow = true;
-                    }
-                }
-            };
-            for (key,s) in p.buses.stops.in_view(outer) {request(key,s.x,s.y);}
-            for (i,t) in p.trams.iter().enumerate(){
-                let ([x,y],_,_)=t.site();
-                if outer.shows(x,y) {request(p.buses.stops.stops.len()+i,x,y);}
-            }
+        // A retired decoder can keep a slot pinned. The bus-only template
+        // has fewer physical layers than the combined template, even then.
+        self.pool.label_limit = capacity;
+        let mut visible_count = 0;
+        let outer = p.view.expanded(50.);
+        let mut request = |key:usize,x:f64,y:f64| {
+            let visible = p.view.shows(x,y);
+            visible_count += usize::from(visible);
+            Request::insert(&mut self.wanted, capacity, visible, key as u32,
+                (x-at[0]).hypot(y-at[1]));
+        };
+        for (key,s) in p.buses.stops.in_view(outer) {request(key,s.x,s.y);}
+        for (i,t) in p.trams.iter().enumerate(){
+            let ([x,y],_,_)=t.site();
+            if outer.shows(x,y) {request(p.buses.stops.stops.len()+i,x,y);}
         }
-        self.wanted.sort_unstable();
-        self.status.requested = requested;
-        self.records.retain(|r| self.wanted.contains(&r.key));
+        self.status.overflow = visible_count > capacity;
+        self.status.requested = visible_count.max(self.wanted.len());
+        self.records.retain(|r| self.wanted.iter().any(|w| w.key == r.key));
         self.pool.cancel_retired();
         self.status.capacity_hold = 0;
-        for key in &self.wanted {
-            if self.records.iter().any(|r| r.key == *key) {
-                continue;
-            }
-            if let Some(label) = self.pool.reserve(*key, false)? {
-                self.records.push(Record {
-                    key: *key,
-                    label,
-                    print: None,
-                });
+        let mut prints = 0;
+        for (rank, row) in self.wanted.iter().enumerate() {
+            let key = row.key;
+            let index = if let Some(i) = self.records.iter().position(|r|r.key == key) {
+                i
+            } else if let Some(label) = self.pool.reserve(key, false)? {
+                self.records.push(Record {key, label, rank, want_print:false, print:None});
+                self.records.len()-1
             } else {
                 self.status.capacity_hold += 1;
-            }
-        }
-        for r in &mut self.records {
-            let s = p.get(r.key)?;
-            let d = (s.x - at[0]).hypot(s.y - at[1]);
-            let want = d < if r.print.is_some() { 100. } else { 80. };
-            if !want {
-                r.print = None;
+                continue;
+            };
+            let rec = &mut self.records[index];
+            rec.rank = rank;
+            let distance = f64::from_bits(row.distance_bits);
+            rec.want_print = prints < PRINT_SLOTS && distance < if rec.print.is_some() {100.} else {80.};
+            if rec.want_print {
+                prints += 1;
+            } else {
+                rec.print = None;
             }
         }
         self.pool.cancel_retired();
+        self.records.sort_unstable_by_key(|r| r.rank);
         for r in &mut self.records {
-            let s = p.get(r.key)?;
-            if r.print.is_none() && (s.x - at[0]).hypot(s.y - at[1]) < 80. {
+            if r.want_print && r.print.is_none() {
                 r.print = self.pool.reserve(r.key, true)?;
-                if r.print.is_none() {
-                    self.status.capacity_hold += 1;
-                }
+                if r.print.is_none() { self.status.capacity_hold += 1; }
             }
         }
+        // Render in original catalogue order independent of worker timing.
         self.records.sort_unstable_by_key(|r| r.key);
         Ok(())
     }
@@ -534,16 +549,10 @@ impl Runtime {
         if self.pool.pending() >= 2 {
             return Ok(None);
         }
-        let lease = self
-            .records
-            .iter()
-            .find_map(|r| self.pool.needs(&r.label).then_some(&r.label))
-            .or_else(|| {
-                self.records
-                    .iter()
-                    .filter_map(|r| r.print.as_ref())
-                    .find(|l| self.pool.needs(l))
-            });
+        let lease = self.records.iter()
+            .filter_map(|r| std::iter::once(&r.label).chain(r.print.iter())
+                .find(|l| self.pool.needs(l)).map(|l| (r.rank, l)))
+            .min_by_key(|(rank, _)| *rank).map(|(_, l)| l);
         let Some(l) = lease else {
             return Ok(None);
         };
@@ -622,14 +631,15 @@ impl Runtime {
             .then(|| {
                 self.records
                     .iter()
-                    .flat_map(|a| std::iter::once(&a.label).chain(a.print.iter()))
-                    .find_map(|l| {
+                    .filter_map(|a| std::iter::once(&a.label).chain(a.print.iter()).find_map(|l| {
                         let c = self.pool.cell(l.0.slot);
                         c.data
                             .as_ref()
                             .filter(|_| !r.stop_image_ready(&self.bank, l.0.key, l.0.slot))
-                            .map(|d| (l.0.key, l.0.slot, d.clone()))
-                    })
+                            .map(|d| (a.rank, l.0.key, l.0.slot, d))
+                    }))
+                    .min_by_key(|row| row.0)
+                    .map(|(_, key, slot, d)| (key, slot, d.clone()))
             })
             .flatten();
         if let Some((key, slot, data)) = upload {
@@ -815,4 +825,22 @@ mod tests {
         drop((b, c));
         assert!(workers.reserve().is_some());
     }
+}
+
+#[test]
+fn dense_interchange_admits_late_visible_stops_before_padding_and_far_labels() {
+    let mut list = Vec::with_capacity(3);
+    for (key, visible, distance) in [(0,false,2.),(1,true,90.),(2,true,25.),(3,true,25.),(4,true,10.)] {
+        Request::insert(&mut list, 3, visible, key, distance);
+    }
+    assert_eq!(list.iter().map(|r|r.key).collect::<Vec<_>>(), [4,2,3]);
+    assert_eq!(list.capacity(), 3);
+    let mut pool = Pool::new();
+    pool.label_limit = 1;
+    let first = pool.reserve(1, false).unwrap().unwrap();
+    let decoder = first.0.clone();
+    drop(first);
+    assert!(pool.reserve(2, false).unwrap().is_none());
+    drop(decoder);
+    assert!(pool.reserve(2, false).unwrap().is_some());
 }

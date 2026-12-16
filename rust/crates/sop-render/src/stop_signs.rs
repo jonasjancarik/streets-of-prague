@@ -1224,7 +1224,7 @@ mod tests {
         ] {
             let code = shader_for_pose(profile,true)
                 .unwrap()
-                .replace("array<Pose,8>", "array<Pose,128>");
+                .replace("array<Pose,8>", &format!("array<Pose,{MAX_VISIBLE}>"));
             let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
             wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),
