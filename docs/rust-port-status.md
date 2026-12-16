@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R823 Restore seasonal grass flowers and blade detail (16 Dec 2026)
+
+Integrated groundSeason.ts drying including --straw, shared park tint for close blades, and webgpu.ts directional tufts, daisies, dandelions and distant drifts across the five grass materials. The existing uniform now also carries blossom. Restored flowerbed detail attenuation. Strict native and wasm plus native/render test compilation passed. The assembled land shader passed CPU validation before the final flowerbed multiplier edit. Recheck spring and July across overhead and street views, recovery, pitch and beds.
+
 ## R822 Admit road owners reachable by detached prop sweeps (16 Dec 2026)
 
 Integrated nonfixed prop sweeps into native R2 admission before transitive vehicle contact selection. Distant responders stay finite while a prop can reach them. Unknown support retains horizontal overlap without selecting the entire city. A failed transfer on contact reports a fault instead of admitting a proxy. Added owner, control and deck coverage. Native and wasm strict checks plus native and physics test compilation passed. Recheck handbacks, damaged cars, moving and sleeping props and crowded capacity before reusing local admission evidence. The Radlická wait remains unclassified.

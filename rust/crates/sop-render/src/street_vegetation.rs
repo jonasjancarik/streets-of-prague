@@ -25,9 +25,19 @@ impl Input {
         grass: bool,
         litter: bool,
     ) -> Result<Self> {
+        Self::with_straw(day, conditions, time, grass, litter, 1.)
+    }
+    pub fn with_straw(
+        day: f64,
+        conditions: sop_core::weather::Conditions,
+        time: f64,
+        grass: bool,
+        litter: bool,
+        straw: f64,
+    ) -> Result<Self> {
         let season = sop_core::season::Season::at(day).context("vegetation Source season")?;
         ensure!(time.is_finite() && time >= 0., "vegetation Source time");
-        let park = crate::land_use::Input::from_source(day, None)?.park();
+        let park = crate::land_use::grass(season, straw)[0];
         let wind = [1.5 + 5. * conditions.storm, 0.6 + 2. * conditions.storm];
         let len = wind[0].hypot(wind[1]);
         let values = [

@@ -488,6 +488,9 @@ struct Options {
     /// Source anywhere latitude,longitude on the same zero-grid map domain.
     #[arg(long, num_args=1..=2, value_delimiter=',', allow_negative_numbers=true, requires="dynamic_countryside", conflicts_with="resume")]
     anywhere:Vec<f64>,
+    /// Fraction of August grass drying already visible in mid-July (Source ?straw).
+    #[arg(long, default_value="1", allow_negative_numbers=true, value_parser=native_land_use_main::parse_straw)]
+    straw: f64,
     /// Optional offline source facade cache directory or URL; missing tiles keep coarse buildings.
     #[arg(long, requires = "stream")]
     facade_cache: Option<String>,
@@ -14843,6 +14846,14 @@ mod startup_tests {
         assert!(format!("{failed:#}").contains("ordinary foreground pose: Unready"));
         assert_eq!(serde_json::to_value(&game).unwrap(),before);
         eprintln!("actual seed={:?}, provisional centre={:?}, missing corner={corner:?}, seed bounds={:?}; centre readiness does not authorize a body pose",TileId(52,60),[game.car.x,game.car.y],tile.world.bounds);
+    }
+
+    #[test]
+    fn summer_grass_uses_source_query_number_rules() {
+        for (value, expected) in [("",1.), ("no",1.), ("Infinity",1.), (" ",0.), ("-2",0.), (".45",0.45), ("2",1.)] {
+            let option = format!("--straw={value}");
+            assert_eq!(Options::try_parse_from(["sop-native", &option]).unwrap().straw, expected);
+        }
     }
 
     #[test]

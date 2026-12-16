@@ -702,12 +702,13 @@ impl App {
             } else {
                 self.game.walker_support.level.unwrap_or(0)
             }) >= 0;
-        let mut input = picture::Input::from_source(
+        let mut input = picture::Input::with_straw(
             self.progress.season_day,
             self.progress.weather.conditions(),
             self.weather.borrow().time,
             on,
             on,
+            self.options.straw,
         )?;
         input.photo_focus = self.vegetation_focus();
         Ok(packet.with_street_vegetation(input))

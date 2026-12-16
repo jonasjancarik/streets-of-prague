@@ -22,34 +22,71 @@ fn colour(c: [u8; 3]) -> [f64; 3] {
     .colour()
     .map(f64::from)
 }
+/// Source groundSeason.ts. Only the early summer contribution changes.
+/// Keep the five material weights in uniform order, with park also driving
+/// the individual street grass blades.
+pub(crate) fn grass(season: sop_core::season::Season, straw: f64) -> [[f32; 4]; 5] {
+    let day = season.day();
+    let straw = if straw.is_finite() { straw.clamp(0., 1.) } else { 1. };
+    let summer_dry = ramp(196., 182., 235.);
+    let drying = ((season.dry - summer_dry) / (1. - summer_dry)).max(0.);
+    let early = straw * ramp(day, 160., 196.) * (1. - ramp(day, 245., 275.));
+    let total = early + (1. - early) * drying;
+    let mut values = [[0.; 4]; 5];
+    for (i, weight) in [0.5, 0.8, 1., 0.25, 0.].into_iter().enumerate() {
+        let dry = total * weight;
+        values[i] = [
+            ((1. + 0.15 * season.fresh) * (1. + 0.08 * dry) * (1. + 0.13 * season.cold)) as f32,
+            ((1. + 0.12 * season.fresh) * (1. - 0.04 * dry) * (1. - 0.12 * season.cold)) as f32,
+            ((1. - 0.1 * season.fresh) * (1. - 0.2 * dry) * (1. - 0.33 * season.cold)) as f32,
+            (1. - 0.65 * season.fresh + 0.5 * dry - 0.2 * season.cold) as f32,
+        ];
+    }
+    values
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn july_override_only_scales_the_early_grass_contribution() {
+        let at = |day, straw| Input::with_straw(day, None, straw).unwrap().values;
+        let july = at(196., 1.);
+        let green = at(196., 0.);
+        assert_eq!(july, Input::from_source(196., None).unwrap().values);
+        assert_eq!(july, at(196., f64::NAN));
+        assert_eq!(july, at(196., 2.));
+        assert_eq!(green, at(196., -1.));
+        assert_eq!(&july[4..], &green[4..]);
+        for (i, weight) in [0.5, 0.8, 1., 0.25].into_iter().enumerate() {
+            assert!((july[i][3] - green[i][3] - 0.5 * weight).abs() < 1e-6);
+        }
+        for day in [130., 235., 288.] {
+            assert_eq!(at(day, 1.), at(day, 0.));
+        }
+    }
+}
+
 impl Input {
-    pub(crate) fn park(&self)->[f32;4]{self.values[0]}
     pub fn from_source(day: f64, cut: Option<[f32; 4]>) -> Result<Self> {
+        Self::with_straw(day, cut, 1.)
+    }
+    pub fn with_straw(day: f64, cut: Option<[f32; 4]>, straw: f64) -> Result<Self> {
         let season = sop_core::season::Season::at(day).context("land actual season")?;
         ensure!(
             cut.is_none_or(|c| c.iter().all(|v| v.is_finite()) && c[3] > 0.),
             "land actual Metro cut"
         );
-        let summer_dry = ramp(196., 182., 235.);
-        let drying = ((season.dry - summer_dry) / (1. - summer_dry)).max(0.);
-        let early = ramp(day, 160., 196.) * (1. - ramp(day, 245., 275.));
-        let total = early + (1. - early) * drying;
         let mut values = [[0.; 4]; 9];
-        for (i, weight) in [0.5, 0.8, 1., 0.25, 0.].into_iter().enumerate() {
-            let dry = total * weight;
-            values[i] = [
-                ((1. + 0.15 * season.fresh) * (1. + 0.08 * dry) * (1. + 0.13 * season.cold)) as f32,
-                ((1. + 0.12 * season.fresh) * (1. - 0.04 * dry) * (1. - 0.12 * season.cold)) as f32,
-                ((1. - 0.1 * season.fresh) * (1. - 0.2 * dry) * (1. - 0.33 * season.cold)) as f32,
-                (1. - 0.65 * season.fresh + 0.5 * dry - 0.2 * season.cold) as f32,
-            ];
-        }
+        values[..5].copy_from_slice(&grass(season, straw));
         let base = colour([57, 74, 43]);
         let litter = colour([128, 99, 63]);
         let k = (1. - ramp(day, 90., 120.)).max(ramp(day, 285., 309.));
         for a in 0..3 {
             values[5][a] = ((base[a] + (litter[a] - base[a]) * k) / base[a]) as f32;
         }
+        // weather.ts SEASON.y shares the unused woodland alpha channel.
+        values[5][3] = season.blossom as f32;
         let base = colour([185, 178, 122]);
         let green = colour([121, 164, 82]);
         let earth = colour([148, 118, 88]);

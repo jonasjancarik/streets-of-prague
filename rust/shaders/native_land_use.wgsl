@@ -9,9 +9,65 @@ fn land_detail(p:vec2<f32>,period:f32)->f32{return 1.-smoothstep(period*.2,perio
 fn land_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.,q.y-floor(q.y/2.)*2.)*.5;let c=floor(q);let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),road_hash(c));}
 fn land_hash32(p:vec2<f32>)->vec3<f32>{var q=fract(vec3(p.x,p.y,p.x)*vec3(.1031,.1030,.0973));q+=vec3(dot(q,q.yxz+vec3(33.33)));return fract((q.xxy+q.yzz)*q.zyx);}
 fn land_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;var d2=64.;var id=0.;for(var y= -1;y<=1;y++){for(var x= -1;x<=1;x++){let g=vec2(f32(x),f32(y));let h=land_hash32(i+g);let r=g+h.xy*.8+vec2(.1)-f;let d=dot(r,r);if(d<d1){d2=d1;d1=d;id=h.z;}else if(d<d2){d2=d;}}}return vec2(sqrt(d2)-sqrt(d1),id);}
-fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{var c=c0*season.rgb;c*=.82+.32*road_fbm(p*.18);let dry=clamp(smoothstep(.55,.75,road_fbm(p*.04+vec2(7.)))*season.w,0.,1.);c=mix(c,c*vec3(1.12,1.05,.78),dry);c=mix(c,c*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);let clump=road_noise(p*.85+vec2(41.));let seen=land_detail(p,1.2);c=mix(c,c*vec3(.84,.92,.96),smoothstep(.55,.8,clump)*seen*.7);c=mix(c,c*vec3(1.1,1.04,.86),(1.-smoothstep(.2,.45,clump))*seen*.45);c*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*land_detail(p,.45);let d=land_detail(p,.2);if(d>0.){c+=vec3((road_noise(p*5.)-.5)*.07*d);}return c;}
+// webgpu.ts flowers. Blend the projected flower heads into the same
+// seasonal drift colour as their individual cells become subpixel.
+fn land_blossoms(c:vec3<f32>, p:vec2<f32>, clump:f32, width:f32)->vec3<f32>{
+    let bloom = land_season.wood.w;
+    let cluster = smoothstep(.25,.7,road_noise(p*2.5+vec2(5.)));
+    let daisies = bloom*smoothstep(.4,.75,road_noise(p*.45+vec2(23.)))*cluster*.95;
+    let dandelions = bloom*((1.-smoothstep(.2,.5,clump))*.22+.02);
+    var out = mix(c,vec3(.82,.8,.74),daisies*.12);
+    out = mix(out,vec3(.8,.6,.08),dandelions*.25);
+    let seen = 1.-smoothstep(.015,.04,width);
+    if(seen>0.){
+        let g = p/.08;
+        let cell = floor(g);
+        let h = road_hash(cell+vec2(7.7));
+        let pick = road_hash(cell+vec2(3.1));
+        let white = step(pick,daisies);
+        let yellow = step(1.-dandelions,pick);
+        let small = h*.0035+.0075;
+        let large = h*.005+.015;
+        let head = select(small,large,yellow>.5);
+        let room = 1.-head*25.;
+        let offset = (fract(g)-((fract(h*vec2(13.1,29.3))-vec2(.5))*room+vec2(.5)))*.08;
+        let r = length(offset);
+        let a = atan2(offset.y,offset.x);
+        let edge = max(width*.5,.0015);
+        let tip = small*(abs(cos(a*7.+h*40.))*.3+.7);
+        let petals = 1.-smoothstep(tip-edge,tip+edge,r);
+        let eye = 1.-smoothstep(small*.3-edge,small*.3+edge,r);
+        let pink = smoothstep(small*.6,small,r)*step(.6,fract(h*53.7))*.6;
+        let daisy = mix(mix(vec3(.84,.83,.79),vec3(.8,.52,.6),pink),vec3(.86,.62,.08),eye);
+        let rim = large*(sin(a*23.+h*31.)*.07+sin(a*37.+h*17.)*.05+.88);
+        let florets = 1.-smoothstep(rim-edge,rim+edge,r);
+        let dandelion = mix(vec3(.82,.42,.04),vec3(.88,.7,.1),smoothstep(0.,large*.7,r))*(1.-abs(sin(a*60.))*.15);
+        let shade = (1.-smoothstep(head,head*1.5,r))*(white+yellow)*.3;
+        let close = mix(c*(1.-shade),daisy,petals*white);
+        out = mix(out,mix(close,dandelion,florets*yellow),seen);
+    }
+    return out;
+}
+fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{var c=c0*season.rgb;c*=.82+.32*road_fbm(p*.18);let dry=clamp(smoothstep(.55,.75,road_fbm(p*.04+vec2(7.)))*season.w,0.,1.);c=mix(c,c*vec3(1.12,1.05,.78),dry);c=mix(c,c*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);let clump=road_noise(p*.85+vec2(41.));let seen=land_detail(p,1.2);c=mix(c,c*vec3(.84,.92,.96),smoothstep(.55,.8,clump)*seen*.7);c=mix(c,c*vec3(1.1,1.04,.86),(1.-smoothstep(.2,.45,clump))*seen*.45);c*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*land_detail(p,.45);
+    let d = land_detail(p,.2);
+    let near = land_detail(p,.035);
+    let width = length(fwidth(p));
+    if(d>0.){
+        let lean = road_noise(p*.11+vec2(5.))*6.2832;
+        let q = vec2(dot(p,vec2(cos(lean),sin(lean))),dot(p,vec2(-sin(lean),cos(lean))));
+        c *= 1.+(road_noise(q*vec2(3.,13.))-.5)*.26*d;
+        c += vec3((road_noise(p*5.)-.5)*.05*d);
+        if(near>0.){
+            let blade = road_noise(q*vec2(21.,96.)+vec2(3.));
+            let fine = road_noise(q*vec2(55.,230.)+vec2(17.));
+            c *= 1.+((blade-.5)*.5+(fine-.5)*.34)*near;
+            c = mix(c,c*vec3(1.14,1.12,.82),smoothstep(.62,.9,blade)*near*.5);
+        }
+    }
+    return land_blossoms(c,p,clump,width);
+}
 fn land_dirt(c0:vec3<f32>,p:vec2<f32>)->vec3<f32>{var c=c0*(.85+.25*road_fbm(p*.5));let d=land_detail(p,.08);if(d>0.){c+=vec3((road_noise(p*12.)-.5)*.08*d);}return c;}
-fn land_flower(c:vec3<f32>,p:vec2<f32>)->vec3<f32>{let soil=land_dirt(c,p);if(land_season.bed.x<.01){return soil;}let pick=road_hash(floor(p/40.+vec2(road_noise(p*.2),road_noise(p*.2+vec2(9.)))*.5)+vec2(land_season.bed.z*17.));var bloom=vec3(.88,.72,.08);if(pick<.25){bloom=vec3(.62,.05,.05);}else if(pick<.42){bloom=vec3(.82,.3,.45);}else if(pick<.58){bloom=vec3(.86,.85,.8);}else if(pick<.72){bloom=vec3(.36,.12,.5);}else if(pick<.86){bloom=vec3(.88,.4,.04);}let cover=smoothstep(.3,.55,road_fbm(p*3.1)*.55+road_noise(p*9.)*.45);let d=land_detail(p,.15);let leaf=vec3(.09,.18,.055)*(.75+.5*road_noise(p*5.3+vec2(3.)));var fl=0.;if(d>0.){fl=smoothstep(.55,.72,road_noise(p*31.)*.7+road_noise(p*67.+vec2(4.))*.3)*cover;}let near=mix(soil,mix(leaf,bloom*(.8+.4*road_noise(p*13.)),fl*land_season.bed.y),cover);let far=mix(soil,mix(leaf*1.1,bloom,.45*land_season.bed.y),.85);return mix(soil,mix(far,near,d),land_season.bed.x);}
+fn land_flower(c:vec3<f32>,p:vec2<f32>)->vec3<f32>{let soil=land_dirt(c,p);if(land_season.bed.x<=.01){return soil;}let pick=road_hash(floor(p/40.+vec2(road_noise(p*.2),road_noise(p*.2+vec2(9.)))*.5)+vec2(land_season.bed.z*17.));var bloom=vec3(.88,.72,.08);if(pick<.25){bloom=vec3(.62,.05,.05);}else if(pick<.42){bloom=vec3(.82,.3,.45);}else if(pick<.58){bloom=vec3(.86,.85,.8);}else if(pick<.72){bloom=vec3(.36,.12,.5);}else if(pick<.86){bloom=vec3(.88,.4,.04);}let cover=smoothstep(.3,.55,road_fbm(p*3.1)*.55+road_noise(p*9.)*.45);let d=land_detail(p,.15);let leaf=vec3(.09,.18,.055)*(.75+.5*road_noise(p*5.3+vec2(3.)));var fl=0.;if(d>0.){fl=smoothstep(.55,.72,road_noise(p*31.)*.7+road_noise(p*67.+vec2(4.))*.3)*cover*d;}let near=mix(soil,mix(leaf,bloom*(.8+.4*road_noise(p*13.)),fl*land_season.bed.y),cover);let far=mix(soil,mix(leaf*1.1,bloom,.45*land_season.bed.y),.85);return mix(soil,mix(far,near,d),land_season.bed.x);}
 fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0;if(id==5u||id==13u||id==14u||id==15u||id==7u){c=land_grass(c,p,land_season.grass[u32(land_layer.properties.y)]);if(id==7u){c*=.94+.1*step(.5,fract(p.x/6.));}return c;}if(id==6u){return c*land_season.wood.rgb*(.75+.45*road_fbm(p*.12))+vec3((road_noise(p*3.)-.5)*.05);}if(id==8u){return land_dirt(c,p);}if(id==25u){return land_flower(c,p);}if(id==11u){let d=land_detail(p,.05);var g=c;if(d>0.){let s=land_stones(p*22.);g=c*(.84+.3*s.y)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}c=mix(c*(.93+.1*road_noise(p*4.)),g,d);return c*(.9+.16*road_fbm(p*.35))*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
 fn land_surface(i:Output,front:bool)->vec4<f32>{let id=u32(land_layer.properties.x);if(id==1u){let result=road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);return result;}let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);var c=land_pattern(id,i.color,p,q);let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(id==4u||id==9u){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}c*=source_ground_relief(p);let w=asphalt_frame.weather;let paved=id<=4u||id==9u||id>=22u;let road=id==1u||id==2u;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}let normal=select(-i.normal,i.normal,front);c=source_dig_colour(c,i.world,true);var lit=source_ground_lit(c,normalize(normal),i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a),i.view_depth);}
 
