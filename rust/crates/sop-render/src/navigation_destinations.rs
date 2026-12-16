@@ -12,6 +12,7 @@ pub struct Destination {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Edge {
+    pub viewport: [u32; 2],
     pub pixel: [i32; 2],
     pub degrees: i16,
     pub distance: Distance,
@@ -78,9 +79,16 @@ impl Destination {
         } else if d < 1000. {
             Distance::Metres((d / 10.).round() as u32 * 10)
         } else {
-            Distance::TenthsKm((d / 100.).round() as u32)
+            // marker.ts applies toFixed(1) to the binary64 kilometre value.
+            // If multiplying by ten rounded onto a half, retain the exact
+            // side of that midpoint (e.g. 1150 m displays as 1.1 km).
+            let km = d / 1000.;
+            let scaled = km * 10.;
+            let down = scaled.fract() == 0.5 && km.mul_add(10., -scaled) < 0.;
+            Distance::TenthsKm(if down { scaled.floor() } else { scaled.round() } as u32)
         };
         Some(Edge {
+            viewport: [w as u32, h as u32],
             pixel,
             degrees,
             distance,
@@ -125,6 +133,24 @@ mod tests {
             edge(goal(1250., 0.)).unwrap().distance,
             Distance::TenthsKm(13)
         );
+    }
+    #[test]
+    fn decimal_kilometre_labels_follow_source_to_fixed_at_midpoints() {
+        for (i, tenth) in [11, 11, 13, 14, 14, 16, 16, 18, 19, 19]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 1050. + i as f64 * 100.;
+            for (d, expected) in [
+                (at.next_down(), 10 + i as u32),
+                (at, tenth),
+                (at.next_up(), 11 + i as u32),
+            ] {
+                let mut g = goal(50., 0.);
+                g.distance = d;
+                assert_eq!(edge(g).unwrap().distance, Distance::TenthsKm(expected));
+            }
+        }
     }
     #[test]
     fn near_handoff_drops_only_its_column_and_keeps_the_taxi_and_pin() {

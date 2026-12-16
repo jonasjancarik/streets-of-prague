@@ -4,11 +4,13 @@ use super::{MAX_VERTICES, Vertex, glyph};
 use crate::navigation_indicators::destinations::{Distance, Edge};
 use std::io::Write;
 
-pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2], width: u32, height: u32) {
-    let (w, h) = (width as f32, height as f32);
+pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2]) {
     let mut previous: Option<[f32; 2]> = None;
     for (index, edge) in edges.into_iter().enumerate() {
         let Some(e) = edge else { continue };
+        // CSS arrow, label and collision offsets share the same logical
+        // viewport, independently of the swapchain and 3D render scale.
+        let [w, h] = e.viewport.map(|v| v as f32);
         let [mut x, mut y] = e.pixel.map(|v| v as f32);
         let mut bytes = [0u8; 16];
         let mut text = &mut bytes[..];
@@ -112,6 +114,7 @@ mod tests {
         let count = hud.vertices().len();
         let cost = hud.retained_bytes();
         let e = Some(Edge {
+            viewport: [800, 600],
             pixel: [54, 300],
             degrees: -90,
             distance: Distance::Metres(12),
@@ -129,6 +132,23 @@ mod tests {
         assert_eq!(hud.retained_bytes(), cost);
         hud.edges([e, e]);
         assert!(!hud.update(&rows, 800, 600).unwrap());
+        // Same pixels in a 2x swapchain. Only the logical viewport changed.
+        let first = hud.vertices()[count].position;
+        let scaled = e.map(|edge| Edge {
+            viewport: [400, 300],
+            pixel: [54, 150],
+            ..edge
+        });
+        hud.edges([scaled, scaled]);
+        assert!(hud.update(&rows, 800, 600).unwrap());
+        let next = hud.vertices()[count].position;
+        assert!(((next[0] + 1.) - 2. * (first[0] + 1.)).abs() < 1e-6);
+        assert!(
+            hud.vertices()[count..]
+                .iter()
+                .all(|v| v.position.iter().all(|n| n.abs() <= 1.))
+        );
+        assert_eq!(hud.retained_bytes(), cost);
         hud.edges([None; 2]);
         assert!(hud.update(&rows, 800, 600).unwrap());
         assert_eq!(hud.vertices().len(), count);

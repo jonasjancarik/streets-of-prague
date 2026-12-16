@@ -9771,7 +9771,9 @@ impl App {
             return;
         };
         if let Some(camera)=self.camera {
-            gpu.renderer.destination_edges(goals,camera,[gpu.config.width,gpu.config.height]);
+            let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
+            let viewport=[gpu.config.width,gpu.config.height].map(|n|(f64::from(n)/dpr).round() as u32);
+            gpu.renderer.destination_edges(goals,camera,viewport);
         }
         let notice=self.ticket_notice.picture();
         let district_title=if self.game.paused || self.photo.active() {None}

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R741 Scale job and navigation arrows in logical pixels (16 Dec 2026)
+
+Destination arrows now follow Source marker CSS sizing through display changes. Both the mission target and the user pin use the logical viewport for offsets, icon size and label spacing. Kilometre text follows the original binary64 toFixed(1) rounding at boundaries including 1150 m.
+
+41 renderer checks passed, including a retained two-arrow DPI transition. Compared 30 label cases with Node. Native and shared web strict checks passed. Live overhead, eye and mixed-display checks remain open.
+
 ## R740 Batch parking carriageway tests over the actual car sample envelope (16 Dec 2026)
 
 A forward parking offer used to scan the entire adjacent road graph for each point of the same car. Visit segments once against actual sample bounds, retaining each exact asymmetric kerb, side, distance and level test. Conservative bounds also reject distant posts and obstacles before local transforms. No changes to candidate order or random draws.

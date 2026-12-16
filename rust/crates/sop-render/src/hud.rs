@@ -267,7 +267,7 @@ impl State {
         }
         build(&mut self.vertices, lines, (width, height), &plan, transit, bars, marks);
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
-        if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}
+        if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
         if placement.is_none()&&let Some(title)=self.title{
             let rows = lines.len() + self.feedback.rows(width);
             if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,rows);}
