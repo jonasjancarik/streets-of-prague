@@ -10,8 +10,12 @@ struct In {
     @location(1) uv: vec4f,
     @location(2) info: vec4f,
     @location(3) mode: u32,
-    @location(4) previous: f32,
-    @location(5) amount: f32,
+    @location(7) r:vec4f,
+    @location(8) g:vec4f,
+    @location(9) b:vec4f,
+    @location(10) disc:vec4f,
+    @location(11) weights:vec4f,
+    @location(12) extras:vec4f,
 };
 struct Out {
     @builtin(position) pos: vec4f,
@@ -19,12 +23,17 @@ struct Out {
     @location(1) @interpolate(flat) uv: vec4f,
     @location(2) @interpolate(flat) info: vec4f,
     @location(3) @interpolate(flat) mode: u32,
-    @location(4) @interpolate(flat) transition: vec2f,
+    @location(4) @interpolate(flat) r:vec4f,
+    @location(5) @interpolate(flat) g:vec4f,
+    @location(6) @interpolate(flat) b:vec4f,
+    @location(7) @interpolate(flat) disc:vec4f,
+    @location(8) @interpolate(flat) weights:vec4f,
+    @location(9) @interpolate(flat) extras:vec4f,
 };
 @vertex fn vs_main(@builtin(vertex_index) v:u32, data:In)->Out {
     let extra = select(vec2(0.), 0.02*data.info.z/data.info.xy, data.mode==1u);
     let p = mix(-extra, vec2(1.)+extra, vec2(f32(v&1u),f32(v>>1u)));
-    return Out(vec4(mix(data.rect.xy,data.rect.zw,p),0.,1.),p,data.uv,data.info,data.mode,vec2(data.previous,data.amount));
+    return Out(vec4(mix(data.rect.xy,data.rect.zw,p),0.,1.),p,data.uv,data.info,data.mode,data.r,data.g,data.b,data.disc,data.weights,data.extras);
 }
 fn encode(v:vec3f)->vec3f {
     return select(12.92*v,1.055*pow(v,vec3(1./2.4))-.055,v>vec3(.0031308));
@@ -33,15 +42,6 @@ fn output(rgb:vec3f,a:f32)->vec4f {
     let c = clamp(rgb,vec3(0.),vec3(1.));
     let linear = select(c/12.92,pow((c+.055)/1.055,vec3(2.4)),c>vec3(.04045));
     return vec4(select(c,linear,srgb_output),a);
-}
-fn sat(c:vec3f,s:f32)->vec3f { return mix(vec3(dot(c,vec3(.213,.715,.072))),c,s); }
-fn hue(c:vec3f,deg:f32)->vec3f {
-    let a = radians(deg);
-    let y = vec3(dot(c,vec3(.213,.715,.072)));
-    return y + cos(a)*(c-y) + sin(a)*vec3(dot(c,vec3(-.213,-.715,.928)),dot(c,vec3(.143,.14,-.283)),dot(c,vec3(-.787,.715,.072)));
-}
-fn sepia(c:vec3f,t:f32)->vec3f {
-    return mix(c,vec3(dot(c,vec3(.393,.769,.189)),dot(c,vec3(.349,.686,.168)),dot(c,vec3(.272,.534,.131))),t);
 }
 fn face(p:vec2f, u:vec4f)->vec4f {
     let edge = .06*clamp((p.y-.22)/.78,0.,1.);
@@ -93,56 +93,28 @@ fn weather(c:vec3f, kind:u32, p:vec2f, y:f32, t:f32)->vec3f {
     }
     let uv=mix(i.uv.xy,i.uv.zw,p);
     let sky=encode(textureSampleLevel(skyline,filtered,vec2(fract(uv.x),uv.y),0.).rgb);
-    let previous=u32(i.transition.x);
-    let amount=i.transition.y;
-    var c=filteredSky(sky,i.mode);
-    var disc=sun(i.mode);
-    if amount<1. {
-        c=mix(filteredSky(sky,previous),c,amount);
-        disc=mix(sun(previous),disc,amount);
-    }
+    let base=vec4(sky,1.);
+    var c=vec3(dot(i.r,base),dot(i.g,base),dot(i.b,base));
+    let disc=i.disc;
     let upright=size.x<.8*size.y;
     if !upright && disc.w>0. {
         let r=disc.z*size.y*.5;
         let center=vec2((1.-disc.x)*size.x-r,disc.y*size.y+r);
         if distance(p*size,center)<r {
-            let normal=i.mode%4u==0u || i.mode%4u==3u;
-            c=mix(c,select(min(c/(1.-paper),vec3(1.)),paper,normal),disc.w);
+            let glow=mix(min(c/(1.-paper),vec3(1.)),paper,i.extras.y);
+            c=mix(c,glow,disc.w);
         }
     }
-    let current=weather(c,i.mode/16u-1u,p*size,p.y,t);
-    if amount<1. {
-        c=mix(weather(c,previous/16u-1u,p*size,p.y,t),current,amount);
-    } else {c=current;}
+    let clean=c;
+    for(var k=0u;k<4u;k++){
+        if i.weights[k]>0. { c+=i.weights[k]*(weather(clean,k+1u,p*size,p.y,t)-clean); }
+    }
+    if i.extras.x>0. { c+=i.extras.x*(weather(clean,5u,p*size,p.y,t)-clean); }
+    c=mix(c,paper,i.extras.z*i.weights.z);
     let x=p.x+i.info.w;
     var wedge=x<.46-.1*p.y;
     if size.x<=1.5*size.y {wedge=x<.56-.1*p.y;}
     if size.y<=500. && size.x>=size.y {wedge=x<.64-.08*p.y;}
     if upright {wedge=p.y<.76-.16*x;}
     return output(select(c,mix(c,ink,.93),wedge),1.);
-}
-fn sun(mode:u32)->vec4f {
-    let light=mode%4u;
-    let kind=mode/16u-1u;
-    let disc=array(vec3(.30,.07,.15),vec3(.16,.03,.12),vec3(.09,.05,.19),vec3(.12,.06,.09))[light];
-    let alpha=select(1.,.92,light==0u || light==3u);
-    return vec4(disc,select(select(0.,alpha,kind==0u),.45,kind==4u));
-}
-fn filteredSky(sky:vec3f,mode:u32)->vec3f {
-    let light=mode%4u;
-    let season=(mode/4u)%4u;
-    let kind=mode/16u-1u;
-    var c=sky;
-    if light==0u {c=sat(hue(c,16.),.85)*1.3;}
-    if light==1u {c=sat(sepia(c,.45),.7)*1.55;}
-    if light==3u {c=hue(c*.45,-10.);}
-    if kind==1u {c=sat(c,.45)*.85;}
-    if kind==2u {c=sat(c,.5)*.75;}
-    if kind==3u {c=sat(c,.45)*.6;}
-    if kind==4u {c=(sat(c,.4)*.7+.15)*1.15;}
-    if kind==5u {c=(sat(c,.3)*.85+.075)*1.2;}
-    if season==0u {c=sat(hue(c,12.),.85)*1.08;}
-    if season==2u {c=sat(sepia(c,.3),.85);}
-    if season==3u {c=sat(c,.3)*.85;}
-    return c;
 }

@@ -167,6 +167,7 @@ pub(crate) struct State {
     transit: bool,
     placement:Option<HudPlacement>,
     start:Option<bool>,
+    entrance:[f32;2],
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
     marks: offer::Marks,
@@ -187,6 +188,7 @@ impl State {
             transit: false,
             placement:None,
             start:None,
+            entrance:[1.;2],
             status: HudStatus::default(),
             offer: None,
             marks: Default::default(),
@@ -312,7 +314,7 @@ impl State {
             [p.origin[0],p.origin[1],p.origin[0]+(plan.columns as f32*6.+4.)*p.scale,p.origin[1]+(lines.len() as f32*10.+3.)*p.scale]
         });
         self.placement=placement;
-        if let Some(cs)=self.start {start::wordmark(&mut self.vertices,width,height,cs);}
+        if let Some(cs)=self.start {start::wordmark(&mut self.vertices,width,height,cs,self.entrance);}
         for (cached, line) in self.lines.iter_mut().zip(lines) {
             cached.clear();
             cached.push_str(line.as_ref());

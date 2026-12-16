@@ -14,6 +14,18 @@ use crate::portraits::{
 use anyhow::{Result, ensure};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[repr(C)]
+#[derive(Clone,Copy,bytemuck::Pod,bytemuck::Zeroable)]
+struct PosterRow { quad:Instance, look:crate::start_poster::Look }
+const _:()=assert!(5*std::mem::size_of::<PosterRow>()<=INSTANCE_BYTES as usize);
+
+const POSTER_ATTR:&[wgpu::VertexAttribute]=&wgpu::vertex_attr_array![
+                                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Float32, 5 => Float32, 6 => Uint32,
+                                7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Float32x4, 12 => Float32x4
+                            ];
+const PORTRAIT_ATTR:&[wgpu::VertexAttribute]=&wgpu::vertex_attr_array![
+                                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Float32, 5 => Float32
+                            ];
 pub struct Gpu {
     atlas: wgpu::Texture,
     large: wgpu::Texture,
@@ -99,9 +111,9 @@ impl Gpu {
         Self::new_bank(device,format,crate::mission_portraits::SKY_EXTENT,crate::mission_portraits::PORTRAIT_EXTENT,crate::mission_portraits::GPU_BYTES)
     }
     fn new_bank(device:&wgpu::Device,format:wgpu::TextureFormat,first:(u32,u32),second:(u32,u32),invoice:u64)->Result<Self>{
-        Self::with_shader(device,format,first,second,invoice,WGSL)
+        Self::with_shader(device,format,first,second,invoice,None)
     }
-    pub(crate) fn with_shader(device:&wgpu::Device,format:wgpu::TextureFormat,first:(u32,u32),second:(u32,u32),invoice:u64,shader:&'static str)->Result<Self>{
+    pub(crate) fn with_shader(device:&wgpu::Device,format:wgpu::TextureFormat,first:(u32,u32),second:(u32,u32),invoice:u64,poster_shader:Option<&'static str>)->Result<Self>{
         ensure!(
             device.limits().max_texture_dimension_2d >= first.0.max(first.1).max(second.0).max(second.1),
             "portrait atlas needs {ATLAS} texture dimension"
@@ -171,6 +183,8 @@ impl Gpu {
                 },
             ],
         });
+        let poster=poster_shader.is_some();
+        let shader=poster_shader.unwrap_or(WGSL);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Source picker portraits"),
             source: wgpu::ShaderSource::Wgsl(shader.into()),
@@ -193,13 +207,15 @@ impl Gpu {
                         module: &shader,
                         entry_point: Some("vs_main"),
                         compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
+                        buffers: &[Some(if poster {wgpu::VertexBufferLayout{
+                            array_stride: std::mem::size_of::<PosterRow>() as u64,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: POSTER_ATTR,
+                        }}else{wgpu::VertexBufferLayout {
                             array_stride: std::mem::size_of::<Instance>() as u64,
                             step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &wgpu::vertex_attr_array![
-                                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Float32, 5 => Float32
-                            ],
-                        })],
+                            attributes: PORTRAIT_ATTR,
+                        }})],
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
@@ -343,11 +359,12 @@ impl Gpu {
         self.count=rows.len() as u32;self.rebuilds+=1;let bytes=std::mem::size_of_val(rows) as u64;self.upload_bytes+=bytes;Ok(bytes)
     }
     pub(crate) fn hide(&mut self){self.count=0;}
-    pub(crate) fn poster_rows(&mut self, queue: &wgpu::Queue, rows: &[Instance; 5]) {
+    pub(crate) fn poster_rows(&mut self, queue: &wgpu::Queue, rows: &[Instance; 5], look:crate::start_poster::Look) {
         self.staging.clear();
         self.staging.extend_from_slice(rows);
-        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(rows));
-        self.upload_bytes += std::mem::size_of_val(rows) as u64;
+        let packed=rows.map(|quad|PosterRow{quad,look});
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&packed));
+        self.upload_bytes += std::mem::size_of_val(&packed) as u64;
         self.rebuilds += 1;
         self.show();
     }

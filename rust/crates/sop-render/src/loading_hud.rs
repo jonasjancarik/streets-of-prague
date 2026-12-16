@@ -59,8 +59,8 @@ impl LoadingHud {
                 .filter(|_| picture.extent == [w, h])
                 .and_then(|b| b.loading_picture(picture).then_some(b))
         });
-        let text = if poster.is_some() {
-            self.hud.state.update_start(lines, w, h, cs).is_ok()
+        let text = if let Some(bank)=poster.as_ref() {
+            self.hud.state.update_start(lines, w, h, cs,bank.title()).is_ok()
         } else {
             let layout = placement(lines, w, h);
             layout.is_some() && self.hud.state.update_at(lines, w, h, layout).is_ok()

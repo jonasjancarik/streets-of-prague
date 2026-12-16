@@ -6,6 +6,8 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use sop_core::{season::Name, weather::Kind};
+mod look;
+pub(crate) use look::Look;
 #[cfg(test)]
 mod tests;
 #[derive(Clone, Copy)]
@@ -301,7 +303,11 @@ fn alternate(t: f32, duration: f32) -> f32 {
 #[derive(Default)]
 struct Motion {
     start: Option<f32>,
-    from: u32,
+    from: Look,
+    target: Look,
+    shown: Look,
+    storm_start: f32,
+    title: [f32;2],
     to: u32,
     changed: f32,
 }
@@ -311,23 +317,29 @@ impl Motion {
         picture.seconds = (now - *self.start.get_or_insert(now)).max(0.);
         let mut rows = pick.rows(picture);
         let mode = rows[0].mode;
-        if self.to == 0 || picture.reduced_motion {
-            self.from = mode;
-            self.to = mode;
-        } else if mode != self.to {
-            // A rapid second choice starts from the dominant visible look.
-            if self.amount(now) >= 0.5 {
-                self.from = self.to;
-            }
+        self.title=[0.15,0.27].map(|delay|if picture.reduced_motion{1.}else{
+            ease((picture.seconds-delay)/0.6,[0.2,0.8,0.2,1.])
+        });
+        if self.to/16!=4 && mode/16==4{self.storm_start=now;}
+        if self.to==0 || picture.reduced_motion {
+            self.target=Look::new(mode);
+            self.from=self.target;
+            self.to=mode;
+        }else if mode != self.to {
+            self.from=self.from.blend(self.target,self.amount(now));
+            self.target=Look::new(mode);
             self.to = mode;
             self.changed = now;
         }
-        rows[0].slope = self.from as f32;
+        self.shown=self.from.blend(self.target,self.amount(now));
+        if mode/16==4 && !picture.reduced_motion{
+            self.shown.effects[6]=look::flash(now-self.storm_start);
+        }
         rows[0].shear = self.amount(now);
         rows
     }
     fn amount(&self, now: f32) -> f32 {
-        if self.from == self.to {
+        if self.from == self.target {
             1.
         } else {
             ease((now - self.changed) / 0.8, [0.25, 0.1, 0.25, 1.])
@@ -482,7 +494,7 @@ pub(crate) struct Bank {
     image: usize,
     line: u32,
     ready: Arc<AtomicBool>,
-    last: Option<[Instance; 5]>,
+    last: Option<([Instance; 5],Look)>,
     motion: Motion,
     queue: wgpu::Queue,
     loan: Arc<Loan>,
@@ -494,6 +506,7 @@ impl Drop for Bank {
     }
 }
 impl Bank {
+    pub(crate) fn title(&self)->[f32;2]{self.motion.title}
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -559,12 +572,13 @@ impl Bank {
         }
         let Some(picture) = picture else { return };
         let rows = self.motion.frame(self.pick, picture);
-        if self.last.as_ref() == Some(&rows) {
+        let frame=(rows,self.motion.shown);
+        if self.last.as_ref() == Some(&frame) {
             self.inner.show();
             return;
         }
-        self.inner.poster_rows(&self.queue, &rows);
-        self.last = Some(rows);
+        self.inner.poster_rows(&self.queue, &rows,self.motion.shown);
+        self.last = Some(frame);
         self.flush();
     }
 }
@@ -619,7 +633,7 @@ impl crate::Renderer {
             (2560, 1440),
             (1800, 1000),
             RESIDENT as u64,
-            SHADER,
+            Some(SHADER),
         )?;
         ensure!(
             inner.cpu_bytes() <= crate::mission_portraits_gpu::CPU_BYTES,

@@ -296,7 +296,7 @@ fn cold_entrance_starts_at_first_display_and_motion_preference_freezes_all_rows(
     }
     p.weather = Kind::Snow;
     let change = m.frame(pick, p);
-    assert_eq!(change[0].slope, up[0].mode as f32);
+    assert_eq!(m.shown,Look::new(up[0].mode));
     assert_eq!(change[0].shear, 0.);
     p.seconds += 0.4;
     assert!((m.frame(pick, p)[0].shear - 0.8024).abs() < 0.001);
@@ -308,6 +308,36 @@ fn cold_entrance_starts_at_first_display_and_motion_preference_freezes_all_rows(
     assert_eq!(still, m.frame(pick, p));
     assert_eq!(still[4].color[2], 0.);
     assert_eq!(still[0].color[3], 0.);
+}
+
+#[test]
+fn interrupted_sky_and_weather_keep_the_displayed_frame(){
+    let pick=Pick{sky:0,faces:[0,6,9]};
+    let mut m=Motion::default();
+    let mut p=Picture{extent:[1280,720],light:Light::Midday,season:Name::Summer,weather:Kind::Clear,seconds:0.,reduced_motion:false};
+    m.frame(pick,p);
+    assert_eq!(m.title,[0.;2]);
+    p.seconds=0.25;
+    p.weather=Kind::Rain;
+    m.frame(pick,p);
+    assert!(m.title[0]>0. && m.title[1]==0.);
+    for kind in [Kind::Snow,Kind::Mist,Kind::Cloudy,Kind::Storm] {
+        p.seconds+=0.18;
+        m.frame(pick,p);
+        let before=m.shown;
+        p.weather=kind;
+        p.light=Light::Night;
+        m.frame(pick,p);
+        assert_eq!(m.shown,before);
+    }
+    assert_eq!(m.title,[1.;2]);
+    p.seconds+=5.55;
+    m.frame(pick,p);
+    assert!((m.shown.effects[6]-0.5).abs()<0.001);
+    p.reduced_motion=true;
+    m.frame(pick,p);
+    assert_eq!(m.shown.effects[6],0.);
+    assert_eq!(m.shown.effects[2],1.);
 }
 
 #[test]

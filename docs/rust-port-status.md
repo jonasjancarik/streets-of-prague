@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R789 Keep interrupted poster fades continuous and animate both title lines (16 Dec 2026)
+
+The loading and menu artwork now uses the displayed sRGB filter, disc and weather weights on retarget. A fixed five-row upload fits the existing portrait buffer. Both localized title lines enter on the illustration clock with Source delays. Storm flashes use the Source envelope, disabled with reduced motion. 46 checks include repeated retargeting, DX12 upload/release and HUD layout. Settled DX12 rain matches R782 exactly, day and snow differ by at most 1/255. Cold snapshots still update only at stage boundaries. CSS interpolation and actual window timing remain unqualified.
+
 ## R788 Build Wilsonova stairwells and stream dense terrain through tunnel cuts (16 Dec 2026)
 
 Production 60_62 now builds at 2/8 with four main-station stairwells. All 40,632 frame and 4,896 glazing corners match THREE positions and normals byte for byte, including frame colours. The glazed roof and walls supply 1,632 R1 triangles. Eight Rapier rays hit the cooked shells, install and retirement passed. Tile CPU 25,414,925 bytes, cook peak 44,575,264. Native terrain may borrow in 4 MiB increments after the 16 MiB target within existing phase and raw limits. Tunnel cuts keep doubles only for intersections and prepay actual contiguous ranges. Renderer defers double-sided glazing to a single alpha pass without depth writes or shadow casting. Shader checks passed. Eye, overhead, weather and runtime recovery remain open.

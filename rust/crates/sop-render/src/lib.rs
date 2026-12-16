@@ -1108,7 +1108,7 @@ impl Renderer {
             return self.hud_with_layout(lines,width,height);
         }
         let hud=self.hud.as_mut()?;
-        if hud.state.update_start(lines,width,height,cs).ok()? {
+        if hud.state.update_start(lines,width,height,cs,self.start_poster.as_ref()?.title()).ok()? {
             let vertices=hud.state.vertices();
             self.queue.write_buffer(&hud.vertices,0,bytemuck::cast_slice(vertices));
             hud.count=vertices.len() as u32;
