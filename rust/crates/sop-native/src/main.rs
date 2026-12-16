@@ -1355,6 +1355,8 @@ impl App {
     }
 
     fn refresh_minimap(&mut self, dt: f64) {
+        // CSS placement follows the control mode even between 12 Hz looks.
+        self.minimap.touch = self.street_touch.enabled();
         // Source minimap.update(dt, minimapOn() && ...): the saved Settings row.
         let show = self.started.is_some()
             && self.streaming.is_some()
@@ -1423,7 +1425,7 @@ impl App {
         serde_json::json!({"requested":self.streaming.is_some(),"enabled":self.audio_preferences.minimap(),"state":self.minimap.status(),
             "street":self.street.name.as_ref().map(|s| s.name.as_ref()),"state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
             "render":self.gpu.as_ref().and_then(|g|g.renderer.minimap_status()),
-            "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading,"goal":f.goal}))})
+            "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"touch":f.touch,"offset":f.offset,"heading":f.heading,"goal":f.goal}))})
     }
     fn cycle_resources_ready(&self) -> bool {
         !self.initializing

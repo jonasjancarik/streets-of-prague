@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R733 Keep touch minimap, route marks and pointer on the same disk (16 Dec 2026)
+
+Native control changes now move the minimap from 58 to 64 logical pixels below the top edge on touch as in index.html, even between Source looks. The hit disk, road layer, marks and route use the same inset and positive half-up diameter at fractional scaling. Route dot indexing uses the existing capacity as a vertex constant. Browser keeps its prior desktop layout. No extra street queries, texture allocations or simulation ticks.
+
+18 native tests and 5 renderer tests passed including control transitions, refusal and publication replay, known-road visibility, 175% hit bounds and WGSL validation. Both strict targets passed. R717's missing_tiles includes unknown streets in the larger backing layer. That count alone does not establish a gap on screen. Check real touch and mouse at both camera heights with resize, GPU recovery and active directions.
+
 ## R732 Announce published walking and driving directions on Windows (16 Dec 2026)
 
 Windows UIA reads the localized instruction, distance, next street and destination from the submitted street card. The same row mask as pointer input handles job and door offsets and skips weather or police text in blank slots. Retained turn stations distinguish consecutive identical turns. Distance changes alone only prompt once within the displayed last 30 m. This reminder is a native accessibility choice. No navigation decisions change.

@@ -141,14 +141,14 @@ impl Builder<'_> {
 /// resized surface needs a new projection even between Source looks.
 #[cfg(not(target_arch="wasm32"))]
 #[derive(Default)]
-pub struct Publication(Option<(u64, u64, u32, u32)>);
+pub struct Publication(Option<(u64, u64, u32, u32, bool)>);
 
 #[cfg(not(target_arch="wasm32"))]
 impl Publication {
     pub fn update(&mut self, map: &State, extent: [u32; 2], show: bool,
         publish: impl FnOnce(Option<Frame>) -> Result<()>) -> Result<()> {
         let frame = show.then(||map.frame(extent[0],extent[1])).flatten();
-        let next = frame.map(|f|(map.status.revision, map.status.looks, f.width, f.height));
+        let next = frame.map(|f|(map.status.revision, map.status.looks, f.width, f.height, f.touch));
         if next != self.0 {
             publish(frame)?;
             self.0 = next;
@@ -175,6 +175,7 @@ pub struct State {
     wait: f64,
     built_at: f64,
     dpr: f32,
+    pub touch: bool,
     status: Status,
 }
 impl State {
@@ -204,6 +205,7 @@ impl State {
             wait: 0.,
             built_at: f64::NEG_INFINITY,
             dpr: 1.,
+            touch: false,
             status: Status::default(),
         })
     }
@@ -362,6 +364,7 @@ impl State {
             width,
             height,
             dpr: self.dpr,
+            touch: self.touch,
             offset: [(a.x - c[0]) as f32, (a.y - c[1]) as f32],
             heading: a.h as f32,
             goal: self.goal,
@@ -440,6 +443,17 @@ mod tests {
         }
         assert_eq!(uploads,map.status.looks);
         assert!(uploads < 15);
+        let looks=map.status.looks;
+        let mut changes=Vec::new();
+        for touch in [true,true,false] {
+            map.touch=touch;
+            gpu.update(&map,[960,640],true,|f|{
+                changes.push(f.unwrap().touch);
+                Ok(())
+            }).unwrap();
+        }
+        assert_eq!(changes,[true,false]);
+        assert_eq!(map.status.looks,looks);
         assert_eq!(map.route_station(3),None);
         assert!(gpu.update(&map,[1200,900],true,|_|anyhow::bail!("device lost")).is_err());
         for stamp in [&mut gpu,&mut Publication::default()] {

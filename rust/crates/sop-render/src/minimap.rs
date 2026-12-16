@@ -74,6 +74,7 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub dpr: f32,
+    pub touch: bool,
     /// Actual actor position relative to retained layer centre, in metres.
     pub offset: [f32; 2],
     pub heading: f32,
@@ -97,13 +98,17 @@ impl Frame {
         );
         Ok(self)
     }
+    // index.html reserves an extra 6 CSS pixels below touch controls.
+    fn top(self) -> f32 {
+        (if self.touch { 64. } else { 58. }) * self.dpr
+    }
     /// Same physical pixels as minimap.wgsl. The CSS disk excludes its shadow.
     pub fn contains_pixel(self, x: f64, y: f64) -> bool {
         if self.validate().is_err() || !(0.0..f64::from(self.width)).contains(&x)
             || !(0.0..f64::from(self.height)).contains(&y) { return false; }
         let r = (SIZE*self.dpr).round()*0.5;
         let cx = self.width as f32 - 12.*self.dpr-r;
-        let cy = 58.*self.dpr+r;
+        let cy = self.top()+r;
         (x-f64::from(cx)).hypot(y-f64::from(cy)) <= f64::from(r)
     }
     /// Diagnostic mirror of the source projection performed in panel WGSL.
@@ -466,7 +471,7 @@ impl Gpu {
                     frame.width as f32,
                     frame.height as f32,
                     frame.dpr,
-                    MAX_ROUTE_SEGMENTS as f32,
+                    frame.top(),
                     route.map_or(0.,|r|r.offset[0] as f32),
                     route.map_or(0.,|r|r.offset[1] as f32),
                     route.map_or(0.,|r|r.station as f32),
@@ -483,7 +488,7 @@ impl Gpu {
                     frame.width as f32,
                     frame.height as f32,
                     frame.dpr,
-                    (SIZE * frame.dpr).round() * 3.,
+                    frame.top(),
                 ],
                 layer: [frame.offset[0], frame.offset[1], cos, sin],
                 goal: frame
@@ -758,7 +763,10 @@ fn route_resources(
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vertex"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("first_dot", MAX_ROUTE_SEGMENTS as f64)],
+                    ..Default::default()
+                },
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: 24,
                     step_mode: wgpu::VertexStepMode::Instance,
@@ -796,7 +804,16 @@ mod goal_tests {
     use super::*;
     #[test]
     fn corner_map_hit_uses_published_disk_and_physical_pixels() {
-        let f=Frame {width:960,height:640,dpr:1.,offset:[0.;2],heading:0.,goal:None};
+        let f=Frame {width:960,height:640,dpr:1.,touch:false,offset:[0.;2],heading:0.,goal:None};
+        let touch=Frame{touch:true,..f};
+        assert!(f.contains_pixel(873.,58.));
+        assert!(!touch.contains_pixel(873.,58.));
+        assert!(touch.contains_pixel(873.,214.));
+        assert!(!f.contains_pixel(873.,214.));
+        let fractional=Frame{dpr:1.75,..touch};
+        assert_eq!((SIZE*fractional.dpr).round(),263.);
+        assert!(fractional.contains_pixel(807.5,112.));
+        assert!(!fractional.contains_pixel(807.5,111.99));
         assert!(f.contains_pixel(873.,133.));
         assert!(f.contains_pixel(948.,133.));
         assert!(!f.contains_pixel(948.1,133.));
@@ -813,6 +830,7 @@ mod goal_tests {
             width: 960,
             height: 640,
             dpr: 1.,
+            touch: false,
             offset: [0.; 2],
             heading: 0.,
             goal: Some([0., 0.]),

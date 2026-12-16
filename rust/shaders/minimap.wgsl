@@ -33,8 +33,8 @@ override srgb_output:bool=false;
 struct PanelOut { @builtin(position) clip:vec4<f32> };
 @vertex fn panel_vertex(@builtin(vertex_index) v:u32)->PanelOut {
     let dpr=panel.extent.z;
-    let size=panel.extent.w/3.;
-    let centre=vec2(panel.extent.x-12.*dpr-size*.5,58.*dpr+size*.5);
+    let size=floor(150.*dpr+.5);
+    let centre=vec2(panel.extent.x-12.*dpr-size*.5,panel.extent.w+size*.5);
     let reach=size*.5+4.*dpr;
     let p=centre+vec2(select(-reach,reach,(v&2u)!=0u),select(-reach,reach,(v&1u)!=0u));
     var out:PanelOut;out.clip=vec4(2.*p.x/panel.extent.x-1.,1.-2.*p.y/panel.extent.y,0.,1.);return out;
@@ -47,8 +47,8 @@ fn linear_colour(c:vec3<f32>)->vec3<f32> {
 }
 fn picture(in:PanelOut,marks_only:bool,background_only:bool)->vec4<f32> {
     let dpr=panel.extent.z;
-    let size=panel.extent.w/3.;
-    let centre=vec2(panel.extent.x-12.*dpr-size*.5,58.*dpr+size*.5);
+    let size=floor(150.*dpr+.5);
+    let centre=vec2(panel.extent.x-12.*dpr-size*.5,panel.extent.w+size*.5);
     let p=in.clip.xy-centre;
     let radius=size*.5-dpr;
     let disk=clamp(radius+.5-length(p),0.,1.);
@@ -57,7 +57,7 @@ fn picture(in:PanelOut,marks_only:bool,background_only:bool)->vec4<f32> {
     let paper=vec3(236.,228.,214.)/255.;let ink=vec3(20.,13.,12.)/255.;
     var map_colour=vec4(ink*.78,.78);
     let scale=size/1120.;
-    let uv=(p+vec2(panel.layer.x,-panel.layer.y)*scale+vec2(panel.extent.w*.5))/900.;
+    let uv=(p+vec2(panel.layer.x,-panel.layer.y)*scale+vec2(size*1.5))/900.;
     let a=textureSampleLevel(thin,filtered,uv,0.).r*.55;
     let b=textureSampleLevel(mid,filtered,uv,0.).r*.55;
     let c=textureSampleLevel(wide,filtered,uv,0.).r*.55;

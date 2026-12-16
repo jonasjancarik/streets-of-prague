@@ -1,5 +1,6 @@
 struct View { extent:vec4<f32>, route:vec4<f32> };
 @group(0) @binding(0) var<uniform> view:View;
+override first_dot:u32=8192u;
 override srgb_output:bool=false;
 struct Out {
     @builtin(position) clip:vec4<f32>,
@@ -9,17 +10,17 @@ struct Out {
     @location(3) @interpolate(flat) mark:u32,
 };
 fn centre(size:f32)->vec2<f32>{
-    return vec2(view.extent.x-12.*view.extent.z-size*.5,58.*view.extent.z+size*.5);
+    return vec2(view.extent.x-12.*view.extent.z-size*.5,view.extent.w+size*.5);
 }
 @vertex fn vertex(@location(0) a:vec2<f32>, @location(1) b:vec2<f32>,
                   @location(2) station:vec2<f32>, @builtin(vertex_index) v:u32,
                   @builtin(instance_index) instance:u32)->Out {
-    let size=round(150.*view.extent.z);
+    let size=floor(150.*view.extent.z+.5);
     let scale=size/1120.;
     let c=centre(size);
     var o:Out;
     var p:vec2<f32>;
-    if(instance>=u32(view.extent.w)){
+    if(instance>=first_dot){
         // Dots are already relative to the sampled player, independent of route offset.
         o.a=c+vec2(a.x,-a.y)*scale;
         o.b=o.a;
@@ -41,7 +42,7 @@ fn centre(size:f32)->vec2<f32>{
     return o;
 }
 @fragment fn fragment(o:Out)->@location(0) vec4<f32>{
-    let size=round(150.*view.extent.z);
+    let size=floor(150.*view.extent.z+.5);
     if(length(o.clip.xy-centre(size))>size*.5-view.extent.z){discard;}
     var alpha:f32;
     var c:vec3<f32>;
