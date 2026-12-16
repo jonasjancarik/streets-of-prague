@@ -67,6 +67,7 @@ pub enum Provenance {
     TunnelRoof,
     Shed,
     OsmBuilding,
+    StationGlass,
     FixedFurniture,
     MappedFence,
 }
@@ -78,7 +79,7 @@ impl Provenance {
             Self::Kerb => Kind::Kerb,
             Self::StepWall | Self::BridgeGroundParapet => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
-            Self::PristineIpr | Self::PassageLining | Self::Landmark | Self::OsmBuilding => Kind::Building,
+            Self::PristineIpr | Self::PassageLining | Self::Landmark | Self::OsmBuilding | Self::StationGlass => Kind::Building,
             Self::Barrier | Self::FixedFurniture | Self::MappedFence => Kind::Barrier,
             Self::BridgeDeck => Kind::BridgeDeck,
             Self::BridgeWall => Kind::BridgeWall,
@@ -760,6 +761,14 @@ impl<'a> Collector<'a> {
                 _=>return Err(Error::Identity),
             }
             for tri in osm.physical(){self.triangle_inner(Kind::Building,Provenance::OsmBuilding,0,Role::Solid,*tri)?;}
+            for pane in world.mesh.render_roles.iter().filter(|r|r.role==crate::render_roles::Role::StationGlass){
+                for tri in world.mesh.vertices[pane.vertices.clone()].as_chunks::<3>().0{
+                    self.triangle_inner(Kind::Building,Provenance::StationGlass,0,Role::Solid,tri.each_ref().map(|v|{
+                        let [x,h,z]=v.position.map(f64::from);
+                        [x,-z,h]
+                    }))?;
+                }
+            }
             self.osm_digest=Some(osm.metadata_digest());
             if self.layers.iter().any(|l|l.kind==Kind::Building){self.complete(Kind::Building)}else{self.absent(Kind::Building)}
         })();

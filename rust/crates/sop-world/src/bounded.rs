@@ -528,6 +528,19 @@ impl World {
             let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
             let available=limit.checked_sub(held).context("OSM same worker roof-table remaining")?;
             if n>0{world.roofs=world.roofs.append_osm(world.osm_buildings.as_ref().unwrap(),available)?;}
+            let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+            let available=limit.checked_sub(held).context("station worker remaining")?;
+            if let Some(stairs)=crate::models::station_stairwells::prepare(&world,available,source_cancel)?{
+                let n=stairs.frame.vertices.len()+stairs.glass.vertices.len();
+                let room=available.checked_sub(n*std::mem::size_of::<crate::Vertex>()+1024).context("station roof overlap")?;
+                physics::append(&mut world.mesh,stairs.frame,captured,render_profile)?;
+                physics::append(&mut world.mesh,stairs.glass,captured,render_profile)?;
+                let pane=world.mesh.render_roles.last().context("missing station glazing")?;
+                ensure!(pane.role==crate::render_roles::Role::StationGlass,"station glass range");
+                let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+                world.roofs=world.roofs.append_vertices(&world.mesh.vertices[pane.vertices.clone()],room.min(limit.checked_sub(held).context("station rooftop budget")?))?;
+                world.building_triangles+=n/3;
+            }
             if let Some(c)=capture.as_deref_mut(){let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,c.observed_stats().retained_bytes])?;c.source_buildings(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),world.tiles[0].metadata.ipr.as_ref(),limit.checked_sub(held).context("OSM actual capture worker remaining")?)?;}
         }else if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
 

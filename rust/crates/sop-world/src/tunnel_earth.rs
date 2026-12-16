@@ -453,7 +453,7 @@ pub(crate) fn split_captured(mesh: Mesh, index: &Index, limit: usize) -> Result<
             .saturating_add(temporary),
     };
     ensure!(
-        memory.held.saturating_add(mesh.vertices.len() * 88) <= limit,
+        memory.held <= limit,
         "R1 tunnel split phase byte limit"
     );
     split_inner(mesh, index, Some(memory), None)
@@ -464,7 +464,7 @@ pub(crate) fn split_captured_witness(mesh:Mesh,index:&Index,limit:usize,witness:
     ensure!(limit<=128*1024*1024,"R1 tunnel split phase allowance");
     let temporary=temporary_bytes(&mesh,index,limit)?;
     let memory=Memory{limit,held:mesh_bytes(&mesh).saturating_add(index.retained_bytes()).saturating_add(temporary)};
-    ensure!(memory.held.saturating_add(mesh.vertices.len()*88)<=limit,"R1 tunnel split phase byte limit");
+    ensure!(memory.held<=limit,"R1 tunnel split phase byte limit");
     split_inner(mesh,index,Some(memory),Some(witness))
 }
 fn temporary_bytes(mesh: &Mesh, index: &Index, limit: usize) -> Result<usize> {
@@ -561,29 +561,21 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
         mesh.vertices.len().is_multiple_of(3) && mesh.vertices.len() <= MAX_VERTICES,
         "invalid or excessive tunnel cut input"
     );
-    let mut points = mesh
-        .vertices
-        .iter()
-        .map(|v| {
-            [
-                v.position[0] as f64,
-                v.position[1] as f64,
-                v.position[2] as f64,
-                v.normal[0] as f64,
-                v.normal[1] as f64,
-                v.normal[2] as f64,
-                v.color[0] as f64,
-                v.color[1] as f64,
-                v.color[2] as f64,
-                v.uv[0] as f64,
-                v.uv[1] as f64,
-            ]
-        })
-        .collect::<Vec<_>>();
-    ensure!(
-        points.iter().flatten().all(|x| x.is_finite()),
-        "nonfinite tunnel cut input"
-    );
+    // Source ids retain their exact Float32 corners. Only intersections
+    // require persistent doubles between clipping planes.
+    let original = mesh.vertices.len();
+    let mut points: Vec<[f64; 11]> = Vec::new();
+    let read = |extra: &[[f64; 11]], id: usize| {
+        if id >= original {
+            return extra[id - original];
+        }
+        let v = &mesh.vertices[id];
+        let [x, y, z] = v.position;
+        let [a, b, c] = v.normal;
+        let [r, g, b0] = v.color;
+        let [u, w] = v.uv;
+        [x, y, z, a, b, c, r, g, b0, u, w].map(f64::from)
+    };
     let mut outside = Vec::new();
     let mut inside = Vec::new();
     let scratch = ClipBudget::new(if memory.is_some() {
@@ -623,7 +615,8 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
             .filter(|r| r.vertices.start <= start)
             .map_or(crate::render_roles::Role::default(), |r| r.role);
         let ids = [start, start + 1, start + 2];
-        let [a, b, c] = ids.map(|i| points[i]);
+        let [a, b, c] = ids.map(|i| read(&points, i));
+        ensure!([a,b,c].iter().flatten().all(|x|x.is_finite()),"nonfinite tunnel cut input");
         let bounds = Bounds::new([a, b, c].map(|p| [p[0], p[1], p[2]]));
         let mut parts = None;
         for k in index.near(bounds.map)? {
@@ -645,7 +638,7 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
                     let mut d = ClipList::new(&scratch);
                     d.reserve(kept.len())?;
                     for &i in kept.iter() {
-                        let p = points[i];
+                        let p = read(&points, i);
                         d.push(plane.at(p[0], p[1], -p[2]))?;
                     }
                     if d.iter().all(|v| *v >= -EPS) {
@@ -669,17 +662,17 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
                         }
                         if (v > EPS && w < -EPS) || (v < -EPS && w > EPS) {
                             ensure!(
-                                points.len() < MAX_VERTICES,
+                                original + points.len() < MAX_VERTICES,
                                 "tunnel intersections exceed preparation budget"
                             );
-                            let a = points[kept[i]];
-                            let b = points[kept[j]];
+                            let a = read(&points, kept[i]);
+                            let b = read(&points, kept[j]);
                             let t = v / (v - w);
-                            let id = points.len();
+                            let id = original + points.len();
                             reserve(
                                 &mut points,
-                                id + 1,
-                                MAX_VERTICES,
+                                id + 1 - original,
+                                MAX_VERTICES - original,
                                 (outside.capacity() + inside.capacity())
                                     * std::mem::size_of::<Face>(),
                                 memory,
@@ -749,13 +742,23 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
     if inside.is_empty() {
         return Ok(mesh);
     }
-    // All interpolants, source policies and range tags now live on points
-    // and faces. Retire the input allocation before funding the output.
-    // No prism queries or clip lists survive the triangle loop.
-    drop(mesh);
+    // Original corners remain live through output. Count actual contiguous
+    // ranges in emission order, avoiding four face-sized temporary arrays.
+    let mut ranges = [0usize; 4];
+    let mut previous: Option<&Face> = None;
+    for f in outside.iter().chain(&inside) {
+        ranges[0] += usize::from(f.sided && previous.is_none_or(|p| !p.sided));
+        ranges[1] += usize::from(f.policy != Visibility::default() && previous.is_none_or(|p| p.policy != f.policy));
+        ranges[2] += usize::from(f.material != crate::MaterialFamily::default() && previous.is_none_or(|p| p.material != f.material));
+        ranges[3] += usize::from(f.role != crate::render_roles::Role::Opaque && previous.is_none_or(|p| p.role != f.role));
+        previous = Some(f);
+    }
+    let range_bytes = ranges[0]*size_of::<std::ops::Range<usize>>()
+        + ranges[1]*size_of::<VisibilityRange>() + ranges[2]*size_of::<crate::MaterialRange>()
+        + ranges[3]*size_of::<crate::render_roles::Range>();
     if let Some(m) = memory.as_mut() {
         ensure!(scratch.used.get() == 0, "tunnel clip lists still live");
-        m.held = index.retained_bytes()
+        m.held = index.retained_bytes().saturating_add(mesh_bytes(&mesh))
             .checked_add(size_of::<Mesh>() + size_of::<ClipBudget>())
             .context("tunnel fixed output metadata")?;
     }
@@ -771,8 +774,7 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
         let quote=needed.max(w.triangles.capacity()).checked_mul(72).context("bore witness bytes overflow")?;
         if let Some(m)=memory{
             let faces=outside.len()+inside.len();
-            let ranges=size_of::<std::ops::Range<usize>>()+size_of::<VisibilityRange>()+size_of::<crate::MaterialRange>()+size_of::<crate::render_roles::Range>();
-            let live=points.capacity()*88+(outside.capacity()+inside.capacity())*size_of::<Face>()+faces*(3*size_of::<Vertex>()+2*ranges);
+            let live=points.capacity()*88+(outside.capacity()+inside.capacity())*size_of::<Face>()+faces*3*size_of::<Vertex>()+range_bytes;
             ensure!(m.held.checked_add(live).and_then(|b|b.checked_add(quote)).is_some_and(|b|b<=m.limit),"bore witness output overlap");
         }
         w.triangles.try_reserve_exact(count)?;
@@ -781,29 +783,25 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
     let mut out = Mesh::default();
     if let Some(m) = memory {
         let faces = outside.len().saturating_add(inside.len());
-        let ranges = std::mem::size_of::<std::ops::Range<usize>>()
-            + std::mem::size_of::<VisibilityRange>()
-            + std::mem::size_of::<crate::MaterialRange>()
-            + std::mem::size_of::<crate::render_roles::Range>();
         let peak = m
             .held
             .saturating_add(points.capacity() * 88)
             .saturating_add((outside.capacity() + inside.capacity()) * std::mem::size_of::<Face>())
-            .saturating_add(faces.saturating_mul(3 * std::mem::size_of::<Vertex>() + 2 * ranges));
+            .saturating_add(faces.saturating_mul(3 * std::mem::size_of::<Vertex>()).saturating_add(range_bytes));
         ensure!(peak <= m.limit, "R1 tunnel split output overlap limit");
         out.vertices.try_reserve_exact(faces * 3)?;
-        out.double_sided.try_reserve_exact(faces)?;
-        out.visibility.try_reserve_exact(faces)?;
-        out.materials.try_reserve_exact(faces)?;
-        out.render_roles.try_reserve_exact(faces)?;
+        out.double_sided.try_reserve_exact(ranges[0])?;
+        out.visibility.try_reserve_exact(ranges[1])?;
+        out.materials.try_reserve_exact(ranges[2])?;
+        out.render_roles.try_reserve_exact(ranges[3])?;
     }
     for face in outside.into_iter().chain(inside) {
         if face.role.ground_level()==Some(0)&&face.policy.visible(true,false)&&let Some(w)=witness.as_mut(){
-            w.triangles.push(face.ids.map(|id|{let p=points[id];[p[0],p[1],p[2]]}));
+            w.triangles.push(face.ids.map(|id|{let p=read(&points, id);[p[0],p[1],p[2]]}));
         }
         let start = out.vertices.len();
         for id in face.ids {
-            let p = points[id];
+            let p = read(&points, id);
             out.vertices.push(Vertex {
                 position: [p[0] as f32, p[1] as f32, p[2] as f32],
                 normal: [p[3] as f32, p[4] as f32, p[5] as f32],
@@ -861,12 +859,7 @@ fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witnes
             }
         }
     }
-    if memory.is_some() {
-        out.double_sided.shrink_to_fit();
-        out.visibility.shrink_to_fit();
-        out.materials.shrink_to_fit();
-        out.render_roles.shrink_to_fit();
-    }
+    debug_assert_eq!(ranges,[out.double_sided.len(),out.visibility.len(),out.materials.len(),out.render_roles.len()]);
     Ok(out)
 }
 

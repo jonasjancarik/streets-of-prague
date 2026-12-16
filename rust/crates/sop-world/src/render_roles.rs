@@ -27,6 +27,7 @@ pub enum Role {
     RoadArrowPaint,
     GardenShed,
     OsmBuilding,
+    StationGlass,
 }
 const _:()=assert!(std::mem::size_of::<Role>()==1&&Role::Opaque as u8==0&&Role::BridgeSlab as u8==6&&Role::GroundUtility as u8==7&&Role::GroundCourtPaint as u8==8&&Role::GroundRoadPaint as u8==9&&Role::GroundTactile as u8==10);
 const _:()=assert!(Role::RoadLanePaint as u8==11&&Role::RoadParkingPaint as u8==12&&Role::RoadArrowPaint as u8==13);

@@ -447,27 +447,6 @@ fn coverage_prepared<'a>(
     }}else{Mask::source_triangles_profile(triangles,limits,cancel,bounds,profile)?};
     Ok((mask, scans))
 }
-pub(super) fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Result<()> {
-    let cap = 16 * 1024 * 1024 / std::mem::size_of::<crate::Vertex>();
-    ensure!(mesh.vertices.len() + 3 <= cap, "R1 render output budget");
-    if mesh.vertices.capacity() < mesh.vertices.len() + 3 {
-        let next = (mesh.vertices.capacity().max(64) * 2)
-            .min(cap)
-            .max(mesh.vertices.len() + 3);
-        let mut v = Vec::new();
-        v.try_reserve_exact(next)?;
-        ensure!(v.capacity() <= cap, "R1 render allocation capacity");
-        v.append(&mut mesh.vertices);
-        mesh.vertices = v;
-    }
-    mesh.triangle(t.map(|p| point([p[0], p[1]], p[2])), color);
-    if up {
-        for v in mesh.vertices.iter_mut().rev().take(3) {
-            v.normal = [0., 1., 0.];
-        }
-    }
-    Ok(())
-}
 pub(super) struct Ground {
     pub witness:Option<crate::physics_source::render_ground::Witness>,
     pub witness_work:u64,
@@ -672,7 +651,7 @@ impl World {
         terrain_mask
             .clip_source_cancellable_work(&input, cancel, work_diagnostics, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
-                if quality{push(&mut seeds,t)}else{terrain_picture.render_witness(
+                if quality{push(&mut seeds,t)}else{terrain_picture.render_witness(profile,
                     &mut out.terrain,t,[crate::linear(145), crate::linear(158), crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),0,cancel)}
             })
             .context("R1 terrain subtraction")?;
@@ -681,7 +660,7 @@ impl World {
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
-        terrain_picture.remaining(witness.bytes())?.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t,held|terrain_picture.render_witness(&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel))?;
+        terrain_picture.remaining(witness.bytes())?.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t,held|terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel))?;
         drop(seeds);
         let mut street=ground_render::Street::default();
         for (i, (name, p)) in ordered.iter().enumerate() {
@@ -754,7 +733,7 @@ impl World {
             mask.clip_source_cancellable_work(&input, cancel, work_diagnostics, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
-                if quality{push(&mut seeds,t)}else{road_picture.render_witness(&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),0,cancel)}
+                if quality{push(&mut seeds,t)}else{road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),0,cancel)}
             })
             .with_context(|| format!("R1 {name} subtraction {i}; prior work={work}, scans={scans}, mask work={}, mask peak={} /8MiB",mask.work(),mask.peak_bytes()))?;
             if work_diagnostics{eprintln!("Source ground work tile=({},{}),surface={name},ordinal={i},input={},scans={scans},prepare={prepare_work},query={},clip_other={},mask_peak={},prior={work}",self.tiles[0].metadata.i,self.tiles[0].metadata.j,input.len(),mask.source_query_work(),mask.work()-prepare_work-mask.source_query_work(),mask.peak_bytes());}
@@ -784,7 +763,7 @@ impl World {
                     }
                     for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}
                     let color=if sett{[138,132,122]}else{[98,98,100]}.map(crate::linear);
-                    display.render_witness(&mut out.road,t,color,true,Kind::Road,&mut witness,phase.bytes(),scratch,cancel)?;
+                    display.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,phase.bytes(),scratch,cancel)?;
                     out.road.materials.last_mut().context("street range")?.vertices.end=out.road.vertices.len();
                     Ok(())
                 })?;
@@ -793,7 +772,7 @@ impl World {
             }
             road_picture.capped(road_phase.bytes().checked_sub(witness.bytes()).context("road witness kernel phase")?).finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t,held|{
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
-                road_picture.render_witness(&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
+                road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
             })?;
             if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking"|"bridge") && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
@@ -822,7 +801,7 @@ impl World {
         stair_mask.clip_source_with_origin(&input, cancel, |ordinal,t| {
             if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
             if quality{push(&mut seeds,t)?;kerb_render::origin_push(&mut seed_origins,usize::from(origins[ordinal]))?;}
-            else{witness.set_feature(if witness_enabled&&coordinates{top_features[usize::from(origins[ordinal])]}else{0});kerb_picture.render_witness(&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel)?;
+            else{witness.set_feature(if witness_enabled&&coordinates{top_features[usize::from(origins[ordinal])]}else{0});kerb_picture.render_witness(profile,&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel)?;
                 if coordinates{let origin=usize::from(origins[ordinal]);let uv=t.map(|p|kerb_render::along(tops[origin],top_coordinates[origin],p));
                     for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){v.uv=[u? as f32,0.];}
                     render_work=render_work.checked_add(3*32).context("kerb along work")?;}}
@@ -830,7 +809,7 @@ impl World {
         })?;
         work += scans + stair_mask.work();drop(stair_mask);drop(input);
         witness.set_feature(0); // Discrete quality lineage is not inferred from refined geometry.
-        kerb_picture.capped(kerb_phase.bytes().checked_sub(witness.bytes()).context("kerb witness kernel phase")?).finish_with_extra(self,&seeds,&mut grade_cache,&|ordinal,p|{let origin=usize::from(seed_origins[ordinal]);kerb_render::along(tops[origin],top_coordinates[origin],p)},cancel,&mut render_work,&mut|t,uv,held|{kerb_picture.render_witness(&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),held,cancel)?;for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){ensure!((u as f32).is_finite(),"kerb final Source coordinate");v.uv=[u as f32,0.];}Ok(())})?;drop(seeds);drop(seed_origins);
+        kerb_picture.capped(kerb_phase.bytes().checked_sub(witness.bytes()).context("kerb witness kernel phase")?).finish_with_extra(self,&seeds,&mut grade_cache,&|ordinal,p|{let origin=usize::from(seed_origins[ordinal]);kerb_render::along(tops[origin],top_coordinates[origin],p)},cancel,&mut render_work,&mut|t,uv,held|{kerb_picture.render_witness(profile,&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),held,cancel)?;for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){ensure!((u as f32).is_finite(),"kerb final Source coordinate");v.uv=[u as f32,0.];}Ok(())})?;drop(seeds);drop(seed_origins);
         ensure!(work <= work_limit, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
         k.faces_with_feature(
@@ -846,7 +825,7 @@ impl World {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)
                     .map_err(|_| kerbs::Error::Limit)?;}
                 witness.set_feature(feature);
-                kerb_picture.render_witness(&mut out.kerb,t,granite,false,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel).map_err(|_|kerbs::Error::Limit)?;
+                kerb_picture.render_witness(profile,&mut out.kerb,t,granite,false,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel).map_err(|_|kerbs::Error::Limit)?;
                 if coordinates{for (v,u) in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()) {
                     if !(u as f32).is_finite(){return Err(kerbs::Error::Invalid);}
                     v.normal = [n[0] as f32, n[2] as f32, -(n[1] as f32)];v.uv=[u as f32,0.];
@@ -868,6 +847,44 @@ impl World {
 
 #[cfg(test)]
 mod coverage_tests {
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn wilsonova_station_roofs_and_shells() -> Result<()> {
+        use crate::models::station_stairwells::{FRAME,PANE};
+        let files = Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let id = crate::streaming::TileId(60,62);
+        let tile = ready(TileBytes::fetch(&files,&index,id))?.with_source_ground()
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_spacing(crate::ground_quality::Spacing{fine:2.,flat:8.})?
+            .build_r1(index.clone(),Some(sources),None,||false)?;
+        let ir=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("missing R1")?;
+        let w=&tile.world;
+        let stairs=crate::models::station_stairwells::prepare(w,64*1024*1024,None)?.context("station model")?;
+        let glass=&stairs.glass.vertices;
+        let steel=&stairs.frame.vertices;
+        assert_eq!(steel.len(),4*FRAME);
+        // Real stationStairwells.ts / THREE toNonIndexed, using these four
+        // live ground samples in building order. Includes every Float32 normal.
+        let digest=|vertices:&[crate::Vertex],k:usize|crate::asset_hash::sha256(
+            &vertices.iter().flat_map(|v|[v.position,v.normal,v.color][k]).flat_map(f32::to_le_bytes).collect::<Vec<_>>());
+        assert_eq!(digest(steel, 0), [223,209,205,190,33,122,238,197,168,246,225,86,241,17,155,183,2,251,206,68,139,85,180,33,207,107,83,45,26,110,16,75]);
+        assert_eq!(digest(steel, 1), [159,95,229,244,13,159,64,137,7,116,71,251,239,226,217,230,98,23,58,225,167,94,174,201,185,80,170,76,238,117,251,9]);
+        assert_eq!(digest(steel, 2), [157,12,90,69,95,112,243,206,243,240,110,115,155,212,39,94,74,253,112,89,176,162,121,20,23,50,221,112,140,236,178,119]);
+        assert_eq!(digest(glass, 0), [164,168,30,75,102,33,37,21,15,151,154,54,127,204,212,61,221,222,99,103,35,208,30,124,70,126,146,112,230,89,213,251]);
+        assert_eq!(digest(glass, 1), [15,246,199,15,20,196,107,171,118,135,103,248,194,11,133,238,160,114,231,119,117,127,178,68,179,155,68,28,108,147,17,244]);
+        assert_eq!(glass.len(),4*PANE);
+        assert_eq!(tile.chunks.iter().filter(|c|c.role==crate::render_roles::Role::StationGlass&&c.double_sided).map(|c|c.indices.len()).sum::<usize>(),glass.len());
+        assert_eq!(ir.layers().iter().filter(|l|l.provenance()==crate::physics_source::Provenance::StationGlass).map(|l|l.triangles().len()).sum::<usize>(),glass.len()/3);
+        for drum in glass.chunks_exact(PANE){
+            let [x,h,z]=drum.iter().max_by(|a,b|a.position[1].total_cmp(&b.position[1])).unwrap().position.map(f64::from);
+            assert!((h+index.reference()-220.345).abs()<0.0001);
+            assert!((w.roofs.at(x,-z)-h).abs()<0.001);
+        }
+        Ok(())
+    }
     #[test]
     #[cfg(not(target_arch="wasm32"))]
     fn stefanik_lower_walk_is_shared_by_live_capture_and_weather() -> Result<()> {

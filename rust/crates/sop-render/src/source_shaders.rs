@@ -43,6 +43,22 @@ fn prefix(s: &str) -> String {
         crate::light_models::WGSL
     )
 }
+/// Added after atmosphere composition. The panes receive sky, sun and lamps
+/// without becoming opaque sun receivers or writing depth.
+pub(crate) fn station_glass(mut s:String, atmosphere:bool)->String{
+    s.push_str(r#"
+@fragment fn fs_station(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+ let n=normalize(select(-in.normal,in.normal,front));
+ let v=normalize(camera.eye.xyz-in.world);
+ let cloud=source_cloud(in.world);
+ let diffuse=base_lambert(in.color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
+ let spec=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.7758222,.8962694,.9046612),85.,cloud);
+"#);
+    s.push_str(if atmosphere{
+        "if(source_cut_hidden(in.world)){discard;} return source_apply_fog(vec4(diffuse+spec+in.color*source_lamp_light(in.world,n,false),.18),in.view_depth);}"
+    }else{"return vec4(diffuse+spec,.18);}"});
+    s
+}
 pub fn shader(f: Family) -> Result<String> {
     let mut s = match f {
         Family::World => include_str!("../../../shaders/mesh.wgsl"),
@@ -483,6 +499,13 @@ mod tests {
             super::Family::Hud,
             super::Family::Output,
         ] {
+            if matches!(family,super::Family::World){
+                for (s,atmosphere) in [(super::shader(family),false),(super::atmosphere_shader(family),true)]{
+                    let shader=super::station_glass(s.unwrap(),atmosphere);
+                    validate(&shader).unwrap();
+                    validate(&crate::city_cars::impacts::shader(shader).unwrap()).unwrap();
+                }
+            }
             match super::shader(family){Ok(source)=>{if let Err(error)=validate(&source){errors.push(format!("{family:?}: {error}"));}},Err(error)=>errors.push(format!("{family:?}: {error:#}"))}
         }
         for family in [

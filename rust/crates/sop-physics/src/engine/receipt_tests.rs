@@ -902,6 +902,12 @@ fn actual_praha_horejsi_road_contact() {
 }
 
 #[cfg(not(target_arch="wasm32"))]
+#[test]
+fn actual_wilsonova_glazing_cooks_and_retires() {
+    check_native_tile(TileId(60,62), false);
+}
+
+#[cfg(not(target_arch="wasm32"))]
 fn check_native_dense_tile(tile_id: TileId) {
     check_native_tile(tile_id, true);
 }
@@ -928,8 +934,14 @@ fn check_native_tile(tile_id: TileId, dense: bool) {
     let worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap();
     let mut bytes=ready(TileBytes::fetch(&files,&index,tile_id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);
     ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+    if tile_id==TileId(60,62) {
+        bytes=bytes.with_ground_spacing(sop_world::ground_quality::Spacing{fine:2.,flat:8.}).unwrap();
+    }
     let tile=bytes.build_r1(index.clone(),Some(context),None,||false).unwrap();
     let source=Arc::clone(tile.physics.as_ref().unwrap().as_ref().unwrap());
+    if tile_id==TileId(60,62) {
+        assert_eq!(source.layers().iter().filter(|l|l.provenance()==sop_world::physics_source::Provenance::StationGlass).map(|l|l.triangles().len()).sum::<usize>(),1632);
+    }
     let stats=source.stats();eprintln!("{tile_id:?} capture {stats:?}; tile_cpu={}",tile.cpu_budget_bytes);
     assert_eq!(source.capture_profile(),Profile::NativeFullCityCache49);
     if dense { assert!(stats.triangles>262_144); }
@@ -1076,6 +1088,20 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
                 assert_eq!(*actual,triangle.map(|i|i+v as u32));
             }
             fence|=layer.provenance()==Provenance::MappedFence;
+            if layer.provenance()==Provenance::StationGlass {
+                use rapier3d_f64::parry::query::{Ray,RayCast};
+                // Query the actual cooked shape from just outside a first wall
+                // panel and a crown triangle for each of the four drums.
+                for drum in mesh.indices()[t..t+layer.triangles().len()].chunks_exact(408) {
+                    for tri in [drum[0],drum[48]] {
+                        let [a,b,c]=tri.map(|i|mesh.vertices()[i as usize]);
+                        let n=(b-a).cross(c-a).normalize();
+                        let ray=Ray::new((a+b+c)/3.+n*0.02,-n);
+                        let distance=mesh.cast_local_ray(&ray,0.03,false).expect("Rapier station contact");
+                        assert!((distance-0.02).abs()<1e-7);
+                    }
+                }
+            }
             parapet|=layer.provenance()==Provenance::BridgeGroundParapet;
             v+=layer.positions().len();t+=layer.triangles().len();
         }

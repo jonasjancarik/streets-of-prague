@@ -25,6 +25,7 @@ pub mod pavement_stones;
 mod hatch;
 mod hatch_cabin;
 mod hatch_geometry;
+pub(crate) mod station_stairwells;
 mod hatch_wheels;
 pub mod near_traffic;
 pub mod police;

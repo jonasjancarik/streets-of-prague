@@ -1,5 +1,5 @@
 //! Explicit opt-in coherent base lighting, not default High/Ultra scene parity.
-crate::antialiasing::visit::fields!(ReadySourceScene; world, chip_pipeline, area_world, actor, traffic, canopy, tunnel, hatch, avatar, output, present, fade, hud, dome; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(ReadySourceScene; world, station_glass, chip_pipeline, area_world, actor, traffic, canopy, tunnel, hatch, avatar, output, present, fade, hud, dome; owner,samples=>{owner.samples=samples;});
 #[path="lamp_shadows/posed.rs"]
 pub(crate) mod lamp_posed;
 use crate::{
@@ -623,6 +623,7 @@ pub struct ReadySourceScene {
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
     world: [crate::antialiasing::Pipeline; 2],
+    station_glass: crate::antialiasing::Pipeline,
     chip_pipeline:crate::antialiasing::Pipeline,
     pub(crate) chip_vertices:wgpu::Buffer,
     area_world:[crate::antialiasing::Pipeline;2],
@@ -1021,6 +1022,7 @@ impl Renderer {
                 } else {
                     source_shaders::shader(f)
                 }?;
+                let source=if matches!(f,Family::World){source_shaders::station_glass(source,atmosphere.is_some())}else{source};
                 if matches!(f,Family::World) && self.city_cars.is_some(){crate::city_cars::impacts::shader(source)}else if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source).and_then(|s|crate::car_environment::hatch_family(&s,"car.paint.w"))}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
@@ -1223,21 +1225,23 @@ impl Renderer {
         type Recipe<'a> = dyn Fn() -> Option<crate::antialiasing::Pipeline> + Sync + 'a;
         #[cfg(target_arch = "wasm32")]
         type Recipe<'a> = dyn Fn() -> Option<crate::antialiasing::Pipeline> + 'a;
-        let tasks: [&Recipe<'_>; 16] = [
+        let station=||build(0,&empty_layout,&empty_layout,"vs_main","fs_station",
+            &[Some(mesh_buffer())],None,(false,le),Some(wgpu::BlendState::ALPHA_BLENDING),triangles);
+        let tasks: [&Recipe<'_>; 17] = [
             &|| Some(world(false)), &|| Some(world(true)),
             &|| Some(area_world(false)), &|| Some(area_world(true)),
             &|| Some(chip_pipeline()), &|| Some(actor()), &traffic,
             &|| Some(canopy_p(false)), &|| Some(canopy_p(true)),
             &|| Some(tunnel_p(false)), &|| Some(tunnel_p(true)),
             &|| hatch_p(false), &|| hatch_p(true),
-            &|| avatar_p(false), &|| avatar_p(true), &dome,
+            &|| avatar_p(false), &|| avatar_p(true), &dome, &|| Some(station()),
         ];
-        let (recipes, worker_errors) = street_variants::prepare::<16, _, _>(
+        let (recipes, worker_errors) = street_variants::prepare::<17, _, _>(
             self, |slot| tasks[slot](), street_variants::pop,
         );
         let [Some(front), Some(double), Some(area), Some(area_double), Some(chip_pipeline),
             Some(actor), traffic, Some(wing), Some(cords), Some(tunnel_front),
-            Some(tunnel_double), opaque, glass, body, phone, dome] = recipes
+            Some(tunnel_double), opaque, glass, body, phone, dome, Some(station_glass)] = recipes
         else { unreachable!("required scene recipe missing") };
         let world = [front, double];
         let area_world = [area, area_double];
@@ -1359,6 +1363,7 @@ impl Renderer {
             _empty_layout: empty_layout,
             empty,
             world,
+            station_glass,
             area_world,
             chip_pipeline,chip_vertices,
             actor,shadow_canopy,shadow_actor,shadow_hatch,shadow_avatar,shadow_traffic,
@@ -2144,7 +2149,9 @@ impl Renderer {
                 stats.background_draws += 1;
             }
             let world_start = self.profiling.then(Instant::now);
+            let mut station_panes=Vec::new();
             for _ in 0..self.diagnostic_repeat {
+                station_panes.clear();
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw_ground_depth(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 pass.set_pipeline(&source.world[0]);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2244,6 +2251,10 @@ impl Renderer {
                         if main_view.hidden(chunk.bounds) {
                             stats.world_culled+=1;
                             stats.omitted_street_part(u64::from(chunk.count)/3);
+                            continue;
+                        }
+                        if chunk.role==Role::StationGlass{
+                            station_panes.push(chunk);
                             continue;
                         }
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
@@ -2612,6 +2623,20 @@ impl Renderer {
             }
             // Source transparent renderOrder -20/-19/-18: after opaque, before glazing.
             if let Some(castle)=&self.castle_horizon{pass.set_bind_group(0,&self.bind,&[]);castle.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
+            if !station_panes.is_empty(){
+                pass.set_pipeline(&source.station_glass);
+                pass.set_bind_group(0,&self.bind,&[]);
+                pass.set_bind_group(1,&source.empty,&[]);
+                pass.set_bind_group(2,&source.empty,&[]);
+                pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);
+                for pane in station_panes{
+                    pass.set_vertex_buffer(0,pane.vertices());
+                    pass.set_index_buffer(pane.indices(),wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..pane.count,0,0..1);
+                    stats.world_draws+=1;
+                    stats.triangles+=u64::from(pane.count)/3;
+                }
+            }
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
                 pass.set_bind_group(2, &source.empty, &[]);

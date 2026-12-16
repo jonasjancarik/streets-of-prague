@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R788 Build Wilsonova stairwells and stream dense terrain through tunnel cuts (16 Dec 2026)
+
+Production 60_62 now builds at 2/8 with four main-station stairwells. All 40,632 frame and 4,896 glazing corners match THREE positions and normals byte for byte, including frame colours. The glazed roof and walls supply 1,632 R1 triangles. Eight Rapier rays hit the cooked shells, install and retirement passed. Tile CPU 25,414,925 bytes, cook peak 44,575,264. Native terrain may borrow in 4 MiB increments after the 16 MiB target within existing phase and raw limits. Tunnel cuts keep doubles only for intersections and prepay actual contiguous ranges. Renderer defers double-sided glazing to a single alpha pass without depth writes or shadow casting. Shader checks passed. Eye, overhead, weather and runtime recovery remain open.
+
 ## R787 Restore the lower walk beneath Štefánikův most (16 Dec 2026)
 
 Porting omission at 58_67. Source tiles.ts and tileWorker.ts apply bridgeWalk after grades, before kerbs. Retain the same nine segments for world, ground refinement and weather. R1 terrain and roads use the same corrected TIN planes per label. Three visual handrails match all 2,496 TypeScript expanded positions and normals. Actual High 2/8 m tile passed all nine midpoint ownership checks. Two lower road hits measure 187.016 and 186.927 m Bpv versus raw TIN 192.637 and 192.815. Continuous Source targets 186.844 and 186.925 leave 17.2 and 0.2 cm interpolation differences. Water unchanged at the west landing. Ten world checks and both strict targets passed. Rapier traversal, step transitions and Eye/overhead inspection still required.

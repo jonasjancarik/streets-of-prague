@@ -84,14 +84,17 @@ impl RoofSurface {
         Self::new(&positions)
     }
     pub(crate) fn append_osm(&self,source:&crate::osm_buildings::Prepared,available:usize)->Result<Self>{
-        let n=self.triangles.len().checked_mul(3).and_then(|n|n.checked_add(source.vertices.len())).context("OSM roof output count")?;
+        self.append_vertices(&source.vertices,available)
+    }
+    pub(crate) fn append_vertices(&self,vertices:&[crate::Vertex],available:usize)->Result<Self>{
+        let n=self.triangles.len().checked_mul(3).and_then(|n|n.checked_add(vertices.len())).context("OSM roof output count")?;
         let bound=Self::landmark_preparation_bound(n/3)?;
         ensure!(bound<=available,"OSM old/new roof table prepayment");
         let mut positions=Vec::new();positions.try_reserve_exact(n)?;
         positions.extend(self.triangles.iter().flatten().copied());
         // Source OSM arrays have no parts.extras cutoff: their actual roof equipment
         // and skylights participate in roofLookup as well as the primary roof.
-        positions.extend(source.vertices.iter().map(|v|v.position));
+        positions.extend(vertices.iter().map(|v|v.position));
         Self::new(&positions)
     }
     pub fn new(positions: &[[f32; 3]]) -> Result<Self> {
