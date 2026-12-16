@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R854 Keep passenger queues through a change of platform view (16 Dec 2026)
+
+Native stop discovery funds current visible signs, retained capacities and the simultaneous old and incoming queues before opening any new roster. Moving through hubs can now exceed the former 128 queue overlap limit without omitting later platforms. Queue processing waits for real walking paths while clock and frame advance. Shared GraphMemory can grow an existing reservation by the exact delta. Old vector storage has separate transient credit during growth. Added accounting and refusal checks. Native and wasm strict checks and native and core test code passed with inherited test warnings. Recheck busy hub turnover, passenger selection, hour changes, door timing and graph pressure. Sign picture capacity and real alighter readiness remain separate verification obligations.
+
 ## R853 Expose Source touch and steering forecast launch choices (16 Dec 2026)
 
 Native --touch exposes the touch layout and saved drive setting at launch. Left mouse contacts in this mode use the published controls, including click-release ownership, pedal movement and cancellation, independently of physical touch IDs. Camera gestures remain touch-only on that surface. --guide=off suppresses the steering forecast without changing vehicle controls. Added hybrid contact coverage. Native strict and test code passed with inherited test warnings. Recheck real hybrid devices, focus loss, gestures, settings and steering guides. Existing default activation on the first physical touch remains.

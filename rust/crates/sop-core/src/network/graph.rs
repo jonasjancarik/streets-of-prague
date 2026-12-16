@@ -65,6 +65,17 @@ impl GraphMemory{
         if bytes == 0 { return None; }
         budget.reserve_memory(bytes).ok()
     }
+    /// Grow an existing owner in place. The caller must separately fund
+    /// any old buffers that coexist during reallocation. No shrink or
+    /// owner exchange occurs, and a refusal leaves the lease untouched.
+    pub fn grow_to(&mut self, bytes: usize) -> Result<(), NetworkError> {
+        if bytes > self._lease.bytes {
+            let mut delta = self._lease.budget.reserve_owned(0, bytes - self._lease.bytes)?;
+            self._lease.bytes = bytes;
+            delta.bytes = 0;
+        }
+        Ok(())
+    }
     /// Actual bytes retained by this non-clone reservation; no credit is moved.
     pub fn bytes(&self)->usize{self._lease.bytes}
     /// Retain only a prepaid escaping byte payload; never acquires new credit.
@@ -947,6 +958,18 @@ impl DriveGraph {
 mod local_receipt_tests {
     use super::*;
     fn raw()->RawStreetEdge{serde_json::from_str(r#"{"id":"a","u":"u","v":"v","hw":"residential","pts":[[0,0],[12,0]],"width":6}"#).unwrap()}
+    #[test]
+    fn in_place_growth_requires_only_the_new_bytes_and_refunds_once() {
+        let budget = GraphBudget::new(GraphLimits { bytes: 100, ..Default::default() });
+        let mut held = budget.reserve_memory(72).unwrap();
+        held.grow_to(100).unwrap();
+        held.grow_to(1).unwrap();
+        assert!(held.grow_to(101).is_err());
+        assert_eq!(held.bytes(), 100);
+        assert_eq!(budget.usage().bytes, 100);
+        drop(held);
+        assert_eq!(budget.usage().bytes, 0);
+    }
     #[test]
     fn local_receipt_retirement_waits_for_real_route_leases_and_all_fresh_owners(){
         let mut drive=DriveGraph::default();

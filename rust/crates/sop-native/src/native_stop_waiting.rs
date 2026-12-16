@@ -329,7 +329,7 @@ impl State {
         };
     }
     fn admit_stop(&mut self, s: Stop) {
-        if self.stops.len() < MAX_QUEUES {
+        if self.stops.len() < self.stops.capacity() {
             self.stops.push(s)
         } else {
             self.overflow += 1
@@ -363,12 +363,13 @@ impl State {
             Some(q)=>q,
             None=>budget::NetworkQuote::new(digest,trams.is_some(),Self::network_cost(bus,trams)?),
         };
-        self.prepare_native_budget(graph,network.cost,trams,funicular)?;
+        self.prepare_native_budget(graph,network.cost,trams,funicular,view,bus)?;
         self.network_quote=Some(network);
         self.begin_discovery(view);
         if let Some(b)=bus{self.discover_buses(&b.stops,&b.routes);}
         if let Some(t) = trams {self.discover_trams(t, world)?;}
         self.discover_funicular(funicular);
+        ensure!(self.overflow==0,"platform discovery exceeded its funded membership");
         Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -484,14 +485,49 @@ impl State {
         Ok(quote)
     }
     #[cfg(not(target_arch="wasm32"))]
-    fn prepare_native_budget(&mut self,graph:&WalkGraph,mut quote:budget::Catalogue,trams:Option<&native_tram_service::State>,funicular:&native_funicular::State)->Result<()> {
-        quote.standing_rows(MAX_QUEUES);
-        if let Some(f)=&funicular.prepared{for l in &f.metadata.lines{
-            for h in &l.stops{quote.stop(h.name.len(),0,1,l.spec.name.len())?;}
-            quote.standing(l.spec.name.len(),2*(l.spec.length/3.5).round().max(1.)as usize);quote.spots((l.spec.length-1.).max(0.),2.,true)?;
-        }}
-        budget::fund(&mut self._memory,&mut self.budget_owner,graph.budget(),quote.runtime_bytes(Self::LAYOUT)?)?;
-        if let Some(t)=trams{self.prepare_tram_catalogue(t,graph.budget(),quote.catalogue_bytes(Self::LAYOUT)?)?;}
+    fn prepare_native_budget(&mut self, graph:&WalkGraph, mut quote:budget::Catalogue,
+        trams:Option<&native_tram_service::State>, funicular:&native_funicular::State,
+        view:StopView, bus:Option<&crate::native_departures::Prepared>) -> Result<()> {
+        ensure!(self.budget_owner.as_ref().is_none_or(|b|b.same_owner(graph.budget())),"waiting foreign graph credit");
+        // Until old queues close they may own names and references from
+        // a different catalogue. Include their actual retained payload.
+        for q in &self.queues {
+            let s=&q.stop;
+            quote.stop(s.name.capacity(),s.platform.as_ref().map_or(0,String::capacity),
+                s.refs.capacity(),s.refs.iter().map(String::capacity).sum())?;
+        }
+        let mut visible=bus.map_or(0, |b| b.stops.in_view(view).filter(|(_,s)|s.placed).count());
+        if let Some(t)=trams {
+            self.prepare_tram_catalogue(t,graph.budget(),quote.catalogue_bytes(Self::LAYOUT)?)?;
+            // Include even unplaced signs. Discovery may place each of them
+            // this tick and tests the same position before moving the pole.
+            visible+=self.tram_signs.iter().filter(|s|view.shows(s.stop.point[0],s.stop.point[1])).count();
+        }
+        if let Some(f)=&funicular.prepared {
+            for l in &f.metadata.lines {
+                visible+=l.stops.len();
+                for h in &l.stops {quote.stop(h.name.len(),0,1,l.spec.name.len())?;}
+                quote.standing(l.spec.name.len(),2*(l.spec.length/3.5).round().max(1.)as usize);
+                quote.spots((l.spec.length-1.).max(0.),2.,true)?;
+            }
+        }
+        // Matching is quadratic in the local view, never the whole network.
+        ensure!(visible<=1024,"pathological simultaneous platform count");
+        let stops=visible.max(self.stops.capacity());
+        let queues=(self.queues.len()+visible).max(self.queues.capacity());
+        quote.platforms(stops,queues);
+        let bytes=quote.runtime_bytes(Self::LAYOUT)?;
+        let growth=stops>self.stops.capacity() || queues>self.queues.capacity();
+        // Keep the old vector headers paid through a possible realloc.
+        let _old=growth.then(||graph.budget().reserve_memory(
+            self.stops.capacity()*std::mem::size_of::<Stop>()+
+            self.queues.capacity()*std::mem::size_of::<Queue>())).transpose()?;
+        budget::fund(&mut self._memory,&mut self.budget_owner,graph.budget(),bytes)?;
+        if growth {
+            self.stops.try_reserve_exact(stops-self.stops.len())?;
+            self.queues.try_reserve_exact(queues-self.queues.len())?;
+            ensure!(self.stops.capacity()<=stops && self.queues.capacity()<=queues,"platform allocation beyond quote");
+        }
         Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -917,6 +953,9 @@ impl State {
         }
         self.clock += dt;
         self.frame += 1;
+        // stopWaiting.ts advances time but never draws a platform roster
+        // or consumes RNG before there are actual paths for the crowd.
+        if graph.edges().is_empty() {return Ok(());}
         if let Some((id,c,driving,reference,destination))=driven.as_mut(){
             if self.mine.is_some_and(|m|m.0!=*id){self.closing=self.mine.take().map(|m|m.0);}
             if self.mine.is_some_and(|m|m.0==*id){
@@ -940,7 +979,7 @@ impl State {
                 q.seen = self.frame;
                 continue;
             }
-            if self.queues.len() == MAX_QUEUES {
+            if self.queues.len() == self.queues.capacity() {
                 self.overflow += 1;
                 continue;
             }

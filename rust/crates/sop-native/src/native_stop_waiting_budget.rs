@@ -24,7 +24,7 @@ impl NetworkQuote {
     }
 }
 #[derive(Clone,Copy,Default)]
-pub(crate) struct Catalogue {stop_heap:usize,reference:usize,doors:usize,standing_rows:usize,spots:usize,pub halts:usize,catalogue_strings:usize}
+pub(crate) struct Catalogue {platforms:usize,queues:usize,stop_heap:usize,reference:usize,doors:usize,standing_rows:usize,spots:usize,pub halts:usize,catalogue_strings:usize}
 fn add(a:usize,b:usize)->Result<usize>{a.checked_add(b).ok_or_else(||anyhow::anyhow!("waiting actual catalogue addition"))}
 fn mul(a:usize,b:usize)->Result<usize>{a.checked_mul(b).ok_or_else(||anyhow::anyhow!("waiting actual catalogue multiplication"))}
 impl Catalogue {
@@ -37,6 +37,13 @@ impl Catalogue {
         self.stop_heap=self.stop_heap.max(add(strings,vectors)?);Ok(())
     }
     pub fn standing(&mut self,reference:usize,doors:usize){self.reference=self.reference.max(reference);self.doors=self.doors.max(doors);}
+    // Source opens the entering platforms before closing the ones that
+    // left the view. Their waiting people, spots and stop copies coexist.
+    pub fn platforms(&mut self, visible:usize, queues:usize) {
+        self.platforms=self.platforms.max(visible);
+        self.queues=self.queues.max(queues);
+        self.standing_rows(visible);
+    }
     pub fn standing_rows(&mut self,rows:usize){self.standing_rows=self.standing_rows.max(rows);}
     pub fn spots(&mut self,along:f64,out:f64,both:bool)->Result<()>{
         ensure!(along.is_finite()&&out.is_finite()&&along>=0.&&out>=0.,"waiting actual spot bounds");
@@ -53,7 +60,9 @@ impl Catalogue {
         let standing=self.standing_rows.max(64).checked_next_power_of_two().ok_or_else(||anyhow::anyhow!("waiting standing capacity"))?;
         let standing_headers=mul(add(standing,standing/2)?,l.standing)?;
         let standing_payload=mul(add(self.standing_rows,1)?,add(mul(self.doors,l.door)?,self.reference)?)?;
-        [l.state,mul(2*super::MAX_QUEUES+1,add(l.stop,self.stop_heap)?)?,mul(super::MAX_QUEUES,add(add(l.queue,mul(24,l.spot)?)?,mul(10,l.waiter)?)?)?,add(standing_headers,standing_payload)?,mul(64,l.event)?,mul(add(mul(2,scratch)?,24)?,l.spot)?,3*std::mem::size_of::<f64>()].into_iter().try_fold(0,add)
+        let queues=self.queues.max(super::MAX_QUEUES);
+        let stops=add(add(self.platforms.max(super::MAX_QUEUES),queues)?,1)?;
+        [l.state,mul(stops,add(l.stop,self.stop_heap)?)?,mul(queues,add(add(l.queue,mul(24,l.spot)?)?,mul(10,l.waiter)?)?)?,add(standing_headers,standing_payload)?,mul(64,l.event)?,mul(add(mul(2,scratch)?,24)?,l.spot)?,3*std::mem::size_of::<f64>()].into_iter().try_fold(0,add)
     }
     pub fn catalogue_bytes(&self,l:Layout)->Result<usize>{
         // At most one row per halt. Merged refs retain <2N String headers;
@@ -65,7 +74,10 @@ impl Catalogue {
 /// still-live rows before the old credit goes; contraction waits for reset/drop.
 pub(crate) fn fund(current:&mut Option<GraphMemory>,owner:&mut Option<GraphBudget>,budget:&GraphBudget,bytes:usize)->Result<()> {
     ensure!(owner.as_ref().is_none_or(|old|old.same_owner(budget)),"waiting foreign graph credit");
-    if current.as_ref().is_some_and(|p|p.bytes()>=bytes){return Ok(());}
+    if let Some(credit)=current {
+        credit.grow_to(bytes)?;
+        return Ok(());
+    }
     let credit=budget.reserve_memory(bytes)?;
     *owner=Some(budget.clone());let old=current.replace(credit);drop(old);Ok(())
 }
@@ -88,6 +100,18 @@ mod tests {
     let mut expanded=q.cost;
     expanded.standing_rows(257);
     assert!(expanded.runtime_bytes(Layout::UPPER).unwrap()>q.cost.runtime_bytes(Layout::UPPER).unwrap());
+ }
+ #[test]
+ fn moving_view_pays_for_both_queue_populations_without_doubling_standing_rows() {
+    let n=super::super::MAX_QUEUES;
+    let mut c=Catalogue::default();
+    c.platforms(n,n);
+    let l=Layout::UPPER;
+    let base=c.runtime_bytes(l).unwrap();
+    c.platforms(n,2*n);
+    assert_eq!(c.runtime_bytes(l).unwrap()-base,n*(l.stop+l.queue+24*l.spot+10*l.waiter));
+    c.platforms(usize::MAX,usize::MAX);
+    assert!(c.runtime_bytes(l).is_err());
  }
  #[test]
  fn actual_full_catalogues_fit_captured_startup_head_and_preserve_credit_on_refusal(){
