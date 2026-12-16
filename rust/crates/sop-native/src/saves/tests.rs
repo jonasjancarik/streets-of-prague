@@ -698,3 +698,31 @@ impl Ground for Flat {
         false
     }
 }
+
+#[test]
+fn unrecognized_saved_type_restores_on_foot_without_car_state() {
+    for kind in [r#""future-unsupported""#, r#""constructor""#, r#""\ud800""#] {
+        let data = Arc::new(capture(&game()).patched([
+            SavePatch::from_raw(&["car", "type"], kind),
+            SavePatch::from_raw(&["car", "radio"], "2"),
+            SavePatch::from_raw(&["money"], "347.8"),
+            SavePatch::from_raw(&["heat"], "0"),
+        ]).unwrap());
+        let original = persistence::encode(&data).unwrap();
+        assert!(live::prepare_restore(&data, &index()).unwrap().car.is_some());
+        let resume = restore::Resume::from_data(data.clone(), &index()).unwrap();
+        resume.qualify("#a03f3f").unwrap();
+        assert!(resume.plan.car.is_none() && !resume.is_cycle() && !resume.is_owned_four_wheel());
+        let foot = resume.target;
+        let mut old = game();
+        old.walker.h = 1.25;
+        let prepared = load::prepare(resume, old, progress(), foot, &Flat).unwrap();
+        assert!(!prepared.had_car && !prepared.game.driving);
+        assert_eq!(prepared.remembered_station, radio::Remembered::Missing);
+        assert_eq!(prepared.game.walker.h, 1.25);
+        assert_eq!([prepared.game.walker.x, prepared.game.walker.y], foot);
+        assert_eq!(prepared.progress.wallet.balance, 347.);
+        assert!(Arc::ptr_eq(&data, &prepared.data));
+        assert_eq!(persistence::encode(&prepared.data).unwrap(), original);
+    }
+}

@@ -148,6 +148,44 @@ pub fn prepare_restore(source: &SaveData, index: &MapIndex) -> Result<RestorePla
     })
 }
 
+/// main.ts resume checks Object.hasOwn(TYPES, type) *after* restoring
+/// the player and the world. Keep the opaque candidate in prepare_restore
+/// for save inspection, but do not build a car or spend RNG for a stale type.
+/// A recognized type still needs full host admission, even if its paint
+/// or variant cannot be represented as UTF-8.
+pub fn prepare_resume(source: &SaveData, index: &MapIndex) -> Result<RestorePlan, AdapterError> {
+    let mut plan = prepare_restore(source, index)?;
+    if plan.car.is_some() {
+        let kind = required_raw(source, &["car", "type"], "car.type")?;
+        if !source_car_type(kind.get()) {
+            plan.car = None;
+        }
+    }
+    Ok(plan)
+}
+
+fn source_car_type(raw: &str) -> bool {
+    // All sixteen four-wheel serde names are the original TYPES keys.
+    // A lone JS surrogate cannot equal any of those names or either cycle.
+    serde_json::from_str::<sop_core::vehicle::FourWheelClass>(raw).is_ok()
+        || serde_json::from_str::<String>(raw).is_ok_and(|s| matches!(s.as_str(), "bike" | "moto"))
+}
+
+#[test]
+fn source_type_membership_is_exact_and_case_sensitive() {
+    for name in [
+        "hatch", "sedan", "coupe", "estate", "suv", "van", "taxi", "pickup",
+        "police", "bike", "moto", "truck", "artic", "bus", "minibus", "fire",
+        "ambulance", "garbage",
+    ] {
+        assert!(source_car_type(&serde_json::to_string(name).unwrap()), "{name}");
+    }
+    assert!(source_car_type(r#""ha\u0074ch""#));
+    for raw in [r#""Bike""#, r#""constructor""#, r#""__proto__""#, r#""\ud800""#] {
+        assert!(!source_car_type(raw));
+    }
+}
+
 /// The host asserts this is its actual occupied and supported model, rather than
 /// inferring a type/paint/model from geometry or an unresolved save candidate.
 #[derive(Clone, Copy, Debug)]

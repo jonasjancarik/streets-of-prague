@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R839 Resume unknown vehicle saves on foot (16 Dec 2026)
+
+Added shared resume admission matching the 18 Source TYPES keys separately from lossless candidate inspection. Native unknown types including lone surrogates restore on foot without adopting car radio, damage or constructor RNG. Retains the exact input Arc for selected-save auto transfer. Recognized vehicles still require full admission. Updated stale refusal tests to cover on-foot restore, file preservation and invalid known attachments. Native and shared strict checks plus native/app test compilation passed. Retest migration, selected manual to auto and next capture.
+
 ## R838 Emit fire brigade water on completed frames (16 Dec 2026)
 
 Moved cosmetic droplet emission and ageing from each physics step to the completed scaled frame. Uses final brigade and player water visuals in Source order. Keeps fire logic, smoke, debris and physical activity on simulation steps. Preserves expired launch draws and omits expired drops from display. Native strict and test compilation passed including count and lifetime assertions. Retest ordinary and accelerated water pictures and held frame recovery.

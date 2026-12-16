@@ -250,8 +250,14 @@ fn unsupported_van_names_schema_and_genuine_dents_never_rewrite_source_or_auto()
         assert_eq!(store.get_item("save:hand:1").unwrap(), Some(raw));
         assert_eq!(store.get_item("save:auto").unwrap().as_ref(), Some(&old_auto));
     }
+    let stale = source.patched([SavePatch::set(&["car", "type"], json!("unknown"))]).unwrap();
+    let raw = persistence::encode(&stale).unwrap();
+    store.set_item("save:hand:1", &raw).unwrap();
+    let on_foot = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
+    assert!(on_foot.plan.car.is_none() && !on_foot.needs_constructor());
+    assert_eq!(store.get_item("save:hand:1").unwrap(), Some(raw));
+    assert_eq!(store.get_item("save:auto").unwrap().as_ref(), Some(&old_auto));
     for patch in [
-        SavePatch::set(&["car", "type"], json!("unknown")),
         SavePatch::set(&["car", "box"], json!("#d70f64")),
         SavePatch::set(&["car", "ram"], json!(true)),
     ] {

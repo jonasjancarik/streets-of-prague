@@ -179,11 +179,19 @@ fn missing_io_and_native_admission_errors_have_typed_kinds_without_message_match
         Kind::Unsupported
     );
     // A different original paint is legal for an owned vehicle. An
-    // unknown body still fails admission before any candidate is published.
+    // unknown type is ignored on resume, without mutating the selected slot.
     let unknown = capture(&game()).patched([
         SavePatch::set(&["car", "type"], json!("unlisted")),
     ]).unwrap();
     put(&mut store, HAND, &unknown);
+    let foot = read(&root, HAND, &index(), "#ffffff").unwrap();
+    assert!(foot.plan.car.is_none() && !foot.needs_constructor());
+    assert_eq!(store.get_item(&persistence::key(HAND)).unwrap(), Some(persistence::encode(&unknown).unwrap()));
+    // A recognized car with an unsupported attachment still fails admission.
+    let unavailable = capture(&game()).patched([
+        SavePatch::set(&["car", "box"], json!("#d70f64")),
+    ]).unwrap();
+    put(&mut store, HAND, &unavailable);
     assert_eq!(
         read(&root, HAND, &index(), "#ffffff").err().unwrap().kind(),
         Kind::Unsupported

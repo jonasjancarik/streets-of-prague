@@ -78,8 +78,12 @@ impl Resume {
             data.matches_area(&index.area),
             "save belongs to another map area; original retained"
         );
-        let plan = persistence::live::prepare_restore(&data, index)?;
-        let remembered_station = super::radio::read(&data)?;
+        let plan = persistence::live::prepare_resume(&data, index)?;
+        let remembered_station = if plan.car.is_some() {
+            super::radio::read(&data)?
+        } else {
+            super::radio::Remembered::Missing
+        };
         let season_day = data
             .field_value(&["season"])?
             .and_then(|v| v.as_f64())
