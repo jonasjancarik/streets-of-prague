@@ -8,7 +8,7 @@ use crate::native_speech::{Link, notify};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicIsize, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -24,7 +24,7 @@ use windows::{
 #[cfg(windows)]
 use windows_sys::Win32::UI::{
     Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-    WindowsAndMessaging::{WM_GETOBJECT, WM_NCDESTROY},
+    WindowsAndMessaging::{WM_GETOBJECT, WM_NCDESTROY, WM_SETTINGCHANGE},
 };
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -36,6 +36,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[derive(Default)]
 struct WindowStatus {
     hwnd: AtomicIsize,
+    settings_changed: AtomicBool,
     gauges: AtomicU32,
 }
 #[cfg(windows)]
@@ -114,6 +115,11 @@ unsafe extern "system" fn messages(
     // SAFETY: one boxed Link belongs to this window subclass until NCDESTROY.
     // Clone before calling UIA, which can reenter the window procedure.
     unsafe {
+        // Coalesce OS preference changes. Never query SPI or mutate App
+        // inside a potentially reentrant window procedure.
+        if msg == WM_SETTINGCHANGE {
+            (&*(data as *const Link)).status.settings_changed.store(true, Ordering::Release);
+        }
         if msg == WM_GETOBJECT {
             let provider = (&*(data as *const Link)).provider.clone();
             return UiaReturnRawElementProvider(HWND(hwnd), WPARAM(w), LPARAM(l), &provider).0;
@@ -292,6 +298,11 @@ impl Live {
             }
         }
         self.link = Some(Link { status, provider });
+    }
+    #[cfg(windows)]
+    pub(super) fn take_settings_change(&self) -> bool {
+        self.link.as_ref().is_some_and(|link|
+            link.status.settings_changed.swap(false, Ordering::AcqRel))
     }
     pub(super) fn begin(&mut self, enabled: bool) -> bool {
         if !enabled {

@@ -81,9 +81,24 @@ mod desktop {
         ReduceMotion,
         EnableAnimations,
         Portal,
+        LegacyPortal,
+        AnimationDuration,
     }
     impl Setting {
         fn parse(self, bytes: &[u8]) -> Option<bool> {
+            if matches!(self, Self::AnimationDuration) {
+                // Same test as KDE xdg-desktop-portal-kde SettingsPortal
+                // readReducedMotion. An absent key gives no device signal.
+                let value = std::str::from_utf8(bytes.trim_ascii()).ok()?.parse::<f64>().ok()?;
+                return (value.is_finite() && value >= 0.).then_some(value == 0.);
+            }
+            if matches!(self, Self::LegacyPortal) {
+                return match bytes.trim_ascii() {
+                    b"(<<uint32 1>>,)" => Some(true),
+                    b"(<<uint32 0>>,)" => Some(false),
+                    _ => None,
+                };
+            }
             if matches!(self, Self::Portal) {
                 // Settings.ReadOne returns a single variant, not the nested
                 // variant returned by the deprecated Settings.Read method.
@@ -99,7 +114,8 @@ mod desktop {
                 _ => return None,
             };
             Some(match self {
-                Self::ReduceMotion | Self::Portal => on,
+                Self::ReduceMotion => on,
+                Self::Portal | Self::LegacyPortal | Self::AnimationDuration => unreachable!(),
                 Self::EnableAnimations => !on,
             })
         }
@@ -120,24 +136,33 @@ mod desktop {
         {
             return Some(value);
         }
-        query(
+        // Prefer the desktop portal. A late reply cannot extend the
+        // shared two-second deadline or accumulate child processes.
+        let mut portal = |method, setting| query(
             "/usr/bin/gdbus",
             &[
-                "call",
-                "--session",
-                "--timeout",
-                "1",
-                "--dest",
-                "org.freedesktop.portal.Desktop",
-                "--object-path",
-                "/org/freedesktop/portal/desktop",
-                "--method",
-                "org.freedesktop.portal.Settings.ReadOne",
-                "org.freedesktop.appearance",
-                "reduced-motion",
+                "call", "--session", "--timeout", "1",
+                "--dest", "org.freedesktop.portal.Desktop",
+                "--object-path", "/org/freedesktop/portal/desktop",
+                "--method", method, "org.freedesktop.appearance", "reduced-motion",
             ],
-            Setting::Portal,
-        )
+            setting,
+        );
+        if let Some(value) = portal("org.freedesktop.portal.Settings.ReadOne", Setting::Portal)
+            .or_else(|| portal("org.freedesktop.portal.Settings.Read", Setting::LegacyPortal))
+        {
+            return Some(value);
+        }
+        if desktop.is_some_and(|s| s.split(':').any(|n| n.eq_ignore_ascii_case("KDE"))) {
+            for program in ["/usr/bin/kreadconfig6", "/usr/bin/kreadconfig5"] {
+                if let Some(value) = query(program, &[
+                    "--file", "kdeglobals", "--group", "KDE", "--key", "AnimationDurationFactor",
+                ], Setting::AnimationDuration) {
+                    return Some(value);
+                }
+            }
+        }
+        None
     }
 
     pub(super) fn read() -> Option<bool> {
@@ -243,6 +268,30 @@ mod desktop {
             Some(true)
         );
         assert_eq!(linux(desktop, |_, _, _| None), None);
+    }
+
+    #[test]
+    fn legacy_variant_and_kde_fallback_require_an_explicit_setting() {
+        for (text, expected) in [(b"(<<uint32 1>>,)\n".as_slice(), true), (b"(<<uint32 0>>,)", false)] {
+            let result = linux(Some("KDE"), |p, args, parser| {
+                assert_eq!(p, "/usr/bin/gdbus");
+                if args.contains(&"org.freedesktop.portal.Settings.ReadOne") { None }
+                else { parser.parse(text) }
+            });
+            assert_eq!(result, Some(expected));
+        }
+        for (text, expected) in [("0.0", Some(true)), ("0.5", Some(false)), ("", None),
+            ("NaN", None), ("inf", None), ("-1", None), ("0 extra", None)] {
+            assert_eq!(linux(Some("plasma:kde"), |p, args, parser| {
+                if p != "/usr/bin/kreadconfig5" { return None; }
+                assert!(args.ends_with(&["--key", "AnimationDurationFactor"]));
+                parser.parse(text.as_bytes())
+            }), expected);
+        }
+        assert_eq!(linux(Some("sway"), |p, _, _| {
+            assert_eq!(p, "/usr/bin/gdbus");
+            None
+        }), None);
     }
 
     #[cfg(windows)]

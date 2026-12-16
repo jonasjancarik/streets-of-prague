@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R819 Refresh motion preferences on Windows and older Linux desktops (16 Dec 2026)
+
+Integrated WM_SETTINGCHANGE in the existing native subclass. The host coalesces updates before reading SPI. Linux adds strict legacy portal variant decoding and KDE-only kreadconfig6/5 fallback following KDE xdg-desktop-portal-kde SettingsPortal::readReducedMotion. The two-second deadline and unknown state remain. Test code covers both encodings and invalid preferences. Check live changes, desktop isolation and startup on each platform.
+
 ## R818 Surface software rendering at startup and during slow play (16 Dec 2026)
 
 Integrated the graphicswarning.ts software check with native wgpu device identity on startup and replacement. Localized status uses the free row above the first control, including speech and expanded choices. Auto Lowest gives driver advice when appropriate. Local feedback export records software rendering. No change to preset, adapter selection or hardware acceptance. Test code covers both languages, retained rows, device changes and software names.

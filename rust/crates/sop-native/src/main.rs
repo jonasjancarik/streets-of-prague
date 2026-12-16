@@ -13754,6 +13754,10 @@ impl ApplicationHandler<Event> for App {
         self.release_look();
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        if self.live_status.take_settings_change() {
+            self.reduced_motion.refresh(&self.runtime);
+        }
         #[cfg(not(windows))]
         self.reduced_motion.poll(&self.runtime);
         self.check_look();
