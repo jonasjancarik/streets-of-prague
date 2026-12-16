@@ -13,6 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    survey: Option<crate::road_surfaces::Prepared<'static>>,
     signs:Option<Result<crate::traffic_signs::inputs::Inputs,String>>,
     signs_flags:crate::sign_placement::parking::Flags,
     landmarks:Option<crate::landmarks::Inputs>,
@@ -311,6 +312,7 @@ impl TileBytes {
             ground_spacing:Default::default(),roof_clutter:true,
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
+            survey: None,
             support_world_only:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             ground_work:Default::default(),
@@ -869,6 +871,7 @@ impl TileBytes {
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{actual_phases:self.worker_budget.actual_phases(),external_bytes,phase_base,phase_limit:worker_bytes,ground_work:self.ground_work})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
+            survey: self.survey.take(),
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
             ground_spacing:self.ground_spacing,
             section_fences:self.mapped_fences_request==crate::mapped_fences::Request::Requested,

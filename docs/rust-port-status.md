@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R797 Carry bounded road surveys through world, capture and weather (16 Dec 2026)
+
+Private ordered survey fits now survive file release with per-tile credit and retained-byte accounting. Ground sampling and physical capture apply them before grades and bridge walks, weather takes the same owner, and render refinement receives survey boxes first. A synthetic tile checks lower-only precedence, automatic terrace labels versus numeric zero, water, boundary and credit refusal. Production preview selection and tile input wiring remain pending. The supplied optional files still fail their build match as expected.
+
 ## R796 Share four compiler lanes across vehicle material pairs (16 Dec 2026)
 
 Civilian and patrol bodies and patrol beacons now issue both lighting layouts through one bounded queue per bank. Each layout retains its own depth cache and sample count. A single-layout renderer still builds only its two passes. Real DX12 descriptor checks cover absent and present scene layouts with separate 1x and 4x depths. The 632 ms R790 High patrol cost needs live comparison on the next candidate.

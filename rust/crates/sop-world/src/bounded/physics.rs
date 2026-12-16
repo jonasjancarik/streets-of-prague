@@ -481,7 +481,7 @@ impl World {
         let tile = &self.tiles[0];
         let h = self.grades.sample(
             &tile.metadata.magistrala,
-            || {
+            || self.surveyed(x, y, side, || {
                 if let Some(tin)=&self.tin
                     && let Some(height)=tin.sample(x,y,side,self.index.reference()) {
                     return height;
@@ -496,7 +496,7 @@ impl World {
                         side,
                     )
                 })
-            },
+            }),
             [x, y],
             0,
             side,

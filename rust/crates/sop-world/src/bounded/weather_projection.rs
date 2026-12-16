@@ -77,6 +77,7 @@ pub struct WeatherProjection {
     tin: Option<Tin>,
     grades: Grades,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
+    survey: Option<crate::road_surfaces::Prepared<'static>>,
     water: Vec<WaterSurface>,
 }
 impl World {
@@ -106,6 +107,7 @@ impl World {
             tin: self.tin,
             grades: self.grades,
             underpass: self.underpass,
+            survey: self.survey,
             water: self.water,
         };
         Ok(out)
@@ -135,7 +137,7 @@ impl WeatherProjection {
             &self.grades,
             || &self.parts,
             || {
-                raw(
+                let terrain = || raw(
                     self.tin.as_ref(),
                     self.reference,
                     &self.samplers,
@@ -146,7 +148,12 @@ impl WeatherProjection {
                     }),
                     point,
                     side,
-                )
+                );
+                match &self.survey {
+                    Some(fits) => fits.terrain(point, side, &self.samplers[0],
+                        self.terraces.as_deref().unwrap_or_default(), terrain),
+                    None => terrain(),
+                }
             },
             point,
             side,
@@ -189,6 +196,7 @@ impl WeatherProjection {
             self.samplers.iter().map(Sampler::retained_bytes).sum(),
             self.tin.as_ref().map_or(0, Tin::retained_bytes),
             self.underpass.as_deref().map_or(0, crate::bridge_walk::Fit::retained_bytes),
+            self.survey.as_ref().map_or(0, crate::road_surfaces::Prepared::owned_bytes),
             self.grades
                 .retained_bytes()
                 .checked_sub(size_of::<Grades>())

@@ -7,7 +7,7 @@ use serde::Deserialize;
 mod reader;
 pub use reader::{File, Tile, read};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Patch {
     pub id: String,
     pub r#box: [f64; 4],
@@ -103,11 +103,47 @@ impl<'a> Prepared<'a> {
         );
         Ok(prepared)
     }
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.indices.map_or(self.patches.len(), <[usize]>::len)
     }
     fn patch(&self, index: usize) -> &Patch {
         &self.patches[self.indices.map_or(index, |a| a[index])]
+    }
+    pub(crate) fn boxes(&self) -> impl Iterator<Item = [f64; 4]> + '_ {
+        (0..self.count()).map(|i| self.patch(i).r#box)
+    }
+
+    /// A worker may release the file after accepting its own ordered fits.
+    /// Invoice repeated indices repeatedly, without copying unrelated tiles.
+    pub fn to_tile_owned(&self, credit: usize) -> Result<Prepared<'static>> {
+        let mut left = credit.min(32 * 1024 * 1024);
+        for i in 0..self.count() {
+            let p = self.patch(i);
+            let bytes = size_of::<Patch>() + p.id.len() + p.weights.len()
+                + p.heights.as_deref().map_or(0, size_of_val);
+            left = left.checked_sub(bytes)
+                .ok_or_else(|| anyhow::anyhow!("road survey tile credit"))?;
+        }
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(self.count())?;
+        rows.extend((0..self.count()).map(|i| self.patch(i).clone()));
+        let owned = Prepared::new_owned(rows, self.reference)?;
+        ensure!(owned.owned_bytes() <= credit, "road survey retained credit");
+        Ok(owned)
+    }
+
+    pub(crate) fn terrain(
+        &self, [x, y]: [f64; 2], side: Option<u8>,
+        sampler: &crate::terrain::Sampler, terraces: &[crate::terrain::Terrace],
+        raw: impl Fn() -> f64,
+    ) -> f64 {
+        // False means automatic terrace choice, distinct from numeric zero.
+        // The fit asks its base only at the original point and side.
+        self.sample(x, y, side.map(Side::Label), |_, _, _| Ok::<_, ()>(raw()),
+            (!terraces.is_empty()).then_some(|x, y| {
+                Ok::<_, ()>(f64::from(sampler.side(terraces, x, y, None)))
+            }),
+        ).unwrap_or(f64::NAN)
     }
     pub(crate) fn owns_source(&self) -> bool {
         self.patches.is_owned() && self.indices.is_none()

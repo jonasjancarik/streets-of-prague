@@ -73,6 +73,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub survey: Option<crate::road_surfaces::Prepared<'static>>,
     pub source_metadata_digest:[u8;32],
     pub original_ipr_digest:Option<[u8;32]>,
     pub source_shelters_expected:bool,
@@ -148,6 +149,7 @@ pub struct World {
     levels: Vec<crate::levels::Level>,
     grades: crate::levels::Grades,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
+    survey: Option<crate::road_surfaces::Prepared<'static>>,
     roofs: crate::roof_surface::RoofSurface,
     water: Vec<crate::water_surface::WaterSurface>,
     carriageway: Option<crate::carriageway::Mask>,
@@ -375,6 +377,10 @@ impl World {
                 })
                 .collect::<Result<Vec<_>>>()?
         };
+        if let Some(fits) = &surfaces.survey {
+            ensure!(!perimeter && tiles.len() == 1 && fits.owns_source()
+                && fits.reference() == index.reference(), "road survey owner or datum");
+        }
         let underpass = if perimeter { None } else {
             crate::bridge_walk::for_tile(&tiles[0].metadata)
                 .map_err(|e| anyhow::anyhow!("Source bridge walk: {e:?}"))?
@@ -485,6 +491,7 @@ impl World {
             perimeter,
             terrain_samplers,
             underpass,
+            survey: surfaces.survey,
             tin: surfaces.tin,
             levels: surfaces.levels,
             grades,
@@ -1527,7 +1534,8 @@ impl World {
             .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
     }
     fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
-        let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,||self.raw_ground_on(x,y,side),[x,y],side,self.index.reference());
+        let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,
+            ||self.surveyed(x,y,side,||self.raw_ground_on(x,y,side)),[x,y],side,self.index.reference());
         crate::bridge_walk::after_grade(self.underpass.as_deref(),[x,y],side,self.index.reference(),h)
     }
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
@@ -1562,6 +1570,11 @@ impl World {
     /// Whether this prepared world's render relief uses genuine survey TIN data.
     pub fn relief_has_tin(&self) -> bool {
         self.tin.is_some()
+    }
+    fn surveyed(&self, x: f64, y: f64, side: Option<u8>, raw: impl Fn() -> f64) -> f64 {
+        let Some(fits) = &self.survey else { return raw() };
+        fits.terrain([x,y], side, &self.terrain_samplers[0],
+            self.tiles[0].metadata.terraces.as_deref().unwrap_or_default(), raw)
     }
     fn raw_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
         weather_projection::raw(self.tin.as_ref(),self.index.reference(),&self.terrain_samplers,self.tiles.iter().map(|t|weather_projection::TileView{bounds:t.metadata.r#box,grid:&t.grid,terraces:t.metadata.terraces.as_deref().unwrap_or_default()}),[x,y],side)
@@ -1995,6 +2008,7 @@ impl World {
             self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
             self.grades.retained_bytes(),
             self.underpass.as_deref().map_or(0,crate::bridge_walk::Fit::retained_bytes),
+            self.survey.as_ref().map_or(0,crate::road_surfaces::Prepared::owned_bytes),
             self.roofs.retained_bytes(),
             self.water.capacity() * std::mem::size_of::<crate::water_surface::WaterSurface>(),
             self.water

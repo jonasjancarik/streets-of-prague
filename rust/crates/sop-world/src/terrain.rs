@@ -226,7 +226,7 @@ impl Sampler {
             checked: unit >= 0.1,
         })
     }
-    fn side(&self, terraces: &[Terrace], x: f64, y: f64, side: Option<u8>) -> u8 {
+    pub(crate) fn side(&self, terraces: &[Terrace], x: f64, y: f64, side: Option<u8>) -> u8 {
         side.unwrap_or_else(|| {
             self.order
                 .iter()

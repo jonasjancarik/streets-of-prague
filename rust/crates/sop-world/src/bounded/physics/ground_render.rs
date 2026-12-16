@@ -2,6 +2,40 @@
 //! Collector triangles or changes any sampler, cell, level or support owner.
 use super::*;
 mod seams;
+#[cfg(test)]
+#[test]
+fn surveyed_ground_keeps_order_sides_and_weather_after_source_release() -> anyhow::Result<()> {
+    use crate::{MapIndex, TileMetadata, HeightGrid, bounded::{Tile, TileSurfaces}, road_surfaces::{Patch, Prepared}};
+    let index = std::sync::Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[40,20],"origin":[20,10],"tile":40,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":5,"step":10}}"#)?);
+    let reference = index.reference();
+    let survey = {
+        let patch = |id: &str, h: f64, lower: bool| Patch {
+            id: id.into(), r#box: [-2.,-2.,2.,2.], n: [5,5],
+            weights: (0..25).map(|i| if i%5>0 && i%5<4 && (5..20).contains(&i) {255} else {0}).collect(),
+            heights: Some(vec![reference + h; 25]), lower_only: lower.then_some(true), z: None,
+        };
+        let rows = [patch("lower", 3., true), patch("next", 2., false)];
+        let fits = Prepared::new(&rows, reference)?;
+        let owned = fits.to_tile_owned(4096)?;
+        assert!(fits.to_tile_owned(owned.owned_bytes()-1).is_err());
+        owned
+    };
+    let metadata = TileMetadata::decode(br#"{"i":0,"j":0,"box":[-20,-10,20,10],"terraces":[{"label":2,"polys":[[[[0.5,-1],[1.5,-1],[1.5,1],[0.5,1]]]]}]}"#, &index,0,0)?;
+    let grid = HeightGrid { heights: vec![6.;25], n: 5, step: 10., labels: None };
+    let world = World::streamed_tile_with_surfaces(index, Tile {metadata, grid},
+        crate::Mesh::default(), 0, 0, TileSurfaces {survey:Some(survey), ..Default::default()})?;
+    assert!(grade_boxes(&world, 63).is_err());
+    assert_eq!(grade_boxes(&world, 64)?.0, [[-2.,-2.,2.,2.];2]);
+    for (x, side, expected) in [(0.,None,2.), (0.,Some(1),6.), (1.,None,6.), (1.,Some(0),2.), (2.,None,6.)] {
+        assert_eq!(world.ground_on(x,0.,side),expected);
+        assert_eq!(world.capture_base_on(x,0.,side),expected);
+    }
+    let weather = world.into_weather_projection()?;
+    assert_eq!(weather.weather_terrain([0.,0.], false), Some(2.));
+    assert_eq!(weather.weather_terrain([0.,0.], true), Some(6.));
+    assert_eq!(weather.weather_terrain([1.,0.], false), Some(6.));
+    Ok(())
+}
 pub(super) use seams::Street;
 use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side};
 // The final argument is the actual live kernel/cache capacity at emission,
@@ -83,7 +117,8 @@ fn kernel<T,E:std::fmt::Debug>(r:std::result::Result<T,g::Error<E>>)->Result<T>{
 // Exact Source magistrala.ts gradeBoxes insertion order/union; not road polygons.
 fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
     let rows=&world.tiles[0].metadata.magistrala;ensure!(rows.len()<=65_536,"ground grade count");
-    let extra=usize::from(world.underpass.is_some());
+    let surveys = world.survey.as_ref().map_or(0, crate::road_surfaces::Prepared::count);
+    let extra=usize::from(world.underpass.is_some())+surveys;
     let bound=rows.len().checked_mul(std::mem::size_of::<(i64,[f64;4])>()+32).and_then(|n|n.checked_add(extra*32)).context("ground grade allocation bound")?;
     ensure!(bound<=available,"ground grade actual phase");let mut grouped=Vec::<(i64,[f64;4])>::new();grouped.try_reserve_exact(rows.len())?;let mut work=0u64;
     for p in rows.iter().filter(|p|p[0]==0.){
@@ -92,7 +127,13 @@ fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
         let mut found=false;for (k,old) in &mut grouped{work+=1;ensure!(work<=SOURCE_GROUND_WORK,"ground grade work limit");if *k==key{*old=[old[0].min(b[0]),old[1].min(b[1]),old[2].max(b[2]),old[3].max(b[3])];found=true;break;}}
         if !found{grouped.push((key,b));}
     }
-    let mut out=Vec::new();out.try_reserve_exact(grouped.len()+extra)?;out.extend(grouped.into_iter().map(|(_,b)|b));
+    let mut out=Vec::new();out.try_reserve_exact(grouped.len()+extra)?;
+    if let Some(fits) = &world.survey {
+        out.extend(fits.boxes());
+        work += surveys as u64;
+        ensure!(work <= SOURCE_GROUND_WORK, "ground survey work limit");
+    }
+    out.extend(grouped.into_iter().map(|(_,b)|b));
     if let Some(fit)=&world.underpass{out.push(fit.bounds());}
     Ok((out,work))
 }
