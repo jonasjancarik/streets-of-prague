@@ -28,6 +28,7 @@ pub struct State {
     _metadata: Option<TemporaryCpu>,
     pub error: Option<String>,
     transactions: u64,
+    grid_revision: u64,
     cold_bytes:usize,
     preparation_cpu:Option<usize>,
 }
@@ -38,6 +39,7 @@ impl State {
         ensure!(next_epoch > self.epoch, "bench fresh retirement epoch");
         self.kept.clear();
         self.published.clear();
+        self.grid_revision = self.grid_revision.checked_add(1).context("bench retirement revision")?;
         self.epoch = next_epoch;
         self.error = None;
         self.cold_bytes = 0;
@@ -50,6 +52,26 @@ impl State {
     fn reserve_cpu(&mut self,cache:&Cache<PreparedTile>,bytes:usize,message:&'static str)->Result<TemporaryCpu>{
         if let Some(permit)=cache.reserve_temporary_cpu(bytes){Ok(permit)}else{self.preparation_cpu=Some(bytes);anyhow::bail!(message)}
     }
+    pub(super) fn grid_revision(&self) -> u64 { self.grid_revision }
+
+    /// The unlevelled grid query already chose its tile. Read its current
+    /// receipt only, with the same detached-row witness as physical views.
+    pub(super) fn crowd_cell(&self, cache: &Cache<PreparedTile>, id: sop_world::streaming::TileId, x: f64, y: f64) -> u8 {
+        let Some(ticket) = self.published.iter().find(|t| t.tile == id) else { return 0; };
+        self.ticket_cell(cache, *ticket, x, y)
+    }
+
+    fn ticket_cell(&self, cache: &Cache<PreparedTile>, ticket: Ticket, x: f64, y: f64) -> u8 {
+        let Some(receipt) = cache.resident(ticket.tile)
+            .filter(|r| r.ticket == ticket)
+            .and_then(|r| r.payload.as_ref())
+            .and_then(|tile| tile.benches.as_ref().ok())
+            .and_then(Option::as_ref) else { return 0; };
+        receipt.standing_cell(0, x, y, 0, |row| {
+            self.kept.iter().any(|k| k.source.row() == row && k.detached)
+        })
+    }
+
     /// Only actual published Source owners contribute standing cells. The
     /// baseline, level, overlapping contributors and real cell semantics remain.
     pub fn overlay_cell(
@@ -63,23 +85,10 @@ impl State {
         if base != 0 || level != 0 {
             return base;
         }
-        self.published.iter().fold(base, |cell, ticket| {
-            let Some(tile) = cache
-                .resident(ticket.tile)
-                .filter(|r| r.ticket == *ticket)
-                .and_then(|r| r.payload.as_ref())
-            else {
-                return cell;
-            };
-            let Some(receipt) = tile.benches.as_ref().ok().and_then(Option::as_ref) else {
-                return cell;
-            };
-            receipt.standing_cell(cell, x, y, level, |row| {
-                self.kept
-                    .iter()
-                    .any(|k| k.source.row() == row && k.detached)
-            })
-        })
+        self.published.iter().find_map(|&ticket| {
+            let cell = self.ticket_cell(cache,ticket,x,y);
+            (cell != 0).then_some(cell)
+        }).unwrap_or(base)
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":ACTORS,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"castor_foot_kick":true,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"family":k.source.family(),"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
@@ -238,6 +247,7 @@ impl State {
         if self.epoch != epoch {
             self.kept.clear();
             self.published.clear();
+            self.grid_revision = self.grid_revision.checked_add(1).context("bench retirement revision")?;
             self._metadata = None;
             self.epoch = epoch;
             self.preparation_cpu=None;self.cold_bytes=0;
@@ -278,7 +288,10 @@ impl State {
             let pose = physics
                 .bench_pose(epoch, &k.source)?
                 .context("bench live Scene authority disappeared")?;
-            k.detached = pose.1;
+            if k.detached != pose.1 {
+                self.grid_revision = self.grid_revision.checked_add(1).context("bench grid revision")?;
+                k.detached = pose.1;
+            }
             if k.detached {
                 wanted.push(k.source.clone());
             }
@@ -383,7 +396,10 @@ impl State {
         self.kept
             .retain(|k| wanted.iter().any(|b| Arc::ptr_eq(&k.source, b)));
         self.kept.extend(additions);
-        self.published = published;
+        if self.published != published {
+            self.grid_revision = self.grid_revision.checked_add(1).context("bench publication revision")?;
+            self.published = published;
+        }
         if changed {
             self.transactions = self
                 .transactions

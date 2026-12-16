@@ -18,33 +18,34 @@ const PAGES: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 struct Page<W = World> {
     ticket: Ticket,
     world: Weak<W>,
-    revisions: [Option<u64>; 3],
+    revisions: [Option<u64>; 4],
 }
 impl<W> Page<W> {
-    fn new(ticket: Ticket, world: &Arc<W>, revisions: [Option<u64>; 3]) -> Self {
+    fn new(ticket: Ticket, world: &Arc<W>, revisions: [Option<u64>; 4]) -> Self {
         Self {
             ticket,
             world: Arc::downgrade(world),
             revisions,
         }
     }
-    fn matches(&self, ticket: Ticket, world: &Arc<W>, revisions: [Option<u64>; 3]) -> bool {
+    fn matches(&self, ticket: Ticket, world: &Arc<W>, revisions: [Option<u64>; 4]) -> bool {
         self.ticket == ticket
             && self.world.ptr_eq(&Arc::downgrade(world))
             && self.revisions == revisions
     }
 }
-fn revisions(w: &World) -> [Option<u64>; 3] {
+fn revisions(w: &World) -> [Option<u64>; 4] {
     [
         w.standing.as_ref().map(|s| s.revision()),
         w.shelters.as_ref().map(|s| s.revision()),
         w.traffic_signs.get().map(|s| s.occupancy.revision()),
+        w.fence_sections.get().map(|s| s.count() as u64),
     ]
 }
 pub(crate) struct Snapshot {
     pages: [Option<Page>; PAGES],
     len: usize,
-    joined: u64,
+    joined: [u64; 2],
     generation: u64,
     allocation: TemporaryCpu,
 }
@@ -60,7 +61,7 @@ impl Snapshot {
         let mut out = Box::new(Self {
             pages: std::array::from_fn(|_| None),
             len: 0,
-            joined: 0,
+            joined: [0; 2],
             generation: 0,
             allocation,
         });
@@ -76,7 +77,7 @@ impl Snapshot {
         &self,
         map: &Arc<MapIndex>,
         cache: &Cache<PreparedTile>,
-        joined: u64,
+        joined: [u64; 2],
     ) -> Result<bool, Error> {
         if !cache.owns_temporary_cpu(&self.allocation) {
             return Err(Error::Invalid("Source Tours foreign query cache"));
@@ -106,7 +107,7 @@ impl Snapshot {
         &mut self,
         map: &Arc<MapIndex>,
         cache: &Cache<PreparedTile>,
-        joined: u64,
+        joined: [u64; 2],
     ) -> Result<u64, Error> {
         if self.current(map, cache, joined)? {
             return Ok(self.generation);
@@ -153,7 +154,7 @@ mod tests {
             tile: TileId(1, 2),
             generation: 3,
         };
-        let rev = [Some(0), Some(2), None];
+        let rev = [Some(0), Some(2), None, Some(1)];
         let page = Page::new(ticket, &world, rev);
         assert!(page.matches(ticket, &world, rev));
         assert!(!page.matches(ticket, &foreign, rev));
@@ -165,7 +166,7 @@ mod tests {
             &world,
             rev
         ));
-        for i in 0..3 {
+        for i in 0..rev.len() {
             let mut changed = rev;
             changed[i] = Some(changed[i].unwrap_or(0) + 1);
             assert!(!page.matches(ticket, &world, changed));

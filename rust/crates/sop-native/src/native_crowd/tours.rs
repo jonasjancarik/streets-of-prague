@@ -43,7 +43,7 @@ impl NativeCrowd {
         graph: &WalkGraph,
         map: &std::sync::Arc<sop_world::MapIndex>,
         cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
-        joined: u64,
+        joined: [u64; 2],
         world: &impl Ground,
         stamp: (u64, u64),
         dt: f64,

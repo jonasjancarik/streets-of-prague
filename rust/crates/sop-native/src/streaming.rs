@@ -1925,7 +1925,15 @@ impl Streaming {
         self.world(x, y).map_or(0., |w| w.ground(x, y))
     }
     pub fn blocked(&self, x: f64, y: f64) -> bool {
-        self.crowd_cell(x, y) != 0
+        // Physical callers retain the lower surface even where the
+        // unlevelled pedestrian query can see a bridge above it.
+        let Some((id, world)) = self.resident_world(x, y) else { return true; };
+        let base = match self.landmark_base_cell_in(id,x,y) {
+            landmarks::BaseCell::Unready => return true,
+            landmarks::BaseCell::Unchanged => None,
+            landmarks::BaseCell::Authored(blocked) => Some(blocked),
+        };
+        world.blocked_with_base(x,y,base)
     }
     #[allow(dead_code, reason = "Legacy host wrapper preserves default readiness")]
     pub fn can_tick(&self, g: &sop_core::play::Game) -> bool {
@@ -2446,7 +2454,7 @@ impl Ground for ConstructorGrid<'_> {
     fn solid(&self,x:f64,y:f64)->bool {self.base_cell(x,y)!=0}
     fn base_cell(&self,x:f64,y:f64)->u8 {
         let cell=self.0.crowd_cell(x,y);
-        self.0.benches.overlay_cell(&self.0.cache,self.0.close.overlay_cell(cell,x,y,0),x,y,0)
+        self.0.close.overlay_cell(cell,x,y,0)
     }
 }
 
@@ -2675,7 +2683,8 @@ impl Ground for Streaming {
             landmarks::BaseCell::Unchanged => None,
             landmarks::BaseCell::Authored(blocked) => Some(blocked),
         };
-        if world.blocked_with_base(x,y,base) {255} else {0}
+        let furniture = self.benches.crowd_cell(&self.cache, id, x, y);
+        world.crowd_grid_at(x,y,base,furniture)
     }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.standing_fence(x,y,radius,up,include)

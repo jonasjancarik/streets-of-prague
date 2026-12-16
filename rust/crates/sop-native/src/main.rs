@@ -5227,7 +5227,7 @@ impl App {
         }
         if !contacts_resume&&initialized&&receipt.updated&&let Some(crowd)=&mut self.city_crowd {
             let scope=contact_frame.map(|f|f.scope).or(self.police.navigation_scope).or(self.refuse.navigation_scope).unwrap_or((u64::from(self.scene_epoch),traffic.step_sequence()));
-            if !crowd.update_tours(&stream.navigation.walk,stream.index(),&stream.cache,stream.joined(),&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
+            if !crowd.update_tours(&stream.navigation.walk,stream.index(),&stream.cache,[stream.joined(),stream.benches.grid_revision()],&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
                 self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,centre,radius,receipt,initialized},population,source_frame:source_frame.take()});
                 self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Tours});
                 #[cfg(feature="rapier-physics")]

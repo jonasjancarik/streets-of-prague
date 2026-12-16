@@ -1665,7 +1665,7 @@ impl World {
             let col=((x-self.bounds[0])*2.) as usize;
             let row=((y-self.bounds[1])*2.) as usize;
             let index=row*self.width+col;
-            if self.fence_only.get(index/64).is_some_and(|word|word&(1<<(index%64))!=0)
+            if self.fence_raster_at(index)
                 && let Some(state)=self.fence_sections.get() && state.count()>0
             {
                 let cx=self.bounds[0]+(col as f64+0.5)*0.5;
@@ -1723,7 +1723,30 @@ impl World {
         let col=((x-self.bounds[0])*2.) as usize;
         let row=((y-self.bounds[1])*2.) as usize;
         let index=row*self.width+col;
-        self.fence_only.get(index/64).is_some_and(|word|word&(1<<(index%64))!=0)
+        self.fence_raster_at(index)
+    }
+    fn fence_raster_at(&self, index: usize) -> bool {
+        // Step edges stamp 255 AFTER the legacy panel stroke (1). Even
+        // removal of a registered section cannot open a retaining wall.
+        self.cells.get(index) == Some(&1)
+            && self.fence_only.get(index/64).is_some_and(|word|word&(1<<(index%64))!=0)
+    }
+    /// tiles.ts grid.at, for readers with no level. Standing sections are
+    /// tested separately by Crowd.blocked at the actual radius and height.
+    /// Never use this projection for level-aware movement or Rapier contacts.
+    pub fn crowd_grid_at(&self, x: f64, y: f64, base: Option<bool>, furniture: u8) -> u8 {
+        if !x.is_finite() || !y.is_finite() || x < self.bounds[0] || x >= self.bounds[2]
+            || y < self.bounds[1] || y >= self.bounds[3] {
+            return 255;
+        }
+        let base = base.or_else(|| (self.fence_sections.get().is_some()
+            && self.fence_raster_only(x,y)).then_some(false));
+        let raw = if self.blocked_with_base(x,y,base) { 255 } else { furniture };
+        if raw == 0 || self.levels.is_empty() || self.tiles.len() != 1 {
+            return raw;
+        }
+        crowd_deck_cell(raw, x, y, self.levels.iter().zip(&self.tiles[0].metadata.structures)
+            .map(|(level, structure)| (structure.level, &level.mask)))
     }
     pub fn cell_at_with_base(&self, x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
         self.cell_at_base(x,y,level,z,base)
@@ -2062,7 +2085,27 @@ impl World {
         }
     }
 }
+fn crowd_deck_cell<'a>(raw: u8, x: f64, y: f64,
+    mut levels: impl Iterator<Item=(i32, &'a crate::levels::Mask)>) -> u8 {
+    if levels.any(|(level, mask)| level > 0 && mask.at(x, y)) { 0 } else { raw }
+}
+
+#[cfg(test)]
+#[test]
+fn crowd_decks_use_only_positive_masked_cells() {
+    let mask = crate::levels::Mask::new([0.,0.,8.,8.], &[vec![vec![
+        [1.,1.],[6.,1.],[6.,6.],[1.,6.],[1.,1.]
+    ]]]).unwrap();
+    for cell in [254,255] {
+        assert_eq!(crowd_deck_cell(cell, 3., 3., [(-1,&mask),(0,&mask)].into_iter()), cell);
+        assert_eq!(crowd_deck_cell(cell, 3., 3., [(-1,&mask),(2,&mask)].into_iter()), 0);
+        assert_eq!(crowd_deck_cell(cell, 7., 7., [(1,&mask)].into_iter()), cell);
+    }
+}
 impl sop_core::play::Ground for World {
+    fn crowd_cell(&self, x: f64, y: f64) -> u8 {
+        self.crowd_grid_at(x,y,None,0)
+    }
     fn ready_region(&self,bounds:[[f64;2];2])->bool {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
         let lo=[((bounds[0][0]+self.index.origin[0])/self.index.tile).floor(),((bounds[0][1]+self.index.origin[1])/self.index.tile).floor()];

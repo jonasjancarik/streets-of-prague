@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R826 Resolve pedestrian bridge masks and resident street obstacles (16 Dec 2026)
+
+Integrated positive deck overrides for unlevelled crowd queries. Kept physical lower cells independent and protected step walls under fence overlays. Resident bench changes and standing fence changes invalidate held tour snapshots. Native strict and shared wasm strict checks and native/world test compilation passed with existing test warnings. Seeded courtyard reachability and complete raster parity remain open. Recheck bridge, bench, fence and tour journeys before reusing crowd evidence.
+
 ## R825 Keep sampled travel controls through retained Source frames (16 Dec 2026)
 
 Integrated the original input sample across road lookup, taxi preparation and fixed-step continuations. All five fast ride decisions see the sampled run control. A jump belongs to the sampled frame once and a later press survives into the next sample. Direct steps consume it on completion. Manual tram control cancels passenger loading and speed-up. Native and wasm strict checks plus core/native test code passed. Recheck input and hold evidence with live keyboard, touch and pad across support, focus and takeover.
