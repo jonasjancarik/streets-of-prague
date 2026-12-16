@@ -1,6 +1,8 @@
 //! Source #t-steer and #t-right. Both hit tests and the retained HUD use
 //! logical pixels. Convert to physical coordinates only at publication.
 use super::{MAX_VERTICES, State, Vertex, glyph};
+#[path="hud_corners.rs"]
+pub mod corners;
 pub type Point = [f64; 2];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {

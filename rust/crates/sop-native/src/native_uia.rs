@@ -208,8 +208,21 @@ impl MapCue {
     }
 }
 
+fn corner_label(c: sop_render::street_touch::corners::Corners, point: [f64;2], cs:bool) -> Option<&'static str> {
+    use sop_render::street_touch::corners::Command;
+    let (en,cz)=match c.hit(point)? {
+        Command::Feedback=>("Feedback and web services","Připomínky a webové služby"),
+        Command::Settings=>("Pause and settings","Pauza a nastavení"),
+        Command::Sound if c.sound=>("Sound on (M)","Zvuk zapnutý (M)"),
+        Command::Sound=>("Sound off (M)","Zvuk vypnutý (M)"),
+        Command::Fullscreen if c.fullscreen=>("Leave full screen","Ukončit celou obrazovku"),
+        Command::Fullscreen=>("Full screen","Celá obrazovka"),
+    };
+    Some(if cs {cz} else {en})
+}
 #[derive(Default)]
 pub(super) struct Live {
+    corner: Option<&'static str>,
     cue: MapCue,
     link: Option<Link>,
     last_check: Option<Instant>,
@@ -218,6 +231,13 @@ pub(super) struct Live {
     reader: crate::native_live_panel::Reader,
 }
 impl Live {
+    pub(super) fn corners(&mut self, hit:Option<(sop_render::street_touch::corners::Corners,[f64;2])>, cs:bool) {
+        let next=hit.and_then(|(c,point)|corner_label(c,point,cs));
+        if self.corner!=next {
+            self.corner=next;
+            if let (Some(link),Some(label))=(&self.link,next){notify(link,"sop.corner",label);}
+        }
+    }
     pub(super) fn attach(&mut self, window: &Window) {
         *self = Self::default();
         let Ok(handle) = window.window_handle() else {
@@ -379,6 +399,17 @@ fn notify(link: &Link, id: &str, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn street_names_follow_only_the_rendered_icon_and_live_state() {
+        use sop_render::street_touch::corners::Corners;
+        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true};
+        assert_eq!(corner_label(c,[930.,30.],true),Some("Pauza a nastavení"));
+        assert_eq!(corner_label(c,[888.,30.],false),Some("Sound on (M)"));
+        assert_eq!(corner_label(Corners{sound:false,..c},[888.,30.],true),Some("Zvuk vypnutý (M)"));
+        assert_eq!(corner_label(Corners{fullscreen:true,..c},[846.,30.],true),Some("Ukončit celou obrazovku"));
+        assert_eq!(corner_label(c,[804.,30.],false),Some("Feedback and web services"));
+        assert_eq!(corner_label(c,[909.,30.],true),None);
+    }
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
     #[test]
     fn poster_names_only_after_settling_and_only_once() {

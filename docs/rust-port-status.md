@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R793 Restore street corner controls for mouse and touch (16 Dec 2026)
+
+The Source street now has fullscreen, sound, pause/settings and feedback buttons above the minimap. Feedback opens the native services panel only. Shared physical hit rectangles, state and viewport checks, cancellation on replacement, no speech repetition on a stationary Windows pointer. The borrowed HUD suffix reserves no new GPU storage. Tight overlaps decline the strip rather than obscuring driving controls. 10 renderer tests and 43 native checks plus strict passed. Ordinary input, visual placement, device audio and actual reader still need review.
+
 ## R792 Give cold loading stages the launch illustration and weighted progress (16 Dec 2026)
 
 LoadedMvp started the live menu decoder before initialize set its flag. That prevented the only cold owner from taking a worker loan. Reserve after mandatory kits instead, through first device adoption. Show the Source floored percentage, a red bar driven by the stage-entry estimate and a separate stage count in English and Czech. No extra scene or GPU allocation. 47 renderer tests including actual DX12 and three sizes, 8 native and both strict targets passed. Four ordinary stage presentations still need review.

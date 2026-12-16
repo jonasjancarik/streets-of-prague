@@ -229,6 +229,13 @@ impl App {
             && !self.missions.as_ref().is_some_and(|m| m.dialog_active())
             && self.exit_after_source.is_none()
     }
+    pub(super) fn toggle_fullscreen(&mut self) {
+        self.release_look();
+        self.pointer.cancel();
+        if let Some(w) = &self.window {
+            w.set_fullscreen(w.fullscreen().is_none().then_some(Fullscreen::Borderless(None)));
+        }
+    }
     pub(super) fn release_look(&mut self) {
         self.desktop.drag = None;
         self.mouse_position = None;
@@ -332,15 +339,7 @@ impl App {
                         && !self.exit_requested
                         && !self.suspended
                     {
-                        self.release_look();
-                        self.pointer.cancel();
-                        if let Some(w) = &self.window {
-                            w.set_fullscreen(
-                                w.fullscreen()
-                                    .is_none()
-                                    .then_some(Fullscreen::Borderless(None)),
-                            );
-                        }
+                        self.toggle_fullscreen();
                     }
                     return true;
                 }

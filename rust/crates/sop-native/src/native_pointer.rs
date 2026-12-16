@@ -4,6 +4,7 @@
 use crate::*;
 use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
+use sop_render::street_touch::corners::{Command as Corner, Corners};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +33,15 @@ struct Target {
     witness: u64,
 }
 impl Target {
+    fn corner(button: Corner, epoch: u32) -> Self {
+        let key = match button {
+            Corner::Settings => KeyCode::KeyP,
+            Corner::Sound => KeyCode::KeyM,
+            Corner::Fullscreen => KeyCode::NumpadEnter,
+            Corner::Feedback => KeyCode::F1,
+        };
+        Self {panel:Panel::None, item:None, key, witness:u64::from(epoch)}
+    }
     fn parcel(self) -> Option<Handoff> {
         match (self.panel, self.key, self.item) {
             (Panel::None, KeyCode::KeyE, Some(3)) => Some(Handoff::TakeParcel),
@@ -281,17 +291,31 @@ enum Capture {
     Map(native_navigation_map::Drag),
     Touch(u64,Target),
 }
+// A modal text panel and the street corner buttons are mutually exclusive.
+#[derive(Default,Clone,Copy)]
+enum Published {
+    #[default]
+    Empty,
+    Card(sop_render::HudLayout),
+    Street(Corners),
+}
 #[derive(Default)]
 pub(super) struct State {
+    published: Published,
     pub controls:Option<Controls>,
     pub job:Option<JobCard>,
     panel: Panel,
-    layout: Option<sop_render::HudLayout>,
     position: Option<[f64; 2]>,
     pressed: Option<Target>,
     capture: Capture,
 }
 impl State {
+    fn layout(&self)->Option<sop_render::HudLayout>{
+        if let Published::Card(l)=self.published {Some(l)} else {None}
+    }
+    fn corners(&self)->Option<Corners>{
+        if let Published::Street(c)=self.published {Some(c)} else {None}
+    }
     pub(super) fn map_position(&self)->Option<[f64;2]>{self.position}
     fn release(&mut self, target: Option<Target>) -> Option<Target> {
         let pressed = self.pressed.take();
@@ -306,7 +330,7 @@ impl State {
         (!cancel).then_some(target)
     }
     pub fn invalidate(&mut self) {
-        self.layout = None;
+        self.published = Published::Empty;
         self.job = None;
         self.controls=None;
         self.pressed = None;
@@ -315,6 +339,16 @@ impl State {
     pub fn cancel(&mut self) {
         self.invalidate();
         self.position = None;
+    }
+    pub fn publish_corners(&mut self, corners: Option<Corners>) {
+        if self.panel!=Panel::None {return;}
+        if self.corners() != corners && self.corners().is_some() {
+            let corner = |t:Target| t.panel==Panel::None && t.item.is_none()
+                && matches!(t.key,KeyCode::KeyP|KeyCode::KeyM|KeyCode::NumpadEnter|KeyCode::F1);
+            if self.pressed.is_some_and(corner) { self.pressed=None; }
+            if matches!(self.capture,Capture::Touch(_,t) if corner(t)) { self.capture=Capture::None; }
+        }
+        self.published=corners.map_or(Published::Empty,Published::Street);
     }
     pub fn publish(&mut self, panel: Panel, layout: Option<sop_render::HudLayout>) {
         let layout = layout.filter(|_| !matches!(panel, Panel::None | Panel::Busy));
@@ -326,7 +360,9 @@ impl State {
         self.panel = panel;
         self.job=None;
         self.controls=None;
-        self.layout = layout;
+        if panel!=Panel::None || self.corners().is_none() {
+            self.published=layout.map_or(Published::Empty,Published::Card);
+        }
     }
 }
 // Match only actual key tokens on panel-owned footer rows, in glyph columns,
@@ -408,7 +444,7 @@ impl App {
     ) -> Option<KeyCode> {
         if panel == Panel::Taxi {
             return self.taxi.pointer_choice(
-                usize::from(self.pointer.layout?.rows),
+                usize::from(self.pointer.layout()?.rows),
                 row,
                 column,
                 self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs,
@@ -528,6 +564,18 @@ impl App {
             && self.mission_portraits.dialogue.is_some()
             && self.missions.as_ref().is_some_and(|m| m.dialog_active())
     }
+    pub(super) fn street_corners(&self, panel: Panel) -> Option<Corners> {
+        if panel!=Panel::None || self.game.paused || self.suspended || self.occluded
+            || self.streaming.is_none() || self.pending_restore.is_some() || self.transfer.busy()
+            || self.navigation_map.active() || self.photo.active() || self.metro_trip.active()
+            || self.phone_visible(panel) || self.exit_after_source.is_some() { return None; }
+        let w=self.window.as_ref()?;
+        let size=w.inner_size();
+        let g=&self.gpu.as_ref()?.config;
+        if (g.width,g.height)!=(size.width,size.height) {return None;}
+        Some(Corners {size:[size.width,size.height],scale:w.scale_factor(),touch:self.street_touch.enabled(),
+            fullscreen:w.fullscreen().is_some(),sound:self.audio_clock.on()})
+    }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
         let panel = self.pointer_panel();
         let state = &self.pointer;
@@ -548,6 +596,12 @@ impl App {
                 map_footer(row,line,col)?
             };
             return Some(Target{panel,item:None,key,witness:frame.owner});
+        }
+        if panel==Panel::None && state.panel==panel && self.desktop.drag.is_none()
+            && let Some(corners)=state.corners()
+            && let Some(button)=corners.hit([x,y])
+            && self.street_corners(panel)==Some(corners) {
+            return Some(Target::corner(button,self.scene_epoch));
         }
         if panel == Panel::None && state.panel == panel && self.desktop.drag.is_none()
             && self.audio_preferences.minimap() && self.map_available()
@@ -622,7 +676,7 @@ impl App {
             }
             return None;
         }
-        let layout = state.layout?;
+        let layout = state.layout()?;
         if panel != state.panel || matches!(panel, Panel::None | Panel::Busy) {
             return None;
         }
@@ -841,7 +895,7 @@ impl App {
         if matches!(input,PointerInput::Press) {
             self.pointer.capture=self.pointer.pressed.take().map_or(Capture::None,|target|Capture::Touch(id,target));
             if let Capture::Touch(_,target)=self.pointer.capture
-                && target.item.is_some() && target.panel!=Panel::None && self.pointer.layout.is_none() {
+                && target.item.is_some() && target.panel!=Panel::None && self.pointer.layout().is_none() {
                 // A tap can end before the next redraw. Republish the focused
                 // row now so release still validates the current target.
                 self.refresh(0.);
@@ -920,7 +974,7 @@ impl App {
                 if let Some(target) = target
                     && self.pointer_focus(target)
                 {
-                    self.pointer.layout = None;
+                    self.pointer.published = Published::Empty;
                 }
             }
             PointerInput::Press => {
@@ -938,7 +992,7 @@ impl App {
                     && let Some(target) = self.pointer_target(x, y)
                 {
                     if self.pointer_focus(target) {
-                        self.pointer.layout = None;
+                        self.pointer.published = Published::Empty;
                     }
                     if !modal {
                         overlay_hit = true;
@@ -979,7 +1033,20 @@ impl App {
                     drag.moved()
                 }else{false};
                 if let Some(target) = self.pointer.release(target) && !moved {
-                    if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
+                    if let Some(button)=self.pointer.corners().zip(self.pointer.position)
+                        .and_then(|(c,point)|c.hit(point))
+                        .filter(|&button|target==Target::corner(button,self.scene_epoch)) {
+                        match button {
+                            Corner::Settings=>self.pause_action(PauseMenuAction::Toggle,event_loop)?,
+                            Corner::Sound=>self.toggle_street_sound(),
+                            Corner::Fullscreen=>self.toggle_fullscreen(),
+                            Corner::Feedback=>{
+                                use sop_app::mvp::ControlsHelpAction;
+                                self.controls_help_action(ControlsHelpAction::Toggle)?;
+                                self.controls_help_action(ControlsHelpAction::Services)?;
+                            }
+                        }
+                    } else if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
                         if let Some([x, y]) = self.pointer.position {
                             self.map_pointer(x, y)?;
                         }
@@ -1049,7 +1116,7 @@ impl App {
                     self.metro_action(if delta_y>0.{native_metro_trip::Key::Down}else{native_metro_trip::Key::Up},false)?;
                     overlay_hit=true;
                 } else if delta_y != 0.
-                    && self.pointer.layout.is_some()
+                    && self.pointer.layout().is_some()
                     && self.pointer.panel == panel
                     && !matches!(
                         panel,
@@ -1216,7 +1283,7 @@ impl App {
     }
     pub(super) fn pointer_status(&self) -> serde_json::Value {
         let current = self.pointer_panel();
-        let layout = self.pointer.layout.filter(|l| {
+        let layout = self.pointer.layout().filter(|l| {
             self.pointer.panel == current
                 && !matches!(current, Panel::None | Panel::Busy)
                 && self
@@ -1261,6 +1328,30 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn corner_commits_only_the_same_icon_owner_and_layout() {
+        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true};
+        let mut p=State::default();
+        p.publish_corners(Some(c));
+        for action in [Corner::Settings,Corner::Fullscreen,Corner::Feedback,Corner::Sound] {
+            let t=Target::corner(action,42);
+            p.pressed=Some(t);
+            assert_eq!(p.release(Some(Target::corner(action,43))),None);
+            p.pressed=Some(t);
+            p.publish_corners(Some(c));
+            assert_eq!(p.release(Some(t)),Some(t));
+            p.capture=Capture::Touch(7,t);
+            p.publish_corners(Some(Corners{touch:true,..c}));
+            assert_eq!(p.finish_touch(7,false),None);
+            p.publish_corners(Some(c));
+            p.pressed=Some(t);
+            p.publish_corners(None);
+            assert_eq!(p.release(Some(t)),None);
+            p.publish_corners(Some(c));
+        }
+        p.pressed=Some(Target::corner(Corner::Sound,42));
+        assert_eq!(p.release(Some(Target::corner(Corner::Settings,42))),None);
+    }
     #[test]
     fn map_clicks_follow_the_printed_bilingual_labels_only() {
         for line in ["ENTER CONFIRM  K STOP NAVIGATING  ESC BACK","ENTER POTVRDIT  K UKONČIT NAVIGACI  ESC ZPĚT"] {

@@ -3111,6 +3111,14 @@ impl App {
             }
         }
     }
+    fn toggle_street_sound(&mut self) {
+        let on = !self.audio_clock.on();
+        if let Err(error) = self.set_audio_on(on) {
+            tracing::warn!(%error,"audio setting rejected");
+        } else if on {
+            self.audio_gesture();
+        }
+    }
     fn audio_gesture(&mut self) {
         if self.audio_start_listener {
             let request = self.audio_clock.start();
@@ -8777,14 +8785,7 @@ impl App {
                         self.native_follow.looked();
                     }
                 }
-                KeyCode::KeyM if self.streaming.is_some() => {
-                    let on = !self.audio_clock.on();
-                    if let Err(error) = self.set_audio_on(on) {
-                        tracing::warn!(%error,"audio setting rejected");
-                    } else if on {
-                        self.audio_gesture();
-                    }
-                }
+                KeyCode::KeyM if self.streaming.is_some() => self.toggle_street_sound(),
                 KeyCode::Space if !self.game.driving && !self.game.paused && !self.player_air.active()
                     && (self.game.walker.flight.is_some() || !self.taxi.coming()) => self.input.jump = true,
                 KeyCode::Escape => self.request_exit(event_loop),
@@ -9762,6 +9763,7 @@ impl App {
             None // Source gives the parcel handoff priority over vehicle or bag offers.
         }else{self.foot_prompt(&world)};
         let pointer_panel=self.pointer_panel();
+        let corner_buttons=self.street_corners(pointer_panel);
         let street_foot=render_life_size && self.transit_on_foot() && !self.metro_trip.active();
         let touch_overlay=self.touch_overlay();
         let transport_buttons=self.touch_transport(touch_overlay);
@@ -10525,8 +10527,14 @@ impl App {
         }));
         self.street_touch.draw(&mut gpu.renderer,touch_overlay,touch_buttons,
             self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
+        let corners=corner_buttons.and_then(|c|
+            gpu.renderer.street_corners(c,touch_overlay.map(|s|(s.layout,touch_buttons))));
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);
+        self.pointer.publish_corners(corners);
+        #[cfg(windows)]
+        self.live_status.corners(if listening {corners.zip(self.pointer.map_position())} else {None},
+            self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
         self.pointer.job=job_card;
         self.pointer.controls=street.map(native_pointer::Controls::Street)
             .or_else(||fare_card.map(native_pointer::Controls::Fare))

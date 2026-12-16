@@ -77,7 +77,7 @@ enum Seat {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Surface {
     seat: Seat,
-    layout: Layout,
+    pub(super) layout: Layout,
 }
 #[derive(Clone, Copy)]
 struct Finger {
