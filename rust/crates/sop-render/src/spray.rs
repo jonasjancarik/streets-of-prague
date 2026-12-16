@@ -54,7 +54,22 @@ impl Frame {
         Ok((f, CameraUniform::new(camera, aspect)))
     }
 }
+/// Half-open ranges in physical buffer order. The CPU stage and both GPU
+/// slots can be at different points in the same logical emission stream.
+pub(crate) fn ring_ranges<const N: usize>(previous: Option<u64>, next: u64) -> [std::ops::Range<usize>; 2] {
+    let Some((before, count)) = previous.and_then(|n| Some((n, next.checked_sub(n)?)))
+        .filter(|&(_, count)| count < N as u64) else {
+        return [0..N, 0..0];
+    };
+    let start = (before % N as u64) as usize;
+    let tail = (count as usize).min(N - start);
+    [start..start + tail, 0..count as usize - tail]
+}
+
 struct Upload {
+    ring: u64,
+    emitted: u64,
+    uploaded: [Option<u64>; 2],
     skids: Option<crate::skids::Upload>,
     data: Vec<Drop>,
     frame: Frame,
@@ -266,6 +281,7 @@ impl Renderer {
             pipeline,
             vertex_instances,
             upload: Mutex::new(Upload {
+                ring: 0, emitted: 0, uploaded: [None; 2],
                 skids:skid_upload,
                 data,
                 frame: bytemuck::Zeroable::zeroed(),
@@ -283,12 +299,11 @@ impl Renderer {
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn stage_spray(
+    pub fn stage_spray<K: Copy + Eq>(
         &self,
         map: &Arc<MapIndex>,
         epoch: u32,
-        drops: &[Drop],
-        sequence: u64,
+        ring: &sop_world::spray::State<K>,
         visible: bool,
         frame: Frame,
         camera: CameraUniform,
@@ -302,16 +317,27 @@ impl Renderer {
                     .source_scene
                     .as_ref()
                     .is_some_and(|s| Arc::ptr_eq(&b.scene, s.city_token()))
-                && drops.len() == DROPS,
+                && ring.drops.len() == DROPS
+                && ring.next == (ring.emitted % DROPS as u64) as usize,
             "spray actual device/scene/ring"
         );
         let mut u = b.upload.lock().unwrap();
         let owner = u.epoch == epoch && u.map.ptr_eq(&Arc::downgrade(map));
-        if !owner && let Some(m)=&mut u.skids {m.reset();}
-        if !owner || u.sequence != sequence || u.data.is_empty() {
+        let reset = !owner || u.ring != ring.ring_id() || u.data.is_empty() || ring.emitted < u.emitted;
+        if reset {
+            if let Some(m) = &mut u.skids { m.reset(); }
+            u.uploaded = [None; 2];
             u.data.clear();
-            u.data.extend_from_slice(drops);
-            u.sequence = sequence;
+            u.data.extend_from_slice(&ring.drops);
+        } else if u.emitted != ring.emitted {
+            for range in ring_ranges::<DROPS>(Some(u.emitted), ring.emitted) {
+                u.data[range.clone()].copy_from_slice(&ring.drops[range]);
+            }
+        }
+        if reset || u.emitted != ring.emitted {
+            u.ring = ring.ring_id();
+            u.emitted = ring.emitted;
+            u.sequence = ring.sequence;
             u.dirty = true;
         }
         if !owner || u.frame != frame || u.visible != visible || u.dirty {
@@ -355,16 +381,23 @@ impl Renderer {
             return Ok((skid_bytes,skid_calls));
         }
         // Alternate only when the ring changes; a frame-only update uses the current ring.
-        let mut bytes = 96;
+        let mut bytes = size_of::<Frame>() as u64;
+        let mut calls = 1;
         if u.dirty {
             u.slot ^= 1;
-            self.queue
-                .write_buffer(&b.storage[u.slot], 0, bytemuck::cast_slice(&u.data));
-            bytes += (DROPS * DROP_BYTES) as u64;
+            let slot = u.slot;
+            for range in ring_ranges::<DROPS>(u.uploaded[slot], u.emitted) {
+                if range.is_empty() { continue; }
+                let offset = (range.start * DROP_BYTES) as u64;
+                let data = bytemuck::cast_slice(&u.data[range]);
+                self.queue.write_buffer(&b.storage[slot], offset, data);
+                bytes += data.len() as u64;
+                calls += 1;
+            }
+            u.uploaded[slot] = Some(u.emitted);
         }
         self.queue
             .write_buffer(&b.frames[u.slot], 0, bytemuck::bytes_of(&u.frame));
-        let calls = if u.dirty { 2 } else { 1 };
         u.dirty = false;
         u.flushed = u.token;
         Ok((bytes+skid_bytes, calls+skid_calls))
@@ -482,4 +515,24 @@ mod tests {
         assert_eq!(CPU_ALLOWANCE_BYTES,RETAINED_CPU_BYTES+128*1024);
         assert_eq!(PORTABLE_PREPARATION_CPU_BYTES,655360);
     }
+}
+
+#[test]
+fn alternating_slots_recover_wrapped_and_skipped_spray_publications() {
+    let mut slots = [[0u64; 8]; 2];
+    let mut prior = [None; 2];
+    let mut cpu = [0u64; 8];
+    let mut written = 0;
+    for (frame, next) in [2, 5, 6, 9, 12, 31, 32, 33].into_iter().enumerate() {
+        for i in written..next { cpu[i as usize % 8] = i + 1; }
+        written = next;
+        let slot = frame % 2;
+        for range in ring_ranges::<8>(prior[slot], next) {
+            slots[slot][range.clone()].copy_from_slice(&cpu[range]);
+        }
+        prior[slot] = Some(next);
+        assert_eq!(slots[slot], cpu);
+    }
+    assert_eq!(ring_ranges::<8>(Some(33), 2), [0..8, 0..0]);
+    assert_eq!(ring_ranges::<8>(Some(7), 10), [7..8, 0..2]);
 }

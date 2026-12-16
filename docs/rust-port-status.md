@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R866 Transfer changed spray and skid ranges across retained frames (16 Dec 2026)
+
+Production spray now tracks the last emission received by each alternate GPU buffer. Source ring wrap, skipped presentation, reset, held camera and owner replacement use exact changed ranges or a complete rebind. Staging copies changed skid rows as well. Updated the shared caller signature for wasm. Strict native and wasm plus native/world/render test compilation passed. Retest device replacement and heavy rain, visible wheel history and actual upload counters. No performance claims.
+
 ## R865 Share Source bus projection across route tracking and platform placement (16 Dec 2026)
 
 Source buses.ts projection now serves lane selection, route tracking, junctions, detours and stop placement. Cumulative windows retain ties and boundary segments while charging searched work. Native placement borrows graph receipts in order without cloning or rejecting at 4096 edges. Projection guards remain. Strict native and wasm plus native/world/app/core test compilation passed. Retest boarding and routes because near-equal projections can affect later traffic and random consumption.

@@ -161,7 +161,7 @@ impl App {
         let (frame,witness)=sop_render::spray::Frame::new(camera,[gpu.config.width,gpu.config.height],state.ring.time,sky)?;
         let conditions=self.progress.weather.conditions();
         let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);
-        gpu.renderer.stage_spray(stream.index(),self.scene_epoch,&state.ring.drops,state.ring.sequence,
+        gpu.renderer.stage_spray(stream.index(),self.scene_epoch,&state.ring,
             detail.spray_visible(state.ring.time - state.ring.last),
             frame,witness)?;
         gpu.renderer.stage_skids(stream.index(),self.scene_epoch,&state.tracks.pieces,state.tracks.laid)
@@ -266,8 +266,7 @@ impl App {
             gpu.renderer.stage_spray(
                 &map,
                 self.scene_epoch,
-                &state.ring.drops,
-                state.ring.sequence,
+                &state.ring,
                 detail.spray_visible(now - state.ring.last),
                 frame,
                 witness,

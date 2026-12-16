@@ -240,8 +240,7 @@ impl State {
         renderer.stage_spray(
             map,
             u32::try_from(epoch)?,
-            &self.ring.drops,
-            self.ring.sequence,
+            &self.ring,
             self.visible,
             frame,
             witness,

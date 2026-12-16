@@ -56,8 +56,13 @@ impl Upload {
             "skid picture sequence"
         );
         if self.laid != laid {
-            self.pieces.clear();
-            self.pieces.extend_from_slice(pieces);
+            // The ring grows linearly until full, then overwrites in place.
+            let old = self.pieces.len();
+            self.pieces.extend_from_slice(&pieces[old..]);
+            for range in ranges(self.laid, laid) {
+                let prior = range.start.min(old)..range.end.min(old);
+                self.pieces[prior.clone()].copy_from_slice(&pieces[prior]);
+            }
             self.laid = laid;
         }
         self.token = Some(token);
@@ -65,14 +70,7 @@ impl Upload {
     }
 }
 fn ranges(uploaded: u64, laid: u64) -> [std::ops::Range<usize>; 2] {
-    let count = (laid - uploaded).min(SLOTS as u64) as usize;
-    let start = if count == SLOTS {
-        0
-    } else {
-        uploaded as usize % SLOTS
-    };
-    let tail = count.min(SLOTS - start);
-    [start..start + tail, 0..count - tail]
+    crate::spray::ring_ranges::<SLOTS>(Some(uploaded), laid)
 }
 pub fn shader() -> Result<String> {
     let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;

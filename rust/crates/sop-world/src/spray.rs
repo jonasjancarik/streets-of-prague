@@ -66,7 +66,15 @@ impl PictureSteps {
     }
 }
 
+// A reset can refill past the previous write cursor before presentation.
+// Distinguish that case even when the map and scene epoch have not changed.
+fn fresh_ring() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 pub struct State<K> {
+    ring: u64,
     pub drops: Vec<Drop>,
     owed: Vec<(K, f64)>,
     capacity: usize,
@@ -100,6 +108,7 @@ impl<K: Copy + Eq> State<K> {
             "Source spray exact capacities"
         );
         Ok(Self {
+            ring: fresh_ring(),
             drops,
             owed,
             capacity,
@@ -111,6 +120,7 @@ impl<K: Copy + Eq> State<K> {
             sequence: 0,
         })
     }
+    pub fn ring_id(&self) -> u64 { self.ring }
     pub fn capacity(&self)->usize{self.capacity}
     /// Caller pays complete new/old owed buffers before entering. No ring,
     /// emitter clock, remainder or RNG is changed by a logical census growth.
@@ -120,6 +130,7 @@ impl<K: Copy + Eq> State<K> {
         let mut owed=Vec::new();owed.try_reserve_exact(capacity)?;ensure!(owed.capacity()==capacity,"Source spray exact grown owners");owed.extend_from_slice(&self.owed);self.owed=owed;self.capacity=capacity;Ok(())
     }
     pub fn reset(&mut self, time: f64) {
+        self.ring = fresh_ring();
         self.drops.fill(Drop {
             from: [0.; 3],
             born: -1e9,
