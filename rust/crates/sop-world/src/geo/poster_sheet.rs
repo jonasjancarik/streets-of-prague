@@ -13,6 +13,7 @@ pub use paint::labels::{Fonts, STACKS};
 pub const MAX_TILE: usize = 2 * 1024 * 1024;
 pub const MAX_PIXELS: usize = 4096 * 2160;
 pub const MAX_TILES: usize = 64;
+const SOURCE_MAX_ZOOM: f64 = 14.;
 pub const WORKER_BYTES: usize = 112 * 1024 * 1024;
 pub const PAPER: [u8; 4] = [236, 228, 214, 255];
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,7 +69,7 @@ impl Plan {
                 / 512.)
                 .log2();
         ensure!((0. ..=26.).contains(&zoom), "poster zoom");
-        let z = zoom.floor().min(14.) as u8;
+        let z = zoom.floor().min(SOURCE_MAX_ZOOM) as u8;
         let n = 1u32 << z;
         let xyz = |[lon, lat]: Point| -> Result<[u32; 2]> {
             ensure!(
@@ -213,6 +214,7 @@ impl Builder {
             &mut self.names,
             fonts,
             self.plan.view.dpr,
+            self.plan.zoom,
         )?;
         Ok(Sheet {
             names: self.names,

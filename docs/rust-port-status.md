@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R758 Align poster street names across zoom changes and short bends (16 Dec 2026)
+
+Use the Source zoom-18 label metrics for line placement and the actual zoom for paint. Integer zoom buckets preserve anchor phase beyond tile zoom 14. Two cursors limit cumulative turning without allocating per corner. Checked the installed MapLibre getAnchors at five zooms and checkMaxAngle at three distances and two limits. Ten focused tests plus the cached real Lidická tile passed with 1,001 features and 23 labels. Reviewed the 768 px sheet and attribution. Native strict passed. Cross-tile shaping, live scaling and picking remain open.
+
 ## R757 Read Linux motion preferences and support desktop map paste (16 Dec 2026)
 
 Linux now reads the XDG reduced-motion setting where available, keeping GNOME animation preference and a shared two-second deadline. Focused place search accepts explicit Command+V on macOS and Ctrl+V on Linux through a bounded worker for pbpaste, wl-paste or xclip. No automatic submission. Late text is discarded after edits, composition, focus loss or search replacement. Windows retains synchronous Unicode paste. Native strict and 23 focused checks passed with one public tile test ignored. Tests read no clipboard. Platform builds, installed helpers and real preferences still need device verification.

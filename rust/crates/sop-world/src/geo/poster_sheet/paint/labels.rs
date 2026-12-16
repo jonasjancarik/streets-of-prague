@@ -146,6 +146,39 @@ pub(in crate::geo::poster_sheet) struct Candidate {
 fn segment(p: &[Point]) -> f64 {
     (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])
 }
+// MapLibre checks cumulative absolute turning in a moving window, including
+// bends between two glyph centres. Two cursors bound the scan without a
+// per-corner allocation. Coincident vertices have no heading.
+fn fits_bends(path: &[Point], station: f64, width: f64, em: f64, face: usize) -> bool {
+    let limit = if face == 0 { std::f64::consts::FRAC_PI_6 } else { std::f64::consts::FRAC_PI_4 };
+    let start = station - width * 0.5;
+    let end = station + width * 0.5;
+    let mut at = 0.;
+    let mut previous: Option<Point> = None;
+    let corners = path.windows(2).filter_map(move |pair| {
+        let length = segment(pair);
+        if length == 0. { return None; }
+        let distance = at;
+        at += length;
+        let [x,y] = [pair[1][0]-pair[0][0], pair[1][1]-pair[0][1]];
+        let [u,v] = previous.replace([x,y])?;
+        if distance <= start { return None; }
+        Some((distance, (u*y-v*x).atan2(u*x+v*y).abs()))
+    });
+    let mut tail = corners.clone().peekable();
+    let mut sum = 0.;
+    for (distance, turn) in corners {
+        if distance >= end { break; }
+        sum += turn;
+        while let Some(&(first, angle)) = tail.peek() {
+            if distance - first <= 0.6 * em { break; }
+            sum -= angle;
+            tail.next();
+        }
+        if sum > limit { return false; }
+    }
+    true
+}
 // Cursor advances monotonically in source vertex order, including for
 // right-to-left roads (lay out the last character first on those).
 struct Cursor<'a> {
@@ -232,20 +265,36 @@ fn runs(
 
 // Source postermap.ts uses line placement with the style default of
 // 250 CSS pixels. Derive spacing after shaping, in poster pixel units.
+// MapLibre lays anchors out in integer zoom buckets, using the text
+// size at zoom 18. Project the bucket to current sheet pixels separately
+// from glyph painting so a fractional zoom doesn't shift the anchor phase.
+#[derive(Clone, Copy)]
+struct AnchorGrid {
+    pixel: f64,
+    overscale: f64,
+}
+impl AnchorGrid {
+    fn new(zoom: f64, dpr: f64) -> Self {
+        Self {
+            pixel: dpr * zoom.fract().exp2(),
+            overscale: (zoom.floor() - super::super::SOURCE_MAX_ZOOM).max(0.).exp2(),
+        }
+    }
+}
 fn stations(
     room: f64,
     width: f64,
     em: f64,
-    dpr: f64,
+    grid: AnchorGrid,
     continued: bool,
 ) -> impl Iterator<Item = f64> {
-    let base = 250. * dpr;
+    let base = 250. * grid.pixel;
     let spacing = base.max(width + base * 0.25);
     let half = width * 0.5;
     let offset = if continued {
-        spacing * 0.5
+        spacing * 0.5 * grid.overscale % spacing
     } else {
-        (half + 2. * em) % spacing
+        (half + 2. * em) * grid.overscale % spacing
     };
     let start = if offset < half {
         offset + spacing
@@ -397,6 +446,10 @@ impl Fonts {
             .try_fold(-gap, |w, ch| Some(w + font.get(&ch)?.advance * scale + gap))
     }
     fn layout<'a>(&'a self, l: &'a Candidate) -> Option<Layout<'a>> {
+        if let Some(path) = l.path.as_deref()
+            && !fits_bends(path,l.room*0.5,self.measure(l,&l.text)?,l.size,l.face) {
+            return None;
+        }
         self.layout_at(l, l.room * 0.5)
     }
     fn layout_at<'a>(&'a self, l: &'a Candidate, station: f64) -> Option<Layout<'a>> {
@@ -415,7 +468,6 @@ impl Fonts {
             let reverse = axis[0] < 0. || (axis[0] == 0. && axis[1] > 0.);
             let mut cursor = Cursor::new(path);
             let mut pen = station - full * 0.5;
-            let mut previous: Option<Point> = None;
             let mut chars = l.text.chars();
             while let Some(ch) = if reverse {
                 chars.next_back()
@@ -428,17 +480,6 @@ impl Fonts {
                 if reverse {
                     tangent = [-tangent[0], -tangent[1]];
                 }
-                // Source street-name limits successive character angles to
-                // 30 degrees. Water uses the default 45 degree limit.
-                let min_dot = if l.face == 0 {
-                    0.8660254037844386
-                } else {
-                    std::f64::consts::FRAC_1_SQRT_2
-                };
-                if previous.is_some_and(|p| p[0] * tangent[0] + p[1] * tangent[1] < min_dot) {
-                    return None;
-                }
-                previous = Some(tangent);
                 glyphs.push(Placed {
                     glyph,
                     centre,
@@ -568,7 +609,9 @@ pub(in crate::geo::poster_sheet) fn draw(
     names: &mut super::super::Names,
     fonts: &Fonts,
     dpr: f64,
+    zoom: f64,
 ) -> Result<usize> {
+    let grid = AnchorGrid::new(zoom, dpr);
     labels.sort_by(|a, b| {
         [2, 0, 1][a.face]
             .cmp(&[2, 0, 1][b.face])
@@ -626,7 +669,7 @@ pub(in crate::geo::poster_sheet) fn draw(
                 return Ok(());
             }
             if occupied.iter().any(|([p, q, u, v], s)| {
-                let repeat = 125. * dpr;
+                let repeat = 125. * grid.pixel;
                 if *s == l.text
                     && l.path.is_some()
                     && ((r + x - u - p) * 0.5).hypot((b + y - v - q) * 0.5) < repeat
@@ -664,13 +707,16 @@ pub(in crate::geo::poster_sheet) fn draw(
         let Some(width) = fonts.measure(l, &l.text) else {
             continue;
         };
+        let em = if l.face == 0 { 15. } else { 18. } * grid.pixel;
+        let width = width * (em / l.size);
         if width <= 0. || width > l.room {
             continue;
         }
         let mut shaped = false;
-        for station in stations(l.room, width, l.size, dpr, l.continued) {
-            canvas.spend(2 * path.len() + l.text.len())?;
-            if let Some(layout) = fonts.layout_at(l, station) {
+        for station in stations(l.room, width, em, grid, l.continued) {
+            canvas.spend(4 * path.len() + l.text.len())?;
+            if fits_bends(path,station,width,em,l.face)
+                && let Some(layout) = fonts.layout_at(l, station) {
                 shaped = true;
                 place(layout, canvas)?;
             }
@@ -678,8 +724,9 @@ pub(in crate::geo::poster_sheet) fn draw(
         // Short, non-continuing lines get a centre attempt if the junction
         // offset could not fit or every candidate straddled a sharp corner.
         if !shaped && !l.continued {
-            canvas.spend(2 * path.len() + l.text.len())?;
-            if let Some(layout) = fonts.layout(l) {
+            canvas.spend(4 * path.len() + l.text.len())?;
+            if fits_bends(path,l.room*0.5,width,em,l.face)
+                && let Some(layout) = fonts.layout_at(l,l.room*0.5) {
                 place(layout, canvas)?;
             }
         }
@@ -738,21 +785,40 @@ mod tests {
         let f = fonts();
         let road = street(&[[-100., 40.], [1600., 40.]]);
         let width = f.measure(&road, &road.text).unwrap();
-        let at = stations(road.room, width, 10., 1., false).collect::<Vec<_>>();
+        let grid = AnchorGrid::new(14., 1.);
+        let at = stations(road.room, width, 10., grid, false).collect::<Vec<_>>();
         assert_eq!(at, [45., 295., 545., 795., 1045., 1295., 1545.]);
         assert_eq!(
-            stations(900., 100., 20., 2., true).collect::<Vec<_>>(),
+            stations(900., 100., 20., AnchorGrid::new(14., 2.), true).collect::<Vec<_>>(),
             [250., 750.]
         );
         assert_eq!(
-            stations(700., 210., 10., 1., false).collect::<Vec<_>>(),
+            stations(700., 210., 10., grid, false).collect::<Vec<_>>(),
             [125., 397.5]
         );
         let visible = f.layout_at(&road, at[1]).unwrap().bounds();
         assert!(visible[0] > 0. && visible[2] < 320.);
         assert!(f.layout(&road).unwrap().bounds()[0] > 320.);
-        assert_eq!(stations(55., width, 10., 1., false).count(), 0);
+        assert_eq!(stations(55., width, 10., grid, false).count(), 0);
         assert!(f.layout(&street(&[[1., 5.], [56., 5.]])).is_some());
+    }
+    #[test]
+    fn street_anchor_phase_matches_maplibre_overscaled_source_tiles() {
+        // getAnchors, 8192 extent, shaped width 120 at 24 em, 15 px at z18.
+        for (z, local, continued) in [
+            (14., 67.5, 125.), (15., 135., 250.), (16., 270., 250.),
+            (17., 40., 250.), (18., 80., 250.),
+        ] {
+            for (fraction,dpr) in [(0.,1.), (0.5,1.75), (0.75,2.)] {
+                let grid = AnchorGrid::new(z+fraction,dpr);
+                let p = grid.pixel;
+                for (edge,first) in [(false,local),(true,continued)] {
+                    let mut marks = stations(2000.*p,75.*p,15.*p,grid,edge);
+                    assert!((marks.next().unwrap()/p-first).abs()<1e-8);
+                    assert!((marks.next().unwrap()/p-first-250.).abs()<1e-8);
+                }
+            }
+        }
     }
     #[test]
     fn buffered_lines_reenter_without_bridging_across_the_tile() {
@@ -766,6 +832,22 @@ mod tests {
             lines,
             [vec![[0., 3.], [10., 3.]], vec![[10., 8.], [0., 8.]]]
         );
+    }
+    #[test]
+    fn opposite_bends_accumulate_only_within_the_anchor_window() {
+        let angle=20_f64.to_radians();
+        for gap in [4.,9.,10.] {
+            let x=gap*angle.cos();
+            let y=gap*angle.sin();
+            let mut line=[[0.,0.],[60.,0.],[60.,0.],[60.+x,y],[120.+x,y]];
+            for _ in 0..2 {
+                let station=60.+gap*0.5;
+                assert_eq!(fits_bends(&line,station,75.,15.,0),gap>9.);
+                assert!(fits_bends(&line,station,75.,15.,2));
+                assert!(fits_bends(&line,20.,30.,15.,0));
+                line.reverse();
+            }
+        }
     }
     #[test]
     fn curved_road_reads_upright_in_both_vertex_orders_and_rejects_corner() {
