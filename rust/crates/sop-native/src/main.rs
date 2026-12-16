@@ -10652,7 +10652,14 @@ impl App {
                 }));
             }
         }
-        if self.held_start_preview() && self.bin_view_error.is_some() {return;}
+        if self.held_start_preview() {
+            if self.bin_view_error.is_some() {return;}
+            // Keep the loading canvas until SELF actually has a street.
+            // The independent place picker must still draw while re-aiming.
+            if !self.navigation_map.active() && let Some(stream) = &self.streaming
+                && !stream.preview_home_ready([self.game.walker.x,self.game.walker.y], &self.gpu.as_ref().unwrap().renderer)
+            {return;}
+        }
         if self.streaming.as_mut().is_some_and(|s| !s.recovered_picture_ready()) { return; }
         self.presentation_frame_ready = true;
     }

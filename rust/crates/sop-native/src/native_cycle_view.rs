@@ -166,6 +166,50 @@ pub struct Claim {
 // Keep the existing public caller path while sharing the ordinary person DTO.
 pub use crate::native_people_view::PersonPose;
 pub type DriverLookup<'a> = dyn Fn(&PersonPose) -> Option<(usize, Option<sop_world::models::avatar::AvatarSeat>)> + 'a;
+
+// Poses change on every picture, but most pictures keep exactly the same
+// full IDs in Source encounter order. Reuse only their sorted membership.
+fn refresh_people(
+    poses: &mut Vec<PersonPose>,
+    sorted: &mut Vec<u64>,
+    people: impl IntoIterator<Item = PersonPose>,
+    limit: usize,
+    cycles: &[u64],
+) -> Result<()> {
+    let mut same = poses.len() == sorted.len();
+    let mut count = 0;
+    for p in people {
+        if count == limit {
+            sorted.clear();
+            anyhow::bail!("native extra Crowd capacity");
+        }
+        if let Some(old) = poses.get_mut(count) {
+            same &= old.id == p.id;
+            *old = p;
+        } else {
+            same = false;
+            poses.push(p);
+        }
+        count += 1;
+    }
+    poses.truncate(count);
+    if !same || count != sorted.len() {
+        sorted.clear();
+        sorted.extend(poses.iter().map(|p| p.id.encoded()));
+        sorted.sort_unstable();
+        if sorted.windows(2).any(|p| p[0] == p[1]) {
+            sorted.clear();
+            anyhow::bail!("duplicate native extra Crowd ID");
+        }
+    }
+    // Rider claims can change independently of the pedestrian roster.
+    let mut cycles = cycles.iter().copied().peekable();
+    for &id in sorted.iter() {
+        while cycles.next_if(|v| *v < id).is_some() {}
+        ensure!(cycles.peek() != Some(&id), "same full ID owns a cycle and civilian picture");
+    }
+    Ok(())
+}
 struct Pending {
     claim: Claim,
     look: SourceLook,
@@ -724,31 +768,13 @@ impl CycleView {
         );
         ensure!(dt.is_finite() && dt >= 0., "invalid native cycle visual dt");
         let input = self.input.context("plan actual cycle view before update")?;
-        self.people.clear();
-        self.crowd_ids.clear();
-        for mut p in people {
+        let people = people.into_iter().filter_map(|mut p| {
             if let Some((choice,_))=driver(&p) {
                 p.appearance.choice=choice;
             }
-            if !self.include_ambient && p.is_ambient() {
-                continue;
-            }
-            ensure!(
-                self.people.len() < self.cohort_limit-SIMPLE_RIDERS,
-                "native extra Crowd capacity"
-            );
-            self.crowd_ids.push(p.id.encoded());
-            self.people.push(p);
-        }
-        // Validate this frame before drawing it. Merge the two sorted sets
-        // without changing the order used for actual avatar selection.
-        self.crowd_ids.sort_unstable();
-        ensure!(self.crowd_ids.windows(2).all(|p| p[0] != p[1]), "duplicate native extra Crowd ID");
-        let mut cycles=self.ids.iter().copied().peekable();
-        for &id in &self.crowd_ids {
-            while cycles.next_if(|v|*v<id).is_some() {}
-            ensure!(cycles.peek()!=Some(&id),"same full ID owns a cycle and civilian picture");
-        }
+            (self.include_ambient || !p.is_ambient()).then_some(p)
+        });
+        refresh_people(&mut self.people, &mut self.crowd_ids, people, self.cohort_limit-SIMPLE_RIDERS, &self.ids)?;
         if let Some(poses) = poses {
             self.poses.clear();
             for p in poses {

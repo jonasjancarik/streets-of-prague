@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R775 Hold the start preview for real street imagery and reuse crowd membership (16 Dec 2026)
+
+R773 Windows Continue showed SELF over empty ground at 91% while collision was available. Gate the held street preview on the renderable home generation or its authenticated fallback, leaving uploads, gameplay and the place picker independent. The civilian picture now updates poses in encounter order and reuses sorted membership only for identical full IDs. Recheck rider overlap every time and invalidate on overflow or duplicates. 47 focused tests passed including device loss, stale tickets, moving pedestrians, changed riders and retry, two donor tests ignored. Strict native passed. Windows cold preview and live costs pending.
+
 ## R774 Promote R773 and retain parking inputs through funded continuations (16 Dec 2026)
 
 R773 154f1e803 opt3 67f58f8f promoted with R753 preserved. Full native wet walking, driving, controls, recovery, save and fresh restore matched R753 sampled poses, velocity and damage (1797419971650-12624). T15 378 served Újezd through Vodičkova, 13 on and 16 off, 474 Kč once and 10428 Kč on both restores (1797420084652-41368). Both clean exits. 22464 commanded ticks in 369 s stepping, 3038 calls, 459 s overall. Different driver entry tick precludes equivalent-speed attribution. Exact R744 patrol transition unconfirmed. Night Ultra rain/snow recovery and Wenceslas guide 1650:1 passed (1797420558865-13960, 1797420702972-26644). Hard lamp bands remain, no visible snow driver. Ordinary Windows keyboard and pointer, 56/105 stored, F5 and exit clocks 127067.65/127078.55 Source validated. Saw incomplete scenery at 91% before play.

@@ -886,6 +886,30 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn stable_people_refresh_pose_and_recheck_riders_after_rejection() {
+        let (_ids, leases) = keys();
+        let a = walking_person(leases[0].id(), 0);
+        let b = walking_person(leases[1].id(), 1);
+        let c = walking_person(leases[2].id(), 2);
+        let mut people = Vec::with_capacity(2);
+        let mut sorted = Vec::with_capacity(2);
+        refresh_people(&mut people, &mut sorted, [b, a], 2, &[]).unwrap();
+        let mut moved = b;
+        moved.transform.origin[1] += 4.;
+        refresh_people(&mut people, &mut sorted, [moved, a], 2, &[]).unwrap();
+        assert_eq!(people[0].transform.origin, moved.transform.origin);
+        assert!(refresh_people(&mut people, &mut sorted, [b, a], 2, &[a.id.encoded()]).is_err());
+        for _ in 0..2 {
+            assert!(refresh_people(&mut people, &mut sorted, [c, c], 2, &[]).is_err());
+        }
+        assert!(refresh_people(&mut people, &mut sorted, [c, a, b], 2, &[]).is_err());
+        refresh_people(&mut people, &mut sorted, [c, a], 2, &[b.id.encoded()]).unwrap();
+        assert_eq!(people[0].id, c.id);
+        refresh_people(&mut people, &mut sorted, [a], 2, &[c.id.encoded()]).unwrap();
+        assert_eq!(sorted, [a.id.encoded()]);
+    }
+
     fn walking_person(id: CityActorId, choice: usize) -> PersonPose {
         PersonPose {
             id,

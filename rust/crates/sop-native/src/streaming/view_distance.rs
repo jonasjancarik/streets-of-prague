@@ -2,6 +2,20 @@
 use super::*;
 use sop_world::streaming::{Demand, StreetView, ViewTiles};
 mod recovery;
+
+// CPU ground support can precede the first street upload. Check the exact
+// home generation, including an authenticated prior image during replacement.
+fn preview_home_drawn<T>(
+    cache: &Cache<T>,
+    home: Option<TileId>,
+    image: impl FnOnce(Ticket) -> Option<Ticket>,
+    drawn: impl FnOnce(Ticket) -> bool,
+) -> bool {
+    home.and_then(|tile| cache.resident(tile))
+        .filter(|r| r.payload.is_some())
+        .and_then(|r| image(r.ticket))
+        .is_some_and(drawn)
+}
 #[derive(Default)]
 pub(crate) struct State {
     pub current: Option<StreetView>,
@@ -143,6 +157,14 @@ impl State {
     }
 }
 impl Streaming {
+    pub(crate) fn preview_home_ready(&self, at: [f64; 2], renderer: &Renderer) -> bool {
+        preview_home_drawn(&self.cache, self.coverage.at(at), |ticket| {
+            self.coarse_image_ready(ticket).then(|| {
+                self.upgrades.fallback_ticket(&self.cache, ticket).unwrap_or(ticket)
+            })
+        }, |ticket| renderer.source_view_page_drawn(ticket))
+    }
+
     pub(crate) fn retain_street_history(&mut self, renderer: &Renderer) {
         let picture = self.view_distance.first_picture.get_or_insert_default();
         picture.retain(|t| self.cache.resident(t.tile).is_some_and(|r| r.ticket == t));
@@ -471,4 +493,32 @@ pub(super) fn replacement_gpu_bytes(old:sop_world::streaming::Ticket,tile:&sop_w
     if shared==0{return page_gpu_bytes(tile,renderer);}
     anyhow::ensure!(shared==tile.world.landmarks.retained_gpu_bytes(),"complete shared landmark bank invoice");
     Ok(page_gpu_bytes_with_landmarks(tile,renderer,0))
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn preview_needs_the_home_image_on_this_device() {
+        let tile = TileId(52, 63);
+        let mut cache = Cache::new(Budget::default()).unwrap();
+        let demand = Demand { tile, priority: 0, required: true, cpu_required: true, gpu_requested: true };
+        cache.reconcile([demand]).unwrap();
+        let first = cache.requests()[0];
+        let home = Some(tile);
+        assert!(!preview_home_drawn(&cache, home, Some, |_| true));
+        assert!(cache.finish(first, Ok(((), 1))));
+        assert!(!preview_home_drawn(&cache, home, |_| None, |_| true));
+        assert!(cache.coarse_ready(first, 1));
+        assert!(!preview_home_drawn(&cache, home, Some, |_| false));
+        assert!(preview_home_drawn(&cache, home, Some, |t| t == first));
+        cache.reconcile([]).unwrap();
+        cache.reconcile([demand]).unwrap();
+        let next = cache.requests()[0];
+        assert_ne!(first, next);
+        assert!(cache.finish(next, Ok(((), 1))));
+        assert!(!preview_home_drawn(&cache, home, Some, |t| t == first));
+        assert!(preview_home_drawn(&cache, home, |_| Some(first), |t| t == first));
+    }
 }
