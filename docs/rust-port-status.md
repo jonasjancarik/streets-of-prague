@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R725 Expose visible gauges and radio changes to Windows readers (16 Dec 2026)
+
+The native window provider now exposes the current health and fire tank labels on demand from the HUD packet. One atomic percentage pair distinguishes hidden from empty without speaking every change. The visible radio row announces station, loading, failure and off against the car's identity, ignoring input shortcut changes. English and Czech follow the published labels.
+
+27 focused HUD, pointer and accessibility tests passed, including querying the Windows provider before and after window destruction. Strict native passed. Windows reader and other desktop device checks outstanding.
+
 ## R724 Reuse identical shadow passes for signs and Charles Bridge reflections (16 Dec 2026)
 
 Sun depth resets multisampling. Sign, arch and both statue cull variants now share that depth handle with their single-sample reflection slot. At 1× those slots and both bridge stone sides also reuse the corresponding colour handle, retaining independent live AA ownership. Four fewer pipeline creations at 4× and ten fewer at 1× across those families. No measured latency claim.

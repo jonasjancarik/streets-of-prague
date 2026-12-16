@@ -151,6 +151,11 @@ pub(super) struct Street {
 // station at press time so a delayed release cannot toggle a replacement.
 const RADIO_ACTIONS:usize=5+sop_app::sound::radio::STATIONS.len();
 impl Street {
+    #[cfg(windows)]
+    pub fn published_radio(self,rows:&[String])->Option<(u64,&str)> {
+        let (row,owner,_)=self.radio?;
+        Some((owner,rows.get(row)?.as_str()))
+    }
     pub fn radio_visible(self)->bool{self.radio.is_some()}
     pub fn published(renderer:&sop_render::Renderer,rows:&[String],nav:u32,folded:Option<bool>,radio:Option<(usize,u64,Option<i32>)>)->Option<Self>{
         if folded.is_none() && nav==0 && radio.is_none(){return None;}

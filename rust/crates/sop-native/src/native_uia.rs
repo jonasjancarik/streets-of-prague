@@ -3,7 +3,7 @@ use crate::native_live_status::{Frame, Status};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicIsize, Ordering},
+        atomic::{AtomicIsize, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -24,8 +24,38 @@ use winit::{
     window::Window,
 };
 
+// A provider can be queried from another thread. Only copy the two
+// percentages shown by the HUD, in a single coherent localized snapshot.
+// Zero encodes absence, so the empty tank and zero health remain readable.
+#[derive(Default)]
+struct WindowStatus {
+    hwnd: AtomicIsize,
+    gauges: AtomicU32,
+}
+impl WindowStatus {
+    fn set(&self, feedback: sop_render::HudFeedback) {
+        let value = |v: Option<u8>| v.map_or(0, |n| u32::from(n) + 1);
+        let packed = value(feedback.hp) | value(feedback.tank) << 8
+            | u32::from(feedback.czech) << 16;
+        self.gauges.store(packed, Ordering::Release);
+    }
+    fn text(&self) -> Option<String> {
+        let bits = self.gauges.load(Ordering::Acquire);
+        let cs = bits >> 16 != 0;
+        let mut line = String::new();
+        for (encoded, en, cz) in [(bits & 255, "Health", "Zdraví"), ((bits >> 8) & 255, "Water", "Voda")] {
+            if let Some(n) = encoded.checked_sub(1) {
+                if !line.is_empty() { line.push_str(". "); }
+                if cs { line.push_str(&format!("{cz}: {n} %")); }
+                else { line.push_str(&format!("{en}: {n}%")); }
+            }
+        }
+        (!line.is_empty()).then_some(line)
+    }
+}
+
 #[implement(IRawElementProviderSimple)]
-struct Root(Arc<AtomicIsize>);
+struct Root(Arc<WindowStatus>);
 impl IRawElementProviderSimple_Impl for Root_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> {
         Ok(ProviderOptions_ServerSideProvider)
@@ -34,11 +64,19 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
         // S_OK with a null interface means no custom pattern.
         Err(windows_core::Error::empty())
     }
-    fn GetPropertyValue(&self, _: UIA_PROPERTY_ID) -> Result<VARIANT> {
+    fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        if property == UIA_ItemStatusPropertyId {
+            if self.0.hwnd.load(Ordering::Acquire) == 0 {
+                return Err(windows_core::HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into());
+            }
+            if let Some(text) = self.0.text() {
+                return Ok(VARIANT::from(text.as_str()));
+            }
+        }
         Ok(VARIANT::default())
     }
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
-        let hwnd = self.0.load(Ordering::Acquire);
+        let hwnd = self.0.hwnd.load(Ordering::Acquire);
         if hwnd == 0 {
             return Err(windows_core::HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into());
         }
@@ -48,7 +86,7 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
 }
 
 struct Link {
-    hwnd: Arc<AtomicIsize>,
+    status: Arc<WindowStatus>,
     provider: IRawElementProviderSimple,
 }
 type Handle = windows_sys::Win32::Foundation::HWND;
@@ -71,7 +109,7 @@ unsafe extern "system" fn messages(
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(messages), id);
             let link = Box::from_raw(data as *mut Link);
-            link.hwnd.store(0, Ordering::Release);
+            link.status.hwnd.store(0, Ordering::Release);
             let _ = UiaReturnRawElementProvider(HWND(hwnd), WPARAM(0), LPARAM(0), None);
             let _ = UiaDisconnectProvider(&link.provider);
         }
@@ -192,10 +230,10 @@ impl Live {
         unsafe { self.install(raw.hwnd.get() as _) };
     }
     unsafe fn install(&mut self, window: Handle) {
-        let hwnd = Arc::new(AtomicIsize::new(window as isize));
-        let provider: IRawElementProviderSimple = Root(hwnd.clone()).into();
+        let status = Arc::new(WindowStatus { hwnd: AtomicIsize::new(window as isize), ..Default::default() });
+        let provider: IRawElementProviderSimple = Root(status.clone()).into();
         let data = Box::into_raw(Box::new(Link {
-            hwnd: hwnd.clone(),
+            status: status.clone(),
             provider: provider.clone(),
         }));
         // SAFETY: called by the owning window thread at creation. On failure
@@ -207,14 +245,14 @@ impl Live {
                 return;
             }
         }
-        self.link = Some(Link { hwnd, provider });
+        self.link = Some(Link { status, provider });
     }
     pub(super) fn begin(&mut self, enabled: bool) -> bool {
         if !enabled
             || self
                 .link
                 .as_ref()
-                .is_none_or(|link| link.hwnd.load(Ordering::Acquire) == 0)
+                .is_none_or(|link| link.status.hwnd.load(Ordering::Acquire) == 0)
         {
             self.reader.reset();
             return false;
@@ -232,6 +270,9 @@ impl Live {
             }
         }
         self.listening
+    }
+    pub(super) fn gauges(&self, feedback: sop_render::HudFeedback) {
+        if let Some(link) = &self.link { link.status.set(feedback); }
     }
     pub(super) fn publish(&mut self, frame: Frame<'_>) {
         let Some(link) = &self.link else { return };
@@ -399,7 +440,24 @@ mod tests {
                 ProviderOptions_ServerSideProvider
             );
             assert!(root.HostRawElementProvider().is_ok());
+            let read = || {
+                let v=root.GetPropertyValue(UIA_ItemStatusPropertyId).unwrap();
+                assert_eq!(v.vt(),windows::Win32::System::Variant::VT_BSTR);
+                // SAFETY: checked the active union arm. Borrow until v drops.
+                v.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
+            };
+            for (hp,tank,czech,line) in [
+                (Some(30),None,false,"Health: 30%"),
+                (Some(0),Some(9),true,"Zdraví: 0 %. Voda: 9 %"),
+                (None,Some(0),false,"Water: 0%"),
+            ] {
+                live.gauges(sop_render::HudFeedback{hp,tank,czech,..Default::default()});
+                assert_eq!(read(),line);
+            }
+            live.gauges(Default::default());
+            assert!(root.GetPropertyValue(UIA_ItemStatusPropertyId).unwrap().is_empty());
             assert_ne!(DestroyWindow(hwnd), 0);
+            assert_eq!(root.GetPropertyValue(UIA_ItemStatusPropertyId).err().unwrap().code().0 as u32,UIA_E_ELEMENTNOTAVAILABLE);
             assert_eq!(
                 root.HostRawElementProvider().unwrap_err().code().0 as u32,
                 UIA_E_ELEMENTNOTAVAILABLE

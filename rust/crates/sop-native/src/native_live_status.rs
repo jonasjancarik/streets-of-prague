@@ -6,6 +6,7 @@ pub(super) struct Frame<'a> {
     pub lang: Lang,
     pub money: f64,
     pub stars: u8,
+    pub radio: Option<(u64, &'a str)>,
     pub title: &'a str,
     pub action: &'a str,
     pub offer: Option<(u64, &'a [String])>,
@@ -16,6 +17,8 @@ pub(super) struct Status {
     context: Option<(u32, Lang)>,
     money: Option<f64>,
     stars: u8,
+    radio_owner: Option<u64>,
+    radio: String,
     title: String,
     action: String,
     offer: Option<u64>,
@@ -64,6 +67,23 @@ impl Status {
                 }
             }
         }
+        // Use the actually published car row, ignoring shortcut changes
+        // when a mouse, gamepad or touchscreen takes over.
+        let station = frame.radio.and_then(|(owner,line)| {
+            let prefix = if cs { "[<][>][RÁDIO] [" } else { "[<][>][RADIO] [" };
+            let (name,_) = line.strip_prefix(prefix)?.split_once(']')?;
+            (!name.is_empty()).then_some((owner,name))
+        });
+        if let Some((owner,name)) = station {
+            if self.radio_owner != Some(owner) || name != self.radio {
+                self.radio_owner = Some(owner);
+                name.clone_into(&mut self.radio);
+                let label = if cs {"Rádio"} else {"Radio"};
+                announce("sop.radio", &format!("{label}: {name}"));
+            }
+        } else {
+            self.radio_owner = None;
+        }
         // Each reroll is a fresh offer even if the route repeats. Changing
         // seconds on the same offer must never restart the reading.
         let id = frame.offer.map(|(id, _)| id);
@@ -80,6 +100,22 @@ impl Status {
 mod tests {
     use super::*;
     #[test]
+    fn radio_uses_presented_label_and_full_car_identity() {
+        let mut status=Status::default();
+        let mut heard=Vec::new();
+        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",offer:None,radio},
+            |id,line|if id=="sop.radio"{heard.push(line.to_owned())});
+        send(Lang::En,Some((4,"[<][>][RADIO] [Jazz LOADING]   R NEXT")));
+        send(Lang::En,Some((4,"[<][>][RADIO] [Jazz]   SHIFT R PREV")));
+        send(Lang::En,Some((4,"[<][>][RADIO] [Jazz]   LB L3 PREV")));
+        send(Lang::En,Some((5,"[<][>][RADIO] [Jazz]")));
+        send(Lang::En,None);
+        send(Lang::En,Some((5,"[<][>][RADIO] [Jazz]")));
+        send(Lang::Cs,Some((5,"[<][>][RADIO] [FAILED]")));
+        send(Lang::Cs,Some((5,"[<][>][RÁDIO] [VYPNUTÉ]")));
+        assert_eq!(heard,["Radio: Jazz LOADING","Radio: Jazz","Radio: Jazz","Radio: Jazz","Rádio: VYPNUTÉ"]);
+    }
+    #[test]
     fn only_status_changes_speak_and_restore_republishes() {
         let mut status = Status::default();
         let card = [
@@ -91,6 +127,7 @@ mod tests {
             lang: Lang::En,
             money: 1300.,
             stars: 2,
+            radio: None,
             title: "Smíchov",
             action: "X GET IN",
             offer: Some((13, &card)),
