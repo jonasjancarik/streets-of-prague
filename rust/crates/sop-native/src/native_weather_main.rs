@@ -1,21 +1,41 @@
 //! Actual source weather/settings, accepted dt, complete terrain/deck/roof inputs.
 use crate::{App, Ground, GroundView, native_weather};
 use anyhow::{Context, Result, ensure};
+/// Index the actual sample centres even when a corner falls outside
+/// coverage. Keep empty slots for holes to preserve owner identity.
+fn cover_tiles(origin: [f64;2], offset: [f64;2], tile: f64) -> Result<[[i32;2];2]> {
+    let cell = |p: f64, axis: usize| -> Result<i32> {
+        let v = ((p + offset[axis]) / tile).floor();
+        ensure!(v > f64::from(i32::MIN) && v < f64::from(i32::MAX), "weather grid coordinate");
+        Ok(v as i32)
+    };
+    Ok([
+        [cell(origin[0]+1.,0)?-1, cell(-origin[1]-71.,1)?-1],
+        [cell(origin[0]+71.,0)?+1, cell(-origin[1]-1.,1)?+1],
+    ])
+}
+#[cfg(test)]
+#[test]
+fn cover_includes_partial_edges_and_negative_neighbours() {
+    assert_eq!(cover_tiles([-36.,-36.],[0.,0.],250.).unwrap(), [[-2,-2],[1,1]]);
+    assert_eq!(cover_tiles([179.,-251.],[0.,0.],250.).unwrap(), [[-1,-1],[2,2]]);
+    assert!(cover_tiles([f64::NAN,0.],[0.,0.],250.).is_err());
+}
 impl crate::streaming::Streaming {
     /// Known complete Source 3x3 roof cohort, not partial rooftop_at's -Infinity.
     pub(crate) fn precipitation_roof(&self, x: f64, y: f64) -> Option<f64> {
         use sop_world::streaming::TileId;
-        let home = self.coverage.at([x, y])?;
+        // Passage audio probes three metres either side of the listener.
+        // An off-map probe is definitively open (tiles.ts rooftopAt).
+        let Some(home) = self.coverage.at([x, y]) else {
+            return (x.is_finite() && y.is_finite()).then_some(f64::NEG_INFINITY);
+        };
         let mut top = f64::NEG_INFINITY;
         for i in home.0.saturating_sub(1)..=home.0.saturating_add(1) {
             for j in home.1.saturating_sub(1)..=home.1.saturating_add(1) {
                 let id = TileId(i, j);
-                let index = self.index();
-                let centre = [
-                    (f64::from(i) + 0.5) * index.tile - index.origin[0],
-                    (f64::from(j) + 0.5) * index.tile - index.origin[1],
-                ];
-                if self.coverage.at(centre) != Some(id) {
+                // The centre of a clipped last row or column may be off-map.
+                if !self.coverage.contains_tile(id) {
                     continue;
                 }
                 let tile = self.cache.resident(id)?.payload.as_ref()?;
@@ -33,17 +53,13 @@ impl crate::streaming::Streaming {
     /// from invalidating the current local exposure texture.
     fn precipitation_owners(&self,origin:[f64;2])->Result<[Option<std::sync::Weak<sop_world::bounded::World>>;49]>{
         let mut owners=std::array::from_fn(|_|None);
-        let Some(lo)=self.coverage.at([origin[0]+1.,-origin[1]-71.])else{return Ok(owners);};
-        let Some(hi)=self.coverage.at([origin[0]+71.,-origin[1]-1.])else{return Ok(owners);};
-        let limits=self.index().grid_limits();
-        let first=[lo.0.saturating_sub(1).max(limits[0][0]),lo.1.saturating_sub(1).max(limits[0][1])];
-        let last=[hi.0.saturating_add(1).min(limits[1][0]),hi.1.saturating_add(1).min(limits[1][1])];
+        let index = self.index();
+        let [first, last] = cover_tiles(origin, index.origin, index.tile)?;
         ensure!(sop_world::streaming::TileId(first[0],first[1]).cells_through(sop_world::streaming::TileId(last[0],last[1])).is_some_and(|n|n<=owners.len()as u64),"precipitation source cohort bound");
         let mut next=0;
         for i in first[0]..=last[0]{for j in first[1]..=last[1]{
-            let id=sop_world::streaming::TileId(i,j);let index=self.index();
-            let centre=[(f64::from(i)+0.5)*index.tile-index.origin[0],(f64::from(j)+0.5)*index.tile-index.origin[1]];
-            if self.coverage.at(centre)==Some(id){owners[next]=self.cache.resident(id).and_then(|r|r.payload.as_ref()).map(|p|std::sync::Arc::downgrade(&p.world));}
+            let id=sop_world::streaming::TileId(i,j);
+            if self.coverage.contains_tile(id){owners[next]=self.cache.resident(id).and_then(|r|r.payload.as_ref()).map(|p|std::sync::Arc::downgrade(&p.world));}
             next+=1;
         }}Ok(owners)
     }
@@ -173,7 +189,14 @@ impl App {
                 state.refresh_owners(camera.eye,revision);
             }
             state.update_cover(camera.eye, revision, |x, y| {
-                self.streaming.as_ref()?.precipitation_top(x, y)
+                let stream = self.streaming.as_ref()?;
+                // tiles.ts rainSurface outside the map has no roof, no levels
+                // and terrainAt = 0. A missing resident inside still holds.
+                if stream.coverage.at([x,y]).is_none() {
+                    Some(0.)
+                } else {
+                    stream.precipitation_top(x, y)
+                }
             })?;
         }
         gpu.renderer

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R876 Preserve weather cover across cropped survey edges (16 Dec 2026)
+
+Native rain and snow cover now tracks actual sample indices and covered neighbours including clipped tiles whose centres are outside the map. Only off-map texture samples use Source terrainAt zero. In-map missing owners still hold. Passage audio side probes beyond coverage use Source rooftopAt negative infinity. Added edge and signed-grid test. Native strict and test compilation passed with inherited test warnings. Recheck edge storms, replacement and passage shelter.
+
 ## R875 Stream ambient bus choices from their original lines (16 Dec 2026)
 
 Integrated Source lane-only preparation for waiting and scheduled starts, one bounds pass and ordered line-local span subtraction for ambient buses. Graph credit now covers lanes and groups without copying every candidate span. A bounded point-work guard replaces the 100000 span ceiling. Refill counts actual bus and minibus bodies. Strict native and shared wasm checks and native/core test compilation passed with inherited test warnings. Repeat seeded starts, stop calls and scheduled service during stabilization. No gameplay qualification.
