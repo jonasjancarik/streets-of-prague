@@ -72,6 +72,14 @@ capped by the **actual remaining** existing100M parent clip allowance; receipts
 record parent and combined work. Ordinary rendering has its independent bounded
 producer, not an invented globally enforced100M counter.
 
+With explicit native spacing the worker first captures physical support,
+retires its cut index, then builds the render ground that paving actually
+clips against. R771 bounds each traversal at 100M for paving admission.
+The render traversal and paving together must fit 100M. Both traversals,
+witness metadata and paving together must also fit the native 200M budget.
+The 20M area ceiling, full parent and combined receipts, downstream land
+use charges and single-traversal and Shared limits remain in force.
+
 Actual full representative inputs after the conforming/index refinement:
 
 | Tile/profile | Area work | Parent + area (if shared) | Area owned mesh + heap |

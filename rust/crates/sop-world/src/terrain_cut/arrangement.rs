@@ -6,7 +6,7 @@ type Result<T> = std::result::Result<T, Error<Infallible>>;
 const EPS: f64 = 1e-7;
 const MAX_PARTS: usize = 65_536;
 mod stair_retained;
-pub(crate) use stair_retained::{arrange_retained_in,arrange_retained_polygon_in};
+pub(crate) use stair_retained::{arrange_transient_in,arrange_retained_in,arrange_retained_polygon_in};
 pub(crate) trait ClipVertex: Copy {
     fn point(self) -> [f64; 2];
     /// Preserve the source's interpolation arithmetic and generated identity.

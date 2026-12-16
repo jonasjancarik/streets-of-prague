@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R771 Restore native square paving and skip redundant footprint clipping (16 Dec 2026)
+
+R770 refused real 55_54 at 4/8 and 55_58 at 2/8 before paving. Source clipping now rejects disjoint 16-face groups inside prepaid bounds, shares SAT distances with containment and retires temporary spans without a dense copy. Native explicit spacing meters the retired physical traversal and actual render parent separately, preserving each 100M admission, 20M area and 200M total including witnesses. Parent work 132367225→119718884 and 103527824→94816507. Paving emits 4068 and 176 triangles, totals 123095701 and 96436268. Both physical and non-paving streams match R770. 32 focused passes, 1 open R293 non-paving render hash failure at 55_58, also present before this change. Original check retained. Native and shared strict pass. Integrated appearance and Return pending.
+
 ## R770 Reuse exact survey edge samples and defer TIN projections (16 Dec 2026)
 
 Source tinRelief shares half-metre samples. Keep one paid row and reuse only identical coordinate bits and side labels. TIN queries try exact containment before doing nearest projection math, preserving fallback order. All 63,001 Old Town texels matched independent samples. Four Prague TIN fixtures matched eager triangle and weight bits. Matched standalone opt1 Generated default capture (three repeats each at 50_58, 54_58, 55_54) reduced median relief 198/179/231 to 104/96/118 ms and whole jobs 1497/841/1740 to 1398/735/1591 ms with matching relief/sky hashes, index counts and retained invoices. The initial custom 4/8 spacing probe refused incomplete paving at 55_54, separate from the matched default capture. Seven focused tests and strict native/shared checks passed. Integrated timing pending.

@@ -604,6 +604,7 @@ impl World {
         } else {
             None
         };
+        let mut physical_only_work = 0;
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
                 // Default retains its single physical/render traversal. Explicit
@@ -629,6 +630,7 @@ impl World {
                 world.render_ground=ground.witness.take();
                 if let Some(parts)=render_parts.as_deref_mut(){parts.enable_bore_witness(world.render_ground.is_some());}
                 let render_work=ground.work;
+                physical_only_work = physical_work;
                 ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
                 ensure!(ground.work<=budget.ground_work.limit(),"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,budget.ground_work.limit(),ground.mask_work,ground.refine_work);
                 Some(ground)
@@ -673,7 +675,10 @@ impl World {
                 terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
             let area_live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
-            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,captured_ground.as_ref().map(|g|g.clip_work()),&||source_cancel.is_some_and(|f|f()));
+            let parent = captured_ground.as_ref().map(|g| paved::Parent {
+                clip: g.clip_work(), physical: physical_only_work, metadata: g.witness_work,
+            });
+            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,parent,&||source_cancel.is_some_and(|f|f()));
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
             paved_areas=areas;world.paved=Some(receipt);
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;

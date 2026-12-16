@@ -84,7 +84,31 @@ pub struct Receipt {
     pub road_laying: Option<crate::pavement_laying::Receipt>,
     pub square_laying: Option<crate::pavement_laying::Receipt>,
 }
-fn remaining_work(parent_work:Option<u64>)->u64{WORK.min(100_000_000u64.saturating_sub(parent_work.unwrap_or(0)))}
+const PASS_WORK: u64 = 100_000_000;
+fn remaining_work(parent_work:Option<u64>)->u64{WORK.min(PASS_WORK.saturating_sub(parent_work.unwrap_or(0)))}
+
+#[derive(Clone, Copy)]
+pub(super) struct Parent {
+    // Both traversals stay on the receipt and are charged to land use.
+    pub clip: u64,
+    pub physical: u64,
+    pub metadata: u64,
+}
+impl Parent {
+    fn allowance(self, profile: crate::ground_work::Profile) -> Result<u64> {
+        if profile == crate::ground_work::Profile::Shared || self.physical == 0 {
+            return Ok(remaining_work(Some(self.clip)));
+        }
+        // Explicit spacing builds the solid IR first, then drops its cut
+        // index. Only the second pass emits the mesh consumed by paving.
+        // Bound each pass, plus both together under the same native meter.
+        ensure!(self.physical <= PASS_WORK, "paved physical pass work");
+        let render = self.clip.checked_sub(self.physical).context("paved render work")?;
+        let remaining = profile.limit().checked_sub(self.clip)
+            .and_then(|n| n.checked_sub(self.metadata)).context("paved native phase work")?;
+        Ok(remaining_work(Some(render)).min(remaining))
+    }
+}
 fn source_count<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<usize>{
     let mut count=0usize;
     for tile in tiles{for &name in AREAS{
@@ -145,13 +169,12 @@ impl World {
         live: usize,
         captured: bool,
         ground: &Mesh,
-        parent_work: Option<u64>,
+        parent: Option<Parent>,
         cancel: &dyn Fn() -> bool,
     ) -> (Mesh, Receipt) {
         let mut receipt = Receipt::default();
         let mut phase_admitted = false;
-        let work_cap = remaining_work(parent_work);
-        receipt.stats.work_cap = work_cap;
+        let parent_work = parent.map(|p| p.clip);
         receipt.stats.parent_clip_work = parent_work;
         let result = (|| -> Result<Mesh> {
             let b = budget
@@ -185,6 +208,9 @@ impl World {
                 receipt.stats.bytes=crate::pavement_laying::mesh_bytes(&output);
                 return Ok(output);
             }
+            let work_cap = parent.map_or(Ok(WORK), |p| p.allowance(b.ground_work))?;
+            receipt.stats.work_cap = work_cap;
+            ensure!(receipt.stats.work < work_cap, "paved source roster work limit");
             let linear = queries == 1 || (queries <= 8 && ground.vertices.len() / 3 > 16384);
             let index = index::Index::prepare_for_queries(ground, &mut receipt.stats.work, work_cap, cancel,linear)?;
             receipt.stats.index_bytes = index.bytes();
@@ -228,7 +254,7 @@ impl World {
                             std::iter::once(p),
                             &[],
                             Some(cancel),
-                            work_cap - receipt.stats.work,
+                            work_cap.checked_sub(receipt.stats.work).context("paved query work")?,
                             Some(bounds),
                         )?;
                         receipt.stats.work += scans;
@@ -319,7 +345,7 @@ impl World {
                             later,
                             &[],
                             Some(cancel),
-                            work_cap - receipt.stats.work,
+                            work_cap.checked_sub(receipt.stats.work).context("paved mask work")?,
                             Some(bounds),
                         )?;
                         receipt.stats.work += scans;
@@ -432,10 +458,16 @@ mod tests {
         let paved=prepared.world.paved.as_ref().context("actual fine paved receipt")?;
         ensure!(paved.error.is_none(),"actual55_58 fine paving: {paved:?}");
         ensure!(!paved.source_absent&&paved.stats.polygons>0&&paved.stats.triangles>0,"actual authored paved output missing");
-        ensure!(paved.stats.work<=WORK&&paved.stats.combined_clip_work.is_some_and(|w|w<=100_000_000),"original paved work guards");
+        ensure!(paved.stats.work<=WORK&&paved.stats.combined_clip_work.is_some_and(|w|w<=100_000_000),"original paved work guards {paved:?}");
+        eprintln!("55_58 {paved:?}");
         // Captured from the accepted pre-change production World Rlib. Every
         // existing physical f64 word/index and non-paving render word stays
         // identical while the formerly refused authored paving becomes real.
+        check_geometry(&prepared,[217,181,137,48,71,89,221,209,119,71,137,150,154,253,106,187,42,255,58,75,76,229,48,144,150,61,213,52,5,105,191,198],[92,152,190,210,37,98,138,2,209,184,35,203,211,160,174,57,19,155,95,216,42,249,8,176,171,160,24,154,160,122,59,152])
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    fn check_geometry(prepared:&crate::tile_job::PreparedTile, solid:[u8;32], picture:[u8;32])->Result<()> {
         let ir=prepared.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual physical IR")?;
         let mut physical=Vec::new();for l in ir.layers(){
             physical.extend_from_slice(format!("{:?}{:?}{:?}{:?}",l.kind(),l.provenance(),l.role(),l.level()).as_bytes());
@@ -443,14 +475,65 @@ mod tests {
             for p in l.positions(){for x in p{physical.extend_from_slice(&x.to_bits().to_le_bytes());}}
             for t in l.triangles(){for i in t{physical.extend_from_slice(&i.to_le_bytes());}}
         }
-        assert_eq!(crate::asset_hash::sha256(&physical),[217,181,137,48,71,89,221,209,119,71,137,150,154,253,106,187,42,255,58,75,76,229,48,144,150,61,213,52,5,105,191,198]);
+        assert_eq!(crate::asset_hash::sha256(&physical),solid);
         let mut render=Vec::new();for c in prepared.chunks.iter().filter(|c|!matches!(c.material,crate::MaterialFamily::AreaAsphalt|crate::MaterialFamily::AreaSetts)){
             render.extend_from_slice(format!("{:?}{:?}{:?}{}",c.role,c.material,c.visibility,c.double_sided).as_bytes());
             for v in &c.vertices{for x in v.position.into_iter().chain(v.normal).chain(v.color).chain(v.uv){render.extend_from_slice(&x.to_bits().to_le_bytes());}}
             for i in &c.indices{render.extend_from_slice(&i.to_le_bytes());}
         }
-        assert_eq!(crate::asset_hash::sha256(&render),[92,152,190,210,37,98,138,2,209,184,35,203,211,160,174,57,19,155,95,216,42,249,8,176,171,160,24,154,160,122,59,152]);
+        assert_eq!(crate::asset_hash::sha256(&render),picture);
         Ok(())
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn separate_capture_keeps_native_and_per_pass_limits() -> Result<()> {
+        use crate::ground_work::Profile::{NativeFullCityCache49 as Native,Shared};
+        let p = Parent { clip:132_367_225, physical:61_000_000, metadata:1_000_000 };
+        assert_eq!(p.allowance(Shared)?, 0);
+        assert_eq!(p.allowance(Native)?, WORK);
+        assert_eq!(Parent{physical:0,..p}.allowance(Native)?, 0);
+        assert_eq!(Parent{clip:160_000_000,..p}.allowance(Native)?, 1_000_000);
+        assert_eq!(Parent{metadata:66_632_775,..p}.allowance(Native)?, 1_000_000);
+        assert!(Parent{physical:100_000_001,..p}.allowance(Native).is_err());
+        assert!(Parent{clip:0,..p}.allowance(Native).is_err());
+        assert!(Parent{metadata:u64::MAX,..p}.allowance(Native).is_err());
+        Ok(())
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn actual_custom_55_54_pays_both_passes_and_publishes_paving() -> Result<()> {
+        use crate::{ground_work::Profile, tile_job::physics_budget::WorkerBudget};
+        let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),
+            &ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+        let mut bytes=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(55,54)))?
+            .with_source_ground().with_ground_work(Profile::NativeFullCityCache49)
+            .with_worker_budget(WorkerBudget::generated_within(256_826_749)?).with_roof_clutter(false)
+            .with_standing_request(crate::standing_trees::Request::Requested)
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested)
+            .with_ground_spacing(crate::ground_quality::Spacing{fine:4.,flat:8.})?;
+        ready(bytes.fetch_shell(&files,&index,crate::building_shell::Request::Requested));
+        ready(bytes.fetch_ground_relief(&files,&index));
+        ready(bytes.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false))?;
+        let prepared=bytes.build_r1(index,Some(sources),Some(catalogue),||false)?;
+        let paved=prepared.world.paved.context("missing paving receipt")?;
+        eprintln!("55_54 {paved:?}");
+        assert!(paved.error.is_none() && paved.stats.triangles>0 && paved.stats.bytes<=OUTPUT);
+        assert!(paved.stats.work<=paved.stats.work_cap && paved.stats.work_cap<=WORK);
+        assert!(paved.stats.combined_clip_work.unwrap()+prepared.world.render_ground_metadata_work()
+            <=Profile::NativeFullCityCache49.limit());
+        let land=prepared.land_use.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("missing land use")?;
+        assert!(land.stats.prior_work>=paved.stats.combined_clip_work.unwrap());
+        // Before separate-pass accounting this same asset set only returned
+        // geometry under Generated, with an explicit optional paving error.
+        check_geometry(&prepared,[55,142,147,26,1,30,87,118,165,224,84,189,217,117,119,127,179,234,81,172,18,28,50,34,251,146,37,64,5,181,216,34],[98,75,147,27,154,215,156,191,232,55,121,229,255,127,16,253,32,77,133,121,168,42,225,151,116,84,194,22,50,113,245,5])
     }
     #[test]
     #[cfg(not(target_arch="wasm32"))]

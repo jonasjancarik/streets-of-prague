@@ -69,6 +69,30 @@ pub(super) struct Index {
 fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
     !(a[2] < b[0] || a[3] < b[1] || a[0] > b[2] || a[1] > b[3])
 }
+/// Compute the footprint-facing distances once for both the separating
+/// axes and whole-face containment. Keep the reverse axes and strict
+/// touching rule even when the first three axes prove containment.
+fn classify(f: &Footprint, p: [[f64; 2]; 3], sign: f64, b: &mut Budget) -> Result<Option<bool>> {
+    let mut inside = true;
+    checked(b.take(1))?;
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        checked(b.take(3))?;
+        let d = p.map(|q| crate::bounded::cross(f.p[i], f.p[j], q) * f.sign);
+        if d.iter().all(|&x| x <= 0.) { return Ok(None); }
+        inside &= d.iter().all(|&x| x >= 0.);
+        let mut separated = true;
+        for q in f.p {
+            checked(b.take(1))?;
+            if crate::bounded::cross(p[i], p[j], q) * sign > 0. {
+                separated = false;
+                break;
+            }
+        }
+        if separated { return Ok(None); }
+    }
+    Ok(Some(inside))
+}
 fn sift(
     ids: &mut [usize],
     mut at: usize,
@@ -265,10 +289,11 @@ impl Index {
                 // after sorting every AABB hit. Disjoint footprints need no
                 // ordered storage. One containing triangle proves the union
                 // covers this whole face, independently of traversal order.
-                checked(b.take(19))?;
-                if !footprint.overlaps(triangle,sign){continue;}
-                checked(b.take(12))?;
-                if triangle.into_iter().all(|p|footprint.contains(p)){return Ok(true);}
+                match classify(footprint, triangle, sign, b)? {
+                    None => continue,
+                    Some(true) => return Ok(true),
+                    Some(false) => {}
+                }
                 reserve(out,out.len()+1,max,b)?;out.push(id);
             }}
         }

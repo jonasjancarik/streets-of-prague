@@ -16,8 +16,20 @@ pub(crate) fn arrange_retained_in<V: ClipVertex, S: ClipPlane>(
 pub(crate) fn arrange_retained_polygon_in<V:ClipVertex,S:ClipPlane>(
     polygon:&[V],planes:&[&S],b:&mut Budget,
 )->Result<Arrangement<V>>{
+    arrange(polygon, planes, b, true)
+}
+/// The immediate emitter only reads live spans, then retires the whole
+/// arena. Charge its full capacity until then, without a final dense copy.
+pub(crate) fn arrange_transient_in<V: ClipVertex, S: ClipPlane>(
+    triangle: [V; 3], planes: &[&S], b: &mut Budget,
+) -> Result<Arrangement<V>> {
+    arrange(&triangle, planes, b, false)
+}
+fn arrange<V: ClipVertex, S: ClipPlane>(
+    polygon: &[V], planes: &[&S], b: &mut Budget, dense: bool,
+) -> Result<Arrangement<V>> {
     let baseline = b.bytes;
-    let result = job(polygon, planes, b);
+    let result = job(polygon, planes, b, dense);
     b.bytes = baseline + result.as_ref().map_or(0, Arrangement::retained_bytes);
     result
 }
@@ -56,6 +68,7 @@ fn job<V: ClipVertex, S: ClipPlane>(
     triangle: &[V],
     planes: &[&S],
     b: &mut Budget,
+    dense: bool,
 ) -> Result<Arrangement<V>> {
     if triangle.len()<3||planes.len() > 262_144 {
         return Err(Error::Limit);
@@ -130,7 +143,7 @@ fn job<V: ClipVertex, S: ClipPlane>(
         std::mem::swap(&mut current.spans, &mut next);
         live = next_live;
     }
-    if current.vertices.len() != live {
+    if dense && current.vertices.len() != live {
         compact(&mut current, live, b)?;
     }
     Ok(current)

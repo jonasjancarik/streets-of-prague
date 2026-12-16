@@ -379,7 +379,12 @@ pub(crate) fn coverage<'a>(
 fn coverage_prepared<'a>(
     polys:impl Iterator<Item=(&'a Polygon,Option<[f64;4]>)>,extra:&[[[f64;3];3]],extra_bounds:Option<&[[f64;4]]>,cancel:Option<&dyn Fn()->bool>,work:u64,bounds:Option<[f64;4]>,profile:crate::ground_work::Profile,
 )->Result<(Mask,u64)>{
-    ensure!(extra_bounds.is_none_or(|b|b.len()==extra.len()),"Source cached footprint bounds identity");
+    const GROUP: usize = ground_render::Bounds::GROUP;
+    let groups = if let Some(b) = extra_bounds {
+        let tail = b.get(extra.len()..).context("Source cached footprint bounds identity")?;
+        ensure!(tail.is_empty() || tail.len() == extra.len().div_ceil(GROUP), "Source cached group identity");
+        tail
+    } else { &[] };
     let mut scans = 0u64;
     let mut relevant = |points: &mut dyn Iterator<Item = [f64; 2]>,cached:Option<[f64;4]>| -> Result<bool> {
         if let Some(b)=cached{if let Some(a)=bounds{scans=scans.checked_add(8).context("R1 cached coverage query work")?;ensure!(scans<=work,"R1 cached coverage work limit");return Ok(!(a[2]+1e-7<b[0]||a[3]+1e-7<b[1]||a[0]-1e-7>b[2]||a[1]-1e-7>b[3]));}return Ok(true);}
@@ -417,13 +422,18 @@ fn coverage_prepared<'a>(
             push(&mut triangles, t.map(|p| [p[0], p[1], 0.]))
         })?;
     }
-    for (i,&t) in extra.iter().enumerate() {
-        ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
-        if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]),extra_bounds.map(|b|b[i]))? {
-            continue;
+    for (group, chunk) in extra.chunks(GROUP).enumerate() {
+        if let Some(&aabb) = groups.get(group) {
+            ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
+            if !relevant(&mut std::iter::empty(), Some(aabb))? { continue; }
         }
-        ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
-        push(&mut triangles, t)?;
+        for (i, &t) in chunk.iter().enumerate() {
+            ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
+            let cached = extra_bounds.map(|b| b[group * GROUP + i]);
+            if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]), cached)? { continue; }
+            ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
+            push(&mut triangles, t)?;
+        }
     }
     let limits=Limits {
             bytes: 8 * 1024 * 1024,
@@ -860,6 +870,34 @@ mod coverage_tests {
     use super::super::bridge_source_tests::{Files, ready};
     use super::*;
     use crate::{AssetSource, tile_job::TileBytes};
+    #[test]
+    fn grouped_upper_bounds_keep_tail_touching_faces_and_order() -> Result<()> {
+        use crate::ground_work::Profile::Shared;
+        let face = |x: f64| [[x, 0., 0.], [x + 0.25, 0., 0.], [x, 0.25, 0.]];
+        let mut upper = (0..129).map(|i| face(10. + i as f64)).collect::<Vec<_>>();
+        upper[16] = face(-0.25);
+        upper[32] = face(0.125);
+        upper[128] = face(0.5);
+        let empty = std::iter::empty;
+        let bounds = Some([0., 0., 1., 1.]);
+        let cache = ground_render::Bounds::prepare(empty(), &upper, 100_000, None, Shared)?;
+        assert_eq!(cache.extra.len(), 129 + 9);
+        assert_eq!(cache.retained_bytes(), ground_render::Bounds::bytes(0, 129, Shared)?);
+        let query = |rows| coverage_prepared(std::iter::empty(), &upper, Some(rows), None, 100_000, bounds, Shared);
+        let (mut original, full) = query(&cache.extra[..129])?;
+        let (mut grouped, paid) = query(&cache.extra)?;
+        assert!(paid < full);
+        let input = [[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]];
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        original.clip_source(&input, |t| push(&mut a, t))?;
+        grouped.clip_source(&input, |t| push(&mut b, t))?;
+        assert!(!a.is_empty());
+        assert_eq!(a, b);
+        assert!(query(&cache.extra[..130]).is_err());
+        assert!(ground_render::Bounds::prepare(empty(), &upper, cache.work - 1, None, Shared).is_err());
+        Ok(())
+    }
     #[test]
     fn actual_2_2_mask_exclusion_preserves_source_faces_and_order() {
         let files = Files(

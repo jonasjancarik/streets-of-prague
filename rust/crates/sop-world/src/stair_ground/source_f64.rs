@@ -323,7 +323,7 @@ impl Mask {
                     .with_context(||format!("finite source coverage ordinal={ordinal} candidates={} planes={}",candidates.len(),planes.len()))?;
                 continue;
             }
-            let parts = checked(arrangement::arrange_retained_in(
+            let parts = checked(arrangement::arrange_transient_in(
                 original,
                 &planes,
                 &mut self.budget,
