@@ -1,8 +1,8 @@
 //! Source busStart/busAt on the actual ordered road receipts. Preparation does
 //! not select a line, draw random values or construct any vehicle.
-use super::{Line, Run};
+use super::{project, Line, Run};
 use crate::network::{
-    DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, PathPoint, project,
+    DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, PathPoint,
 };
 use std::{mem::size_of, sync::Arc};
 const LANES: usize = 65_536;

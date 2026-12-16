@@ -825,30 +825,29 @@ pub fn place(
     edges: &[Arc<DriveEdge>],
     ground: &mut impl Ground,
 ) -> Result<Placement, DecodeError> {
+    place_near(stop, edges.iter(), ground)
+}
+
+/// Preserve TileWorld.around receipt order, including repeated lane owners.
+/// No intermediate road array or additional ownership survives the query.
+pub fn place_near<'a>(
+    stop: &mut Stop,
+    edges: impl Iterator<Item=&'a Arc<DriveEdge>>,
+    ground: &mut impl Ground,
+) -> Result<Placement, DecodeError> {
     if stop.placed {
         return Ok(Placement::Placed);
     }
-    if edges.len() > 4096 || edges.iter().map(|e| e.path().pts().len()).sum::<usize>() > 65536 {
-        return Err(DecodeError::Resource("stop nearby edges"));
-    }
+    // Budget the actual projection work across all nearby receipts. The
+    // native host admits at most sixteen independent platform queries.
+    let mut remaining = 262_144usize;
     let mut best = None;
     let mut best_d = f64::INFINITY;
     for e in edges {
-        let mut at = 0.;
-        let mut d = f64::INFINITY;
-        for (i, p) in e.path().pts().windows(2).enumerate() {
-            let [ax, ay] = p[0];
-            let dx = p[1][0] - ax;
-            let dy = p[1][1] - ay;
-            let len2 = dx * dx + dy * dy;
-            let den = if len2 == 0. { 1. } else { len2 };
-            let t = (((stop.x - ax) * dx + (stop.y - ay) * dy) / den).clamp(0., 1.);
-            let n = distance(stop.x - ax - dx * t, stop.y - ay - dy * t);
-            if n < d {
-                d = n;
-                at = e.path().cum()[i] + t * len2.sqrt();
-            }
-        }
+        remaining = remaining.checked_sub(e.path().pts().len())
+            .ok_or(DecodeError::Resource("stop projection points"))?;
+        let sop_core::buses::Projection { s: at, d } =
+            sop_core::buses::project(e.path(), stop.x, stop.y, 0., e.path().length());
         if d > 8. || d >= best_d || (e.path().at(at).ang - stop.angle).cos() < 0.7 {
             continue;
         }

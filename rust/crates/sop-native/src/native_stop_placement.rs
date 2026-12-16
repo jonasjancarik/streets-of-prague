@@ -3,13 +3,11 @@
 use crate::{native_departures::Prepared, navigation::Navigation};
 #[cfg(not(target_arch="wasm32"))] use crate::streaming::Streaming;
 use anyhow::{Result, ensure};
-use sop_core::{network::DriveEdge, play::Ground};
+use sop_core::play::Ground;
 use sop_world::{streaming::NearbyTiles, timetables::buses};
-use std::sync::Arc;
 
 pub struct Placement {
     nearby: NearbyTiles,
-    edges: Vec<Arc<DriveEdge>>,
     view: Option<buses::StopView>,
     next_retry: f64,
     #[cfg(not(target_arch="wasm32"))]
@@ -26,7 +24,6 @@ impl Default for Placement {
     fn default() -> Self {
         Self {
             nearby: NearbyTiles::new(4096).expect("bounded stop tile query"),
-            edges: Vec::with_capacity(4096),
             view: None,
             next_retry: 0.,
             #[cfg(not(target_arch="wasm32"))]
@@ -67,7 +64,7 @@ impl Placement {
         Ok(Some(crate::native_stop_bank::Platforms{buses:&buses.stops,trams:waiting.tram_sites(trams)?,view}))
     }
     #[cfg(target_arch="wasm32")]
-    pub fn preparation_bytes()->usize{std::mem::size_of::<Self>()+4096*(std::mem::size_of::<(f64,sop_world::streaming::TileId)>()+std::mem::size_of::<Arc<DriveEdge>>())}
+    pub fn preparation_bytes()->usize{std::mem::size_of::<Self>()+4096*std::mem::size_of::<(f64,sop_world::streaming::TileId)>()}
 
     #[cfg(not(target_arch="wasm32"))]
     pub fn update(
@@ -104,17 +101,10 @@ impl Placement {
         for &id in &ids[..count] {
             let stop = &mut prepared.stops.stops[id];
             self.attempts += 1;
-            self.edges.clear();
             coverage
                 .around([stop.x, stop.y], 30., &mut self.nearby)?;
             if let Ok(near) = nav.near(&self.nearby) {
-                // Validate the full bounded candidate set before cloning owners.
-                ensure!(near.drive_shared().count() <= 4096, "stop graph edge bound");
-                self.edges.extend(near.drive_shared().cloned());
-                let result = buses::place(stop, &self.edges, &mut World(world));
-                // Do not retain retired graph leases, including on failure.
-                self.edges.clear();
-                match result? {
+                match buses::place_near(stop, near.drive_shared(), &mut World(world))? {
                     buses::Placement::Placed | buses::Placement::NoPavement => {}
                     buses::Placement::MissingGraph => self.pending_graph += 1,
                     buses::Placement::MissingGround => self.pending_ground += 1,
@@ -129,6 +119,6 @@ impl Placement {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"attempts":self.attempts,"pending_graph":self.pending_graph,
             "pending_ground":self.pending_ground,"pending_road":self.pending_road,
-            "query_bytes":self.nearby.retained_bytes()+self.edges.capacity()*std::mem::size_of::<Arc<DriveEdge>>()})
+            "query_bytes":self.nearby.retained_bytes()})
     }
 }

@@ -113,7 +113,14 @@ fn actual_source_pavement_placement_queries_real_graph_and_keeps_unready_positio
             "unloaded" => "unloaded",
             _ => "pavement",
         };
+        // Tile receipts can legitimately repeat lane owners. The nearest
+        // tie, submitted in Source order, must survive the old copy ceiling.
+        let mut dense = Stop { x: stop.x, y: stop.y, angle: stop.angle,
+            name: stop.name.clone(), platform: None, placed: false, lines: Vec::new() };
         let result = buses::place(&mut stop, receipt.edges(), &mut TestGround(mode)).unwrap();
+        let repeated = receipt.edges().iter().cycle().take(4097.max(receipt.edges().len()));
+        assert_eq!(buses::place_near(&mut dense, repeated, &mut TestGround(mode)).unwrap(), result);
+        assert_eq!((dense.x, dense.y, dense.angle), (stop.x, stop.y, stop.angle));
         assert_eq!(result == Placement::Placed, c["placed"].as_bool().unwrap());
         for (a, e) in [stop.x, stop.y]
             .iter()

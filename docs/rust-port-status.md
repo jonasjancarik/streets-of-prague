@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R865 Share Source bus projection across route tracking and platform placement (16 Dec 2026)
+
+Source buses.ts projection now serves lane selection, route tracking, junctions, detours and stop placement. Cumulative windows retain ties and boundary segments while charging searched work. Native placement borrows graph receipts in order without cloning or rejecting at 4096 edges. Projection guards remain. Strict native and wasm plus native/world/app/core test compilation passed. Retest boarding and routes because near-equal projections can affect later traffic and random consumption.
+
 ## R864 Admit dense stop labels and prioritize visible route plates (16 Dec 2026)
 
 Mixed tram and bus signs use 256 paid label layers within the existing GPU envelope. Visible then nearest labels and prints take precedence through decoder and upload, with publication still in catalogue order. Bus-only decoder retirement respects its smaller actual array. Queue credit remains independent. Strict native and wasm plus native/world/render test compilation passed. Retest city density, device loss, publication, close print hysteresis and queue turnover. Extreme views beyond 256 signs or 16 simultaneous close plates still require paging.

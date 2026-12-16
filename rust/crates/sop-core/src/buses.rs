@@ -1,9 +1,62 @@
 //! Source buses.ts route policy. Traffic remains the one road-body mover;
 //! these values never advance a car, allocate a City ID or alter the Clock.
 use crate::network::{
-    DriveEdge, DriveGraph, GraphBudget, GraphMemory, NetworkError, Polyline, project,
+    DriveEdge, DriveGraph, GraphBudget, GraphMemory, NetworkError, Polyline,
 };
 use std::{collections::VecDeque, mem::size_of, sync::Arc};
+/// buses.ts project differs from assist.ts. Window endpoints include
+/// intersecting segments in full and an empty window returns its start.
+pub struct Projection {
+    pub s: f64,
+    pub d: f64,
+}
+pub fn project(path: &Polyline, x: f64, y: f64, from: f64, to: f64) -> Projection {
+    window(path, from, to).project(x, y)
+}
+struct Window<'a> {
+    path: &'a Polyline,
+    from: f64,
+    segments: std::ops::Range<usize>,
+}
+fn window(path: &Polyline, from: f64, to: f64) -> Window<'_> {
+    let cum = path.cum();
+    let start = cum[1..].partition_point(|s| *s < from);
+    let end = cum[..cum.len()-1].partition_point(|s| *s <= to);
+    Window { path, from, segments: start..end }
+}
+impl Window<'_> {
+    fn cost(&self) -> usize {
+        self.segments.len() + 2 * (1 + self.path.pts().len().ilog2() as usize)
+    }
+    fn project(self, x: f64, y: f64) -> Projection {
+        let cum = self.path.cum();
+        let mut best = Projection { s: self.from, d: f64::INFINITY };
+        for i in self.segments {
+            let p = &self.path.pts()[i..=i+1];
+            let [ax, ay] = p[0];
+            let dx = p[1][0] - ax;
+            let dy = p[1][1] - ay;
+            let len2 = dx*dx + dy*dy;
+            let len2 = if len2 == 0. { 1. } else { len2 };
+            let t = (((x-ax)*dx + (y-ay)*dy) / len2).clamp(0., 1.);
+            let d = crate::interaction::distance(x - (ax + dx*t), y - (ay + dy*t));
+            if d < best.d {
+                best = Projection { s: cum[i] + t*len2.sqrt(), d };
+            }
+        }
+        best
+    }
+}
+#[test]
+fn bus_projection_preserves_windows_and_first_ties() {
+    let p = Polyline::new(vec![[0.,0.],[10.,0.],[0.,0.]]).unwrap();
+    let first = project(&p, 2., 3., 10., 10.);
+    assert_eq!((first.s, first.d), (2., 3.));
+    assert_eq!(project(&p, 2., 3., 11., 13.).s, 18.);
+    let empty = project(&p, 2., 3., 21., 24.);
+    assert_eq!((empty.s, empty.d), (21., f64::INFINITY));
+}
+
 mod detour;
 mod ride;
 mod start;
@@ -206,21 +259,12 @@ impl Run {
             [8f64.min(len), 25f64.min(len), len.min(8f64.max(left))]
         };
         for at in samples.into_iter().filter(|x| x.is_finite()) {
-            *work = work
-                .checked_add(self.line.path.pts().len())
+            let span = window(&self.line.path, self.ahead - 15., self.ahead + before + len + 60.);
+            *work = work.checked_add(span.cost())
                 .filter(|n| *n <= 2_000_000)
                 .ok_or(NetworkError::Limit("bus junction work"))?;
             let p = f.path().at(at);
-            worst = worst.max(
-                project(
-                    &self.line.path,
-                    p.x,
-                    p.y,
-                    self.ahead - 15.,
-                    self.ahead + before + len + 60.,
-                )
-                .d,
-            );
+            worst = worst.max(span.project(p.x, p.y).d);
             if worst >= most {
                 return Ok(worst);
             }

@@ -1,8 +1,8 @@
 //! Source BusRun.round, over genuine graph edges. One retained work area is
 //! shared serially by Traffic; no movement, random draws or query-time allocation.
-use super::{OFF, PLAN_CAP};
+use super::{window, OFF, PLAN_CAP};
 use crate::network::{
-    DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, Polyline, project,
+    DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, Polyline,
 };
 use std::{
     cmp::Ordering,
@@ -177,11 +177,13 @@ impl Detour {
                 let len = f.path().length();
                 let p = f.path().at(8f64.min(len));
                 let q = f.path().at(len);
-                self.charge(path.pts().len())?;
-                let first = project(path, p.x, p.y, ahead + 10., ahead + 3500.);
+                let span = window(path, ahead + 10., ahead + 3500.);
+                self.charge(span.cost())?;
+                let first = span.project(p.x, p.y);
                 if first.d < OFF && len > 12. && (path.at(first.s).ang - p.ang).cos() > 0.7 {
-                    self.charge(path.pts().len())?;
-                    let last = project(path, q.x, q.y, first.s, first.s + len + 60.);
+                    let span = window(path, first.s, first.s + len + 60.);
+                    self.charge(span.cost())?;
+                    let last = span.project(q.x, q.y);
                     if last.d < OFF && last.s > first.s + len / 2. {
                         self.way.push(f.clone());
                         let mut at = entry.node;
