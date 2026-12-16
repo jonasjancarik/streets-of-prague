@@ -145,7 +145,18 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
 }
 #[allow(clippy::too_many_arguments)]
 pub async fn load_streamed_with_native_shell_work<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request,shell:sop_world::building_shell::Request,ground_work:sop_world::ground_work::Profile)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
-    let index = Arc::new(MapIndex::fetch(data).await?);
+    load_streamed_from_index(Arc::new(MapIndex::fetch(data).await?), data,assets,at,
+        facades,prepare_bins,capture_physics,standing,shell,ground_work).await
+}
+
+/// Reuse the launch owner's authenticated map for both the seed and later
+/// workers. This includes any validated, opt-in survey inputs.
+#[allow(clippy::too_many_arguments)]
+pub async fn load_streamed_from_index<D:AssetSource,A:AssetSource,C:AssetSource>(
+    index: Arc<MapIndex>, data:&D, assets:&A, at:[f64;2], facades:Option<&C>,
+    prepare_bins:bool, capture_physics:bool, standing:sop_world::standing_trees::Request,
+    shell:sop_world::building_shell::Request, ground_work:sop_world::ground_work::Profile,
+) -> Result<(Mvp,sop_world::tile_job::PreparedTile)> {
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
         .at(at)

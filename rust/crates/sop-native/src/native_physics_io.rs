@@ -12,6 +12,7 @@ use winit::event_loop::EventLoopProxy;
 pub struct Capped<'a>(pub &'a TrackedAssets);
 #[allow(clippy::too_many_arguments,reason="same Native seed with an owned validated work descriptor")]
 pub async fn load_seed(
+    index: Arc<sop_world::MapIndex>,
     data: &TrackedAssets,
     assets: &TrackedAssets,
     at: [f64; 2],
@@ -22,16 +23,16 @@ pub async fn load_seed(
     ground_work:sop_world::ground_work::Profile,
 ) -> Result<(sop_app::mvp::Mvp, PreparedTile)> {
     if data.inner.dynamic_country().is_some(){
-        let index=Arc::new(sop_world::MapIndex::fetch(data).await?);
         let home=sop_world::streaming::Coverage::new(&index).at(at).ok_or_else(||anyhow::anyhow!("initial position outside actual country domain"))?;
         // This is the existing one-home cold Source worker recipe, before
         // Streaming/actors exist; its32MiB generation phase is not a new pool.
-        let scope=data.inner.scoped_country(index,home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
+        let scope=data.inner.scoped_country(index.clone(),home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
         let bounded=CountryCapped{scope:&scope,trace:&data.trace};
-        return sop_app::mvp::load_streamed_with_native_shell_work(&bounded,assets,at,facades,true,requested,standing,shell,ground_work).await;
+        return sop_app::mvp::load_streamed_from_index(index,&bounded,assets,at,facades,true,requested,standing,shell,ground_work).await;
     }
     if requested {
-        sop_app::mvp::load_streamed_with_native_shell_work(
+        sop_app::mvp::load_streamed_from_index(
+            index,
             &Capped(data),
             assets,
             at,
@@ -42,7 +43,7 @@ pub async fn load_seed(
         )
         .await
     } else {
-        sop_app::mvp::load_streamed_with_native_shell_work(data, assets, at, facades, true,false,standing,shell,ground_work).await
+        sop_app::mvp::load_streamed_from_index(index,data, assets, at, facades, true,false,standing,shell,ground_work).await
     }
 }
 impl AssetSource for Capped<'_> {

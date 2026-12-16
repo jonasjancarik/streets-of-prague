@@ -69,6 +69,7 @@ mod native_sealed_placement;
 mod native_r2_police;
 #[cfg(feature="rapier-physics")]
 mod native_ridden_host;
+mod native_bridge_preview;
 mod native_physics_io;
 mod native_gpu_retirement;
 mod native_surface;
@@ -640,6 +641,12 @@ struct Options {
     /// Backend and indirect-call validation stay enabled in either mode.
     #[arg(long,default_value_t=cfg!(debug_assertions))]
     debug_shaders: bool,
+    /// Try the matching Source bridge survey for this streamed map.
+    #[arg(long)]
+    bridgesurfaces: bool,
+    /// Also try Prague station tracks after accepting its bridge survey.
+    #[arg(long)]
+    stationtracks: bool,
     /// Source start/continue/new-game screen: `auto` shows it on ordinary
     /// interactive launches (not scripted/test API/capture/benchmark/--resume);
     /// `on` opts a scenario in to the same keys; `off` keeps the direct start.
@@ -13918,6 +13925,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let foundation = options.foundation;
     let mute = options.mute;
     let streamed = options.stream;
+    let preview = native_bridge_preview::Request {
+        bridges: options.bridgesurfaces && streamed,
+        station: options.stationtracks && streamed,
+    };
     let capture_physics=options.rapier_r1;
     let prepare_ridden=options.rapier_r2;
     let starter = options.stream && !options.foundation;
@@ -14003,8 +14014,11 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 )))
             } else {
                 let begin = Instant::now();
+                let launch_index = if streamed || resume_input.is_some() || random_seed.is_some() {
+                    Some(preview.index(&assets, streamed && capture_physics).await?)
+                } else { None };
                 let resume = if let Some((slot, root)) = resume_input {
-                    let index = sop_world::MapIndex::fetch(&assets).await?;
+                    let index = launch_index.clone().context("resume index")?;
                     Some(
                         tokio::task::spawn_blocking(move || {
                             saves::restore::Resume::read(&root, &slot, &index).map(|r|r.with_police(police).with_r2_police(police_r2))
@@ -14017,13 +14031,14 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 let start = match (&resume, random_seed) {
                     // The same pure draw the App resolves at LoadedMvp.
                     (None, Some(entropy)) => {
-                        let index = sop_world::MapIndex::decode(&assets.read("index.json").await?)?;
+                        let index = launch_index.as_ref().context("random launch index")?;
                         native_start_place::random_local(index.bbox_wgs84, entropy)?.map_or(start, |(_, at)| at)
                     }
                     _ => startup_position(&start, resume.as_ref().map(|r| r.target)).unwrap_or(start),
                 };
                 let (mvp, seed) = if streamed {
                     let (mvp, seed) = native_physics_io::load_seed(
+                        launch_index.context("streamed seed index")?,
                         &assets,
                         &model_assets,
                         start,
@@ -14601,6 +14616,11 @@ mod startup_tests {
         let explicit = Options::try_parse_from(["sop-native", "--debug-shaders"]).unwrap();
         assert!(explicit.debug_shaders);
         assert_eq!(ordinary.profile, explicit.profile);
+        assert!(!ordinary.bridgesurfaces && !ordinary.stationtracks);
+        let station = Options::try_parse_from(["sop-native", "--stationtracks"]).unwrap();
+        assert!(station.stationtracks && !station.bridgesurfaces);
+        let bridge = Options::try_parse_from(["sop-native", "--bridgesurfaces"]).unwrap();
+        assert!(bridge.bridgesurfaces && !bridge.stationtracks);
     }
 
     #[test]

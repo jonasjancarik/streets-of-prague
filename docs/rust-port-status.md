@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R799 Load optional bridge surveys and station tracks on one launch index (16 Dec 2026)
+
+Streamed native starts now accept --bridgesurfaces and --stationtracks. Prague station mode first requires an accepted bridge file. Missing, invalid and stale optional data preserve ordinary content, with an accepted bridge retained on station failure. Random placement, resume, seed and stream now share the authenticated launch index. No new files are read by default. Local production previews are stale, so live appearance and performance remain unverified.
+
 ## R798 Bind bridge previews to streamed tiles, relief and route graphs (16 Dec 2026)
 
 One revision-bound MapIndex owner now funds private metadata, decoded approach grids, level planes, ordered ground surveys and adjacent relief. The tile digest distinguishes accepted bridge and station files. Both graph readers apply identical drive and walk spans before graph ownership. Parking's lots, rails, driveways and buildings remain original inputs. The synthetic worker fixture initially expected storage for an all-zero label plane. Preserving an unrelated second label now verifies both removal and retention. Native opt-ins and matched map qualification remain open.
