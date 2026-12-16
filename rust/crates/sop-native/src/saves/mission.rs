@@ -119,13 +119,7 @@ impl Seed {
         let has_done_keys = data.field_raw(&["jobs", "done"]).map_err(|_| Unavailable::Raw)?
             .is_some_and(|raw| raw.get().trim_start().strip_prefix('{')
                 .is_some_and(|rest| rest.trim_start().starts_with('"')));
-        let done = match data
-            .field_raw(&["jobs", "done", "taxi"])
-            .map_err(|_| Unavailable::Raw)?
-        {
-            None => 0.,
-            Some(raw) => counter(raw.get()).ok_or(Unavailable::TaxiCounter)?,
-        };
+        let done = completed(data, "taxi", Unavailable::TaxiCounter)?;
         let failed = read_counter(data, &["jobs", "failed"], Unavailable::FailedCounter)?;
         let earned = read_counter(data, &["jobs", "earned"], Unavailable::EarnedCounter)?;
         let mut values = [None; 3];
@@ -145,32 +139,18 @@ impl Seed {
                 earned,
             },
             standing: Standing { values },
-            fire_done:match data.field_raw(&["jobs","done","fire"]){Ok(None)=>Ok(0.),Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::FireCounter),Err(_)=>Err(Unavailable::Raw)},
-            tram_done:match data.field_raw(&["jobs","done","tram"]){Ok(None)=>Ok(0.),Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::TramCounter),Err(_)=>Err(Unavailable::Raw)},
-            ambulance_done:match data.field_raw(&["jobs","done","ambulance"]){Ok(None)=>Ok(0.),Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::AmbulanceCounter),Err(_)=>Err(Unavailable::Raw)},
-            getaway_done: match data.field_raw(&["jobs", "done", "getaway"]) { Ok(None)=>Ok(0.), Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::GetawayCounter), Err(_)=>Err(Unavailable::Raw) },
-            wreck_done: match data.field_raw(&["jobs", "done", "wreck"]) {
-                Ok(None) => Ok(0.),
-                Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::WreckCounter),
-                Err(_) => Err(Unavailable::Raw),
-            },
-            fetch_done: match data.field_raw(&["jobs", "done", "fetch"]) {
-                Ok(None) => Ok(0.),
-                Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::FetchCounter),
-                Err(_) => Err(Unavailable::Raw),
-            },
-            tour_done: match data.field_raw(&["jobs", "done", "tour"]) {
-                Ok(None) => Ok(0.),
-                Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::TourCounter),
-                Err(_) => Err(Unavailable::Raw),
-            },
-            courier_done: match data.field_raw(&["jobs", "done", "courier"]) {
-                Ok(None) => Ok(0.),
-                Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::CourierCounter),
-                Err(_) => Err(Unavailable::Raw),
-            },
+            fire_done: completed(data, "fire", Unavailable::FireCounter),
+            tram_done: completed(data, "tram", Unavailable::TramCounter),
+            ambulance_done: completed(data, "ambulance", Unavailable::AmbulanceCounter),
+            getaway_done: completed(data, "getaway", Unavailable::GetawayCounter),
+            wreck_done: completed(data, "wreck", Unavailable::WreckCounter),
+            fetch_done: completed(data, "fetch", Unavailable::FetchCounter),
+            tour_done: completed(data, "tour", Unavailable::TourCounter),
+            courier_done: completed(data, "courier", Unavailable::CourierCounter),
         })
     }
+    pub(crate) fn has_done_keys(&self) -> bool { self.has_done_keys }
+    #[cfg(test)]
     pub(crate) fn first_job(&self) -> bool {
         !self.has_done_keys && self.progress.failed == 0.
     }
@@ -197,6 +177,18 @@ impl Seed {
         self.tour_done
     }
 }
+// save.ts requires an object for done, with no numeric schema on its
+// entries. missions.ts tests truthiness at briefing and applies (old ?? 0)
+// + 1 on completion. These primitive values share both numeric behaviours.
+// Leave the exact raw value alone until this family actually completes.
+fn completed(data: &SaveData, family: &str, error: Unavailable) -> Result<f64, Unavailable> {
+    let value = data.field_raw(&["jobs", "done", family]).map_err(|_| Unavailable::Raw)?;
+    match value.as_deref().map(|r| r.get().trim()) {
+        None | Some("null" | "false") => Ok(0.),
+        Some("true") => Ok(1.),
+        Some(raw) => counter(raw).ok_or(error),
+    }
+}
 fn read_counter(data: &SaveData, path: &[&str], error: Unavailable) -> Result<f64, Unavailable> {
     data.field_raw(path)
         .map_err(|_| Unavailable::Raw)?
@@ -206,7 +198,7 @@ fn read_counter(data: &SaveData, path: &[&str], error: Unavailable) -> Result<f6
 fn counter(raw: &str) -> Option<f64> {
     serde_json::from_str::<f64>(raw)
         .ok()
-        .filter(|n| n.is_finite() && *n >= 0.)
+        .filter(|n| n.is_finite())
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Changed {
@@ -322,19 +314,19 @@ impl Capture {
     pub(crate) fn with_getaway(mut self,done:Option<f64>)->Self{self.getaway_done=done;self}
     pub(crate) fn with_wreck(mut self, done: Option<f64>) -> Self { self.wreck_done = done; self }
     pub(crate) fn validate(&self) -> Result<(), Unavailable> {
-        if self.changed.fire_done&&self.fire_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::FireCounter);}
-        if self.changed.tram_done&&self.tram_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::TramCounter);}
-        if self.changed.ambulance_done&&self.ambulance_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::AmbulanceCounter);}
-        if self.changed.getaway_done&&self.getaway_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::GetawayCounter);}
-        if self.changed.wreck_done && self.wreck_done.is_none_or(|v| !v.is_finite() || v < 0.) { return Err(Unavailable::WreckCounter); }
-        if self.changed.fetch_done && self.fetch_done.is_none_or(|v| !v.is_finite() || v < 0.) {
+        if self.changed.fire_done&&self.fire_done.is_none_or(|v|!v.is_finite()){return Err(Unavailable::FireCounter);}
+        if self.changed.tram_done&&self.tram_done.is_none_or(|v|!v.is_finite()){return Err(Unavailable::TramCounter);}
+        if self.changed.ambulance_done&&self.ambulance_done.is_none_or(|v|!v.is_finite()){return Err(Unavailable::AmbulanceCounter);}
+        if self.changed.getaway_done&&self.getaway_done.is_none_or(|v|!v.is_finite()){return Err(Unavailable::GetawayCounter);}
+        if self.changed.wreck_done && self.wreck_done.is_none_or(|v| !v.is_finite()) { return Err(Unavailable::WreckCounter); }
+        if self.changed.fetch_done && self.fetch_done.is_none_or(|v| !v.is_finite()) {
             return Err(Unavailable::FetchCounter);
         }
-        if self.changed.tour_done && self.tour_done.is_none_or(|v| !v.is_finite() || v < 0.) {
+        if self.changed.tour_done && self.tour_done.is_none_or(|v| !v.is_finite()) {
             return Err(Unavailable::TourCounter);
         }
 
-        if self.changed.courier_done && self.courier_done.is_none_or(|v| !v.is_finite() || v < 0.) {
+        if self.changed.courier_done && self.courier_done.is_none_or(|v| !v.is_finite()) {
             return Err(Unavailable::CourierCounter);
         }
         for (n, e) in [
@@ -342,7 +334,7 @@ impl Capture {
             (self.progress.failed, Unavailable::FailedCounter),
             (self.progress.earned, Unavailable::EarnedCounter),
         ] {
-            if !n.is_finite() || n < 0. {
+            if !n.is_finite() {
                 return Err(e);
             }
         }

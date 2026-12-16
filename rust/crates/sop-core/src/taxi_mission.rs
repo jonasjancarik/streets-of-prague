@@ -531,9 +531,10 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         if size_of::<Self>() > 32 * 1024 {
             return Err(Error::Limit("mission key/dialog representation"));
         }
+        // save.ts accepts signed finite progress. New job payments remain nonnegative.
         if [progress.done, progress.failed, progress.earned]
             .into_iter()
-            .any(|v| !v.is_finite() || v < 0.)
+            .any(|v| !v.is_finite())
         {
             return Err(Error::Invalid("job progress"));
         }
@@ -581,7 +582,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
-        if self.plan().is_some() || done.is_some_and(|done| !done.is_finite() || done < 0.) {
+        if self.plan().is_some() || done.is_some_and(|done| !done.is_finite()) {
             return Err(Error::Invalid(
                 "courier enable requires stopped valid progress",
             ));
@@ -591,14 +592,14 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     }
     pub fn replace_ambulance_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{
         if self.fault.is_some(){return Err(Error::Faulted);}
-        if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Ambulance seed requires stopped valid progress"));}
+        if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()){return Err(Error::Invalid("Ambulance seed requires stopped valid progress"));}
         self.ambulance_done=done;Ok(())
     }
     pub fn ambulance_done(&self)->Option<f64>{self.ambulance_done}
-    pub fn replace_fire_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Fire seed requires stopped valid progress"));}self.fire_done=done;Ok(())}
+    pub fn replace_fire_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()){return Err(Error::Invalid("Fire seed requires stopped valid progress"));}self.fire_done=done;Ok(())}
     pub fn fire_done(&self)->Option<f64>{self.fire_done}
     pub fn tram_done(&self)->Option<f64>{self.tram_done}
-    pub fn replace_tram_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Tram seed requires stopped valid progress"));}self.tram_done=done;Ok(())}
+    pub fn replace_tram_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()){return Err(Error::Invalid("Tram seed requires stopped valid progress"));}self.tram_done=done;Ok(())}
     pub fn courier_done(&self) -> Option<f64> {
         self.courier_done
     }
@@ -606,7 +607,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
-        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite() || v < 0.) {
+        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite()) {
             return Err(Error::Invalid(
                 "Tour enable requires stopped valid progress",
             ));
@@ -621,7 +622,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
-        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite() || v < 0.) {
+        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite()) {
             return Err(Error::Invalid(
                 "Fetch enable requires stopped valid progress",
             ));
@@ -636,7 +637,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
-        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite() || v < 0.) {
+        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite()) {
             return Err(Error::Invalid(
                 "Wreck enable requires stopped valid progress",
             ));
@@ -646,7 +647,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     }
     pub fn replace_getaway_after_stop(&mut self, done:Option<f64>)->Result<(),Error>{
         if self.fault.is_some(){return Err(Error::Faulted);}
-        if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Getaway seed requires stopped valid progress"));}
+        if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()){return Err(Error::Invalid("Getaway seed requires stopped valid progress"));}
         self.getaway_done=done; Ok(())
     }
     pub fn getaway_done(&self)->Option<f64>{self.getaway_done}
@@ -677,7 +678,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         }
         if [progress.done, progress.failed, progress.earned]
             .into_iter()
-            .any(|v| !v.is_finite() || v < 0.)
+            .any(|v| !v.is_finite())
         {
             return Err(Error::Invalid("job progress"));
         }

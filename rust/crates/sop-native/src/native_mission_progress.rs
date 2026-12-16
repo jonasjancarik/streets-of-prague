@@ -51,7 +51,7 @@ pub struct Status {
     pub pubs: f64,
 }
 pub struct State {
-    first_job: bool,
+    had_done_keys: bool,
     scope: Scope,
     sequence: u64,
     progress: Progress,
@@ -83,7 +83,7 @@ impl State {
         Self {
             scope,
             sequence: 0,
-            first_job: seed.first_job(),
+            had_done_keys: seed.has_done_keys(),
             progress: seed.progress(),
             standing: seed.standing(),
             changed: Changed::default(),
@@ -98,7 +98,7 @@ impl State {
         }
     }
     pub(crate) fn first_job(&self) -> bool {
-        self.first_job && !self.changed.any()
+        !self.had_done_keys && self.progress.failed == 0. && !self.changed.earned
     }
     pub fn new_with_courier(seed: Seed, scope: Scope) -> Result<Self, Error> {
         let done = seed.courier_done().map_err(|_| Error::Invalid)?;
@@ -371,7 +371,7 @@ impl State {
         }
         if [after.done, after.failed, after.earned]
             .into_iter()
-            .any(|n| !n.is_finite() || n < 0.)
+            .any(|n| !n.is_finite())
             || progress.done != after.done
             || progress.failed != after.failed
             || progress.earned != after.earned

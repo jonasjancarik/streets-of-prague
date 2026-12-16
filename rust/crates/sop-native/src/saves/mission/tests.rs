@@ -142,6 +142,24 @@ fn optional_tour_counter_keeps_legacy_jobs_and_raw_unsupported_source_fields() {
     assert_eq!(Seed::fresh().tour_done(), Ok(0.));
 }
 #[test]
+fn signed_totals_and_nullish_or_boolean_completions_keep_the_raw_baseline() {
+    for (raw_count, expected) in [("null", 0.), ("false", 0.), ("true", 1.), ("-1.25", -1.25)] {
+        let data = raw().patched([
+            SavePatch::from_raw(&["jobs","done","taxi"], raw_count),
+            SavePatch::from_raw(&["jobs","done","courier"], raw_count),
+            SavePatch::from_raw(&["jobs","failed"], "-0.1"),
+            SavePatch::from_raw(&["jobs","earned"], "-1e20"),
+        ]).unwrap();
+        let seed = Seed::read(&data).unwrap();
+        assert_eq!(seed.progress().done, expected);
+        assert_eq!(seed.courier_done(), Ok(expected));
+        assert_eq!(seed.progress().failed, -0.1);
+        assert_eq!(seed.progress().earned, -1e20);
+        assert!(!seed.first_job());
+        assert_eq!(data.field_raw(&["jobs","done","taxi"]).unwrap().unwrap().get(), raw_count);
+    }
+}
+#[test]
 fn source_readable_unsupported_counters_disable_only_native_missions() {
     for (path, value, expected) in [
         (
@@ -151,26 +169,9 @@ fn source_readable_unsupported_counters_disable_only_native_missions() {
         ),
         (
             &["jobs", "done", "taxi"][..],
-            "null",
-            Unavailable::TaxiCounter,
-        ),
-        (
-            &["jobs", "done", "taxi"][..],
-            "true",
-            Unavailable::TaxiCounter,
-        ),
-        (
-            &["jobs", "done", "taxi"][..],
             "{}",
             Unavailable::TaxiCounter,
         ),
-        (
-            &["jobs", "done", "taxi"][..],
-            "-1",
-            Unavailable::TaxiCounter,
-        ),
-        (&["jobs", "failed"][..], "-0.1", Unavailable::FailedCounter),
-        (&["jobs", "earned"][..], "-1e20", Unavailable::EarnedCounter),
     ] {
         let data = raw().patched([SavePatch::from_raw(path, value)]).unwrap();
         let before = persistence::encode(&data).unwrap();
@@ -291,7 +292,6 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
     assert!(rep.get().contains(r#""\ud800":{"future":"\udfff"}"#));
     for (path, n) in [
         (&["jobs", "done", "taxi"][..], 11.),
-        (&["jobs", "earned"][..], 140.25),
         (&["rep", "taxis"][..], 8.),
         (&["rep", "couriers"][..], -100.),
     ] {

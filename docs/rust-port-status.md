@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R890 Resume signed mission totals and nullable completion counts (16 Dec 2026)
+
+The shared mission counter validators and native resume path now keep finite signed totals and accept boolean and null completion values with Source arithmetic. First-job eligibility follows the updated failure count. Untouched save fields remain intact. String and structured counts still need review. Strict native and web checks and native/core test compilation passed. Earlier malformed-counter evidence needs replay with resume, briefing, failure and payout saves.
+
 ## R889 Use legacy bare earth for bridge hill shading (16 Dec 2026)
 
 Declared terrain.bare grids now enter the paid relief worker with bounded compressed or plain decode and explicit map ownership. Only local lattice slopes use these heights. Original labels, adjacent heights, TIN sampling and physics remain unchanged. Current inspected Prague indexes do not declare this legacy layer. Native and wasm strict and native/world test code passed with inherited warnings. Verify an original legacy map when available.
