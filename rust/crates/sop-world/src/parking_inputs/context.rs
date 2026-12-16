@@ -9,6 +9,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 pub struct Page<'a> {
     world: &'a Arc<crate::bounded::World>,
+    furniture: Option<&'a Arc<crate::native_benches::Receipt>>,
     navigation: &'a crate::navigation::Input,
     source_digest: [u8; 32],
     receipt: &'a Receipt,
@@ -62,7 +63,14 @@ impl<'a> Page<'a> {
             .navigation
             .as_ref()
             .map_err(|e| anyhow::anyhow!("parking actual graph: {e}"))?;
+        let furniture = prepared.benches.as_ref()
+            .map_err(|e| anyhow::anyhow!("parking furniture: {e}"))?.as_ref();
+        if let Some(grid) = furniture {
+            ensure!(grid.tile()==ticket.tile && grid.source_digest()==prepared.source_digest
+                && grid.owns(world,grid.catalogue()), "parking furniture owner");
+        }
         Ok(Self {
+            furniture,
             world,
             navigation: prepared
                 .navigation
@@ -122,6 +130,11 @@ impl<'a> Page<'a> {
         ensure!(height.is_finite(), "parking actual terrain preparing");
         Ok(height)
     }
+    // tiles.ts parks against the worker grid before detachment and before
+    // presentation. A published/visible bench list would be too late.
+    fn furnished(self, [x,y]: [f64;2])->bool {
+        self.furniture.is_some_and(|grid| grid.parking_solid(x,y))
+    }
     /// The Native environment retains its actual accepted geometry raster and
     /// overlays. This is intentionally not called an exact TS tileGrid receipt.
     pub fn native_solid(self, point: [f64; 2]) -> Result<bool> {
@@ -129,7 +142,9 @@ impl<'a> Page<'a> {
             self.current() && point.into_iter().all(f64::is_finite),
             "parking current solid owner"
         );
-        Ok(self.contains(point) && self.pristine.map_or_else(||self.world.blocked(point[0],point[1]),|p|p.blocked(self.world,point[0],point[1])))
+        Ok(self.contains(point) && (self.furnished(point) || self.pristine.map_or_else(
+            ||self.world.tile_cell(point[0],point[1],None,false,0)!=0,
+            |p|p.blocked(self.world,point[0],point[1]))))
     }
     pub fn drive(self) -> &'a [RawStreetEdge] {
         &self.navigation.drive
@@ -181,7 +196,7 @@ impl<'a> Page<'a> {
                         continue;
                     }
                     let p = [shape.x + f64::from(k) / 2., shape.y - f64::from(j) / 2.];
-                    if self.contains(p)
+                    if self.contains(p) && !self.furnished(p)
                         && !if self.pristine.is_some(){world.parking_pristine_base_blocked(p[0],p[1])}else{world.parking_base_blocked(p[0],p[1])}
                         && self.pristine.map_or_else(||standing.occupancy.contributions(p[0],p[1]),|fresh|fresh.trunks.contributions(p[0],p[1])) == 1
                     {
@@ -202,6 +217,7 @@ impl<'a> Page<'a> {
 /// Charged immutable worker pin. Native reserves pin_bytes BEFORE this
 /// clones any Arc/input, and retains that credit through publication/cancel.
 pub struct Home {
+    furniture: Option<Arc<crate::native_benches::Receipt>>,
     world: Arc<crate::bounded::World>,
     navigation: crate::navigation::Input,
     receipt: Receipt,
@@ -226,6 +242,8 @@ impl Home {
         crate::streaming::checked_bytes([
             std::mem::size_of::<Self>(),
             prepared.ground_world_pin_bytes(),
+            prepared.benches.as_ref().map_err(|e| anyhow::anyhow!("parking furniture: {e}"))?
+                .as_ref().map_or(0, |grid| grid.retained_bytes()),
             receipt.retained_bytes(),
             navigation.retained_bytes(),
         ])
@@ -240,6 +258,7 @@ impl Home {
         let bytes = Self::pin_bytes(prepared)?;
         ensure!(bytes <= available, "parking prepaid home worker pin");
         Ok(Self {
+            furniture: page.furniture.cloned(),
             world: Arc::clone(page.world),
             navigation: crate::navigation::Input {
                 drive: page.navigation.drive.clone(),
@@ -266,6 +285,7 @@ impl Home {
     }
     pub fn page(&self) -> Page<'_> {
         Page {
+            furniture: self.furniture.as_ref(),
             world: &self.world,
             navigation: &self.navigation,
             receipt: &self.receipt,
@@ -285,6 +305,9 @@ impl Home {
             && self.source_digest == prepared.source_digest
             && Arc::ptr_eq(index, &self.world.index)
             && Arc::ptr_eq(&self.world, &prepared.world)
+            && prepared.benches.as_ref().is_ok_and(|grid| match (&self.furniture,grid) {
+                (Some(a),Some(b))=>Arc::ptr_eq(a,b), (None,None)=>true, _=>false,
+            })
             && prepared
                 .parking
                 .as_ref()
@@ -296,6 +319,8 @@ impl Home {
 /// The host retains its actual accepted support tickets until actor handoff.
 /// Later tree/shelter changes do not regenerate already-created parked cars.
 pub struct Stamp {
+    furniture: Option<std::sync::Weak<crate::native_benches::Receipt>>,
+    catalogue: Option<std::sync::Weak<crate::native_bins::Catalogue>>,
     map:std::sync::Weak<MapIndex>,
     json_sha256:[u8;32],
     ticket: Ticket,
@@ -311,6 +336,8 @@ impl Home {
     pub fn stamp(&self) -> Result<Stamp> {
         ensure!(self.current(), "parking current accepted source stamp");
         Ok(Stamp {
+            furniture: self.furniture.as_ref().map(Arc::downgrade),
+            catalogue: self.furniture.as_ref().map(|grid| Arc::downgrade(grid.catalogue())),
             map:Arc::downgrade(&self.world.index),
             json_sha256:self.receipt.json_sha256(),
             ticket: self.ticket,
@@ -334,6 +361,11 @@ impl Stamp {
         let prepared=cache.resident(replacement.next().tile).filter(|r|r.ticket==replacement.next()).and_then(|r|r.payload.as_ref()).context("parking replacement current payload")?;
         let page=Page::from_prepared(index,replacement.next(),prepared)?;
         ensure!(page.source_digest==self.source_digest&&page.receipt.json_sha256()==self.json_sha256,"parking replacement changed actual Source recipe");
+        ensure!(match (&self.catalogue,page.furniture) {
+            (Some(a),Some(grid))=>a.ptr_eq(&Arc::downgrade(grid.catalogue())),
+            (None,None)=>true, _=>false,
+        }, "parking replacement changed furniture catalogue");
+        self.furniture=page.furniture.map(Arc::downgrade);
         self.ticket=replacement.next();self.world=Arc::downgrade(page.world);self.receipt=Arc::downgrade(&page.receipt.0);
         self.tree_revision=page.tree_revision;self.shelter_revision=page.world.shelters.as_ref().map(|s|s.revision());self.sign_revision=page.world.traffic_sign_revision();Ok(true)
     }
@@ -350,6 +382,9 @@ impl Stamp {
             && self.source_digest == prepared.source_digest
             && Arc::ptr_eq(index, &prepared.world.index)
             && self.world.ptr_eq(&Arc::downgrade(&prepared.world))
+            && prepared.benches.as_ref().is_ok_and(|grid| match (&self.furniture,grid) {
+                (Some(a),Some(b))=>a.ptr_eq(&Arc::downgrade(b)), (None,None)=>true, _=>false,
+            })
             && prepared
                 .parking
                 .as_ref()

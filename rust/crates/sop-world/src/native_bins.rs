@@ -463,7 +463,7 @@ pub(crate) fn prepare(
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
         grates,work:out.work,staging_bytes,
     };
-    let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches)?;
+    let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     ensure!(!cancelled(), "bench preparation cancelled");
     Ok((bins,seats))
 }

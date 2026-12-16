@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R843 Use pre-detachment street furniture and enclosed ground for parking (16 Dec 2026)
+
+Parking workers now borrow the authenticated original furniture grid, including bin cells computed from the exact f64 spots alongside all standing and fixed owners. Nonzero enclosed ground and furniture exclude both candidate car points and exclusive trunk cells, including pristine restart. Worker pins include receipt storage. Publication checks receipt ownership and follows the same catalogue across replacement. Added cold versus live cell coverage. Native and shared strict checks plus native/world test code passed with inherited test warnings. Recheck seeded stock, replacement and cancellation. Prior parking counts may change.
+
 ## R842 Preserve courtyard cells through tracked support and deck clearance (16 Dec 2026)
 
 Integrated the tile grid distinction between enclosed ground (254) and solid walls (255) into bounded, prepared and streamed support. Resolve standing trees, signs, shelters and current ticket furniture before matching levels. Restrict facade steps to open level-zero movement as in tiles.ts. Added cold guess versus tracked bridge regression coverage. Native strict, native/world/app/core test-code and shared wasm strict checks passed with inherited test warnings. Recheck enclosed ground, deck entries, placement and contact journeys. No physical authority change or qualification.

@@ -59,7 +59,15 @@ struct StandingCell {
     cell: u32,
     row: u32,
 }
+// Mapped and inferred identities use at most 31 bits. Bins have a
+// separate live actor owner, but are solid in the cold parking grid.
+const PARKING_BIN:u32 = u32::MAX-1;
 impl Receipt {
+    pub(crate) fn parking_solid(&self,x:f64,y:f64)->bool {
+        let [w,h]=self.geo.dimensions();
+        let Some(cell)=self.geo.index(w,h,x,y) else {return false};
+        self.cells.binary_search_by_key(&(cell as u32), |v| v.cell).is_ok()
+    }
     pub fn tile(&self) -> TileId {
         self.tile
     }
@@ -115,7 +123,7 @@ impl Receipt {
         if self.cells[at..]
             .iter()
             .take_while(|v| v.cell == cell as u32)
-            .any(|v| v.row == u32::MAX || !detached(v.row))
+            .any(|v| v.row == u32::MAX || (v.row != PARKING_BIN && !detached(v.row)))
         {
             return 255;
         }
@@ -141,6 +149,7 @@ pub(crate) fn stamp(
     source:&crate::native_bins::Receipt,
     [x0,y0,x1,y1]:[f64;4],
     instances:Vec<Instance>,
+    spots:&[crate::furniture_placement::Spot],
 )->Result<Receipt>{
     let geo = Geo {
         size: [x1 - x0, y1 - y0],
@@ -150,13 +159,15 @@ pub(crate) fn stamp(
     // tileWorker marks cells shared with a permanent item fixed. The
     // sentinel cannot name a source row, even after the bench detaches.
     let fixed = source.mapped().iter().filter(|p| p.fixed_span().is_some());
-    let count = instances.len() + fixed.clone().count();
+    let bins = spots.iter().filter(|p| p.kind == crate::furniture_placement::Kind::Bin);
+    let count = instances.len() + fixed.clone().count() + bins.clone().count();
+    ensure!(count == spots.iter().filter(|p| !p.kind.flat()).count(), "incomplete parking furniture raster");
     let mut cells = Vec::new();
     cells.try_reserve_exact(count * 49)?;
     let benches = instances.iter().map(|p| (p.row, p.spot, p.family.kind().size()));
     for (owner, [px, py, _, a], [hx, hy]) in benches.chain(
         fixed.map(|p| (u32::MAX, p.spot, p.kind.size()))
-    ) {
+    ).chain(bins.map(|p| (PARKING_BIN,[p.x,p.y,p.z,p.angle],p.kind.size()))) {
         let radius = ((hx.hypot(hy) + 0.35) * 2.).ceil() as isize;
         ensure!(radius <= 3, "standing cell reservation");
         let (c, s) = (a.cos(), a.sin());
@@ -626,6 +637,14 @@ mod tests {
                     - receipt.geo.origin[1],
             );
             assert!(c.cell < (w * h) as u32);
+            assert!(receipt.parking_solid(x,y));
+            for bin in receipt.cells.iter().filter(|v| v.row==PARKING_BIN) {
+                let bx=(bin.cell as usize % w) as f64 * 0.5 + 0.25 - receipt.geo.origin[0];
+                let by=receipt.geo.size[1] - (bin.cell as usize / w) as f64 * 0.5 - 0.25 - receipt.geo.origin[1];
+                assert!(receipt.parking_solid(bx,by));
+                let fixed=receipt.cells.iter().any(|v| v.cell==bin.cell && v.row==u32::MAX);
+                assert_eq!(receipt.standing_cell(0,bx,by,0,|_|true)==255,fixed);
+            }
             assert_eq!(receipt.standing_cell(17, x, y, 0, |_| false), 255);
             assert_eq!(receipt.standing_cell(17, x, y, 0, |row| row == i.row), 17);
             assert_eq!(receipt.standing_cell(255, x, y, 0, |_| true), 255);
