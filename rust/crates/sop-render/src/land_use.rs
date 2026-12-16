@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -134,6 +134,7 @@ pub(crate) struct Ready {
     base: [crate::antialiasing::Pipeline; 2],
     street_depth:[crate::antialiasing::Pipeline;2],
     overhead_depth:crate::antialiasing::Pipeline,
+    walls:[crate::antialiasing::Pipeline;3],
     reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
@@ -146,7 +147,7 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
-pub const DEPTH_COORDINATOR_CPU_BYTES:usize=6*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const DEPTH_COORDINATOR_CPU_BYTES:usize=12*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
@@ -165,6 +166,8 @@ pub(crate) enum Phase {
     #[cfg(not(target_arch="wasm32"))]
     Finish,
 }
+#[derive(Clone,Copy)]
+pub(crate) enum Wall { Behind, Back, Face }
 impl Ready {
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
@@ -185,6 +188,34 @@ impl Ready {
         // the current grade exposure before blending ground shade.
         input.values[7][3]=exposure;
         q.write_buffer(&self.season, 0, bytemuck::cast_slice(&input.values));
+    }
+    pub(crate) fn draw_step_walls<'a>(
+        &'a self,
+        pass:&mut wgpu::RenderPass<'a>,
+        pages:&'a std::collections::BTreeMap<sop_world::streaming::Ticket,crate::pages::Page>,
+        main:crate::source_scene::MainView<'_>,
+        view:(bool,bool),
+        stats:&mut crate::diagnostics::DrawStats,
+        phase:Wall,
+    ) {
+        pass.set_pipeline(&self.walls[phase as usize]);
+        pass.set_bind_group(1,&self.binds[0],&[]);
+        let behind=u32::from(matches!(phase,Wall::Behind));
+        for page in pages.values().filter(|p|p.renderable()&&p.land_source){
+            for c in &page.chunks {
+                if c.role!=sop_world::render_roles::Role::StepWall || !c.visibility.visible(view.0,view.1){continue;}
+                let mut bounds=c.bounds;
+                if behind!=0 {
+                    for axis in [0,2]{bounds[0][axis]-=0.05;bounds[1][axis]+=0.05;}
+                }
+                if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
+                pass.set_vertex_buffer(0,c.vertices());
+                pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..c.count,0,behind..behind+1);
+                stats.world_draws+=1;
+                stats.triangles+=u64::from(c.count)/3;
+            }
+        }
     }
     pub(crate) fn bind_street_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,page:&crate::pages::Page){
         let tunnel=page.land.last().is_some_and(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH);
@@ -502,13 +533,27 @@ impl crate::Renderer {
         }
         let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let build = |base: bool, double: bool, picture: bool, depth:bool| {
+        let build = |base: bool, double: bool, picture: bool, depth:bool, wall:Option<Wall>| {
+            let vertex=match (wall,base,depth){
+                (Some(_),_,_)=>"vs_step_wall",
+                (_,true,true)=>"vs_street_depth",
+                (_,true,false)=>"vs_land_base",
+                _=>"vs_land",
+            };
+            let fragment=match wall {
+                Some(Wall::Back)=>"fs_wall_back",
+                Some(Wall::Face)=>"fs_step_wall",
+                _ if depth=>"fs_ground_depth",
+                _ if base && picture=>"fs_land_reveal",
+                _ if base=>"fs_land_cut",
+                _=>"fs_land",
+            };
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source land base/ordered overlay"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(if base && depth {"vs_street_depth"} else if base { "vs_land_base" } else { "vs_land" }),
+                        entry_point: Some(vertex),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: if base { 44 } else { 16 },
@@ -518,7 +563,7 @@ impl crate::Renderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if depth{"fs_ground_depth"}else if base{if picture{"fs_land_reveal"}else{"fs_land_cut"}}else{"fs_land"}),
+                        entry_point: Some(fragment),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
@@ -531,7 +576,7 @@ impl crate::Renderer {
                         })],
                     }),
                     primitive: wgpu::PrimitiveState {
-                        cull_mode: if double { None } else { Some(wgpu::Face::Back) },
+                        cull_mode: if double {None} else if matches!(wall,Some(Wall::Back)){Some(wgpu::Face::Front)}else{Some(wgpu::Face::Back)},
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
@@ -560,16 +605,19 @@ impl crate::Renderer {
         use crate::antialiasing::street_variants;
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
-        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth], workers) =
+        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth, behind, back, face], workers) =
             street_variants::prepare(self, |slot| match slot {
-                0 => build(true, false, false, false),
-                1 => build(true, true, false, false),
-                2 => build(false, true, true, false),
-                3 => build(true, true, true, false),
-                4 => build(false, true, false, false),
-                5 => build(true, false, false, true),
-                6 => build(true, true, false, true),
-                _ => build(false, true, false, true),
+                0 => build(true, false, false, false, None),
+                1 => build(true, true, false, false, None),
+                2 => build(false, true, true, false, None),
+                3 => build(true, true, true, false, None),
+                4 => build(false, true, false, false, None),
+                5 => build(true, false, false, true, None),
+                6 => build(true, true, false, true, None),
+                7 => build(false, true, false, true, None),
+                8 => build(true,true,false,true,Some(Wall::Behind)),
+                9 => build(true,false,false,true,Some(Wall::Back)),
+                _ => build(true,false,false,false,Some(Wall::Face)),
             }, street_variants::pop);
         let base = [front, double];
         let submission = self.queue.submit([]);
@@ -592,7 +640,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            base,street_depth:[street_front,street_double],overhead_depth,reveal_base,picture_base,
+            base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face],reveal_base,picture_base,
             pipeline,
             binds,
             season,

@@ -69,7 +69,7 @@ fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{var c=c0*sea
 fn land_dirt(c0:vec3<f32>,p:vec2<f32>)->vec3<f32>{var c=c0*(.85+.25*road_fbm(p*.5));let d=land_detail(p,.08);if(d>0.){c+=vec3((road_noise(p*12.)-.5)*.08*d);}return c;}
 fn land_flower(c:vec3<f32>,p:vec2<f32>)->vec3<f32>{let soil=land_dirt(c,p);if(land_season.bed.x<=.01){return soil;}let pick=road_hash(floor(p/40.+vec2(road_noise(p*.2),road_noise(p*.2+vec2(9.)))*.5)+vec2(land_season.bed.z*17.));var bloom=vec3(.88,.72,.08);if(pick<.25){bloom=vec3(.62,.05,.05);}else if(pick<.42){bloom=vec3(.82,.3,.45);}else if(pick<.58){bloom=vec3(.86,.85,.8);}else if(pick<.72){bloom=vec3(.36,.12,.5);}else if(pick<.86){bloom=vec3(.88,.4,.04);}let cover=smoothstep(.3,.55,road_fbm(p*3.1)*.55+road_noise(p*9.)*.45);let d=land_detail(p,.15);let leaf=vec3(.09,.18,.055)*(.75+.5*road_noise(p*5.3+vec2(3.)));var fl=0.;if(d>0.){fl=smoothstep(.55,.72,road_noise(p*31.)*.7+road_noise(p*67.+vec2(4.))*.3)*cover*d;}let near=mix(soil,mix(leaf,bloom*(.8+.4*road_noise(p*13.)),fl*land_season.bed.y),cover);let far=mix(soil,mix(leaf*1.1,bloom,.45*land_season.bed.y),.85);return mix(soil,mix(far,near,d),land_season.bed.x);}
 fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0;if(id==5u||id==13u||id==14u||id==15u||id==7u){c=land_grass(c,p,land_season.grass[u32(land_layer.properties.y)]);if(id==7u){c*=.94+.1*step(.5,fract(p.x/6.));}return c;}if(id==6u){return c*land_season.wood.rgb*(.75+.45*road_fbm(p*.12))+vec3((road_noise(p*3.)-.5)*.05);}if(id==8u){return land_dirt(c,p);}if(id==25u){return land_flower(c,p);}if(id==11u){let d=land_detail(p,.05);var g=c;if(d>0.){let s=land_stones(p*22.);g=c*(.84+.3*s.y)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}c=mix(c*(.93+.1*road_noise(p*4.)),g,d);return c*(.9+.16*road_fbm(p*.35))*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
-fn land_surface(i:Output,front:bool)->vec4<f32>{let id=u32(land_layer.properties.x);if(id==1u){let result=road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);return result;}let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);var c=land_pattern(id,i.color,p,q);let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(id==4u||id==9u){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}c*=source_ground_relief(p);let w=asphalt_frame.weather;let paved=id<=4u||id==9u||id>=22u;let road=id==1u||id==2u;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}let normal=select(-i.normal,i.normal,front);c=source_dig_colour(c,i.world,true);var lit=source_ground_lit(c,normalize(normal),i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a),i.view_depth);}
+fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);return result;}let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);var c=land_pattern(id,i.color,p,q);let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(id==4u||id==9u){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}c*=source_ground_relief(p);let w=asphalt_frame.weather;let paved=id<=4u||id==9u||id>=22u;let road=id==1u||id==2u;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}let normal=select(-i.normal,i.normal,front);c=source_dig_colour(c,i.world,true);var lit=source_ground_lit(c,normalize(normal),i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a),i.view_depth);}
 
 @fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     if land_layer.properties.x==255. {
@@ -80,10 +80,10 @@ fn land_surface(i:Output,front:bool)->vec4<f32>{let id=u32(land_layer.properties
         let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
         return vec4(colour,i.lay*i.lay*land_layer.colour_alpha.a);
     }
-    return land_surface(i,front);
+    return land_surface(i,front,u32(land_layer.properties.x));
 }
-@fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front);if(source_cut_hidden(i.world)){discard;}return c;}
-@fragment fn fs_land_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front);if(!source_cut_hidden(i.world)){discard;}return c;}
+@fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
+@fragment fn fs_land_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front,u32(land_layer.properties.x));if(!source_cut_hidden(i.world)){discard;}return c;}
 
 // surface.ts GROUND_DEPTH reuses the fully refined ground. The overhead
 // lattice is already lowered by tiles.ts depthOnlyGround in the worker.
@@ -97,4 +97,24 @@ fn land_surface(i:Output,front:bool)->vec4<f32>{let id=u32(land_layer.properties
 @fragment fn fs_ground_depth(i:Output)->@location(0) vec4<f32>{
     if(source_cut_hidden(i.world)){discard;}
     return vec4(0.);
+}
+
+// surface.ts step walls. Instance one is the street-only depth sheet.
+// Each vertical quad projects onto a single segment, hence laying.ts
+// counts its edge more than once and has no unique outline direction.
+@vertex fn vs_step_wall(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@builtin(instance_index) behind:u32)->Output{
+    var o:Output;
+    o.world=position-normal*(0.05*f32(behind));
+    o.normal=normal;
+    o.color=colour;
+    o.lay=0.;
+    o.clip=camera.view_projection*vec4(o.world,1.);
+    o.view_depth=o.clip.w;
+    return o;
+}
+@fragment fn fs_wall_back()->@location(0) vec4<f32>{return vec4(0.);}
+@fragment fn fs_step_wall(i:Output)->@location(0) vec4<f32>{
+    let c=land_surface(i,true,4u);
+    if(source_cut_hidden(i.world)){discard;}
+    return c;
 }

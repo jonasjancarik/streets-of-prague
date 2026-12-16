@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R900 Render terrace and quay walls with their slab finish and depth (17 Dec 2026)
+
+Surveyed step wall faces retain a separate role through clipping. Street depth uses the original face normal and 5 cm setback. The back is depth-only and the visible front uses the weathered slab layer with the actual ground mirror. Parapets and overhead opening fills remain separate. Verify walls near underpasses, wet quays, cutaway and shadows. Revisit historical render digests that include role identity.
+
 ## R899 Separate street ground depth from overhead tunnel cover (17 Dec 2026)
 
 Land-use pages now carry a paid, cancellable 64-cell-section depth lattice for negative levels. Fine road and grade samples lower adjacent points before the 30 cm drop. Overhead draws this cover through the live cutaway. Street views pre-draw the refined ground lowered 30 cm with front-only tunnel tops, paired weir exclusions and depth-free base colour. MSAA variants and upload/retirement share the existing owners. No collision change. Recheck all terrain, water and tunnel images and frame costs.

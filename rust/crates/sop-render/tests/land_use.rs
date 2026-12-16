@@ -10,7 +10,7 @@ fn actual_land_shader_and_season_inputs() -> Result<()> {
     )
     .validate(&module)
     .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    for name in ["vs_street_depth","fs_ground_depth"] { assert!(module.entry_points.iter().any(|e|e.name==name)); }
+    for name in ["vs_street_depth","fs_ground_depth","vs_step_wall","fs_wall_back","fs_step_wall"] { assert!(module.entry_points.iter().any(|e|e.name==name)); }
     for day in [1., 106., 196., 309., 365.] {
         sop_render::land_use::Input::from_source(day, None)?;
     }

@@ -1752,6 +1752,7 @@ impl World {
                 if self.source_ground { geo.south_pixel(self.height,x,y) }
                 else { [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.] }
             })?;
+            crate::render_roles::mark(&mut walls.faces,crate::render_roles::Role::StepWall)?;
             physics::append(&mut self.mesh, walls.faces, capture.is_some(),render_profile)?;
             physics::append(&mut self.mesh, parapets, capture.is_some(),render_profile)?;
             if !walls.door_fills.vertices.is_empty() {

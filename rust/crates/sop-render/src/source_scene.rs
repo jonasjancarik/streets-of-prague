@@ -2167,7 +2167,9 @@ impl Renderer {
                     // surface.ts draws all street ground depth before any
                     // colour. Keep the weir replacement paired with its own
                     // depth pass and use only its retained outside triangles.
+                    use crate::land_use::Wall;
                     if self.ground_picture_street {
+                        kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Behind);
                         for (ticket,page) in self.pages.iter().filter(|(_,p)|p.renderable()&&p.land_source) {
                             let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                             kit.bind_street_depth(&mut pass,page);
@@ -2188,6 +2190,7 @@ impl Renderer {
                             }
                         }
                     }
+                    kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Back);
                     for (ticket,page) in self.pages.iter().filter(|(_,p)| p.renderable() && p.land_source) {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                         for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
@@ -2229,6 +2232,7 @@ impl Renderer {
                     }
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
                     kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,None);
+                    kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Face);
                     if !self.ground_picture_street {kit.draw_overhead_depth(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1, &source.empty, &[]);
@@ -2259,7 +2263,7 @@ impl Renderer {
                         use sop_world::render_roles::Role;
                         if split && (painted!=0)!=matches!(chunk.role,Role::GroundRoadPaint|Role::RoadLanePaint|Role::RoadParkingPaint|Role::RoadArrowPaint|Role::GroundUtility){continue}
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
-                        if land_use.is_some()&&page.land_source&&chunk.role==sop_world::render_roles::Role::GroundBase{continue;}
+                        if land_use.is_some()&&page.land_source&&matches!(chunk.role,Role::GroundBase|Role::StepWall){continue;}
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility
