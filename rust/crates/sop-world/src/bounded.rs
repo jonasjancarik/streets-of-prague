@@ -140,6 +140,7 @@ pub struct World {
     pub bounds: [f64; 4],
     cells: Vec<u8>,
     fence_only:Vec<u64>,
+    isolated:crate::tile_grid::reach::Islands,
     base_grid_digest:[u8;32],
     width: usize,
     height: usize,
@@ -485,6 +486,7 @@ impl World {
             standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
             fence_only:Vec::new(),
+            isolated:Default::default(),
             base_grid_digest:[0;32],
             width,
             height,
@@ -1122,6 +1124,18 @@ impl World {
         ensure!(utility_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"utility decoration changed physical source receipt");
         if !perimeter {
             world.add_steps(capture.as_deref_mut(),render_profile)?;
+            if source_ground && pavement_budget.is_some() && world.tiles.len() == 1 {
+                let scope = stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),
+                    render_parts.as_ref().map_or(0, |p| p.retained_bytes())]);
+                let available = scope.limit.checked_sub(scope.held()?).context("street flood worker credit")?;
+                let tile = &world.tiles[0].metadata;
+                let streets = tile.drive.iter().chain(tile.walk.iter()
+                    .filter(|e| !sop_core::network::no_strolling(&e.hw)));
+                world.isolated = crate::tile_grid::reach::prepare(bounds,
+                    streets.map(|e| e.pts.as_slice()),
+                    |i| world.cells[i] == 0 || world.fence_raster_at(i),
+                    available, &|| source_cancel.is_some_and(|f| f()))?;
+            }
             let bores = if let Some(index)=captured_bores.take(){index}else{world.tunnel_index()?};
             world.mesh = if render_parts.as_ref().is_some_and(|p|p.bore_witness_enabled()) {
                 // Ordinary Source-ground tiles retain their road in this raw
@@ -1741,7 +1755,9 @@ impl World {
         }
         let base = base.or_else(|| (self.fence_sections.get().is_some()
             && self.fence_raster_only(x,y)).then_some(false));
-        let raw = if self.blocked_with_base(x,y,base) { 255 } else { furniture };
+        let raw = if self.blocked_with_base(x,y,base) { 255 }
+            else if furniture != 0 { furniture }
+            else if self.isolated.contains(x,y) { 254 } else { 0 };
         if raw == 0 || self.levels.is_empty() || self.tiles.len() != 1 {
             return raw;
         }
@@ -2017,7 +2033,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
-            self.cells.capacity(),self.fence_only.capacity()*size_of::<u64>(),
+            self.cells.capacity(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
             self.passages.retained_bytes(),
             self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
             self.standing_error.as_ref().map_or(0,String::capacity),

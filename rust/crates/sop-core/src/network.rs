@@ -3,6 +3,7 @@ use crate::interaction::distance;
 use serde::{Deserialize, Serialize};
 mod graph;
 pub(crate) use graph::Lease as OwnedAllocation;
+pub use graph::no_strolling;
 pub use graph::{
     BudgetUsage, DriveBatch, DriveEdge, DriveGraph, DriveGraphIdentity, EdgeSerial, GraphBudget,
     GraphLimits, GraphMemory, ReleaseError, WalkBatch, WalkEdge, WalkGraph, WalkGraphIdentity,

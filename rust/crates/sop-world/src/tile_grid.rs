@@ -3,6 +3,7 @@
 use crate::{raster::Geo, steps::Edge};
 use anyhow::{Result, ensure};
 mod paint;
+pub(crate) mod reach;
 pub use paint::{Input as PaintInput, paint, prepare};
 pub(crate) use paint::sheds as shed_mask;
 pub(crate) use paint::paint_walls;

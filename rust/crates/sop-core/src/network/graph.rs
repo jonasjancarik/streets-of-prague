@@ -674,7 +674,7 @@ impl Default for WalkGraph {
         Self::with_budget(GraphBudget::new(GraphLimits::default()))
     }
 }
-fn no_strolling(hw: &str) -> bool {
+pub fn no_strolling(hw: &str) -> bool {
     matches!(
         hw,
         "trunk" | "trunk_link" | "primary" | "primary_link" | "motorway" | "motorway_link"

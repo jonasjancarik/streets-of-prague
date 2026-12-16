@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R827 Flood streamed pedestrian grids from clipped drive and walk streets (16 Dec 2026)
+
+Implemented street-seeded four-neighbour reachability for native streamed Source tiles after step stamping and before mutable obstacles. Uses the shared Walk filter and clip arithmetic, prepaid cancellable bit queues and retained isolated-cell bits. Exposes 254 for isolated open ground to crowd queries while preserving physical cells. Strict native and wasm passed, native and world tests compiled with inherited warnings. Flood tests compiled only. Underlying paint, duplicate network owners across tiles and landmark overrides need comparison before trusting pedestrian paths or seeded RNG evidence.
+
 ## R826 Resolve pedestrian bridge masks and resident street obstacles (16 Dec 2026)
 
 Integrated positive deck overrides for unlevelled crowd queries. Kept physical lower cells independent and protected step walls under fence overlays. Resident bench changes and standing fence changes invalidate held tour snapshots. Native strict and shared wasm strict checks and native/world test compilation passed with existing test warnings. Seeded courtyard reachability and complete raster parity remain open. Recheck bridge, bench, fence and tour journeys before reusing crowd evidence.

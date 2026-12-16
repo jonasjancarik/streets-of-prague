@@ -199,46 +199,50 @@ pub fn by_level(edge: &Street) -> Vec<Span> {
     out.retain(|p| p.pts.len() > 1);
     out
 }
+pub(crate) fn clip_segment(a: [f64; 2], z: [f64; 2], b: [f64; 4]) -> Option<([f64; 2], [f64; 2], bool)> {
+    let dx = z[0] - a[0];
+    let dy = z[1] - a[1];
+    let (mut t0, mut t1) = (0f64, 1f64);
+    let mut ok = true;
+    for (p, q) in [
+        (-dx, a[0] - b[0]),
+        (dx, b[2] - a[0]),
+        (-dy, a[1] - b[1]),
+        (dy, b[3] - a[1]),
+    ] {
+        if p == 0. {
+            if q < 0. {
+                ok = false;
+            }
+            continue;
+        }
+        let t = q / p;
+        if p < 0. {
+            t0 = t0.max(t);
+        } else {
+            t1 = t1.min(t);
+        }
+    }
+    if !ok || t0 > t1 { return None; }
+    let p = [a[0] + dx * t0, a[1] + dy * t0];
+    let q = [a[0] + dx * t1, a[1] + dy * t1];
+    Some((p, q, t1 < 1.))
+}
 pub fn clip_line(pts: &[[f64; 2]], b: [f64; 4]) -> Vec<Vec<[f64; 2]>> {
     let mut out = Vec::new();
     let mut current: Option<Vec<_>> = None;
     for pair in pts.windows(2) {
         let a = pair[0];
         let z = pair[1];
-        let dx = z[0] - a[0];
-        let dy = z[1] - a[1];
-        let (mut t0, mut t1) = (0f64, 1f64);
-        let mut ok = true;
-        for (p, q) in [
-            (-dx, a[0] - b[0]),
-            (dx, b[2] - a[0]),
-            (-dy, a[1] - b[1]),
-            (dy, b[3] - a[1]),
-        ] {
-            if p == 0. {
-                if q < 0. {
-                    ok = false;
-                }
-                continue;
-            }
-            let t = q / p;
-            if p < 0. {
-                t0 = t0.max(t);
-            } else {
-                t1 = t1.min(t);
-            }
-        }
-        if !ok || t0 > t1 {
+        let Some((p, q, ends)) = clip_segment(a, z, b) else {
             if let Some(line) = current.take() {
                 out.push(line);
             }
             continue;
-        }
-        let p = [a[0] + dx * t0, a[1] + dy * t0];
-        let q = [a[0] + dx * t1, a[1] + dy * t1];
+        };
         let line = current.get_or_insert_with(|| vec![p]);
         line.push(q);
-        if t1 < 1. {
+        if ends {
             out.push(current.take().unwrap());
         }
     }
