@@ -10122,7 +10122,12 @@ impl App {
             }
         }
         let g = &self.game;
-        let level = if g.driving {
+        // Source tunnelEarthView only removes the bore when the current
+        // street subject is physically inside it. The hidden walker does
+        // not supply a tunnel level to overhead, free or aircraft views.
+        let level = if !render_life_size || metro_watch || watching.is_some() || self.player_air.active() {
+            None
+        } else if g.driving {
             g.car_support.level
         } else {
             g.walker_support.level

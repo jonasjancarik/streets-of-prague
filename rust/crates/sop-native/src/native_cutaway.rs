@@ -80,6 +80,9 @@ impl App {
                 metro_radius: Some(sop_core::metro_trip::HOLE),
             })
         } else {
+            // main.ts has no tracked body while flying or watching an
+            // approaching vehicle. The player centre is still px()/py().
+            let air = self.player_air.current().map(|(_, a)| a.point);
             let (point, support) = if self.game.driving {
                 ([self.game.car.x, self.game.car.y], &self.game.car_support)
             } else {
@@ -88,7 +91,8 @@ impl App {
                     &self.game.walker_support,
                 )
             };
-            stream.cutaway_observation(point, support, self.player_air.active())?
+            let body = (air.is_none() && self.approaching().is_none()).then_some(support);
+            stream.cutaway_observation(air.unwrap_or(point), body, air.is_some())?
         };
         self.cutaway
             .recipe
@@ -99,7 +103,9 @@ impl App {
     pub(super) fn source_cutaway_picture(&self) -> Picture {
         self.cutaway
             .recipe
-            .picture(self.game.view == sop_core::play::View::Eye && !self.photo.active())
+            // Source eyesFor returns an Eyes object in BOTH street cameras.
+            // Metro remains an explicit exception in State::picture.
+            .picture(self.render_life_size())
     }
     pub(super) fn tunnels_available(&self) -> bool {
         self.options.stream
@@ -128,7 +134,7 @@ impl crate::streaming::Streaming {
     pub(crate) fn cutaway_observation(
         &self,
         point: [f64; 2],
-        support: &sop_core::support::Support,
+        support: Option<&sop_core::support::Support>,
         air: bool,
     ) -> Result<Option<Observation>> {
         use sop_core::play::Ground;
@@ -136,11 +142,26 @@ impl crate::streaming::Streaming {
         if !self.ready(x, y) {
             return Ok(None);
         }
-        let passage = match self.passage_at(x, y) {
-            Ok(v) => v,
-            Err(sop_world::sound_surface::Error::Missing(_)) => return Ok(None),
-            Err(e) => return Err(anyhow::anyhow!("Source cutaway passage: {e:?}")),
+        let passage = if air {
+            false
+        } else {
+            match self.passage_at(x, y) {
+                Ok(v) => v,
+                Err(sop_world::sound_surface::Error::Missing(_)) => return Ok(None),
+                Err(e) => return Err(anyhow::anyhow!("Source cutaway passage: {e:?}")),
+            }
         };
-        Ok(Observation::tracked(self, point, support, passage, air))
+        if let Some(support) = support {
+            return Ok(Observation::tracked(self, point, support, passage, air));
+        }
+        let floor = sop_core::support::guess(self, x, y).1;
+        Ok(floor.is_finite().then_some(Observation {
+            centre: point,
+            floor,
+            depth: 0.,
+            covered: passage,
+            buried: false,
+            metro_radius: None,
+        }))
     }
 }

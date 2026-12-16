@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R880 Keep both street cameras under passage and tunnel roofs (16 Dec 2026)
+
+Native CUTAWAY and DIG now use the actual Source eyes predicate for third and first person, retaining the Metro exception. Flight and transit watching sample the untracked surface at the actual player point instead of inheriting hidden walker depth. Only a street body can request removal of bore earth. No simulation or contact change. Strict native and test compilation passed. Recheck overhead, photo, TPV, FPV and Metro transitions and tunnel mouths. Coarse overhead depth differences remain under review.
+
 ## R879 Apply matched longitudinal profiles before bridge and road grading (16 Dec 2026)
 
 Connected --roadprofiles to authenticated road-profile.json only without --roadsurfaces. Single-tile Worlds, R1 support, grade refinement fallback and retained weather projections use the same tapered longitudinal and crossfall profile. Current local Prague profile carries a different build and is correctly ineligible. Added a matched fixture comparing capture, ground and weather. Native/wasm strict checks and native/world test compilation passed including the fixture. Verify crossfall, labels and transitions on matching data.
