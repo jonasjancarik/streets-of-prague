@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R838 Emit fire brigade water on completed frames (16 Dec 2026)
+
+Moved cosmetic droplet emission and ageing from each physics step to the completed scaled frame. Uses final brigade and player water visuals in Source order. Keeps fire logic, smoke, debris and physical activity on simulation steps. Preserves expired launch draws and omits expired drops from display. Native strict and test compilation passed including count and lifetime assertions. Retest ordinary and accelerated water pictures and held frame recovery.
+
 ## R837 Advance spray and tyre marks with ride and wait speed (16 Dec 2026)
 
 Separated the tyre clock from real atmospheric time. The completed transit frame supplies its original speed multiplier independent of CrashCam and Rapier rounding. Held pictures keep accepted ages. Added a fast wait emission regression. Native and shared strict checks plus native/world test compilation passed. Compare accelerated wet and snowy trips, GPU recovery and ordinary tyre evidence.

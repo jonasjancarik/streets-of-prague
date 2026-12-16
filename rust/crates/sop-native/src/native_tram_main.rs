@@ -704,6 +704,7 @@ impl App {
         // Use the original unscaled frame, including after a streaming
         // continuation. Never tick spatial refresh once per substep.
         self.finish_spatial_frame(frame.steps.real_dt)?;
+        self.finish_water_frame(frame.steps.real_dt * frame.steps.scale);
         self.finish_horn_frame(frame.steps.real_dt)?;
         // main.ts decrements bannerT after the last world event. A retained
         // frame, including a fast ride, consumes its unscaled time once.

@@ -318,6 +318,19 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
     }
 }
 impl App {
+    /// water.ts consumes the final brigade picture once, after all city
+    /// continuations. Only the cosmetic launch count and ages live here.
+    pub(super) fn finish_water_frame(&mut self, dt: f64) {
+        let (Some(particles), Some(mvp)) = (&mut self.fire.particles, &self.mvp) else { return };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let crew = self.fire.owner.as_deref().into_iter().flat_map(|f| f.jets(&world));
+        let player = self.fire.cannon.jet.map(|jet| {
+            use sop_core::fire::Key;
+            (self.player_vehicle.city_id().map_or(Key::Original, Key::City), jet)
+        });
+        particles.water(dt, crew.chain(player));
+    }
+
     pub(crate) fn fire_status(&self) -> serde_json::Value {
         let mut status = self.fire.status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.fire_brigade.into();

@@ -40,7 +40,6 @@ pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
     pub lang:sop_app::persistence::preferences::Lang,
     pub parked:Option<&'a mut crate::native_parking_registry::Registry>,
     pub missions:Option<&'a crate::native_mission_runtime::NativeMissionRuntime>,
-    pub cannon: Option<sop_core::cannon::Jet>,
     pub player_air:Option<&'a mut crate::native_player_air::State>,
     pub epoch: u32,
     pub stamp: u64,
@@ -644,19 +643,6 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             let z = world.level_height(p[0], p[1], level);
             z.is_finite().then_some(z)
         })?;
-        let jets = self
-            .bodies
-            .fire
-            .as_deref()
-            .into_iter()
-            .flat_map(|f| f.jets(world));
-        let cannon = self.cannon.map(|j| {
-            (
-                native_fire_sources::source_key(self.bodies.controlled_key()),
-                j,
-            )
-        });
-        self.particles.water(dt, jets.chain(cannon));
         Ok(())
     }
     fn retired(&mut self, key: Key) -> Result<bool, NetworkError> {

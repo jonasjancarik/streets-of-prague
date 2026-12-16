@@ -1,4 +1,4 @@
-//! Source fire.ts/Sprites/Water cosmetic state on the shared fixed prefix.
+//! Source fire.ts/Sprites on simulation steps, water.ts on completed frames.
 //! Seeded emission draws remain in Source order; sprite rotation/water jitter
 //! use an independent cosmetic stream, like Source Math.random, never Game RNG.
 #[path="native_debris.rs"]
@@ -401,14 +401,10 @@ impl Particles {
         if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
             return Err(NetworkError::Invalid("Source fire particle fixed credit"));
         }
-        for (kind, list) in self.lists.iter_mut().enumerate() {
+        for (kind, list) in self.lists[..4].iter_mut().enumerate() {
             for p in list.iter_mut() {
                 p.age += dt;
                 if p.age >= p.life {
-                    continue;
-                }
-                if kind == 4 {
-                    // water.ts keeps launch data unchanged for the entire arc.
                     continue;
                 }
                 let k = (-p.drag * dt).exp();
@@ -466,6 +462,12 @@ impl Particles {
         if dt <= 0. {
             return;
         }
+        // Keep launch data unchanged for the arc. Water advances even
+        // after the last crew stops, once per accepted picture.
+        self.lists[4].retain_mut(|p| {
+            p.age += dt;
+            p.age < p.life
+        });
         let each = (140. * dt).round().max(1.) as usize;
         let mut thrown = 0;
         for (key, jet) in jets {
@@ -495,6 +497,9 @@ impl Particles {
         self.rows.clear();
         for (kind, list) in self.lists.iter().enumerate() {
             for p in list {
+                // A fast wait can span more than one whole flight.
+                // Preserve launch order and jitter draws for expired drops.
+                if kind == 4 && p.age >= p.life { continue; }
                 let k = p.age / p.life;
                 let radius = p.r0 + (p.r1 - p.r0) * k.sqrt();
                 let (mut rgb, mut alpha) = (p.rgb, p.alpha);
@@ -589,6 +594,7 @@ fn hose_drops_keep_source_launch_jitter_clock_and_capacity() {
     }
     assert_eq!(sprites.cosmetic, oracle.cosmetic);
     sprites.advance(0.05, |_, _| panic!("airborne")).unwrap();
+    sprites.water(0.05, std::iter::empty());
     let rows = sprites.packets([0., 0.5, 1.], 0.75, 640).unwrap();
     assert_eq!(rows.len(), 2);
     for (row, (velocity, age)) in rows.iter().zip(expected) {
@@ -598,8 +604,15 @@ fn hose_drops_keep_source_launch_jitter_clock_and_capacity() {
         assert_eq!(&row[3][..3], &velocity.map(|v| v as f32));
         assert_eq!(row[3][3], (age / 0.4) as f32);
     }
-    for _ in 0..8 { sprites.advance(0.05, |_, _| None).unwrap(); }
+    for _ in 0..8 { sprites.water(0.05, std::iter::empty()); }
     assert!(sprites.lists[4].is_empty());
+    // Three 60 Hz simulation steps are one 50 ms picture. Rounding
+    // emissions separately would produce six instead of seven drops.
+    sprites.water(0.05, stream());
+    assert_eq!(sprites.lists[4].len(), 7);
+    sprites.water(0.6, stream());
+    assert_eq!(sprites.lists[4].len(), 84);
+    assert!(sprites.packets([1.; 3], 1., 640).unwrap().iter().all(|p| p[3][3] < 1.));
     sprites.water(0.05, std::iter::repeat_n((Key::Original, jet), 240));
     assert_eq!(sprites.lists[4].len(), 1536);
     assert_eq!(sprites.actual_bytes(), bytes);
