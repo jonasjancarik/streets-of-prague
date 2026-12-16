@@ -82,6 +82,7 @@ struct Velocity {
 }
 #[derive(Clone, Copy)]
 struct HostVelocities<'a> {
+    turn_pull: Option<&'a crowd::TurnPull<'a>>,
     original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
     original_threat: Option<Threat>,
@@ -685,6 +686,7 @@ impl NativeCrowd {
     pub fn update_owned_before_contacts(
         &mut self,
         graph: &WalkGraph,
+        turn_pull: Option<&crowd::TurnPull<'_>>,
         ground: &impl Ground,
         host: &impl crate::native_motion::HostBodies,
         traffic: &NativeTraffic,
@@ -754,6 +756,7 @@ impl NativeCrowd {
             seen,
             true,
             Some(HostVelocities {
+                turn_pull,
                 original: original.map(|car| [car.vx, car.vy]),
                 city,
                 original_threat,
@@ -861,6 +864,7 @@ impl NativeCrowd {
             let held = &self.held_generations;
             self.core.update_with_tours(
                 graph,
+                host.and_then(|h|h.turn_pull),
                 &env,
                 dt,
                 &self.threats,

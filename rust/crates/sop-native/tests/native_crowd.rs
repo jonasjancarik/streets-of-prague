@@ -317,6 +317,7 @@ fn confiscated_original_is_absent_from_owned_crowd_snapshot_after_cell_arrival()
             crowd
                 .update_owned_before_contacts(
                     &walk,
+                    None,
                     &world,
                     &bodies,
                     &traffic,
@@ -354,6 +355,7 @@ fn confiscated_original_is_absent_from_owned_crowd_snapshot_after_cell_arrival()
         crowd
             .update_owned_before_contacts(
                 &walk,
+                None,
                 &world,
                 &bodies,
                 &traffic,

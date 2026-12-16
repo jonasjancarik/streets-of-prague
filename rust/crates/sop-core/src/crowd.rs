@@ -66,6 +66,8 @@ impl Default for Limits {
 /// Source callbacks. `None` road means the actual absent optional callback;
 /// missing required data is Err, never a known-clear sample. NativeKnown may
 /// explicitly supply its existing collision policy without source-grid claims.
+/// Source Footfall.pull at a walking edge midpoint, borrowed only for this step.
+pub type TurnPull<'a> = dyn Fn(&WalkEdge) -> Result<f64, Error> + 'a;
 pub trait Environment {
     fn cell(&self, x: f64, y: f64) -> Result<u8, Error>;
     fn fence(&self, x: f64, y: f64, radius: f64, up: f64) -> Result<bool, Error>;
@@ -356,7 +358,7 @@ pub struct Crowd {
     // anywhere() total in its own summation order; same lease as `indexed`.
     reach: Vec<f64>,
     total_length: f64,
-    turn_opts: Vec<u32>,
+    turn_opts: Vec<(u32,f64)>,
     index_allocation: Option<OwnedAllocation>,
     _allocation: OwnedAllocation,
     graph_budget: crate::network::GraphBudget,
@@ -447,7 +449,7 @@ impl Crowd {
     fn roster_bytes(limits: Limits) -> usize {
         std::mem::size_of::<Self>()
             + limits.people * (std::mem::size_of::<Civilian>() + std::mem::size_of::<i32>())
-            + limits.edges * std::mem::size_of::<u32>()
+            + limits.edges * std::mem::size_of::<(u32,f64)>()
             + 64
     }
     pub fn capacity(&self) -> usize {
@@ -733,10 +735,10 @@ impl Crowd {
         ready: &mut dyn FnMut(&Civilian) -> bool,
         seen: &mut dyn FnMut(f64, f64) -> bool,
     ) -> Result<(), Error> {
-        self.update_with_tours(graph,env,dt,threats,player,figure_size,r,ready,seen,None)
+        self.update_with_tours(graph,None,env,dt,threats,player,figure_size,r,ready,seen,None)
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn update_with_tours(&mut self,graph:&WalkGraph,env:&dyn Environment,dt:f64,threats:&[Threat],player:Option<PlayerFoot>,figure_size:f64,r:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Civilian)->bool,seen:&mut dyn FnMut(f64,f64)->bool,mut tours:Option<&mut tours::Tours>)->Result<(),Error>{
+    pub fn update_with_tours(&mut self,graph:&WalkGraph,pull:Option<&TurnPull<'_>>,env:&dyn Environment,dt:f64,threats:&[Threat],player:Option<PlayerFoot>,figure_size:f64,r:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Civilian)->bool,seen:&mut dyn FnMut(f64,f64)->bool,mut tours:Option<&mut tours::Tours>)->Result<(),Error>{
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -827,7 +829,7 @@ impl Crowd {
                     }
                     if (p.station < 0. || p.station > p.edge.path().length())
                         && !tours.as_deref_mut().is_some_and(|t|t.turn(self.people[i].id(),&mut p)) {
-                        self.turn(graph, &q, &mut p, r)
+                        self.turn(graph, &q, &mut p, r, pull)
                     }
                     if q.random(r) < dt * 0.02 {
                         p.pause = 1. + q.random(r) * 4.;

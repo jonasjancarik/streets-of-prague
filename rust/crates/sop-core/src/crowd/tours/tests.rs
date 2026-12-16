@@ -323,6 +323,7 @@ fn actual_source_family_holds_rng_clock_and_actors_until_all_real_floors_then_wa
         crowd
             .update_with_tours(
                 &graph,
+                None,
                 &Clear,
                 0.05,
                 &[],
@@ -678,6 +679,7 @@ fn source_guide_actually_walks_to_sight_and_group_gathers_for_authored_dwell() {
         crowd
             .update_with_tours(
                 &graph,
+                None,
                 &Clear,
                 0.05,
                 &[],

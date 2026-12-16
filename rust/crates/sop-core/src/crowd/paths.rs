@@ -606,6 +606,7 @@ impl Crowd {
         q: &Queries<'_>,
         p: &mut Person,
         r: &mut dyn FnMut() -> f64,
+        pull: Option<&TurnPull<'_>>,
     ) {
         let node = if p.station > p.edge.path().length() / 2. {
             &p.edge.raw().v
@@ -614,7 +615,8 @@ impl Crowd {
         };
         // Retained bounded candidates, exact adjacency order, no per-turn allocation.
         self.turn_opts.clear();
-        // Keep only offsets into the immutable adjacency for this turn.
+        // Keep offsets and weights. Evaluate pull once, in adjacency order.
+        let mut total=0.;
         // Cloning the chosen edge is sufficient even with repeated endpoints.
         let adjacent = graph.adjacent(node);
         for (index, (e, _)) in adjacent.iter().enumerate() {
@@ -632,20 +634,29 @@ impl Crowd {
                 q.fault.set(Some(Error::Limit("crowd turn ordinal")));
                 break;
             };
-            self.turn_opts.push(index);
+            let weight=if let Some(pull)=pull {
+                match pull(e) {
+                    Ok(value) if value.is_finite() && value>=0. => value.powf(1.75),
+                    Ok(_) => {q.fault.set(Some(Error::Invalid("crowd turn pull")));return;}
+                    Err(error) => {q.fault.set(Some(error));return;}
+                }
+            }else{1.};
+            total+=weight;
+            if !total.is_finite(){q.fault.set(Some(Error::Invalid("crowd turn total")));return;}
+            self.turn_opts.push((index,weight));
         }
         let n = self.turn_opts.len();
-        let mut x = q.random(r) * n as f64;
+        let mut x = q.random(r) * total;
         let mut k = 0;
         while k + 1 < n {
-            x -= 1.;
+            x -= self.turn_opts[k].1;
             if x <= 0. {
                 break;
             }
             k += 1;
         }
         if n > 0 {
-            let (e, fwd) = &adjacent[self.turn_opts[k] as usize];
+            let (e, fwd) = &adjacent[self.turn_opts[k].0 as usize];
             p.edge = e.clone();
             p.forward = *fwd
         } else {

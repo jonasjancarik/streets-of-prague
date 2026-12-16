@@ -5356,8 +5356,16 @@ impl App {
         drop(subphase);
         if !contacts_resume&&let Some(crowd) = &mut self.city_crowd {
             let _cpu_phase=native_cpu_phase("crowd_step");
+            let turn_density=|edge:&sop_core::network::WalkEdge|{
+                let field=self.source_crowd.field.as_ref()
+                    .and_then(|f|f.field(stream.index(),&stream.navigation.walk).ok())
+                    .ok_or(sop_core::network::NetworkError::Invalid("crowd turn Footfall owner"))?;
+                field.pull_with_beyond(edge,|x,y|stream.built_up_busy(x,y))
+            };
+            let weighted=crowd.source_population_enabled();
             crowd.update_owned_before_contacts(
                 &stream.navigation.walk,
+                if weighted {Some(&turn_density)} else {None},
                 &world,
                 &bodies,
                 traffic,

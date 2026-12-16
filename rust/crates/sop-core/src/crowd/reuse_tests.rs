@@ -369,3 +369,39 @@ fn compact_spatial_index_keeps_original_bucket_ties_and_exact_stations() {
         }
     }
 }
+
+#[test]
+fn turn_weights_use_source_exponent_order_and_dead_end_draw() {
+    let mut graph=WalkGraph::default();
+    let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"enter","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[20,0]]},
+        {"id":"quiet","u":"b","v":"c","hw":"footway","width":4,"pts":[[20,0],[40,0]]},
+        {"id":"busy","u":"b","v":"d","hw":"footway","width":4,"pts":[[20,0],[20,20]]}
+    ])).unwrap()).unwrap();
+    let ids=CityIds::new(graph.budget(),2).unwrap();
+    let mut crowd=Crowd::new(&graph,Limits{people:2,..Default::default()}).unwrap();
+    let edge=graph.edges()[0].clone();
+    crowd.prepare_at(&graph,&Clear,Spot{edge,station:2.},Wardrobe::default(),&mut||0.4).unwrap();
+    crowd.admit(&ids,&mut |_|true).unwrap().unwrap();
+    let mut p=crowd.people[0].data.clone();
+    p.station=p.edge.path().length();
+    let queries=Queries::new(&Clear,100_000);
+    let visits=Cell::new(0);
+    let pull=|edge:&WalkEdge| {
+        let i=visits.get()+1;
+        assert!(std::ptr::eq(edge,graph.edges()[i].as_ref()));
+        visits.set(i);
+        Ok(i as f64)
+    };
+    let mut draws=0;
+    // 0.3 picks the second edge with 1:2^1.75, the first with 1:2 or 1:1.
+    let mut draw=||{assert_eq!(visits.get(),2);draws+=1;0.3};
+    crowd.turn(&graph,&queries,&mut p,&mut draw,Some(&pull));
+    assert!(Arc::ptr_eq(&p.edge,&graph.edges()[2]));
+    p.station=p.edge.path().length();
+    crowd.turn(&graph,&queries,&mut p,&mut draw,Some(&pull));
+    assert_eq!(draws,2);
+    assert_eq!(p.pause,0.6);
+    assert!(!p.forward);
+    assert!(queries.fault.get().is_none());
+}

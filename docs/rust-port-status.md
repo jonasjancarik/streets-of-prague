@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R904 Weight live pedestrian turns by Source footfall (17 Dec 2026)
+
+The native and shared hosts now lend actual map pull to pedestrian turns. Adjacency order, tour priority, the 1.75 exponent, one choice draw even at dead ends, and paid choice storage are preserved. Rechecked occurrence-preserving walkNear, carriageway inputs and raw placement grid wiring. Native and wasm strict checks and native/world/render/core test compilation passed including R903. Added weighted branch regression for focused execution alongside edge ownership checks. Revisit seeded population, streaming boundaries and earlier route evidence.
+
 ## R903 Pack dense unlaid ground layers incrementally (17 Dec 2026)
 
 Unlaid ground now packs batches of eight chunk equivalents while preserving layer and visibility. Connected paving remains whole for laying. Candidate arrays, live masks, visibility growth, part expansion and sibling buffers count against actual remaining worker bytes with a 192 MiB native ceiling and the existing shared web ceiling. Replaced the per-layer polygon count refusal with metered processing. The 8192-triangle mask, part and work safeguards remain. Native strict passed. Combined test compilation saw a concurrent crowd signature change and is being repeated along with wasm. Recheck dense cover, seam order, worker peaks and cancellations.
