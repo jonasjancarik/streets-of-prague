@@ -128,6 +128,14 @@ struct Draw {
     vertices: Range<u32>,
     row: u32,
     pipeline: usize,
+    casts_shadow: bool,
+}
+// helicopter.ts sets castShadow on the actual body, glass and blades.
+// The two rotor trails, blur disc and helicopterCabin.ts instruments
+// remain visible in colour only, even when the rotor is at rest.
+fn casts_shadow(page: &sop_world::models::police_air::Page, group: &sop_world::models::police_air::Group) -> bool {
+    group.start < page.vertices.saturating_sub(page.cockpit_vertices)
+        && !(group.transparent && (group.part == 1 || group.basic))
 }
 pub struct Ready {
     asset: ModelIdentity,
@@ -247,7 +255,7 @@ impl Ready {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         for transparent in [false, true] {
             for draw in &self.draws {
-                if (draw.pipeline & 1 != 0) == transparent {
+                if draw.casts_shadow && (draw.pipeline & 1 != 0) == transparent {
                     pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(
                         &self.pipelines[draw.pipeline],
                     ));
@@ -603,6 +611,7 @@ impl Renderer {
                 });
                 let first = page.offset / size_of::<Vertex>() + group.start;
                 ready.draws.push(Draw {
+                    casts_shadow: casts_shadow(page, group),
                     vertices: first as u32..(first + group.vertices) as u32,
                     row,
                     pipeline: usize::from(group.transparent)
@@ -660,6 +669,21 @@ impl Renderer{
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn daylight_keeps_the_same_real_rotors_and_airframe_at_both_details() {
+        let glb = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/helicopters.glb");
+        let bank = super::PreparedPoliceAir::prepare(&std::fs::read(glb).unwrap()).unwrap();
+        for street in [false, true] {
+            let page = bank.page(street);
+            let mut by_part = [0; 3];
+            for group in &page.groups {
+                if super::casts_shadow(page, group) {
+                    by_part[group.part as usize] += group.vertices;
+                }
+            }
+            assert_eq!(by_part, [36_852, 420, 246]);
+        }
+    }
     #[test]
     fn full_aircraft_keys_keep_both_words_and_domains() {
         let police = super::Key::police(u64::MAX);

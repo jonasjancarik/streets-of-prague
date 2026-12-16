@@ -20,6 +20,20 @@ pub enum Part {
     Occupants,
     Wake,
 }
+impl Part {
+    // boats.ts marks only the hull mesh for both reflections and shadows.
+    // cruiseCabin.ts adds a separate receive-only occupant mesh.
+    fn hull(self) -> bool {
+        matches!(self, Self::Body { .. })
+    }
+}
+#[cfg(test)]
+#[test]
+fn both_hulls_cast_but_the_saloon_and_wake_do_not() {
+    use Part::*;
+    assert_eq!([Body { close: false }, Body { close: true }, Occupants, Wake].map(Part::hull),
+        [true, true, false, false]);
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub boat: usize,
@@ -186,7 +200,7 @@ impl Ready {
         for glass in [false, true] {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if glass { &self.glass } else { &self.opaque }));
             for d in &self.draws {
-                if d.glass == glass&&!d.wake {
+                if d.glass == glass && d.river {
                     p.draw_indexed(d.indices.clone(), d.base, d.row..d.row + 1);
                     stats.boat_draws += 1;
                     stats.boat_glass_draws += u64::from(glass && !d.wake);
@@ -541,7 +555,7 @@ impl Renderer {
                     row,
                     glass: glass || matches!(i.part, Part::Wake),
                     wake: matches!(i.part, Part::Wake),
-                    river: matches!(i.part, Part::Body { .. }),
+                    river: i.part.hull(),
                 });
             };
             if page.groups.is_empty() {

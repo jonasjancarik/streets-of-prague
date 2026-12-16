@@ -33,6 +33,13 @@ pub enum Surface {
     Driver,
     Roof,
 }
+impl Surface {
+    // trams.ts sets castShadow on each section. tramStreet.ts swaps the
+    // shell's geometry but only adds the other surfaces as child meshes.
+    fn casts_shadow(self) -> bool {
+        matches!(self, Self::Compact | Self::Body)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub id: u64,
@@ -236,9 +243,10 @@ pub struct ReadyTrams {
     bind: wgpu::BindGroup,
     environment: Arc<()>,
     _texture: wgpu::Texture,
-    opaque: crate::sun_shadows::Pipeline,
-    glass: crate::sun_shadows::Pipeline,
-    fleet: crate::sun_shadows::Pipeline,
+    opaque: crate::antialiasing::Pipeline,
+    glass: crate::antialiasing::Pipeline,
+    fleet: crate::antialiasing::Pipeline,
+    shell_depth: wgpu::RenderPipeline,
     geometry: [(u32, u32); DRAWS],
     frame: Frame,
 }
@@ -322,34 +330,15 @@ impl ReadyTrams {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, environment, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
-        for transparent in [false, true] {
-            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if transparent {
-                &self.glass
-            } else {
-                &self.opaque
-            }));
-            for (d, range) in self.frame.ranges.iter().enumerate() {
-                if range.is_empty() {
-                    continue;
-                }
-                let is_glass = self.frame.surfaces[d] == Surface::Glass;
-                if is_glass != transparent {
-                    continue;
-                }
-                if !transparent {
-                    p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(
-                        if self.frame.surfaces[d] == Surface::Fleet {
-                            &self.fleet
-                        } else {
-                            &self.opaque
-                        },
-                    ));
-                }
-                let (first, count) = self.geometry[d];
-                p.draw(first..first + count, range.clone());
-                stats.actor_draws += 1;
-                stats.triangles += u64::from(count) * u64::from(range.end - range.start) / 3;
+        p.set_pipeline(&self.shell_depth);
+        for (d, range) in self.frame.ranges.iter().enumerate() {
+            if range.is_empty() || !self.frame.surfaces[d].casts_shadow() {
+                continue;
             }
+            let (first, count) = self.geometry[d];
+            p.draw(first..first + count, range.clone());
+            stats.actor_draws += 1;
+            stats.triangles += u64::from(count) * u64::from(range.end - range.start) / 3;
         }
     }
 }
@@ -382,10 +371,9 @@ fn pipeline(
     samples: u32,
     glass: bool,
     fleet: bool,
-    body_depth: &std::sync::OnceLock<wgpu::RenderPipeline>,
-) -> crate::sun_shadows::Pipeline {
+) -> (crate::antialiasing::Pipeline, Option<wgpu::RenderPipeline>) {
     const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2];
-    crate::sun_shadows::Pipeline::vehicle(&r.device,&wgpu::RenderPipelineDescriptor {
+    let descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("Source retained tram family"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -433,7 +421,10 @@ fn pipeline(
             },
             multiview_mask: None,
             cache: None,
-        }, (!glass).then_some(body_depth))
+        };
+    let colour = crate::antialiasing::create(&r.device, &descriptor);
+    let depth = (!glass && !fleet).then(|| crate::sun_shadows::pipeline(&r.device, &descriptor, None));
+    (colour, depth)
 }
 impl Renderer {
     pub fn tram_preparation_quote(&self,source:&PreparedTrams)->Result<PreparationQuote>{
@@ -601,12 +592,13 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(shader_for(mode)?.into()),
             });
         use crate::antialiasing::street_variants;
-        let body_depth = std::sync::OnceLock::new();
-        let ([opaque, glass, fleet], workers) = street_variants::prepare(
+        let (passes, workers) = street_variants::prepare(
             self,
-            |slot| pipeline(self, &module, &layout, scene.sample_count(), slot == 1, slot == 2, &body_depth),
+            |slot| pipeline(self, &module, &layout, scene.sample_count(), slot == 1, slot == 2),
             street_variants::pop,
         );
+        let [(opaque, Some(shell_depth)), (glass, None), (fleet, None)] = passes
+            else { unreachable!("only the tram shell casts a shadow") };
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -640,6 +632,7 @@ impl Renderer {
             opaque,
             glass,
             fleet,
+            shell_depth,
             geometry: std::array::from_fn(|i| {
                 let d = &source.metadata.draws[i];
                 (d.first, d.count)
@@ -726,6 +719,12 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn only_the_original_section_mesh_casts_at_either_detail() {
+        use super::Surface::*;
+        assert_eq!([Compact, Body, Glass, Display, Fleet, Driver, Roof].map(super::Surface::casts_shadow),
+            [true, true, false, false, false, false, false]);
+    }
+    #[test]
     fn coherent_tram_shader_is_valid_without_a_device() {
         let s = super::shader().unwrap();
         let m = wgpu::naga::front::wgsl::parse_str(&s)
@@ -740,4 +739,4 @@ mod tests {
 }
 
 #[cfg(not(target_arch="wasm32"))]
-impl ReadyTrams{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;3]{[self.opaque.aa(),self.glass.aa(),self.fleet.aa()]}}
+impl ReadyTrams{pub(crate) fn probe_recipes(&self)->[&crate::antialiasing::Pipeline;3]{[&self.opaque,&self.glass,&self.fleet]}}

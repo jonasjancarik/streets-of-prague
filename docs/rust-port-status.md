@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R764 Match directional shadows to the actual tram, cruiser and helicopter meshes (16 Dec 2026)
+
+Directional depth now follows trams.ts and tramStreet.ts section shells at both detail levels, without stamping panes, driver, headsigns or numbers. Removed one redundant tram depth pipeline while keeping all three colour and reflection recipes. boats.ts hulls still cast including grouped glass, cruiseCabin.ts occupants only receive. Both helicopters.glb pages retain the same 36852 body, 420 rotor and 246 tail caster vertices. The trailing copies, blur disc and separate cockpit instruments remain in colour only. These families lack LAMP_CAST_LAYER in Source. This does not resolve the Zborovská night band. Nine focused checks passed including installed tram v2, both pose layouts and the aircraft bank. Strict native and shared wasm passed. GPU, overhead and Eye review pending.
+
 ## R763 Allow a required collision cook beside an independent retained-IR rebuild (16 Dec 2026)
 
 R753 High recorded 358.75 ms across 73 r1_source_or_bin intervals during the 488 ms first gap. A 54_59 rebuild overlapped those waits, but the trace does not establish causality. A replacement that retains collision IR without cooking it now permits a separately funded required cook outside its footprint. Keep live demand, Scene expectation, stale publication, job and headroom guards. Trace the new case separately. Production Clippy passed. First run 76 passed, two opt-in fixtures ignored, one stale 54_58 exact size assertion after the zero-headroom checks. A standalone full tile measured 262713 indices, 4702384 B IR and 21918918 B retained including 328228 B street wear and shade. Reconciled exact checks without changing limits. All 33 focused reruns passed. No timing improvement claimed pending matched High and Auto.
