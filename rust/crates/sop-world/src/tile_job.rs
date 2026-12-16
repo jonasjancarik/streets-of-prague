@@ -1015,7 +1015,7 @@ impl TileBytes {
             self.facade_staging_bytes = 0;
         }
         if self.worker_budget.actual_phases(){
-            ensure!(world.paved.as_ref().is_none_or(|p|p.error.is_none()&&p.road_laying.is_none_or(|r|r.error.is_none())&&p.square_laying.is_none_or(|r|r.error.is_none())),"bounded Generated worker cannot publish incomplete paved content");
+            ensure!(world.paved.as_ref().is_none_or(|p|p.error.is_none()&&p.path_laying.is_none_or(|r|r.error.is_none())&&p.road_laying.is_none_or(|r|r.error.is_none())&&p.square_laying.is_none_or(|r|r.error.is_none())),"bounded Generated worker cannot publish incomplete paved content");
             ensure!(world.pavement.is_none_or(|p|p.error.is_none()),"bounded Generated worker cannot publish incomplete pavement content");
         }
         // Source ground relief + sky view, in this same paid worker, after the
@@ -1365,7 +1365,7 @@ impl TileBytes {
         ensure!(!cancelled(), "tile preparation cancelled");
         let land_use = if self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
-            let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
+            let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.path_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
             (||->Result<Option<crate::land_use::Prepared>>{
                 let preparation_bytes=worker_bytes.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);
                 let extra_peak=match effective_patches.as_ref(){

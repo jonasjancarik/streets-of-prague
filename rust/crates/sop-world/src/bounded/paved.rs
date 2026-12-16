@@ -81,6 +81,7 @@ pub struct Receipt {
     pub source_absent: bool,
     pub error: Option<Error>,
     pub stats: Stats,
+    pub path_laying: Option<crate::pavement_laying::Receipt>,
     pub road_laying: Option<crate::pavement_laying::Receipt>,
     pub square_laying: Option<crate::pavement_laying::Receipt>,
 }

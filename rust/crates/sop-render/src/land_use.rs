@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -124,7 +124,7 @@ pub fn shader() -> Result<String> {
     // Shared World reserves4/5 for the genuine far-car wear attributes.
     // Land laying is its own scalar; keep all existing field meanings intact.
     s.insert_str(end, "@location(6) lay:f32,");
-    s.push_str(&include_str!("../../../shaders/native_land_use.wgsl").replace("if(id==4u||id==9u)","if((id==4u||id==9u)&&asphalt_frame.control.z>.5)"));
+    s.push_str(&include_str!("../../../shaders/native_land_use.wgsl").replace("if(id==3u||id==4u||id==9u)","if((id==3u||id==4u||id==9u)&&asphalt_frame.control.z>.5)"));
     Ok(s)
 }
 pub(crate) struct Ready {
@@ -134,6 +134,7 @@ pub(crate) struct Ready {
     base: [crate::antialiasing::Pipeline; 2],
     street_depth:[crate::antialiasing::Pipeline;2],
     overhead_depth:crate::antialiasing::Pipeline,
+    road:crate::antialiasing::Pipeline,
     walls:[crate::antialiasing::Pipeline;3],
     reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
@@ -147,17 +148,22 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
-pub const DEPTH_COORDINATOR_CPU_BYTES:usize=12*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const DEPTH_COORDINATOR_CPU_BYTES:usize=14*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
-const LATE_COUNT:usize=sop_world::land_use::SPECS.len()-sop_world::land_use::EARLY_LAYERS+3+cfg!(not(target_arch="wasm32")) as usize;
+pub(crate) fn road_slot(family:sop_world::MaterialFamily)->Option<usize>{
+    use sop_world::MaterialFamily::*;
+    match family {Dirt=>Some(0),PathMosaic=>Some(1),TramBallast=>Some(2),_=>None}
+}
+const ROAD_COUNT:usize=sop_world::land_use::ROAD_FINISHES.len();
+const LATE_COUNT:usize=ROAD_COUNT+sop_world::land_use::SPECS.len()-sop_world::land_use::EARLY_LAYERS+3+cfg!(not(target_arch="wasm32")) as usize;
 pub const LATE_LAYERS_CPU_BYTES:usize=2*LATE_COUNT*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>());
 pub const LATE_LAYERS_GPU_ALLOWANCE_BYTES:usize=3*32*LATE_COUNT;
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
-pub const GPU_BYTES: u64 = 144 + (sop_world::land_use::SPECS.len() as u64 + 1) * 32;
+pub const GPU_BYTES: u64 = 144 + (sop_world::land_use::SPECS.len() as u64 + ROAD_COUNT as u64 + 1) * 32;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
     Wear,
@@ -240,6 +246,10 @@ impl Ready {
                 stats.triangles+=u64::from(part.count)/3;
             }
         }
+    }
+    pub(crate) fn bind_road<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,slot:usize){
+        p.set_pipeline(&self.road);
+        p.set_bind_group(1,&self.binds[1+sop_world::land_use::SPECS.len()+slot],&[]);
     }
     pub(crate) fn bind_base<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, double: bool) {
         p.set_pipeline(&self.base[usize::from(double)]);
@@ -497,10 +507,11 @@ impl crate::Renderer {
         });
         let mut layers = Vec::new();
         let mut binds = Vec::new();
-        binds.try_reserve_exact(sop_world::land_use::SPECS.len()+1)?;
-        layers.try_reserve_exact(sop_world::land_use::SPECS.len()+1)?;
+        binds.try_reserve_exact(sop_world::land_use::SPECS.len()+ROAD_COUNT+1)?;
+        layers.try_reserve_exact(sop_world::land_use::SPECS.len()+ROAD_COUNT+1)?;
         for spec in std::iter::once(sop_world::land_use::BASE)
             .chain(sop_world::land_use::SPECS.iter().copied())
+            .chain(sop_world::land_use::ROAD_FINISHES)
         {
             let c = spec.colour();
             let data = [
@@ -557,20 +568,21 @@ impl crate::Renderer {
             binds.push(bind);
         }
         let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
+        let road_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let build = |base: bool, double: bool, picture: bool, depth:bool, wall:Option<Wall>| {
-            let vertex=match (wall,base,depth){
+        let build = |road:bool,base: bool, double: bool, picture: bool, depth:bool, wall:Option<Wall>| {
+            let vertex=if road{"vs_land_road"}else{match (wall,base,depth){
                 (Some(_),_,_)=>"vs_step_wall",
                 (_,true,true)=>"vs_street_depth",
                 (_,true,false)=>"vs_land_base",
                 _=>"vs_land",
-            };
+            }};
             let fragment=match wall {
                 Some(Wall::Back)=>"fs_wall_back",
                 Some(Wall::Face)=>"fs_step_wall",
                 _ if depth=>"fs_ground_depth",
                 _ if base && picture=>"fs_land_reveal",
-                _ if base=>"fs_land_cut",
+                _ if base || road=>"fs_land_cut",
                 _=>"fs_land",
             };
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
@@ -581,9 +593,9 @@ impl crate::Renderer {
                         entry_point: Some(vertex),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: if base { 44 } else { 16 },
+                            array_stride: if base || road { 44 } else { 16 },
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: if base { &general } else { &compact },
+                            attributes: if road { &road_attrs } else if base { &general } else { &compact },
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {
@@ -630,19 +642,20 @@ impl crate::Renderer {
         use crate::antialiasing::street_variants;
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
-        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth, behind, back, face], workers) =
+        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth, behind, back, face, road], workers) =
             street_variants::prepare(self, |slot| match slot {
-                0 => build(true, false, false, false, None),
-                1 => build(true, true, false, false, None),
-                2 => build(false, true, true, false, None),
-                3 => build(true, true, true, false, None),
-                4 => build(false, true, false, false, None),
-                5 => build(true, false, false, true, None),
-                6 => build(true, true, false, true, None),
-                7 => build(false, true, false, true, None),
-                8 => build(true,true,false,true,Some(Wall::Behind)),
-                9 => build(true,false,false,true,Some(Wall::Back)),
-                _ => build(true,false,false,false,Some(Wall::Face)),
+                0 => build(false,true, false, false, false, None),
+                1 => build(false,true, true, false, false, None),
+                2 => build(false,false, true, true, false, None),
+                3 => build(false,true, true, true, false, None),
+                4 => build(false,false, true, false, false, None),
+                5 => build(false,true, false, false, true, None),
+                6 => build(false,true, true, false, true, None),
+                7 => build(false,false, true, false, true, None),
+                8 => build(false,true,true,false,true,Some(Wall::Behind)),
+                9 => build(false,true,false,false,true,Some(Wall::Back)),
+                10 => build(false,true,false,false,false,Some(Wall::Face)),
+                _ => build(true,false,true,false,false,None),
             }, street_variants::pop);
         let base = [front, double];
         let submission = self.queue.submit([]);
@@ -665,7 +678,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face],reveal_base,picture_base,
+            base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face],road,reveal_base,picture_base,
             pipeline,
             binds,
             season,

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R902 Render surveyed dirt, mosaic paths and tram ballast (17 Dec 2026)
+
+R1 display and shared roads now carry distinct materials, with continuous path laying, worker admission and work charges, road seam correction, real weather, cuts and mirror bindings. Native ballast follows wear. Material counters extend through slot 32. Strict native and wasm checks, test compilation and the focused actual WGSL test passed. Repeat strict checks with final seam eligibility in next batch. Revisit path angles, ordering, production hashes, AA and worker budgets in stabilization.
+
 ## R901 Restore ordered asphalt, slab and gravel squares and woodland skirts (17 Dec 2026)
 
 Integrated cover asphalt before translucent wear, court lines before squares and native draped woodland edges using surveyed forest and grass boundaries. Removed the overlap refusal and kept separate masked setts and parking. Native and wasm strict checks and native/world/render test compilation passed with test warnings. Recheck mixed cover, slopes, tile seams, ground hashes and memory under production streaming. No qualification.

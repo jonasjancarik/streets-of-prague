@@ -71,7 +71,7 @@ fn actual_paved_bundle_representative_source_tiles() -> Result<()> {
                 p.cpu_budget_bytes
             );
             assert!(r.error.is_none(), "actual paved bundle refused {r:?}");
-            for lay in [r.road_laying, r.square_laying].into_iter().flatten() {
+            for lay in [r.path_laying, r.road_laying, r.square_laying].into_iter().flatten() {
                 assert!(lay.error.is_none(), "actual Source laying refused {lay:?}");
             }
             assert!(r.stats.phase_peak <= 384 * 1024 * 1024);

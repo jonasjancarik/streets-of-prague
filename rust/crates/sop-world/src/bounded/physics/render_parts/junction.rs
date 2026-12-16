@@ -132,9 +132,9 @@ pub(super) fn conform(
     available: usize,
     cancel: Option<&dyn Fn() -> bool>,
 ) -> Result<()> {
-    use crate::MaterialFamily::{Asphalt, Pavement, Setts};
+    use crate::MaterialFamily::{Asphalt, Dirt, PathMosaic, Pavement, Setts, TramBallast};
     let eligible = |r: &&crate::MaterialRange| {
-        matches!(r.family, Setts | Pavement | Asphalt) && r.vertices.len() >= 9
+        matches!(r.family, Setts | Pavement | Asphalt | Dirt | PathMosaic | TramBallast) && r.vertices.len() >= 9
     };
     let Some(max) = mesh
         .materials

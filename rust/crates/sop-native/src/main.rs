@@ -8097,7 +8097,7 @@ impl App {
         record["canopy_buffer_bytes"] = r.retained_canopy_buffer_bytes().into();
         record["tunnel_texture_gpu_bytes"] = r.retained_tunnel_texture_bytes().into();
         record["tunnel_preparation_chain_bytes"] = r.tunnel_preparation_chain_bytes().into();
-        record["world_material_chunks"] = serde_json::to_value(r.world_material_chunks())?;
+        record["world_material_chunks"] = serde_json::to_value(r.world_material_chunks().as_slice())?;
         if let Some(mvp) = &self.mvp {
             record["actor_atlas_cpu_bytes"] =
                 (mvp.avatar.retained_atlas_bytes() + mvp.car.retained_atlas_bytes()).into();

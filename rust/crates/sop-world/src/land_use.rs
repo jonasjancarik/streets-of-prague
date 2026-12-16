@@ -38,7 +38,7 @@ impl Spec {
         self.rgb.map(crate::linear)
     }
     pub fn laid(self) -> bool {
-        matches!(self.pattern, 4 | 9)
+        matches!(self.pattern, 3 | 4 | 9)
     }
 }
 macro_rules! spec {
@@ -51,6 +51,19 @@ macro_rules! spec {
             season: $s,
         }
     };
+}
+/// General road meshes use these finishes without duplicating land geometry.
+pub const ROAD_FINISHES:[Spec;3]=[
+    spec!("dirt",8,[191,168,126],0),
+    spec!("path",3,[216,203,182],0),
+    spec!("trambed",11,[153,148,138],0),
+];
+pub fn road_finish(name:&str)->Option<(crate::MaterialFamily,[f32;3])>{
+    use crate::MaterialFamily::*;
+    let (family,index)=match name {
+        "dirt"=>(Dirt,0),"path"=>(PathMosaic,1),"trambed"=>(TramBallast,2),_=>return None,
+    };
+    Some((family,ROAD_FINISHES[index].colour()))
 }
 pub const BASE: Spec = spec!("base", 1, [146, 144, 140], 0);
 // Exact ground.ts LAND_USE/DTM/COVER and authored layer order. Already-qualified

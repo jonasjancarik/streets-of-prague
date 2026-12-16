@@ -1044,7 +1044,7 @@ impl World {
                     "sett" => ([138,132,122].map(crate::linear), 0.045),
                     "pavement" => ([0.43,0.42,0.39],0.065),
                     "pavement_asphalt" => ([146,144,140].map(crate::linear),0.065),
-                    _ => ([0.30, 0.29, 0.26], 0.045),
+                    _ => (crate::land_use::road_finish(name).map_or([0.30, 0.29, 0.26],|(_,color)|color), 0.045),
                 };
                 for p in ps {
                     surfaces.push((p, color, lift, name.as_str()));
@@ -1086,9 +1086,9 @@ impl World {
                     world.surface_triangle(&mut mesh, points, color, lift, &mut cut_index)?;
                 }
             }
-            if matches!(style,"road"|"pavement"|"pavement_asphalt"|"sett") && mesh.vertices.len() > first {
+            if (crate::land_use::road_finish(style).is_some()||matches!(style,"road"|"pavement"|"pavement_asphalt"|"sett")) && mesh.vertices.len() > first {
                 mesh.materials.try_reserve(1)?;
-                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:match style {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt} });
+                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:crate::land_use::road_finish(style).map_or(match style {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family) });
             }
         }
         if !perimeter && captured_ground.is_none() {
@@ -1107,8 +1107,9 @@ impl World {
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
             let areas_live=crate::pavement_laying::sum_bytes([live,crate::pavement_laying::mesh_bytes(&areas)]);
             if areas.materials.iter().any(|r|r.family==crate::MaterialFamily::AreaSetts){receipt.square_laying=Some(crate::pavement_laying::prepare_optional_family(&mut areas,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::AreaSetts));}
+            if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::PathMosaic){receipt.path_laying=Some(crate::pavement_laying::prepare_optional_family(&mut mesh,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::PathMosaic));}
             if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Setts){receipt.road_laying=Some(crate::pavement_laying::prepare_optional_family(&mut mesh,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::Setts));}
-            ensure!(![receipt.road_laying,receipt.square_laying].into_iter().flatten().any(|r|r.error==Some(crate::pavement_laying::Error::Cancelled)),"paved laying cancelled");
+            ensure!(![receipt.path_laying,receipt.road_laying,receipt.square_laying].into_iter().flatten().any(|r|r.error==Some(crate::pavement_laying::Error::Cancelled)),"paved laying cancelled");
             world.paved=Some(receipt);
             // Areas retain separate semantic materials, so depth policy never
             // changes the legacy road/base geometry or their collider receipt.
@@ -1129,6 +1130,11 @@ impl World {
         while captured_ground.as_ref().is_some_and(|g|!g.road_parts.is_empty()){
             let mut family=captured_ground.as_mut().unwrap().road_parts.remove(0);
             let live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&family),crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]);
+            if family.materials.iter().any(|r|r.family==crate::MaterialFamily::PathMosaic){
+                let mut receipt=world.paved.unwrap_or_default();
+                let laying=crate::pavement_laying::prepare_optional_family(&mut family,world.tiles[0].metadata.r#box,pavement_budget,live, &||source_cancel.is_some_and(|f|f()),crate::MaterialFamily::PathMosaic);
+                ensure!(laying.error!=Some(crate::pavement_laying::Error::Cancelled),"road family laying cancelled");receipt.path_laying=Some(laying);world.paved=Some(receipt);
+            }
             if family.materials.iter().any(|r|r.family==crate::MaterialFamily::Setts){
                 let mut receipt=world.paved.unwrap_or_default();
                 let laying=crate::pavement_laying::prepare_optional_family(&mut family,world.tiles[0].metadata.r#box,pavement_budget,live, &||source_cancel.is_some_and(|f|f()),crate::MaterialFamily::Setts);

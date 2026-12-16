@@ -519,6 +519,9 @@ pub enum MaterialFamily {
     AreaSetts,
     ShelteredAsphalt,
     AreaFlatLit,
+    Dirt,
+    PathMosaic,
+    TramBallast,
     /// Actual Source passage finish0..8;9 is the lit portal surround.
     Passage(u8),
     CourtPaint,
@@ -532,7 +535,7 @@ pub enum MaterialFamily {
     KerbStone,
 }
 const _:()=assert!(std::mem::size_of::<MaterialFamily>()==2);
-impl MaterialFamily{pub fn index(self)->usize{match self{Self::KerbStone=>29,Self::GraniteTread=>28,Self::LanePaint=>25,Self::ParkingPaint=>26,Self::ArrowPaint=>27,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::Dirt=>30,Self::PathMosaic=>31,Self::TramBallast=>32,Self::KerbStone=>29,Self::GraniteTread=>28,Self::LanePaint=>25,Self::ParkingPaint=>26,Self::ArrowPaint=>27,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
 
 #[derive(Debug)]
 pub struct MaterialRange {

@@ -218,7 +218,7 @@ fn actual_native_51_61_surviving_worker_preserves_complete_packet(){
         assert!(p.facade_error.is_none()&&p.ground_relief.as_ref().unwrap().is_some());
         assert!(p.world.landmarks.replacements.is_empty(),"exact51_61 normal upload needs no extra landmark reconstruction credit");
         assert!(p.static_tram.as_ref().unwrap().is_some()&&p.land_use.as_ref().unwrap().is_some()&&p.mapped_fences.as_ref().unwrap().is_some());
-        assert!(p.world.paved.as_ref().is_none_or(|v|v.error.is_none()&&v.road_laying.is_none_or(|r|r.error.is_none())&&v.square_laying.is_none_or(|r|r.error.is_none())));
+        assert!(p.world.paved.as_ref().is_none_or(|v|v.error.is_none()&&v.path_laying.is_none_or(|r|r.error.is_none())&&v.road_laying.is_none_or(|r|r.error.is_none())&&v.square_laying.is_none_or(|r|r.error.is_none())));
         assert!(p.world.pavement.is_none_or(|v|v.error.is_none()));
         eprintln!("R248_51_61_WORKER profile={:?} retained={} chunks={} facades={} source={:02x?} paved={:?}",if std::ptr::eq(p,&full){WorkerBudget::Generated}else{actual},p.cpu_budget_bytes,p.chunks.len(),p.facade_chunks.len(),p.source_digest,p.world.paved);
     }
@@ -273,7 +273,7 @@ fn bounded_wrapper_packet(id:TileId,spacing:Option<crate::ground_quality::Spacin
         assert!(p.world.render_ground_layers().is_some()&&p.world.road_markings.requested&&p.world.road_paint.requested);
         assert!(p.facade_error.is_none()&&p.ground_relief.as_ref().unwrap().is_some());
         assert!(p.static_tram.as_ref().unwrap().is_some()&&p.land_use.as_ref().unwrap().is_some()&&p.mapped_fences.as_ref().unwrap().is_some());
-        assert!(p.world.paved.as_ref().is_none_or(|v|v.error.is_none()&&v.road_laying.is_none_or(|r|r.error.is_none())&&v.square_laying.is_none_or(|r|r.error.is_none())));
+        assert!(p.world.paved.as_ref().is_none_or(|v|v.error.is_none()&&v.path_laying.is_none_or(|r|r.error.is_none())&&v.road_laying.is_none_or(|r|r.error.is_none())&&v.square_laying.is_none_or(|r|r.error.is_none())));
         assert!(p.world.pavement.is_none_or(|v|v.error.is_none()));
         eprintln!("ACTUAL_WRAPPER tile={id:?} spacing={spacing:?} profile={:?} retained={} chunks={} facades={} source={:02x?} roof={} paved={:?}",if std::ptr::eq(p,&full){WorkerBudget::Generated}else{actual},p.cpu_budget_bytes,p.chunks.len(),p.facade_chunks.len(),p.source_digest,serde_json::to_string(&p.shell.as_ref().unwrap().as_ref().unwrap().stats.roof_clutter).unwrap(),p.world.paved);
     }
