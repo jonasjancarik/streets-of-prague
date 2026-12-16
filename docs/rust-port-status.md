@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R773 Resolve passenger pictures independently of crowd simulation order (16 Dec 2026)
+
+Source people.ts and Core swap-remove, while the published crowd picture retains order and can omit unsupported actors. Passenger approach and departure now resolve the actual picture by full identity after retirement. Held actors reuse the same indexed lookup instead of scanning the old picture per person. Controller and bus exit clocks share one slot and generation hold table in prepaid graph memory, replacing per-tick sorting and searches. Initial synthetic path did not admit ambient walkers. The real crowd fixture passes two admissions, passenger spawn, earlier retirement, approach, departure, refresh and passenger retirement. 37 passed, 2 explicit asset skips and native strict passed. Live crowded rides and Eye clipping remain open.
+
 ## R772 Protect new manual slots from clock collisions and sync Unix save names (16 Dec 2026)
 
 Source creates a new hand slot from Date.now. Native F5 and pause Save now publish with no replacement even if another writer claims that timestamp during capture. Retry uses a new clock sample. Explicit target and auto writes retain replacement semantics. Unix syncs the recovery directory entry before retiring unreadable data and the final name after changes, including imports and exports. A failed final sync cannot drop the recovery. Windows retains write-through publication. Six storage and 51 host save tests pass, including pre/post-sync fault injection, a competing import, duplicate clock, retry, and explicit slot writes. Strict native passed. Actual Unix barriers and real linkless media remain unverified.

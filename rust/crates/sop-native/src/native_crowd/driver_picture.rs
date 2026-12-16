@@ -146,10 +146,7 @@ impl NativeCrowd {
     pub(in crate::native_crowd) fn advance_driver_pictures(&mut self, dt: f64) {
         for p in &mut self.driver_pictures {
             if let Some(seat) = &mut p.visual.seat
-                && self
-                    .held_ids
-                    .binary_search_by_key(&p.id.encoded(), |id| id.encoded())
-                    .is_err()
+                && self.held_generations[p.id.slot() as usize] != p.id.generation()
             {
                 seat.elapsed += dt;
                 if seat.elapsed >= seat.duration {

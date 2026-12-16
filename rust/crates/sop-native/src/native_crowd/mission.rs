@@ -475,7 +475,8 @@ impl NativeCrowd {
         let i = self.indices[id.slot() as usize] as usize;
         let actor = self.core.people().get(i).filter(|a| a.id() == id)
             .ok_or(NetworkError::Invalid("passenger motion identity"))?;
-        let pose = self.poses.get_mut(i).filter(|p| p.id == id)
+        let row = self.pose_indices[id.slot() as usize] as usize;
+        let pose = self.poses.get_mut(row).filter(|p| p.id == id)
             .ok_or(NetworkError::Invalid("passenger motion pose"))?;
         if !pose.held {
             pose.revision = actor.pose_revision();
