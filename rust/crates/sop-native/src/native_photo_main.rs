@@ -8,6 +8,50 @@ use std::path::{Path, PathBuf};
 use winit::{
     keyboard::KeyCode,
 };
+use sop_app::overhead_zoom::{Error as ZoomError,State as Zoom,Subject};
+
+// testkit.view0 reads camPos and height before lens shake. The picture's
+// actual terrain replaces camGround, never the independent orbit altitude.
+pub(super) fn initial_camera(zoom:&Zoom,epoch:u32,shown:sop_core::Camera)->Result<sop_core::Camera>{
+    if zoom.viewpoint(epoch).is_none(){return Ok(shown)}
+    Ok(zoom.scene_frame()?)
+}
+
+pub(super) struct Surface<'a> {
+    pub zoom:&'a mut Zoom,
+    pub epoch:u32,
+    pub photo:&'a mut native_photo::State,
+    pub missing:&'a mut Option<[f64;2]>,
+}
+impl Surface<'_> {
+    pub fn follow(&mut self,subject:Subject,[point,velocity]:[[f64;2];2],dt:f64,
+        floor:impl Fn(f64,f64)->Option<f64>,mapped:impl Fn([f64;2])->bool)->Result<(),ZoomError>{
+        let epoch=self.epoch;
+        *self.missing=None;
+        if !self.photo.returning(epoch) {
+            return self.zoom.advance_scene(epoch,subject,point,velocity,dt,floor);
+        }
+        let missing=std::cell::Cell::new(None);
+        let result=self.zoom.advance_scene(epoch,subject,point,velocity,dt,|x,y|{
+            floor(x,y).or_else(||{missing.set(Some([x,y]));None})
+        });
+        if let Some(p)=missing.get(){
+            // An absent resident is a streaming request. An authored hole
+            // cannot be loaded. Rejoin only at the actor's real support.
+            if mapped(p) {
+                *self.missing=Some(p);
+                return result;
+            }
+            let z=floor(point[0],point[1]).ok_or(ZoomError::Camera)?;
+            self.zoom.cut_centre(epoch,point,Some(z))?;
+        }else{result?;}
+        if let Some(([x,y],_))=self.zoom.viewpoint(epoch)
+            && (x-point[0]).hypot(y-point[1])<5. {
+            self.photo.end_return();
+        }
+        Ok(())
+    }
+}
 pub(super) fn next_view(view: View) -> View {
     match view {
         // main.ts KeyV and the Settings choice list use this same order.
@@ -171,7 +215,8 @@ impl App {
                 );
                 let mvp = self.mvp.as_ref().context("Photo world unavailable")?;
                 let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-                let c = self.camera.context("Photo camera unavailable")?;
+                let c = initial_camera(&self.overhead_zoom,self.scene_epoch,
+                    self.camera.context("Photo camera unavailable")?)?;
                 ensure!(
                     world.ready(c.target[0], -c.target[2])
                         && world.ground(c.target[0], -c.target[2]).is_finite(),
@@ -317,6 +362,40 @@ impl App {
 mod controller_tests {
     use super::*;
     use crate::native_first_person_settings::{ROWS, WIDTH};
+
+    #[test]
+    fn photo_returns_from_last_real_target_with_no_lens_shake_or_orbit_height() {
+        let mut zoom=Zoom::default();
+        let actor=[0.;2];
+        zoom.advance_scene(1,Subject::Foot,actor,actor,0.,|_,_|Some(10.)).unwrap();
+        let mut shaken=zoom.scene_frame().unwrap();
+        shaken.eye[0]+=0.4;
+        shaken.target[0]+=0.4;
+        let mut photo=native_photo::State::default();
+        photo.enter(1,initial_camera(&zoom,1,shaken).unwrap(),123.,false).unwrap();
+        assert_eq!(photo.wanted().unwrap().x,0.);
+        photo.drag(1,-640.,0.,false,640.).unwrap();
+        photo.orbit(1,20.,60.).unwrap();
+        let shot=photo.frame(1,|_,_|Some(30.)).unwrap().unwrap();
+        let [x,z,neg_y]=shot.target;
+        zoom.cut_centre(1,[x,-neg_y],Some(z)).unwrap();
+        photo.drag(1,-300.,0.,false,640.).unwrap();
+        assert!(photo.frame(1,|_,_|None).unwrap().is_none());
+        photo.close(1).unwrap();
+        let mut missing=None;
+        let mut s=Surface{zoom:&mut zoom,epoch:1,photo:&mut photo,missing:&mut missing};
+        let motion=[actor,actor];
+        assert!(s.follow(Subject::Foot,motion,0.05,|_,_|None,|_|true).is_err());
+        assert!((s.missing.unwrap()[0]-0.8*x).abs()<1e-10);
+        assert_eq!(s.zoom.viewpoint(1),Some(([x,-neg_y],100.)));
+        s.follow(Subject::Foot,motion,0.05,|_,_|Some(10.),|_|true).unwrap();
+        assert_eq!(*s.missing,None);
+        assert_eq!(s.zoom.view_ground(1),Some(27.));
+        assert!((s.zoom.viewpoint(1).unwrap().0[0]-0.8*x).abs()<1e-10);
+        s.follow(Subject::Foot,motion,0.05,|x,_|(x==0.).then_some(10.),|_|false).unwrap();
+        assert_eq!(s.zoom.viewpoint(1),Some((actor,100.)));
+        assert!(!s.photo.returning(1));
+    }
 
     #[test]
     fn street_surfaces_and_model_detail_follow_distinct_source_views() {

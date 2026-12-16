@@ -55,11 +55,11 @@ fn ride_preserves_zoom_spring_and_cuts_only_at_the_two_station_boundaries() {
     z.advance_scene(5,Subject::Metro(150.),[10.,15.],[12.,-8.],0.1,|_,_|Some(30.)).unwrap();
     assert_eq!(z.viewpoint(5),Some(([7.,8.2],132.)));
     assert_eq!(z.view_ground(5),Some(23.));
-    assert!(z.station_cut(6,[0.;2],None).is_err());
-    assert!(z.station_cut(5,[f64::NAN,1.],None).is_err());
-    z.station_cut(5,[2100.,400.],None).unwrap();
+    assert!(z.cut_centre(6,[0.;2],None).is_err());
+    assert!(z.cut_centre(5,[f64::NAN,1.],None).is_err());
+    z.cut_centre(5,[2100.,400.],None).unwrap();
     assert_eq!(z.view_ground(5),Some(23.));
-    z.station_cut(5,[2102.,399.],Some(50.)).unwrap();
+    z.cut_centre(5,[2102.,399.],Some(50.)).unwrap();
     z.advance_scene(5,Subject::Foot,[2102.,399.],[0.;2],0.,|_,_|Some(50.)).unwrap();
     assert_eq!(z.scene_frame().unwrap().eye,[2102.,182.,-399.+0.001]);
 }
@@ -181,7 +181,8 @@ impl State {
     }
     /// main.ts teleportTo cuts horizontally before the destination is ready,
     /// then snaps to real foot support. Both cuts preserve height easing.
-    pub fn station_cut(&mut self, epoch:u32, xy:[f64;2], ground:Option<f64>) -> Result<(),Error> {
+    /// Photo likewise overrides camPos and camGround but leaves height alone.
+    pub fn cut_centre(&mut self, epoch:u32, xy:[f64;2], ground:Option<f64>) -> Result<(),Error> {
         let z=ground.or_else(||self.view_ground(epoch)).ok_or(Error::Camera)?;
         if self.viewpoint(epoch).is_none() || !xy.into_iter().chain([z]).all(f64::is_finite) {
             return Err(Error::Camera);

@@ -735,7 +735,7 @@ impl State {
         }
         let arriving=self.phase==Some(Phase::Arriving);
         if arriving && let Some(w)=self.watch {
-            next.station_cut(self.epoch,w.xy,None)?;
+            next.cut_centre(self.epoch,w.xy,None)?;
         }
         let p=frame.picture;
         next.advance_scene(self.epoch,Subject::Metro(p.view_height()),[p.x,p.y],

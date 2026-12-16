@@ -120,12 +120,14 @@ struct Session {
 }
 pub struct State {
     session: Option<Session>,
+    returning: Option<u32>,
     rows: [String; 8],
 }
 impl Default for State {
     fn default() -> Self {
         Self {
             session: None,
+            returning: None,
             rows: std::array::from_fn(|_| String::with_capacity(96)),
         }
     }
@@ -298,6 +300,7 @@ impl State {
         {
             return Err(Error::Invalid);
         }
+        self.returning=None;
         self.session = Some(Session {
             epoch,
             rewind_seconds: now % 60.,
@@ -330,7 +333,9 @@ impl State {
         Ok(self.session(epoch)?.rewind_seconds)
     }
     pub fn close(&mut self, epoch: u32) -> Result<Restore, Error> {
-        let was = self.session(epoch)?.was;
+        let session=*self.session(epoch)?;
+        let was=session.was;
+        self.returning=session.picture.map(|_|epoch);
         self.session = None;
         Ok(was)
     }
@@ -338,7 +343,10 @@ impl State {
     /// a failed candidate must keep this owner intact instead of calling reset.
     pub fn reset_on_commit(&mut self) {
         self.session = None;
+        self.returning=None;
     }
+    pub(super) fn returning(&self,epoch:u32)->bool { self.returning==Some(epoch) }
+    pub(super) fn end_return(&mut self) {self.returning=None;}
     pub fn hide(&mut self, epoch: u32) -> Result<(), Error> {
         let s = self.session(epoch)?;
         s.hidden = !s.hidden;

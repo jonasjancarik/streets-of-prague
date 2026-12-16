@@ -9308,14 +9308,20 @@ impl App {
         let turning=self.options.heading_up && self.game.view==View::Overhead && !metro_watch
             && !self.player_air.active() && !self.photo.active();
         let driving_subject=if turning {Subject::CentredDrive} else {Subject::Drive};
+        if metro_watch || watching.is_some() || self.waiting_view.platform.is_some(){
+            self.photo.end_return();
+        }
+        let mapped=|p|self.streaming.as_ref().is_some_and(|s|s.coverage.at(p).is_some());
+        let mut surface=native_photo_main::Surface{zoom:&mut self.overhead_zoom,epoch:self.scene_epoch,
+            photo:&mut self.photo,missing:&mut self.waiting_view.missing};
         let overhead = if self.metro_trip.trip.is_some() {
             Ok(())
         } else if let Some((_, air)) = self.player_air.current() {
             let [x,y]=air.point;
             if let Some(h) = native_overhead_zoom::flight_height(&world,x,y) {
                 let subject=Subject::Helicopter{speed:air.speed(),above_ground:air.z-h};
-                self.overhead_zoom.advance_scene(self.scene_epoch,subject,air.point,air.velocity,camera_dt,
-                    |x,y|native_overhead_zoom::flight_height(&world,x,y))
+                surface.follow(subject,[air.point,air.velocity],camera_dt,
+                    |x,y|native_overhead_zoom::flight_height(&world,x,y),mapped)
             } else { Err(native_overhead_zoom::Error::Camera) }
         } else {
             let w=&self.game.walker;
@@ -9347,7 +9353,7 @@ impl App {
                 let follow=native_waiting_view::Follow{subject,point,velocity,target:watching};
                 self.waiting_view.step(&mut self.overhead_zoom,self.scene_epoch,follow,camera_dt,&world,floor)
             }else{
-                self.overhead_zoom.advance_scene(self.scene_epoch,subject,point,velocity,camera_dt,floor)
+                surface.follow(subject,[point,velocity],camera_dt,floor,mapped)
             }
         };
         self.overhead_zoom_error=overhead.err();
@@ -9357,7 +9363,14 @@ impl App {
         }
         if self.photo.active() {
             match self.photo.frame(self.scene_epoch, |x,y|world.ready(x,y).then(||world.ground(x,y))) {
-                Ok(Some(camera))=>self.camera=Some(camera),
+                Ok(Some(camera))=>{
+                    if self.overhead_zoom.viewpoint(self.scene_epoch).is_some()
+                        && let Err(error)=self.overhead_zoom.cut_centre(self.scene_epoch,
+                            [camera.target[0],-camera.target[2]],Some(camera.target[1])) {
+                        self.overhead_zoom_error=Some(error);self.camera=previous_camera;return;
+                    }
+                    self.camera=Some(camera);
+                },
                 Ok(None)=>{self.camera=previous_camera;},
                 Err(error)=>{self.photo_error=Some(error.to_string());self.camera=previous_camera;return;},
             }

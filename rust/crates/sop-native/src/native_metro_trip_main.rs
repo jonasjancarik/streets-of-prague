@@ -316,7 +316,7 @@ impl App {
                     if self.overhead_zoom.viewpoint(self.scene_epoch).is_some() {
                         let w=&self.game.walker;
                         let z=self.game.walker_support.view(&world).height(w.x,w.y);
-                        self.overhead_zoom.station_cut(self.scene_epoch,[w.x,w.y],Some(z))?;
+                        self.overhead_zoom.cut_centre(self.scene_epoch,[w.x,w.y],Some(z))?;
                     }
                     self.street.clear();
                     if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}

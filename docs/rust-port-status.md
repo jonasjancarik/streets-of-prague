@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R760 Pan back from the last rendered Photo target (16 Dec 2026)
+
+Source testkit.view0 starts before horizontal shake. main.ts carries free camPos and camGround into the next overhead follow. Native now enters from the accepted spring and returns from the last rendered target even if a newer drag is awaiting terrain. Orbit height stays independent. A missing mapped sample uses the existing camera tile request and preserves the previous picture. A coverage hole cuts the camera to real actor support instead of waiting for a nonexistent tile. One shared test and 16 native checks passed, including incomplete pans, zoom, both Praha metro directions and platform return. Native strict passed. Live long pans, coverage edges, camera easing during Photo pause and export review remain open.
+
 ## R759 Keep overhead zoom and ground easing through metro rides (16 Dec 2026)
 
 Source main.ts carries one camera through Metro.view and cuts position twice in teleportTo. Native reset height at both ends and lost heading decay with the entrance unloaded. Both host paths now follow train velocity with 0.25 s lead, share the live height and ground springs, compass and presentation shake, cut horizontally at arrival and resample actual walker support on completion. No ride timing, fare or movement changes. The shared spring test and eight focused native checks passed, including actual Praha network trips Malostranská–Staroměstská both ways with frozen frames and rejected invalid dt. Live zoom, skip and recovery still need integrated review.
