@@ -442,6 +442,11 @@ impl Reader {
                     // Do not read the running meter or the fast-forward multiplier.
                     let mut status = row(1).split("   ");
                     add(status.next().unwrap_or(""));
+                    let choose = status.next().unwrap_or("");
+                    // Fixed slots keep the destination cursor independent of
+                    // loading, blocked streets, and changing control devices.
+                    add(row(0).split("   ").nth(5).unwrap_or(""));
+                    add(status.next().filter(|s| !s.contains('×')).unwrap_or(""));
                     let mut choices = [""; 10];
                     for (i, line) in rows.iter().skip(2).enumerate() {
                         let split = line
@@ -455,7 +460,7 @@ impl Reader {
                     } else {
                         // Before the first arrow key, the keyboard and touch
                         // menus have no cursor. Read the actual numbered order.
-                        add(status.next().unwrap_or(""));
+                        add(choose);
                         for choice in choices {
                             add(choice);
                         }
@@ -838,6 +843,25 @@ mod tests {
             Some("Jarka Díky Enter")
         );
     }
+    #[test]
+    fn riding_announces_exit_and_blocked_streets_once_without_reading_the_meter() {
+        let mut reader = Reader::default();
+        let mut rows = vec![String::new(); 7];
+        rows[0] = "TAXI   150 Kč   Hopla   20 KM/H   Meter 25 Kč   X Get out".into();
+        rows[1] = "Where to?   D-PAD  A   Loading streets".into();
+        rows[2] = ">    Anděl".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Where to?. X Get out. Loading streets. Anděl"));
+        rows[0] = "TAXI   150 Kč   Hopla   7 KM/H   Meter 29 Kč   X Get out".into();
+        assert!(reader.update(Panel::Taxi, false, &rows).is_none());
+        rows[1] = "Where to?   D-PAD  A   Stuck in traffic".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Stuck in traffic"));
+        rows[1] = "Where to?   D-PAD  A   4× speed".into();
+        assert!(reader.update(Panel::Taxi, false, &rows).is_none());
+        rows[0] = "TAXI   150 Kč   Hopla   5 KM/H   Taxametr 29 Kč   E Vystoupit".into();
+        rows[1] = "Kam?   1-0  UP/DOWN  SPACE   Kolona".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Kam?. E Vystoupit. Kolona"));
+    }
+
     #[test]
     fn taxi_status_preserves_wait_board_and_cancel_without_clock_chatter() {
         let mut reader = Reader::default();

@@ -63,6 +63,63 @@ pub(super) struct Frame<'a> {
     pub title: &'a str,
     pub action: &'a str,
     pub offer: Option<(u64, &'a [String])>,
+    pub job: Option<(u64, [&'a str; 8])>,
+}
+
+impl<'a> Frame<'a> {
+    /// Street and passenger cards omit blank rows. Cab cards retain all
+    /// eight. Read the actual device labels, using the HUD only for slots.
+    pub fn running_job(&mut self, id: u64, shown: &'a [String], occupied: [bool; 8]) {
+        let mut rows = [""; 8];
+        let mut submitted = shown.iter();
+        for (row, present) in rows.iter_mut().zip(occupied) {
+            if shown.len() == 8 || present {
+                let Some(line) = submitted.next() else { return };
+                if present == line.is_empty() { return; }
+                *row = line.as_str();
+            }
+        }
+        if submitted.next().is_some() || rows[0].is_empty() || rows[7].is_empty() { return; }
+        if !rows[6].is_empty() { self.action = rows[6]; }
+        self.job = Some((id, rows));
+    }
+}
+
+#[derive(Default)]
+struct SpokenJob {
+    id: Option<u64>,
+    previous: [String; 6],
+}
+impl SpokenJob {
+    fn update(&mut self, job: Option<(u64, [&str; 8])>, mut speak: impl FnMut(&str)) {
+        let Some((id, rows)) = job else { self.id = None; return };
+        let fresh = self.id.replace(id) != Some(id);
+        // The metadata row carries continuously changing time and distance.
+        // Announce a return warning with its initial seconds, then only on
+        // re-entry. A parcel exchange already owns the live action channel.
+        let mut message = String::new();
+        if fresh || self.previous[..4] != rows[..4] {
+            for (old, line) in self.previous[..4].iter_mut().zip(&rows[..4]) {
+                old.clear();
+                old.push_str(line);
+                if !line.is_empty() {
+                    if !message.is_empty() { message.push(' '); }
+                    message.push_str(line);
+                }
+            }
+        }
+        let warning = rows[5].split_once(':').map_or(rows[5], |v| v.0);
+        for (i, key, line) in [(4, warning, rows[5]), (5, rows[7], rows[7])] {
+            if fresh || self.previous[i] != key {
+                key.clone_into(&mut self.previous[i]);
+                if !line.is_empty() {
+                    if !message.is_empty() { message.push_str(". "); }
+                    message.push_str(line);
+                }
+            }
+        }
+        if !message.is_empty() { speak(&message); }
+    }
 }
 
 #[derive(Default)]
@@ -76,6 +133,7 @@ pub(super) struct Status {
     title: String,
     action: String,
     offer: Option<u64>,
+    job: SpokenJob,
 }
 impl Status {
     pub(super) fn update(
@@ -139,6 +197,7 @@ impl Status {
             self.radio_owner = None;
         }
         self.directions.update(frame.directions, |line| announce("sop.directions", line));
+        self.job.update(frame.job, |line| announce("sop.job", line));
         // Each reroll is a fresh offer even if the route repeats. Changing
         // seconds on the same offer must never restart the reading.
         let id = frame.offer.map(|(id, _)| id);
@@ -154,6 +213,40 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cab_and_compact_jobs_keep_objectives_warnings_and_actual_device_prompts() {
+        let mut state = SpokenJob::default();
+        let read = |state: &mut SpokenJob, id, lines: &[String], mask| {
+            let mut frame=Frame{epoch:1,lang:Lang::Cs,money:0.,stars:0,title:"",action:"",
+                offer:None,job:None,directions:None,radio:None};
+            frame.running_job(id, lines, mask);
+            let mut heard = Vec::new();
+            state.update(frame.job, |s| heard.push(s.to_owned()));
+            (heard, frame.action.to_owned())
+        };
+        let mut rows = ["Směna v tramvaji", "Zastav na zastávce Újezd", "a otevři dveře (2 z 5)",
+            "", "2:03 - 123 m - 300 Kč", "", "", "DPAD>  vzdát to"].map(str::to_owned);
+        let mask = std::array::from_fn(|i| !rows[i].is_empty());
+        assert_eq!(read(&mut state, 4, &rows, mask).0,
+            ["Směna v tramvaji Zastav na zastávce Újezd a otevři dveře (2 z 5). DPAD>  vzdát to"]);
+        rows[4] = "2:02 - 109 m - 300 Kč".into();
+        let mut compact: Vec<_> = rows.into_iter().filter(|s| !s.is_empty()).collect();
+        assert!(read(&mut state, 4, &compact, mask).0.is_empty());
+        compact[1] = "Počkej, až všichni nastoupí".into();
+        compact[2] = "a vystoupí (2 z 5)".into();
+        assert_eq!(read(&mut state, 4, &compact, mask).0, ["Směna v tramvaji Počkej, až všichni nastoupí a vystoupí (2 z 5)"]);
+        compact[4] = "DPAD>  znovu a je po práci".into();
+        assert_eq!(read(&mut state, 4, &compact, mask).0, [compact[4].as_str()]);
+        let mut parcel = ["Courier", "Collect parcel", "210 Kč", "Get back in: 18 s", "X  Take parcel", "J  give up"].map(str::to_owned);
+        let mask = [true,true,false,false,true,true,true,true];
+        let (heard, action) = read(&mut state, 5, &parcel, mask);
+        assert_eq!(heard, ["Courier Collect parcel. Get back in: 18 s. J  give up"]);
+        assert_eq!(action, "X  Take parcel");
+        parcel[3] = "Get back in: 17 s".into();
+        assert!(read(&mut state, 5, &parcel, mask).0.is_empty());
+        assert_eq!(read(&mut state, 5, &parcel[..5], mask), (vec![], String::new()));
+        assert_eq!(read(&mut state, 5, &parcel, mask).0.len(), 1);
+    }
     #[test]
     fn spoken_turns_ignore_distance_churn_but_keep_same_street_turns_and_returns() {
         let mut state = SpokenDirections::default();
@@ -183,7 +276,7 @@ mod tests {
     fn radio_uses_presented_label_and_full_car_identity() {
         let mut status=Status::default();
         let mut heard=Vec::new();
-        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",offer:None,directions:None,radio},
+        let mut send=|lang,radio|status.update(Frame{epoch:1,lang,money:0.,stars:0,title:"",action:"",offer:None,job:None,directions:None,radio},
             |id,line|if id=="sop.radio"{heard.push(line.to_owned())});
         send(Lang::En,Some((4,"[<][>][RADIO] [Jazz LOADING]   R NEXT")));
         send(Lang::En,Some((4,"[<][>][RADIO] [Jazz]   SHIFT R PREV")));
@@ -212,6 +305,7 @@ mod tests {
             title: "Smíchov",
             action: "X GET IN",
             offer: Some((13, &card)),
+            job: None,
         };
         let mut lines = Vec::new();
         let mut send = |frame: &Frame<'_>, out: &mut Vec<String>| {

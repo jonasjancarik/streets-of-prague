@@ -9877,7 +9877,7 @@ impl App {
         let mut live=(listening && !self.game.paused && !self.photo.active()
             && !self.start.screen.is_open()).then(||native_live_status::Frame {
                 epoch:self.scene_epoch,lang:self.pause_menu.status().language,money:progress_hud.rounded_money,
-                stars:0,radio:None,directions:None,title:district_title.as_ref().map_or("",|t|t.text()),action:"",offer:None,
+                stars:0,radio:None,directions:None,title:district_title.as_ref().map_or("",|t|t.text()),action:"",offer:None,job:None,
             });
         if !self.game.paused && !self.photo.active() {
             let tank=(g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&g.car))
@@ -10426,18 +10426,11 @@ impl App {
                 !self.progress.health.dead() && self.recovery.pending.is_none()
                     && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
             }) {
-                #[cfg(windows)]
-                let offered=runtime.snapshot().state==sop_core::taxi_mission::State::Offer;
                 let card=match runtime.rows() {
                     Ok(card)=>self.pad_hints.job(card,self.pad.using_pad()),
                     Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
                 };
                 if let Some(tone)=job_tone {gpu.renderer.stage_job_tone(tone,card,true,rows.len());}
-                #[cfg(windows)]
-                if let Some(frame)=&mut live && phase==Phase::Active {
-                    if handoff {frame.action=&card[6];}
-                    if offered && let Some((id,_))=card_id {frame.offer=Some((id,card));}
-                }
                 // The live handoff outranks street offers. Both compact and
                 // full running cards keep the give-up footer below row six.
                 let parcel = handoff && phase == Phase::Active && actor == Actor::Foot;
@@ -10481,6 +10474,18 @@ impl App {
         #[cfg(windows)]
         if listening {
             if let Some(mut frame)=live {
+                if let Some(job)=job_card
+                    && let Some(runtime)=self.missions.as_ref()
+                    && let Some(layout)=gpu.renderer.hud_layout()
+                    && let Some((id,shown))=job.spoken(gpu.renderer.hud_lines().unwrap_or_default(),layout.revision)
+                {
+                    use sop_core::taxi_mission::State;
+                    match runtime.snapshot().state {
+                        State::Offer => frame.offer=Some((id,shown)),
+                        State::On => frame.running_job(id,shown,runtime.occupied_job_rows()),
+                        State::Idle => {}
+                    }
+                }
                 frame.radio=street.and_then(|s|s.published_radio(gpu.renderer.hud_lines()?));
                 if let Some(s)=street && let Some(lines)=gpu.renderer.hud_lines() {
                     frame.directions=s.published_directions(lines,self.satnav.spoken_turn());

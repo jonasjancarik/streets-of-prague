@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R769 Announce published job objectives and taxi ride changes on Windows (16 Dec 2026)
+
+Windows UI Automation now follows actual full and compact mission cards across street, cab and passenger layouts. Offers use the submitted device labels. Active objectives, door phases, give-up confirmation, return warnings and handoffs track changed content without reading each elapsed second or metre. Taxi exit, loading and queue messages remain distinct from the meter and speed. Native strict and 47 focused tests passed. Real reader output, mission completion and dispatch remain open.
+
 ## R768 Separate desktop paste, AltGr text and camera shortcuts (16 Dec 2026)
 
 Desktop search now uses the current window modifiers even when held across map entry. Ctrl+Alt text no longer requests clipboard contents. Ctrl, Alt or Super with V cannot switch the camera from the keyboard. Shift+V, unmodified V, pointer and controller routing remain independent. Native and shared strict checks plus 32 desktop, search, gamepad and satnav tests passed. Real keyboard layouts remain to check.

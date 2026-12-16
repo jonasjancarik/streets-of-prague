@@ -48,6 +48,14 @@ pub(super) struct JobCard {
     revision:u64,
 }
 impl JobCard {
+    #[cfg(windows)]
+    pub fn spoken(self, visible: &[String], revision: u64) -> Option<(u64, &[String])> {
+        // A one-line street shortcut is not a running job or an offer.
+        if self.revision != revision || !(2..=native_mission_hud::ROWS).contains(&self.count) {
+            return None;
+        }
+        Some((self.id.0, visible.get(self.first..self.first.checked_add(self.count)?)?))
+    }
     // Source keeps missions.card() alive independently of ride.render().
     // Keep the entire transit suffix intact so each existing fare, timetable
     // and destination witness is still relative to its published first row.
@@ -1396,6 +1404,12 @@ mod tests {
                             let mut visible=vec!["J  give up".to_string();heading+count];
                             visible.extend_from_slice(&rows);
                             let job=JobCard::from_rows(&visible,count,&rows,Some((5,false)),7).unwrap();
+                            #[cfg(windows)]
+                            {
+                                assert_eq!(job.spoken(&visible,7),Some((5,&visible[heading..heading+count])));
+                                assert!(job.spoken(&visible,8).is_none());
+                                assert!(job.spoken(&visible[..heading+count-1],7).is_none());
+                            }
                             let fare=Card::from_rows(&visible,&rows,seat,false,7).unwrap();
                             let last=heading+count-1;
                             assert_eq!(job.hit(last,0,&visible[last]).unwrap().key,KeyCode::KeyJ);

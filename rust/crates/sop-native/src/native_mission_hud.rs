@@ -177,6 +177,10 @@ impl State {
     pub fn rebuilds(&self) -> u64 {
         self.rebuilds
     }
+    #[cfg(windows)]
+    pub fn occupied_rows(&self) -> [bool; ROWS] {
+        std::array::from_fn(|i| !self.rows[i].is_empty())
+    }
     pub fn rows<K>(&mut self, input: Input<'_, K>) -> Result<&[String; ROWS], Error> {
         let key = Cache::new(input)?;
         if self.key != Some(key) {

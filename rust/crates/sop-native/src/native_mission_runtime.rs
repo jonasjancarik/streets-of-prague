@@ -536,6 +536,10 @@ impl NativeMissionRuntime {
             _ => None,
         }
     }
+    #[cfg(windows)]
+    pub fn occupied_job_rows(&self) -> [bool; hud::ROWS] {
+        self.hud.occupied_rows()
+    }
     pub fn pointer_card(&self) -> Option<(u64,bool)> {
         let s=self.snapshot();
         let available=s.state!=State::Idle || (s.note_left<=0. && self.view.is_some_and(|v|!v.busy));
