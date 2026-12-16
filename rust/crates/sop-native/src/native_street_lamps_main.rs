@@ -59,7 +59,12 @@ impl Environment for Env<'_> {
         Ok(foot)
     }
     fn terrain(&self, p: [f64; 2]) -> Option<f64> {
-        self.world(p)?.lamp_terrain(p[0], p[1])
+        if let Some(cache) = self.stream {
+            cache.residents().filter_map(|r| r.payload.as_ref())
+                .find_map(|tile| tile.world.lamp_terrain(p[0], p[1]))
+        } else {
+            self.world.lamp_terrain(p[0], p[1])
+        }
     }
     fn deck(&self, p: [f64; 2]) -> Result<Option<f64>> {
         self.world(p)
@@ -656,7 +661,13 @@ impl App {
         self.gather_car_shades()?;
         let source=self.street_lamp_source.as_ref().context("accepted lamp model owner")?;
         let lights=&mut self.street_lamps.vehicles;
-        lights.finish(on,street,self.street_lamps.pools.len(),self.street_lamps.glows.len())?;
+        let env = Env {
+            world: &self.mvp.as_ref().context("headlight terrain owner absent")?.world,
+            stream: self.streaming.as_ref().map(|s| &s.cache),
+            navigation: None,
+        };
+        lights.finish_at(on, street, self.street_lamps.pools.len(), self.street_lamps.glows.len(),
+            |_, point| env.terrain(point))?;
         self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
         self.update_tram_lights()

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R720 Sample the road layer independently at each vehicle lamp (16 Dec 2026)
+
+Source lamps.ts compares carZ to terrain at each pool origin. Native now samples the actual front or surviving offset optic and each rear separately before packing. Missing or invalid ground withdraws that body's partial pools and owner indices, marks it pending and permits a complete retry. Body supports, shadow identities and physical state are unchanged.
+
+15 vehicle and tram lighting tests and strict native check passed, including mixed decks, strict four-metre boundary, damaged lamps and retry. Bridge views await integration. No attribution of the parked-car band. Source also projects service roof lights onto the scene, an outstanding path distinct from the visible LEDs.
+
 ## R719 Reuse prepaid terrain during the first Auto quality expansion (16 Dec 2026)
 
 R717 Auto rebuilt 50_58 for 492 ms at 41.33 s after producing the same size packet at 4.06 s. 49_57 had no successful earlier output. High under Auto can now retain up to one worker's worth of already charged neighbours from 8 to 45 seconds after handoff. No new speculative dispatch. Pressure, target changes, roof changes, reload and expiry retire loans. Other choices keep the 8 s window.

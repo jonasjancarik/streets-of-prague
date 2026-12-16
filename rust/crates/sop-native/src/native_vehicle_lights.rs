@@ -358,12 +358,17 @@ impl State {
         }
         out
     }
-    pub fn finish(
+    #[cfg(test)]
+    fn finish(&mut self, on: f64, street: bool, pools: usize, glows: usize) -> Result<()> {
+        self.finish_at(on, street, pools, glows, |body, _| Some(body.below))
+    }
+    pub fn finish_at(
         &mut self,
         on: f64,
         street: bool,
         static_pools: usize,
         static_glows: usize,
+        mut terrain: impl FnMut(&Body, [f64; 2]) -> Option<f64>,
     ) -> Result<()> {
         ensure!(
             on.is_finite()
@@ -408,7 +413,10 @@ impl State {
             let across = m.map_or(w - 0.3, |m| m.across);
             let origin = m.map_or(l, |m| m.forward);
             let forward = m.map_or(l - 0.05, |m| m.forward);
-            let high = b.ground - b.below > 4.;
+            let start = self.pools.len();
+            let high_before = self.status.high;
+            let clipped_before = self.status.clipped_pools;
+            let mut missing = false;
             let brake = if b.braking { 2.4 } else { 1. };
             let heads = b.broken & 3;
             let mut add = |p: [f64; 2],
@@ -422,6 +430,13 @@ impl State {
                     self.status.clipped_pools += 1;
                     return;
                 }
+                // lamps.ts add(): DECK compares carZ with terrain at this
+                // exact bumper or offset surviving optic, before f32 packing.
+                let Some(below) = terrain(b, p).filter(|z| z.is_finite()) else {
+                    missing = true;
+                    return;
+                };
+                let high = b.ground - below > 4.;
                 self.pools.push(Pool {
                     at: [
                         p[0] as f32,
@@ -477,6 +492,17 @@ impl State {
                         0.75,
                     )
                 }
+            }
+            if missing {
+                // A neighbour may be streaming across a tile seam. Keep
+                // the body for shadows, but never publish half its optics.
+                self.pools.truncate(start);
+                self.pool_owners.truncate(start);
+                self.status.high = high_before;
+                self.status.clipped_pools = clipped_before;
+                self.status.active -= 1;
+                self.status.pending += 1;
+                continue;
             }
             for (along, c, size, left) in [
                 (forward, head, m.map_or(0.9, |m| m.glow), 1u8),
@@ -717,6 +743,54 @@ mod tests {
         for i in 0..s.pools.len(){assert_eq!(s.pool_owner(i).unwrap(),Key::City(second));}
         assert_eq!(s.ids.len(),1);assert_eq!(s.ids.capacity(),capacity);assert_eq!(s.status.cpu_bytes,bytes);
     }
+    #[test]
+    fn deck_is_sampled_at_each_lamp_and_a_missing_tail_retries_atomically() {
+        let (mut c, m) = source();
+        let mut s = State::new(true).unwrap();
+        let optics = m.unwrap();
+        for mask in [0, 1, 2, 3, 4, 8, 15] {
+            c.restore_dents(sop_core::damage::DentState::from_saved(None, mask, false).unwrap()).unwrap();
+            let b = body(&c, m, Mode::Driven, false);
+            let mut origins = Vec::new();
+            s.begin();
+            s.push(b).unwrap();
+            s.finish_at(1., false, 0, 0, |_, p| {
+                origins.push(p);
+                Some(if p[1] > 20. { 7.999 } else { 8. })
+            }).unwrap();
+            let mut expected = Vec::new();
+            let heads = mask & 3;
+            if heads != 3 {
+                let side = match heads { 1 => -optics.across, 2 => optics.across, _ => 0. };
+                expected.push([10. + optics.forward, 20. + side]);
+            }
+            for (bit, side) in [(8, -1.), (4, 1.)] {
+                if mask & bit == 0 {
+                    expected.push([10. - b.length / 2., 20. + side * (b.width / 2. - 0.3)]);
+                }
+            }
+            assert_eq!(origins, expected);
+            assert_eq!(s.pools.len(), expected.len());
+            assert_eq!(s.status.high, expected.iter().filter(|p| p[1] > 20.).count());
+            for (i, p) in expected.iter().enumerate() {
+                assert_eq!(s.pools[i].at[3], if p[1] > 20. { 3. } else { 1. });
+                assert_eq!(s.pool_owner(i).unwrap(), Key::Original);
+            }
+        }
+        let (c, m) = source();
+        for missing in [None, Some(f64::NAN), Some(5.)] {
+            s.begin();
+            s.push(body(&c, m, Mode::Driven, false)).unwrap();
+            s.finish_at(1., false, 0, 0, |_, p| if p[1] > 20. { missing } else { Some(5.) }).unwrap();
+            if missing.is_some_and(f64::is_finite) {
+                assert_eq!((s.status.high, s.status.pending, s.glows.len()), (3, 0, 4));
+            } else {
+                assert_eq!((s.status.high, s.status.pending, s.status.active), (0, 1, 0));
+                assert!(s.pools.is_empty() && s.pool_owners.is_empty() && s.glows.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn source_broken_sides_braking_and_real_mount_projection() {
         let (mut c, m) = source();
