@@ -212,6 +212,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
         )
         .unwrap();
     let original = traffic.cycle_poses()[0];
+    assert!(original.wheels.is_none(), "logical route traffic has no physical wheel sample");
     assert_eq!(original.kind,if kind=="moto"{sop_core::two_wheel::Kind::Moto}else{sop_core::two_wheel::Kind::Bike});
     let id = original.id;
     assert_eq!(original.rider.unwrap().seed, None);
@@ -284,11 +285,19 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             contact:sop_core::driving::body_contact::Contact{hit:6.,point:[car.x,car.y],normal:[1.,0.],impulse:true},impulse:[900.,0.],incoming_velocity:[6.,0.],other_velocity:[0.;2]});
         if mode>0 {
             let v=traffic.vehicle_mut(id).unwrap();
-            v.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:2,owner:7,sequence:1,linear_velocity:[v.car.vx,v.car.vy,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true,true,false,false],suspension_length:[0.1,0.1,0.,0.],up:1.,sleeping:false});
+            v.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:2,owner:7,sequence:1,linear_velocity:[v.car.vx,v.car.vy,0.],angular_velocity:[0.;3],wheel_rotation:[1.25,0.625,0.,0.],wheel_steering:[0.12,0.,0.,0.],wheel_contact:[true,true,false,false],suspension_length:[0.1,0.1,0.,0.],up:1.,sleeping:false});
             records[0].as_mut().unwrap().response=native_motion::ExternalResponse::AlreadySolved;
             if mode==2 {let c=records[0].as_mut().unwrap();std::mem::swap(&mut c.source,&mut c.other);c.contact.normal=[-1.,0.];c.other_velocity=[6.,0.];}
             if mode==3 {v.car.publish_external_cycle(0.,false,Some(sop_core::two_wheel::Fall::Over)).unwrap();records[0]=None;}
+            let travel=[v.car.travel[0],v.car.travel[1]];
             traffic.install_r2_movers(7,1,[id]).unwrap();
+            traffic.refresh_poses(&world).unwrap();
+            let pose=traffic.cycle_poses()[0];
+            assert_eq!(pose.id,id);
+            let wheels=pose.wheels.expect("physical wheel sample before release");
+            assert_eq!(wheels.rotation,[1.25,0.625]);
+            assert_eq!(wheels.steering,[0.12,0.]);
+            assert_eq!(wheels.travel,travel);
         }
         motion.queue_external_contacts(7,1,&records).unwrap();
         if mode==3 {motion.queue_external_falls(7,1,std::iter::once((id,[0.,0.]))).unwrap();}

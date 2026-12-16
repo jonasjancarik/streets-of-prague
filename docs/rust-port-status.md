@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R744 Publish physical wheel motion for mounted traffic bikes and motos (16 Dec 2026)
+
+The traffic picture dropped both wheel samples even when R2 owned the rider. At the R717 Lidická endpoint 3 of 4 High traffic cycles and 4 of 6 Auto cycles matched physical readbacks by slot and generation, all with missing wheel pictures. Traffic now consumes the same external rotation, steering and suspension as loose and controlled bikes. Logical distant traffic keeps its unsplit wheels.
+
+77 native cycle checks passed, including both solved pair orders, falls and the logical-to-physical picture boundary on bike and moto. Native strict passed. Verify matching production wheel packets, costs and live views.
+
 ## R743 Resolve competing touch offers through the live walking seat (16 Dec 2026)
 
 The foot prompt uses the shared pedestrian predicate including taxi passengers. Arrest and pending aircraft transitions suppress street offers. In touch mode a bus door outranks a waiting taxi, and a nearby aircraft or pedal boat keeps Enter over a ferry or cabin. Parcel exchange still wins. The tally follows the Source touch stylesheet.

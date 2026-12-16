@@ -1269,7 +1269,8 @@ impl NativeTraffic {
             if rows.len()==1024||rows.len()==rows.capacity(){return Err(NetworkError::Limit("whole city cycle snapshot bank"));}
             let (id,color,transform)=self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i)).copied().flatten().ok_or(NetworkError::Invalid("actual cycle published pose"))?;
             if id!=v.id(){return Err(NetworkError::Invalid("actual cycle snapshot generation"));}
-            rows.push(CyclePose{wheels:None,id,kind,courier:c.courier,paint:[color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
+            // A traffic rider can already be in the R2 scene before becoming loose.
+            rows.push(CyclePose{wheels:c.external_cycle_wheels(),id,kind,courier:c.courier,paint:[color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                 x:c.x,y:c.y,h:c.h,height:v.support.height.ok_or(NetworkError::Invalid("actual cycle support height"))?,level:v.support.level,
                 vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:false,braking:c.braking,transform,ride:c.cycle_animation(),rider:c.cycle_rider()});
         }Ok(())
