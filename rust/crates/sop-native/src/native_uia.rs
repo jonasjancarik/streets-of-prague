@@ -79,8 +79,100 @@ unsafe extern "system" fn messages(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    centre: [f64; 2],
+    height: f64,
+    me: Option<[f64; 2]>,
+    owner: u64,
+    cs: bool,
+    ready: bool,
+}
+#[derive(Default)]
+struct MapCue {
+    pending: Option<(View, Instant)>,
+    text: String,
+    settled: bool,
+}
+impl MapCue {
+    // Don't walk the poster's label paths or interrupt speech for every drag
+    // pixel. Read the actual centre once after a pan, zoom or sheet arrival.
+    fn update(
+        &mut self,
+        view: Option<View>,
+        now: Instant,
+        name: impl FnOnce() -> Option<Box<str>>,
+    ) -> &str {
+        use std::fmt::Write;
+        let Some(v) = view else {
+            self.pending = None;
+            self.text.clear();
+            return "";
+        };
+        if !self.pending.is_some_and(|(key, _)| key == v) {
+            self.pending = Some((v, now));
+            self.settled = false;
+            return "";
+        }
+        let (_, since) = self.pending.unwrap();
+        if self.settled {
+            return &self.text;
+        }
+        if now.duration_since(since) < Duration::from_millis(220) {
+            return "";
+        }
+        self.settled = true;
+        self.text.clear();
+        let t = |en, cz| if v.cs { cz } else { en };
+        if let Some(label) = name() {
+            self.text.push_str(t("Centre near ", "Střed poblíž "));
+            self.text.extend(label.chars().take(128));
+            self.text.push_str(". ");
+        }
+        if let Some([x, y]) = v.me {
+            let dx = (v.centre[0] - x).round();
+            let dy = (v.centre[1] - y).round();
+            if dx == 0. && dy == 0. {
+                self.text
+                    .push_str(t("Centred on you. ", "Střed na tvé poloze. "));
+            } else {
+                for (d, dir) in [
+                    (
+                        dx,
+                        if dx > 0. {
+                            t("east", "na východ")
+                        } else {
+                            t("west", "na západ")
+                        },
+                    ),
+                    (
+                        dy,
+                        if dy > 0. {
+                            t("north", "na sever")
+                        } else {
+                            t("south", "na jih")
+                        },
+                    ),
+                ] {
+                    if d != 0. {
+                        let _ = write!(self.text, "{:.0} m {dir}. ", d.abs());
+                    }
+                }
+            }
+        }
+        let _ = write!(
+            self.text,
+            "{} {:.0} m",
+            t("Map height", "Výška mapy"),
+            v.height
+        );
+        &self.text
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Live {
+    cue: MapCue,
     link: Option<Link>,
     last_check: Option<Instant>,
     listening: bool,
@@ -145,6 +237,48 @@ impl Live {
         let Some(link) = &self.link else { return };
         self.status.update(frame, |id, line| notify(link, id, line));
     }
+    pub(super) fn map(
+        &mut self,
+        start: bool,
+        rows: &[String],
+        map: &crate::native_navigation_map::State,
+        renderer: &sop_render::Renderer,
+        lang: sop_app::persistence::preferences::Lang,
+    ) {
+        let Some(link) = &self.link else { return };
+        let pair = renderer
+            .navigation_map_status()
+            .and_then(|s| map.spoken_view(s, start));
+        let key = pair.map(|(f, ready)| View {
+            centre: f.centre,
+            height: f.half_height * 2.,
+            me: (!start).then_some(f.me),
+            owner: f.owner,
+            ready,
+            cs: lang == sop_app::persistence::preferences::Lang::Cs,
+        });
+        let centre = self.cue.update(key, Instant::now(), || {
+            let (f, ready) = pair?;
+            if !ready && !start {
+                return None;
+            }
+            map.spoken_name(f, lang, ready)
+        });
+        if let Some(line) = self.reader.map(start, rows, centre) {
+            notify(link, "sop.panel", line);
+        }
+    }
+    pub(super) fn photo(&mut self, photo: &crate::native_photo::State, rows: &[String]) {
+        if !photo.owns_rows(rows) {
+            self.reader.reset();
+            return;
+        }
+        if let Some(link) = &self.link
+            && let Some(line) = self.reader.photo(rows)
+        {
+            notify(link, "sop.panel", line);
+        }
+    }
     pub(super) fn transit(
         &mut self,
         metro: &crate::native_metro_trip::State,
@@ -197,6 +331,45 @@ fn notify(link: &Link, id: &str, line: &str) {
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+    #[test]
+    fn poster_names_only_after_settling_and_only_once() {
+        let mut cue = MapCue::default();
+        let a = View {
+            owner: 1,
+            centre: [5., 3.],
+            height: 500.,
+            me: Some([10., -7.]),
+            cs: false,
+            ready: true,
+        };
+        let b = View {
+            centre: [7., 4.],
+            ..a
+        };
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let unexpected = || panic!("stale or repeated label query");
+        assert_eq!(cue.update(Some(a), t, unexpected), "");
+        assert_eq!(cue.update(Some(b), at(130), unexpected), "");
+        assert_eq!(cue.update(Some(b), at(240), unexpected), "");
+        let s = cue.update(Some(b), at(351), || Some("Újezd".into()));
+        assert_eq!(
+            s,
+            "Centre near Újezd. 3 m west. 11 m north. Map height 500 m"
+        );
+        assert!(cue.update(Some(b), at(501), unexpected).contains("Újezd"));
+        assert_eq!(cue.update(None, at(550), unexpected), "");
+        let start = View {
+            cs: true,
+            me: None,
+            ..b
+        };
+        cue.update(Some(start), at(600), unexpected);
+        assert_eq!(
+            cue.update(Some(start), at(830), || None),
+            "Výška mapy 500 m"
+        );
+    }
     #[test]
     fn hidden_window_retires_accessibility_provider_before_handle_reuse() {
         let mut live = Live::default();

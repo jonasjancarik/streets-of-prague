@@ -11,6 +11,8 @@ enum Owner {
     Panel(Panel, bool),
     Metro(Phase),
     Fare(Seat, bool),
+    Map(bool),
+    Photo,
 }
 
 #[derive(Default)]
@@ -26,6 +28,48 @@ impl Reader {
     }
     pub fn update(&mut self, panel: Panel, dialog: bool, rows: &[String]) -> Option<&str> {
         self.read(Owner::Panel(panel, dialog), rows, &[])
+    }
+
+    pub fn photo(&mut self, rows: &[String]) -> Option<&str> {
+        let [title, _, _, _, _, _, keys, notice] = rows else {
+            self.reset();
+            return None;
+        };
+        let Some(i) = (1..=5).find(|&i| rows[i].starts_with("> ")) else {
+            self.reset();
+            return None;
+        };
+        let row = &rows[i];
+        let end = if i < 4 {
+            row.char_indices()
+                .nth(crate::native_photo::track_start(i))
+                .map_or(row.len(), |(n, _)| n)
+        } else {
+            row.len()
+        };
+        self.read(Owner::Photo, &[], &[title, &row[2..end], keys, notice])
+    }
+
+    pub fn map(&mut self, start: bool, rows: &[String], centre: &str) -> Option<&str> {
+        let expected = if start { 7 } else { 6 };
+        if rows.len() != 8 {
+            self.reset();
+            return None;
+        }
+        let row = |i: usize| rows[i].as_str();
+        self.read(
+            Owner::Map(start),
+            &[],
+            &[
+                row(0),
+                row(1),
+                row(2),
+                row(3),
+                centre,
+                row(expected - 2),
+                row(expected - 1),
+            ],
+        )
     }
 
     pub fn metro(&mut self, phase: Phase, rows: &[String], first: usize) -> Option<&str> {
@@ -234,6 +278,54 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn published_map_controls_and_selected_street_are_distinct() {
+        use sop_app::persistence::preferences::Lang;
+        let mut r = Reader::default();
+        let mut state = crate::native_navigation_map::State::default();
+        let rows = state.rows(Lang::Cs, true, false);
+        let first = r.map(false, rows, "").unwrap();
+        assert!(first.contains("MAPA A NAVIGACE") && first.contains("F HLEDAT"));
+        assert_eq!(r.map(false, rows, "Újezd"), Some("Újezd"));
+        assert_eq!(r.map(false, rows, "Újezd"), None);
+        let mut start = crate::native_start_place::State::default();
+        let rows = crate::native_start_place_main::map_rows(&mut start, &state, Lang::En, true);
+        let spoken = r.map(true, rows, "").unwrap();
+        assert!(spoken.contains("Where do you want to start") && spoken.contains("DPAD"));
+        assert!(r.map(true, &rows[..2], "").is_none());
+    }
+    #[test]
+    fn photo_reads_selected_value_without_slider_marks() {
+        let mut r = Reader::default();
+        let mut photo = crate::native_photo::State::default();
+        photo
+            .enter(
+                1,
+                sop_core::Camera {
+                    eye: [12., 137.5, -8.999],
+                    target: [12., 37.5, -9.],
+                    up: [0., 0., -1.],
+                    fov: 55.,
+                    near: 1.,
+                },
+                100.,
+                false,
+            )
+            .unwrap();
+        let rows = photo.rows(705, true, true, None);
+        let line = r.photo(rows).unwrap();
+        assert!(line.contains("Denní doba 11:45") && !line.contains("---"));
+        assert_eq!(r.photo(rows), None);
+        photo.select(1, 1).unwrap();
+        assert_eq!(r.photo(photo.rows(706, true, true, None)), Some("Sklon 0°"));
+        assert_eq!(
+            r.photo(photo.rows(707, true, true, Some("Uloženo"))),
+            Some("Uloženo")
+        );
+        let lines = photo.rows(707, true, true, None).clone();
+        photo.hide(1).unwrap();
+        assert!(!photo.owns_rows(&lines));
+    }
     #[test]
     fn metro_rejects_repeated_progress_and_preserves_czech_focus() {
         let mut reader = Reader::default();

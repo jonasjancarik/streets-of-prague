@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R714 Announce native map centres, place selection and Photo settings (16 Dec 2026)
+
+Windows UIA reads both visible maps, controls, selected address and changes after 220 ms of settled pan or zoom. Match the current renderer frame before resolving the poster label. Player-relative offsets only apply in Directions. Start can use geographic coordinates without the poster. Photo announces selected values and save or terrain notices without the slider marks. No new requests or navigation changes.
+
+39 focused tests passed including real local map start positions, keyboard and pad rows, focus changes and hidden Photo suppression. Public tile network test ignored. Strict native passed. Windows reader and device checks pending.
+
 ## R713 Draw mapped walking stairs alongside surveyed flights (16 Dec 2026)
 
 Native ground now builds eligible walk graph steps with Source wall clearance, survey exclusion, landing trims, granite tread coordinates and raised noses. The inferred picture sits over continuous physical support as in stairs.ts. Surveyed R1 capture and its cuts are unchanged. Both pictures share the stair preparation envelope.

@@ -360,6 +360,27 @@ impl State {
     pub fn note(&self) -> Option<&'static str> {
         self.note
     }
+    #[cfg(windows)]
+    pub(super) fn spoken_view(&self, status:sop_render::navigation_map::Status,start:bool)
+        ->Option<(Frame,bool)>{
+        if !self.active || self.search_active() || self.dirty || self.start!=start{return None}
+        let f=self.frame?;
+        let sent=status.frame?;
+        if sent.owner!=f.owner || sent.width!=f.width || sent.height!=f.height || sent.dpr!=f.dpr
+            || sent.centre!=f.centre || sent.half_height!=f.half_height || sent.selected!=f.selected
+            || sent.me!=f.me{return None}
+        Some((f,status.vector_ready && self.ready_poster()))
+    }
+    #[cfg(windows)]
+    pub(super) fn spoken_name(&self,f:Frame,lang:Lang,ready:bool)->Option<Box<str>>{
+        let p=self.prepared.as_ref()?;
+        let geo=p.projection.to_lon_lat(f.centre[0],f.centre[1]).ok()?;
+        if !p.city.contains(geo){
+            return Some(if lang==Lang::Cs{"Mimo Prahu"}else{"Outside Prague"}.into())
+        }
+        if ready && let Ok(Some(label))=self.poster_name(f.centre,lang){return Some(label)}
+        Some(format!("{:.5}, {:.5}",geo[1],geo[0]).into_boxed_str())
+    }
     fn poster_name(&self,point:[f64;2],lang:Lang)->Result<Option<Box<str>>>{
         let Some(p)=self.prepared.as_ref()else{return Ok(None);};
         let Some(view)=self.frame.map(Frame::poster_view).transpose()?else{return Ok(None);};

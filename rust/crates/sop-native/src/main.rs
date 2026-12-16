@@ -10384,7 +10384,14 @@ impl App {
         #[cfg(windows)]
         if listening {
             if let Some(frame)=live {self.live_status.publish(frame);}
-            if pointer_panel==native_pointer::Panel::None && (self.metro_trip.active() || fare_card.is_some()) {
+            let start_map=pointer_panel==native_pointer::Panel::StartMap;
+            let plain=pointer_panel==native_pointer::Panel::None;
+            let visible=gpu.renderer.hud_lines().unwrap_or_default();
+            if pointer_layout.is_some() && (start_map || (plain && self.navigation_map.active() && !self.navigation_map.search_active())) {
+                self.live_status.map(start_map,visible,&self.navigation_map,&gpu.renderer,self.pause_menu.status().language);
+            } else if plain && self.photo.active() && !self.navigation_map.active() {
+                self.live_status.photo(&self.photo,visible);
+            } else if plain && !self.navigation_map.active() && (self.metro_trip.active() || fare_card.is_some()) {
                 self.live_status.transit(&self.metro_trip,fare_card,gpu.renderer.hud_lines().unwrap_or_default());
             } else if pointer_panel!=native_pointer::Panel::Taxi {
                 self.live_status.panel(pointer_panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());
