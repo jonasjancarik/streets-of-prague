@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R845 Admit dense R1 tile output against the actual worker loan (16 Dec 2026)
+
+Retain 96 MiB as an ordinary target. Chimneys, land, mapped fences, static trams and lamp rails use available paid worker space through publication. Debit the full input reserve and live donor overlap before checking the final output. Existing same-cache replacement pays actual retained bytes. Historical oversize facade fixture now requires crossing the target and continuing through geometry comparisons. Native and wasm strict checks and native/world test code passed with inherited warnings. Earlier oversize refusal evidence no longer characterizes admission. Recheck dense pages, donor pinning, cancellation, replacements and pressure.
+
 ## R844 Drive live standing furniture cells from Rapier fixing state (16 Dec 2026)
 
 Shared furniture cells now retain real mapped and inferred bin row identities. Native reads current detached rows from the same epoch Scene after foot kicks and during publication. Overlap retains other contributors, immutable parking stays unchanged and tours see revision changes without an extra solve. Existing full-ticket and held-start retirement apply. Native and wasm strict checks and native/world/physics test code passed with inherited test warnings. Recheck bin and bench kick, overlaps, moving crowds and streamed birth return.

@@ -1292,8 +1292,7 @@ impl TileBytes {
             let hidden=world.landmarks.parents();
             ensure!(raw.capacity()<=raw_limit.max(64)*2&&hidden.capacity()<=parent_count.max(4)*2,"chimney actual cold allocation envelope");
             let live=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,raw.capacity(),hidden.capacity()*std::mem::size_of::<u32>()])?;
-            let mut available=worker_bytes.checked_sub(live).context("chimney remaining actual worker")?;
-            if capture_physics {available=available.min(physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).with_context(||format!("chimney remaining actual R1 packet tile={:?}: retained={} limit={} World={} normal={} typed={} IR={} metadata={}",self.id,cpu_budget_bytes-coverage_bytes,physics_budget::RETAINED_BYTES,world.retained_bytes().unwrap_or(usize::MAX),chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum::<usize>(),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget))?);}
+            let available=worker_bytes.checked_sub(live).context("chimney remaining actual worker")?;
             Some(Arc::new(crate::chimney_smoke::Prepared::prepare(&raw,[smoke_metadata.r#box[0],smoke_metadata.r#box[1]],counts,&hidden,available)?))
         }else{None};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,chimney_smoke.as_ref().map_or(0,|p|p.retained_bytes())])?;
@@ -1356,12 +1355,10 @@ impl TileBytes {
                     // producer still refuses genuine nonempty plot/patch data.
                     Err(_)=>crate::land_use::validate_extra(&decoded_metadata,preparation_bytes)?,
                 };
-                // The96MiB packet contract belongs to the captured R1 builder.
-                // Ordinary packets retain their existing layout and are charged
-                // in full by Streaming's residency admission. Their land output
-                // still fits inside this SAME bounded preparation phase.
+                // The worker loan covers both the retained page and the
+                // current producer. Its preparation guard stays independent.
                 let retained_bytes=if capture_physics {
-                    physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("land remaining R1 packet")?
+                    physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?
                 }else{preparation_bytes};
                 let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior},&cancelled)?;
                 prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))
@@ -1372,7 +1369,7 @@ impl TileBytes {
             (||->Result<Option<Box<crate::mapped_fences::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("mapped fences actual remaining phase")?.min(crate::mapped_fences::PREPARATION_BYTES);
-                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("mapped fences remaining R1 packet")?}else{preparation_bytes};
+                let retained_bytes=if capture_physics{physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?}else{preparation_bytes};
                 let bank=crate::mapped_fences::prepare(&world,source_digest,crate::mapped_fences::Budget{preparation_bytes,retained_bytes},&cancelled)?;
                 ensure!(world.fence_sections.set(bank.standing.clone()).is_ok(),"duplicate mapped fence owner");
                 Ok(Some(Box::new(bank)))
@@ -1383,7 +1380,7 @@ impl TileBytes {
             (||->Result<Option<Box<crate::static_tram::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
-                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("static tram remaining R1 packet")?}else{preparation_bytes};
+                let retained_bytes=if capture_physics{physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?}else{preparation_bytes};
                 Ok(Some(Box::new(crate::static_tram::prepare_with_profile(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled,self.ground_work)?)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
@@ -1393,11 +1390,12 @@ impl TileBytes {
             // Actual encoded inputs/final owners remain live during this preparation.
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let phase=worker_bytes.checked_sub(live).context("Charles remaining phase")?.min(crate::street_lamps::rails::PREPARATION_BYTES);
-            let retained=if capture_physics {physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("Charles remaining R1 packet")?}else{crate::street_lamps::rails::RETAINED_BYTES};
+            let retained=if capture_physics {physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?}else{crate::street_lamps::rails::RETAINED_BYTES};
             Ok(crate::street_lamps::rails::prepare(&world,source_digest,&decoded_metadata,retained,phase,&cancelled)?.map(Box::new))
         })().map_err(|e|format!("{e:#}"));
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,lamp_rails.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         ensure!(!cancelled(),"tile preparation cancelled");
+        if capture_physics { physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?; }
         // Coverage Arcs belong to the still-charged outer worker, never this payload.
         // Keep their overlap in every phase above; drop only the false retained charge.
         let cpu_budget_bytes=cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor retained accounting")?;

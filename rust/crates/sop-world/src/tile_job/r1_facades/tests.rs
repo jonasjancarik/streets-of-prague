@@ -87,17 +87,15 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
     )
     .unwrap();
     let result = input.build_r1(index.clone(), Some(sources), Some(catalogue), || false);
-    if std::env::var_os("SOP_R1_EXPECT_RETAINED_REFUSAL").is_some() {
-        let error = result
-            .err()
-            .expect("oversized actual directed cache must refuse");
-        assert!(format!("{error:#}").contains("R1 retained tile limit:"));
-        eprintln!(
-            "R1 authentic cache preserved refusal: {error:#}; encodedCapacity={encoded} plan={plan:?}"
-        );
-        return;
-    }
     let prepared = result.unwrap();
+    // The historical refusal fixture must really cross the old target and
+    // must still pass every geometry comparison below.
+    if std::env::var_os("SOP_R1_EXPECT_RETAINED_REFUSAL").is_some() {
+        assert!(prepared.cpu_budget_bytes > physics_budget::RETAINED_BYTES);
+        assert!(physics_budget::retained_room(
+            physics_budget::INPUT_BYTES+physics_budget::RETAINED_BYTES,
+            prepared.cpu_budget_bytes).is_err());
+    }
     assert!(
         prepared.facade_error.is_none(),
         "{:?}",
@@ -105,7 +103,7 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
     );
     let facade = prepared.facades.as_ref().unwrap();
     assert!(facade.retained_bytes() <= plan.retained_bound);
-    assert!(prepared.cpu_budget_bytes <= physics_budget::RETAINED_BYTES);
+    physics_budget::retained_room(physics_budget::WORKER_BYTES,prepared.cpu_budget_bytes).unwrap();
     let source = prepared.physics.as_ref().unwrap().as_ref().unwrap();
     let before = baseline.physics.as_ref().unwrap().as_ref().unwrap();
     source

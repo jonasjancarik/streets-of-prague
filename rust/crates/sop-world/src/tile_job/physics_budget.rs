@@ -120,7 +120,29 @@ const HEIGHTS: usize = 1024 * 1024;
 // Shares the existing bounded lattice reservation. At n=63 this admits at most
 // sixteen actual levels; decoded grids <=512KiB and their 0.5m masks <=4MiB.
 const LEVEL_SAMPLES: usize = 65_536;
+/// Ordinary output target retained for comparisons with earlier receipts.
+/// A dense page can use its own prepaid worker space until cache transfer.
 pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
+
+/// At the publication tail, decoded/encoded inputs still own their full
+/// reservation. `live` includes the donor pins, but not separately charged
+/// model loans, which were already deducted by donor_loan.
+pub(super) fn retained_room(worker:usize,live:usize)->Result<usize>{
+    let used=phase_sum([INPUT_BYTES,live])?;
+    worker.checked_sub(used).with_context(||format!(
+        "R1 retained tile exceeds paid worker: inputs and live owners {used}, worker {worker}"))
+}
+
+#[test]
+fn retained_output_can_borrow_only_unspent_worker_bytes(){
+    let spare=8*1024*1024;
+    let pins=3*1024*1024;
+    let loan=INPUT_BYTES+RETAINED_BYTES+pins+spare;
+    assert_eq!(retained_room(loan,RETAINED_BYTES+pins).unwrap(),spare);
+    assert_eq!(retained_room(loan,RETAINED_BYTES+pins+spare).unwrap(),0);
+    assert!(retained_room(loan,RETAINED_BYTES+pins+spare+1).is_err());
+    assert!(retained_room(usize::MAX,usize::MAX).is_err());
+}
 /// Same input/metadata category in the existing336MiB capture recipe.
 pub(crate) const INPUT_BYTES: usize = 48 * 1024 * 1024;
 /// Bounded TIN triangulation completes before IPR/World output construction.
@@ -426,12 +448,8 @@ impl TileBytes {
             "R1 required source capture failed: {:?}",
             prepared.physics.as_ref().err()
         );
-        ensure!(
-            prepared.cpu_budget_bytes <= RETAINED_BYTES,
-            "R1 retained tile limit: {} > {}",
-            prepared.cpu_budget_bytes,
-            RETAINED_BYTES
-        );
+        // The inner builder checked the complete overlap before releasing donor pins.
+        retained_room(budget.bytes(),prepared.cpu_budget_bytes)?;
         Ok(prepared)
     }
 }
