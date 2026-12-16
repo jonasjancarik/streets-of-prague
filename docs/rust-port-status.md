@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R750 Prepare and render the five optional station ground layers (16 Dec 2026)
+
+Native ground now consumes supplied station metadata for ballast, sleepers, steel, laid concrete platforms and edge strips before grooved tram rails. Share the elevated railway strip generator and ordinary terrain drape with the existing land allocation, cancellation and work bounds.
+
+Four focused tests passed. Across 14 separate preview tiles, pre-drape positions and indices matched TypeScript ground.ts per layer (2,014 / 39,232 / 4,028 / 354 / 1,390 triangles). Native checked and strict wasm passed after scoping late draw phases to native. The actual Source reader rejects the 6 November preview against the 29 November index. External overlay readers, matched terrain and visual acceptance remain open. No preview injected into gameplay.
+
 ## R749 Reuse world vertex and index bindings across visible chunks (16 Dec 2026)
 
 The final 30 s of the R744 High capture averaged 3.12 ms CPU render and 1.05 ms GPU encoder time, including end idle frames. Native bounded uploads now group vertices then local indices. Validate each mesh before upload and reuse both bindings for consecutive visible draws on the same buffer when base vertex is supported. Preserve draw order, material selectors, culling, secondary slices and fallback. Count successful pairs in world_stream_reuses.

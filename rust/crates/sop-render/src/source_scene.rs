@@ -2209,7 +2209,7 @@ impl Renderer {
                 for painted in 0..=u8::from(split){
                 if painted!=0{
                     if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                        kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),true)));
+                        kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Wear)));
                     }
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1,&source.empty,&[]);
@@ -2424,10 +2424,14 @@ impl Renderer {
                 if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,source.samples,false,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
+                #[cfg(not(target_arch="wasm32"))]
+                if let (Some(kit),Some(ground))=(land_use,ground_bind){
+                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Station)));
+                }
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),false)));
+                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Finish)));
                 }
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,&mut stats);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,main_view,&mut stats);}

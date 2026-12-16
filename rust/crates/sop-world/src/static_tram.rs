@@ -6,6 +6,10 @@ mod finish;
 mod geometry;
 mod paint;
 mod railway;
+#[cfg(not(target_arch="wasm32"))]
+mod station;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use station::station_ground;
 use crate::{bounded::World, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -24,6 +28,12 @@ pub struct DeckRail {
 }
 #[derive(Debug, serde::Deserialize)]
 pub struct StationDeckTracks {
+    #[serde(default)]
+    pub rails: Vec<Vec<[f64;2]>>,
+    #[serde(default)]
+    pub platforms: Vec<crate::bounded::Polygon>,
+    #[serde(default, rename="platformEdges")]
+    pub platform_edges: Vec<Vec<[f64;2]>>,
     #[serde(default, rename = "bridgeTracks")]
     pub bridge_tracks: Option<Vec<DeckRail>>,
 }

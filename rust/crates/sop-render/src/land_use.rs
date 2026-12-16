@@ -117,6 +117,14 @@ pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
 pub const GPU_BYTES: u64 = 144 + (sop_world::land_use::SPECS.len() as u64 + 1) * 32;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Wear,
+    #[cfg(not(target_arch="wasm32"))]
+    Station,
+    #[cfg(not(target_arch="wasm32"))]
+    Finish,
+}
 impl Ready {
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
@@ -151,21 +159,28 @@ impl Ready {
         main: crate::source_scene::MainView<'_>,
         view: (bool, bool),
         stats: &mut crate::diagnostics::DrawStats,
-        late: Option<(&wgpu::BindGroup,bool,bool)>,
+        late: Option<(&wgpu::BindGroup,bool,Phase)>,
     ) {
-        use sop_world::land_use::{EARLY_LAYERS,SPECS};
-        let layers = if let Some((ground,mirror,_))=late {
+        use sop_world::land_use::{EARLY_LAYERS,SPECS,STATION};
+        let layers = if let Some((ground,mirror,phase))=late {
+            let range = match phase {
+                #[cfg(not(target_arch="wasm32"))]
+                Phase::Station => STATION..SPECS.len(),
+                #[cfg(not(target_arch="wasm32"))]
+                Phase::Finish => EARLY_LAYERS..STATION,
+                Phase::Wear => EARLY_LAYERS..STATION,
+            };
             // The late layers form a contiguous tail of each sorted bank.
-            if !pages.values().any(|page|page.renderable() && page.land.last().is_some_and(|p|usize::from(p.layer)>=EARLY_LAYERS)){return;}
+            if !pages.values().any(|page|page.renderable() && page.land.last().is_some_and(|p|usize::from(p.layer)>=range.start)){return;}
             p.set_bind_group(2,ground,&[]);
             stats.ground_mirror_binds+=u64::from(mirror);
-            EARLY_LAYERS..SPECS.len()
+            range
         }else{0..EARLY_LAYERS};
         p.set_pipeline(&self.pipeline);
         for layer in sop_world::land_use::source_layers().map(|(i,_)|i)
             .chain(EARLY_LAYERS..SPECS.len()).filter(|i|layers.contains(i)) {
             #[cfg(not(target_arch="wasm32"))]
-            if let Some((_,_,wear))=late && (layer==sop_world::land_use::STREET_WEAR)!=wear{continue}
+            if let Some((_,_,phase))=late && (layer==sop_world::land_use::STREET_WEAR)!=(phase==Phase::Wear){continue}
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
             for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);

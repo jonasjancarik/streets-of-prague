@@ -113,15 +113,26 @@ pub const SPECS: &[Spec] = &[
     Spec{name:"street_wear",pattern:255,rgb:[0;3],alpha:0.42,season:0},
     #[cfg(not(target_arch="wasm32"))]
     Spec{name:"wall_shade",pattern:255,rgb:[0;3],alpha:0.5,season:0},
+    #[cfg(not(target_arch="wasm32"))]
+    spec!("station_bed", 11, [93,87,80], 0),
+    #[cfg(not(target_arch="wasm32"))]
+    spec!("station_sleepers", 0, [139,129,117], 0),
+    #[cfg(not(target_arch="wasm32"))]
+    spec!("station_steel", 0, [196,190,177], 0),
+    #[cfg(not(target_arch="wasm32"))]
+    spec!("station_platform", 9, [182,175,160], 0),
+    #[cfg(not(target_arch="wasm32"))]
+    spec!("station_edge", 0, [209,199,178], 0),
 ];
 // The concrete bed and wall contact shade follow the grooved rails.
-pub const EARLY_LAYERS:usize=SPECS.len()-3*cfg!(not(target_arch="wasm32")) as usize;
+pub const EARLY_LAYERS:usize=SPECS.len()-8*cfg!(not(target_arch="wasm32")) as usize;
 #[cfg(not(target_arch="wasm32"))]
 pub const FUNICULAR:usize=EARLY_LAYERS;
 #[cfg(not(target_arch="wasm32"))]
 pub const STREET_WEAR:usize=FUNICULAR+1;
 #[cfg(not(target_arch="wasm32"))]
 pub const WALL_SHADE:usize=STREET_WEAR+1;
+pub const STATION:usize=EARLY_LAYERS+3*cfg!(not(target_arch="wasm32")) as usize;
 /// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
 pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
  let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
@@ -564,6 +575,27 @@ pub fn prepare(
     if let Some(output)=funicular_bed(world,&mut meter,fixed+prepared.heap_bytes())? {
         finish_layer(output,FUNICULAR,tile.r#box,&mut prepared,&mut meter,fixed)?;
     }
+    #[cfg(not(target_arch="wasm32"))]
+    if let Some(station)=tile.station.as_ref() {
+        let start=fixed+prepared.heap_bytes();
+        let stats=crate::static_tram::station_ground(station,meter.limit,start,cancel,|layer,g,live| {
+            let prior=fixed+prepared.heap_bytes()+live;
+            if !g.indices.is_empty(){
+                meter.phase(prior+g.retained_bytes()+1024*1024)?;
+                meter.work((g.positions.len()+g.indices.len()+world.tiles[0].grid.labels.as_ref().map_or(0,Vec::len)) as u64)?;
+                let limits=crate::ground_subdivision::Limits{
+                    vertices:131072,indices:786432,bytes:meter.limit-prior,work:meter.left().min(100_000_000),
+                };
+                let a=crate::mapped_water::drape(g,world,true,false,false,limits,cancel)?;
+                if let Some(mesh)=dry_ground_mesh(a,&mut meter,prior)?{
+                    finish_layer(mesh,STATION+layer,tile.r#box,&mut prepared,&mut meter,fixed+live)?;
+                }
+            }
+            Ok(fixed+prepared.heap_bytes())
+        })?;
+        meter.work(stats.work)?;
+        meter.phase(stats.preparation_peak)?;
+    }
     prepared.parts.sort_unstable_by_key(|p|p.layer);
     #[cfg(not(target_arch="wasm32"))]
     {
@@ -637,16 +669,21 @@ fn funicular_bed(world:&World,meter:&mut Meter<'_>,prior:usize)->Result<Option<M
         vertices:131072,indices:262143,bytes:meter.limit-fixed,work:meter.left().min(100_000_000),
     };
     let a=crate::mapped_water::drape_strips(world,&lines,3.,limits,meter.cancel)?;
+    dry_ground_mesh(a,meter,fixed)
+}
+
+#[cfg(not(target_arch="wasm32"))]
+fn dry_ground_mesh(a:crate::ground_subdivision::Arrays,meter:&mut Meter<'_>,fixed:usize)->Result<Option<Mesh>>{
     meter.work(a.work)?;
     meter.phase(fixed+a.peak_bytes)?;
-    ensure!(a.alpha.is_none() && a.indices.len().is_multiple_of(3) && a.positions.iter().flatten().all(|v|v.is_finite()),"funicular draped geometry");
+    ensure!(a.alpha.is_none() && a.indices.len().is_multiple_of(3) && a.positions.iter().flatten().all(|v|v.is_finite()),"dry ground draped geometry");
     meter.phase(fixed+a.positions.capacity()*12+a.normals.capacity()*12+a.indices.capacity()*4+a.indices.len()*size_of::<GeneralVertex>())?;
     meter.work(a.indices.len() as u64)?;
     let mut output=Mesh::default();
     output.vertices.try_reserve_exact(a.indices.len())?;
     for index in a.indices {
         output.vertices.push(GeneralVertex{
-            position:*a.positions.get(index as usize).context("funicular strip index")?,
+            position:*a.positions.get(index as usize).context("dry ground strip index")?,
             normal:[0.,1.,0.],color:[1.;3],uv:[0.;2],
         });
     }
