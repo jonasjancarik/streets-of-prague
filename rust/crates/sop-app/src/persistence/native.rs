@@ -65,6 +65,20 @@ fn move_new(source: &Path, destination: &Path) -> io::Result<()> {
     publish_move(source, destination, Publication::Insert)
 }
 
+// Only an unavailable primitive permits fallback. A competing name, denied
+// access, quota failure or media error must reach the original caller.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn move_new(source: &Path, destination: &Path) -> io::Result<()> {
+    use rustix::{fs::{CWD, RenameFlags, renameat_with}, io::Errno};
+    match renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        Err(Errno::NOSYS | Errno::INVAL | Errno::OPNOTSUPP) => {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 #[cfg(windows)]
 fn publish_move(source: &Path, destination: &Path, mode: Publication) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -221,6 +235,13 @@ impl FileStorage {
         }
         #[cfg(not(windows))]
         {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            match self.recover_unreadable(&key, move_new) {
+                Ok(Some(saved)) => return sync_parent(&saved),
+                Ok(None) => return self.remove_item(&key),
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+                Err(e) => return Err(e),
+            }
             let recovery = self.preserve_unreadable_save(&key)?;
             let target = self.path(&key);
             if recovery.is_none() {
@@ -233,8 +254,8 @@ impl FileStorage {
         }
     }
     /// Publish a complete new value without replacing any existing key. This
-    /// uses same-directory no-replace rename on Windows and a new hard link
-    /// elsewhere. Never expose a partial file or race a read against a write.
+    /// uses same-directory exclusive rename or a new hard link. Never expose
+    /// a partial file or race a read against a write.
     pub fn insert_item(&mut self, key: &str, value: &str) -> io::Result<()> {
         self.publish(key, value, Publication::Insert, write_and_sync)
     }
@@ -396,19 +417,30 @@ impl Staged {
         Ok(staged)
     }
 
-    #[cfg(windows)]
-    fn insert(mut self, target: &Path) -> io::Result<()> {
-        move_new(&self.path, target)?;
-        self.committed = true;
-        Ok(())
+    fn insert(self, target: &Path) -> io::Result<()> {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let exclusive = move_new;
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let exclusive = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+        self.insert_with(target, exclusive, !cfg!(windows), sync_parent)
     }
 
-    #[cfg(not(windows))]
-    fn insert(self, target: &Path) -> io::Result<()> {
-        // Drop removes only our temporary link after publication.
-        fs::hard_link(&self.path, target)?;
+    fn insert_with(
+        mut self, target: &Path,
+        exclusive: impl FnOnce(&Path, &Path) -> io::Result<()>,
+        allow_link: bool,
+        sync: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        match exclusive(&self.path, target) {
+            Ok(()) => self.committed = true,
+            Err(e) if allow_link && e.kind() == io::ErrorKind::Unsupported => {
+                // Drop only the temporary link before flushing the directory.
+                fs::hard_link(&self.path, target)?;
+            }
+            Err(e) => return Err(e),
+        }
         drop(self);
-        sync_parent(target)
+        sync(target)
     }
 
     fn new(root: &Path, prefix: &str) -> io::Result<Self> {
@@ -569,11 +601,10 @@ mod tests {
         fs::remove_dir(dir)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn new_game_preserves_oversize_auto_without_copying_or_replacing_a_winner() -> io::Result<()> {
-        use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
-        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        use std::cell::Cell;
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.codex-attachments/save-storage-tests");
         fs::create_dir_all(&root)?;
@@ -585,11 +616,15 @@ mod tests {
         let opaque = b"\xffoversize auto\0";
         fs::write(&source, opaque)?;
         store.insert_item("save:hand:1", "manual")?;
-        let guard = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&source)?;
-        assert!(store.clear_auto_for_new_game().is_err());
-        assert_eq!(fs::read(&source)?, opaque);
-        assert_eq!(fs::read_dir(&dir)?.count(), 2);
-        drop(guard);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+            let _guard = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&source)?;
+            assert!(store.clear_auto_for_new_game().is_err());
+            assert_eq!(fs::read(&source)?, opaque);
+            assert_eq!(fs::read_dir(&dir)?.count(), 2);
+        }
         store.clear_auto_for_new_game()?;
         assert_eq!(store.get_item("save:auto")?, None);
         assert_eq!(store.get_item("save:hand:1")?.as_deref(), Some("manual"));
@@ -660,6 +695,40 @@ mod tests {
         assert_eq!(fs::read_dir(&dir)?.count(), 2);
         fs::remove_file(backup)?;
         fs::remove_file(source)?;
+        fs::remove_dir(dir)
+    }
+
+    #[test]
+    fn exclusive_insert_falls_back_only_for_unsupported_and_preserves_synced_name() -> io::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!("exclusive-{}-{}", std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir(&dir)?;
+        let target = dir.join("save.json");
+        let stage = || Staged::write(&target, |f| write_and_sync(f,b"complete"));
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::StorageFull,
+                     io::ErrorKind::AlreadyExists, io::ErrorKind::QuotaExceeded] {
+            let error = stage()?.insert_with(&target, |_,_| Err(kind.into()), true,
+                |_| panic!("no directory change")).unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(fs::read_dir(&dir)?.count(), 0);
+        }
+        let unsupported = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+        assert_eq!(stage()?.insert_with(&target, unsupported, false, sync_parent)
+            .unwrap_err().kind(), io::ErrorKind::Unsupported);
+        let error = stage()?.insert_with(&target, unsupported, true, |path| {
+            assert_eq!(fs::read(path)?, b"complete");
+            assert_eq!(fs::read_dir(&dir)?.count(), 1);
+            Err(io::ErrorKind::StorageFull.into())
+        }).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        let other = Staged::write(&target, |f| write_and_sync(f, b"lost"))?;
+        assert_eq!(other.insert_with(&target, unsupported, true, sync_parent)
+            .unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target)?, b"complete");
+        fs::remove_file(&target)?;
         fs::remove_dir(dir)
     }
 

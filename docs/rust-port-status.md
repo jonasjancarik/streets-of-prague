@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R785 Exclusive save and export publication on Linux and macOS (16 Dec 2026)
+
+Linux and macOS now use rustix NOREPLACE for fresh hand slots, imports, exports and preservation of an unreadable auto during New Game. Unsupported exclusive moves retain the link fallback. Directory sync follows publication. Permission, storage and name failures cannot trigger a replacement. Oversized opaque replacement on linkless volumes still fails closed. 38 Windows persistence tests including injected unsupported moves, collisions and sync failures passed. Locked native and shared Clippy passed. Both Unix builds and real media checks remain open.
+
 ## R784 Build ordered parking corridors in one sweep (16 Dec 2026)
 
 Dense street tiles now reuse the first junction traversal and fill contiguous cell ranges in stable order. Growth pays overlapping allocations, wide or constrained inputs retain the sparse path and both paths charge the original work bound. Every segment and ordered cell matched on 50_58, 55_54 and 55_58 (62,938 segments, 211,249 entries). Unoptimized local construction 19.64/10.40/43.52 → 13.27/6.86/30.21 ms, retained 2.01/0.83/4.74 → 0.97/0.42/2.19 MB. Four shared and 17 native tests including real adjacent car order and draws passed, both strict targets clean. CPU spans separate retirement and live waits, worker decoding and construction for the next matched profiles. R773 Auto tick hold remains open.
