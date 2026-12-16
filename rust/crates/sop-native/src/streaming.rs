@@ -1597,16 +1597,25 @@ impl Streaming {
                     }
                 }
             }
-            let retired=if let Some((union,_ground,_credit))=&render_union{self.cache.reconcile_render_union(demand,union.slice())?}else{drop(demand);Vec::new()};
-            for ticket in retired {
-                if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}
-                if let Some(cancel)=self.physics_jobs.get(&ticket){cancel.store(true,std::sync::atomic::Ordering::Release);}
-                self.geometry_changed();
-                self.navigation.retire(ticket);
-                self.uploads.remove(&ticket);
-                self.wires.retire(ticket);
-                renderer.retire_tile(ticket);
-            }
+            if let Some((union,_,_))=&render_union {
+                let retired=self.cache.reconcile_fenced(demand,union.slice(),RENDER_RETIRE_CPU_BYTES)?;
+                // Submit the entire cohort before any fallible simulation cleanup.
+                // Unfinished uploads also own real queue writes.
+                for &ticket in &retired.tickets {
+                    self.uploads.remove(&ticket);
+                    self.wires.retire(ticket);
+                    self.forget_page_images(ticket,renderer);
+                }
+                if let Some((gpu,cpu))=retired.fence {
+                    retire_after_submission(renderer,gpu,cpu);
+                }
+                for ticket in retired.tickets {
+                    if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}
+                    if let Some(cancel)=self.physics_jobs.get(&ticket){cancel.store(true,std::sync::atomic::Ordering::Release);}
+                    self.geometry_changed();
+                    self.navigation.retire(ticket);
+                }
+            } else { drop(demand); }
             // Queue ownership, not CPU support retirement, releases render credit.
             let mut retire_render = [None; 49];
             for (slot, row) in retire_render.iter_mut().zip(self.cache.residents().filter(|r| !r.gpu_requested() && r.gpu_bytes != 0 && render_union.as_ref().is_some_and(|(u,_,_)|!u.slice().contains(&r.ticket.tile)))) {
@@ -1620,11 +1629,7 @@ impl Streaming {
                 let gpu = self.cache.retire_render(ticket)?;
                 self.uploads.remove(&ticket);
                 self.wires.retire_render(ticket);
-                self.shades.retire_render(ticket, renderer);
-                self.water.retire_render(ticket, renderer);
-                self.tram_rails.retire_render(ticket, renderer);
-                self.tram_bed.retire_render(ticket, renderer);
-                renderer.retire_tile(ticket);
+                self.forget_page_images(ticket,renderer);
                 retire_after_submission(renderer, gpu, cpu);
             }
             if let Some((_,ground,_))=&render_union
@@ -1972,6 +1977,13 @@ impl Streaming {
         }
         if self.cache.cpu_limit()!=self.gpu_profile.cpu(){return Err(("cache.profile_cpu",self.cache.cpu_limit(),self.gpu_profile.cpu()));}
         Ok(())
+    }
+    fn forget_page_images(&mut self, ticket:Ticket, renderer:&mut Renderer) {
+        self.shades.retire_render(ticket, renderer);
+        self.water.retire_render(ticket, renderer);
+        self.tram_rails.retire_render(ticket, renderer);
+        self.tram_bed.retire_render(ticket, renderer);
+        renderer.retire_tile(ticket);
     }
     pub(super) fn release_donors(&mut self){self.donors.clear();}
     pub(crate) fn refresh_memory(&mut self,adapter:&wgpu::Adapter,choice:sop_app::persistence::graphics::Choice,settings:&sop_app::persistence::graphics::Effective,half:bool,chip:u8,now:std::time::Instant) {

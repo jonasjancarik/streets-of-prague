@@ -147,6 +147,13 @@ const _:()=assert!(std::mem::size_of::<TemporaryCpu>()==2*std::mem::size_of::<us
 /// Same-cache external resource reservation, including actual old/new overlap.
 /// Dropping cancelled preparation refunds only its own still-owned credit.
 pub struct TemporaryGpu {used:Arc<AtomicUsize>,bytes:usize}
+/// A whole residency change can remove several uploaded pages at once.
+/// The host hands both permits to one queue completion callback.
+#[must_use]
+pub struct Retirement {
+    pub tickets: Vec<Ticket>,
+    pub fence: Option<(TemporaryGpu, TemporaryCpu)>,
+}
 pub const GPU_LEDGER_CPU_BYTES:usize=std::mem::size_of::<AtomicUsize>()+2*std::mem::size_of::<usize>();
 impl TemporaryGpu {
  pub fn bytes(&self)->usize{self.bytes}
@@ -360,6 +367,35 @@ impl<T> Cache<T> {
     /// The host authenticates independent view/caster/reflection owners without
     /// changing CPU/physics or gameplay-required flags on their shared tickets.
     pub fn reconcile_render_union(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId])->Result<Vec<Ticket>> {
+        Ok(self.reconcile_inner(demands,render_required,None)?.tickets)
+    }
+
+    pub fn reconcile_fenced(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId],callback_bytes:usize)->Result<Retirement> {
+        self.reconcile_inner(demands,render_required,Some(callback_bytes))
+    }
+
+    // Called with unique, authenticated tickets just before infallible removal.
+    // Transfer callback storage from the retiring CPU cohort under exclusive
+    // access. This also works when a full ledger is what forced eviction.
+    fn retirement_fence(&self, tickets:&[Ticket], callback_bytes:usize)->Result<Option<(TemporaryGpu,TemporaryCpu)>> {
+        let mut bytes=0usize;
+        let mut released=0usize;
+        for ticket in tickets {
+            let entry=&self.entries[&ticket.tile];
+            debug_assert_eq!(entry.ticket,*ticket);
+            bytes=bytes.checked_add(entry.gpu_bytes).ok_or_else(||anyhow::anyhow!("retired GPU byte overflow"))?;
+            released= released.checked_add(entry.cpu_bytes).ok_or_else(||anyhow::anyhow!("retired CPU byte overflow"))?;
+        }
+        if bytes==0 {return Ok(None);}
+        let retained=self.entries.values().map(|e|e.cpu_bytes).sum::<usize>()-released;
+        let cpu=TemporaryCpu::reserve_on_ledger(&self.temporary_cpu,self.budget.cpu_bytes-retained,callback_bytes)
+            .ok_or_else(||anyhow::anyhow!("retirement callback exceeds CPU budget"))?;
+        self.temporary_gpu.try_update(Ordering::AcqRel,Ordering::Acquire,|n|n.checked_add(bytes))
+            .map_err(|_|anyhow::anyhow!("queue retirement exceeds GPU ledger"))?;
+        Ok(Some((TemporaryGpu { used:self.temporary_gpu.clone(),bytes },cpu)))
+    }
+
+    fn reconcile_inner(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId],callback_bytes:Option<usize>)->Result<Retirement> {
         ensure!(render_required.len()<=self.budget.tiles,"independent render union exceeds residency slots");
         let mut wanted = BTreeMap::<TileId, Demand>::new();
         for d in demands {
@@ -388,6 +424,10 @@ impl<T> Cache<T> {
             .filter(|(id, _)| !wanted.contains_key(id))
             .map(|(_, e)| e.ticket)
             .collect();
+        let fence=match callback_bytes {
+            Some(bytes)=>self.retirement_fence(&retired,bytes)?,
+            None=>None,
+        };
         for ticket in &retired {
             self.entries.remove(&ticket.tile);
         }
@@ -417,7 +457,7 @@ impl<T> Cache<T> {
                 );
             }
         }
-        Ok(retired)
+        Ok(Retirement{tickets:retired,fence})
     }
     /// Claim bounded work. The caller must eventually finish even a cancelled job.
     pub fn requests(&mut self) -> Vec<Ticket> {
@@ -772,6 +812,32 @@ pub fn checked_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
 #[cfg(test)]
 mod signed_grid_tests {
     use super::*;
+    #[test]
+    fn whole_page_eviction_transfers_upload_and_fine_credit_through_ack() {
+        let mut c=Cache::new(Budget{tiles:2,jobs:2,cpu_bytes:100,gpu_bytes:100}).unwrap();
+        let row=|i| Demand{tile:TileId(i,0),priority:0,required:true,cpu_required:true,gpu_requested:true};
+        c.reconcile([row(0),row(1)]).unwrap();
+        let old=c.requests();
+        for &t in &old {assert!(c.finish(t,Ok(((),50))));}
+        assert!(c.coarse_ready(old[0],40));
+        assert!(c.fine_ready(old[0],20));
+        assert!(c.reserve_upload(old[1],40));
+        assert!(c.reconcile_fenced([row(2)],&[],101).is_err());
+        assert!(c.playable(old[0].tile));
+        assert_eq!(c.counts().external_gpu_bytes,0);
+        let retired=c.reconcile_fenced([row(2)],&[],10).unwrap();
+        assert_eq!(retired.tickets.len(),2);
+        let fence=retired.fence.unwrap();
+        assert_eq!((fence.0.bytes(),fence.1.bytes()),(100,10));
+        let next=c.requests()[0];
+        assert!(c.finish(next,Ok(((),10))));
+        assert!(!c.reserve_upload(next,1));
+        assert!(c.set_memory_limits(90,99).is_err());
+        assert_eq!(c.cpu_limit(),100);
+        drop(fence);
+        assert_eq!(c.counts().cpu_bytes,10);
+        assert!(c.reserve_upload(next,100));
+    }
     #[test]
     fn actual_sign_candidate_fits_only_its_new_mapped_buffers_and_retains_current_credit(){
         let mut cache=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:8,gpu_bytes:949402044}).unwrap();

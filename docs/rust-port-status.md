@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R805 Fence whole-tile eviction and adapt streaming to available memory (16 Dec 2026)
+
+Native whole-tile eviction and optional R1 replacement now transfer even partially uploaded GPU bytes into queue-owned permits. Renderer cleanup releases auxiliary images with the base. The governor coalesces settings and pressure resampling, defers unprotected view prefetch, and considers Linux strict commit and standard cgroup v2 ancestry. R1 room selection accepts the full 65-slot envelope. Windows native and shared Wasm checks passed, native and world test code compiled with unused warnings. No runtime tests. Recheck streaming, replacement, recovery, delayed acknowledgement and prior performance evidence on the next candidate.
+
 ## R804 Share native announcements and cancel desktop narration across focus changes (16 Dec 2026)
 
 Integrated opt-in Linux espeak-ng and macOS say narration with published localized HUD, jobs, rides, menus, map and gauges. One worker coalesces by region and stops on focus loss, suspension or exit. Windows keeps UI Automation. Reconnected standalone lighting, controller and tram test targets to production types. Windows native binary and test code type-checked with R803 margin routing, with unused warnings in test targets. No tests run. Unix builds, voices, cancellation, UIA and all production interactions remain unverified. R790 remains delivered.

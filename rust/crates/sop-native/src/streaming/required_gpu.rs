@@ -302,6 +302,26 @@ impl Streaming {
         overhead: Option<([f64;2],f64)>,
     ) -> Result<(Tiles, overlay_ground::Plan, Option<TemporaryCpu>)> {
         let tiles = self.collect_render_union(renderer, Some(demand),overhead)?;
+        // The view-distance pass runs after support residency and can restore
+        // optional off-cone requests. Remove only speculative interest, after
+        // identifying independent casters, reflections and replacement owners.
+        if self.memory.pressure() {
+            demand.retain_mut(|row| {
+                if row.required || !row.gpu_requested || row.priority < super::view_distance::PREFETCH_PRIORITY
+                    || tiles.contains(row.tile)
+                    || physics.is_some_and(|p| p.capture_required(row.tile))
+                    || self.cache.resident(row.tile).is_some_and(|r|
+                        self.required_gpu.protected(r.ticket)
+                        || self.initial_source_upload_required(physics,r.ticket)
+                        || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket)))
+                {
+                    return true;
+                }
+                self.view_distance.deferred += 1;
+                row.gpu_requested = false;
+                row.cpu_required
+            });
+        }
         let mut retiring = None;
         let ground = match overlay_ground::Plan::prepare(
             &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),

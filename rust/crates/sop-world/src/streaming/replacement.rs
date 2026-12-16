@@ -70,7 +70,7 @@ impl<T> Cache<T> {
         bytes: usize,
         protected: impl Fn(TileId) -> bool,
     ) -> Option<Vec<Ticket>> {
-        if self.entries.len() > 64 {
+        if self.entries.len() > NATIVE_CPU_WORLDS {
             return None;
         }
         let used = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
@@ -102,13 +102,21 @@ impl<T> Cache<T> {
         }
         None
     }
-    pub fn retire_optional_for_replacement(&mut self, ticket: Ticket) -> bool {
-        let valid = self
+    fn optional_for_replacement(&self, ticket:Ticket)->bool {
+        self
             .entries
             .get(&ticket.tile)
             .is_some_and(|e| e.ticket == ticket && !e.demand.required && !e.demand.cpu_required)
-            && !self.in_flight.iter().any(|t| t.tile == ticket.tile);
-        if !valid {
+            && !self.in_flight.iter().any(|t| t.tile == ticket.tile)
+    }
+    pub fn retire_optional_fenced(&mut self, ticket:Ticket, callback_bytes:usize)->Result<Option<(TemporaryGpu,TemporaryCpu)>> {
+        ensure!(self.optional_for_replacement(ticket),"optional retirement owner changed");
+        let fence=self.retirement_fence(&[ticket],callback_bytes)?;
+        drop(self.entries.remove(&ticket.tile));
+        Ok(fence)
+    }
+    pub fn retire_optional_for_replacement(&mut self, ticket: Ticket) -> bool {
+        if !self.optional_for_replacement(ticket) {
             return false;
         }
         // Destruction completes here, before any subsequent reservation/query.

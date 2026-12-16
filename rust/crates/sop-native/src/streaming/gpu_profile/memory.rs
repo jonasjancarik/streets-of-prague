@@ -158,20 +158,46 @@ fn local(info: &wgpu::AdapterInfo) -> Option<Local> {
 
 #[cfg(target_os = "linux")]
 fn ram() -> Option<Ram> {
-    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let read = |path| std::fs::read_to_string(path).ok();
+    let s = read("/proc/meminfo")?;
+    let strict = read("/proc/sys/vm/overcommit_memory").is_some_and(|s| s.trim() == "2");
+    let group = read("/proc/self/cgroup").unwrap_or_default();
+    linux_ram(&s, strict, &group, |path| std::fs::read_to_string(path).ok())
+}
+
+#[cfg(any(test,target_os="linux"))]
+fn linux_ram(s:&str, strict:bool, membership:&str, read:impl Fn(&std::path::Path)->Option<String>)->Option<Ram> {
+    use std::path::{Component,Path};
     let kib = |key: &str| {
-        s.lines()
-            .find_map(|line| line.strip_prefix(key))?
-            .split_whitespace()
-            .next()?
-            .parse::<u64>()
-            .ok()?
-            .checked_mul(1024)
+        let mut words = s.lines().find_map(|line| line.strip_prefix(key))?.split_whitespace();
+        let n=words.next()?.parse::<u64>().ok()?;
+        (words.next()?=="kB").then_some(n)?.checked_mul(1024)
     };
-    Some(Ram {
-        total: kib("MemTotal:")?,
-        available: kib("MemAvailable:")?,
-    })
+    let mut total=kib("MemTotal:")?;
+    let mut available=kib("MemAvailable:")?.min(total);
+    if strict {
+        available=available.min(kib("CommitLimit:")?.saturating_sub(kib("Committed_AS:")?));
+    }
+    // cgroup v2 may nest the game under a tighter slice. An unlimited child
+    // still competes with siblings for its parent's remaining headroom.
+    if let Some(group)=membership.lines().find_map(|line|line.strip_prefix("0::/")) {
+        let relative=Path::new(group);
+        if relative.components().all(|c| matches!(c,Component::Normal(_))) {
+            for path in relative.ancestors().take(64) {
+                let dir=Path::new("/sys/fs/cgroup").join(path);
+                let value=|name:&str|read(&dir.join(name))?.trim().parse::<u64>().ok();
+                let hard=value("memory.max");
+                let soft=value("memory.high");
+                if let Some(limit)=hard.into_iter().chain(soft).min()
+                    && let Some(current)=value("memory.current")
+                {
+                    if let Some(max)=hard { total=total.min(max); }
+                    available=available.min(limit.saturating_sub(current));
+                }
+            }
+        }
+    }
+    Some(Ram{total,available:available.min(total)})
 }
 #[cfg(target_os = "linux")]
 fn local(info: &wgpu::AdapterInfo) -> Option<Local> {
@@ -209,6 +235,23 @@ fn local(_: &wgpu::AdapterInfo) -> Option<Local> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linux_commit_and_parent_limits_do_not_add_memory() {
+        let data="MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\nCommitLimit: 8388608 kB\nCommitted_AS: 7340032 kB";
+        let gib=1024*MIB;
+        let read=|path:&std::path::Path|Some(match path.to_str()?.replace('\\',"/").as_str(){
+            "/sys/fs/cgroup/user/game/memory.max"=>"max".into(),
+            "/sys/fs/cgroup/user/memory.max"=>(8*gib).to_string(),
+            "/sys/fs/cgroup/user/memory.high"=>(7*gib).to_string(),
+            "/sys/fs/cgroup/user/memory.current"=>(3*gib).to_string(),
+            _=>return None,
+        });
+        let group="0::/user/game";
+        let ram=linux_ram(data,false,group,read).unwrap();
+        assert_eq!((ram.total,ram.available),(8*gib,4*gib));
+        assert_eq!(linux_ram(data,true,group,read).unwrap().available,gib);
+        assert_eq!(linux_ram(data,false,"0::/../other", |_|panic!()).unwrap().available,12*gib);
+    }
     #[test]
     fn cache_headroom_and_shared_memory() {
         let r = Ram {

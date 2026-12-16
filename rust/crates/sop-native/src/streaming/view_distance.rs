@@ -2,6 +2,7 @@
 use super::*;
 use sop_world::streaming::{Demand, StreetView, ViewTiles};
 mod recovery;
+pub(super) const PREFETCH_PRIORITY: u64 = 12_000;
 
 // CPU ground support can precede the first street upload. Check the exact
 // home generation, including an authenticated prior image during replacement.
@@ -138,7 +139,7 @@ impl State {
                 row.required |= required;
                 row.priority = row
                     .priority
-                    .min(if required { 2100 } else { 12000 } + distance as u64);
+                    .min(if required { 2100 } else { PREFETCH_PRIORITY } + distance as u64);
             } else {
                 anyhow::ensure!(
                     demand.len() < demand.capacity(),
@@ -149,7 +150,7 @@ impl State {
                     required,
                     cpu_required: false,
                     gpu_requested: true,
-                    priority: if required { 2100 } else { 12000 } + distance as u64,
+                    priority: if required { 2100 } else { PREFETCH_PRIORITY } + distance as u64,
                 });
             }
         }

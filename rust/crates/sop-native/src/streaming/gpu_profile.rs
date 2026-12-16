@@ -110,6 +110,7 @@ pub(super) struct Governor {
     demand: Option<Demand>,
     targets: [usize; 2],
     pressure: bool,
+    refresh_requested: bool,
     pending: Option<memory::Plan>,
     #[serde(skip)]
     sampled: Option<Instant>,
@@ -170,9 +171,16 @@ impl Governor {
         let Profile::FullCity(plan) = profile else {
             return;
         };
-        let due = self
-            .sampled
-            .is_some_and(|then| now.saturating_duration_since(then) >= Duration::from_secs(5));
+        // Settings take effect immediately. Coalesce repeated edits before
+        // querying DXGI or the kernel again, even if Auto changes every frame.
+        let changed = self.demand.is_some_and(|old| old != demand);
+        self.refresh_requested |= changed;
+        let interval = if self.refresh_requested || self.pressure {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(5)
+        };
+        let due = self.sampled.is_some_and(|then| now.saturating_duration_since(then) >= interval);
         // A queue callback or worker can change the ledger between OS
         // samples. Check local charges independently, including retirement
         // while a smaller pair of ceilings is pending.
@@ -191,6 +199,7 @@ impl Governor {
         let held = Self::charged(cache.counts(), carve);
         if due {
             self.pending = Some(sample(held.map(|n| n as u64)));
+            self.refresh_requested = false;
         }
         if let Some(next) = self.pending
             && let Some(cap) = next.gpu.checked_sub(carve)
@@ -266,7 +275,7 @@ mod tests {
         assert!(g.collision_lookahead().is_none());
         plan.cpu = 1536 * mib;
         plan.gpu = 1024 * mib;
-        g.update_with(&mut profile, &mut cache, demand, at(5000), |held| {
+        g.update_with(&mut profile, &mut cache, demand, at(1000), |held| {
             assert_eq!(held, [0, (1280 * mib) as u64]);
             plan
         });
@@ -275,9 +284,9 @@ mod tests {
         assert_eq!(cache.cpu_limit(), 2048 * mib);
         assert_eq!(cache.gpu_capacity(), 1152 * mib);
         drop(queued);
-        g.update_with(&mut profile, &mut cache, demand, at(5249), no_probe);
+        g.update_with(&mut profile, &mut cache, demand, at(1249), no_probe);
         assert!(g.pending.is_some());
-        g.update_with(&mut profile, &mut cache, demand, at(5250), no_probe);
+        g.update_with(&mut profile, &mut cache, demand, at(1250), no_probe);
         assert!(g.pending.is_none() && !g.pressure());
         assert_eq!(g.collision_lookahead(),Some(demand.view));
         assert_eq!(cache.cpu_limit(), 1536 * mib);

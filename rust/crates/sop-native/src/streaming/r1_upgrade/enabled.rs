@@ -439,6 +439,9 @@ impl Streaming {
         let camera=self.coverage.at(eye);
         let room=self.cache.replacement_room_candidates(bytes,|tile|{
             tile==keep.tile||physics.capture_required(tile)
+                ||self.cache.resident(tile).is_some_and(|r|self.required_gpu.protected(r.ticket)
+                    || self.upgrades.render_pin()==Some(r.ticket)
+                    || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket)))
                 ||self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|p|p.world.passages.required_ground_neighbors().contains(&tile))
                 ||camera.is_some_and(|c|c.0.abs_diff(tile.0)<=1&&c.1.abs_diff(tile.1)<=1)
                 ||self.cache.resident(tile).is_some_and(|r|matches!(r.priority(),1750|super::super::PHOTO_TARGET_PRIORITY))
@@ -454,8 +457,10 @@ impl Streaming {
             physics.retire(ticket)?;
             self.before_foot_shade_source_replace(&stamp,Some(renderer))?;
             self.wires.retire(ticket);self.navigation.retire(ticket);
-            self.uploads.remove(&ticket);renderer.retire_tile(ticket);
-            ensure!(self.cache.retire_optional_for_replacement(ticket),"R1 optional retirement owner changed");
+            self.uploads.remove(&ticket);self.forget_page_images(ticket,renderer);
+            if let Some((gpu,cpu))=self.cache.retire_optional_fenced(ticket,crate::streaming::RENDER_RETIRE_CPU_BYTES)? {
+                crate::streaming::retire_after_submission(renderer,gpu,cpu);
+            }
             self.geometry_changed();
             if self.upgrades.retired.len()==64{self.upgrades.retired.remove(0);}
             self.upgrades.retired.push(ticket);
