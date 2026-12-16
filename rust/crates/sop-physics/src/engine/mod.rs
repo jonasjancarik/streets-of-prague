@@ -1076,6 +1076,13 @@ impl Scene {
         self.trim_shape_credit();
         Ok(())
     }
+    /// Tile worker row identities only. Read the current fixing directly,
+    /// including foot kicks since the last presentation snapshot.
+    pub fn detached_furniture_rows(&self,epoch:u64)->Result<impl Iterator<Item=u32> + '_,Error> {
+        self.check_epoch(epoch)?;
+        Ok(self.props.iter().filter(|p| p.detached && (p.is_bench() || p.bin().is_some()))
+            .filter_map(|p|p.row))
+    }
     pub fn poses(&self) -> &[Pose] {
         &self.poses
     }

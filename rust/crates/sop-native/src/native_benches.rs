@@ -13,6 +13,8 @@ use std::{mem::size_of, sync::Arc};
 
 const ACTORS: usize = sop_world::native_benches::MAX_RIGID_ROWS;
 const TILES: usize = 64;
+#[cfg(feature="rapier-physics")]
+const ROWS: usize = ACTORS + crate::native_physics::BASE_PROP_CAPACITY;
 
 pub use sop_world::native_benches::LiveSource as Source;
 struct Kept {
@@ -29,6 +31,8 @@ pub struct State {
     pub error: Option<String>,
     transactions: u64,
     grid_revision: u64,
+    #[cfg(feature="rapier-physics")]
+    detached_rows: Option<[u32;ROWS]>,
     cold_bytes:usize,
     preparation_cpu:Option<usize>,
 }
@@ -41,6 +45,8 @@ impl State {
         self.published.clear();
         self.grid_revision = self.grid_revision.checked_add(1).context("bench retirement revision")?;
         self.epoch = next_epoch;
+        #[cfg(feature="rapier-physics")]
+        { self.detached_rows=None; }
         self.error = None;
         self.cold_bytes = 0;
         self.preparation_cpu = None;
@@ -54,6 +60,33 @@ impl State {
     }
     pub(super) fn grid_revision(&self) -> u64 { self.grid_revision }
 
+    /// Called between the physical solve (including foot kicks) and the
+    /// first subsequent grid consumer. A detached row stays out even if its
+    /// birth tile has been replaced. No body motion is inferred here.
+    #[cfg(feature="rapier-physics")]
+    pub(super) fn read_fixings(&mut self,epoch:u64,scene:&crate::native_physics::Scene)->Result<()> {
+        let detached=scene.detached_furniture_rows(epoch)
+            .map_err(|e|anyhow::anyhow!("furniture fixing epoch: {e:?}"))?;
+        let mut rows=[u32::MAX;ROWS];
+        let mut n=0;
+        for row in detached {
+            *rows.get_mut(n).context("detached furniture exceeds physical roster")?=row;
+            n+=1;
+        }
+        rows[..n].sort_unstable();
+        let next=(n!=0).then_some(rows);
+        if self.detached_rows!=next {
+            self.grid_revision=self.grid_revision.checked_add(1).context("standing furniture revision")?;
+            self.detached_rows=next;
+        }
+        Ok(())
+    }
+    fn released(&self,row:u32)->bool {
+        #[cfg(feature="rapier-physics")]
+        { self.detached_rows.as_ref().is_some_and(|rows|rows.binary_search(&row).is_ok()) }
+        #[cfg(not(feature="rapier-physics"))]
+        { self.kept.iter().any(|k|k.source.row()==row && k.detached) }
+    }
     /// The unlevelled grid query already chose its tile. Read its current
     /// receipt only, with the same detached-row witness as physical views.
     pub(super) fn crowd_cell(&self, cache: &Cache<PreparedTile>, id: sop_world::streaming::TileId, x: f64, y: f64) -> u8 {
@@ -68,7 +101,7 @@ impl State {
             .and_then(|tile| tile.benches.as_ref().ok())
             .and_then(Option::as_ref) else { return 0; };
         receipt.standing_cell(0, x, y, 0, |row| {
-            self.kept.iter().any(|k| k.source.row() == row && k.detached)
+            self.released(row)
         })
     }
 
@@ -252,6 +285,8 @@ impl State {
             self.epoch = epoch;
             self.preparation_cpu=None;self.cold_bytes=0;
         }
+        #[cfg(feature="rapier-physics")]
+        if let Some(scene)=physics.police_scene() { self.read_fixings(epoch,scene)?; }
         self.prepare_metadata(cache,renderer,model)?;
         let mut sources = Vec::with_capacity(TILES);
         for ticket in physics.bench_tickets() {
@@ -289,7 +324,10 @@ impl State {
                 .bench_pose(epoch, &k.source)?
                 .context("bench live Scene authority disappeared")?;
             if k.detached != pose.1 {
+                #[cfg(not(feature="rapier-physics"))]
+                {
                 self.grid_revision = self.grid_revision.checked_add(1).context("bench grid revision")?;
+                }
                 k.detached = pose.1;
             }
             if k.detached {

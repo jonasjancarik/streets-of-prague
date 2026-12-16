@@ -59,9 +59,6 @@ struct StandingCell {
     cell: u32,
     row: u32,
 }
-// Mapped and inferred identities use at most 31 bits. Bins have a
-// separate live actor owner, but are solid in the cold parking grid.
-const PARKING_BIN:u32 = u32::MAX-1;
 impl Receipt {
     pub(crate) fn parking_solid(&self,x:f64,y:f64)->bool {
         let [w,h]=self.geo.dimensions();
@@ -123,7 +120,7 @@ impl Receipt {
         if self.cells[at..]
             .iter()
             .take_while(|v| v.cell == cell as u32)
-            .any(|v| v.row == u32::MAX || (v.row != PARKING_BIN && !detached(v.row)))
+            .any(|v| v.row == u32::MAX || !detached(v.row))
         {
             return 255;
         }
@@ -160,6 +157,9 @@ pub(crate) fn stamp(
     // sentinel cannot name a source row, even after the bench detaches.
     let fixed = source.mapped().iter().filter(|p| p.fixed_span().is_some());
     let bins = spots.iter().filter(|p| p.kind == crate::furniture_placement::Kind::Bin);
+    // The bin array is built in spot order. Share its exact mapped or
+    // inferred identity, retaining the original f64 pose for cell coverage.
+    ensure!(bins.clone().count()==source.instances().len(),"bin standing identities");
     let count = instances.len() + fixed.clone().count() + bins.clone().count();
     ensure!(count == spots.iter().filter(|p| !p.kind.flat()).count(), "incomplete parking furniture raster");
     let mut cells = Vec::new();
@@ -167,7 +167,7 @@ pub(crate) fn stamp(
     let benches = instances.iter().map(|p| (p.row, p.spot, p.family.kind().size()));
     for (owner, [px, py, _, a], [hx, hy]) in benches.chain(
         fixed.map(|p| (u32::MAX, p.spot, p.kind.size()))
-    ).chain(bins.map(|p| (PARKING_BIN,[p.x,p.y,p.z,p.angle],p.kind.size()))) {
+    ).chain(bins.zip(source.instances()).map(|(p,bin)| (bin.row,[p.x,p.y,p.z,p.angle],p.kind.size()))) {
         let radius = ((hx.hypot(hy) + 0.35) * 2.).ceil() as isize;
         ensure!(radius <= 3, "standing cell reservation");
         let (c, s) = (a.cos(), a.sin());
@@ -582,8 +582,7 @@ mod tests {
                 .build_r1(index.clone(), Some(context.clone()), None, || false)
                 .unwrap();
             let json = ready(files.read(&format!("tiles/{}_{}.json", tile.0, tile.1))).unwrap();
-            let receipt = Arc::new(
-                prepare(
+            let (bins,seats) = crate::native_bins::prepare(
                     p.world.clone(),
                     &json,
                     Some(&context),
@@ -591,8 +590,8 @@ mod tests {
                     p.source_digest,
                     || false,
                 )
-                .unwrap(),
-            );
+                .unwrap();
+            let receipt = Arc::new(seats);
             assert_eq!(receipt.instances().iter().filter(|i|i.family == Family::Bench).count(), count);
             assert!(receipt.owns(&p.world, &catalogue));
             if tile == TileId(2, 1) {
@@ -638,10 +637,11 @@ mod tests {
             );
             assert!(c.cell < (w * h) as u32);
             assert!(receipt.parking_solid(x,y));
-            for bin in receipt.cells.iter().filter(|v| v.row==PARKING_BIN) {
+            for bin in receipt.cells.iter().filter(|v| bins.instances().iter().any(|b| b.row==v.row)) {
                 let bx=(bin.cell as usize % w) as f64 * 0.5 + 0.25 - receipt.geo.origin[0];
                 let by=receipt.geo.size[1] - (bin.cell as usize / w) as f64 * 0.5 - 0.25 - receipt.geo.origin[1];
                 assert!(receipt.parking_solid(bx,by));
+                assert_eq!(receipt.standing_cell(0,bx,by,0,|row| row!=bin.row),255);
                 let fixed=receipt.cells.iter().any(|v| v.cell==bin.cell && v.row==u32::MAX);
                 assert_eq!(receipt.standing_cell(0,bx,by,0,|_|true)==255,fixed);
             }

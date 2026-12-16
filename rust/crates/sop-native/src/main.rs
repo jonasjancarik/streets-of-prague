@@ -4080,6 +4080,12 @@ impl App {
         }else{None};
         self.physics.kick_boards(u64::from(self.scene_epoch),&self.game.walker,self.game.walker_support.level.unwrap_or(0),!self.game.driving&&!self.game.boarding.active()&&!play_options.external_walker_motion)?;
         #[cfg(feature="rapier-physics")]
+        if let (Some(stream),Some(scene))=(&mut self.streaming,self.physics.police_scene()) {
+            stream.benches.read_fixings(u64::from(self.scene_epoch),scene)?;
+        }
+        #[cfg(feature="rapier-physics")]
+        let world=GroundView::new(&mvp.world,self.streaming.as_ref());
+        #[cfg(feature="rapier-physics")]
         if let Some(delta)=recoil {native_r2_host::foot_recoil(&mut self.game,&world,foot_before,delta);}
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.

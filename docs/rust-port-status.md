@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R844 Drive live standing furniture cells from Rapier fixing state (16 Dec 2026)
+
+Shared furniture cells now retain real mapped and inferred bin row identities. Native reads current detached rows from the same epoch Scene after foot kicks and during publication. Overlap retains other contributors, immutable parking stays unchanged and tours see revision changes without an extra solve. Existing full-ticket and held-start retirement apply. Native and wasm strict checks and native/world/physics test code passed with inherited test warnings. Recheck bin and bench kick, overlaps, moving crowds and streamed birth return.
+
 ## R843 Use pre-detachment street furniture and enclosed ground for parking (16 Dec 2026)
 
 Parking workers now borrow the authenticated original furniture grid, including bin cells computed from the exact f64 spots alongside all standing and fixed owners. Nonzero enclosed ground and furniture exclude both candidate car points and exclusive trunk cells, including pristine restart. Worker pins include receipt storage. Publication checks receipt ownership and follows the same catalogue across replacement. Added cold versus live cell coverage. Native and shared strict checks plus native/world test code passed with inherited test warnings. Recheck seeded stock, replacement and cancellation. Prior parking counts may change.
