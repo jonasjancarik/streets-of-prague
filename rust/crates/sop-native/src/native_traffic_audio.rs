@@ -6,7 +6,7 @@
 use crate::audio::{self, honk};
 use crate::native_traffic::{CycleHonkOrigin, Event, HonkOrigin};
 use sop_app::sound::EventStamp;
-use sop_core::{interaction::distance, traffic::Agent, vehicle::FourWheelClass};
+use sop_core::{interaction::distance, traffic::Agent};
 const SOURCES: usize = 1024;
 /// One consumed step's receipt (the shared `audio::honk` transport policy).
 pub type HonkReceipt = honk::Receipt;
@@ -256,15 +256,11 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
     let Some(profile) = car.four_wheel() else {
         return Err(Error::UnsupportedClass);
     };
-    if matches!(profile.class,FourWheelClass::Bus|FourWheelClass::Minibus){return Ok(audio::PassingTraits{electric_variant:false,heavy:true,two:None});}
-    // The admitted eight ordinary source classes have no heavy/two flags.
-    // Never infer those flags from mass, Physics presence, model or paint.
-    if !honk::ordinary(profile.class) {
-        return Err(Error::UnsupportedClass);
-    }
+    // One rejected agent invalidates the entire passing mix. Use the same
+    // canonical spec flag as the horn for every actual traffic profile.
     Ok(audio::PassingTraits {
         electric_variant: profile.variant.as_ref().is_some_and(|v| v.id == "electric"),
-        heavy: false,
+        heavy: honk::four_wheel(profile.class) == audio::HornKind::Heavy,
         two: None,
     })
 }
@@ -272,6 +268,7 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sop_core::vehicle::FourWheelClass;
     use sop_core::traffic::TrafficEvent;
     #[test]
     fn bus_audio_uses_actual_heavy_traits_without_a_new_engine(){
@@ -385,14 +382,43 @@ mod tests {
         );
         assert_eq!(state.status(None)["sources"], 0);
         assert_eq!(ids.available(), available);
-        let police = sop_core::driving::Car::from_profile(
-            sop_core::vehicle::profile(FourWheelClass::Police, None).unwrap(),
-            0.,
-            0.,
-            0.,
-        )
-        .unwrap();
-        assert!(matches!(traits(&police), Err(Error::UnsupportedClass)));
+    }
+    #[test]
+    fn all_source_profiles_follow_spec_heavy_for_passing_and_honk() {
+        use FourWheelClass::*;
+        for class in [Hatch,Sedan,Suv,Van,Coupe,Estate,Taxi,Pickup,Police,Ambulance,Bus,Minibus,Fire,Truck,Artic,Garbage] {
+            let car=sop_core::driving::Car::from_profile(sop_core::vehicle::profile(class,None).unwrap(),1.,2.,0.).unwrap();
+            let heavy=matches!(class,Truck|Artic|Bus|Minibus|Fire|Garbage);
+            let actual=traits(&car).unwrap();
+            assert_eq!(actual.heavy,heavy,"{class:?}");
+            assert!(actual.two.is_none()&&!actual.electric_variant);
+            assert_eq!(honk::four_wheel(class),if heavy{audio::HornKind::Heavy}else{audio::HornKind::Car});
+        }
+    }
+
+    #[test]
+    fn refuse_round_keeps_neighbouring_traffic_and_heavy_horn_audible() {
+        let (graph,_batch,_ids,mut t)=traffic("hatch");
+        let sampler=SpawnSampler::new(&graph,vec![graph.edges()[0].clone()],SpawnKind::Explicit("garbage".into())).unwrap();
+        let SpawnOutcome::Spawned(id)=t.spawn(&graph,&sampler,&mut ||0.5,&mut |_,_,_|true,&mut |_|true).unwrap() else {panic!("garbage constructor")};
+        let token=t.configure_refuse(id).unwrap();
+        let cart=&t.refuse_frame(&token).unwrap().car.car;
+        let l=listener(&t);
+        let mut state=State::new();
+        let (mut sound,mut voice)=sound();
+        let rng=audio::traffic_test_support::random(&sound);
+        let r=state.update(Sources::Known(t.agents()),l,0.,Some(&mut sound));
+        assert_eq!(r.environment,Some(audio::MixSubmit::Queued));
+        assert_eq!(state.inputs.len(),2);
+        assert!(!state.inputs[0].traits.heavy&&state.inputs[1].traits.heavy);
+        assert_eq!(state.inputs[1].key,id.encoded());
+        assert_eq!(r.passing,Some(audio::PassingSubmission::Queued{heard:2}));
+        assert_eq!(audio::traffic_test_support::random(&sound),rng);
+        render(&mut voice,44100);
+        assert!(render(&mut voice,4410)>1e-5);
+        let o=HonkOrigin{id,x:cart.x,y:cart.y,class:cart.four_wheel().unwrap().class};
+        let receipt=state.consume_honks(stamp(1),&[honk(o,true)],&[origin(&t),o],l,Some(&mut sound));
+        assert_eq!((receipt.observed,receipt.queued,receipt.unsupported),(1,1,0));
     }
     #[test]
     fn actual_sound_receives_complete_frames_excludes_occupied_and_empty_releases_without_rng() {
@@ -658,7 +684,7 @@ mod tests {
         assert_eq!(state.status(Some(&sound))["honks"]["total"]["observed"], 3);
     }
     #[test]
-    fn missing_unsupported_and_duplicate_origins_never_invent_a_horn_or_pitch_draw() {
+    fn missing_invalid_and_duplicate_origins_never_invent_a_horn_or_pitch_draw() {
         let (_g, _b, ids, t) = traffic("hatch");
         let o = origin(&t);
         let l = listener(&t);
@@ -673,13 +699,13 @@ mod tests {
             1
         );
         let bad = HonkOrigin {
-            class: FourWheelClass::Police,
+            x: f64::NAN,
             ..o
         };
         assert_eq!(
             state
                 .consume_honks(stamp(2), &e, &[bad], l, Some(&mut sound))
-                .unsupported,
+                .invalid,
             1
         );
         assert!(

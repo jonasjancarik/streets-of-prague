@@ -1,14 +1,10 @@
-//! Native traffic honk transport, moved unchanged out of
-//! `native_traffic_audio::State::consume_vehicle_honks` and shared by native
-//! and the browser (`sop-web` `foreground_audio::horns`, through #[path]).
+//! Shared Source traffic honk transport for native and browser hosts.
 //!
 //! One successful controller step: its ordered `Controller(Honk)` events are
 //! mapped to the exact pre-controller origins (`NativeTraffic::honk_origins`,
 //! `cycle_honk_origins`: actual id, XY and class/kind before the route moved),
 //! never a later render pose, and each is offered once to Source `Sound.toot`
-//! through the host's narrow `toot` callback. Kinds: buses and minibuses are
-//! Heavy, the eight ordinary classes Car, Bike/Moto from the actual cycle;
-//! any other class is counted unsupported (no horn invented).
+//! through the host's narrow toot callback using main.ts hornKind.
 //!
 //! The step stamp (scene epoch, `step_sequence`) is native transport dedupe
 //! only: a repeated or older stamp is a duplicate with no toot, no clock read
@@ -63,7 +59,7 @@ struct Origin {
     id: CityActorId,
     x: f64,
     y: f64,
-    kind: Option<Kind>,
+    kind: Kind,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Receipt {
@@ -138,27 +134,12 @@ impl Index {
     }
 }
 
-/// The admitted eight ordinary Source classes. Heavy/two-wheel flags are never
-/// inferred from mass, Physics presence, model or paint.
-pub fn ordinary(class: FourWheelClass) -> bool {
-    matches!(
-        class,
-        FourWheelClass::Hatch
-            | FourWheelClass::Sedan
-            | FourWheelClass::Suv
-            | FourWheelClass::Van
-            | FourWheelClass::Coupe
-            | FourWheelClass::Estate
-            | FourWheelClass::Taxi
-            | FourWheelClass::Pickup
-    )
-}
-/// Horn family of an actual four-wheel origin; None is unsupported.
-pub fn four_wheel(class: FourWheelClass) -> Option<Kind> {
-    if matches!(class, FourWheelClass::Bus | FourWheelClass::Minibus) {
-        Some(Kind::Heavy)
-    } else {
-        ordinary(class).then_some(Kind::Car)
+/// Source car.ts spec.heavy is independent of mass, model or route.
+pub fn four_wheel(class: FourWheelClass) -> Kind {
+    use FourWheelClass::*;
+    match class {
+        Bus | Minibus | Fire | Truck | Artic | Garbage => Kind::Heavy,
+        Hatch | Sedan | Suv | Van | Coupe | Estate | Taxi | Pickup | Police | Ambulance => Kind::Car,
     }
 }
 /// Horn family of an actual cycle origin (a bicycle rings its bell).
@@ -233,7 +214,7 @@ impl Honks {
                     id: o.id,
                     x: o.x,
                     y: o.y,
-                    kind: Some(cycle(o.kind)),
+                    kind: cycle(o.kind),
                 });
                 refused = !index.rebuild(four.chain(two));
             }
@@ -259,10 +240,7 @@ impl Honks {
                 receipt.missing_origin += 1;
                 continue;
             };
-            let Some(kind) = origin.kind else {
-                receipt.unsupported += 1;
-                continue;
-            };
+            let kind = origin.kind;
             let east = origin.x - ear.x;
             let north = origin.y - ear.y;
             let distance = distance(east, north);

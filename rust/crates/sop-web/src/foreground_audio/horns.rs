@@ -321,7 +321,7 @@ impl State {
             "stamp":self.stamp.map(|s|[s.epoch,s.sequence]),
             "honks":{"total":self.honks.total(),"last":self.honks.last(),"duplicate_steps":self.honks.duplicate_steps(),"refused_steps":self.honks.refused_steps()},
             "index_bytes":index_bytes,"index_bound":Index::bytes_bound(),"sources":honk::SOURCES,"events":honk::EVENTS,
-            "kinds":"native audio::honk: bus/minibus heavy, eight ordinary classes car, bike bell, moto; other classes unsupported",
+            "kinds":"native audio::honk: Source spec.heavy or car for all four-wheel classes, bike bell, moto",
             "sirens":"required"})
     }
 }

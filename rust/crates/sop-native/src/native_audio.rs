@@ -236,10 +236,7 @@ impl Events {
             match game.car.kind() {
                 VehicleKind::TwoWheel(Kind::Bike) => audio::HornKind::Bike,
                 VehicleKind::TwoWheel(Kind::Moto) => audio::HornKind::Moto,
-                VehicleKind::FourWheel(class) => {
-                    use sop_core::vehicle::FourWheelClass as C;
-                    if matches!(class,C::Truck|C::Artic|C::Bus|C::Minibus|C::Fire|C::Garbage){audio::HornKind::Heavy}else{audio::HornKind::Car}
-                },
+                VehicleKind::FourWheel(class) => audio::honk::four_wheel(class),
             }
         } else {
             audio::HornKind::Car

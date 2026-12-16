@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R722 Keep passing traffic audible when police and refuse vehicles join (16 Dec 2026)
+
+R717 Lidická renderer-frame.json reports Invalid(UnsupportedClass) for the final update and 4594 invalid of 4873 High calls, 4282 of 4553 Auto. Both first completed pictures already include a police traffic agent and the last include refuse carts. Native rejected an entire mix when it encountered either. Source audio.ts selects from all agents excluding bikes and the occupied car.
+
+Passing and shared honk transport now use the same exhaustive car.ts spec.heavy mapping for all 16 four-wheel classes, including owned horns. Invalid motion, missing identity, duplicate and queue guards remain. 28 focused tests passed including an actual hatch and configured refuse round, two audible voices through PCM, heavy toot, all profiles, occupancy, hold and RNG. Native and shared strict checks passed. Verify zero invalid traffic updates and actual device output in the next production journeys. R717 remains delivered with the defect.
+
 ## R721 Cast service roof lights onto the native street (16 Dec 2026)
 
 Native previously drew the roof LEDs without the lamps.ts road pools. Source-order police, fire, ambulance and refuse pairs now follow the same service lists, controlled car switches, flash phases, reach and residual glow. They use the actual pictured body, local road layers, owner exclusion and existing bounded bank after tails and before tram lights. No new actor state or simulation work.
