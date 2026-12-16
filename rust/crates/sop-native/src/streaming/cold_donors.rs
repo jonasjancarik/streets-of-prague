@@ -9,7 +9,7 @@ use sop_world::{
 };
 use std::mem::size_of;
 
-const MAX: usize = 24; // one donor border around at most 5 x 5 initial tiles
+const MAX: usize = CPU_WORLDS - 9; // at least nine initial homes, never additional residents
 pub(crate) struct Finished {
     pub job: Preparation,
     pub result: Result<PreparedTile, String>,
@@ -18,12 +18,22 @@ pub(crate) struct Finished {
     pub work: Profile,
 }
 
-#[derive(Default)]
 pub(super) struct Donors {
     active: bool,
     handoff: Option<Instant>,
     wanted: [Option<TileId>; MAX],
     staged: [Option<Box<Finished>>; MAX],
+}
+
+impl Default for Donors {
+    fn default() -> Self {
+        Self {
+            active: false,
+            handoff: None,
+            wanted: [None; MAX],
+            staged: [const { None }; MAX],
+        }
+    }
 }
 
 impl Donors {
@@ -34,6 +44,7 @@ impl Donors {
         ring: &[Demand],
         point: [f64; 2],
         limit: usize,
+        radius: f64,
     ) {
         // No wider search when the accepted preset only supports the
         // mandatory ring. Prioritize neighbours shared by multiple homes.
@@ -41,7 +52,7 @@ impl Donors {
             return;
         }
         self.active = true;
-        let mut rows = [(TileId(0, 0), 0u8); 49];
+        let mut rows = [(TileId(0, 0), 0u8); MAX];
         let mut len = 0;
         for home in ring {
             for dx in -1..=1 {
@@ -68,6 +79,50 @@ impl Donors {
             b.1.cmp(&a.1)
                 .then_with(|| index.source_tile_order(point, a.0, b.0))
         });
+        // An actor just beyond a visible tile can need that tile's
+        // neighbour as well. Use only the extra CPU-world capacity. The
+        // original support list stays first and is unchanged for every
+        // cache size. These are private loans, never new actor interests.
+        let first = len;
+        if limit > 49
+            && first < limit.saturating_sub(ring.len())
+            && radius.is_finite()
+            && radius > 0.
+        {
+            for n in 0..first {
+                let home = rows[n].0;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        let (Some(i), Some(j)) = (home.0.checked_add(dx), home.1.checked_add(dy))
+                        else {
+                            continue;
+                        };
+                        let tile = TileId(i, j);
+                        let centre = [
+                            (f64::from(i) + 0.5) * index.tile - index.origin[0],
+                            (f64::from(j) + 0.5) * index.tile - index.origin[1],
+                        ];
+                        if len == rows.len()
+                            || !coverage.contains_tile(tile)
+                            || ring.iter().any(|r| r.tile == tile)
+                            || rows[..len].iter().any(|r| r.0 == tile)
+                            || !worker_pool::near_source(
+                                point,
+                                centre,
+                                // Match the footprint of a current or predicted city actor.
+                                index.tile + 2. * CITY_SUPPORT_HALF,
+                                radius + 2. * index.tile,
+                            )
+                        {
+                            continue;
+                        }
+                        rows[len] = (tile, 0);
+                        len += 1;
+                    }
+                }
+            }
+            rows[first..len].sort_unstable_by(|a, b| index.source_tile_order(point, a.0, b.0));
+        }
         for (slot, row) in self
             .wanted
             .iter_mut()
@@ -248,7 +303,7 @@ mod tests {
         assert_eq!(ring.len(), 16);
         let plan = |limit| {
             let mut d = Donors::default();
-            d.plan(&coverage, &index, &ring, point, limit);
+            d.plan(&coverage, &index, &ring, point, limit, 380.);
             std::iter::from_fn(|| d.next()).collect::<Vec<_>>()
         };
         let ids = plan(49);
@@ -273,6 +328,51 @@ mod tests {
             assert!(ids.contains(&id));
         }
     }
+    #[test]
+    fn extended_support_uses_only_spare_world_slots_after_the_first_border() {
+        let (_, index) = city();
+        let coverage = Coverage::new(&index);
+        let point = [-4067.087063042185, 1440.1374726324439];
+        let seed = coverage.at(point).unwrap();
+        let plan = |point, seed, radius, limit| {
+            let ring = cold_player_ring(&coverage, point, seed, &index, radius, limit).unwrap();
+            let mut donors = Donors::default();
+            donors.plan(&coverage, &index, &ring, point, limit, radius);
+            let mut ids = Vec::new();
+            while let Some(tile) = donors.next() {
+                assert!(coverage.contains_tile(tile));
+                assert!(!ids.contains(&tile) && !ring.iter().any(|r| r.tile == tile));
+                ids.push(tile);
+            }
+            assert!(ids.len() + ring.len() <= limit);
+            ids
+        };
+        let point = [-4066.2217986356804, 1435.133178680797];
+        let small = plan(point, seed, 400., 49);
+        let large = plan(point, seed, 400., CPU_WORLDS);
+        assert!(large.starts_with(&small));
+        for id in [
+            TileId(56, 57),
+            TileId(56, 59),
+            TileId(56, 60),
+            TileId(54, 61),
+            TileId(51, 61),
+            TileId(49, 57),
+        ] {
+            assert!(large.contains(&id), "{id:?}");
+        }
+        assert!(!large.contains(&TileId(56, 61)));
+        assert!(!plan(point, seed, 380., CPU_WORLDS).contains(&TileId(56, 60)));
+        for delta in [[-400., 300.], [350., -280.], [125., 125.]] {
+            let p = [point[0] + delta[0], point[1] + delta[1]];
+            let seed = coverage.at(p).unwrap();
+            for radius in [200., 400., 500.] {
+                let base = plan(p, seed, radius, 49);
+                assert!(plan(p, seed, radius, CPU_WORLDS).starts_with(&base));
+            }
+        }
+    }
+
     #[test]
     fn actual_private_tile_is_one_shot_with_matching_map_profile_and_cache_loan() {
         let (files, index) = city();

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R729 Use spare cold CPU slots for the outer actor support tiles (16 Dec 2026)
+
+In the R717 High and Auto captures the first interactive tick had one missing tile. 56_60 returned 209 and 242 ms later. Both then spent about 84 ms in a held fixed phase before tick two. Keep all existing private neighbours first. On larger CPU caches only, include a second border in Source distance order bounded by the current view, two tile widths and the same eight metre actor footprint. Keep two jobs, existing byte loans, cache limits, pressure and expiry, revalidation and the ordinary live request. No new resident, physical or visual demand.
+
+132 focused native tests and strict lint passed. Production map tests include the six delayed tiles, smaller radius exclusion, three other origins and exact first-border order. Compare actual hits, cold CPU, memory, first tick and second tick on the next matched player. Extra preparation may compete with initialization. Retired 27 verified superseded test executables for the disk reserve. No dependency or player removal.
+
 ## R728 Share four DX12 compiler lanes across pavement and landmarks (16 Dec 2026)
 
 R717 spent 2,645 ms High and 1,545 ms Auto in the full ground materials stage. Overlap the two pavement and two landmark variants on DX12 when the existing four lanes are available. Landmark setup has no texture upload. Scope checks return to one renderer owner before independent installation and generation advancement. Smaller hosts keep serial compilation. Passage preparation now follows the pair when pavement assets are ready. No asset, shader, sample or draw reductions.

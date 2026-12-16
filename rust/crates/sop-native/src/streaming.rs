@@ -78,6 +78,7 @@ pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
 // The render atlas and Rapier keep their independent 49-owner bounds.
 // A cold Source query can span 16 CPU Worlds in addition to that union.
 // These are metadata slots only. Payloads still need full Cache byte credit.
+const CITY_SUPPORT_HALF: f64 = 8.;
 pub(crate) const CPU_WORLDS:usize=sop_world::streaming::NATIVE_CPU_WORLDS;
 const _: () = assert!(CPU_WORLDS == crate::native_physics_main::SOURCE_CHUNKS + 16);
 const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<[Option<Ticket>;49]>();
@@ -983,7 +984,7 @@ impl Streaming {
         let ring=cold_player_ring(&self.coverage,point,seed.ticket.tile,self.index(),radius,self.cache.tile_limit())?;
         if ring.len()>self.cache.tile_limit(){return Ok(());}
         if matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))&&self.map_scope.is_some(){
-            self.donors.plan(&self.coverage,&self.index,&ring,point,self.cache.tile_limit());
+            self.donors.plan(&self.coverage,&self.index,&ring,point,self.cache.tile_limit(),radius);
         }
         let retired=self.cache.reconcile(ring)?;
         anyhow::ensure!(retired.is_empty(),"cold local view displaced seed");
@@ -2358,8 +2359,8 @@ fn actor_demands_with_current_support(
                 point.into_iter().all(f64::is_finite),
                 "invalid city streaming point"
             );
-            for x in [-8., 8.] {
-                for y in [-8., 8.] {
+            for x in [-CITY_SUPPORT_HALF, CITY_SUPPORT_HALF] {
+                for y in [-CITY_SUPPORT_HALF, CITY_SUPPORT_HALF] {
                     if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
                         // The acknowledged Population tail still owns its
                         // topology and pending choice, but no longer queries
