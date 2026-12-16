@@ -95,11 +95,9 @@ pub(super) fn construct(arrival:&mut Arrival,crowd:&mut crate::native_crowd::Nat
     Ok(done)
 }
 pub(crate) fn pull(field:&FootfallMap,e:&sop_core::network::WalkEdge)->Result<f64,NetworkError>{
-    let p=e.path().at(e.path().length()/2.);
     // This bounded Source map has no generated country owner. Source's beyond
     // callback therefore reads a genuinely absent builtUp entry, exactly0.
-    let busy=field.at(p.x,p.y,|_,_|Beyond::CheckedSourceAbsent).map_err(|_|NetworkError::Invalid("actual pedestrian Footfall"))?;
-    sop_core::footfall::pull_at(busy)
+    sop_core::footfall::source_pull(e,|x,y|field.at(x,y,|_,_|Beyond::CheckedSourceAbsent).map_err(|_|NetworkError::Invalid("actual pedestrian Footfall")))
 }
 #[allow(clippy::too_many_arguments,reason="Same Source scatter inputs and one retained chosen callback")]
 pub(super) fn scatter(crowd:&mut crate::native_crowd::NativeCrowd,roads:&roads::Roads,coverage:&sop_world::streaming::Coverage,field:&FootfallMap,at:[f64;2],world:&impl Ground,camera:Camera,radius:f64,wardrobe:Wardrobe,only_far:bool,random:&mut dyn FnMut()->f64,picture:&mut dyn FnMut(&Person)->bool)->Result<bool>{

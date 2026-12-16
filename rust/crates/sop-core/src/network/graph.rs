@@ -247,6 +247,7 @@ impl DriveEdge {
 }
 #[derive(Debug)]
 pub struct WalkEdge {
+    pub(crate) busy: std::sync::OnceLock<f64>,
     raw: RawStreetEdge,
     path: Polyline,
     side: f64,
@@ -320,6 +321,10 @@ fn text_cost(e: &RawStreetEdge) -> usize {
         + e.name.as_ref().map_or(0, String::capacity)
         + e.surface.as_ref().map_or(0, String::capacity)
 }
+fn walk_edge_bytes(e:&RawStreetEdge)->Result<usize,NetworkError>{
+    edge_bytes(e)?.checked_add(std::mem::size_of::<std::sync::OnceLock<f64>>())
+        .ok_or(NetworkError::Limit("walk edge density bytes"))
+}
 fn edge_bytes(e: &RawStreetEdge) -> Result<usize, NetworkError> {
     let fixed = 1024_usize
         .checked_add(
@@ -360,9 +365,9 @@ fn edge_bytes(e: &RawStreetEdge) -> Result<usize, NetworkError> {
 /// on Err), without mutating or allocating, for readers of a tile's street
 /// receipt that hold no graph.
 pub fn admit_batch(list: &[RawStreetEdge], limits: GraphLimits) -> Result<(), NetworkError> {
-    validate(list, limits)
+    validate(list, limits, false)
 }
-fn validate(list: &[RawStreetEdge], l: GraphLimits) -> Result<(), NetworkError> {
+fn validate(list: &[RawStreetEdge], l: GraphLimits, walking:bool) -> Result<(), NetworkError> {
     if list.len() > l.batch_edges {
         return Err(NetworkError::Limit("batch edges"));
     }
@@ -423,7 +428,7 @@ fn validate(list: &[RawStreetEdge], l: GraphLimits) -> Result<(), NetworkError> 
             .checked_add(e.pts.len())
             .ok_or(NetworkError::Limit("batch points"))?;
         bytes = bytes
-            .checked_add(edge_bytes(e)?)
+            .checked_add(if walking {walk_edge_bytes(e)?}else{edge_bytes(e)?})
             .ok_or(NetworkError::Limit("batch bytes"))?;
         if points > l.points || bytes > l.bytes {
             return Err(NetworkError::Limit("batch preparation"));
@@ -494,7 +499,7 @@ impl DriveGraph {
         self.out.get(node).map_or(&[], Vec::as_slice)
     }
     pub fn add_batch(&mut self, list: Vec<RawStreetEdge>) -> Result<DriveBatch, NetworkError> {
-        validate(&list, self.budget.0.limits)?;
+        validate(&list, self.budget.0.limits, false)?;
         let receipt = self.budget.acquire(
             0,
             0,
@@ -727,7 +732,7 @@ impl WalkGraph {
         self.adj.get(node).map_or(&[], Vec::as_slice)
     }
     pub fn add_batch(&mut self, list: Vec<RawStreetEdge>) -> Result<WalkBatch, NetworkError> {
-        validate(&list, self.budget.0.limits)?;
+        validate(&list, self.budget.0.limits, true)?;
         let list: Vec<_> = list.into_iter().filter(|e| !no_strolling(&e.hw)).collect();
         let receipt = self.budget.acquire(
             0,
@@ -768,10 +773,11 @@ impl WalkGraph {
                         .len()
                         .checked_mul(2)
                         .ok_or(NetworkError::Limit("edge points"))?,
-                    edge_bytes(&raw)?,
+                    walk_edge_bytes(&raw)?,
                     0,
                 )?;
                 let e = Arc::new(WalkEdge {
+                    busy: std::sync::OnceLock::new(),
                     raw,
                     path,
                     side,

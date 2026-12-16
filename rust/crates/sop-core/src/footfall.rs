@@ -13,6 +13,16 @@ pub fn pull_at(busy:f64)->Result<f64,Error>{
     Ok((0.02+busy).powf(1.5))
 }
 
+/// Source caches the first midpoint reading on the live WalkEdge. A shared
+/// tile receipt sees that same reading even after builtUp gains a new tile.
+/// Failures (including pending publications) never populate the edge.
+pub fn source_pull(edge:&WalkEdge,sample:impl FnOnce(f64,f64)->Result<f64,Error>)->Result<f64,Error>{
+    if let Some(&value)=edge.busy.get(){return pull_at(value);}
+    let point=edge.path().at(edge.path().length()/2.);
+    let busy=sample(point.x,point.y)?;
+    if !busy.is_finite() || busy<0. {return Err(Error::Invalid("footfall density"));}
+    pull_at(*edge.busy.get_or_init(||busy))
+}
 pub struct Footfall {
     share: Vec<f32>,
     width: usize,
@@ -127,7 +137,7 @@ impl Footfall {
         self.at(x,y)
     }
     pub fn pull_with_beyond(&self,edge:&WalkEdge,beyond:impl FnMut(f64,f64)->Result<f64,Error>)->Result<f64,Error>{
-        let p=edge.path().at(edge.path().length()/2.);pull_at(self.at_with_beyond(p.x,p.y,beyond)?)
+        source_pull(edge,|x,y|self.at_with_beyond(x,y,beyond))
     }
     pub fn around(&self, x: f64, y: f64, radius: f64) -> Result<f64, Error> {
         if !radius.is_finite() || !(0. ..=10000.).contains(&radius) {
@@ -398,4 +408,24 @@ mod tests {
         assert_eq!(budget.usage().bytes, used);
         drop(graph.release(batch).unwrap());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_edge_keeps_first_successful_busy_until_retirement() {
+    let mut graph=WalkGraph::default();
+    let data=||serde_json::from_value(serde_json::json!([
+        {"id":"walk","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[20,0]]}
+    ])).unwrap();
+    let first=graph.add_batch(data()).unwrap();
+    let shared=graph.add_batch(data()).unwrap();
+    let edge=first.edges()[0].clone();
+    assert!(source_pull(&edge,|_,_|Err(Error::Limit("pending"))).is_err());
+    let weight=source_pull(&edge,|x,y|{assert_eq!([x,y],[10.,0.]);Ok(0.01)}).unwrap();
+    graph.release(first).unwrap();
+    assert_eq!(source_pull(&shared.edges()[0],|_,_|panic!("duplicate sampled twice")).unwrap(),weight);
+    graph.release(shared).unwrap();
+    let next=graph.add_batch(data()).unwrap();
+    assert_eq!(source_pull(&next.edges()[0],|_,_|Ok(0.02)).unwrap(),pull_at(0.02).unwrap());
+    assert_eq!(source_pull(&edge,|_,_|panic!("retired edge overwritten")).unwrap(),weight);
 }

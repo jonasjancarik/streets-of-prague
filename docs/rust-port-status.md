@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R905 Keep Source density readings with shared walking edges (17 Dec 2026)
+
+The first successful midpoint sample is retained in the actual graph-owned edge across native scatter, pedestrian turns and the shared bounded host. Failed reads leave no cached density. Reload after the last graph receipt gets a new cell and old leased actors retain their value. Included the allocation in walk admission. Both targeted CPU regressions passed for R904 and R905. Native and wasm strict checks plus native/core test compilation passed. Recheck real map turnover, destination transitions and city density in stabilization.
+
 ## R904 Weight live pedestrian turns by Source footfall (17 Dec 2026)
 
 The native and shared hosts now lend actual map pull to pedestrian turns. Adjacency order, tour priority, the 1.75 exponent, one choice draw even at dead ends, and paid choice storage are preserved. Rechecked occurrence-preserving walkNear, carriageway inputs and raw placement grid wiring. Native and wasm strict checks and native/world/render/core test compilation passed including R903. Added weighted branch regression for focused execution alongside edge ownership checks. Revisit seeded population, streaming boundaries and earlier route evidence.
