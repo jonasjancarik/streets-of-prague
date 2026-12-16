@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R800 Refresh illustrated progress between native loading stages (16 Dec 2026)
+
+The cold page now uses the title’s 200 ms progress ticks while the worker prepares models, streets, setup and view. It borrows the same surface, HUD and poster through a weak window reference. Reclaim waits for an in-flight presentation and propagates surface failure. Cancellation releases the page without another window event. The next ordinary Windows start still needs live presentation and timing checks.
+
 ## R799 Load optional bridge surveys and station tracks on one launch index (16 Dec 2026)
 
 Streamed native starts now accept --bridgesurfaces and --stationtracks. Prague station mode first requires an accepted bridge file. Missing, invalid and stale optional data preserve ordinary content, with an accepted bridge retained on station failure. Random placement, resume, seed and stream now share the authenticated launch index. No new files are read by default. Local production previews are stale, so live appearance and performance remain unverified.

@@ -6812,8 +6812,8 @@ impl App {
                         config.view_formats.push(view_format);
                     }
                 }
-                let mut surface=surface;
                 if show_loading {surface.configure(&renderer.device,&config);}
+                let mut surface = native_loading::Surface::Ready(surface);
                 if show_loading {surface=native_loading::show(&proxy,sop_app::load_progress::Stage::Models,&mut renderer,surface,&mut cold_poster).await?;}
                 let mut sky_source = cached_sky;
                 let mut facade_atlas_source = cached_facade_atlas;
@@ -7238,6 +7238,7 @@ impl App {
                 }
                 stage("gpu_retained_actors");
                 renderer.set_profiling(profiling, repeat);
+                let surface = surface.reclaim(&mut renderer).await?;
                 if !show_loading {surface.configure(&renderer.device, &config);}
                 let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode,dx_wait)?;
                 stage("gpu_surface_ready");
@@ -13797,7 +13798,7 @@ impl ApplicationHandler<Event> for App {
             // FIFO presentation paces rendering; an extra timer would add latency.
             event_loop.set_control_flow(ControlFlow::Poll);
         } else if self.loading_page.is_some() && self.generation==0 && !self.suspended && !self.exit_requested {
-            self.loading_rows(None);
+            self.tick_loading();
             if let Some(load)=&self.loading_page {event_loop.set_control_flow(ControlFlow::WaitUntil(load.next));}
         } else if self.options.lifecycle_smoke {
             event_loop.set_control_flow(ControlFlow::WaitUntil(
