@@ -460,6 +460,8 @@ pub enum Event<K> {
 pub enum Key {
     J,
     K,
+    /// Source main.ts direct launch. Does not advance the J/K offer rotation.
+    Start(Family),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -970,7 +972,10 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         host: &mut H,
     ) -> Result<bool, Error> {
         self.begin_call(input)?;
-        // Other job definitions are not ported by this scoped controller.
+        if let Key::Start(family) = key {
+            return self.launch(family, input, host);
+        }
+        // Partial save progress can restrict the supported definitions.
         if self.courier_done.is_none()
             && self.run.is_none()
             && input.vehicle != Some(Vehicle::Taxi)
@@ -1016,6 +1021,68 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             }
         }
     }
+    fn start_plan<H: Host<K, Dialog = D>>(&mut self, plan: Plan, host: &mut H) -> Result<(), Error> {
+        let briefing = self.done_for(plan.family) == 0.;
+        let id = self
+            .serial
+            .checked_add(1)
+            .ok_or(Error::Limit("mission run serial"))?;
+        self.serial = id;
+        self.note_left = 0.;
+        self.sure = 0.;
+        self.run = Some(Run {
+            id,
+            plan,
+            briefing,
+            dialog: None,
+            step: 0,
+            cargo: None,
+            away: 0.,
+            left: None,
+            limit: 0.,
+            spare: [0.; 2],
+            spare_len: 0,
+        });
+        if briefing {
+            let plan = &self.run.as_ref().expect("run").plan;
+            let lines = plan.briefing();
+            let dialog = host.begin_dialog(id, plan, lines)?;
+            self.run.as_mut().expect("run").dialog = Some(dialog);
+        }
+        self.emit(Event::Started { run: id, briefing })?;
+        if !briefing {
+            self.begin_step(host)?
+        }
+        Ok(())
+    }
+
+    /// The launch request is admitted only on a fresh stopped scheduler.
+    /// Source invokes def.plan directly, even outside the corresponding car.
+    fn launch<H: Host<K, Dialog = D>>(
+        &mut self, family: Family, input: Input<K>, host: &mut H,
+    ) -> Result<bool, Error> {
+        if self.offer.is_some() || self.run.is_some() {
+            return Err(Error::Invalid("launch mission requires idle scheduler"));
+        }
+        match family {
+            Family::Taxi => {}
+            Family::Tram if self.tram_done.is_some() => {}
+            Family::Courier if self.courier_done.is_some() => host.classic_courier()?,
+            Family::Tour if self.tour_done.is_some() => host.tour_preflight()?,
+            Family::Fetch if self.fetch_done.is_some() => host.fetch_preflight()?,
+            Family::Wreck if self.wreck_done.is_some() => host.wreck_preflight()?,
+            Family::Getaway if self.getaway_done.is_some() => host.getaway_preflight()?,
+            Family::Fire if self.fire_done.is_some() => {}
+            Family::Ambulance if self.ambulance_done.is_some() => {}
+            _ => return Err(Error::Unready("saved launch job counter")),
+        }
+        self.serial.checked_add(1).ok_or(Error::Limit("mission run serial"))?;
+        let Some(plan) = make_plan(input.me, host, family)? else {return Ok(false);};
+        host.preflight_accept(&plan, self.done_for(family) == 0.)?;
+        let result = self.start_plan(plan, host);
+        self.guard(result)?;
+        Ok(true)
+    }
     fn key_inner<H: Host<K, Dialog = D>>(
         &mut self,
         key: Key,
@@ -1033,39 +1100,8 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             self.propose(input, host, false, family)?;
             return Ok(true);
         }
-        if self.offer.is_some() {
-            let briefing = self.done_for(self.offer.as_ref().expect("offer").0.family) == 0.;
-            let id = self
-                .serial
-                .checked_add(1)
-                .ok_or(Error::Limit("mission run serial"))?;
-            let (plan, _) = self.offer.take().expect("offer");
-            self.serial = id;
-            self.note_left = 0.;
-            self.sure = 0.;
-            self.run = Some(Run {
-                id,
-                plan,
-                briefing,
-                dialog: None,
-                step: 0,
-                cargo: None,
-                away: 0.,
-                left: None,
-                limit: 0.,
-                spare: [0.; 2],
-                spare_len: 0,
-            });
-            if briefing {
-                let plan = &self.run.as_ref().expect("run").plan;
-                let lines = plan.briefing();
-                let dialog = host.begin_dialog(id, plan, lines)?;
-                self.run.as_mut().expect("run").dialog = Some(dialog);
-            }
-            self.emit(Event::Started { run: id, briefing })?;
-            if !briefing {
-                self.begin_step(host)?
-            }
+        if let Some((plan, _)) = self.offer.take() {
+            self.start_plan(plan, host)?;
         } else if self.run.is_some() {
             if self.sure > 0. {
                 self.stop_inner(host)?;

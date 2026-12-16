@@ -283,6 +283,7 @@ fn prompt(availability: Option<Availability>) -> Option<hud::Handoff> {
     })
 }
 impl NativeMissionRuntime {
+    pub fn set_automatic(&mut self, enabled: bool) { self.scheduler.auto = enabled; }
     pub fn car_placement_target(&self)->Option<[f64;2]>{if self.scheduler.active_step()==Some(core::MissionStep::PutOut)&&self.fire_job.mark.is_none(){self.plan().map(|p|[p.from().x,p.from().y])}else{self.fetch.spawn_target()}}
     pub fn new_with_activities(
         epoch: u64,

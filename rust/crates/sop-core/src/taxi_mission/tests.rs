@@ -1075,3 +1075,28 @@ fn fire_call_records_arrival_bonus_once_stops_deadline_and_preserves_family_prog
  assert_eq!(m.fire_done(),Some(1.));assert_eq!(m.progress().done,3.);assert_eq!(m.progress().earned,paid);assert!(m.events().any(|e|*e==Event::FireDone{paid}));assert_eq!(h.earn[0]["what"],"fire");assert!(h.log.ends_with(&["dialog.end".into(),"fire.end".into(),"wallet.earn".into()]));
  m.update(4.,i,&mut h,&mut wallet).unwrap();assert_eq!(m.plan().unwrap().family(),Family::Fire);m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,1);h.fire_results.push_back(FireOutcome::Failed(Failure::FireExploded));m.update(0.1,i,&mut h,&mut wallet).unwrap();assert_eq!(m.progress().failed,1.);assert_eq!(m.fire_done(),Some(1.));assert!(m.events().any(|e|*e==Event::Failed(Failure::FireExploded)));
 }
+
+#[test]
+fn direct_job_launch_plans_once_without_asking_or_accepting_an_offer() {
+    for done in [0., 1.] {
+        let mut host = TestHost::new();
+        let mut mission = controller(done);
+        let mut user = input();
+        user.vehicle = None;
+        user.car = None;
+        assert!(mission.key(Key::Start(Family::Taxi), user, &mut host).unwrap());
+        assert_eq!(mission.snapshot().state, State::On);
+        let mut events = mission.events();
+        assert_eq!(events.next(), Some(&Event::Started { run: 1, briefing: done == 0. }));
+        assert!(!events.any(|e| matches!(e, Event::Offered)));
+        assert_eq!(mission.turn, 0);
+        let mut normal = controller(done);
+        let mut comparison = TestHost::new();
+        accept(&mut normal, &mut comparison);
+        let planned = mission.plan().unwrap();
+        let offered = normal.plan().unwrap();
+        for (a, b) in [(planned.from(), offered.from()), (planned.to(), offered.to())] {
+            assert_eq!((&a.name, a.x, a.y), (&b.name, b.x, b.y));
+        }
+    }
+}

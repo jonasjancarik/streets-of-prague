@@ -206,7 +206,7 @@ impl App {
         // Source startscreen.ts offers one Prague report without changing
         // Clear or blocking play. Scripted clocks and direct launches skip it.
         if self.start.holds() && self.start.screen.phase()==sop_app::start::Phase::Choosing {
-            if !self.start.weather_requested && !self.options.scripted
+            if !self.start.weather_requested && !self.options.scripted && !self.options.launch.weather_linked()
                 && self.options.test_initial_time_ms.is_none() && !self.exit_requested
                 && self.options.stream && self.options.source_atmosphere
                 && let Some(stream)=&self.streaming {

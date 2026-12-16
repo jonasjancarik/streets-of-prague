@@ -35,7 +35,17 @@ pub(super) struct Launch {
     money: Option<String>,
 }
 
+pub(super) fn mission(id: &str) -> Result<sop_core::taxi_mission::Family, String> {
+    use sop_core::taxi_mission::Family::*;
+    [Tram, Taxi, Ambulance, Fire, Courier, Tour, Fetch, Wreck, Getaway]
+        .into_iter().find(|f| f.id() == id).ok_or_else(|| format!("unknown mission {id}"))
+}
+
 impl Launch {
+    pub(super) fn weather_linked(&self) -> bool {
+        self.weather.is_some()
+    }
+
     fn clock(&self) -> ClockOptions<'_> {
         ClockOptions {
             time: self.time.as_deref(),

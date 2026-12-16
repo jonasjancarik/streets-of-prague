@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R862 Launch Source jobs through native city life (16 Dec 2026)
+
+Native --mission selects any of the nine definitions after city startup and uses the real plan, progression, dialogue and activity owners without rotating or accepting a synthetic offer. --go skips the start screen, uses the direct start draw and disables automatic pitches. Explicit weather skips the start report. Strict native and wasm checks passed. Test code checked after comparing actual place fields. Recheck job starts, unavailable routes, saved counters, ordinary J/K, random ordering and held starts in stabilization.
+
 ## R861 Resolve geographic start links and named Prague places (16 Dec 2026)
 
 Native --start=longitude,latitude and --place use the selected map projection and Source ten named sites. The asynchronous loader passes resolved targets to the held menu and startup, with saved-game priority, map selection, country coverage and centre fallback for outside links. A fresh game resolves against its actual map. No position edits to live bodies. Verify all places, linked versus random, country, save Continue and map retargeting.

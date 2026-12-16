@@ -433,6 +433,12 @@ use winit::{
 struct Options {
     #[command(flatten)]
     launch: native_launch::Launch,
+    /// Start directly without loading a save or offering unsolicited jobs.
+    #[arg(long, requires="stream", conflicts_with="resume")]
+    go: bool,
+    /// Request a Source job once, when city life is ready.
+    #[arg(long, requires_all=["stream","traffic","crowd"], value_parser=native_launch::mission)]
+    mission: Option<sop_core::taxi_mission::Family>,
     #[command(flatten)]
     location: native_start_location::Location,
     /// Source language override for this launch (cs or en).
@@ -8394,6 +8400,31 @@ impl App {
             "gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready()),
             "render":self.gpu.as_ref().and_then(|g|g.renderer.simple_people_status())})
     }
+    fn launch_mission(&mut self) {
+        use sop_core::taxi_mission::{Family, Key};
+        let Some(family) = self.options.mission else {return;};
+        if self.start.holds() || self.startup_pending() || self.game.paused || self.menu_loading
+            || self.suspended || self.occluded || self.exit_requested || self.city_continuation.is_some()
+            || self.fixed_frame_held() || !self.mission_ready() {
+            return;
+        }
+        match family {
+            Family::Tour if self.mission_sights.is_none() && self.mission_sights_error.is_none() => return,
+            Family::Courier if !self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())
+                || !self.gpu.as_ref().is_some_and(|g|g.renderer.ground_bags_ready()) => return,
+            Family::Fire if self.fire.fires.is_none() || self.camera.is_none() => return,
+            _ => {}
+        }
+        // Planning may consume the gameplay stream even when no route exists.
+        self.options.mission = None;
+        match self.mission_action(native_mission_host::Action::Key(Key::Start(family))) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => tracing::warn!(?family, %error, "launch job unavailable"),
+        }
+        let cs = self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs;
+        self.ticket_notice.show(if cs {"Teď tu žádná práce není"} else {"No work around here right now"});
+    }
     fn mission_ready(&self) -> bool {
         let (Some(mvp), Some(gpu), Some(traffic), Some(_), Some(_), Some(runtime), Some(_)) = (
             self.mvp.as_ref(), self.gpu.as_ref(), self.city_traffic.as_ref(), self.city_motion.as_ref(),
@@ -9219,6 +9250,7 @@ impl App {
             self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
+        if let Some(runtime)=self.missions.as_mut(){runtime.set_automatic(!self.options.go);}
         self.mission_unavailable=None;
         self.mission_portrait_context_changed();
         Ok(())
@@ -13352,6 +13384,7 @@ impl ApplicationHandler<Event> for App {
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
+                self.launch_mission();
                 self.maybe_prepare_hospital();
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
@@ -14127,7 +14160,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let start = startup_position(&options.at, None).unwrap_or(if source_anywhere{[0.,0.]}else{[2.7,-184.]});
     // Source start screen on ordinary interactive launches; harnesses keep
     // their direct start unless they opt in with --start-screen on.
-    let start_screen_wanted = native_start_screen::wanted(&options.start_screen, native_start_screen::Launch {
+    let start_screen_wanted = !options.go && native_start_screen::wanted(&options.start_screen, native_start_screen::Launch {
         scripted: options.scripted,
         test_api: options.test_port.is_some(),
         frames: options.frames > 0,
@@ -14140,7 +14173,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     }).map_err(anyhow::Error::msg)?;
     // Source main.ts randomStart: one draw per launch from process entropy
     // (never a game stream), only where the start screen can offer places.
-    let place_entropy = (start_screen_wanted && streamed && !foundation).then(native_start_place::draw_entropy);
+    let place_entropy = ((start_screen_wanted || options.go) && streamed && !foundation).then(native_start_place::draw_entropy);
     // Without a link the map loads round this launch's random street, as Source does.
     let random_seed = place_entropy.filter(|_| options.at.is_empty());
     let location = options.location;
