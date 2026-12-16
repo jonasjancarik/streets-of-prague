@@ -615,11 +615,17 @@ impl Tin {
         Ok(())
     }
     fn find(&self, x: f64, y: f64, want: Option<u8>) -> Option<(usize, [f64; 3])> {
+        self.lookup::<true>(x, y, want)
+    }
+    fn lookup<const EXACT_FIRST: bool>(&self, x: f64, y: f64, want: Option<u8>) -> Option<(usize, [f64; 3])> {
         let cell = ((x / 4.).floor() as i32, (y / 4.).floor() as i32);
         let mut best = None;
         let mut best_d = 0.5;
-        let mut visit = |cell| -> Option<(usize, [f64; 3])> {
+        let mut visit = |cell, project: bool| -> Option<(usize, [f64; 3])> {
             for &t in self.cells.get(&cell).into_iter().flatten() {
+                if want.is_some_and(|w| w != self.labels[t]) {
+                    continue;
+                }
                 let tri = self.triangles[t];
                 let [a, b, c] = tri.map(|v| self.file.xy[v as usize]);
                 let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
@@ -629,13 +635,10 @@ impl Tin {
                 let l1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / det;
                 let l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / det;
                 let l = [l1, l2, 1. - l1 - l2];
-                if want.is_some_and(|w| w != self.labels[t]) {
-                    continue;
-                }
                 if l.iter().all(|&l| l >= -1e-7) {
                     return Some((t, l));
                 }
-                if want.is_none() {
+                if !project {
                     continue;
                 }
                 let k = l.map(|l| l.max(0.));
@@ -651,7 +654,14 @@ impl Tin {
             }
             None
         };
-        if let Some(found) = visit(cell) {
+        // An exact hit always supersedes *all* earlier projections. Defer
+        // clamping and hypot until a labelled query misses its own cell.
+        // On a miss replay that cell before neighbours for the same strict
+        // nearest tie, including points just outside a surveyed step.
+        if EXACT_FIRST && want.is_some() && let Some(found) = visit(cell, false) {
+            return Some(found);
+        }
+        if let Some(found) = visit(cell, want.is_some()) {
             return Some(found);
         }
         if want.is_some() {
@@ -660,7 +670,7 @@ impl Tin {
                     if (dx != 0 || dy != 0)
                         && cell.0 + dx >= 0
                         && cell.1 + dy >= 0
-                        && let Some(found) = visit((cell.0 + dx, cell.1 + dy))
+                        && let Some(found) = visit((cell.0 + dx, cell.1 + dy), true)
                     {
                         return Some(found);
                     }

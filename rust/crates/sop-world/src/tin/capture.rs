@@ -195,6 +195,20 @@ mod tests {
             assert_eq!(ordinary.file.h, captured.file.h);
             assert_eq!(ordinary.cells, captured.cells);
             assert_eq!(ordinary.step_cells, captured.step_cells);
+            // Compare exact containment, edge ties, neighbouring projections
+            // and missing labels against the original eager traversal.
+            for &[x, y] in captured.file.xy.iter().step_by(23) {
+                for [dx, dy] in [[0.,0.], [0.5,0.], [-0.29,0.31], [0.,-0.5]] {
+                    let (x, y) = (x + dx, y + dy);
+                    let own = ordinary.lookup::<false>(x, y, None).map(|(i, _)| ordinary.labels[i]);
+                    for side in [None, own, Some(0), Some(1), Some(255)] {
+                        let bits = |(i, weights): (usize, [f64;3])| (i, weights.map(f64::to_bits));
+                        assert_eq!(captured.find(x,y,side).map(bits),
+                            ordinary.lookup::<false>(x,y,side).map(bits),
+                            "TIN {i}_{j} at {x},{y}, side {side:?}");
+                    }
+                }
+            }
             if let Some(expected)=expected{assert_eq!((captured.kept, captured.lost), expected);}
             assert_eq!(
                 (ordinary.kept, ordinary.lost),

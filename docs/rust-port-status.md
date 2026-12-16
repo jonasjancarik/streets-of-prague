@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R770 Reuse exact survey edge samples and defer TIN projections (16 Dec 2026)
+
+Source tinRelief shares half-metre samples. Keep one paid row and reuse only identical coordinate bits and side labels. TIN queries try exact containment before doing nearest projection math, preserving fallback order. All 63,001 Old Town texels matched independent samples. Four Prague TIN fixtures matched eager triangle and weight bits. Matched standalone opt1 Generated default capture (three repeats each at 50_58, 54_58, 55_54) reduced median relief 198/179/231 to 104/96/118 ms and whole jobs 1497/841/1740 to 1398/735/1591 ms with matching relief/sky hashes, index counts and retained invoices. The initial custom 4/8 spacing probe refused incomplete paving at 55_54, separate from the matched default capture. Seven focused tests and strict native/shared checks passed. Integrated timing pending.
+
 ## R769 Announce published job objectives and taxi ride changes on Windows (16 Dec 2026)
 
 Windows UI Automation now follows actual full and compact mission cards across street, cab and passenger layouts. Offers use the submitted device labels. Active objectives, door phases, give-up confirmation, return warnings and handoffs track changed content without reading each elapsed second or metre. Taxi exit, loading and queue messages remain distinct from the meter and speed. Native strict and 47 focused tests passed. Real reader output, mission completion and dispatch remain open.

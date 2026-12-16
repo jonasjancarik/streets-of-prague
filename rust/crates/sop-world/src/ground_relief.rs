@@ -165,6 +165,25 @@ impl Work<'_> {
 /// sampler half a texel either side, on the side its middle lies on. Source's
 /// `fast` path reads the same triangle planes ("fast false: all of them, for
 /// checking"); this is that reference path.
+// A scanline shares east/west and north/south half-metre samples. The other
+// coordinate is fixed by the row or column. A side label can change the
+// answer at exactly the same point on a step. Keep the unrounded height.
+#[derive(Clone, Copy)]
+struct EdgeSample {
+    coordinate: f64,
+    side: Option<u8>,
+    height: f64,
+}
+impl EdgeSample {
+    fn read(self, coordinate: f64, side: Option<u8>, sample: impl FnOnce() -> f64) -> f64 {
+        if self.coordinate.to_bits() == coordinate.to_bits() && self.side == side {
+            self.height
+        } else {
+            sample()
+        }
+    }
+}
+
 fn tin_relief(world: &World, broad: &math::Broad, work: &mut Work, flat: &mut u32) -> Result<Layer> {
     let [x0, y0, x1, _] = world.tiles[0].metadata.r#box;
     let res = 1.;
@@ -174,14 +193,26 @@ fn tin_relief(world: &World, broad: &math::Broad, work: &mut Work, flat: &mut u3
     let l = math::light();
     let mut texels = Vec::new();
     texels.try_reserve_exact(m * m)?;
+    let mut north = Vec::<EdgeSample>::new();
+    north.try_reserve_exact(m)?;
+    ensure!(north.capacity() <= m, "TIN relief scanline capacity");
     for j in 0..m {
+        // Continue charging the full five queries even on a cache hit.
         work.take(5 * m as u64)?;
+        let mut east: Option<EdgeSample> = None;
         for i in 0..m {
             let x = x0 + i as f64 * res;
             let y = y0 + j as f64 * res;
             let side = world.relief_label(x, y);
-            let dx = (world.relief_sample(x + d, y, side) - world.relief_sample(x - d, y, side)) / (2. * d);
-            let dy = (world.relief_sample(x, y + d, side) - world.relief_sample(x, y - d, side)) / (2. * d);
+            let right = world.relief_sample(x + d, y, side);
+            let left = || world.relief_sample(x - d, y, side);
+            let dx = (right - east.map_or_else(left, |s| s.read(x - d, side, left))) / (2. * d);
+            east = Some(EdgeSample { coordinate: x + d, side, height: right });
+            let up = world.relief_sample(x, y + d, side);
+            let down = || world.relief_sample(x, y - d, side);
+            let dy = (up - north.get(i).map_or_else(down, |s| s.read(y - d, side, down))) / (2. * d);
+            let next = EdgeSample { coordinate: y + d, side, height: up };
+            if j == 0 { north.push(next); } else { north[i] = next; }
             let ok = dx.is_finite() && dy.is_finite();
             if !ok {
                 *flat += 1;
@@ -297,8 +328,12 @@ pub(crate) fn prepare(
     // at their largest, the noise lattice and the digest buffer.
     let sky_n = sky_view::extent(b)?;
     let relief_side = if world.relief_has_tin() { (b[2] - b[0]).round() as usize + 1 } else { world.tiles[0].grid.n };
+    ensure!((2..=MAX_EXTENT as usize).contains(&relief_side), "ground relief tile extent");
     let layers = relief_side * relief_side * 2 + sky_n * sky_n * 2;
+    // The sample row is dropped before sky_view allocates its field.
+    let row = if world.relief_has_tin() { relief_side * size_of::<EdgeSample>() } else { 0 };
     let peak = sky_view::scratch_bytes(b)?
+        .max(row)
         .checked_add(2 * layers + 256 * 256 + 4096)
         .context("ground relief preparation overflow")?;
     ensure!(peak <= PREPARATION_BYTES.min(available), "ground relief preparation exceeds the remaining actual worker");

@@ -59,9 +59,10 @@ fn actual_old_town_tin_relief_and_sky_view_follow_source() {
     assert!(p.stats.relief_min >= 0.51 && p.stats.relief_max <= 1.45, "{:?}", p.stats);
     assert!(p.stats.relief_max > p.stats.relief_min, "actual slopes");
     assert!(p.stats.shadowers > 0 && p.stats.sky_enclosed > 0 && p.stats.sky_mean < 0.97, "{:?}", p.stats);
-    // A texel equals its own recomputation from World's TIN sampler.
+    // Recompute every pixel separately, including shared edges where
+    // adjacent texels request different sides of an actual surveyed step.
     let broad = math::Broad(math::lattice());
-    for (i, j) in [(0, 0), (125, 125), (250, 17), (37, 250)] {
+    for (i, j) in (0..251).flat_map(|j| (0..251).map(move |i| (i, j))) {
         let (x, y) = (b[0] + i as f64, b[1] + j as f64);
         let side = tile.world.relief_label(x, y);
         let dx = tile.world.relief_sample(x + 0.5, y, side) - tile.world.relief_sample(x - 0.5, y, side);
@@ -81,6 +82,15 @@ fn actual_old_town_tin_relief_and_sky_view_follow_source() {
     let plain = ready(TileBytes::fetch(&files, &index, id)).unwrap().build_with_sources(index.clone(), Some(sources.clone())).unwrap();
     assert!(plain.ground_relief.as_ref().unwrap().is_none());
     assert!(tile.cpu_budget_bytes >= plain.cpu_budget_bytes + p.retained_bytes());
+}
+
+#[test]
+fn shared_half_edges_require_the_same_coordinate_and_side() {
+    let s = EdgeSample { coordinate: 1.5, side: Some(0), height: -0. };
+    assert_eq!(s.read(1.5, Some(0), || panic!("duplicate query")).to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(s.read(1.5_f64.next_up(), Some(0), || 4.), 4.);
+    assert_eq!(s.read(1.5, Some(1), || 5.), 5.);
+    assert_eq!(s.read(1.5, None, || 6.), 6.);
 }
 
 /// The main station: the only TIN-less tiles. relief() reads its four loaded
