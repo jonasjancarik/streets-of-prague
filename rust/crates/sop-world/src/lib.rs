@@ -163,6 +163,8 @@ pub struct TerrainMetadata {
     #[serde(default = "default_unit")]
     pub unit: f64,
     pub structures: Option<Vec<String>>,
+    /// Pre-level maps stored the pre-bridge elevation for hill shading.
+    pub bare: Option<Vec<String>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct MapIndex {
@@ -203,7 +205,7 @@ pub struct TinMetadata {
 }
 mod transmission;
 impl MapIndex {
-    pub fn is_source_anywhere(&self)->bool{self.format==2&&self.area=="anywhere"&&self.built.is_empty()&&self.terrain.unit==0.1&&self.cols==0&&self.rows==0&&self.tiles.is_empty()&&self.size==[0.,0.]&&self.origin==[0.,0.]&&self.tile==250.&&self.terrain.n==63&&(self.terrain.step-250./62.).abs()<1e-12&&self.ipr_ref==Some(180.)&&self.bbox_wgs84.is_some_and(|b|(b[2]-b[0]-0.001).abs()<1e-9&&(b[3]-b[1]-0.001).abs()<1e-9)&&!self.gzip&&self.tin.is_none()&&self.terrain.structures.as_ref().is_none_or(Vec::is_empty)}
+    pub fn is_source_anywhere(&self)->bool{self.format==2&&self.area=="anywhere"&&self.built.is_empty()&&self.terrain.unit==0.1&&self.cols==0&&self.rows==0&&self.tiles.is_empty()&&self.size==[0.,0.]&&self.origin==[0.,0.]&&self.tile==250.&&self.terrain.n==63&&(self.terrain.step-250./62.).abs()<1e-12&&self.ipr_ref==Some(180.)&&self.bbox_wgs84.is_some_and(|b|(b[2]-b[0]-0.001).abs()<1e-9&&(b[3]-b[1]-0.001).abs()<1e-9)&&!self.gzip&&self.tin.is_none()&&self.terrain.structures.as_ref().is_none_or(Vec::is_empty)&&self.terrain.bare.as_ref().is_none_or(Vec::is_empty)}
     pub async fn fetch(source:&impl AssetSource)->Result<Self>{
         Self::fetch_survey(source, true).await
     }
@@ -305,6 +307,18 @@ impl MapIndex {
                 ensure!(
                     pair.0 < this.cols && pair.1 < this.rows && seen.insert(pair),
                     "out-of-range or duplicate level tile key"
+                );
+            }
+        }
+        if let Some(bare) = &this.terrain.bare {
+            let mut seen = std::collections::BTreeSet::new();
+            for key in bare {
+                let (i, j) = key.split_once('_').context("invalid bare terrain key")?;
+                let pair = (i.parse::<u32>()?, j.parse::<u32>()?);
+                ensure!(
+                    keys.contains(&pair) && *key == format!("{}_{}", pair.0, pair.1)
+                        && seen.insert(pair),
+                    "absent or duplicate bare terrain tile"
                 );
             }
         }

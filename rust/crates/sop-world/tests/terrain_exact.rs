@@ -97,7 +97,7 @@ fn source_default_terrain_matches_all_output_bits() {
                 n: d.n,
                 step: 4.,
                 unit: d.unit,
-                structures: None,
+                bare: None, structures: None,
             },
             d.reference,
         )

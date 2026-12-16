@@ -65,7 +65,7 @@ fn check_source() {
             n: c.n,
             step: c.step,
             unit: 0.1,
-            structures: None,
+            bare: None, structures: None,
         };
         let bytes = c
             .words
@@ -112,7 +112,7 @@ fn malformed_level_bytes_do_not_become_silent_terrain_fallback() {
         n: 3,
         step: 4.,
         unit: 0.1,
-        structures: None,
+        bare: None, structures: None,
     };
     for bytes in [vec![], vec![0; 17], vec![0; 19], vec![0; 36]] {
         assert!(levels::decode(&bytes, &meta, 1, 180., [0., 0.]).is_err());

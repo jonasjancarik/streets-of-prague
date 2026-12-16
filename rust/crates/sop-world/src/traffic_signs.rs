@@ -150,6 +150,7 @@ fn same_index(a: &MapIndex, b: &MapIndex) -> bool {
         && a.terrain.step == b.terrain.step
         && a.terrain.unit == b.terrain.unit
         && a.terrain.structures == b.terrain.structures
+        && a.terrain.bare == b.terrain.bare
         && a.gzip == b.gzip
         && a.tin.as_ref().map(|t| (t.format, &t.tiles))
             == b.tin.as_ref().map(|t| (t.format, &t.tiles))

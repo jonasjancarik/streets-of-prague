@@ -30,6 +30,7 @@ impl MapIndex {
         }
         for keys in [
             self.terrain.structures.as_ref(),
+            self.terrain.bare.as_ref(),
             self.tin.as_ref().map(|tin| &tin.tiles),
         ]
         .into_iter()

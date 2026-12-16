@@ -514,7 +514,7 @@ mod needed_union_tests {
             countryside: None, format: 2, area: "needed union".into(), built: String::new(),
             size: [20., 10.], origin: [0.; 2], bbox_wgs84: None, tile: 10., cols: 2, rows: 1,
             tiles: vec![vec![0, 0], vec![1, 0]],
-            terrain: crate::TerrainMetadata { n: 2, step: 10., unit: 1., structures: None },
+            terrain: crate::TerrainMetadata { n: 2, step: 10., unit: 1., bare: None, structures: None },
             ipr_ref: None, gzip: false, tin: None,
         };
         let a = [[1., 0., -1., 0.4], [9., 0., -1., 0.4], [1., 0., -9., 0.]];

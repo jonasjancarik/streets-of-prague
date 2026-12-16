@@ -148,3 +148,22 @@ fn browser_bus_crossing_builds_every_mandatory_part_under_the_no_facade_recipe()
         eprintln!("browser {id:?}: retained {} relief {} shell phase {}", tile.cpu_budget_bytes, relief.retained_bytes(), shell.stats.worker_phase_bound);
     }
 }
+
+#[test]
+fn legacy_bare_relief_uses_declared_tile_and_checks_grid_size() {
+    struct Bare(usize);
+    impl AssetSource for Bare {
+        async fn read(&self, path: &str) -> Result<Vec<u8>> {
+            assert_eq!(path, "tiles/0_0.bare.bin");
+            Ok(vec![1; self.0])
+        }
+    }
+    let raw = br#"{"format":2,"area":"fixture","built":"test","size":[10,10],"origin":[0,0],"tile":10,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":10,"bare":["0_0"]}}"#;
+    let index = Arc::new(MapIndex::decode(raw).unwrap());
+    let fetch = |n| ready(Inputs::fetch(&Bare(n), &index, TileId(0,0), false));
+    assert!(fetch(7).is_err());
+    let input = fetch(8).unwrap();
+    assert_eq!(input.bare.unwrap(), [1; 8]);
+    assert!(input.bytes >= size_of::<Inputs>() + 8);
+    assert!(fetch(9).is_err());
+}

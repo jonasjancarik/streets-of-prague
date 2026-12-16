@@ -98,6 +98,7 @@ impl Prepared {
 pub struct Inputs {
     tile: TileId,
     pub(crate) shapes: Option<(Vec<Shape>, [u8; 32])>,
+    pub(crate) bare: Option<Vec<u8>>,
     pub(crate) around: [Option<Vec<u8>>; 4],
     pub bytes: usize,
 }
@@ -114,6 +115,7 @@ impl Inputs {
         // is not on the map stays unloaded, as in Source.
         let lattice = !index.tin.as_ref().is_some_and(|t| t.tiles.contains(&format!("{}_{}", id.0, id.1)));
         let mut around = [None, None, None, None];
+        let mut bare = None;
         if lattice {
             let suffix = if index.gzip { ".gz" } else { "" };
             // A neighbour's actual heights are n² u16 plus optional n² labels;
@@ -125,6 +127,17 @@ impl Inputs {
                 .and_then(|s| s.checked_mul(3))
                 .filter(|&b| b < NEIGHBOR_BYTES)
                 .context("ground relief neighbour lattice bound")?;
+            if let Some(keys) = &index.terrain.bare {
+                let key = format!("{}_{}", id.0, id.1);
+                if keys.contains(&key) {
+                    let bytes = source.read(&format!("tiles/{key}.bare.bin{suffix}")).await?;
+                    let heights = crate::tile_job::physics_budget::decoded(&bytes, decoded_bound)?;
+                    let samples = index.terrain.n * index.terrain.n;
+                    ensure!(heights.len() == 2 * samples || heights.len() == 3 * samples,
+                        "bare relief grid shape");
+                    bare = Some(heights);
+                }
+            }
             for (slot, (di, dj)) in around.iter_mut().zip(AROUND) {
                 let (Some(i), Some(j)) = (id.0.checked_add(di), id.1.checked_add(dj)) else { continue };
                 // Include archived and generated neighbours at negative indices too.
@@ -143,8 +156,9 @@ impl Inputs {
         }
         let bytes = size_of::<Self>()
             + shapes.as_ref().map_or(0, |(s, _)| crate::building_shell::shape_bytes(s))
+            + bare.as_ref().map_or(0, Vec::capacity)
             + around.iter().flatten().map(Vec::capacity).sum::<usize>();
-        Ok(Self { tile: id, shapes, around, bytes })
+        Ok(Self { tile: id, shapes, bare, around, bytes })
     }
     pub(crate) fn tile(&self) -> TileId {
         self.tile

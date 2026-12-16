@@ -1046,7 +1046,10 @@ impl TileBytes {
                 p.patch_grid(&world.index, &world.tiles[0].metadata, Some(&mut heights), None)?;
             }
             ensure!(heights.capacity()<=heights_bound+1,"ground relief lattice decode exceeded its charge");
-            let (prepared,field)=crate::ground_relief::prepare(&world,&heights,&inputs.around,shapes,shapes_digest,source_digest,available,&cancelled)?;
+            // Source relief reads the pre-bridge grid only for local slopes.
+            // Labels, neighbouring hm and all physical surfaces stay on the main grid.
+            let slope_grid = inputs.bare.as_deref().unwrap_or(&heights);
+            let (prepared,field)=crate::ground_relief::prepare(&world,slope_grid,&inputs.around,shapes,shapes_digest,source_digest,available,&cancelled)?;
             if shared{relief_field=Some(field);}
             Ok(Some(Arc::new(prepared)))
         })().map_err(|e|format!("{e:#}"));

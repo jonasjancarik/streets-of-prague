@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R889 Use legacy bare earth for bridge hill shading (16 Dec 2026)
+
+Declared terrain.bare grids now enter the paid relief worker with bounded compressed or plain decode and explicit map ownership. Only local lattice slopes use these heights. Original labels, adjacent heights, TIN sampling and physics remain unchanged. Current inspected Prague indexes do not declare this legacy layer. Native and wasm strict and native/world test code passed with inherited warnings. Verify an original legacy map when available.
+
 ## R888 Free retired map surveys while authenticating pedestrian density (16 Dec 2026)
 
 Footfall workers copy map bounds at reservation and retain only weak Arc identity, also for published and anywhere fields. The graph still pays the retained allocation header and rejects different map, epoch and graph owners. Removed the incomplete hand-count of nested map buffers and unrelated tile-count barrier. Native and wasm strict and native/world test code passed with inherited warnings. Recheck crowd and Metro lifecycle and memory on actual maps.
