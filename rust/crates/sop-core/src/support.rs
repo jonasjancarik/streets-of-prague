@@ -47,6 +47,24 @@ mod cold_cell_tests{
         }
     }
     #[test]
+    fn enclosed_ground_affects_cold_guess_but_only_walls_lift_tracked_actors() {
+        struct Deck(u8);
+        impl Ground for Deck {
+            fn height(&self,_:f64,_:f64)->f64 { 0. }
+            fn solid(&self,_:f64,_:f64)->bool { self.0 == 255 }
+            fn base_cell(&self,_:f64,_:f64)->u8 { self.0 }
+            fn has_levels(&self,_:f64,_:f64)->bool { true }
+            fn each_level(&self,_:f64,_:f64,v:&mut dyn FnMut(i32,f64)) { v(1,6.); }
+            fn level_height(&self,_:f64,_:f64,l:i32)->f64 { if l==1 {6.} else {0.} }
+        }
+        for (raw,cold,tracked) in [(0,0,0),(254,1,0),(255,1,1)] {
+            let world=std::sync::Arc::new(Deck(raw));
+            assert_eq!(guess(&world,0.,0.).0,cold);
+            let mut actor=Support{level:Some(0),height:Some(0.),..Default::default()};
+            assert_eq!(actor.track(&world,0.,0.),tracked);
+        }
+    }
+    #[test]
     fn cold_global_cell_opens_only_actual_positive_bridge_and_keeps_raw_cells(){
         for(level,height,ready,want)in[(None,0.,true,Some(255)),(Some(-1),4.,true,Some(255)),(Some(ROOFTOP),4.,true,Some(255)),(Some(1),4.,true,Some(0)),(Some(1),f64::NAN,true,None),(Some(1),4.,false,None)]{
             let w=World{ready,level,height};assert_eq!(untracked_cell(&w,0.,0.),want);assert_eq!(w.base_cell(0.,0.),255);assert_eq!(w.cell_at(0.,0.,0,0.),255);

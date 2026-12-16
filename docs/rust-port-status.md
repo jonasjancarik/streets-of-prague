@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R842 Preserve courtyard cells through tracked support and deck clearance (16 Dec 2026)
+
+Integrated the tile grid distinction between enclosed ground (254) and solid walls (255) into bounded, prepared and streamed support. Resolve standing trees, signs, shelters and current ticket furniture before matching levels. Restrict facade steps to open level-zero movement as in tiles.ts. Added cold guess versus tracked bridge regression coverage. Native strict, native/world/app/core test-code and shared wasm strict checks passed with inherited test warnings. Recheck enclosed ground, deck entries, placement and contact journeys. No physical authority change or qualification.
+
 ## R841 Restore bilingual taxi cancellation and recovery notices (16 Dec 2026)
 
 The live taxi status and spoken panel now use Source English and Czech reasons for shortages, no nearby driver, a missed pickup, crash and exhausted funds. Uses shared currency formatting. Added row and ETA delimiter assertions. Native strict and test compilation passed. Retest compact layouts, speech, fare ordering and notice expiry.

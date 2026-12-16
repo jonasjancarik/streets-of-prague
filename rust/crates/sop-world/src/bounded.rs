@@ -1758,9 +1758,19 @@ impl World {
     /// Registered fence sections have their own Source player probe. Keep the
     /// pristine constructor grid and every overlapping non-fence solid intact.
     pub fn walker_cell_with_base(&self,x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
-        if base.is_none() && self.fence_sections.get().is_some() && self.fence_raster_only(x,y){
-            self.cell_at_base(x,y,level,z,Some(false))
-        }else{self.cell_at_base(x,y,level,z,base)}
+        self.project_cell(x,y,level,z,self.tile_cell(x,y,base,true,0))
+    }
+    /// The tile's own grid before deck clearance or facade steps. A courtyard
+    /// participates in truthy probes but is not a wall for the bridge tracker.
+    pub fn tile_cell(&self, x:f64, y:f64, base:Option<bool>, separate_fences:bool, furniture:u8)->u8 {
+        if !(x>=self.bounds[0] && y>=self.bounds[1] && x<self.bounds[2] && y<self.bounds[3]) {
+            return 255;
+        }
+        let base = base.or_else(|| (separate_fences && self.fence_sections.get().is_some()
+            && self.fence_raster_only(x,y)).then_some(false));
+        if self.blocked_with_base(x,y,base) { 255 }
+        else if furniture != 0 { furniture }
+        else if self.isolated.contains(x,y) { 254 } else { 0 }
     }
     fn fence_raster_only(&self,x:f64,y:f64)->bool{
         if self.fence_only.is_empty() || !(x>=self.bounds[0]&&y>=self.bounds[1]&&x<self.bounds[2]&&y<self.bounds[3]){return false;}
@@ -1776,15 +1786,7 @@ impl World {
     /// tested separately by Crowd.blocked at the actual radius and height.
     /// Never use this projection for level-aware movement or Rapier contacts.
     pub fn crowd_grid_at(&self, x: f64, y: f64, base: Option<bool>, furniture: u8) -> u8 {
-        if !x.is_finite() || !y.is_finite() || x < self.bounds[0] || x >= self.bounds[2]
-            || y < self.bounds[1] || y >= self.bounds[3] {
-            return 255;
-        }
-        let base = base.or_else(|| (self.fence_sections.get().is_some()
-            && self.fence_raster_only(x,y)).then_some(false));
-        let raw = if self.blocked_with_base(x,y,base) { 255 }
-            else if furniture != 0 { furniture }
-            else if self.isolated.contains(x,y) { 254 } else { 0 };
+        let raw = self.tile_cell(x,y,base,true,furniture);
         if raw == 0 || self.levels.is_empty() || self.tiles.len() != 1 {
             return raw;
         }
@@ -2004,6 +2006,11 @@ impl World {
         self.cell_at_base(x,y,level,z,None)
     }
     fn cell_at_base(&self,x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
+        self.project_cell(x,y,level,z,self.tile_cell(x,y,base,false,0))
+    }
+    /// tiles.ts cellAt. Every standing grid owner participates before a
+    /// matching bridge or tunnel can open the query at the tracked height.
+    pub fn project_cell(&self,x:f64,y:f64,level:i32,z:f64,cell:u8)->u8 {
         if level == sop_core::support::ROOFTOP {
             return if (self.rooftop_owned(x, y) - z).abs() <= sop_core::support::CLIMB {
                 0
@@ -2011,21 +2018,18 @@ impl World {
                 255
             };
         }
-        if self.standing_tree_blocked(x,y,level)||(level==0&&self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))){return 255;}
-        let cell = if base.unwrap_or_else(||self.base_blocked(x,y)) { 255 } else { 0 };
-        let cell=self.shelters.as_ref().map_or(cell,|s|s.overlay_cell(cell,x,y,level));
         if level == 0 && cell == 0 {
             return 0;
         }
         let mut open = false;
         self.each_level(x, y, &mut |_, h| {
-            open |= (h - z).abs() < 1.5;
+            open |= (h - z).abs() < sop_core::support::CLIMB;
         });
         if open {
             return 0;
         }
         if level != 0 {
-            if cell == 0 && (self.ground(x, y) - z).abs() < 1.5 {
+            if cell == 0 && (self.ground(x, y) - z).abs() < sop_core::support::CLIMB {
                 0
             } else {
                 255
@@ -2174,6 +2178,9 @@ impl sop_core::play::Ground for World {
     }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
+    }
+    fn base_cell(&self, x:f64, y:f64)->u8 {
+        self.tile_cell(x,y,None,false,0)
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         self.blocked(x, y)

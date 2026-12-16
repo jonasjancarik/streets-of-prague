@@ -2618,6 +2618,12 @@ impl Ground for GroundView<'_> {
     fn solid(&self, x: f64, y: f64) -> bool {
         self.blocked(x, y)
     }
+    fn base_cell(&self,x:f64,y:f64)->u8 {
+        match self {
+            Self::Bounded(w) => w.base_cell(x,y),
+            Self::Stream(w) => w.base_cell(x,y),
+        }
+    }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
         match self {
             Self::Bounded(w) => w.level_height(x, y, level),
@@ -2676,11 +2682,24 @@ impl Streaming {
             };
         }
         let base=match self.landmark_base_cell_in(id,x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
-        let cell=if walker {world.walker_cell_with_base(x,y,level,z,base)} else {world.cell_at_with_base(x,y,level,z,base)};
-        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(cell,x,y,level),x,y,level)
+        let furniture=self.benches.crowd_cell(&self.cache,id,x,y);
+        let raw=world.tile_cell(x,y,base,walker,furniture);
+        if raw==0 && level==0 {
+            return self.close.overlay_cell(raw,x,y,level);
+        }
+        world.project_cell(x,y,level,z,raw)
     }
 }
 impl Ground for Streaming {
+    fn base_cell(&self,x:f64,y:f64)->u8 {
+        let Some((id, world))=self.resident_world(x,y) else {return 255};
+        let base=match self.landmark_base_cell_in(id,x,y) {
+            landmarks::BaseCell::Unready => return 255,
+            landmarks::BaseCell::Unchanged => None,
+            landmarks::BaseCell::Authored(blocked) => Some(blocked),
+        };
+        world.tile_cell(x,y,base,false,self.benches.crowd_cell(&self.cache,id,x,y))
+    }
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
         let (id, world)=self.resident_world(x,y)?;
         let base=match self.landmark_base_cell_in(id,x,y) {
@@ -2689,7 +2708,6 @@ impl Ground for Streaming {
             landmarks::BaseCell::Authored(blocked) => Some(blocked),
         };
         let furniture = self.benches.crowd_cell(&self.cache, id, x, y);
-        let furniture = self.close.overlay_cell(furniture,x,y,0);
         Some(world.crowd_grid_at(x,y,base,furniture))
     }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
