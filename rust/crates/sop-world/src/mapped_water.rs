@@ -221,24 +221,12 @@ impl g::DrapeSource for Source<'_> {
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {
     r.map_err(|e| anyhow::anyhow!("water Source finish: {e:?}"))
 }
-#[derive(Clone,Copy)]
-enum Finish { Retained{worker_recipe:bool}, TemporaryBase }
-fn finish(
-    out: &mut Prepared,
-    mut mesh: g::Geometry,
-    kind: Kind,
-    world: &World,
-    afloat: bool,
-    m: &mut Meter<'_>,
-    output: Finish,
-) -> Result<()> {
-    let worker_recipe=match output{Finish::Retained{worker_recipe}=>worker_recipe,Finish::TemporaryBase=>true};
-    if mesh.indices.is_empty() {
-        return Ok(());
-    }
-    m.work((mesh.positions.len() + mesh.indices.len()) as u64)?;
-    let prior = out.retained_bytes();
-    m.phase(prior + mesh.retained_bytes() + 1024 * 1024)?;
+// ground.ts finish() is shared by ordinary strips on dry ground and the
+// mapped shore. Only actual water surfaces use the afloat branch.
+fn drape(
+    mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,
+    limits:g::Limits,cancel:&dyn Fn()->bool,
+)->Result<g::Arrays>{
     for t in mesh.indices.as_chunks_mut::<3>().0 {
         let a = mesh.positions[t[0]];
         let b = mesh.positions[t[1]];
@@ -248,9 +236,6 @@ fn finish(
         }
     }
     let d = &world.tiles[0].metadata;
-    if worker_recipe {
-        m.work(world.tiles[0].grid.labels.as_ref().map_or(0, Vec::len) as u64)?;
-    }
     let mut source = Source {
         world,
         sides: crate::steps::Sides::new(
@@ -263,18 +248,7 @@ fn finish(
             },
             d.areas.get("water").map_or(&[], Vec::as_slice),
         ),
-        cancel: m.cancel,
-    };
-    let limits = g::Limits {
-        vertices: 131072,
-        indices: 786432,
-        bytes: m
-            .budget
-            .preparation_bytes
-            .checked_sub(prior)
-            .and_then(|n| n.checked_sub(m.external))
-            .context("water output overlap")?,
-        work: m.work_limit - m.stats.work,
+        cancel,
     };
     let settings = g::RefinementSettings {
         bend: g::BendSettings {
@@ -286,7 +260,7 @@ fn finish(
         afloat,
         raster: None,
     };
-    // The paired water worker reads one immutable World and side table.
+    // The tile worker reads one immutable World and side table.
     // Reuse settled faces only inside this refinement. Subsequent
     // cuts, conformity and draping still consume every original face.
     let p = kernel(if worker_recipe {
@@ -306,7 +280,50 @@ fn finish(
         (p, None)
     };
     let p = kernel(g::conform(p, sides, d.r#box, 2., limits))?;
-    let a = kernel(g::pack_draped(p, afloat, &mut source, limits))?;
+    kernel(g::pack_draped(p, afloat, &mut source, limits))
+}
+
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) fn drape_strips(
+    world:&World,lines:&[&[[f64;2]]],width:f64,limits:g::Limits,cancel:&dyn Fn()->bool,
+)->Result<g::Arrays>{
+    let mesh=geometry::strip_lines(lines.iter().copied(),width,true)?;
+    drape(mesh,world,true,false,limits,cancel)
+}
+
+#[derive(Clone,Copy)]
+enum Finish { Retained{worker_recipe:bool}, TemporaryBase }
+fn finish(
+    out: &mut Prepared,
+    mesh: g::Geometry,
+    kind: Kind,
+    world: &World,
+    afloat: bool,
+    m: &mut Meter<'_>,
+    output: Finish,
+) -> Result<()> {
+    let worker_recipe=match output{Finish::Retained{worker_recipe}=>worker_recipe,Finish::TemporaryBase=>true};
+    if mesh.indices.is_empty() {
+        return Ok(());
+    }
+    m.work((mesh.positions.len() + mesh.indices.len()) as u64)?;
+    let prior = out.retained_bytes();
+    m.phase(prior + mesh.retained_bytes() + 1024 * 1024)?;
+    if worker_recipe {
+        m.work(world.tiles[0].grid.labels.as_ref().map_or(0, Vec::len) as u64)?;
+    }
+    let limits = g::Limits {
+        vertices: 131072,
+        indices: 786432,
+        bytes: m
+            .budget
+            .preparation_bytes
+            .checked_sub(prior)
+            .and_then(|n| n.checked_sub(m.external))
+            .context("water output overlap")?,
+        work: m.work_limit - m.stats.work,
+    };
+    let a=drape(mesh,world,worker_recipe,afloat,limits,m.cancel)?;
     m.work(a.work)?;
     m.phase(prior + a.peak_bytes)?;
     let mut part = Part {

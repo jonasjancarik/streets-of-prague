@@ -110,6 +110,8 @@ pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_p
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const FUNICULAR_CPU_BYTES:usize=2*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>());
+pub const FUNICULAR_GPU_ALLOWANCE_BYTES:usize=3*32;
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
@@ -145,9 +147,20 @@ impl Ready {
         main: crate::source_scene::MainView<'_>,
         view: (bool, bool),
         stats: &mut crate::diagnostics::DrawStats,
+        late: Option<(&wgpu::BindGroup,bool)>,
     ) {
+        use sop_world::land_use::{EARLY_LAYERS,SPECS};
+        let layers = if let Some((ground,mirror))=late {
+            // The late concrete bed is last in the sorted bank. Don't
+            // change any bindings on ordinary city streets.
+            if !pages.values().any(|page|page.renderable() && page.land.last().is_some_and(|p|usize::from(p.layer)>=EARLY_LAYERS)){return;}
+            p.set_bind_group(2,ground,&[]);
+            stats.ground_mirror_binds+=u64::from(mirror);
+            EARLY_LAYERS..SPECS.len()
+        }else{0..EARLY_LAYERS};
         p.set_pipeline(&self.pipeline);
-        for (layer,_) in sop_world::land_use::source_layers() {
+        for layer in sop_world::land_use::source_layers().map(|(i,_)|i)
+            .chain(EARLY_LAYERS..SPECS.len()).filter(|i|layers.contains(i)) {
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
             for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);
@@ -166,6 +179,11 @@ impl Ready {
                     p.set_index_buffer(c.indices.slice(..), wgpu::IndexFormat::Uint32);
                     p.draw_indexed(0..c.count, 0, 0..1);
                     if sop_world::land_use::SPECS[layer].name.starts_with("pitch"){stats.court_surface_draws+=1;stats.court_surface_triangles+=u64::from(c.count)/3;}
+                    #[cfg(not(target_arch="wasm32"))]
+                    if layer==sop_world::land_use::FUNICULAR{
+                        stats.funicular_bed_draws+=1;
+                        stats.funicular_bed_triangles+=u64::from(c.count)/3;
+                    }
                     stats.land_use_draws += 1;
                     stats.triangles += u64::from(c.count) / 3;
                 }

@@ -112,6 +112,7 @@ pub struct DrawStats {
     pub upload_bytes: u64,
     pub upload_calls: u64,
     pub world_draws: u64,
+    pub funicular_bed_draws:u64,pub funicular_bed_triangles:u64,
     pub court_surface_draws:u64,
     pub court_surface_triangles:u64,
     pub shed_draws:u64,pub shed_triangles:u64,

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R712 Drape Prague funicular beds after the tram rails (16 Dec 2026)
+
+Native ground now follows ground.ts for the three-metre funicular concrete strips, with internal end overlap, bounded terrain drape, laid material and separate draw counts. The extra uniform is charged. No service, collision or boarding changes.
+
+Actual captured Prague packets produced 5,923 triangles from 14 lines across five Petřín and NH tiles and none on 52_57. Five land cases, two water/order checks, 11 renderer tests and strict native and Web checks passed. Three renderer tests ignored. Újezd 1_2 prior-work assertion remains red at 27,389,190 against >70M, identical on the preserved R694 world library. No threshold change. Eye and overhead pictures and on-route acceptance pending.
+
 ## R711 Reuse validated neighbourhoods and frontage data across city workers (16 Dec 2026)
 
 The R694 High trace contains 1,140 R1 tile JSON reads over 96 paths. Overlapping shell jobs now reuse full metadata validation by map owner, tile and SHA-256, with 64 entries. Separate shop and plaque digests reuse ordered frontage rays. Reads, limits, original shape decoding, order and each worker's independent output remain. Local R2 scope prepays 802,816 optional heap bytes only with room for three maximum workers afterward. Changed inputs, oversized sets and unfunded maps keep the complete decode path.

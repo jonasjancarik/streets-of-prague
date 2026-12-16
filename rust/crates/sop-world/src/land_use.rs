@@ -103,12 +103,18 @@ pub const SPECS: &[Spec] = &[
     spec!("pitch_green", 9, [77, 138, 94], 0),
     spec!("pitch_red", 9, [181, 88, 74], 0),
     spec!("pitch_turf", 7, [63, 138, 69], 4),
+    #[cfg(not(target_arch="wasm32"))]
+    spec!("funicular", 9, [110, 106, 98], 0),
 ];
+// The last concrete layer is submitted after the grooved rails.
+pub const EARLY_LAYERS:usize=SPECS.len()-cfg!(not(target_arch="wasm32")) as usize;
+#[cfg(not(target_arch="wasm32"))]
+pub const FUNICULAR:usize=EARLY_LAYERS;
 /// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
 pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
  let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
- let appended=SPECS.len()-10;
- (0..pitch).chain(appended..SPECS.len()).chain(pitch..appended).map(|i|(i,&SPECS[i]))
+ let appended=EARLY_LAYERS-10;
+ (0..pitch).chain(appended..EARLY_LAYERS).chain(pitch..appended).map(|i|(i,&SPECS[i]))
 }
 
 #[repr(C)]
@@ -540,34 +546,11 @@ pub fn prepare(
         if output.vertices.is_empty() {
             continue;
         }
-        if spec.laid() {
-            output.materials.push(crate::MaterialRange {
-                vertices: 0..output.vertices.len(),
-                family: crate::MaterialFamily::Pavement,
-            });
-            let live = fixed + prepared.heap_bytes() + mesh_bytes(&output);
-            let left = meter
-                .limit
-                .checked_sub(live)
-                .context("land laying phase")?
-                .min(pavement_laying::Limits::default().bytes);
-            let laid = pavement_laying::apply(
-                &mut output,
-                tile.r#box,
-                pavement_laying::Limits {
-                    bytes: left,
-                    work: meter.left().min(10_000_000),
-                    ..Default::default()
-                },
-                cancel,
-            )
-            .map_err(|e| anyhow::anyhow!("land Source laying: {e:?}"))?;
-            meter.phase(live + laid.scratch_peak)?;
-            meter.work(laid.work)?;
-            meter.stats.laying_work += laid.work;
-            meter.stats.laying_peak = meter.stats.laying_peak.max(laid.scratch_peak);
-        }
-        compact(&output, layer as u16, &mut prepared, &mut meter, fixed)?;
+        finish_layer(output,layer,tile.r#box,&mut prepared,&mut meter,fixed)?;
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    if let Some(output)=funicular_bed(world,&mut meter,fixed+prepared.heap_bytes())? {
+        finish_layer(output,FUNICULAR,tile.r#box,&mut prepared,&mut meter,fixed)?;
     }
     meter.stats.parts = prepared.parts.len();
     meter.stats.bytes = prepared.heap_bytes();
@@ -579,6 +562,75 @@ pub fn prepare(
     prepared.stats = meter.stats;
     Ok(prepared)
 }
+fn finish_layer(mut output:Mesh,layer:usize,bounds:[f64;4],prepared:&mut Prepared,meter:&mut Meter<'_>,fixed:usize)->Result<()> {
+    if SPECS[layer].laid() {
+        output.materials.push(crate::MaterialRange {
+            vertices: 0..output.vertices.len(),
+            family: crate::MaterialFamily::Pavement,
+        });
+        let live = fixed + prepared.heap_bytes() + mesh_bytes(&output);
+        let left = meter
+            .limit
+            .checked_sub(live)
+            .context("land laying phase")?
+            .min(pavement_laying::Limits::default().bytes);
+        let laid = pavement_laying::apply(
+            &mut output,
+            bounds,
+            pavement_laying::Limits {
+                bytes: left,
+                work: meter.left().min(10_000_000),
+                ..Default::default()
+            },
+            meter.cancel,
+        )
+        .map_err(|e| anyhow::anyhow!("land Source laying: {e:?}"))?;
+        meter.phase(live + laid.scratch_peak)?;
+        meter.work(laid.work)?;
+        meter.stats.laying_work += laid.work;
+        meter.stats.laying_peak = meter.stats.laying_peak.max(laid.scratch_peak);
+    }
+    compact(&output, layer as u16, prepared, meter, fixed)
+}
+
+// ground.ts adds strips(rails.filter(funicular), 3) on ordinary terrain,
+// not the street profile. The concrete joints follow the final draped faces.
+#[cfg(not(target_arch="wasm32"))]
+fn funicular_bed(world:&World,meter:&mut Meter<'_>,prior:usize)->Result<Option<Mesh>>{
+    let Some(rails)=world.tiles[0].metadata.rails.as_ref() else{return Ok(None)};
+    let beds=||rails.iter().filter(|r|r.kind=="funicular" && r.pts.len()>=2);
+    let count=beds().count();
+    if count==0{return Ok(None);}
+    let segments=beds().map(|r|r.pts.len()-1).sum::<usize>();
+    ensure!(count<=4096 && segments<=32768,"funicular strip bounds");
+    ensure!(beds().flat_map(|r|&r.pts).flatten().all(|v|v.is_finite() && v.abs()<=1e6),"funicular coordinates");
+    let fixed=prior+count*size_of::<&[[f64;2]]>();
+    // Two growing buffers for quad positions and indices including old capacity.
+    meter.phase(fixed+segments*512+1024*1024)?;
+    let mut lines=Vec::new();
+    lines.try_reserve_exact(count)?;
+    lines.extend(beds().map(|r|r.pts.as_slice()));
+    meter.work((segments*10+world.tiles[0].grid.labels.as_ref().map_or(0,Vec::len)) as u64)?;
+    let limits=crate::ground_subdivision::Limits{
+        vertices:131072,indices:262143,bytes:meter.limit-fixed,work:meter.left().min(100_000_000),
+    };
+    let a=crate::mapped_water::drape_strips(world,&lines,3.,limits,meter.cancel)?;
+    meter.work(a.work)?;
+    meter.phase(fixed+a.peak_bytes)?;
+    ensure!(a.alpha.is_none() && a.indices.len().is_multiple_of(3) && a.positions.iter().flatten().all(|v|v.is_finite()),"funicular draped geometry");
+    meter.phase(fixed+a.positions.capacity()*12+a.normals.capacity()*12+a.indices.capacity()*4+a.indices.len()*size_of::<GeneralVertex>())?;
+    meter.work(a.indices.len() as u64)?;
+    let mut output=Mesh::default();
+    output.vertices.try_reserve_exact(a.indices.len())?;
+    for index in a.indices {
+        output.vertices.push(GeneralVertex{
+            position:*a.positions.get(index as usize).context("funicular strip index")?,
+            normal:[0.,1.,0.],color:[1.;3],uv:[0.;2],
+        });
+    }
+    Ok((!output.vertices.is_empty()).then_some(output))
+}
+
 fn compact(
     input: &Mesh,
     layer: u16,

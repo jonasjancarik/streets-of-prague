@@ -28,8 +28,11 @@ pub(super) fn polygons(p: &[Polygon]) -> Result<g::Geometry> {
     })
 }
 pub(super) fn strips(lines: &[Vec<[f64; 2]>], width: f64) -> Result<g::Geometry> {
+    strip_lines(lines.iter().map(Vec::as_slice),width,false)
+}
+pub(super) fn strip_lines<'a>(lines:impl Iterator<Item=&'a [[f64;2]]>,width:f64,renormalize:bool)->Result<g::Geometry>{
     let mut g = g::Geometry::default();
-    for line in lines.iter().filter(|l| l.len() >= 2) {
+    for line in lines.filter(|l| l.len() >= 2) {
         for (i, seg) in line.windows(2).enumerate() {
             let [a, b] = [seg[0], seg[1]];
             let len = (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -47,6 +50,15 @@ pub(super) fn strips(lines: &[Vec<[f64; 2]>], width: f64) -> Result<g::Geometry>
                     b
                 },
             ];
+            // Source quad() measures the extended endpoints again. Retain
+            // the existing shoreline's rounding for its accepted pictures.
+            let [ux,uy]=if renormalize {
+                let dx=b[0]-a[0];
+                let dy=b[1]-a[1];
+                let len=dx.hypot(dy);
+                let len=if len==0. {1.}else{len};
+                [dx/len,dy/len]
+            }else{[ux,uy]};
             let [nx, ny] = [uy * width * 0.5, -ux * width * 0.5];
             let k = g.positions.len();
             g.positions.extend([

@@ -79,7 +79,9 @@ fn actual_ujezd_1_2_land_survives_captured_ground_upgrade() -> Result<()> {
     assert!(tile.world.source_ground);
     assert!(tile.physics.as_ref().is_ok_and(|p|p.is_some()));
     assert!(tile.cpu_budget_bytes<=96*1024*1024);
-    assert!(land.stats.prior_work>70_000_000);
+    assert!(land.stats.prior_work>70_000_000,"prior work {} paved {:?} pavement {:?}",land.stats.prior_work,
+        tile.world.paved.as_ref().map(|p|(p.stats.parent_clip_work,p.stats.work)),
+        tile.world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)));
     assert!(land.stats.prior_work+land.stats.work<=land_use::WORK);
     assert!(land.parts.iter().any(|p|land_use::SPECS[p.layer as usize].name=="dtm_green"));
     println!("Actual Ujezd1_2 captured packet={} land={} stats={:?}",tile.cpu_budget_bytes,land.heap_bytes(),land.stats);
@@ -227,5 +229,41 @@ fn actual_r227_new_home_bins_follow_effective_survey_solids() -> Result<()> {
     assert!(packet.world.source_ground);
     for bin in bins.instances(){let z=packet.world.ground(f64::from(bin.matrix[12]),-f64::from(bin.matrix[14]));assert!(z.is_finite());assert_eq!(bin.matrix[13],(z-0.04)as f32);}
     println!("Actual52_63 complete native_bins placement: five owned rows; surveyed IPR solids exclude15256/16036; current source ground/matrices authentic");
+    Ok(())
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+#[ignore="actual Prague Petřín and NH hotel line tiles"]
+fn actual_funicular_beds_follow_source_lines() -> Result<()> {
+    let files=Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").unwrap()));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+    let spec=land_use::SPECS[land_use::FUNICULAR];
+    assert_eq!((spec.name,spec.pattern,spec.rgb),("funicular",9,[110,106,98]));
+    assert!(spec.laid() && land_use::source_layers().all(|(i,_)|i!=land_use::FUNICULAR));
+    for (i,j,expected) in [(49,56,2),(49,57,1),(49,62,3),(50,62,5),(51,62,3),(52,57,0)]{
+        let id=TileId(i,j);
+        let tile=ready(TileBytes::fetch(&files,&index,id))?
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_land_use_request(Request::Requested)
+            .build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?;
+        assert!(tile.physics.as_ref().is_ok_and(|p|p.is_some()));
+        let bank=tile.land_use.as_ref().map_err(|e|anyhow::anyhow!("{id:?} {e}"))?.as_ref().unwrap();
+        let rails=tile.world.tiles[0].metadata.rails.as_ref().unwrap();
+        let lines=rails.iter().filter(|r|r.kind=="funicular").collect::<Vec<_>>();
+        assert_eq!(lines.len(),expected);
+        let mut triangles=0;
+        for part in bank.parts.iter().filter(|p|usize::from(p.layer)==land_use::FUNICULAR){
+            assert!(part.vertices.iter().all(|v|v.position.iter().all(|f|f.is_finite()) && v.lay.is_finite()));
+            assert!(part.indices.iter().all(|&i|(i as usize)<part.vertices.len()));
+            triangles+=part.indices.len()/3;
+        }
+        let segments:usize=lines.iter().map(|r|r.pts.len()-1).sum();
+        assert_eq!(triangles==0,expected==0);
+        assert!(triangles>=2*segments);
+        eprintln!("{id:?} {expected} lines, {triangles} concrete triangles");
+    }
     Ok(())
 }
