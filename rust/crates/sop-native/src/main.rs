@@ -1287,7 +1287,7 @@ struct App {
     camera_shake: f64,
     camera_jitter: [f64; 2],
     transit_random: native_transit_random::TransitRandom,
-    camera_random: sop_core::random::SessionRandom,
+    camera_random: native_crash_camera::CameraRandom,
     crowd_visuals: Option<native_crowd_view::CivilianView>,
     avatar_donor_warm:Option<Box<native_avatar_donors::Warm>>,
     cycle_visuals: Option<native_cycle_view::CycleView>,
@@ -9299,13 +9299,16 @@ impl App {
     // Both surface and underground extraction use the same presentation RNG.
     // Repainting a paused frame applies the existing offset without a draw.
     fn camera_shake_step(dt:f64, shake:&mut f64, jitter:&mut [f64;2],
-        random:&mut sop_core::random::SessionRandom, overhead:Option<&mut sop_core::Camera>) {
+        random:&mut native_crash_camera::CameraRandom, overhead:Option<&mut sop_core::Camera>) {
         if dt>0. {
             *shake*=(-6.*dt).exp();
-            *jitter=if *shake>1e-6 {
-                std::array::from_fn(|_| (random.draw()-0.5) * *shake * 2.)
-            } else {[0.;2]};
+            // Source draws the pair even on an unshaken street picture.
+            // Retained frames reuse the last pair without advancing the stream.
+            *jitter=std::array::from_fn(|_| (random.draw()-0.5) * *shake * 2.);
         }
+        Self::apply_camera_jitter(*jitter,overhead);
+    }
+    fn apply_camera_jitter(jitter:[f64;2],overhead:Option<&mut sop_core::Camera>){
         if let Some(camera)=overhead {
             for (i,d) in [(0,jitter[0]),(2,jitter[1])] {
                 camera.eye[i]+=d;
@@ -9724,6 +9727,9 @@ impl App {
                 Err(error)=>{self.overhead_zoom_error=Some(error);self.camera=previous_camera;return;}
             }
         }
+        let shake_view=(self.game.view==View::Overhead || metro_watch) && !self.photo.active();
+        Self::camera_shake_step(camera_dt,&mut self.camera_shake,&mut self.camera_jitter,
+            &mut self.camera_random,None);
         if self.game.driving && self.render_life_size() && self.crash_camera.pending_cut() {
             let key=self.car_key();
             if let Some(camera)=&mut self.camera {
@@ -9735,9 +9741,7 @@ impl App {
         let transit_quality=self.model_quality();
         if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,transit_view,tram_detail,transit_quality.few_reach,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         self.car_areas.begin();
-        let shake_view=(self.game.view==View::Overhead || metro_watch) && !self.photo.active();
-        Self::camera_shake_step(camera_dt,&mut self.camera_shake,&mut self.camera_jitter,
-            &mut self.camera_random,self.camera.as_mut().filter(|_|shake_view));
+        Self::apply_camera_jitter(self.camera_jitter,self.camera.as_mut().filter(|_|shake_view));
         self.eye_error = None;
         if self.game.view != View::Overhead && self.metro_trip.trip.is_none() {
             let g = &self.game;
@@ -14412,6 +14416,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let car_areas=if options.stream{native_car_environment_main::CarAreas::deferred()}else{native_car_environment_main::CarAreas::new()?};
     let reduced_motion = native_reduced_motion::Preference::start(&runtime);
     let mut app = App {
+        camera_random: native_crash_camera::CameraRandom::new(options.scripted),
         police:Default::default(),
         player_air:Default::default(),
         charles_arches:Default::default(),
@@ -14635,7 +14640,6 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         camera_shake: 0.,
         camera_jitter: [0.; 2],
         transit_random: Default::default(),
-        camera_random: Default::default(),
         crowd_visuals: None,avatar_donor_warm:None,
         cycle_visuals: None,
         people_visuals: None,

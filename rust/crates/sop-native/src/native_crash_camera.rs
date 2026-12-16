@@ -95,6 +95,39 @@ impl<G: Ground> Sight for Ray<'_, G> {
         false
     }
 }
+/// Source main.ts and crashCam.ts use Math.random rather than the seeded
+/// constructor stream. Scripted pictures retain a separate reproducible source.
+pub(super) enum CameraRandom {
+    Live {
+        seed: std::hash::RandomState,
+        draws: u64,
+    },
+    Scripted(sop_core::random::SessionRandom),
+}
+impl CameraRandom {
+    pub(super) fn new(scripted: bool) -> Self {
+        if scripted {
+            Self::Scripted(Default::default())
+        } else {
+            Self::Live {
+                seed: Default::default(),
+                draws: 0,
+            }
+        }
+    }
+    pub(super) fn draw(&mut self) -> f64 {
+        use std::hash::BuildHasher;
+        match self {
+            Self::Scripted(r) => r.draw(),
+            Self::Live { seed, draws } => {
+                let value = seed.hash_one(*draws);
+                *draws = draws.checked_add(1).expect("camera draw count");
+                (value >> 11) as f64 / (1u64 << 53) as f64
+            }
+        }
+    }
+}
+
 pub(super) fn frame(
     camera: &mut sop_core::Camera,
     cam: &mut sop_core::crash_camera::CrashCamera,
@@ -102,7 +135,7 @@ pub(super) fn frame(
     game: &sop_core::play::Game,
     key: u64,
     dt: f64,
-    rng: &mut sop_core::random::SessionRandom,
+    rng: &mut CameraRandom,
 ) {
     if !cam.pending_cut() {
         return;

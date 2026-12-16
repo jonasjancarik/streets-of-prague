@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R881 Sample the camera shake pair before choosing a crash angle (16 Dec 2026)
+
+Live shake and crash angles now share a launch-randomized camera stream independent of the seeded city. Draw the Source x/z pair on every advancing picture before crash angle selection, including zero-amplitude frames. Retained pictures reuse their pair and scripted pictures retain deterministic generation. Overhead application stays after unshaken scene extraction. Native strict and test compilation passed. Recheck crash choices, camera transitions and retained frames.
+
 ## R880 Keep both street cameras under passage and tunnel roofs (16 Dec 2026)
 
 Native CUTAWAY and DIG now use the actual Source eyes predicate for third and first person, retaining the Metro exception. Flight and transit watching sample the untracked surface at the actual player point instead of inheriting hidden walker depth. Only a street body can request removal of bore earth. No simulation or contact change. Strict native and test compilation passed. Recheck overhead, photo, TPV, FPV and Metro transitions and tunnel mouths. Coarse overhead depth differences remain under review.
