@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R855 Rasterize dense carriageways in bounded row groups (16 Dec 2026)
+
+Shared tile jobs now union the Source carriageway polygons in bounded bands with reusable intersection storage, cancellation and work accounting. Dense valid input no longer hits the old aggregate polygon count at 4096. Three CPU comparisons passed including exact ties, holes, a dense union and cancellation. Recheck road occupancy, placements and worker pressure across production districts. No gameplay qualification.
+
 ## R854 Keep passenger queues through a change of platform view (16 Dec 2026)
 
 Native stop discovery funds current visible signs, retained capacities and the simultaneous old and incoming queues before opening any new roster. Moving through hubs can now exceed the former 128 queue overlap limit without omitting later platforms. Queue processing waits for real walking paths while clock and frame advance. Shared GraphMemory can grow an existing reservation by the exact delta. Old vector storage has separate transient credit during growth. Added accounting and refusal checks. Native and wasm strict checks and native and core test code passed with inherited test warnings. Recheck busy hub turnover, passenger selection, hour changes, door timing and graph pressure. Sign picture capacity and real alighter readiness remain separate verification obligations.

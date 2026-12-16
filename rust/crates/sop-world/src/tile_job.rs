@@ -654,8 +654,8 @@ impl TileBytes {
         }
         let (sound, carriageway, effective_patches) = match fields {
             Ok((source, tile, patches)) => {
-                // Current native profile disables bridge preview. The source
-                // Hus/withPatches changes do not touch these five road groups.
+                // Source carriageways combine the three road surfaces,
+                // parking and tram beds after effective area preparation.
                 // Prepare independently of foot/passage success on the same
                 // bounded worker input, without a second metadata parse.
                 let groups = [
@@ -665,11 +665,13 @@ impl TileBytes {
                     tile.areas.get("parking"),
                     tile.roads.get("trambed"),
                 ];
-                let road = crate::carriageway::Mask::prepare(
+                let road = crate::carriageway::Mask::prepare_cancellable(
                     tile.r#box,
                     groups.into_iter().flatten().flat_map(|p| p.iter()),
+                    &cancelled,
                 )
                 .map_err(|e| format!("{e}"));
+                ensure!(!cancelled(), "carriageway preparation cancelled");
                 (
                     source
                         .prepare_sound(self.id, tile)
