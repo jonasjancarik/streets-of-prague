@@ -9932,7 +9932,7 @@ impl App {
                 self.departures
                     .failed(format!("stop pavement placement: {error:#}"));
             }
-            if let Err(error) = self.departures.update(
+            if self.bus_service.owner.is_none() && let Err(error) = self.departures.update(
                 camera_dt,
                 &self.progress.clock,
                 g.walker.x,

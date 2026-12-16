@@ -463,6 +463,9 @@ impl App {
                 &prepared.stops,
                 traffic,
             )?;
+            if owner.board.sampled {
+                self.departures.for_sign(&self.progress.clock,owner.board.selected)?;
+            }
             if send && owner.can_select(&gpu.renderer) {
                 let radius = self.overhead_zoom.offscreen_radius(
                     self.camera.context("bus waiting camera")?.fov,

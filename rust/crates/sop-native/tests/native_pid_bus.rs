@@ -3,6 +3,9 @@
 #[allow(dead_code)]
 #[path = "../src/native_bus_board.rs"]
 mod board;
+#[allow(dead_code)]
+#[path = "../src/native_departures.rs"]
+mod departures;
 use sop_core::{buses::Starts, city_identity::CityIds, network::DriveGraph, traffic::Traffic};
 use sop_world::{
     MapIndex,
@@ -225,18 +228,36 @@ fn hajova_real_trip_uses_graph_lane_and_matches_platform_across_clock_seek() {
     pilot.resolve(Some((id, run.along))).unwrap();
     assert_eq!(ids.available(), 1023);
     let mut board = board::Board::new();
+    let mut timetable=departures::State::default();
+    let raw=fs::read(source.join("buses.json")).unwrap();
+    let shards:Vec<_>=service.routes.shards.iter().enumerate()
+        .filter(|(_,needed)|**needed).map(|(i,_)|(i,fs::read(source.join(format!("bus-timetable-{i}.json"))).unwrap())).collect();
+    let mut data=departures::Prepared::decode(&raw,shards.iter().map(|(i,bytes)|(*i,bytes.as_slice()))).unwrap();
+    assert_eq!(data.stops.stops[sign].platform,at.platform);
+    data.stops.stops[sign].placed=true;
+    timetable.install(data);
+    let clock=sop_core::clock::Clock{t:now,linked_time:false};
     // A tram temporarily takes over the HUD. The next life callback still
     // needs the upstream retry for the player's bus platform. Driving gates
     // the same sign immediately, even before the next 250 ms sample.
     for (eligible, point, retained) in [
         (true, [at.x, at.y], true),
         (false, [at.x, at.y], true),
+        (true, [at.x + 12., at.y], true),
         (true, [at.x + 16., at.y], false),
     ] {
         board.update(0.25, point, eligible, &stops, &service.lines, &traffic,
             &|actor| (actor == id).then_some(route), now,
             &|actor| (actor == id).then_some((offer.schedule, trip))).unwrap();
         assert_eq!(board.selected, (eligible && retained).then_some(sign));
+        assert!(board.sampled);
+        timetable.for_sign(&clock,board.selected).unwrap();
+        assert_eq!(timetable.platform.as_deref(),(eligible && retained).then_some(halt.platform.as_str()));
+        assert_eq!(timetable.rows.iter().any(|r|r.trip==trip.id),eligible && retained);
+        board.update(0.,point,!eligible,&stops,&service.lines,&traffic,
+            &|_|panic!(),now,&|_|panic!()).unwrap();
+        assert!(!board.sampled);
+        assert_eq!(board.selected,(eligible && retained).then_some(sign));
         assert_eq!(board.pilot_platform(None, &service.lines), None);
         let platform = board.pilot_platform(Some(&stops), &service.lines);
         assert_eq!(platform, retained.then_some(halt.platform.as_str()));

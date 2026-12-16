@@ -30,6 +30,7 @@ pub struct Board {
     pub due: Vec<Due>,
     pub ways: Vec<StopLine>,
     clock: BoardClock,
+    pub sampled: bool,
     keep: Option<usize>,
     send_left: f64,
     spots: Vec<usize>,
@@ -41,6 +42,7 @@ impl Board {
             due: Vec::with_capacity(1024),
             ways: Vec::with_capacity(8192),
             clock: BoardClock::default(),
+            sampled: false,
             keep: None,
             send_left: 0.,
             spots: Vec::with_capacity(8192),
@@ -67,6 +69,7 @@ impl Board {
         true
     }
     pub fn clear_arrival(&mut self) {
+        self.sampled = false;
         self.selected = None;
         self.keep = None;
         self.due.clear();
@@ -100,7 +103,8 @@ impl Board {
             dt.is_finite() && (0. ..=0.25).contains(&dt) && me.into_iter().all(f64::is_finite),
             "bus board actual frame"
         );
-        if !self.clock.sample(dt) {
+        self.sampled = self.clock.sample(dt);
+        if !self.sampled {
             return Ok(false);
         }
         self.ways.clear();

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R762 Use one platform and clock sample for live and scheduled buses (16 Dec 2026)
+
+Source board.buses uses the sign retained by BusStops.at for both sets of rows. Native separately queried the walker after stepping, losing the timetable where a retained sign remained within 15 m but outside fresh 9 m reach. Live hosts now reuse the board sample before simulation. Standalone timetable scenes keep their own timer. Nine checks passed including 227_111_260615 at Hájová on 116 real lane references and the isolated 64-shard PID edition. The board fixture marks a sign placed, checks a tram interruption, return at 12 m, release at 16 m, zero-time repaint and time seek. No live placement or boarding claim. The 602-line player edition has no timetable shards and is unchanged. Native and wasm strict passed.
+
 ## R761 Ease the city view radius behind an active Photo preview (16 Dec 2026)
 
 main.ts pauses gameplay through testkit.paused but continues the camera height spring. A running native preview now eases the city radius using the real subject speed and zoom while the free orbit and its accepted terrain stay fixed. Settings pause, occlusion and suspension hold it. Zero-time redraws keep pending return terrain requests. A test initially assumed decimal 104.32 exactly, while Source and Rust both yield 104.32000000000001. Exact Source operation order now passes with 24 related checks. Native and wasm strict passed. Integrated Photo verification remains open.

@@ -192,6 +192,14 @@ impl State {
         } else {
             None
         };
+        self.for_sign(clock, at)
+    }
+
+    /// main.ts board.buses uses the same BusStops.at verdict and pre-step
+    /// clock for live and scheduled rows. Only the timetable-only host
+    /// performs its own proximity and cadence checks above.
+    pub fn for_sign(&mut self, clock:&Clock, at:Option<usize>) -> Result<bool,DecodeError> {
+        let Some(p) = &self.prepared else { return Ok(false); };
         let Some(id) = at else {
             self.availability = if p.stops.stops.is_empty() {
                 Availability::Absent
@@ -203,7 +211,8 @@ impl State {
             self.clear();
             return Ok(true);
         };
-        let stop = &p.stops.stops[id];
+        let stop = p.stops.stops.get(id).filter(|s|s.placed)
+            .ok_or(DecodeError::SourceShape("live bus platform"))?;
         let available = stop
             .platform
             .as_ref()
@@ -428,6 +437,34 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(state.selected, Some(sign));
+    }
+
+    #[test]
+    fn live_platform_survives_tram_priority_without_a_second_stop_lookup() {
+        let mut state=station();
+        let clock=Clock{t:604799.,linked_time:false};
+        let stops=&state.prepared.as_ref().unwrap().stops;
+        let s=&stops.stops[0];
+        let (x,y)=(s.x,s.y);
+        let kept=stops.at(x,y,None);
+        assert_eq!(kept,Some(0));
+        // The bus sign remains in the keep radius after the tram board
+        // yields, but a fresh timetable-only query cannot find it.
+        let retained=stops.at(x,y+12.,kept);
+        assert_eq!(retained,kept);
+        assert_eq!(stops.at(x,y+12.,None),None);
+        state.for_sign(&clock,kept).unwrap();
+        let before=state.rows.clone();
+        assert_eq!(before.len(),7);
+        state.for_sign(&clock,None).unwrap();
+        assert!(state.calls(0).is_empty());
+        state.for_sign(&clock,retained).unwrap();
+        assert_eq!(state.calls(0),before);
+        assert!(state.calls(1).is_empty());
+        assert!(state.for_sign(&clock,Some(usize::MAX)).is_err());
+        assert_eq!(state.calls(0),before);
+        state.for_sign(&clock,Some(1)).unwrap();
+        assert!(state.calls(0).is_empty());
     }
 
     #[test]
