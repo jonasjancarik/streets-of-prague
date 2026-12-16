@@ -1559,6 +1559,8 @@ impl Renderer {
                     stats.triangles += *count as u64 / 3;
                 }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
+                #[cfg(not(target_arch="wasm32"))]
+                let mut bound_geometry = None;
                 for page in self.pages.values().filter(|p|p.renderable()) {
                     for chunk in &page.chunks {
                         stats.world_chunks += 1;
@@ -1596,9 +1598,18 @@ impl Renderer {
                             }
                             material_state = state;
                         }
-                        pass.set_vertex_buffer(0, chunk.vertices());
-                        pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..chunk.count, 0, 0..1);
+                        #[cfg(not(target_arch="wasm32"))]
+                        {
+                            stats.world_stream_reuses += u64::from(
+                                chunk.draw_primary(&mut pass, &mut bound_geometry, 0),
+                            );
+                        }
+                        #[cfg(target_arch="wasm32")]
+                        {
+                            pass.set_vertex_buffer(0, chunk.vertices());
+                            pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
+                            pass.draw_indexed(0..chunk.count, 0, 0..1);
+                        }
                         stats.world_draws += 1;
                         if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::GroundCourtPaint{stats.court_paint_draws+=1;stats.court_paint_triangles+=u64::from(chunk.count)/3;}

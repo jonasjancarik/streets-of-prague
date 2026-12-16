@@ -104,6 +104,7 @@ pub struct DrawStats {
     pub standing_tree_culled_pictures:u64,
     pub standing_tree_culled_triangles:u64,
     pub world_encode_ms: f64,
+    pub world_stream_reuses: u64,
     pub actors_encode_ms: f64,
     pub hud_encode_ms: f64,
     pub total_cpu_ms: f64,

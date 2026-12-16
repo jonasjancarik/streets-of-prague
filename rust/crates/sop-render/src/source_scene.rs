@@ -2217,6 +2217,8 @@ impl Renderer {
                 }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 let mut first_instance = 0u32;
+                #[cfg(not(target_arch="wasm32"))]
+                let mut bound_geometry = None;
                 for page in self.pages.values().filter(|p|p.renderable()) {
                     for chunk in &page.chunks {
                         use sop_world::render_roles::Role;
@@ -2268,9 +2270,17 @@ impl Renderer {
                             match (ground_kit,ground_bind) {(true,Some(g))=>{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}_=>pass.set_bind_group(2,&source.empty,&[])}
                             material_state = state;
                         }
-                        pass.set_vertex_buffer(0, chunk.vertices());
-                        pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..chunk.count, 0, first_instance..first_instance+1);
+                        #[cfg(not(target_arch="wasm32"))]
+                        {
+                            stats.world_stream_reuses += u64::from(chunk.draw_primary(
+                                &mut pass, &mut bound_geometry, first_instance));
+                        }
+                        #[cfg(target_arch="wasm32")]
+                        {
+                            pass.set_vertex_buffer(0, chunk.vertices());
+                            pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
+                            pass.draw_indexed(0..chunk.count, 0, first_instance..first_instance+1);
+                        }
                         stats.world_draws += 1;
                         if chunk.material==sop_world::MaterialFamily::KerbStone{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.kerb_stone_draws+=1;stats.kerb_stone_triangles+=u64::from(chunk.count)/3;}else{stats.kerb_stone_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::GraniteTread{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.granite_tread_draws+=1;stats.granite_tread_triangles+=u64::from(chunk.count)/3;}else{stats.granite_tread_fallback_draws+=1;}}

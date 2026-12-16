@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R749 Reuse world vertex and index bindings across visible chunks (16 Dec 2026)
+
+The final 30 s of the R744 High capture averaged 3.12 ms CPU render and 1.05 ms GPU encoder time, including end idle frames. Native bounded uploads now group vertices then local indices. Validate each mesh before upload and reuse both bindings for consecutive visible draws on the same buffer when base vertex is supported. Preserve draw order, material selectors, culling, secondary slices and fallback. Count successful pairs in world_stream_reuses.
+
+Fourteen focused checks passed. DX12 offscreen comparison matched all pixels and five colours across four draws, one cull, pipeline switch and two runs, reusing two binding pairs versus zero. Strict native and wasm passed. Real city CPU, frame timing, recovery and both views pending.
+
 ## R748 Announce taxi pickup, boarding and both destination columns (16 Dec 2026)
 
 UIA now reads the actual dispatched firm, wait and cancellation controls, walk-up and board transitions and terminal notes. A keyboard or touch list without a cursor speaks destinations in digit order. ETA, bearing, speed and meter churn stay silent. No extra pointer targets. Native strict and 48 focused checks passed. Live assistive-device checks open.

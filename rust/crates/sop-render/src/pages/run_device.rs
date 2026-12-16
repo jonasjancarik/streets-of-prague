@@ -1,0 +1,144 @@
+use sop_world::{
+    chunks::Chunk,
+    streaming::{Ticket, TileId},
+};
+use std::time::{Duration, Instant};
+
+fn ready<F: std::future::Future>(f: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+    let mut f = std::pin::pin!(f);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Poll::Ready(value) = f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            return value;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn frame(r: &crate::Renderer, reuses: u64) -> Vec<u8> {
+    let errors = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let texture = r.texture(64, 64, false);
+    let depth = r.texture(64, 64, true);
+    let stats = r.draw_projected_frame(
+        &texture.create_view(&Default::default()),
+        &depth.create_view(&Default::default()),
+        crate::CameraUniform {
+            view_projection: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            eye: [0., 0., 2., 1.],
+        },
+        64,
+        64,
+        None,
+    );
+    assert_eq!(stats.world_draws, 4);
+    assert_eq!(stats.world_culled, 1);
+    assert_eq!(stats.world_stream_reuses, reuses);
+    let size = 64 * 256;
+    let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = r.device.create_command_encoder(&Default::default());
+
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: Some(64),
+            },
+        },
+        texture.size(),
+    );
+    let submission = r.queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+    r.device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        })
+        .unwrap();
+    assert!(ready(errors.pop()).is_none());
+    let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+    buffer.unmap();
+
+    data
+}
+#[test]
+#[ignore = "requires a Windows DX12 GPU and FXC"]
+fn dx12_shared_chunk_streams_match_local_slices() {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::DX12;
+    descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(descriptor);
+    let mut r = ready(crate::Renderer::new(
+        &instance,
+        None,
+        &sop_world::Mesh::default(),
+        crate::Profile::Native,
+    ))
+    .unwrap();
+    assert_ne!(r.adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+
+    ready(r.prepare_streaming()).unwrap();
+    let ticket = Ticket {
+        tile: TileId(0, 0),
+        generation: 1,
+    };
+    let triangle = |x: f32, color, double_sided| Chunk {
+        vertices: [[x - 0.2, -0.5, 0.5], [x + 0.2, -0.5, 0.5], [x, 0.5, 0.5]]
+            .map(|position| sop_world::Vertex {
+                position,
+                normal: [0., 1., 0.],
+                color,
+                uv: [0.; 2],
+            })
+            .to_vec(),
+        indices: vec![0, 1, 2],
+        bounds: [[x - 0.2, -0.5, 0.5], [x + 0.2, 0.5, 0.5]],
+        double_sided,
+        visibility: Default::default(),
+        material: sop_world::MaterialFamily::FlatLit,
+        role: Default::default(),
+    };
+    let chunks = [
+        triangle(-0.75, [1., 0., 0.], true),
+        triangle(5., [1.; 3], true),
+        triangle(-0.25, [0., 1., 0.], false),
+        triangle(0.25, [0., 0., 1.], true),
+        triangle(0.75, [1., 1., 0.], true),
+    ];
+    // The last draw must switch buffers even with no change of pipeline.
+    let mut budget = chunks[0].bytes() * 4;
+    assert_eq!(
+        r.upload_primary_batch(ticket, &chunks, &[], 0, &mut budget)
+            .unwrap(),
+        4
+    );
+    budget = chunks[4].bytes();
+    assert_eq!(
+        r.upload_primary_batch(ticket, &chunks, &[], 4, &mut budget)
+            .unwrap(),
+        1
+    );
+    r.commit_tile(ticket);
+    let packed = frame(&r, 2);
+    for chunk in &mut r.pages.get_mut(&ticket).unwrap().chunks {
+        let super::Storage::Run(_, span) = &mut chunk.storage else {
+            panic!("expected packed upload")
+        };
+        span.shared = false;
+    }
+    let local = frame(&r, 0);
+    assert!(packed == local);
+    let colors = local
+        .chunks_exact(4)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(colors.len(), 5);
+}
