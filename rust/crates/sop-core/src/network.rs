@@ -82,8 +82,10 @@ impl Polyline {
         if pts.len() > 65_536 {
             return Err(NetworkError::Limit("polyline points"));
         }
-        let mut cum = vec![0.];
-        let mut angs = vec![0.];
+        let mut cum = Vec::with_capacity(pts.len());
+        let mut angs = Vec::with_capacity(pts.len());
+        cum.push(0.);
+        angs.push(0.);
         for p in pts.windows(2) {
             let dx = p[1][0] - p[0][0];
             let dy = p[1][1] - p[0][1];
@@ -356,6 +358,10 @@ pub fn junction_trim(e: &DriveEdge, f: &DriveEdge, main: bool) -> f64 {
         .min(f.path().length / 3.)
 }
 pub fn junction_curve(a: PathPoint, b: PathPoint) -> Result<Polyline, NetworkError> {
+    Polyline::new(junction_samples(a, b).to_vec())
+}
+/// Turn geometry shared by live route legs and the directions polyline.
+pub(crate) fn junction_samples(a: PathPoint, b: PathPoint) -> [Point; 9] {
     let da = [a.ang.cos(), a.ang.sin()];
     let db = [b.ang.cos(), b.ang.sin()];
     let den = da[0] * db[1] - da[1] * db[0];
@@ -371,15 +377,12 @@ pub fn junction_curve(a: PathPoint, b: PathPoint) -> Result<Polyline, NetworkErr
             [a.x + da[0] * t, a.y + da[1] * t]
         }
     };
-    let pts = (0..=8)
-        .map(|i| {
-            let t = i as f64 / 8.;
-            let u = 1. - t;
-            [
-                u * u * a.x + 2. * u * t * corner[0] + t * t * b.x,
-                u * u * a.y + 2. * u * t * corner[1] + t * t * b.y,
-            ]
-        })
-        .collect();
-    Polyline::new(pts)
+    std::array::from_fn(|i| {
+        let t = i as f64 / 8.;
+        let u = 1. - t;
+        [
+            u * u * a.x + 2. * u * t * corner[0] + t * t * b.x,
+            u * u * a.y + 2. * u * t * corner[1] + t * t * b.y,
+        ]
+    })
 }

@@ -240,9 +240,9 @@ impl Plan {
     }
 }
 
-struct Node {
+struct Node<'a> {
     cost: f64,
-    prev: Option<Arc<DriveEdge>>,
+    prev: Option<&'a Arc<DriveEdge>>,
 }
 
 pub fn plan(
@@ -275,14 +275,14 @@ pub fn plan(
     }
     let goal = target.as_ref().map_or(goal, |s| s.edge.raw().pts[0]);
     finite_point(goal)?;
-    let start = scratch.node(0, &from.raw().v)?;
-    let mut best = start.clone();
+    let start = scratch.borrow_node(0, &from.raw().v)?;
+    let mut best = start;
     let mut nearest = f64::INFINITY;
     let mut reached = false;
     let mut heap = Heap::default();
-    heap.push(0., start.clone(), &mut scratch)?;
+    heap.push(0., start, &mut scratch)?;
     let mut nodes = HashMap::from([(
-        start.clone(),
+        start,
         Node {
             cost: 0.,
             prev: None,
@@ -298,45 +298,44 @@ pub fn plan(
         }
         if target
             .as_ref()
-            .is_some_and(|s| s.edge.raw().u == n.as_ref())
+            .is_some_and(|s| s.edge.raw().u == n)
         {
             best = n;
             reached = true;
             break;
         }
-        let last = node.prev.as_ref().unwrap_or(from);
+        let last = node.prev.unwrap_or(from);
         let twin = last.twin();
         let p = last.raw().pts.last().unwrap();
         let d = distance(p[0] - goal[0], p[1] - goal[1]);
         if d < nearest {
             nearest = d;
-            best = n.clone();
+            best = n;
         }
-        for e in graph.outgoing(&n) {
+        for e in graph.outgoing(n) {
             let next = cost
                 + e.path().length() / e.speed()
                 + if Some(e.serial()) == twin { 30. } else { 0. };
             let key = match nodes.get_key_value(e.raw().v.as_str()) {
                 Some((_, old)) if next >= old.cost => continue,
-                Some((key, _)) => key.clone(),
-                None => scratch.node(nodes.len(), &e.raw().v)?,
+                Some((key, _)) => *key,
+                None => scratch.borrow_node(nodes.len(), &e.raw().v)?,
             };
-            heap.push(next, key.clone(), &mut scratch)?;
+            heap.push(next, key, &mut scratch)?;
             nodes.insert(
                 key,
                 Node {
                     cost: next,
-                    prev: Some(e.clone()),
+                    prev: Some(e),
                 },
             );
         }
     }
     let mut edges = Vec::new();
-    let mut n = best.as_ref();
-    while n != start.as_ref() {
+    let mut n = best;
+    while n != start {
         let e = nodes[n]
             .prev
-            .as_ref()
             .ok_or(NetworkError::Invalid("taxi predecessor"))?;
         if edges.len() == 5000 {
             return Ok(None);

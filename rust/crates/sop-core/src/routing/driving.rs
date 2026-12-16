@@ -87,35 +87,34 @@ pub fn turn_at(g: &DriveGraph, e: &DriveEdge, f: &DriveEdge) -> Option<TurnKind>
     }
 }
 #[derive(Debug)]
-struct Node {
+struct Node<'a> {
     cost: f64,
     guess: f64,
-    prev: Option<Arc<DriveEdge>>,
+    prev: Option<&'a Arc<DriveEdge>>,
 }
-struct Best {
+struct Best<'a> {
     cost: f64,
-    node: Option<Arc<str>>,
+    node: Option<&'a str>,
     edge: Arc<DriveEdge>,
     s: f64,
 }
-fn reach(
-    nodes: &mut HashMap<Arc<str>, Node>,
-    heap: &mut Heap,
+fn reach<'a>(
+    nodes: &mut HashMap<&'a str, Node<'a>>,
+    heap: &mut Heap<&'a str>,
     scratch: &mut Scratch,
-    e: &Arc<DriveEdge>,
+    e: &'a Arc<DriveEdge>,
     cost: f64,
     goal: Point,
-    prev: Option<Arc<DriveEdge>>,
+    prev: Option<&'a Arc<DriveEdge>>,
 ) -> Result<f64, NetworkError> {
     let p = e.raw().pts.last().unwrap();
     let h = distance(goal[0] - p[0], goal[1] - p[1]);
-    let key = if let Some((key, _)) = nodes.get_key_value(e.raw().v.as_str()) {
-        key.clone()
-    } else {
-        scratch.node(nodes.len(), &e.raw().v)?
-    };
+    let key = e.raw().v.as_str();
+    if !nodes.contains_key(key) {
+        scratch.borrow_node(nodes.len(), key)?;
+    }
     nodes.insert(
-        key.clone(),
+        key,
         Node {
             cost,
             guess: h / 17.,
@@ -212,7 +211,7 @@ fn find_way_owned(
                 }
             }
             if !by_node.contains_key(&e.raw().u) {
-                scratch.node(by_node.len(), &e.raw().u)?;
+                scratch.borrow_node(by_node.len(), &e.raw().u)?;
                 by_node.insert(e.raw().u.clone(), Vec::new());
             }
             by_node.get_mut(&e.raw().u).unwrap().push((e, p.s));
@@ -228,20 +227,16 @@ fn find_way_owned(
             goal,
             None,
         )?;
-        let mut end_node: Arc<str> = nodes
-            .get_key_value(start.raw().v.as_str())
-            .unwrap()
-            .0
-            .clone();
+        let mut end_node = start.raw().v.as_str();
         let mut end_score = score;
         for _ in 0..40000 {
             let Some((f, n)) = heap.pop() else {
                 break;
             };
-            let node = nodes.get(n.as_ref()).unwrap();
+            let node = nodes.get(n).unwrap();
             let c = node.cost;
             let guess = node.guess;
-            let last = node.prev.clone().unwrap_or_else(|| start.clone());
+            let last = node.prev.unwrap_or(&start);
             if f > c + guess + 1e-6 {
                 continue;
             }
@@ -251,26 +246,26 @@ fn find_way_owned(
             if by_node.is_empty() && f >= end_score {
                 break;
             }
-            let end = end_ang(&last);
-            if let Some(targets) = by_node.get(n.as_ref()) {
+            let end = end_ang(last);
+            if let Some(targets) = by_node.get(n) {
                 for (e, s) in targets {
-                    let tc = c + s / e.speed() + turn_cost(&last, end, e);
+                    let tc = c + s / e.speed() + turn_cost(last, end, e);
                     if best.as_ref().is_none_or(|b| tc < b.cost) {
                         best = Some(Best {
                             cost: tc,
-                            node: Some(n.clone()),
+                            node: Some(n),
                             edge: e.clone(),
                             s: *s,
                         });
                     }
                 }
             }
-            let out = g.outgoing(n.as_ref());
+            let out = g.outgoing(n);
             if out.len() > g.budget().limits().candidates {
                 return Err(NetworkError::Limit("route adjacency"));
             }
             for e in out {
-                let nc = c + e.path().length() / e.speed() + turn_cost(&last, end, e);
+                let nc = c + e.path().length() / e.speed() + turn_cost(last, end, e);
                 if nodes.get(e.raw().v.as_str()).is_some_and(|v| nc >= v.cost) {
                     continue;
                 }
@@ -281,19 +276,19 @@ fn find_way_owned(
                     e,
                     nc,
                     goal,
-                    Some(e.clone()),
+                    Some(e),
                 )?;
                 if score < end_score {
-                    end_node = nodes.get_key_value(e.raw().v.as_str()).unwrap().0.clone();
+                    end_node = e.raw().v.as_str();
                     end_score = score;
                 }
             }
         }
-        let mut chain = |n: &Arc<str>| -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
+        let mut chain = |n: &str| -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
             let mut out = vec![];
-            let mut k = n.clone();
-            while k.as_ref() != start.raw().v {
-                let Some(e) = nodes.get(k.as_ref()).and_then(|n| n.prev.clone()) else {
+            let mut k = n;
+            while k != start.raw().v {
+                let Some(e) = nodes.get(k).and_then(|n| n.prev) else {
                     break;
                 };
                 if out.len() > 5000 {
@@ -302,12 +297,9 @@ fn find_way_owned(
                 if out.len() + 1 >= limits.route_plan {
                     return Err(NetworkError::Limit("route chain"));
                 }
-                k = if let Some((k, _)) = nodes.get_key_value(e.raw().u.as_str()) { k.clone() } else {
-                    if actual { scratch.stage(e.raw().u.len()+2*std::mem::size_of::<usize>())?; }
-                    Arc::from(e.raw().u.as_str())
-                };
+                k = &e.raw().u;
                 if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
-                out.push(e);
+                out.push(e.clone());
             }
             out.reverse();
             if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
@@ -316,7 +308,7 @@ fn find_way_owned(
         };
         if let Some(best) = best {
             let edges = if let Some(n) = best.node {
-                let mut edges = chain(&n)?;
+                let mut edges = chain(n)?;
                 if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
                 edges.push(best.edge);
                 edges
@@ -326,7 +318,7 @@ fn find_way_owned(
             };
             (edges, start_hit.s, best.s, true)
         } else {
-            let edges = chain(&end_node)?;
+            let edges = chain(end_node)?;
             let end = edges.last().unwrap().path().length();
             (edges, start_hit.s, end, false)
         }
@@ -427,7 +419,9 @@ fn lay(
                 scratch.slice(9)?;
             }
             joins.push(pts.len() - 1);
-            for point in junction_curve(b, f.path().at(trim))?.pts() {
+            // The final Polyline validates and measures the complete route.
+            // Avoid building a second set of angles and lengths per junction.
+            for point in &junction_samples(b, f.path().at(trim)) {
                 put(
                     &mut pts,
                     &mut levels,

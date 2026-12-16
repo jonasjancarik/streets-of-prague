@@ -215,25 +215,24 @@ impl Network {
                 let far = 360f64.min(70. + search.elapsed * 9.);
                 let mut scratch=search_room.take().ok_or(NetworkError::Invalid("police search room absent"))?;
                 let mut heap = Heap::default();
-                let mut costs: HashMap<Arc<str>, f64> = HashMap::new();
+                let mut costs: HashMap<&str, f64> = HashMap::new();
                 let edge = &self.edges[st.edge];
                 for (n, d) in [
                     (&edge.owner.raw().u, st.s),
                     (&edge.owner.raw().v, edge.line().length() - st.s),
                 ] {
-                    scratch.node(costs.len(), n)?;
-                    let key: Arc<str> = Arc::from(n.as_str());
-                    costs.insert(key.clone(), d);
+                    let key = scratch.borrow_node(costs.len(), n)?;
+                    costs.insert(key, d);
                     heap.push(d, key, &mut scratch)?;
                 }
                 let mut best = None;
                 let mut top = f64::NEG_INFINITY;
                 for _ in 0..3000 {
                     let Some((d, n)) = heap.pop() else { break };
-                    if d > *costs.get(n.as_ref()).unwrap_or(&f64::INFINITY) {
+                    if d > *costs.get(n).unwrap_or(&f64::INFINITY) {
                         continue;
                     }
-                    let Some(at) = self.nodes.get(n.as_ref()) else {
+                    let Some(at) = self.nodes.get(n) else {
                         continue;
                     };
                     if d > 25. {
@@ -244,7 +243,7 @@ impl Network {
                         let mut score = -(d - far * 0.7).abs() / far
                             + 0.7 * (dx * search.headed[0] + dy * search.headed[1]) / r
                             + crate::police::sample(random)? * 0.35;
-                        if search.been.iter().any(|old| old.as_ref() == n.as_ref()) {
+                        if search.been.iter().any(|old| old.as_ref() == n) {
                             score -= 1.;
                         }
                         for p in others {
@@ -254,7 +253,7 @@ impl Network {
                         }
                         if score > top {
                             top = score;
-                            best = Some((at.at, Some(n.clone()), 45.));
+                            best = Some((at.at, Some(n), 45.));
                         }
                     }
                     for link in &at.links {
@@ -271,13 +270,9 @@ impl Network {
                         {
                             continue;
                         }
-                        let key = if let Some((key, _)) = costs.get_key_value(link.to.as_ref()) {
-                            key.clone()
-                        } else {
-                            scratch.node(costs.len(), &link.to)?;
-                            link.to.clone()
-                        };
-                        costs.insert(key.clone(), next);
+                        let key = link.to.as_ref();
+                        if !costs.contains_key(key) { scratch.borrow_node(costs.len(), key)?; }
+                        costs.insert(key, next);
                         heap.push(next, key, &mut scratch)?;
                     }
                 }
@@ -291,7 +286,7 @@ impl Network {
             }else{drop(name_memory.take());}
             *look = Some(Look {
                 point,
-                node,
+                node:node.map(Arc::from),
                 left,
                 generation: search.generation,
                 _name_memory:name_memory,

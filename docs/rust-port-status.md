@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R708 Borrow live graph entries for transit, directions and pedestrian searches (16 Dec 2026)
+
+Removed per-node string allocations and transient predecessor ownership from synchronous taxi, satnav, police routing, lost-sight and tour guide searches. Only published paths and retained police choices own their results. Resumable walking still owns its keys. Preserve search limits, accounting, Source heap ties and RNG. Allocate cumulative distances and angles once per polyline. Satnav uses the same nine junction samples as live vehicle routing without allocating and measuring a temporary curve for every turn.
+
+On the same 14,325 Prague roads, 20 matched taxi plans fell from 75,640 allocator calls to 448 and 20 driving searches from 59,189 to 1,187 (r708-alloc-old/final). All edge sequences and reached flags, taxi stop stations, driving points, levels and turn lists matched, including two partial routes per set. Focused library comparison, no player FPS claim. Native and shared web strict and 97 focused tests passed. Integrated pursuit, tour, satnav and taxi journeys remain open.
+
 ## R707 Avoid repeated city road searches while a booked cab loads (16 Dec 2026)
 
 While an app taxi waits for terrain, the host now checks its retained candidate footprint before constructing pickup reachability. Revalidate on admission. Source pickupNodes now uses two flat index arrays, traversing incoming edges in insertion order with exact endpoint checks. Temporary index payload on x64 falls from 32 to 16 bytes per road. No changes to candidate order, RNG, fare or physical control.

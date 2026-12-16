@@ -132,6 +132,11 @@ impl Scratch {
         self.used=used;Ok(())
     }
     pub(crate) fn node(&mut self, count: usize, key: &str) -> Result<Arc<str>, NetworkError> {
+        self.borrow_node(count, key).map(Arc::from)
+    }
+    /// Synchronous searches can borrow the immutable graph until backtrace.
+    /// Keep the same work and byte admission as the owned, resumable search.
+    pub(crate) fn borrow_node<'a>(&mut self, count: usize, key: &'a str) -> Result<&'a str, NetworkError> {
         if count >= self.limits.nodes {
             return Err(NetworkError::Limit("routing nodes"));
         }
@@ -140,7 +145,7 @@ impl Scratch {
                 .checked_add(key.len())
                 .ok_or(NetworkError::Limit("routing node bytes"))?,
         )?;
-        Ok(Arc::from(key))
+        Ok(key)
     }
     pub(crate) fn heap(&mut self, len: usize) -> Result<(), NetworkError> {
         if len > self.limits.heap_entries {
@@ -201,14 +206,14 @@ fn push_point(pts: &mut Vec<Point>, point: Point, max: usize) -> Result<(), Netw
 }
 /// Cost-only comparisons and source array swaps preserve Heap's equal-cost ties.
 #[derive(Debug, Default)]
-pub(crate) struct Heap {
-    a: Vec<(f64, Arc<str>)>,
+pub(crate) struct Heap<K = Arc<str>> {
+    a: Vec<(f64, K)>,
 }
-impl Heap {
+impl<K> Heap<K> {
     pub(crate) fn push(
         &mut self,
         cost: f64,
-        node: Arc<str>,
+        node: K,
         scratch: &mut Scratch,
     ) -> Result<(), NetworkError> {
         if !cost.is_finite() {
@@ -227,7 +232,7 @@ impl Heap {
         }
         Ok(())
     }
-    pub(crate) fn pop(&mut self) -> Option<(f64, Arc<str>)> {
+    pub(crate) fn pop(&mut self) -> Option<(f64, K)> {
         if self.a.is_empty() {
             return None;
         }
@@ -291,7 +296,7 @@ mod tests {
         for item in fixture["heapInput"].as_array().unwrap() {
             heap.push(
                 item[0].as_f64().unwrap(),
-                Arc::from(item[1].as_str().unwrap()),
+                Arc::<str>::from(item[1].as_str().unwrap()),
                 &mut scratch,
             )
             .unwrap();

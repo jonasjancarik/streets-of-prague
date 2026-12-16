@@ -764,38 +764,35 @@ impl Network {
                 if same { b.s } else { ea.line().length() - b.s },
             ));
         } else {
-            struct State {
+            struct State<'a> {
                 cost: f64,
-                prev: Option<Link>,
+                prev: Option<&'a Link>,
             }
-            let mut states: HashMap<Arc<str>, State> = HashMap::new();
+            let mut states: HashMap<&str, State> = HashMap::new();
             let mut heap = Heap::default();
             for (key, cost) in [
                 (&ea.owner.raw().u, a.s),
                 (&ea.owner.raw().v, ea.line().length() - a.s),
             ] {
-                let key = if let Some((k, _)) = states.get_key_value(key.as_str()) {
-                    k.clone()
-                } else {
-                    scratch.node(states.len(), key)?
-                };
-                states.insert(key.clone(), State { cost, prev: None });
+                let key = key.as_str();
+                if !states.contains_key(key) { scratch.borrow_node(states.len(), key)?; }
+                states.insert(key, State { cost, prev: None });
                 heap.push(cost, key, &mut scratch)?;
             }
             let mut end = None;
             for _ in 0..if foot { 20_000 } else { 6000 } {
                 let Some((f, n)) = heap.pop() else { break };
-                let Some(state) = states.get(n.as_ref()) else {
+                let Some(state) = states.get(n) else {
                     continue;
                 };
                 let gn = state.cost;
-                let Some(node) = self.nodes.get(n.as_ref()) else {
+                let Some(node) = self.nodes.get(n) else {
                     continue;
                 };
                 if f > gn + (to[0] - node.at[0]).hypot(to[1] - node.at[1]) + 1e-6 {
                     continue;
                 }
-                if n.as_ref() == eb.owner.raw().u || n.as_ref() == eb.owner.raw().v {
+                if n == eb.owner.raw().u || n == eb.owner.raw().v {
                     end = Some(n);
                     break;
                 }
@@ -816,19 +813,16 @@ impl Network {
                     if states.get(link.to.as_ref()).is_some_and(|s| cost >= s.cost) {
                         continue;
                     }
-                    let key = if let Some((k, _)) = states.get_key_value(link.to.as_ref()) {
-                        k.clone()
-                    } else {
-                        scratch.node(states.len(), &link.to)?
-                    };
+                    let key = link.to.as_ref();
+                    if !states.contains_key(key) { scratch.borrow_node(states.len(), key)?; }
                     states.insert(
-                        key.clone(),
+                        key,
                         State {
                             cost,
-                            prev: Some(link.clone()),
+                            prev: Some(link),
                         },
                     );
-                    if let Some(next) = self.nodes.get(key.as_ref()) {
+                    if let Some(next) = self.nodes.get(key) {
                         heap.push(
                             cost + (to[0] - next.at[0]).hypot(to[1] - next.at[1]),
                             key,
@@ -838,9 +832,9 @@ impl Network {
                 }
             }
             let Some(end) = end else { return Ok(None) };
-            let mut first = end.as_ref();
+            let mut first = end;
             let mut chain = Vec::new();
-            while let Some(link) = states.get(first).and_then(|s| s.prev.as_ref()) {
+            while let Some(link) = states.get(first).and_then(|s| s.prev) {
                 if chain.len() >= limits.route_plan {
                     return Err(NetworkError::Limit("police route backtrace"));
                 }
@@ -851,7 +845,7 @@ impl Network {
                     raw.u.as_str()
                 };
                 scratch.stage(4*std::mem::size_of::<Link>())?;
-                chain.push(link.clone());
+                chain.push(link);
             }
             scratch.stage(4*std::mem::size_of::<(usize,f64,f64)>())?;
             pieces.push((
@@ -875,7 +869,7 @@ impl Network {
             scratch.stage(4*std::mem::size_of::<(usize,f64,f64)>())?;
             pieces.push((
                 b.edge,
-                if end.as_ref() == eb.owner.raw().u {
+                if end == eb.owner.raw().u {
                     0.
                 } else {
                     eb.line().length()

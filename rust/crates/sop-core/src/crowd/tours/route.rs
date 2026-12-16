@@ -50,50 +50,46 @@ impl Route {
         true
     }
 }
-struct Node {
+struct Node<'a> {
     cost: f64,
     at: [f64; 2],
-    parent: Option<Arc<str>>,
-    edge: Arc<WalkEdge>,
+    parent: Option<&'a str>,
+    edge: &'a Arc<WalkEdge>,
     forward: bool,
 }
 #[allow(
     clippy::too_many_arguments,
     reason = "same Source endpoint/parent relax with prepaid scratch"
 )]
-fn relax(
-    states: &mut HashMap<Arc<str>, Node>,
-    heap: &mut Heap,
+fn relax<'a>(
+    states: &mut HashMap<&'a str, Node<'a>>,
+    heap: &mut Heap<&'a str>,
     scratch: &mut Scratch,
-    node: &str,
+    node: &'a str,
     cost: f64,
     at: [f64; 2],
-    parent: Option<Arc<str>>,
-    edge: &Arc<WalkEdge>,
+    parent: Option<&'a str>,
+    edge: &'a Arc<WalkEdge>,
     forward: bool,
     goal: [f64; 2],
 ) -> Result<(), Error> {
     if states.get(node).is_some_and(|old| cost >= old.cost) {
         return Ok(());
     }
-    let key = if let Some((key, _)) = states.get_key_value(node) {
-        key.clone()
-    } else {
-        scratch.node(states.len(), node)?
-    };
+    if !states.contains_key(node) { scratch.borrow_node(states.len(), node)?; }
     states.insert(
-        key.clone(),
+        node,
         Node {
             cost,
             at,
             parent,
-            edge: edge.clone(),
+            edge,
             forward,
         },
     );
     heap.push(
         cost + distance(goal[0] - at[0], goal[1] - at[1]),
-        key,
+        node,
         scratch,
     )
 }
@@ -192,24 +188,24 @@ fn find_inner(
             break;
         }
         let current = states
-            .get(node.as_ref())
+            .get(node)
             .ok_or(Error::Invalid("tour route current node"))?;
         let cost = current.cost;
         let at = current.at;
         if score > cost + distance(goal[0] - at[0], goal[1] - at[1]) + 1e-5 {
             continue;
         }
-        if node.as_ref() == to.edge.raw().u && cost + to.station < best {
+        if node == to.edge.raw().u && cost + to.station < best {
             best = cost + to.station;
-            end = Some(node.clone());
+            end = Some(node);
             end_forward = true;
         }
-        if node.as_ref() == to.edge.raw().v && cost + to.edge.path().length() - to.station < best {
+        if node == to.edge.raw().v && cost + to.edge.path().length() - to.station < best {
             best = cost + to.edge.path().length() - to.station;
-            end = Some(node.clone());
+            end = Some(node);
             end_forward = false;
         }
-        for (edge, forward) in graph.adjacent(&node) {
+        for (edge, forward) in graph.adjacent(node) {
             if !q.charge() {
                 break;
             }
@@ -229,7 +225,7 @@ fn find_inner(
                 next,
                 cost + edge.path().length() * if edge.side() > 0. { 1.08 } else { 1. },
                 if *forward { pts[pts.len() - 1] } else { pts[0] },
-                Some(node.clone()),
+                Some(node),
                 edge,
                 *forward,
                 goal,
@@ -258,9 +254,9 @@ fn find_inner(
     });
     loop {
         let step = states
-            .get(node.as_ref())
+            .get(node)
             .ok_or(Error::Invalid("tour route parent"))?;
-        let Some(parent) = &step.parent else {
+        let Some(parent) = step.parent else {
             legs.reverse();
             return Ok(Some(Route {
                 forward: step.forward,
@@ -276,6 +272,6 @@ fn find_inner(
             edge: step.edge.clone(),
             forward: step.forward,
         });
-        node = parent.clone();
+        node = parent;
     }
 }
