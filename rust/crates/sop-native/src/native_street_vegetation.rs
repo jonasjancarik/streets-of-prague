@@ -6,7 +6,7 @@ use sop_core::play::Ground as _;
 use sop_render::street_vegetation as picture;
 use sop_world::{
     bounded::World,
-    streaming::{Cache, TemporaryCpu, TemporaryGpu, Ticket},
+    streaming::{Cache, TemporaryCpu, TemporaryGpu, Ticket, TileId},
     street_vegetation::{self, grass, litter},
     tile_job::PreparedTile,
 };
@@ -19,6 +19,7 @@ struct Source {
     ticket: Ticket,
     world: Weak<World>,
     trees: u64,
+    fallen: usize,
 }
 impl Source {
     fn same(&self, s: &Self) -> bool {
@@ -200,6 +201,7 @@ impl State {
                 ticket: r.ticket,
                 world: Arc::downgrade(&p.world),
                 trees: p.world.standing.as_ref().map_or(0, |s| s.revision()),
+                fallen: p.world.fence_sections.get().map_or(0, |s| s.count()),
             });
             count += 1;
         }
@@ -224,6 +226,16 @@ impl State {
             // Accepted nonempty cards own their sampled heights, just as Source
             // retains them until the40m forget distance; never pin a World.
             self.cells.retain(|c| c.data.is_some());
+        } else if self
+            .sources
+            .iter()
+            .zip(&sources)
+            .any(|(a, b)| matches!((a,b),(Some(a),Some(b)) if a.fallen != b.fallen))
+        {
+            // A native builder can span frames. Keep one standing cohort per
+            // unpublished cell and leave published cards and litter alone.
+            self.grass = None;
+            self.sources = sources;
         }
         self.cells.retain(|c| {
             if c.key.distance(eye) > grass::FORGET {
@@ -525,7 +537,9 @@ impl street_vegetation::Ground for Environment<'_> {
         let Some(t) = self.tile(p)? else {
             return Ok(false);
         };
-        if self.stream.cell_at(p[0], p[1], 0, 0.) == 255 {
+        // The separate Source fence probe below handles fence-only raster
+        // cells. Keep all other solids and live furniture overlays.
+        if self.stream.walker_cell_at(p[0], p[1], 0, 0.) == 255 {
             return Ok(false);
         }
         let sound = t
@@ -535,31 +549,27 @@ impl street_vegetation::Ground for Environment<'_> {
         if sound.foot_surface(p[0], p[1], 0, true)? != sop_world::sound_surface::Footing::Grass {
             return Ok(false);
         }
-        if !self
-            .stream
-            .source_crowd_region_ready([[p[0] - 2.1, p[1] - 2.1], [p[0] + 2.1, p[1] + 2.1]])
-        {
+        let bounds = [[p[0] - 2.1, p[1] - 2.1], [p[0] + 2.1, p[1] + 2.1]];
+        if !self.stream.source_crowd_region_ready(bounds) {
             return Err(street_vegetation::Pending(
                 "grass actual neighbouring fence source pending",
             )
             .into());
         }
-        for r in self.stream.cache.residents() {
-            let Some(t) = r
-                .payload
-                .as_ref()
-                .filter(|_| self.stream.cache.playable(r.ticket.tile))
-            else {
-                continue;
-            };
-            let bounds = t.world.bounds;
-            if p[0] < bounds[0] - 2.1
-                || p[0] > bounds[2] + 2.1
-                || p[1] < bounds[1] - 2.1
-                || p[1] > bounds[3] + 2.1
-            {
+        // Authenticate the same local owners as the standing-section index.
+        // Coverage bounds source_support to sixteen entries including seams.
+        let mut owners = [TileId(0, 0); 16];
+        let mut count = 0;
+        for id in self.stream.coverage.source_support(bounds)? {
+            if !self.stream.cache.playable(id) {
                 continue;
             }
+            let t = self
+                .stream
+                .cache
+                .resident(id)
+                .and_then(|r| r.payload.as_ref())
+                .context("grass fence owner")?;
             let fences = t
                 .mapped_fences
                 .as_ref()
@@ -567,28 +577,16 @@ impl street_vegetation::Ground for Environment<'_> {
                 .as_deref()
                 .context("vegetation fence preparation missing")?;
             fences.check(&t.world, t.source_digest)?;
-            for s in fences.sections() {
-                let hedge = s.kind == sop_world::mapped_fences::Kind::Hedge as u32;
-                if !hedge && s.height <= 0.6 {
-                    continue;
-                }
-                let a = [f64::from(s.endpoints[0]), f64::from(s.endpoints[1])];
-                let d = [
-                    f64::from(s.endpoints[2]) - a[0],
-                    f64::from(s.endpoints[3]) - a[1],
-                ];
-                let len = d[0] * d[0] + d[1] * d[1];
-                let at = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1])
-                    / if len == 0. { 1. } else { len })
-                .clamp(0., 1.);
-                if (a[0] + d[0] * at - p[0]).hypot(a[1] + d[1] * at - p[1])
-                    < 0.1 + (if hedge { 0.4 } else { 0. })
-                {
-                    return Ok(false);
-                }
-            }
+            owners[count] = id;
+            count += 1;
         }
-        Ok(true)
+        let blocked = self
+            .stream
+            .crowd_fence(p[0], p[1], 0.1, 0., &|i, j| {
+                owners[..count].contains(&TileId(i, j))
+            })
+            .map_err(|e| anyhow::anyhow!("grass standing fence query: {e:?}"))?;
+        Ok(!blocked)
     }
     fn open(&mut self, p: [f64; 2]) -> Result<bool> {
         let Some(t) = self.tile(p)? else {
@@ -654,7 +652,7 @@ impl App {
             .context("vegetation season")?
             .turn
             > 0.4;
-        let photo_focus=self.vegetation_focus();
+        let photo_focus = self.vegetation_focus();
         let (Some(camera), Some(gpu), Some(stream)) =
             (self.camera, self.gpu.as_mut(), self.streaming.as_mut())
         else {
@@ -704,14 +702,14 @@ impl App {
             } else {
                 self.game.walker_support.level.unwrap_or(0)
             }) >= 0;
-        let mut input=picture::Input::from_source(
+        let mut input = picture::Input::from_source(
             self.progress.season_day,
             self.progress.weather.conditions(),
             self.weather.borrow().time,
             on,
             on,
         )?;
-        input.photo_focus=self.vegetation_focus();
+        input.photo_focus = self.vegetation_focus();
         Ok(packet.with_street_vegetation(input))
     }
     pub(super) fn street_vegetation_status(&self) -> serde_json::Value {

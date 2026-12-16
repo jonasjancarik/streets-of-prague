@@ -234,6 +234,27 @@ mod tests {
     }
 
     #[test]
+    fn grass_probes_use_live_ordinals_on_both_sides_of_a_tile_seam() {
+        let home = TileId(-1, 0);
+        let other = TileId(0, 0);
+        let hedge = row(home, [-1., 0., 0., 0.], 0.5, Kind::Hedge);
+        let chain = row(other, [0., 0., 1., 0.], 0.76, Kind::Chain);
+        let rows = [hedge, chain];
+        for (x, y, down, expected) in [
+            (0., 0.499, false, true),
+            (0., 0.5, false, false),
+            (0., 0.499, true, false),
+            (0.01, 0.099, true, true),
+            (0.01, 0.101, true, false),
+        ] {
+            let q = Query::new(x, y, 0.1, 0.).unwrap();
+            let live = |e: &Entry| !(down && e.tile == home && e.ordinal == 0);
+            assert_eq!(q.standing(&rows, &|_, _| true, &live), expected);
+            assert_eq!(rows.iter().any(|e| q.scalar(&e.section) && live(e)), expected);
+        }
+    }
+
+    #[test]
     fn indexed_and_scalar_match_on_cell_edges_and_constructor_cohorts() {
         let mut rows: Vec<_> = (-20..=20)
             .flat_map(|i| {

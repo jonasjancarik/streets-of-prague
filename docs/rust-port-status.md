@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R737 Use live fence sections for street grass across tile seams (16 Dec 2026)
+
+Source StreetGrass tests the current standing list at a 10 cm radius. Replace the full scan of all residents and pristine sections for every grass query with authenticated local support and the shared live index or its scalar fallback. Separate fence-only raster cells from other solids and cancel unpublished cells across a fall while preserving published grass and litter cadence. Native strict and 33 focused tests passed including seam, reach boundary and fallen ordinal cases. Live eyes and overhead after a break remain open.
+
 ## R736 Give standing hedges physical width and preserve section breaks (16 Dec 2026)
 
 The Source hedge reach was present for walking and breakage but absent in low-speed Rapier contact. Capture one closed sloping mesh per hedge section inside the existing authenticated tile collider. The 0.4 m sides have four facets per semicircular end, a physical approximation of the Source post envelope. Use actual shell contact once for damage, with the original 5 m/s threshold and 0.2 give. Variable face ranges follow surviving Source ordinals through successive breaks and reloads.
