@@ -3,8 +3,8 @@
 //! participate in the surveyed R1 cut or replace any physical support.
 use super::{Arrays, Prepared, SOURCE_PREPARATION_BYTES, WORK};
 use crate::{
-    TileMetadata,
-    bounded::{Polygon, World, in_polygon},
+    bounded::World,
+    ground_footprints::{self, Block},
     source_math::hypot2,
 };
 use anyhow::{Result, ensure};
@@ -33,11 +33,6 @@ struct Section {
     hi: f64,
     ok: bool,
 }
-struct Block<'a> {
-    rings: &'a Polygon,
-    b: [f64; 4],
-    cost: usize,
-}
 struct Budget<'a> {
     work: usize,
     cancel: Option<&'a dyn Fn() -> bool>,
@@ -58,43 +53,6 @@ impl Budget<'_> {
         Ok(())
     }
 }
-fn blocks<'a>(m: &'a TileMetadata, budget: &mut Budget<'_>) -> Result<Vec<Block<'a>>> {
-    let polygons = m
-        .roads
-        .get("road")
-        .into_iter()
-        .chain(m.roads.get("sett"))
-        .chain(m.areas.get("water"))
-        .flatten()
-        .chain(
-            m.buildings
-                .iter()
-                .filter(|b| b.own && b.minh < 3.)
-                .map(|b| &b.rings),
-        );
-    let count = polygons.clone().count();
-    let bytes = count * size_of::<Block>();
-    budget.room(bytes)?;
-    let mut out = super::vector(count)?;
-    for rings in polygons {
-        let Some(outer) = rings.first() else { continue };
-        let cost = 1 + rings.len() + rings.iter().map(Vec::len).sum::<usize>();
-        budget.spend(cost)?;
-        let mut b = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        for &[x, y] in outer {
-            b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-        }
-        out.push(Block { rings, b, cost });
-    }
-    budget.held += out.capacity() * size_of::<Block>();
-    Ok(out)
-}
-
 pub(crate) fn prepare(
     world: &World,
     surveyed: &Prepared,
@@ -146,7 +104,10 @@ pub(crate) fn prepare(
             }
         }
         if obstacles.is_none() {
-            obstacles = Some(blocks(m, &mut budget)?)
+            let remaining = SOURCE_PREPARATION_BYTES.saturating_sub(budget.held);
+            let blocks = ground_footprints::prepare(m, false, remaining, |n| budget.spend(n))?;
+            budget.held += blocks.capacity() * size_of::<Block>();
+            obstacles = Some(blocks);
         }
         let blocked = obstacles.as_deref().unwrap();
         flight(
@@ -233,16 +194,10 @@ fn flight(
         let hi = h.into_iter().fold(f64::NEG_INFINITY, f64::max);
         let mut ok = h.iter().all(|v| v.is_finite()) && hi - lo <= 0.22;
         if ok {
-            'points: for [x, y] in points {
-                budget.spend(3 + blocks.len())?;
-                for Block { rings, b, cost } in blocks {
-                    if x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] {
-                        budget.spend(*cost)?;
-                        if in_polygon(rings, x, y) {
-                            ok = false;
-                            break 'points;
-                        }
-                    }
+            for point in points {
+                if ground_footprints::blocked(blocks, point, |n| budget.spend(n))? {
+                    ok = false;
+                    break;
                 }
             }
         }
@@ -406,11 +361,7 @@ pub(crate) mod tests {
         let box_ = [0., 0., 10., 10.];
         let rect = |a, b| vec![vec![[a, 0.], [b, 0.], [b, 10.], [a, 10.]]];
         let polygons = [rect(0., 2.), rect(5.01, 10.), rect(3.39, 3.41)];
-        let obstacles = polygons.each_ref().map(|rings| Block {
-            rings,
-            b: box_,
-            cost: 4,
-        });
+        let obstacles = polygons.each_ref().map(Block::new);
         for (case, expected) in [
             2721819681, 2721819681, 3818291729, 326297313, 2166136261, 2166136261, 2166136261,
             2166136261, 2166136261, 2166136261, 1026019099, 2166136261,

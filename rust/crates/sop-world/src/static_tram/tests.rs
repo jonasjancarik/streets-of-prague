@@ -931,9 +931,12 @@ fn exercise_praha_projection(
                 assert!(tile.world.road_markings.requested && tile.world.road_paint.requested);
                 use crate::render_roles::Role;
                 let expected = match id {
-                    TileId(54, 61) => Some((386, 221, 0)),
+                    // R715: Source s.standing yields 39/38 and 19/15
+                    // stud/rib strips respectively on 54_61 and 54_62.
+                    // Keep the separate native receipt comparison exact.
+                    TileId(54, 61) => Some((386, 227, 0)),
                     TileId(54, 60) => Some((164, 94, 0)),
-                    TileId(54, 62) => Some((130, 104, 0)),
+                    TileId(54, 62) => Some((130, 98, 0)),
                     TileId(53, 61) => Some((0, 0, 632)),
                     _ => None,
                 };

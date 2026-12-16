@@ -37,6 +37,7 @@ pub mod furniture_placement;
 pub mod geo;
 pub mod ground_height;
 pub mod ground_quality;
+mod ground_footprints;
 pub mod ground_work;
 pub mod ground_relief;
 pub mod ground_subdivision;

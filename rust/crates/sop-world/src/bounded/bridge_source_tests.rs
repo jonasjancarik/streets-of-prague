@@ -387,3 +387,31 @@ fn actual_mapped_stairs_and_surveyed_coverage()->Result<()>{
  assert_eq!(total,74);
  Ok(())
 }
+
+#[test]
+#[ignore="actual Prague crossing geometry on captured tiles"]
+fn actual_source_zebra_building_visibility()->Result<()>{
+    use crate::streaming::TileId;
+    let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap()));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+    for (i,j,expected) in [
+      (51,64,[80,21,21,16]),(52,57,[170,41,41,41]),(54,59,[145,26,26,25]),
+      (54,61,[139,40,39,38]),(54,62,[61,19,19,15]),(55,60,[52,18,18,18]),(56,64,[20,3,2,2])
+    ]{
+        let id=TileId(i,j);
+        let tile=ready(TileBytes::fetch(&files,&index,id))?
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?;
+        assert!(tile.physics.as_ref().is_ok_and(|p|p.is_some()));
+        let s=tile.world.road_markings;
+        let drawn=tile.chunks.iter().filter(|c|matches!(c.material,crate::MaterialFamily::TactileStuds|crate::MaterialFamily::TactileRibs)).map(|c|c.indices.len()/3).sum::<usize>();
+        let counts=[s.bars,s.ends,s.studs,s.ribs];
+        eprintln!("{id:?} markings {counts:?} triangles={drawn} work={} scratch={}",s.work,s.scratch_bound);
+        assert!(s.requested && s.work<=20_000_000 && drawn>0);
+        assert_eq!(counts,expected,"{id:?} Source ground.ts");
+    }
+    Ok(())
+}

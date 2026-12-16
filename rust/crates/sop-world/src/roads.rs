@@ -149,6 +149,9 @@ pub(crate) fn level_lines_bounded(tile:&crate::TileMetadata,levels:&[crate::leve
     }
     Ok((out,work))
 }
+pub(crate) fn lower_ground(edge:&Street,level:Option<i32>)->bool{
+    !edge.tunnel && !level.map_or(edge.bridge,|l|l>0)
+}
 pub fn by_level(edge: &Street) -> Vec<Span> {
     let Some(levels) = edge.levels.as_ref().filter(|l| l.len() >= 2) else {
         return vec![Span {

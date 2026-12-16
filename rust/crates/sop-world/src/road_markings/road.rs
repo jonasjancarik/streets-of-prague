@@ -277,7 +277,7 @@ pub(crate) fn prepare(
             pts: e.pts.clone(),
         });
         for span in crate::roads::by_level(e) {
-            if e.tunnel || span.level.map_or(e.bridge, |l| l > 0) {
+            if !crate::roads::lower_ground(e,span.level) {
                 continue;
             }
             for pts in crate::roads::clip_line(&span.pts, t.r#box) {

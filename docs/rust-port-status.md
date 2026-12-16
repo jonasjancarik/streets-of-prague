@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R715 Restore Source crossing footprints and separate deck approaches (16 Dec 2026)
+
+Port regression in ground decoration. tiles.ts supplies the tile's own grounded buildings to ground.ts through tileWorker, while native tactile paving used the IPR, neighbouring and landmark outlines intended for other callers. Share the actual bounded polygon test with inferred stairs, include parking and tram beds only for tactile pavement and apply the same ground span filter as road paint. No physical or traffic changes.
+
+Direct TypeScript and preserved R694 differed on seven selected Prague tiles. All seven now match bar, end, stud and rib counts. Crossing work units total 9,655,073 → 4,426,206, not elapsed time. 12 tests passed including six staircase tiles and Home. Both strict checks passed. Current 54_61 and 54_62 tactile triangle references follow the changed Source strips (227 and 98). The canonical tram test still needs a current receipt, prior crossing counts and work are obsolete there. Normal Eye and overhead checks pending.
+
 ## R714 Announce native map centres, place selection and Photo settings (16 Dec 2026)
 
 Windows UIA reads both visible maps, controls, selected address and changes after 220 ms of settled pan or zoom. Match the current renderer frame before resolving the poster label. Player-relative offsets only apply in Directions. Start can use geographic coordinates without the poster. Photo announces selected values and save or terrain notices without the slider marks. No new requests or navigation changes.

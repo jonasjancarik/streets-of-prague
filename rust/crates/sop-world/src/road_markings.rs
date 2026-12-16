@@ -2,7 +2,8 @@
 //! Runtime inputs are the real tile/manifest, never collision-raster substitutes.
 use crate::{
     MaterialFamily, Mesh,
-    bounded::{Polygon, World, in_polygon},
+    bounded::{Polygon, World},
+    ground_footprints,
     ground_subdivision as g,
     render_roles::Role,
     sports_ground::{self, Layer},
@@ -31,53 +32,10 @@ pub struct Stats {
 }
 const OUTPUT: usize = 4 * 1024 * 1024;
 const WORK: u64 = 20_000_000;
-fn polygon_at(p: &Polygon, point: [f64; 2], work: &mut u64, limit: u64) -> Result<bool> {
-    *work = work
-        .checked_add(p.iter().map(Vec::len).sum::<usize>() as u64)
-        .context("tactile footprint work")?;
-    ensure!(*work <= limit, "tactile footprint work bound");
-    Ok(in_polygon(p, point[0], point[1]))
-}
-fn blocked(
-    world: &World,
-    sources: &TileSources,
-    point: [f64; 2],
-    work: &mut u64,
-    limit: u64,
-) -> Result<bool> {
-    let t = &world.tiles[0].metadata;
-    for (map, names) in [
-        (&t.roads, &["road", "sett", "trambed"][..]),
-        (&t.areas, &["parking", "water"][..]),
-    ] {
-        for name in names {
-            for p in map.get(*name).into_iter().flatten() {
-                if polygon_at(p, point, work, limit)? {
-                    return Ok(true);
-                }
-            }
-        }
-    }
-    // Source tiles.ts grounded(outlines), including the explicit empty solid[] case.
-    let ipr = t.ipr.is_some() && t.source_solid_present;
-    for b in &t.buildings {
-        if b.minh < 3. && (!ipr || b.no_ipr) && polygon_at(&b.rings, point, work, limit)? {
-            return Ok(true);
-        }
-    }
-    if ipr {
-        for p in &t.solid {
-            if polygon_at(p, point, work, limit)? {
-                return Ok(true);
-            }
-        }
-    }
-    for p in sources.wire_solids(crate::streaming::TileId(t.i, t.j))? {
-        if polygon_at(p, point, work, limit)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+fn charge(work:&mut u64,limit:u64,n:usize)->Result<()>{
+    *work=work.checked_add(n as u64).context("tactile footprint work")?;
+    ensure!(*work<=limit,"tactile footprint work bound");
+    Ok(())
 }
 fn input_bytes(world: &World) -> Result<(usize, usize)> {
     let t = &world.tiles[0].metadata;
@@ -241,6 +199,7 @@ pub(crate) fn prepare(
     for e in &t.drive {
         ensure!(!cancel(), "crossing cancelled");
         for span in crate::roads::by_level(e) {
+            if !crate::roads::lower_ground(e,span.level){continue;}
             for pts in crate::roads::clip_line(&span.pts, t.r#box) {
                 ensure!(edges.len() < points, "crossing street span bound");
                 edges.push(zebra::Edge {
@@ -268,7 +227,13 @@ pub(crate) fn prepare(
             .flatten()
             .chain(t.roads.get("sett").into_iter().flatten()),
     );
-    let edge_work = (points as u64) * 8;
+    let mut edge_work = (points as u64) * 8;
+    let footprints=ground_footprints::prepare(t,true,available-base,|n|{
+        ensure!(!cancel(),"crossing cancelled");
+        charge(&mut edge_work,WORK,n)
+    })?;
+    stats.scratch_bound+=footprints.capacity()*size_of::<ground_footprints::Block>();
+    stats.phase_bytes=stats.phase_bytes.max(stats.scratch_bound);
     ensure!(edge_work <= WORK, "crossing clipping work bound");
     let out = zebra::prepare(
         zebra::Input {
@@ -279,8 +244,9 @@ pub(crate) fn prepare(
         },
         WORK - edge_work,
         cancel,
-        |point, limit, work| blocked(world, sources, point, work, limit),
+        |point, limit, work| ground_footprints::blocked(&footprints,point,|n|charge(work,limit,n)),
     )?;
+    drop(footprints);
     stats.work = out
         .work
         .checked_add(edge_work)
