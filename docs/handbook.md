@@ -2987,6 +2987,13 @@ that two versions of the roof builder can be compared.
   the developer tools' address search and map open the game again centred on the place
   you picked (`?at=lat,lon`): all of it countryside read live, with no Prague map,
   trams, lamps or saved games.
+  Native developers can select the same daily feed with
+  `--stream --dynamic-countryside --countryside-archive protomaps:live`.
+  Add `--anywhere=50.85,4.35` to centre the world on Brussels. The native
+  host reads Protomaps metadata and byte ranges over HTTPS. It keeps one
+  dated build and strong ETag for the session, including device recovery.
+  If that build expires, restart to select a new one. Use the shipped
+  Central Bohemia archive for reproducible city comparisons.
 - **Parking doesn't fit.** About 30 % of the cars TSK counts don't fit into the
   narrow streets (without standing in the traffic lane) and are left out.
 - **Angled and perpendicular parking along the kerb** past the city limits stands just

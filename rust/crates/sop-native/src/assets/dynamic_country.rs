@@ -3,6 +3,8 @@
 use super::*;
 #[path = "elevation_pages.rs"]
 mod elevation_pages;
+#[path = "protomaps.rs"]
+mod protomaps;
 use sop_world::countryside::archive::Source as ArchiveSource;
 use sop_world::{
     MapIndex,
@@ -27,6 +29,7 @@ pub struct Dynamic {
     elevation: Option<Assets>,
     pages: Option<Arc<elevation_pages::Pages>>,
     chunks: Option<Arc<archive::SharedChunks>>,
+    daily_ranges: Option<Arc<protomaps::Ranges>>,
     fallback: Assets,
     pub(super) extent: Arc<Extent>,
     _transport: Option<Arc<TemporaryCpu>>,
@@ -83,10 +86,24 @@ struct Source {
     cancel: Arc<AtomicBool>,
 }
 impl archive::Source for Source {
+    fn daily(&self) -> Option<&Arc<archive::Daily>> {
+        self.owner.extent.dynamic_source()?.daily.as_ref()
+    }
     fn shared_chunks(&self) -> Option<&archive::SharedChunks> {
         self.owner.chunks.as_deref()
     }
     async fn range(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
+        if let Some(build) = self.daily() {
+            ensure!(!self.cancelled() && build.key()==self.owner.name, "daily archive owner or cancellation");
+            if let Some(hit)=self.owner.daily_ranges.as_ref().and_then(|c|c.get(offset,length)) {
+                return Ok(hit);
+            }
+            let (read,_) = protomaps::range(&self.owner.archive, build.key(), offset, length, Some(build.etag())).await?;
+            ensure!(!self.cancelled() && read.total == self.owner.extent.recipe().archive.bytes,
+                "daily archive length changed or cancelled");
+            if let Some(ranges)=&self.owner.daily_ranges {ranges.put(offset,&read.bytes);}
+            return Ok(read.bytes);
+        }
         RangeSource {
             source: self.owner.archive.clone(),
             name: self.owner.name.clone(),
@@ -296,16 +313,18 @@ impl Assets {
             base.read_bounded("index.json", 8 * 1024 * 1024).await?
         };
         let index = MapIndex::decode(&raw)?;
-        let (archive, name) = location(archive_path)?;
-        let reader = archive::Reader::open(RangeSource {
-            source: archive.clone(),
-            name: name.clone(),
-            expected_bytes: archive::Identity::embedded()?.bytes,
-            cancel: Arc::new(AtomicBool::new(false)),
-        })
-        .await?;
-        let extent = Arc::new(Extent::dynamic(&raw, &index, &reader.opened())?);
-        drop(reader);
+        let (archive,name,opened) = if archive_path==protomaps::SELECTOR {
+            protomaps::open().await?
+        } else {
+            let (archive,name) = location(archive_path)?;
+            let reader = archive::Reader::open(RangeSource {
+                source: archive.clone(), name: name.clone(),
+                expected_bytes: archive::Identity::embedded()?.bytes,
+                cancel: Arc::new(AtomicBool::new(false)),
+            }).await?;
+            (archive,name,reader.opened())
+        };
+        let extent = Arc::new(Extent::dynamic(&raw, &index, &opened)?);
         Ok(Self::Dynamic(Arc::new(Dynamic {
             base,
             archive,
@@ -315,6 +334,7 @@ impl Assets {
             extent,
             pages: None,
             chunks: None,
+            daily_ranges: None,
             _transport: None,
         })))
     }
@@ -340,7 +360,11 @@ impl Assets {
             transport.bytes() >= Self::country_source_bytes_dynamic(),
             "country actual transport owner reservation"
         );
-        let (archive, name) = location(archive_path)?;
+        let (archive,name)=match (archive_path, extent.dynamic_source().and_then(|d| d.daily.as_ref())) {
+            (protomaps::SELECTOR, Some(build)) => protomaps::rebind(build.key())?,
+            (protomaps::SELECTOR, None) | (_, Some(_)) => anyhow::bail!("daily country session identity changed"),
+            (path,None) => location(path)?,
+        };
         Ok(Self::Dynamic(Arc::new(Dynamic {
             base: Assets::new(base)?,
             archive,
@@ -349,7 +373,8 @@ impl Assets {
             fallback: Assets::new("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/")?,
             extent,
             pages: elevation_pages::Pages::reserve(cache),
-            chunks: archive::SharedChunks::reserve(cache),
+            daily_ranges: if archive_path==protomaps::SELECTOR {protomaps::Ranges::reserve(cache)} else {None},
+            chunks: if archive_path==protomaps::SELECTOR {None} else {archive::SharedChunks::reserve(cache)},
             _transport: Some(transport),
         })))
     }

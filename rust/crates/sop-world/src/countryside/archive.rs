@@ -238,9 +238,12 @@ impl Identity {
         std::mem::size_of::<Self>() + self.chunks.capacity() * 32
     }
 }
+pub mod daily;
+pub use daily::Daily;
 mod shared;
 pub use shared::SharedChunks;
 pub trait Source {
+    fn daily(&self) -> Option<&std::sync::Arc<Daily>> { None }
     fn shared_chunks(&self) -> Option<&SharedChunks> { None }
     fn range(
         &self,
@@ -267,6 +270,9 @@ impl<S: Source> Reader<S> {
             available >= 4 * 1024 * 1024,
             "country authenticated archive cold phase allowance"
         );
+        if let Some(daily) = source.daily().cloned() {
+            return daily.reader(source, available);
+        }
         let identity = Identity::embedded()?;
         let mut chunks = std::collections::VecDeque::with_capacity(4);
         let h = Self::read(&source, &identity, &mut chunks, 0, 127).await?;
@@ -331,6 +337,14 @@ impl<S: Source> Reader<S> {
                     .is_some_and(|end| end <= identity.bytes),
             "authenticated country range bounds"
         );
+        if let Some(daily) = source.daily() {
+            ensure!(daily.digest() == identity.digest && identity.chunk_bytes == 0,
+                "daily country range identity changed");
+            let bytes = source.range(offset, length).await?;
+            ensure!(!source.cancelled() && bytes.len() == length, "daily range length or cancellation");
+            return Ok(bytes);
+        }
+        ensure!(identity.chunk_bytes > 0, "missing immutable country archive identity");
         let mut out = Vec::with_capacity(length);
         let mut at = offset;
         while out.len() < length {
@@ -443,6 +457,7 @@ impl<S: Source> Reader<S> {
 }
 
 impl<S: Source> Source for std::sync::Arc<S> {
+    fn daily(&self) -> Option<&std::sync::Arc<Daily>> { (**self).daily() }
     fn shared_chunks(&self) -> Option<&SharedChunks> { (**self).shared_chunks() }
     async fn range(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
         (**self).range(offset, length).await
@@ -456,6 +471,7 @@ impl<S: Source> Source for std::sync::Arc<S> {
 /// have been authenticated. A country extent cannot be forged from loose bounds.
 #[derive(Clone, Debug)]
 pub struct Opened {
+    pub(super) daily: Option<std::sync::Arc<Daily>>,
     header: Header,
     digest: [u8; 32],
 }
@@ -470,6 +486,7 @@ impl Opened {
 impl<S: Source> Reader<S> {
     pub fn opened(&self) -> Opened {
         Opened {
+            daily: self.source.daily().cloned(),
             header: self.header.clone(),
             digest: self.identity.digest,
         }

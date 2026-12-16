@@ -475,6 +475,8 @@ struct Options {
     /// Authenticated Source-generated country corridor on the original map domain.
     #[arg(long, requires="stream", requires="countryside_archive", conflicts_with="dynamic_countryside")]
     countryside_cache:Option<String>,
+    /// Shipped archive path/URL, or protomaps:live for developer-only daily
+    /// HTTPS ranges with --dynamic-countryside (including --anywhere).
     #[arg(long, requires="stream")]
     countryside_archive:Option<String>,
     /// Generate real country tiles from the authenticated PMTiles archive as needed.
@@ -484,7 +486,7 @@ struct Options {
     #[arg(long, requires="dynamic_countryside")]
     countryside_elevation:Option<String>,
     /// Source anywhere latitude,longitude on the same zero-grid map domain.
-    #[arg(long, num_args=2, value_delimiter=',', requires="dynamic_countryside", conflicts_with="resume")]
+    #[arg(long, num_args=1..=2, value_delimiter=',', allow_negative_numbers=true, requires="dynamic_countryside", conflicts_with="resume")]
     anywhere:Vec<f64>,
     /// Optional offline source facade cache directory or URL; missing tiles keep coarse buildings.
     #[arg(long, requires = "stream")]
@@ -679,6 +681,13 @@ impl Options {
         anyhow::ensure!(!self.rapier_r1||self.rapier_r2||self.source_atmosphere,"Historical --rapier-r1 qualification requires --source-atmosphere");
         anyhow::ensure!(!(self.ambulances||self.fire_brigade||self.refuse||self.player_helicopters)||self.rapier_r2,"Source responders/player aircraft require the complete Rapier R2 owner");
         Ok(())
+    }
+    fn country_centre(&self) -> Result<Option<[f64;2]>> {
+        match self.anywhere.as_slice() {
+            [] => Ok(None),
+            &[lat, lon] if (-89. ..89.).contains(&lat) && (-179. ..179.).contains(&lon) => Ok(Some([lat,lon])),
+            _ => anyhow::bail!("--anywhere requires latitude,longitude within the Source projection"),
+        }
     }
     fn validate_resume(&self) -> Result<()> {
         anyhow::ensure!(
@@ -13961,7 +13970,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
 
     let runtime = tokio::runtime::Runtime::new()?;
     let assets=if options.dynamic_countryside {
-        let anywhere=if options.anywhere.is_empty(){None}else{Some([options.anywhere[0],options.anywhere[1]])};
+        let anywhere=options.country_centre()?;
         runtime.block_on(assets::Assets::with_dynamic_country(&options.data,options.countryside_archive.as_deref().context("country archive absent")?,options.countryside_elevation.as_deref(),anywhere))?
     }else{match(&options.countryside_cache,&options.countryside_archive){
         (Some(cache),Some(archive))=>runtime.block_on(assets::Assets::with_country(&options.data,cache,archive))?,
@@ -14825,6 +14834,17 @@ mod startup_tests {
         assert!(format!("{failed:#}").contains("ordinary foreground pose: Unready"));
         assert_eq!(serde_json::to_value(&game).unwrap(),before);
         eprintln!("actual seed={:?}, provisional centre={:?}, missing corner={corner:?}, seed bounds={:?}; centre readiness does not authorize a body pose",TileId(52,60),[game.car.x,game.car.y],tile.world.bounds);
+    }
+
+    #[test]
+    fn daily_country_accepts_one_coordinate_pair_and_rejects_partial_centres() {
+        let parse = |value:&str| Options::try_parse_from([
+            "sop-native","--stream","--dynamic-countryside","--countryside-archive=protomaps:live",value,
+        ]).map_err(anyhow::Error::from).and_then(|options|options.country_centre());
+        assert_eq!(parse("--anywhere=-33.92,18.42").unwrap(),Some([-33.92,18.42]));
+        assert!(parse("--anywhere=50").is_err());
+        assert!(parse("--anywhere=50,14,7").is_err());
+        assert!(parse("--anywhere=NaN,14").is_err());
     }
 
     #[test]

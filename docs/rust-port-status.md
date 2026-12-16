@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R815 Stream dated Protomaps countryside through the native generator (16 Dec 2026)
+
+Implemented and integrated the explicit development feed from data.ts, including dated catalogue selection, strong object identity across ranged reads and rebinding, bounded session caching, archive-derived coverage and coordinate parsing. Regional pinned checks remain independent. Native and shared type checks passed. Verify upstream availability, validator drift, attribution, generated travel and device recovery separately. No updated gameplay evidence.
+
 ## R814 Advance Metro independently of street solve readiness (16 Dec 2026)
 
 Real-time Metro consumes one clamped frame while the street clock stays held. Removed the alternating hold caused by discarding street debt inside each Metro tick. Retained solves and seat transfers gate entry. Pending arrival polls its authenticated destination without charging another fare or weather frame. Scripted fixed-step checks remain. Strict native passed. Verify actual duration, pause and exit, boarding tile retirement, destination readiness and first resumed physical step. Previous timing evidence needs review.

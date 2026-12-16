@@ -43,7 +43,7 @@ pub struct Recipe {
 #[derive(Clone,Debug)]
 pub struct Extent {recipe:Recipe,digest:[u8;32],size:[f64;2],bounds:[f64;4],dynamic:Option<Dynamic>}
 #[derive(Clone,Debug)]
-pub struct Dynamic {pub setup:generator::Setup,pub has_leaving:bool,pub archive_digest:[u8;32],pub domain:[f64;4]}
+pub struct Dynamic {pub daily:Option<std::sync::Arc<archive::Daily>>,pub setup:generator::Setup,pub has_leaving:bool,pub archive_digest:[u8;32],pub domain:[f64;4]}
 pub fn hex(bytes:[u8;32])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
 fn digest(s:&str)->bool{s.len()==64&&s.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c))}
 impl Extent {
@@ -86,9 +86,9 @@ impl Extent {
         let setup=generator::Setup{bbox:index.bbox_wgs84.context("country original Source projection absent")?,tile:index.tile,origin:index.origin,cols:index.cols,rows:index.rows,size:index.size,grid:[index.terrain.n as f64,index.terrain.step],lift:if index.is_source_anywhere(){150.}else{0.}};
         let bounds=generator::source_domain(&setup,opened.header(),&crate::geo::LocalProjection::new(setup.bbox)?)?;
         let sources=serde_json::from_slice(include_bytes!("../../../assets/countryside-source-v1.json"))?;
-        let recipe=Recipe{version:1,profile:"actual_source_country_dynamic".to_owned(),sources,base:Base{area:index.area.clone(),index_sha256:hex(asset_hash::sha256(raw_index)),index_bytes:raw_index.len()},archive:Archive{bytes:opened.header().bytes,ranges:Vec::new()},inputs:Vec::new(),elevation:Vec::new(),records:Vec::new()};
+        let recipe=Recipe{version:1,profile:if opened.daily.is_some(){"source_protomaps_daily"}else{"actual_source_country_dynamic"}.to_owned(),sources,base:Base{area:index.area.clone(),index_sha256:hex(asset_hash::sha256(raw_index)),index_bytes:raw_index.len()},archive:Archive{bytes:opened.header().bytes,ranges:Vec::new()},inputs:Vec::new(),elevation:Vec::new(),records:Vec::new()};
         let size=[index.size[0].max(bounds[2]+index.origin[0]),index.size[1].max(bounds[3]+index.origin[1])];
-        let dynamic=Some(Dynamic{setup,has_leaving:raw.get("leaving").and_then(serde_json::Value::as_bool)==Some(true),archive_digest:opened.digest(),domain:bounds});
+        let dynamic=Some(Dynamic{daily:opened.daily.clone(),setup,has_leaving:raw.get("leaving").and_then(serde_json::Value::as_bool)==Some(true),archive_digest:opened.digest(),domain:bounds});
         let bounds=[bounds[0].min(-index.origin[0]),bounds[1].min(-index.origin[1]),bounds[2].max(index.size[0]-index.origin[0]),bounds[3].max(index.size[1]-index.origin[1])];
         let digest=asset_hash::sha256(&[raw_index, &opened.digest()].concat());Ok(Self{recipe,digest,size,bounds,dynamic})
     }
@@ -113,7 +113,7 @@ impl Extent {
     pub fn tile(&self,id:TileId)->Option<&Tile>{self.recipe.records.binary_search_by_key(&[id.0,id.1],|t|t.tile).ok().map(|i|&self.recipe.records[i])}
     pub fn file(&self,path:&str)->Option<&File>{self.recipe.records.iter().flat_map(|t|[&t.json,&t.heights]).find(|f|f.path==path)}
     pub fn retained_bytes(&self)->Result<usize>{
-        let r=&self.recipe;checked_bytes([size_of::<Self>(),r.profile.capacity(),r.base.area.capacity(),r.base.index_sha256.capacity(),r.sources.iter().map(|(k,v)|k.capacity()+v.capacity()+96).sum(),r.archive.ranges.capacity()*size_of::<Range>(),r.archive.ranges.iter().map(|r|r.sha256.capacity()).sum(),r.inputs.capacity()*size_of::<File>(),r.elevation.capacity()*size_of::<File>(),r.inputs.iter().chain(&r.elevation).map(File::heap_bytes).sum(),r.records.capacity()*size_of::<Tile>(),r.records.iter().map(|t|t.json.heap_bytes()+t.heights.heap_bytes()).sum()])
+        let r=&self.recipe;checked_bytes([size_of::<Self>(),self.dynamic.as_ref().and_then(|d|d.daily.as_ref()).map_or(0,|p|p.retained_bytes()),r.profile.capacity(),r.base.area.capacity(),r.base.index_sha256.capacity(),r.sources.iter().map(|(k,v)|k.capacity()+v.capacity()+96).sum(),r.archive.ranges.capacity()*size_of::<Range>(),r.archive.ranges.iter().map(|r|r.sha256.capacity()).sum(),r.inputs.capacity()*size_of::<File>(),r.elevation.capacity()*size_of::<File>(),r.inputs.iter().chain(&r.elevation).map(File::heap_bytes).sum(),r.records.capacity()*size_of::<Tile>(),r.records.iter().map(|t|t.json.heap_bytes()+t.heights.heap_bytes()).sum()])
     }
 }
 

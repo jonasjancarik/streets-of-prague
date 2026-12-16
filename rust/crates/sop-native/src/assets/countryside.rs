@@ -7,6 +7,29 @@ use tokio::io::{AsyncSeekExt,SeekFrom};
 pub struct Country {base:Assets,prepared:Assets,pub(super) extent:Arc<Extent>}
 pub struct RangeRead {pub bytes:Vec<u8>,pub total:u64}
 impl Assets {
+    pub(super) async fn http_range(client:&reqwest::Client, url:reqwest::Url, offset:u64,
+        length:usize, expected:Option<&str>)->Result<(RangeRead,Option<String>)>{
+        ensure!((1..=RANGE_BYTES).contains(&length),"archive range read bound");
+        let end=offset.checked_add(length as u64).context("archive range overflow")?;
+        let mut request=client.get(url).header(reqwest::header::RANGE,format!("bytes={offset}-{}",end-1)).header(reqwest::header::ACCEPT_ENCODING,"identity");
+        if let Some(tag)=expected {request=request.header(reqwest::header::IF_MATCH,tag);}
+        let mut response=request.send().await?;
+        ensure!(response.headers().get(reqwest::header::CONTENT_ENCODING)
+            .is_none_or(|v|v.as_bytes().eq_ignore_ascii_case(b"identity")), "archive range encoding");
+        let tag=response.headers().get(reqwest::header::ETAG)
+            .and_then(|value|value.to_str().ok())
+            .filter(|value|sop_world::countryside::archive::daily::strong_tag(value));
+        ensure!(expected.is_none() || expected==tag, "daily PMTiles object changed");
+        let tag=tag.map(str::to_owned);
+        ensure!(response.status()==reqwest::StatusCode::PARTIAL_CONTENT,"archive server must honor bounded byte ranges");
+        let header=response.headers().get(reqwest::header::CONTENT_RANGE).context("archive Content-Range absent")?.to_str()?;
+        let (range,total)=header.strip_prefix("bytes ").and_then(|v|v.split_once('/')).context("archive Content-Range syntax")?;
+        let (start,last)=range.split_once('-').context("archive Content-Range interval")?;let total:u64=total.parse()?;
+        ensure!(start.parse::<u64>()?==offset&&last.parse::<u64>()?==end-1&&end<=total,"archive server returned a different range");
+        ensure!(response.content_length().is_none_or(|n|n==length as u64),"archive range Content-Length differs");
+        let mut bytes=Vec::with_capacity(length);while let Some(chunk)=response.chunk().await?{ensure!(bytes.len()+chunk.len()<=length,"archive range response exceeds exact bound");bytes.extend_from_slice(&chunk);}
+        ensure!(bytes.len()==length,"short HTTP archive range");Ok((RangeRead{bytes,total},tag))
+    }
     pub async fn read_range(&self,path:&str,offset:u64,length:usize)->Result<RangeRead>{
         validate_path(path)?;ensure!((1..=RANGE_BYTES).contains(&length),"archive range read bound");
         let end=offset.checked_add(length as u64).context("archive range overflow")?;
@@ -17,15 +40,7 @@ impl Assets {
                 let mut bytes=vec![0;length];file.read_exact(&mut bytes).await?;Ok(RangeRead{bytes,total})
             }
             Self::Http{base,client}=>{
-                let mut response=client.get(base.join(path)?).header(reqwest::header::RANGE,format!("bytes={offset}-{}",end-1)).header(reqwest::header::ACCEPT_ENCODING,"identity").send().await?;
-                ensure!(response.status()==reqwest::StatusCode::PARTIAL_CONTENT,"archive server must honor bounded byte ranges");
-                let header=response.headers().get(reqwest::header::CONTENT_RANGE).context("archive Content-Range absent")?.to_str()?;
-                let (range,total)=header.strip_prefix("bytes ").and_then(|v|v.split_once('/')).context("archive Content-Range syntax")?;
-                let (start,last)=range.split_once('-').context("archive Content-Range interval")?;let total:u64=total.parse()?;
-                ensure!(start.parse::<u64>()?==offset&&last.parse::<u64>()?==end-1&&end<=total,"archive server returned a different range");
-                ensure!(response.content_length().is_none_or(|n|n==length as u64),"archive range Content-Length differs");
-                let mut bytes=Vec::with_capacity(length);while let Some(chunk)=response.chunk().await?{ensure!(bytes.len()+chunk.len()<=length,"archive range response exceeds exact bound");bytes.extend_from_slice(&chunk);}
-                ensure!(bytes.len()==length,"short HTTP archive range");Ok(RangeRead{bytes,total})
+                Self::http_range(client,base.join(path)?,offset,length,None).await.map(|(r,_)|r)
             }
             Self::Country(country)=>Box::pin(country.base.read_range(path,offset,length)).await,
             Self::Dynamic(country)=>Box::pin(country.base.read_range(path,offset,length)).await,
@@ -75,6 +90,33 @@ impl Country {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn daily_ranges_require_the_original_strong_validator() -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = reqwest::Url::parse(&format!("http://{}/daily.pmtiles", listener.local_addr()?))?;
+        let server = tokio::spawn(async move {
+            for tag in [r#""a""#, r#""b""#, r#"W/"a""#, ""] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut socket).lines();
+                let mut matched = false;
+                while let Some(line) = lines.next_line().await.unwrap() {
+                    if line.is_empty() { break; }
+                    matched |= line.eq_ignore_ascii_case("if-match: \"a\"");
+                }
+                assert!(matched);
+                let response = format!("HTTP/1.1 206 Partial Content\r\nETag: {tag}\r\nContent-Range: bytes 4-6/10\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc");
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        for valid in [true, false, false, false] {
+            let result = Assets::http_range(&client, url.clone(), 4, 3, Some(r#""a""#)).await;
+            assert_eq!(result.is_ok(), valid);
+        }
+        server.await?;
+        Ok(())
+    }
     #[tokio::test]
     async fn exact_http_ranges_reject_whole_and_foreign_responses()->Result<()>{
         use tokio::io::AsyncWriteExt;
