@@ -19,7 +19,21 @@ pub fn replay_resolved(car: &sop_core::driving::Car, random: &mut SessionRandom)
 
 pub struct Pending {pub class:FourWheelClass,model:Option<&'static str>,paint:String,damage:f64,dents:sop_core::damage::DentState}
 pub struct Choice(Arc<Receipt>);
-struct Receipt {source:Weak<SaveData>,class:FourWheelClass,name:String,paint:String,_memory:GraphMemory}
+#[derive(Clone, Copy)]
+enum Body {
+    Road(FourWheelClass),
+    Cycle(sop_core::two_wheel::Kind),
+}
+impl Body {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Road(class) => class.body_key(),
+            Self::Cycle(sop_core::two_wheel::Kind::Bike) => "bike",
+            Self::Cycle(sop_core::two_wheel::Kind::Moto) => "moto",
+        }
+    }
+}
+struct Receipt {source:Weak<SaveData>,kind:Body,name:String,paint:String,_memory:GraphMemory}
 // Receipt bound256 plus the five additive option-word owners: Session,
 // WriteJob, Prepared, and Resume's pending/choice. Pending replaces the existing
 // bounded restore-body DTO and is smaller than that already admitted payload.
@@ -93,7 +107,7 @@ impl Pending {
       profile.variant.as_ref().context("Source constructor did not choose a named variant")?.name.as_str()
   } else { "" };
   ensure!(name.len()<=128,"Source constructor choice name bound");
-  let receipt=Choice(Arc::new(Receipt{source:Arc::downgrade(source),class:self.class,name:name.to_owned(),paint:self.paint.clone(),_memory:memory}));
+  let receipt=Choice(Arc::new(Receipt{source:Arc::downgrade(source),kind:Body::Road(self.class),name:name.to_owned(),paint:self.paint.clone(),_memory:memory}));
   let mut car=sop_core::driving::Car::from_profile(profile,target[0],target[1],heading).context("saved constructor pose")?;
   car.damage=self.damage;car.restore_dents(self.dents).map_err(|e|anyhow::anyhow!("saved constructor dents: {e:?}"))?;
   super::four_wheel::qualify(&car,&self.paint)?;
@@ -101,11 +115,18 @@ impl Pending {
  }
 }
 impl Choice {
+ /// Only the staged cycle reader can bind a newly resolved palette to a save.
+ pub(super) fn cycle(source: &Arc<SaveData>, kind: sop_core::two_wheel::Kind, paint: &str, memory: GraphMemory) -> Self {
+     Self(Arc::new(Receipt {
+         source: Arc::downgrade(source), kind: Body::Cycle(kind), name: String::new(),
+         paint: paint.to_owned(), _memory: memory,
+     }))
+ }
  pub const fn allocation_bytes()->usize{CHOICE_BYTES}
  pub const fn receipt_bytes()->usize{std::mem::size_of::<Receipt>()}
 
  pub fn owns(&self,data:&Arc<SaveData>)->bool{self.0.source.ptr_eq(&Arc::downgrade(data))}
- pub fn matches_descriptor(&self,data:&Arc<SaveData>,kind:&str,model:Option<&str>,paint:&str)->bool{self.owns(data)&&kind==self.0.class.body_key()&&model==(!self.0.name.is_empty()).then_some(self.0.name.as_str())&&paint==self.0.paint}
+ pub fn matches_descriptor(&self,data:&Arc<SaveData>,kind:&str,model:Option<&str>,paint:&str)->bool{self.owns(data)&&kind==self.0.kind.key()&&model==(!self.0.name.is_empty()).then_some(self.0.name.as_str())&&paint==self.0.paint}
 }
 /// Merge only actual qualified car fields; imported opaque siblings survive the
 /// first capture. capture_new_vehicle still authenticates descriptor and damage.
@@ -113,6 +134,11 @@ pub fn replacement(data:&SaveData,actual:&serde_json::value::RawValue)->Result<B
  let old=data.field_raw(&["car"])?.context("constructor source car absent")?;
  let old=RawObject::parse(&old)?;let actual=RawObject::parse(actual)?;
  let mut patches=Vec::with_capacity(7);
- for key in ["type","paint","variant","damage","broken","blows","ram"]{let value=actual.get(key).context("actual constructor capture field absent")?;patches.push(SavePatch::from_raw(&[key],value.get()));}
+ let cycle = actual.get("type").is_some_and(|v| matches!(v.get(), r#""bike""# | r#""moto""#));
+ for key in ["type","paint","variant","damage","broken","blows","ram"] {
+     if cycle && key == "ram" { continue; }
+     let value=actual.get(key).context("actual constructor capture field absent")?;
+     patches.push(SavePatch::from_raw(&[key],value.get()));
+ }
  Ok(old.patched(patches)?)
 }

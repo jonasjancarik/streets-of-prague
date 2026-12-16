@@ -21,7 +21,7 @@ pub struct Descriptor<'a> {
 }
 pub use sop_app::persistence::four_wheel::supported_paint;
 pub use sop_app::persistence::cycle::Restored;
-pub(super) use sop_app::persistence::cycle::{read,patch};
+pub(super) use sop_app::persistence::cycle::{Staged,patch};
 
 impl Session {
     pub fn snapshot_cycle(

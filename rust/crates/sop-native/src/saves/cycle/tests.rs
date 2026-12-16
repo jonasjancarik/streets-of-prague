@@ -196,7 +196,6 @@ fn unsupported_cycle_source_fields_refuse_without_rewriting_slot_or_last_good_au
     for (field, value) in [
         ("paint", serde_json::json!("red")),
         ("box", serde_json::json!("not-a-source-box")),
-        ("variant", serde_json::json!("unprepared|cycle|variant")),
         ("ram", serde_json::json!(true)),
         ("broken", serde_json::json!(1)),
     ] {
@@ -220,5 +219,54 @@ fn unsupported_cycle_source_fields_refuse_without_rewriting_slot_or_last_good_au
             store.get_item(&persistence::key("auto")).unwrap().unwrap(),
             before
         );
+    }
+}
+
+#[test]
+fn ignored_cycle_model_and_empty_paint_consume_one_draw_and_keep_the_courier_box() {
+    use super::super::{load, restore};
+    use sop_core::{network::GraphBudget, random::SessionRandom};
+    for kind in [Kind::Bike, Kind::Moto] {
+        let bike = game(kind, true);
+        let budget = GraphBudget::new(Default::default());
+        for (variant, paint) in [(r#""unprepared|cycle|variant""#, "#12AbEF"), (r#""\ud800""#, ""), ("null", "")] {
+            let data = Arc::new(capture(&bike, None).patched([
+                SavePatch::from_raw(&["car", "variant"], variant),
+                SavePatch::set(&["car", "paint"], serde_json::json!(paint)),
+                SavePatch::from_raw(&["car", "opaque"], r#"{"note":"\ud800"}"#),
+            ]).unwrap());
+            let exact = persistence::encode(&data).unwrap();
+            let pending = restore::Resume::from_data(data.clone(), &index()).unwrap();
+            let target = pending.target;
+            assert!(pending.is_cycle() && pending.needs_constructor());
+            assert!(load::prepare_cycle(pending, Game::default(), progress(), target, &Floor(true)).is_err());
+
+            let mut resume = restore::Resume::from_data(data.clone(), &index()).unwrap();
+            let mut random = SessionRandom::default();
+            let mut reference = random;
+            let picked = sop_core::traffic::source_cycle_paint(kind, &mut || reference.draw()).unwrap();
+            let expected = if paint.is_empty() { picked } else { paint };
+            resume.resolve_constructor(&mut random, &budget).unwrap();
+            resume.resolve_constructor(&mut random, &budget).unwrap();
+            assert_eq!(random.draws(), 1);
+            let restored = load::prepare_cycle(resume, Game::default(), progress(), target, &Floor(true)).unwrap();
+            assert_eq!(restored.cycle.paint, expected);
+            assert_eq!(restored.cycle.car.courier, bike.car.courier);
+            let choice = restored.prepared.constructor_choice.unwrap();
+            assert!(choice.matches_descriptor(&data, bike.car.logical_key(), None, expected));
+            let captured = WriteJob {
+                create_new: false, root: PathBuf::new(), index: index(),
+                base_car_key: Some(71), constructor_choice: Some(choice), base: Some(data.clone()),
+                snapshot: Session::snapshot_cycle(1., &bike, &progress(), Descriptor { key:71, paint:expected }).unwrap(),
+                slot: "hand:1".into(),
+            }.capture().unwrap();
+            assert_eq!(captured.field_value(&["car","variant"]).unwrap(), Some(serde_json::Value::Null));
+            assert_eq!(captured.field_value(&["car","paint"]).unwrap(), Some(serde_json::json!(expected)));
+            for key in ["box", "opaque"] {
+                assert_eq!(captured.field_raw(&["car",key]).unwrap().unwrap().get(), data.field_raw(&["car",key]).unwrap().unwrap().get());
+            }
+            assert_eq!(persistence::encode(&data).unwrap(), exact);
+            assert_eq!(budget.usage().bytes, 0);
+        }
     }
 }

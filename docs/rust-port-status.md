@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R821 Restore cycle paint and ignored variants through the seeded owner (16 Dec 2026)
+
+Integrated Bike and Moto restore with the shared one-draw constructor. Source ignores model names on both. Resolve empty paint before publication and canonicalize ignored variants only on matching recapture. Preserve the courier box, opaque fields, original bytes and the existing descriptor budget. Added regression coverage for repeated resolution, stale text, empty paint and recapture. Strict native and wasm checks and native/app test compilation passed. Recheck cycle import, automatic recovery and first save before relying on old refusal evidence.
+
 ## R820 Restore saved cars through the Source model fallback (16 Dec 2026)
 
 Integrated car.ts constructor then setVariant semantics for stale or unmatched model names, including opaque JS text, fixed vans and heavy bodies. Empty paint uses the actual palette roll. Known models keep their exact catalogue identity. The strict profile lookup and fitting checks remain. Updated formerly stricter slot tests to check deferred construction and unchanged source/auto. Added cursor, first recapture and sibling preservation cases. Recheck all affected restore receipts, including stale variants and alternate paints.

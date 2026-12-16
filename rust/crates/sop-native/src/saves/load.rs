@@ -134,7 +134,7 @@ pub struct CyclePrepared {
     reason = "Opt-in mounted-cycle load awaits host ownership adoption"
 )]
 pub fn prepare_cycle(
-    resume: Resume,
+    mut resume: Resume,
     mut game: Game,
     mut progress: Progress,
     foot: [f64; 2],
@@ -145,6 +145,7 @@ pub fn prepare_cycle(
             "restore destination is not ready"
         )));
     }
+    let constructor_choice = resume.take_constructor_choice();
     let remembered_station = resume.remembered_station;
     let police_heat=resume.police_heat();
     let (data, cycle) = resume
@@ -158,7 +159,7 @@ pub fn prepare_cycle(
             had_car: true,
             remembered_station,
             police_heat,
-            constructor_choice:None,
+            constructor_choice,
         },
         cycle,
     })

@@ -21,7 +21,7 @@ pub struct Resume {
     police_admitted:bool,
     police_r2:bool,
     pub remembered_station: super::radio::Remembered,
-    cycle: Option<Box<super::cycle::Restored>>,
+    cycle: Option<Box<super::cycle::Staged>>,
     four_wheel: Option<Box<super::four_wheel::Restored>>,
     constructor_replayed: bool,
     constructor:Option<Box<super::constructor::Pending>>,
@@ -97,7 +97,7 @@ impl Resume {
             coverage.at(target).is_some(),
             "resume fallback has no available map tile"
         );
-        let cycle = super::cycle::read(&data, &plan, target)?.map(Box::new);
+        let cycle = super::cycle::Staged::read(&data, &plan, target)?.map(Box::new);
         let constructor=super::constructor::Pending::read(&data,&plan)?.map(Box::new);
         let four_wheel = if constructor.is_none(){super::four_wheel::read_with_hatch_paint(&data, &plan, target,paint)?.map(Box::new)}else{None};
         let dents = if cycle.is_none() && four_wheel.is_none()&&constructor.is_none() {
@@ -137,16 +137,16 @@ impl Resume {
     pub fn is_owned_four_wheel(&self) -> bool {
         self.four_wheel.is_some()||self.constructor.is_some()
     }
-    pub fn needs_constructor(&self)->bool{self.constructor.is_some()}
+    pub fn needs_constructor(&self)->bool{self.constructor.is_some() || self.cycle.as_ref().is_some_and(|c| c.needs_constructor())}
     pub fn resolve_constructor(&mut self,random:&mut sop_core::random::SessionRandom,budget:&sop_core::network::GraphBudget)->Result<()>{
         if self.constructor_replayed { return Ok(()); }
         if let Some(pending) = self.constructor.take() {
             let (car, choice) = pending.resolve(&self.data, self.target, self.plan.car_heading, random, budget)?;
             self.four_wheel = Some(Box::new(car));
             self.constructor_choice = Some(choice);
-        } else if let Some(car) = self.four_wheel.as_ref().map(|v| &v.car)
-            .or_else(|| self.cycle.as_ref().map(|v| &v.car))
-        {
+        } else if let Some(cycle) = self.cycle.as_mut() {
+            self.constructor_choice = cycle.resolve(&self.data, random, budget)?;
+        } else if let Some(car) = self.four_wheel.as_ref().map(|v| &v.car) {
             persistence::constructor::replay_resolved(car, random);
         }
         self.constructor_replayed = true;
@@ -267,10 +267,10 @@ impl Resume {
         foot: [f64; 2],
         ground: &impl sop_core::play::Ground,
     ) -> Result<(Arc<SaveData>, super::cycle::Restored)> {
-        let mut cycle = *self
+        let mut cycle = self
             .cycle
             .take()
-            .context("saved vehicle is not a prepared cycle")?;
+            .context("saved vehicle is not a prepared cycle")?.finish()?;
         ensure!(
             sop_core::play::native_car::ready(&cycle.car, ground, 0.),
             "cycle destination is not ready"

@@ -1,5 +1,5 @@
 //! Exact Source Bike/Moto codec shared with Native and browser ownership.
-//! No lease, actor, movement, storage or RNG is allocated here.
+//! Staging does no draws. Only native constructor resolution consumes the candidate cursor.
 pub use super::four_wheel::supported_paint;
 use super::{RawObject, SaveData, SavePatch};
 use anyhow::{Context, Result, ensure};
@@ -23,51 +23,77 @@ pub fn read(
     plan: &super::live::RestorePlan,
     target: [f64; 2],
 ) -> Result<Option<Restored>> {
-    let Some(candidate) = &plan.car else {
-        return Ok(None);
-    };
-    let Some(descriptor) = &candidate.descriptor else {
-        return Ok(None);
-    };
-    let kind = match descriptor.type_key.as_str() {
-        "bike" => Kind::Bike,
-        "moto" => Kind::Moto,
-        _ => return Ok(None),
-    };
-    ensure!(
-        descriptor.model.is_none(),
-        "saved cycle variant is not prepared; original retained"
-    );
-    ensure!(
-        supported_paint(&descriptor.paint),
-        "saved cycle paint is not prepared; original retained"
-    );
-    let dents = super::damage::read(data)?;
-    ensure!(
-        dents.broken() == 0 && dents.blows().is_empty(),
-        "saved cycle lamp/dent state is not prepared; original retained"
-    );
-    let courier = match data.field_raw(&["car", "box"])? {
-        None => None,
-        Some(raw) if raw.get() == "null" => None,
-        Some(raw) => Some(
-            serde_json::from_str::<BagColour>(raw.get())
-                .context("saved cycle courier colour is not prepared; original retained")?,
-        ),
-    };
-    let mut car = Car::from_two_wheel(kind, target[0], target[1], plan.car_heading)
-        .context("saved cycle pose is invalid")?;
-    car.damage = candidate.damage;
-    car.courier = courier;
-    ensure!(
-        sop_core::driving::body_contact::validate(&car).is_ok(),
-        "saved cycle body is invalid; original retained"
-    );
-    Ok(Some(Restored {
-        car,
-        support: Support::default(),
-        paint: descriptor.paint.clone(),
-    }))
+    Staged::read(data, plan, target)?.map(Staged::finish).transpose()
+}
+
+/// A saved cycle has no VARIANTS catalogue. Source ignores any requested
+/// model and always consumes one paint draw before applying the saved paint.
+/// Do not publish a body with an unresolved paint or unmatched descriptor.
+pub struct Staged {
+    body: Restored,
+    kind: Kind,
+    pending: bool,
+    replayed: bool,
+}
+impl Staged {
+    pub fn needs_constructor(&self) -> bool { self.pending }
+    pub fn finish(self) -> Result<Restored> {
+        ensure!(!self.pending, "saved cycle requires the Source constructor cursor");
+        Ok(self.body)
+    }
+    pub fn resolve(
+        &mut self,
+        data: &std::sync::Arc<SaveData>,
+        random: &mut sop_core::random::SessionRandom,
+        budget: &sop_core::network::GraphBudget,
+    ) -> Result<Option<super::constructor::Choice>> {
+        use super::constructor::Choice;
+        ensure!(!self.replayed, "cycle constructor already resolved");
+        let memory = self.pending.then(|| budget.reserve_memory(Choice::allocation_bytes())).transpose()?;
+        let picked = sop_core::traffic::source_cycle_paint(self.kind, &mut || random.draw())?;
+        if self.body.paint.is_empty() { self.body.paint = picked.to_owned(); }
+        self.pending = false;
+        self.replayed = true;
+        Ok(memory.map(|loan| Choice::cycle(data, self.kind, &self.body.paint, loan)))
+    }
+    pub fn read(data: &SaveData, plan: &super::live::RestorePlan, target: [f64; 2]) -> Result<Option<Self>> {
+        let Some(candidate) = &plan.car else { return Ok(None) };
+        let kind = match data.field_value(&["car", "type"])?.as_ref().and_then(|v| v.as_str()) {
+            Some("bike") => Kind::Bike,
+            Some("moto") => Kind::Moto,
+            _ => return Ok(None),
+        };
+        let paint = data.field_value(&["car","paint"])?
+            .and_then(|v| v.as_str().map(str::to_owned)).context("cycle paint")?;
+        ensure!(paint.is_empty() || supported_paint(&paint), "saved cycle paint is not prepared; original retained");
+        let pending = paint.is_empty() ||
+            data.field_raw(&["car","variant"])?.context("cycle model")?.get().trim() != "null";
+        let dents = super::damage::read(data)?;
+        ensure!(
+            dents.broken() == 0 && dents.blows().is_empty(),
+            "saved cycle lamp/dent state is not prepared; original retained"
+        );
+        let courier = match data.field_raw(&["car", "box"])? {
+            None => None,
+            Some(raw) if raw.get() == "null" => None,
+            Some(raw) => Some(
+                serde_json::from_str::<BagColour>(raw.get())
+                    .context("saved cycle courier colour is not prepared; original retained")?,
+            ),
+        };
+        let mut car = Car::from_two_wheel(kind, target[0], target[1], plan.car_heading)
+            .context("saved cycle pose is invalid")?;
+        car.damage = candidate.damage;
+        car.courier = courier;
+        ensure!(
+            sop_core::driving::body_contact::validate(&car).is_ok(),
+            "saved cycle body is invalid; original retained"
+        );
+        Ok(Some(Self {
+            body: Restored { car, support: Support::default(), paint },
+            kind, pending, replayed: false,
+        }))
+    }
 }
 #[derive(Serialize)]
 struct SourceCycle<'a> {

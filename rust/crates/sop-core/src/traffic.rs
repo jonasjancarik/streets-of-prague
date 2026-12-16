@@ -166,10 +166,18 @@ pub fn source_constructor_profile(class: FourWheelClass,r:&mut dyn FnMut()->f64)
 /// This constructs no rider, City ID, controller or movement authority.
 pub fn source_cycle_constructor(kind:crate::two_wheel::Kind,point:[f64;2],heading:f64,random:&mut dyn FnMut()->f64)->Result<(Car,&'static str),NetworkError>{
     if !point.into_iter().chain([heading]).all(f64::is_finite){return Err(NetworkError::Invalid("Source cycle constructor pose"));}
-    let palette=match kind{crate::two_wheel::Kind::Bike=>BIKE_PAINT,crate::two_wheel::Kind::Moto=>MOTO_PAINT};
-    let paint=palette[(sample(random)?*palette.len()as f64).floor()as usize];
+    let paint=source_cycle_paint(kind,random)?;
     let car=Car::from_two_wheel(kind,point[0],point[1],heading).ok_or(NetworkError::Invalid("Source cycle constructor body"))?;
     Ok((car,paint))
+}
+/// Source Car consumes the same draw with or without a saved colour override.
+pub fn source_cycle_paint(kind: crate::two_wheel::Kind, random: &mut dyn FnMut() -> f64)
+    -> Result<&'static str, NetworkError> {
+    let palette = match kind {
+        crate::two_wheel::Kind::Bike => BIKE_PAINT,
+        crate::two_wheel::Kind::Moto => MOTO_PAINT,
+    };
+    Ok(palette[(sample(random)? * palette.len() as f64).floor() as usize])
 }
 fn constructor_profile(
     body: &Body,
