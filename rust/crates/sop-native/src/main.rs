@@ -9753,6 +9753,7 @@ impl App {
         let mut transit_card=None;
         let mut fare_card=None;
         #[cfg(windows)] let mut spoken_ride=None;
+        #[cfg(windows)] let mut spoken_taxi=false;
         let radio_car=self.game.driving.then(||self.car_key());
         let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
         // Choosing a firm hides the street controls but still receives HUD taps.
@@ -10153,8 +10154,12 @@ impl App {
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
                 #[cfg(windows)]
-                if listening && pointer_panel==native_pointer::Panel::Taxi {
-                    self.live_status.panel(pointer_panel,false,rows);
+                if listening && (pointer_panel==native_pointer::Panel::Taxi ||
+                    (live.is_some() && pointer_panel==native_pointer::Panel::None && rows.len()==2)) {
+                    // Dispatch, kerb and cancellation are status-only rows.
+                    // Never grant them the choice panel's pointer ownership.
+                    self.live_status.panel(native_pointer::Panel::Taxi,false,rows);
+                    spoken_taxi=true;
                 }
                 pointer_layout = gpu.renderer.hud_layout();
             }
@@ -10454,8 +10459,9 @@ impl App {
                 self.live_status.photo(&self.photo,visible);
             } else if plain && !self.navigation_map.active() && (self.metro_trip.active() || fare_card.is_some() || spoken_ride.is_some()) {
                 self.live_status.transit(&self.metro_trip,fare_card,spoken_ride,gpu.renderer.hud_lines().unwrap_or_default());
-            } else if pointer_panel!=native_pointer::Panel::Taxi {
-                self.live_status.panel(pointer_panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());
+            } else if !spoken_taxi {
+                let panel=if pointer_panel==native_pointer::Panel::Taxi {native_pointer::Panel::None} else {pointer_panel};
+                self.live_status.panel(panel,self.mission_portraits.dialogue.is_some(),gpu.renderer.hud_lines().unwrap_or_default());
             }
         }
         gpu.renderer.job_offer_meter(job_card.and_then(|card| {

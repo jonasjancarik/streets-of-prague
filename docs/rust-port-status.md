@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R748 Announce taxi pickup, boarding and both destination columns (16 Dec 2026)
+
+UIA now reads the actual dispatched firm, wait and cancellation controls, walk-up and board transitions and terminal notes. A keyboard or touch list without a cursor speaks destinations in digit order. ETA, bearing, speed and meter churn stay silent. No extra pointer targets. Native strict and 48 focused checks passed. Live assistive-device checks open.
+
 ## R747 Query live tree and sign positions across placement seams (16 Dec 2026)
 
 Mission fallback and pavement departure also check current tree and sign workers whose actual packed coordinates overlap the query outside the home search. Fixed bounds share the prepared owner charge. Exact cell, reach, physical radius, group and tree state still decide. No new body or RNG. Újezd exercises both probes through sign detach/reset and current tree release. No claim that a particular Prague placement changed.

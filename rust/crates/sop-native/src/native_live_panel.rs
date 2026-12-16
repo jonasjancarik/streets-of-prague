@@ -53,6 +53,7 @@ impl Ride {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Panel(Panel, bool),
+    Dispatch,
     Metro(Phase),
     Fare(Seat, bool),
     Ride(Seat, bool),
@@ -75,6 +76,17 @@ impl Reader {
         self.owner = None;
     }
     pub fn update(&mut self, panel: Panel, dialog: bool, rows: &[String]) -> Option<&str> {
+        if panel == Panel::Taxi && !dialog && let [title, status] = rows {
+            let mut fields = title.split("   ");
+            // TAXI, wallet, firm, running range/bearing, optional cancel.
+            // Suppress movement and changing ETA. Keep proximity actions,
+            // localized wait controls and terminal messages intact.
+            let firm = fields.nth(2).unwrap_or("");
+            let cancel = fields.nth(1).unwrap_or("");
+            let (cue, keys) = status.split_once("   ").unwrap_or((status, ""));
+            let cue = cue.split_once("  ").map_or(cue, |(label, _)| label);
+            return self.read(Owner::Dispatch, &[], &[firm, cue, keys, cancel]);
+        }
         self.read(Owner::Panel(panel, dialog), rows, &[])
     }
 
@@ -406,22 +418,28 @@ impl Reader {
                         }
                     }
                 }
-                Panel::Taxi => {
+                Panel::Taxi if rows.len() == 7 => {
                     // Do not read the running meter or the fast-forward multiplier.
-                    add(row(1).split("   ").next().unwrap_or(""));
-                    let mut focus = "";
-                    for line in rows.iter().skip(2) {
+                    let mut status = row(1).split("   ");
+                    add(status.next().unwrap_or(""));
+                    let mut choices = [""; 10];
+                    for (i, line) in rows.iter().skip(2).enumerate() {
                         let split = line
                             .char_indices()
                             .nth(crate::native_taxi::PLACE_COLUMN)
                             .map_or(line.len(), |(i, _)| i);
-                        let (a, b) = line.split_at(split);
-                        if let Some(s) = a.strip_prefix("> ").or_else(|| b.strip_prefix("> ")) {
-                            focus = s;
-                            break;
+                        (choices[i], choices[i + 5]) = line.split_at(split);
+                    }
+                    if let Some(focus) = choices.iter().find_map(|s| s.strip_prefix("> ")) {
+                        add(focus);
+                    } else {
+                        // Before the first arrow key, the keyboard and touch
+                        // menus have no cursor. Read the actual numbered order.
+                        add(status.next().unwrap_or(""));
+                        for choice in choices {
+                            add(choice);
                         }
                     }
-                    add(focus);
                 }
                 _ => {
                     self.reset();
@@ -774,6 +792,40 @@ mod tests {
             Some("Jarka Díky Enter")
         );
     }
+    #[test]
+    fn taxi_status_preserves_wait_board_and_cancel_without_clock_chatter() {
+        let mut reader = Reader::default();
+        let mut rows = ["TAXI   10 000 Kč   Zipp   65 m SW    T Cancel".to_string(),
+            "On the way  20 s   Space Wait".to_string()];
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Zipp. On the way. Space Wait. T Cancel"));
+        rows[0] = "TAXI   10 000 Kč   Zipp   8 m S    T Cancel".into();
+        rows[1] = "On the way  10 s   Space Wait".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), None);
+        rows[1] = "Waiting at the kerb. Walk to the yellow marker".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some(rows[1].as_str()));
+        rows[1] = "Waiting at the kerb   E Get in".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Waiting at the kerb. E Get in"));
+        rows[0] = "TAXI   10 000 Kč".into();
+        rows[1] = "Taxi zrušeno".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Taxi zrušeno"));
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), None);
+    }
+
+    #[test]
+    fn taxi_list_reads_both_columns_in_number_order_until_focus() {
+        let mut reader = Reader::default();
+        let mut rows = vec![String::new(); 7];
+        rows[1] = "Kam?   1-0  UP/DOWN  SPACE".into();
+        rows[2] = format!("{:25}  6  Smíchov", "  1  Újezd");
+        rows[3] = format!("{:25}  7  Dejvice", "  2  Malá Strana");
+        assert_eq!(reader.update(Panel::Taxi, false, &rows),
+            Some("Kam?. 1-0  UP/DOWN  SPACE. 1  Újezd. 2  Malá Strana. 6  Smíchov. 7  Dejvice"));
+        rows[2].replace_range(..1, ">");
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("1  Újezd"));
+        rows[1].push_str("   4× rychlost");
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), None);
+    }
+
     #[test]
     fn taxi_second_column_after_unicode_and_no_meter_spam() {
         let mut reader = Reader::default();
