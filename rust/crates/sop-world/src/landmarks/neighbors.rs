@@ -46,9 +46,8 @@ impl NeighborGrid {
         {
             return None;
         }
-        let col = ((x - self.bounds[0]) * 2.) as usize;
-        let row = ((y - self.bounds[1]) * 2.) as usize;
-        let at = u32::try_from(row * self.width + col).ok()?;
+        let geo = crate::raster::Geo::from_bounds(self.bounds);
+        let at = u32::try_from(geo.south_index(self.width,geo.dimensions()[1],x,y)?).ok()?;
         self.cells
             .binary_search_by_key(&at, |c| c.index)
             .ok()
@@ -154,11 +153,12 @@ impl NeighborGrid {
         let mut cells = Vec::new();
         cells.try_reserve_exact(count)?;
         let width = ((old.bounds[2] - old.bounds[0]) * 2.).ceil() as usize;
+        let south = crate::raster::Geo::from_bounds(old.bounds).south_edge(base.len()/width);
         for (index, (&before, &blocked)) in base.iter().zip(next).enumerate() {
             if before != blocked {
                 let p = [
                     old.bounds[0] + (index % width) as f64 * 0.5 + 0.25,
-                    old.bounds[1] + (index / width) as f64 * 0.5 + 0.25,
+                    south + (index / width) as f64 * 0.5 + 0.25,
                 ];
                 let authored = p[0] + 0.25 >= model.bounds[0][0]
                     && p[0] - 0.25 <= model.bounds[1][0]

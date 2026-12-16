@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R835 Use Source pixel ownership at half metre boundaries (16 Dec 2026)
+
+Streamed steps, barrier stamps, movement, parking and fence-only queries now reverse the floored Canvas row. Partial southern rows share an origin with landmark triangle masks, partial solids and alias lookups. Native and shared strict checks plus native/world test compilation passed. New deterministic lattice comparison compiled. Existing boundary-sensitive grid, spawn, fence and journey results require recheck.
+
 ## R834 Paint effective streamed water and building outlines (16 Dec 2026)
 
 Streamed Source ground now composes water before walls and effective grounded buildings before sheds. Mirrors tiles.ts present versus absent survey solids, noIpr additions, parts and 3 m clearance. Retains partial landmark cell exclusions and model authority. Uses preflighted worker scratch. Added mixed-outline comparison. Native and wasm strict checks and native/world test compilation passed. Pixel boundaries, generated tiles, replacements, worker pressure, seeded parking and R1/R2 journeys require new comparisons.

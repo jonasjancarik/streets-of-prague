@@ -28,13 +28,14 @@ impl Outcome {
             .checked_mul(height)
             .context("landmark raster dimensions overflow")?;
         ensure!(count <= 1024 * 1024, "landmark native raster envelope");
+        let south = crate::raster::Geo::from_bounds(b).south_edge(height);
         let mut ground = Vec::new();
         ground.try_reserve_exact(count)?;
         for row in 0..height {
             for col in 0..width {
                 ground.push(world.ground(
                     b[0] + (col as f64 + 0.5) * 0.5,
-                    b[1] + (row as f64 + 0.5) * 0.5,
+                    south + (row as f64 + 0.5) * 0.5,
                 ));
             }
         }
@@ -56,8 +57,8 @@ impl Outcome {
                 });
                 let left = (((lo[0] - b[0]) * 2.).floor() as isize).max(0) as usize;
                 let right = (((hi[0] - b[0]) * 2.).floor() as isize).min(width as isize - 1);
-                let bottom = (((-hi[2] - b[1]) * 2.).floor() as isize).max(0) as usize;
-                let top = (((-lo[2] - b[1]) * 2.).floor() as isize).min(height as isize - 1);
+                let bottom = (((-hi[2] - south) * 2.).floor() as isize).max(0) as usize;
+                let top = (((-lo[2] - south) * 2.).floor() as isize).min(height as isize - 1);
                 if right < left as isize || top < bottom as isize {
                     continue;
                 }
@@ -76,7 +77,7 @@ impl Outcome {
                             continue;
                         }
                         let x = b[0] + col as f64 * 0.5;
-                        let y = b[1] + row as f64 * 0.5;
+                        let y = south + row as f64 * 0.5;
                         if triangle_box(p, [x, floor + 0.05, -y - 0.5], [x + 0.5, floor + 1.5, -y])
                         {
                             mask[cell] = true;

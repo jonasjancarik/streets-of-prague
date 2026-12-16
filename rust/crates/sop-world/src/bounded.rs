@@ -753,6 +753,8 @@ impl World {
             }
         }
         // Rasterize source rings with holes using even-odd scan lines, like Grid in geo.ts.
+        let geo = crate::raster::Geo::from_bounds(bounds);
+        let south = if outlines.is_some() {geo.south_edge(height)} else {bounds[1]};
         let mut landmark_cut_work=0usize;
         for (p,owner) in polys {
             let cut=owner.map_or(0,|(tile,row)|world.landmarks.partial_solid_work(tile,row));
@@ -764,10 +766,10 @@ impl World {
                     y1 = y1.max(y);
                 }
             }
-            let row0 = (((y0 - bounds[1]) * 2.).floor() as isize).max(0) as usize;
-            let row1 = (((y1 - bounds[1]) * 2.).ceil() as usize).min(height);
+            let row0 = (((y0 - south) * 2.).floor() as isize).max(0) as usize;
+            let row1 = (((y1 - south) * 2.).ceil() as usize).min(height);
             for row in row0..row1 {
-                let y = bounds[1] + (row as f64 + 0.5) / 2.;
+                let y = south + (row as f64 + 0.5) / 2.;
                 let mut xs = Vec::new();
                 for ring in p {
                     if ring.len() < 3 {
@@ -807,10 +809,6 @@ impl World {
             ]);
             let held = scope.held()?;
             let available = scope.limit.checked_sub(held).context("detail grid worker credit")?;
-            let geo = crate::raster::Geo {
-                size: [bounds[2] - bounds[0], bounds[3] - bounds[1]],
-                origin: [-bounds[0], -bounds[1]],
-            };
             let passages = if let Some(p) = world.passages.prepared.as_ref() {
                 ensure!(p.r#box == bounds && world.tiles.len() == 1, "passage raster owner/frame");
                 p.raw_passages.as_slice()
@@ -875,10 +873,7 @@ impl World {
                         let t = n as f64 / steps as f64;
                         let x = a[0] + (b[0] - a[0]) * t;
                         let y = a[1] + (b[1] - a[1]) * t;
-                        let col = ((x - bounds[0]) * 2.).floor() as isize;
-                        let row = ((y - bounds[1]) * 2.).floor() as isize;
-                        if col >= 0 && row >= 0 && col < width as isize && row < height as isize {
-                            let cell=row as usize * width + col as usize;
+                        if let Some(cell) = world.base_index(x,y) {
                             if sections>0 && world.cells[cell]==0{
                                 world.fence_only[cell/64]|=1<<(cell%64);
                             }else if sections==0 && !world.fence_only.is_empty(){
@@ -1667,8 +1662,10 @@ impl World {
                 Ok(())
             })?;
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
+            let geo = crate::raster::Geo::from_bounds(self.bounds);
             crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
-                [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.]
+                if self.source_ground { geo.south_pixel(self.height,x,y) }
+                else { [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.] }
             })?;
             physics::append(&mut self.mesh, walls.faces, capture.is_some(),render_profile)?;
             physics::append(&mut self.mesh, parapets, capture.is_some(),render_profile)?;
@@ -1698,17 +1695,27 @@ impl World {
     pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
     pub fn blocked(&self,x:f64,y:f64)->bool{self.blocked_with_base(x,y,None)}
     pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
+    fn base_index(&self,x:f64,y:f64)->Option<usize>{
+        if self.source_ground {
+            return crate::raster::Geo::from_bounds(self.bounds).south_index(self.width,self.height,x,y);
+        }
+        let col=((x-self.bounds[0])*2.).floor();
+        let row=((y-self.bounds[1])*2.).floor();
+        (col>=0. && row>=0. && col<self.width as f64 && row<self.height as f64)
+            .then(||row as usize*self.width+col as usize)
+    }
     fn base_blocked(&self, x: f64, y: f64) -> bool {
         if !self.pristine_base_blocked(x,y){return false;}
         if !self.fence_only.is_empty() && x>=self.bounds[0] && y>=self.bounds[1] && x<self.bounds[2] && y<self.bounds[3]{
-            let col=((x-self.bounds[0])*2.) as usize;
-            let row=((y-self.bounds[1])*2.) as usize;
-            let index=row*self.width+col;
+            let Some(index)=self.base_index(x,y) else{return true;};
+            let col=index%self.width;
+            let row=index/self.width;
             if self.fence_raster_at(index)
                 && let Some(state)=self.fence_sections.get() && state.count()>0
             {
                 let cx=self.bounds[0]+(col as f64+0.5)*0.5;
-                let cy=self.bounds[1]+(row as f64+0.5)*0.5;
+                let south=if self.source_ground {crate::raster::Geo::from_bounds(self.bounds).south_edge(self.height)}else{self.bounds[1]};
+                let cy=south+(row as f64+0.5)*0.5;
                 // The old point stroke can mark a corner up to sqrt(2)/4 m
                 // from the centre. Leave unrelated cells bit-for-bit intact.
                 if state.sections().iter().enumerate().any(|(i,s)|state.fall(i).is_some() && s.blocks(cx,cy,0.354,-1.)){
@@ -1729,9 +1736,7 @@ impl World {
         {
             return true;
         }
-        let col = ((x - self.bounds[0]) * 2.) as usize;
-        let row = ((y - self.bounds[1]) * 2.) as usize;
-        row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
+        self.base_index(x,y).is_none_or(|i|self.cells[i]!=0)
     }
     pub(crate) fn sign_base_grid(&self)->(&[u8],usize,usize){(&self.cells,self.width,self.height)}
     pub fn traffic_sign_revision(&self)->u64{self.traffic_signs.get().map_or(0,|s|s.occupancy.revision())}
@@ -1759,10 +1764,7 @@ impl World {
     }
     fn fence_raster_only(&self,x:f64,y:f64)->bool{
         if self.fence_only.is_empty() || !(x>=self.bounds[0]&&y>=self.bounds[1]&&x<self.bounds[2]&&y<self.bounds[3]){return false;}
-        let col=((x-self.bounds[0])*2.) as usize;
-        let row=((y-self.bounds[1])*2.) as usize;
-        let index=row*self.width+col;
-        self.fence_raster_at(index)
+        self.base_index(x,y).is_some_and(|index|self.fence_raster_at(index))
     }
     fn fence_raster_at(&self, index: usize) -> bool {
         // Step edges stamp 255 AFTER the legacy panel stroke (1). Even
