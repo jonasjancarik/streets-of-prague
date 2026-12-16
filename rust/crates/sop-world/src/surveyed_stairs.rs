@@ -1,5 +1,7 @@
 //! Source map/stairs.ts surveyedStairGeometry, prepared once per loaded tile.
 //! The native caller supplies its actual ground heights; no terrain is flattened.
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) mod mapped;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::mem::size_of;

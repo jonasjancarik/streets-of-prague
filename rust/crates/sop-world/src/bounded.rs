@@ -577,6 +577,15 @@ impl World {
                 |x, y| Ok(world.ground(x, y)),
             )?
         };
+        // Source stairGeometry draws inferred flights over the continuous
+        // walk surface. Only the surveyed faces above cut the R1 support.
+        #[cfg(not(target_arch="wasm32"))]
+        let mapped=if source_ground&&!perimeter{
+            crate::surveyed_stairs::mapped::prepare(&world,&stairs,source_cancel)?
+        }else{crate::surveyed_stairs::Prepared::default()};
+        let stair_bytes=stairs.retained_bytes();
+        #[cfg(not(target_arch="wasm32"))]
+        let stair_bytes=stair_bytes+mapped.retained_bytes();
         let mut stair_ground = if source_ground { None } else { Some(crate::stair_ground::Mask::prepare(&stairs)?) };
         let mut cut_index = if !perimeter && world.tin.is_none() {
             let t = &world.tiles[0].metadata;
@@ -599,7 +608,7 @@ impl World {
                 if !budget.actual_phases{ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");}
                 let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
                 let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
-                let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
+                let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stair_bytes,other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
                 if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
                 let physical_work=if world.render_spacing.is_some(){
                     let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
@@ -634,11 +643,11 @@ impl World {
         let stage_raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
         macro_rules! stage_scope {($other:expr)=>{{
             let budget=pavement_budget.as_ref().context("Source stage requires actual worker loan")?.as_ref().map_err(|e|anyhow::anyhow!("Source stage worker: {e:?}"))?;
-            physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr:stage_raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:crate::streaming::checked_bytes($other)?,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes),limit:budget.phase_limit}
+            physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr:stage_raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stair_bytes,other_meshes:crate::streaming::checked_bytes($other)?,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes),limit:budget.phase_limit}
         }}}
         // These actual siblings remain alive during all pavement topology phases.
         // Historical recipes already cover them in the fixed capture floor.
-        let actual_pavement_siblings=if pavement_budget.as_ref().is_some_and(|b|b.as_ref().is_ok_and(|b|b.actual_phases)){crate::streaming::checked_bytes([stage_raw_ipr,buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs.retained_bytes(),captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes)])?}else{0};
+        let actual_pavement_siblings=if pavement_budget.as_ref().is_some_and(|b|b.as_ref().is_ok_and(|b|b.actual_phases)){crate::streaming::checked_bytes([stage_raw_ipr,buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stair_bytes,captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes)])?}else{0};
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -968,7 +977,7 @@ impl World {
         drop(stair_ground);
         // Barrier/step-wall appends may have grown the building sibling since
         // area preparation. Requote its actual current capacity before laying.
-        let actual_pavement_siblings=if pavement_budget.as_ref().is_some_and(|b|b.as_ref().is_ok_and(|b|b.actual_phases)){crate::streaming::checked_bytes([stage_raw_ipr,buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs.retained_bytes(),captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes)])?}else{0};
+        let actual_pavement_siblings=if pavement_budget.as_ref().is_some_and(|b|b.as_ref().is_ok_and(|b|b.actual_phases)){crate::streaming::checked_bytes([stage_raw_ipr,buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stair_bytes,captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes)])?}else{0};
         if !perimeter {
             let live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
             let mut areas=std::mem::take(&mut paved_areas);let mut receipt=world.paved.unwrap_or_default();
@@ -1138,9 +1147,14 @@ impl World {
             // sampler. Keep the same real native sampler used by gameplay; the
             // appearance of stairs does not flatten or replace collision height.
             for (arrays, color) in [
+                #[cfg(not(target_arch="wasm32"))]
+                (&mapped.body, [0xac, 0xa5, 0x96]),
                 (&stairs.body, [0xac, 0xa5, 0x96]),
+                #[cfg(not(target_arch="wasm32"))]
+                (&mapped.edges, [0xbd, 0xb6, 0xa8]),
                 (&stairs.edges, [0xbd, 0xb6, 0xa8]),
             ] {
+                if arrays.index.is_empty(){continue;}
                 let mut mesh = arrays.mesh(color)?;
                 crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundTread)?;
                 world.surface_triangles += mesh.vertices.len() / 3;

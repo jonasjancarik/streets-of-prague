@@ -355,3 +355,35 @@ fn actual_praha_shed_same_source_render_solid_and_base_footprint()->Result<()>{
  for point in [[-5171.129599503495,1331.989299800059],[-5178.369012393866,1328.5847585677145]]{assert_eq!(p.world.cell_at(point[0],point[1],0,p.world.capture_height(point[0],point[1])),0,"actual public shed approach remains clear");}
  let row=&p.world.tiles[0].metadata.sheds[0];assert_ne!(p.world.cell_at(row[0],row[1],0,p.world.capture_height(row[0],row[1])),0,"Source shed footprint must stay solid");let chunks=p.chunks.iter().filter(|c|c.role==crate::render_roles::Role::GardenShed).collect::<Vec<_>>();assert_eq!(chunks.iter().map(|c|c.indices.len()/3).sum::<usize>(),14);for c in &chunks{assert!(c.double_sided);assert_eq!(c.material,crate::MaterialFamily::FlatLit);assert!(c.vertices.iter().all(|v|v.position.iter().chain(v.normal.iter()).chain(v.color.iter()).all(|v|v.is_finite())));}let gpu=chunks.iter().map(|c|c.bytes()).sum::<usize>();let largest=chunks.iter().map(|c|c.bytes()).max().context("shed chunk absent")?;eprintln!("actual shed48_57 stats={stats:?}, indexed_gpu={gpu}, current_candidate_queue={}",2*gpu+largest);Ok(())
 }
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+#[ignore="actual Prague mapped stairs, surveyed overlap and independent R1"]
+fn actual_mapped_stairs_and_surveyed_coverage()->Result<()>{
+ let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap()));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+ let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+ let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+ let mut total=0;
+ // TypeScript stairGeometry on the actual TINs, groundStairs/notSurveyed
+ // and onPolygons. Include an empty tile and a surveyed-only tile.
+ for (i,j,expected) in [(48,61,2166136261),(49,62,2166136261),(51,57,430712051),(50,62,3016151516),(57,57,3365937181),(54,62,3887037086)]{
+ let id=crate::streaming::TileId(i,j);
+ let tile=ready(TileBytes::fetch(&files,&index,id))?.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+ .build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?;
+ let phys=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e:?}"))?.as_ref().unwrap();
+ let world=&tile.world;
+ let m=&world.tiles[0].metadata;
+ let surveyed=crate::surveyed_stairs::prepare(&m.flights,index.reference(),|x,y|Ok(world.capture_base_on(x,y,None)))?;
+ let mapped=crate::surveyed_stairs::mapped::prepare(world,&surveyed,None)?;
+ let drawn=tile.chunks.iter().filter(|c|c.material==crate::MaterialFamily::GraniteTread).map(|c|c.indices.len()).sum::<usize>();
+ eprintln!("{id:?} mapped={} surveyed={} drawn={drawn}",mapped.body.index.len(),surveyed.body.index.len());
+ assert_eq!(drawn,surveyed.body.index.len()+mapped.body.index.len());
+ assert_eq!(crate::surveyed_stairs::mapped::tests::fingerprint(&mapped),expected,"{id:?}");
+ assert_eq!(phys.layers().iter().any(|l|l.kind()==Kind::SurveyedStair),!surveyed.body.index.is_empty());
+ assert_eq!(mapped.body.index.len(),mapped.edges.index.len()*4);
+ total+=mapped.edges.index.len()/6;
+ }
+ assert_eq!(total,74);
+ Ok(())
+}

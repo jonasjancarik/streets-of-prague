@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R713 Draw mapped walking stairs alongside surveyed flights (16 Dec 2026)
+
+Native ground now builds eligible walk graph steps with Source wall clearance, survey exclusion, landing trims, granite tread coordinates and raised noses. The inferred picture sits over continuous physical support as in stairs.ts. Surveyed R1 capture and its cuts are unchanged. Both pictures share the stair preparation envelope.
+
+All 12 synthetic Source array cases matched. Six actual captured Prague tiles matched TypeScript array fingerprints, including 74 new steps on 51_57, 50_62, 57_57 and 54_62 and two negative controls. First test compared unique vertices with expanded indices on 49_62 (327 vs 489). Corrected to drawn indices, 489 vs 489. Five focused tests and strict native and Web passed. Eye, overhead and live traversal remain open.
+
 ## R712 Drape Prague funicular beds after the tram rails (16 Dec 2026)
 
 Native ground now follows ground.ts for the three-metre funicular concrete strips, with internal end overlap, bounded terrain drape, laid material and separate draw counts. The extra uniform is charged. No service, collision or boarding changes.

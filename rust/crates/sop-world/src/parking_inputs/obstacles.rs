@@ -16,7 +16,7 @@ fn endpoints(e: &RawStreetEdge) -> (&str, &str) {
         (&e.v, &e.u)
     }
 }
-fn near_ring(p: [f64; 2], tread: &[f64]) -> bool {
+pub(crate) fn near_ring(p: [f64; 2], tread: &[f64]) -> bool {
     let n = tread.len().saturating_sub(1) / 2;
     if n < 3 {
         return false;
