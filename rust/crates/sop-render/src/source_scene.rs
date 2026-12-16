@@ -738,12 +738,15 @@ impl Renderer {
         }
         if let Some(map)=&self.minimap{stats.minimap_draws+=map.draw(&mut pass,output.format.format());}
         if let Some(hud)=&self.hud {stats.hud_draws+=hud.draw_controls_behind_dialogue(&mut pass,&source.hud[index]);}
+        let poster=self.start_poster.as_ref().and_then(|b|b.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
+        stats.hud_draws+=u64::from(poster.is_some());
         let mission=self.mission_portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
         let portraits=self.portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
         if let Some(hud)=&self.hud{pass.set_pipeline(&source.hud[index]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.state.foreground_end(hud.count),0..1);stats.hud_draws+=1;}
         drop(pass);
         self.queue.submit([encoder.finish()]);
         if let(Some(p),Some(drawn))=(&self.mission_portraits,mission){p.submitted(drawn);}
+        if let(Some(b),Some(drawn))=(&self.start_poster,poster){b.submitted(drawn);}
         if let(Some(p),Some(drawn))=(&self.portraits,portraits){p.submitted(drawn);}
         Ok(stats)
     }
@@ -2741,6 +2744,7 @@ impl Renderer {
 
         let mut portraits_drawn = None;
         let mut mission_portraits_drawn=None;
+        let mut poster_drawn=None;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("source grade one OETF then display HUD"),
@@ -2778,6 +2782,10 @@ impl Renderer {
             }
             if packet.overlays.hud() && let Some(hud)=&self.hud {
                 stats.hud_draws+=hud.draw_controls_behind_dialogue(&mut pass,&source.hud[index]);
+            }
+            if packet.overlays.hud() && let Some(bank)=&self.start_poster {
+                poster_drawn=bank.draw(&mut pass,output.format.format(),crate::portraits::Output::Source);
+                stats.hud_draws+=u64::from(poster_drawn.is_some());
             }
             if packet.overlays.hud()&&let Some(pictures)=&self.mission_portraits{
                 mission_portraits_drawn=pictures.draw(&mut pass,output.format.format(),crate::portraits::Output::Source);
@@ -2826,6 +2834,7 @@ impl Renderer {
         #[cfg(target_arch="wasm32")]
         let _=submission;
         if let(Some(pictures),Some(drawn))=(&self.mission_portraits,mission_portraits_drawn){pictures.submitted(drawn);}
+        if let(Some(bank),Some(drawn))=(&self.start_poster,poster_drawn){bank.submitted(drawn);}
         if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
             portraits.submitted(drawn);
         }

@@ -1,0 +1,210 @@
+use super::*;
+
+#[test]
+#[ignore = "requires Windows DX12 and the authored launch pictures"]
+fn dx12_start_poster_upload_display_and_release() {
+    use crate::test_device::{dx12, ready};
+    use sop_world::streaming::{Budget, Cache};
+    use std::time::Duration;
+    let mut r = dx12();
+    let cache = Cache::<()>::new(Budget {
+        tiles: 1,
+        jobs: 1,
+        cpu_bytes: 96 << 20,
+        gpu_bytes: 64 << 20,
+    })
+    .unwrap();
+    let worker = cache.reserve_temporary_cpu(WORKER_BYTES).unwrap();
+    let pick = Pick {
+        sky: 0,
+        faces: [0, 6, 9],
+    };
+    let root = std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap());
+    let files = pick
+        .files()
+        .map(|(p, _)| std::fs::read(root.join(p)).unwrap());
+    let sheet = pick.decode(&files).unwrap();
+    drop(files);
+    let errors = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    r.install_start_poster(
+        sheet,
+        worker,
+        cache.reserve_temporary_cpu(CPU_BYTES).unwrap(),
+        cache.reserve_temporary_gpu(GPU_BYTES).unwrap(),
+    )
+    .unwrap();
+    let wait = |r: &crate::Renderer| {
+        r.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(30)),
+            })
+            .unwrap();
+    };
+    for _ in 0..20 {
+        r.update_start_poster(None);
+        wait(&r);
+        if r.start_poster.as_ref().unwrap().source.is_none() {
+            break;
+        }
+    }
+    assert_eq!(cache.counts().cpu_bytes, CPU_BYTES);
+    assert_eq!(
+        r.start_poster_status().unwrap().upload_bytes,
+        4 * (2560 * 1440 + 520 * 904 + 559 * 972 + 567 * 986)
+    );
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut previous = None;
+    for (name, width, height, light, weather, season) in [
+        ("day", 1280, 720, Light::Midday, Kind::Clear, Name::Summer),
+        ("rain", 960, 640, Light::Night, Kind::Rain, Name::Autumn),
+        ("snow", 512, 896, Light::Morning, Kind::Snow, Name::Winter),
+    ] {
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        r.update_start_poster(Some(Picture {
+            extent: [width, height],
+            light,
+            weather,
+            season,
+            seconds: 4.,
+        }));
+        let texture = r.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(width * height * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut cmd = r.device.create_command_encoder(&Default::default());
+        let bank = r.start_poster.as_ref().unwrap();
+        let drawn = {
+            let mut pass = cmd.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            bank.draw(&mut pass, format, Output::Source).unwrap()
+        };
+        cmd.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * width),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        r.queue.submit([cmd.finish()]);
+        bank.submitted(drawn);
+        buffer.map_async(wgpu::MapMode::Read, .., |v| v.unwrap());
+        wait(&r);
+        let pixels = buffer.slice(..).get_mapped_range().unwrap();
+        assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(pixels.chunks_exact(4).any(|p| p[0] > 165 && p[1] < 50));
+        assert_ne!(previous, Some(sha256(&pixels)));
+        previous = Some(sha256(&pixels));
+        if let Some(dir) = std::env::var_os("SOP_POSTER_OUTPUT") {
+            let path = std::path::PathBuf::from(dir).join(format!("{name}.webp"));
+            let file = std::fs::File::create_new(path).unwrap();
+            image::codecs::webp::WebPEncoder::new_lossless(file)
+                .encode(&pixels, width, height, image::ExtendedColorType::Rgba8)
+                .unwrap();
+        }
+    }
+    assert_eq!(r.start_poster_status().unwrap().drawn_source, 3);
+    r.update_start_poster(None);
+    assert_eq!(r.start_poster_status().unwrap().quads, 0);
+    r.release_start_poster();
+    wait(&r);
+    if let Some(e) = ready(errors.pop()) {
+        panic!("{e}");
+    }
+    assert_eq!((cache.counts().cpu_bytes, cache.counts().gpu_bytes), (0, 0));
+}
+
+#[test]
+fn cast_with_source_exclusion_and_responsive_poster() {
+    // Remove hacker first, then reject journalist after splice.
+    let mut draws = [3, 14, 16, 0, 0].into_iter();
+    let pick = Pick::draw(|_| draws.next().unwrap());
+    assert_eq!(pick.faces, [14, 0, 1]);
+    assert!(draws.next().is_none());
+    for sky in 0..4 {
+        for (extent, n) in [
+            ([1920, 1080], 3),
+            ([960, 640], 2),
+            ([960, 480], 2),
+            ([400, 900], 1),
+        ] {
+            let p = Pick { sky, ..pick };
+            let rows = p.rows(Picture {
+                extent,
+                light: Light::Evening,
+                weather: Kind::Storm,
+                season: Name::Winter,
+                seconds: 0.,
+            });
+            assert_eq!(rows.iter().filter(|r| r.mode == 1).count(), n);
+            assert!(rows[0].uv.iter().all(|v| v.is_finite()));
+            assert!(rows[0].uv[1] >= -1e-6);
+            if let Some((top, left)) = SKIES[sky].mark {
+                let [u, v, s, t] = rows[0].uv;
+                assert!(((left - u) / (s - u) - 0.4916).abs() < 1e-5);
+                assert!(((top - v) / (t - v) - 0.07).abs() < 1e-5);
+            }
+        }
+    }
+}
+
+#[test]
+fn launch_shader_is_valid() {
+    use wgpu::naga::{
+        front::wgsl,
+        valid::{Capabilities, ValidationFlags, Validator},
+    };
+    let module = wgsl::parse_str(SHADER).unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+    Validator::new(ValidationFlags::all(), Capabilities::empty())
+        .validate(&module)
+        .unwrap();
+}
+
+#[test]
+#[ignore = "requires authored public skylines and portraits"]
+fn actual_source_poster_assets() {
+    let root = std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap());
+    for a in SKIES.into_iter().chain(CAST) {
+        let bytes = std::fs::read(root.join(a.path)).unwrap();
+        assert_eq!(bytes.len(), a.length);
+        assert_eq!(sha256(&bytes), a.sha);
+        let level =
+            crate::portraits::decode_picture(&bytes, a.size, a.length, a.size.0 != 2560).unwrap();
+        assert_eq!(
+            level.pixels.len(),
+            a.size.0 as usize * a.size.1 as usize * 4
+        );
+    }
+}

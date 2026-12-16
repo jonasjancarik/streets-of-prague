@@ -58,7 +58,7 @@ fn texture(
         view_formats: &[],
     })
 }
-fn write(
+pub(crate) fn write(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     level: u32,
@@ -99,6 +99,9 @@ impl Gpu {
         Self::new_bank(device,format,crate::mission_portraits::SKY_EXTENT,crate::mission_portraits::PORTRAIT_EXTENT,crate::mission_portraits::GPU_BYTES)
     }
     fn new_bank(device:&wgpu::Device,format:wgpu::TextureFormat,first:(u32,u32),second:(u32,u32),invoice:u64)->Result<Self>{
+        Self::with_shader(device,format,first,second,invoice,WGSL)
+    }
+    pub(crate) fn with_shader(device:&wgpu::Device,format:wgpu::TextureFormat,first:(u32,u32),second:(u32,u32),invoice:u64,shader:&'static str)->Result<Self>{
         ensure!(
             device.limits().max_texture_dimension_2d >= first.0.max(first.1).max(second.0).max(second.1),
             "portrait atlas needs {ATLAS} texture dimension"
@@ -170,7 +173,7 @@ impl Gpu {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Source picker portraits"),
-            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Source picker portraits"),
@@ -340,6 +343,21 @@ impl Gpu {
         self.count=rows.len() as u32;self.rebuilds+=1;let bytes=std::mem::size_of_val(rows) as u64;self.upload_bytes+=bytes;Ok(bytes)
     }
     pub(crate) fn hide(&mut self){self.count=0;}
+    pub(crate) fn poster_rows(&mut self, queue: &wgpu::Queue, rows: &[Instance; 5]) {
+        self.staging.clear();
+        self.staging.extend_from_slice(rows);
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(rows));
+        self.upload_bytes += std::mem::size_of_val(rows) as u64;
+        self.rebuilds += 1;
+        self.show();
+    }
+    pub(crate) fn poster_texture(&self, sky: bool) -> &wgpu::Texture {
+        if sky { &self.atlas } else { &self.large }
+    }
+    pub(crate) fn note_poster_upload(&mut self, bytes: usize) {
+        self.uploads += 1;
+        self.upload_bytes += bytes as u64;
+    }
     pub(crate) fn show(&mut self){self.count=self.staging.len() as u32;}
     pub(crate) fn cpu_bytes(&self)->usize {std::mem::size_of::<Self>()+self.quads.capacity()*std::mem::size_of::<Quad>()+self.staging.capacity()*std::mem::size_of::<Instance>()+self.pipelines.capacity()*std::mem::size_of::<(wgpu::TextureFormat,wgpu::RenderPipeline)>()}
     pub fn visible(&self) -> bool {
@@ -408,7 +426,12 @@ impl Gpu {
             u64::from(t.width()) * u64::from(t.height()) * 4
         };
         let total = bytes(&self.atlas) + bytes(&self.large);
-        debug_assert_eq!(total + self.instances.size(), if self.mission_bank(){crate::mission_portraits::GPU_BYTES}else{GPU_BYTES});
+        let expected = match ((self.atlas.width(), self.atlas.height()), (self.large.width(), self.large.height())) {
+            ((2560, 1440), (1800, 1000)) => crate::start_poster::RESIDENT as u64,
+            _ if self.mission_bank() => crate::mission_portraits::GPU_BYTES,
+            _ => GPU_BYTES,
+        };
+        debug_assert_eq!(total + self.instances.size(), expected);
         total
     }
 }

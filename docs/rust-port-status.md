@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R777 Draw the authored launch skyline, illustrated cast and saved weather (16 Dec 2026)
+
+Source portraits.ts and startscreen.ts now drive a native menu poster. Independent launch entropy, four skylines with mark framing, 22 cast members and the lookalike exclusion. Continue reads validated clock, weather and season leaves. New Game uses its selected look. No gameplay clock or RNG changes. Paid off-thread decode, 2 MiB maximum outstanding texture stripe, 21,953,792 B resident GPU, fenced retirement and reduced motion. Fixed the picker-only debug invoice caught by the first real device test. DX12 readbacks at 1280×720 day, 960×640 rainy night and 512×896 snow showed 3/2/1 portraits and both ledgers returned to zero. All 26 WebPs checked. 86 shared, 24 native and four render tests passed, both strict targets clean. Final composite with the menu, cold loading page, device recovery, layout transitions and Source typography remain open.
+
 ## R776 Connect launch Graphics to accepted native presets (16 Dec 2026)
 
 Source startscreen.ts offers graphics for both Continue and New Game. Replace the dash on the full native path with the shared seven Source choices, bilingual Auto level and staged arrow selection. Enter applies and Escape cancels before publication. Use the existing manual retained frame or Auto worker, GPU and page checks and write-on-acceptance. Only a held unconstructed start can update future population factors without a live owner. Retain the constructor room and block launch during publication. The first test incorrectly expected Left to wrap at Auto. Verified bounded arrow selection, skipped intermediate choices, refusal and cancellation in 85 shared and 15 native focused tests. Strict native and shared wasm passed. Real cold preset changes and rollback pending.

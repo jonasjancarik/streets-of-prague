@@ -46,6 +46,7 @@ pub mod navigation_map;
 pub mod navigation_route;
 pub mod portraits;
 pub mod mission_portraits;
+pub mod start_poster;
 mod mission_portraits_gpu;
 pub use mission_portraits_gpu::CPU_BYTES as MISSION_PORTRAITS_CPU_BYTES;
 mod portraits_gpu;
@@ -214,6 +215,7 @@ pub struct Renderer {
     /// Source picker portraits, only while the native start screen holds.
     portraits: Option<portraits_gpu::Gpu>,
     mission_portraits: Option<Box<mission_portraits_gpu::Gpu>>,
+    start_poster: Option<Box<start_poster::Bank>>,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -652,6 +654,7 @@ impl Renderer {
             navigation_map: None,
             portraits: None,
             mission_portraits: None,
+            start_poster: None,
             navigation_route: None,
             navigation_indicators: None,
             profiling: false,
@@ -1772,6 +1775,7 @@ impl Renderer {
         let hud_start = profile.then(Instant::now);
         let mut portraits_drawn = None;
         let mut mission_portraits_drawn = None;
+        let mut poster_drawn = None;
         if self.hud.is_some()
             || self.minimap_status().is_some_and(|m| m.visible)
             || self.portraits.as_ref().is_some_and(portraits_gpu::Gpu::visible)
@@ -1800,6 +1804,10 @@ impl Renderer {
                 stats.hud_draws += hud.draw_controls_behind_dialogue(&mut pass,&hud.pipeline);
             }
             // Picker poster under the text panel, which stays on top.
+            if let Some(bank) = &self.start_poster {
+                poster_drawn = bank.draw(&mut pass,self.format,portraits::Output::Hud);
+                stats.hud_draws += u64::from(poster_drawn.is_some());
+            }
             if let Some(pictures)=&self.mission_portraits{
                 mission_portraits_drawn=pictures.draw(&mut pass,self.format,portraits::Output::Hud);
                 stats.hud_draws+=u64::from(mission_portraits_drawn.is_some());
@@ -1832,6 +1840,7 @@ impl Renderer {
         let submit_start = profile.then(Instant::now);
         self.queue.submit([commands]);
         if let (Some(pictures),Some(drawn))=(&self.mission_portraits,mission_portraits_drawn){pictures.submitted(drawn);}
+        if let (Some(bank),Some(drawn))=(&self.start_poster,poster_drawn){bank.submitted(drawn);}
         if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
             portraits.submitted(drawn);
         }

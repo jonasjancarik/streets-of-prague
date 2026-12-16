@@ -26,9 +26,11 @@ pub(super) fn read_card(root: &std::path::Path, area: &str) -> Saved {
     };
     match persistence::read_save(&store, "auto", area) {
         Some(data) => {
+            let look = start::SavedLook::from_save(&data);
             let card = |lang| {
                 let s = saves::catalog::summary::Formatting::with_language(lang).describe(&data);
                 Card {
+                    look,
                     place: s.place,
                     info: s.facts,
                 }
@@ -194,6 +196,7 @@ impl App {
     /// Source: the View is kept for next time as the settings' Camera view is,
     /// and the sound toggle applies with the press, for either game.
     fn start_pressed(&mut self, choice: start::Choice) -> Result<()> {
+        self.release_start_poster();
         let view = choice
             .view
             .native_view()
@@ -217,6 +220,7 @@ impl App {
             // The clock stays where it is until the chosen game is live.
             self.game.paused = true;
             self.sync_start_quality();
+            self.start_poster_frame();
             self.character_frame();
             self.portraits_frame();
             // Source locationPicked: the held start follows the Place row.
@@ -455,6 +459,7 @@ impl App {
             "holds": self.start.holds(),
             "released": self.start.released,
             "phase": s.phase(),
+            "poster": self.gpu.as_ref().and_then(|gpu|gpu.renderer.start_poster_status()),
             "resuming": s.resuming(),
             "saved": match s.saved() {
                 Saved::Off => "off",

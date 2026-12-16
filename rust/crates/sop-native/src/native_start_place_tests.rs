@@ -6,7 +6,7 @@ fn held_start_map_commands_stay_on_actual_choosing_new_source_owner(){
     use sop_app::{mvp::Command,start::{Screen,Open,Saved,Card,Supports,Key,Item,Phase}};
     use sop_app::persistence::preferences::SourceView;
     let mut screen=Screen::default();
-    screen.open(Open{lang:Lang::Cs,now:[18,33],today:342.,place:Place::Link,view:SourceView::Third,sound:true,character:None,supports:Supports{time:true,season:true,weather:true,view:true,character:true,place:true}},Saved::Found(Box::new(std::array::from_fn(|_|Card{place:"Malá Strana".into(),info:"Source auto".into()}))));
+    screen.open(Open{lang:Lang::Cs,now:[18,33],today:342.,place:Place::Link,view:SourceView::Third,sound:true,character:None,supports:Supports{time:true,season:true,weather:true,view:true,character:true,place:true}},Saved::Found(Box::new(std::array::from_fn(|_|Card{look:None,place:"Malá Strana".into(),info:"Source auto".into()}))));
     let mut place=State::default();place.launch(Some(0),Some([-4191.7086831193865,2248.0276864637276]));place.set_map(Map::Open);
     let map:Command=serde_json::from_str(r#"{"op":"map","action":"zoom_in"}"#).unwrap();
     assert!(screen.resuming());assert!(!place.owns_map_command(&screen,true,true,true,true,&map),"Continue is still held by its save owner");

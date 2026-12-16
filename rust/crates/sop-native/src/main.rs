@@ -108,6 +108,7 @@ mod native_bus_restore;
 mod native_startup_stock;
 mod native_startup_stock_main;
 mod native_start_screen;
+mod native_start_poster;
 mod native_start_screen_main;
 mod native_live_new_game;
 mod native_live_new_game_main;
@@ -12429,6 +12430,9 @@ impl ApplicationHandler<Event> for App {
                     if let Err(error)=result{self.fail(event_loop,format!("mission Fire startup: {error:#}"));return;}
                 }
                 self.request_shared_bikes();
+                // Decode independently of device preparation while the
+                // bounded launch page is still visible.
+                if self.start.holds() { self.start_poster_frame(); }
                 if !self.options.mute {
                     self.audio_source = Some(clips.clone());
                     self.audio_pending = Some(clips);

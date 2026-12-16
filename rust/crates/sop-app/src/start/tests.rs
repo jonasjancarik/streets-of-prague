@@ -73,14 +73,40 @@ fn reports_do_not_cross_midnight_seasons_or_continue(){
 fn found() -> Saved {
     Saved::Found(Box::new([
         Card {
+            look: None,
             place: "Újezd".into(),
             info: "21:30 | 1,200 Kč | 2 h ago".into(),
         },
         Card {
+            look: None,
             place: "Újezd".into(),
             info: "21:30 | 1 200 Kč | před 2 h".into(),
         },
     ]))
+}
+#[test]
+fn poster_tracks_saved_time_fixed_weather_and_fresh_choices() {
+    use Time::*;
+    assert_eq!([4,5,10,11,16,17,20,21].map(part),
+        [Night,Morning,Morning,Midday,Midday,Evening,Evening,Night]);
+    let raw = r#"{"v":2,"area":"ujezd","at":1700000000000,"lat":50.08,"lon":14.407,"heading":90,"street":"Újezd","car":null,"money":250,"ticket":null,"health":100,"heat":0,"clock":162000,"weather":{"kind":"mist","fixed":false},"jobs":{"done":{},"failed":0,"earned":0},"rep":{},"opaque":"\ud800"}"#;
+    for (saved, expected) in [(raw.to_owned(), (Night, Kind::Cloudy, Season::Summer)),
+        (raw.replace("false", "true").replace("\"clock\"", "\"season\":24,\"clock\""), (Night, Kind::Mist, Season::Winter))]
+    {
+        let crate::persistence::Check::Ok(data) = crate::persistence::check(&saved,"ujezd") else { panic!() };
+        let Saved::Found(mut cards) = found() else { unreachable!() };
+        for card in &mut *cards { card.look = SavedLook::from_save(&data); }
+        let mut s = open(Saved::Found(cards), ALL);
+        assert_eq!(s.poster_look(), expected);
+        select(&mut s, Item::Fresh);
+        s.input(Key::Activate, TODAY);
+        assert_eq!(s.poster_look(), (Midday, Kind::Clear, Season::Summer));
+        select(&mut s, Item::Weather);
+        s.input(Key::Right, TODAY);
+        assert_eq!(s.poster_look().1, Kind::Cloudy);
+        s.input(Key::Back, TODAY);
+        assert_eq!(s.poster_look(), expected);
+    }
 }
 fn select(s: &mut Screen, item: Item) {
     for _ in 0..MAX_ITEMS {
@@ -134,6 +160,10 @@ fn saved_game_continues_and_new_game_brings_the_choices_back() {
     let rows = shown(&mut s);
     assert_eq!(rows[0], "Saved game");
     assert_eq!(rows[1], "Újezd");
+    let poster = s.portrait_rows(true);
+    assert_eq!(poster[0], "Streets of Prague");
+    assert_eq!(poster[3], "Újezd");
+    assert_eq!(poster[ITEM_ROW], " - Continue");
     assert!(rows.iter().any(|r| r == " - Continue"));
     assert!(rows.iter().any(|r| r == "   New game"));
     assert!(

@@ -149,6 +149,38 @@ pub enum PlaceAction {
 pub struct Card {
     pub place: String,
     pub info: String,
+    #[serde(skip)]
+    pub look: Option<SavedLook>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedLook {
+    time: Time,
+    weather: Kind,
+    season: Option<Season>,
+}
+
+fn part(hour: u8) -> Time {
+    match hour {
+        5..=10 => Time::Morning,
+        11..=16 => Time::Midday,
+        17..=20 => Time::Evening,
+        _ => Time::Night,
+    }
+}
+
+impl SavedLook {
+    /// main.ts savedLook. Read only the validated leaves, preserving opaque
+    /// save fields and never advancing the player's weather generator.
+    pub fn from_save(save: &crate::persistence::SaveData) -> Option<Self> {
+        let kind = Kind::parse(save.field_value(&["weather", "kind"]).ok()??.as_str()?)?;
+        let fixed = save.field_value(&["weather", "fixed"]).ok()??.as_bool()?;
+        let season = save.field_value(&["season"]).ok()?.and_then(|v| v.as_f64()).map(season_of_day);
+        Some(Self {
+            time: part(((save.clock() % 86400.) / 3600.) as u8),
+            weather: if fixed { kind } else { kind.automatic() },
+            season,
+        })
+    }
 }
 /// The Source `saved`/`lost` inputs: read once, before the button can start.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -330,6 +362,18 @@ impl Default for Screen {
     }
 }
 impl Screen {
+    /// Source startscreen.ts show(). Now uses the same Prague hour printed
+    /// in the menu. A resumed save without a date uses the selected day.
+    pub fn poster_look(&self) -> (Time, Kind, Season) {
+        let season = season_of_day(self.day);
+        if self.resuming && let Saved::Found(cards) = &self.saved
+            && let Some(look) = cards[0].look
+        {
+            return (look.time, look.weather, look.season.unwrap_or(season));
+        }
+        let time = if self.time == Time::Now { part(self.now[0]) } else { self.time };
+        (time, self.weather, season)
+    }
     /// Only the renderer can accept a preset. Never display an uncommitted
     /// choice as active, including after a resize or device loss.
     pub fn graphics_status(&mut self, choice: Preset, tier: Tier, pending: bool) {
@@ -962,8 +1006,12 @@ impl Screen {
             self.lines = lines;
             return &self.lines[..count];
         }
+        let title = poster && self.phase == Phase::Choosing;
+        if title {
+            push_hud(&mut lines[0], t("Streets of Prague"));
+        }
         if let Some(card) = self.card() {
-            for (line, text) in lines.iter_mut().zip(&card) {
+            for (line, text) in lines.iter_mut().skip(if title {2} else {0}).zip(&card) {
                 push_hud(line, text);
             }
         }
@@ -1244,6 +1292,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "View" => "Pohled",
         "Character" => "Postava",
         "Graphics" => "Grafika",
+        "Streets of Prague" => "Ulice Prahy",
         "PREPARING GRAPHICS - ESC CANCEL" => "PŘÍPRAVA GRAFIKY - ESC ZRUŠIT",
         "ENTER APPLY GRAPHICS - ESC CANCEL" => "ENTER POUŽÍT GRAFIKU - ESC ZRUŠIT",
         "GRAPHICS UNCHANGED - TRY AGAIN" => "GRAFIKA BEZE ZMĚNY - ZKUSTE TO ZNOVU",

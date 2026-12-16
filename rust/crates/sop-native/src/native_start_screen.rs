@@ -42,6 +42,7 @@ pub fn wanted(request: &str, l: Launch) -> Result<bool, &'static str> {
 }
 #[derive(Default)]
 pub struct Flow {
+    pub poster: crate::native_start_poster::State,
     pub screen: Screen,
     pub weather_requested: bool,
     /// The pressed choice, until the host has applied it.
