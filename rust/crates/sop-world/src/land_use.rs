@@ -11,6 +11,8 @@ pub const TUNNEL_DEPTH:u16=u16::MAX;
 #[cfg(not(target_arch="wasm32"))]
 mod shade;
 #[cfg(not(target_arch="wasm32"))]
+mod wood;
+#[cfg(not(target_arch="wasm32"))]
 mod wear;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -52,7 +54,7 @@ macro_rules! spec {
 }
 pub const BASE: Spec = spec!("base", 1, [146, 144, 140], 0);
 // Exact ground.ts LAND_USE/DTM/COVER and authored layer order. Already-qualified
-// cover_asphalt/paved layers remain in their own genuine producers.
+// Square setts and square asphalt use the separate clipped paved producer.
 pub const SPECS: &[Spec] = &[
     spec!("field", 12, [185, 178, 122], 0),
     spec!("yard", 9, [169, 166, 158], 0),
@@ -110,6 +112,11 @@ pub const SPECS: &[Spec] = &[
     spec!("pitch_green", 9, [77, 138, 94], 0),
     spec!("pitch_red", 9, [181, 88, 74], 0),
     spec!("pitch_turf", 7, [63, 138, 69], 4),
+    spec!("cover_asphalt",1,[110,113,116],0),
+    spec!("square",4,[215,211,203],0),
+    spec!("square_loose",11,[191,168,126],0),
+    #[cfg(not(target_arch="wasm32"))]
+    Spec{name:"wood_edge",pattern:255,rgb:[0;3],alpha:0.5,season:0},
     #[cfg(not(target_arch="wasm32"))]
     spec!("funicular", 9, [110, 106, 98], 0),
     #[cfg(not(target_arch="wasm32"))]
@@ -130,6 +137,8 @@ pub const SPECS: &[Spec] = &[
 // The concrete bed and wall contact shade follow the grooved rails.
 pub const EARLY_LAYERS:usize=SPECS.len()-8*cfg!(not(target_arch="wasm32")) as usize;
 #[cfg(not(target_arch="wasm32"))]
+pub const WOOD_EDGE:usize=EARLY_LAYERS-1;
+#[cfg(not(target_arch="wasm32"))]
 pub const FUNICULAR:usize=EARLY_LAYERS;
 #[cfg(not(target_arch="wasm32"))]
 pub const STREET_WEAR:usize=FUNICULAR+1;
@@ -139,8 +148,11 @@ pub const STATION:usize=EARLY_LAYERS+3*cfg!(not(target_arch="wasm32")) as usize;
 /// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
 pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
  let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
- let appended=EARLY_LAYERS-10;
- (0..pitch).chain(appended..EARLY_LAYERS).chain(pitch..appended).map(|i|(i,&SPECS[i]))
+ let cover=EARLY_LAYERS-3-usize::from(cfg!(not(target_arch="wasm32")));
+ let courts=cover-10;
+ let garden=SPECS.iter().position(|s|s.name=="garden").expect("Source garden layer");
+ (0..garden).chain([cover]).chain(garden..pitch).chain(cover+3..EARLY_LAYERS).chain(courts..cover)
+     .chain([pitch,cover+1,cover+2]).chain(pitch+1..courts).map(|i|(i,&SPECS[i]))
 }
 
 #[repr(C)]
@@ -286,61 +298,28 @@ fn bounds(p: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
     }
     b
 }
-// Asphalt is a separate paved pass. Only disjoint footprints commute with
-// translucent worn layers. Include holes and all components, and insist on
-// separation even after conversion to the renderer's position precision.
-fn check_cover_order(
-    areas: &BTreeMap<String, Vec<crate::bounded::Polygon>>,
-    meter: &mut Meter<'_>,
-) -> Result<()> {
-    let Some(cover) = areas.get("cover_asphalt").filter(|p| !p.is_empty()) else {
-        return Ok(());
-    };
-    let mut asphalt = None;
-    for key in ["worn_edge", "worn"] {
-        let Some(paths) = areas.get(key).filter(|p| !p.is_empty()) else {
-            continue;
-        };
-        let a = match asphalt {
-            Some(b) => b,
-            None => {
-                let b = cover_extent(cover, meter)?;
-                asphalt = Some(b);
-                b
-            }
-        };
-        let b = cover_extent(paths, meter)?;
-        ensure!(
-            (0..2).any(|i| a[i + 2] < b[i] || b[i + 2] < a[i]),
-            "land shared cover-asphalt/blend order unavailable"
-        );
-    }
-    Ok(())
-}
-
-fn cover_extent(polys: &[crate::bounded::Polygon], meter: &mut Meter<'_>) -> Result<[f32; 4]> {
-    let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-    for poly in polys {
-        ensure!(!(meter.cancel)(), "land preparation cancelled");
-        meter.work(1)?;
-        for ring in poly {
+// Validate every component before clipping. Ordering no longer depends
+// on disjoint extent boxes, including at a shared Float32 edge.
+fn validate_cover(areas:&BTreeMap<String,Vec<crate::bounded::Polygon>>,meter:&mut Meter<'_>)->Result<()> {
+    for key in ["cover_asphalt","worn_edge","worn"] {
+        let Some(polys)=areas.get(key).filter(|p|!p.is_empty()) else {continue};
+        let mut any=false;
+        for poly in polys {
+            ensure!(!(meter.cancel)(),"land preparation cancelled");
             meter.work(1)?;
-            for batch in ring.chunks(256) {
-                ensure!(!(meter.cancel)(), "land preparation cancelled");
-                meter.work(batch.len() as u64)?;
-                for point in batch {
-                    for i in 0..2 {
-                        let x = point[i] as f32;
-                        ensure!(x.is_finite(), "land cover coordinate");
-                        b[i] = b[i].min(x);
-                        b[i + 2] = b[i + 2].max(x);
-                    }
+            for ring in poly {
+                meter.work(1)?;
+                for batch in ring.chunks(256){
+                    ensure!(!(meter.cancel)(),"land preparation cancelled");
+                    meter.work(batch.len() as u64)?;
+                    ensure!(batch.iter().flatten().all(|&x|(x as f32).is_finite()),"land cover coordinate");
+                    any=true;
                 }
             }
         }
+        ensure!(any,"empty land cover");
     }
-    ensure!(b[0].is_finite(), "land empty cover extent");
-    Ok(b)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -348,7 +327,12 @@ mod cover_tests {
     use super::*;
 
     #[test]
-    fn only_proven_separation_commutes() {
+    fn overlapping_cover_is_ordered_before_translucent_paths() {
+        let order=source_layers().map(|(_,s)|s.name).collect::<Vec<_>>();
+        assert_eq!(order.len(),EARLY_LAYERS);
+        for sequence in [["cover_paving","cover_asphalt","garden"],["plot_lush","worn_edge","worn"],["pitch","square","square_loose"]] {
+            assert!(order.windows(3).any(|s|s==sequence));
+        }
         let run = |x: f64, cancelled, prior_work| {
             let square = |x| vec![vec![[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 1.0], [x, 1.0]]];
             let areas = BTreeMap::from([
@@ -362,13 +346,13 @@ mod cover_tests {
                 stats: Stats { prior_work, ..Default::default() },
                 cancel: &|| cancelled,
             };
-            check_cover_order(&areas, &mut meter)?;
+            validate_cover(&areas, &mut meter)?;
             Ok::<_, anyhow::Error>(meter.stats.work)
         };
         let work = run(4.0, false, 0).unwrap();
         assert_eq!(work, 24);
         for x in [2.5, 3.0, 3.0 + 1e-10] {
-            assert!(run(x, false, 0).unwrap_err().to_string().contains("blend order"));
+            assert_eq!(run(x,false,0).unwrap(),work);
         }
         assert!(run(f64::NAN, false, 0).is_err());
         assert!(run(4.0, true, 0).unwrap_err().to_string().contains("cancelled"));
@@ -479,7 +463,7 @@ pub fn prepare(
         + policies.capacity() * size_of::<crate::Visibility>()
         + indices.capacity() * size_of::<crate::bounded::paved::index::Index<'_>>();
     let tile = &world.tiles[0].metadata;
-    check_cover_order(&tile.areas, &mut meter)?;
+    validate_cover(&tile.areas, &mut meter)?;
     let mut prepared = Prepared {
         world: std::sync::Arc::downgrade(world),
         tile: TileId(tile.i, tile.j),
@@ -488,6 +472,7 @@ pub fn prepare(
         stats: Stats::default(),
     };
     for (layer, spec) in source_layers() {
+        if spec.pattern==255 {continue;}
         let polys = tile.areas.get(spec.name).map_or(&[][..], Vec::as_slice);
         if polys.is_empty() {
             continue;
@@ -599,17 +584,18 @@ pub fn prepare(
         meter.work(stats.work)?;
         meter.phase(stats.preparation_peak)?;
     }
-    prepared.parts.sort_unstable_by_key(|p|p.layer);
     drop(indices);
     drop(meshes);
     drop(policies);
     #[cfg(not(target_arch="wasm32"))]
     {
+        wood::prepare(world,&mut prepared,&mut meter)?;
         if world.source_ground{
             wear::prepare(world,&mut prepared,&mut meter)?;
         }
         shade::walls(world,&mut prepared,&mut meter)?;
     }
+    prepared.parts.sort_unstable_by_key(|p|p.layer);
     depth::prepare(world,&mut prepared,&mut meter)?;
     meter.stats.parts = prepared.parts.len();
     meter.stats.bytes = prepared.heap_bytes();

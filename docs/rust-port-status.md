@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R901 Restore ordered asphalt, slab and gravel squares and woodland skirts (17 Dec 2026)
+
+Integrated cover asphalt before translucent wear, court lines before squares and native draped woodland edges using surveyed forest and grass boundaries. Removed the overlap refusal and kept separate masked setts and parking. Native and wasm strict checks and native/world/render test compilation passed with test warnings. Recheck mixed cover, slopes, tile seams, ground hashes and memory under production streaming. No qualification.
+
 ## R900 Render terrace and quay walls with their slab finish and depth (17 Dec 2026)
 
 Surveyed step wall faces retain a separate role through clipping. Street depth uses the original face normal and 5 cm setback. The back is depth-only and the visible front uses the weathered slab layer with the actual ground mirror. Parapets and overhead opening fills remain separate. Verify walls near underpasses, wet quays, cutaway and shadows. Revisit historical render digests that include role identity.

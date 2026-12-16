@@ -11,6 +11,31 @@ pub(super) fn skirt(
     outer: bool,
     gutter: Option<(&[u8], usize)>,
 ) -> Result<()> {
+    let (width, peak) = if gutter.is_some() {
+        (-1.1, 0.9)
+    } else {
+        (1.8, 1.)
+    };
+    strip(mesh, ring, outer, width, peak, |index| {
+        let Some((bits, base)) = gutter else {
+            return Ok(true);
+        };
+        let edge = base + index;
+        Ok(bits
+            .get(edge / 8)
+            .context("gutter classification missing")?
+            & (1 << (edge % 8))
+            != 0)
+    })
+}
+pub(super) fn strip(
+    mesh: &mut g::Geometry,
+    ring: &[Point],
+    outer: bool,
+    width: f64,
+    peak: f64,
+    mut keep: impl FnMut(usize) -> Result<bool>,
+) -> Result<()> {
     let n = ring.len();
     ensure!(
         n >= 2
@@ -29,7 +54,6 @@ pub(super) fn skirt(
         })
         .sum::<f64>()
         > 0.;
-    let width = if gutter.is_some() { -1.1 } else { 1.8 };
     let d = if outer == ccw { width } else { -width };
     let base = mesh.positions.len();
     let alpha = mesh.extra.as_mut().context("wall shade alpha")?;
@@ -39,17 +63,9 @@ pub(super) fn skirt(
         let q = sop_core::network::offset_point(&[ring[i], p, ring[(i + 2) % n]], 1, d);
         mesh.positions
             .extend([[p[0], 0., -p[1]], [q[0], 0., -q[1]]]);
-        alpha.extend([if gutter.is_some() { 0.9 } else { 1. }, 0.]);
-        if let Some((bits, base)) = gutter {
-            let edge = base + (i + 1) % n;
-            if bits
-                .get(edge / 8)
-                .context("gutter classification missing")?
-                & (1 << (edge % 8))
-                == 0
-            {
-                continue;
-            }
+        alpha.extend([peak, 0.]);
+        if !keep((i + 1) % n)? {
+            continue;
         }
         let a = base + i * 2;
         let b = base + (i + 1) % n * 2;

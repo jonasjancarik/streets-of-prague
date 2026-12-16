@@ -86,7 +86,7 @@ pub struct TileSurfaces {
     pub section_fences:bool,
     pub roof_clutter:Option<bool>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
-    pub markings_requested:bool,
+    pub land_use_request:crate::land_use::Request,
     pub landmarks:crate::landmarks::Outcome,
     pub shelter_rows:Vec<u32>,
     pub osm_excluded_rows:Vec<u32>,
@@ -355,7 +355,7 @@ impl World {
     ) -> Result<Self> {
         let captured = capture.is_some();
         let source_ground=captured||ground_cancel.is_some();
-        let markings_requested=surfaces.markings_requested;let marking_sources=surfaces.marking_sources;
+        let markings_requested=surfaces.land_use_request==crate::land_use::Request::Requested;let marking_sources=surfaces.marking_sources;
         let source_cancel=ground_cancel.or_else(||capture.as_deref().and_then(crate::physics_source::Collector::cancellation));
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
@@ -494,7 +494,7 @@ impl World {
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
-            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
+            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:surfaces.land_use_request,mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
             placement: Vec::new(),
             crossing_rail_bytes: 0,

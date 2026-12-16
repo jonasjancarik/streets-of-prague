@@ -109,19 +109,19 @@ impl Parent {
         Ok(remaining_work(Some(render)).min(remaining))
     }
 }
-fn source_count<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<usize>{
+fn source_count<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,ordered:bool,work:&mut u64)->Result<usize>{
     let mut count=0usize;
     for tile in tiles{for &name in AREAS{
         *work=work.checked_add(8).context("paved roster work overflow")?;
         ensure!(*work<=WORK,"paved roster work limit");
-        if kind(name).is_some()&&!(captured&&name=="parking"){
+        if selected(name,captured,ordered){
             count=count.checked_add(tile.areas.get(name).map_or(0,Vec::len)).context("paved source roster count overflow")?;
         }
     }}
     Ok(count)
 }
 #[cfg(test)]
-fn has_source<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<bool>{Ok(source_count(tiles,captured,work)?>0)}
+fn has_source<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<bool>{Ok(source_count(tiles,captured,false,work)?>0)}
 fn validate_absence(ground:&Mesh,parent_work:Option<u64>,profile:crate::ground_work::Profile,stats:&mut Stats,cancel:&dyn Fn()->bool)->Result<()>{
     ensure!(ground.vertices.len().is_multiple_of(3)&&ground.vertices.len()<=262144,"paved complete ground bound");
     for t in ground.vertices.as_chunks::<3>().0{
@@ -133,6 +133,12 @@ fn validate_absence(ground:&Mesh,parent_work:Option<u64>,profile:crate::ground_w
     ensure!(!cancel(),"paved cancelled");
     ensure!(parent_work.unwrap_or(0).checked_add(stats.work).is_some_and(|w|w<=profile.limit()),"paved absence same Source work profile");
     Ok(())
+}
+// Land-use pages include aerial asphalt in Source order, before
+// translucent garden and worn-path layers. Keep the independent paved
+// producer for profiles without the ordered material bank.
+fn selected(name:&str,captured:bool,ordered:bool)->bool{
+    kind(name).is_some() && !(captured && name=="parking" || ordered && name=="cover_asphalt")
 }
 fn kind(name: &str) -> Option<([f32; 3], crate::MaterialFamily)> {
     use crate::MaterialFamily::*;
@@ -197,7 +203,8 @@ impl World {
                 "paved complete ground bound"
             );
             receipt.stats.source_triangles = ground.vertices.len() / 3;
-            let queries=source_count(self.tiles.iter().map(|t|&t.metadata),captured,&mut receipt.stats.work)?;
+            let ordered=self.land_use_request==crate::land_use::Request::Requested;
+            let queries=source_count(self.tiles.iter().map(|t|&t.metadata),captured,ordered,&mut receipt.stats.work)?;
             if queries==0{
                 // There is no optional paving/index/clip work. Validate the
                 // actual ground under the existing Source and20M bounds, keep
@@ -220,7 +227,7 @@ impl World {
                     let Some((color, family)) = kind(name) else {
                         continue;
                     };
-                    if captured && name == "parking" {
+                    if !selected(name,captured,ordered) {
                         continue;
                     }
                     let polys = tile.metadata.areas.get(name).map_or(&[][..], Vec::as_slice);

@@ -930,7 +930,7 @@ impl TileBytes {
             render_ground_witness:self.static_tram_request==crate::static_tram::Request::Requested,
             roof_clutter:Some(self.roof_clutter),
             marking_sources:sources.clone(),
-            markings_requested:self.land_use_request==crate::land_use::Request::Requested,
+            land_use_request:self.land_use_request,
             landmarks,
             shelter_rows,osm_excluded_rows,
             pavement_budget:Some(pavement_budget),

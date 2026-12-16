@@ -151,7 +151,7 @@ pub const DEPTH_COORDINATOR_CPU_BYTES:usize=12*std::mem::size_of::<crate::antial
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
-const LATE_COUNT:usize=sop_world::land_use::SPECS.len()-sop_world::land_use::EARLY_LAYERS;
+const LATE_COUNT:usize=sop_world::land_use::SPECS.len()-sop_world::land_use::EARLY_LAYERS+3+cfg!(not(target_arch="wasm32")) as usize;
 pub const LATE_LAYERS_CPU_BYTES:usize=2*LATE_COUNT*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>());
 pub const LATE_LAYERS_GPU_ALLOWANCE_BYTES:usize=3*32*LATE_COUNT;
 pub const SPORTS_GPU_BYTES:u64=10*32;
@@ -165,6 +165,11 @@ pub(crate) enum Phase {
     Station,
     #[cfg(not(target_arch="wasm32"))]
     Finish,
+}
+#[derive(Clone,Copy)]
+pub(crate) enum Stage<'a> {
+    Early(&'a crate::native_asphalt::Ready),
+    Late(&'a wgpu::BindGroup,bool,Phase),
 }
 #[derive(Clone,Copy)]
 pub(crate) enum Wall { Behind, Back, Face }
@@ -249,10 +254,10 @@ impl Ready {
         main: crate::source_scene::MainView<'_>,
         view: (bool, bool),
         stats: &mut crate::diagnostics::DrawStats,
-        late: Option<(&wgpu::BindGroup,bool,Phase)>,
+        stage: Stage<'a>,
     ) {
         use sop_world::land_use::{EARLY_LAYERS,SPECS,STATION};
-        let layers = if let Some((ground,mirror,phase))=late {
+        let layers = if let Stage::Late(ground,mirror,phase)=stage {
             let range = match phase {
                 #[cfg(not(target_arch="wasm32"))]
                 Phase::Station => STATION..SPECS.len(),
@@ -270,7 +275,27 @@ impl Ready {
         for layer in sop_world::land_use::source_layers().map(|(i,_)|i)
             .chain(EARLY_LAYERS..SPECS.len()).filter(|i|layers.contains(i)) {
             #[cfg(not(target_arch="wasm32"))]
-            if let Some((_,_,phase))=late && (layer==sop_world::land_use::STREET_WEAR)!=(phase==Phase::Wear){continue}
+            if let Stage::Late(_,_,phase)=stage && (layer==sop_world::land_use::STREET_WEAR)!=(phase==Phase::Wear){continue}
+            // ground.ts places court lines above pitch and below the squares.
+            if let Stage::Early(kit)=stage && SPECS[layer].name=="square" {
+                for page in pages.values().filter(|page|page.renderable()&&page.land_source) {
+                    for c in &page.chunks {
+                        if c.role!=sop_world::render_roles::Role::GroundCourtPaint ||
+                            !c.visibility.visible(view.0,view.1) || !c.visible(*main.matrix) || main.hidden(c.bounds){continue;}
+                        let first=kit.bind_for(p,c.double_sided,c.material);
+                        p.set_vertex_buffer(0,c.vertices());
+                        p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                        p.draw_indexed(0..c.count,0,first..first+1);
+                        stats.world_draws+=1;
+                        stats.world_chunks+=1;
+                        stats.world_asphalt_draws+=1;
+                        stats.court_paint_draws+=1;
+                        stats.court_paint_triangles+=u64::from(c.count)/3;
+                        stats.triangles+=u64::from(c.count)/3;
+                    }
+                }
+                p.set_pipeline(&self.pipeline);
+            }
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
             for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);

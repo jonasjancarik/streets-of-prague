@@ -2231,7 +2231,7 @@ impl Renderer {
                         }
                     }
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
-                    kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,None);
+                    kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,crate::land_use::Stage::Early(asphalt.context("land requires asphalt")?.0));
                     kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Face);
                     if !self.ground_picture_street {kit.draw_overhead_depth(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                     pass.set_pipeline(&source.world[0]);
@@ -2248,7 +2248,7 @@ impl Renderer {
                 for painted in 0..=u8::from(split){
                 if painted!=0{
                     if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                        kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Wear)));
+                        kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Wear));
                     }
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1,&source.empty,&[]);
@@ -2263,7 +2263,7 @@ impl Renderer {
                         use sop_world::render_roles::Role;
                         if split && (painted!=0)!=matches!(chunk.role,Role::GroundRoadPaint|Role::RoadLanePaint|Role::RoadParkingPaint|Role::RoadArrowPaint|Role::GroundUtility){continue}
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
-                        if land_use.is_some()&&page.land_source&&matches!(chunk.role,Role::GroundBase|Role::StepWall){continue;}
+                        if land_use.is_some()&&page.land_source&&matches!(chunk.role,Role::GroundBase|Role::StepWall|Role::GroundCourtPaint){continue;}
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility
@@ -2469,12 +2469,12 @@ impl Renderer {
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Station)));
+                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Station));
                 }
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Some((ground,mirror.is_some(),crate::land_use::Phase::Finish)));
+                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Finish));
                 }
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,&mut stats);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,main_view,&mut stats);}
