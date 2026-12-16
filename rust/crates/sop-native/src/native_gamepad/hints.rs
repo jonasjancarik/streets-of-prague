@@ -44,7 +44,7 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
             || i==(if tram{1}else{9}) && s.starts_with("F ") {
             out.clear();
             out.push_str(if i==2 {"X"}else{"RB"});
-            out.push_str(&s[1..]);
+            out.extend(s[1..].chars().take(64-out.len()));
             return;
         }
     }
@@ -63,6 +63,10 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
         (false,false,true,9,"W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT")=>"DPAD UP/DOWN STOP   LB SPEED UP   RB TAKE OVER",
         (true,false,true,1,"W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT") |
         (false,false,true,9,"W/S CÍL  SHIFT ZRYCHLIT  F ZA VOLANT")=>"DPAD NAHORU/DOLŮ CÍL   LB ZRYCHLIT   RB PŘEVZÍT",
+        (false,false,true,9,"EXIT AT NEXT STOP   W/S STOP  SHIFT SPEED UP  F TAKE OVER")=>
+            "EXIT AT NEXT STOP   DPAD STOP  LB SPEED UP  RB TAKE OVER",
+        (false,false,true,9,"VÝSTUP NA PŘÍŠTÍ   W/S CÍL  SHIFT ZRYCHLIT  F ZA VOLANT")=>
+            "VÝSTUP NA PŘÍŠTÍ   DPAD CÍL  LB ZRYCHLIT  RB ZA VOLANT",
         (_,false,true,2,"E GET OFF")=>"X GET OFF",
         (_,false,true,2,"E VYSTOUPIT")=>"X VYSTOUPIT",
         (_,false,true,2,"E REQUEST NEXT STOP")=>"X REQUEST NEXT STOP",
@@ -354,6 +358,26 @@ mod tests {
         transit_hint(false,false,false,2,"PGUP/PGDN 1/3  BUSES FROM PGUP/PGDN",&mut out);
         assert_eq!(out,"R3 1/3  BUSES FROM PGUP/PGDN");
     }
+    #[test]
+    fn bus_exit_preserves_headsign_across_pad_and_keyboard_changes() {
+        use crate::native_bus_hud::departure::Journey;
+        let mut h=Hints::default();
+        for cs in [false,true] {
+            for dest in [None, Some("Žluťoučký kůň"), Some("Příliš žluťoučký kůň úpěl ďábelské ódy na dlouhé pražské zastávce")] {
+                let mut lines:[String;12]=std::array::from_fn(|_|String::with_capacity(256));
+                lines[1].push_str("F TAKE OVER");
+                Journey { tram:false, waiting:false, scale:1., at:None, can_leave:false,
+                    requested:dest.is_none(), next:false, destination:dest }.draw(&mut lines,cs,false);
+                let pad=h.transit(&lines,true,false,false,true);
+                assert_eq!(pad[1],lines[1]);
+                assert!(pad[9].contains("RB ") && pad[9].chars().count()<=64);
+                assert_eq!(pad[9].contains("DPAD"),dest.is_none());
+                assert_eq!(pad[9].contains("LB "),dest.is_none());
+                assert_eq!(h.transit(&lines,false,false,false,true),lines);
+            }
+        }
+    }
+
     #[test]
     fn transit_controls_follow_the_current_seat_and_preserve_destination_text() {
         let mut h=Hints::default();

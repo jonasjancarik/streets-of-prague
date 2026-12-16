@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R756 Keep the bus destination visible after a next-stop request (16 Dec 2026)
+
+BusRide.render retains the headsign when E requests the next stop without a selection. The shared HUD overwrote it. Keep the line, highlighted next stop, request, pick, speed and takeover controls in separate available space in Czech and English, including touch and pad. Bound RB substitutions to 64 cells without splitting Unicode. Forty-six focused checks plus native and shared wasm strict passed. Live bus input, fares and display remain open.
+
 ## R755 Keep paid Auto CPU tiles across transient image and wire waits (16 Dec 2026)
 
 The R753 Auto run consumed the warm 50_58 result at 16.049 s but the tile was already absent at solve 7. A GPU deferral or an unfinished wire could drop a CPU payload even with ample CPU space. Auto High now reuses collision-only and demoted pages after the mandatory union, within one worker budget, under both targets and with two workers free. Pressure, real CPU waits and failed reservations still win. Twenty-one cache and governor tests and strict native passed. The measured stall remains open until an integrated replay.

@@ -101,10 +101,19 @@ impl Journey<'_> {
             controls.push_str(t("F TAKE OVER", "F PŘEVZÍT ŘÍZENÍ"));
         }
         if self.requested {
-            // A bus request is independent of the selected destination.
-            let line=if self.destination.is_none(){&mut rows[1]}else{controls};
-            if self.destination.is_none(){line.clear();}else if !touch {line.push_str("   ");}
-            line.push_str(t("GETTING OFF AT THE NEXT STOP", "VYSTUPUJEŠ NA PŘÍŠTÍ ZASTÁVCE"));
+            // BusRide.render keeps the headsign even when E requests the
+            // next stop without a selection. Retain the pick and fast keys
+            // on the control row, leaving the stop and both fare rows alone.
+            if self.destination.is_none() && !touch {
+                controls.clear();
+                controls.push_str(t(
+                    "EXIT AT NEXT STOP   W/S STOP  SHIFT SPEED UP  F TAKE OVER",
+                    "VÝSTUP NA PŘÍŠTÍ   W/S CÍL  SHIFT ZRYCHLIT  F ZA VOLANT",
+                ));
+            } else {
+                if !touch {controls.push_str("   ");}
+                controls.push_str(t("GETTING OFF AT THE NEXT STOP", "VYSTUPUJEŠ NA PŘÍŠTÍ ZASTÁVCE"));
+            }
         } else if let Some(name) = self.destination {
             if !touch {controls.push_str("   ");}
             controls.push_str(if self.next {
@@ -120,6 +129,30 @@ impl Journey<'_> {
 #[cfg(test)]
 mod passenger_tests {
     use super::*;
+
+    #[test]
+    fn request_without_selection_preserves_line_stop_and_fare() {
+        for cs in [false,true] {
+            for touch in [false,true] {
+                for at in [None, Some("Nádraží Veleslavín")] {
+                    let mut rows: [String;12] = std::array::from_fn(|_| String::with_capacity(256));
+                    rows[1].push_str("F E Zličín");
+                    rows[3].push_str("> Hradčanská");
+                    rows[9].push_str("W/S");
+                    rows[10].push_str("PID");
+                    Journey { tram:false, waiting:false, scale:1., at, can_leave:at.is_some(),
+                        requested:true, next:false, destination:None }.draw(&mut rows,cs,touch);
+                    assert_eq!(rows[1], "F E Zličín");
+                    assert_eq!(rows[2].contains("Veleslavín"),at.is_some());
+                    assert_eq!(rows[3], "> Hradčanská");
+                    assert_eq!(rows[9].contains("W/S"),!touch);
+                    assert!(rows[9].contains(if cs {"PŘÍŠTÍ"} else {"NEXT STOP"}));
+                    assert_eq!(rows[10],"PID");
+                    assert!(rows.iter().all(|r| r.chars().count()<=64 && r.capacity()==256));
+                }
+            }
+        }
+    }
     #[test]
     fn actual_stop_and_pending_exit_outrank_the_request_prompt() {
         for tram in [false,true] {
