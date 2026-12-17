@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1002 Fit courier bags to animated civilian rigs and apply cold weather wardrobe (17 Dec 2026)
+
+Generated reusable rounded courier bodies and per-rig straps with the upstream Three factories and rest skin fits for all 14 donors. Bound the delivery parcel and courier colours to the posed spine after animation, suppressing the corresponding box on detailed riders. Ground and overhead attachments use the upstream fixed transforms and fabric material, including shadow draws. Winter substitutions use visual identities and retain seeded riders and driver overrides. Native strict and native, world and renderer test code checked with harness warnings. Corrected the Wasm pose allocation assertion and passed strict shared check. CPU regeneration matched. Revalidate shadows, ejection, mounted transitions, carrying and winter selection. Street bike and motorbike frames follow separately.
+
 ## R1001 Integrate Prague PID rail journeys and upstream player view changes (17 Dec 2026)
 
 Pinned e0af0444 rail data joins the matching Prague catalogue. Connected 16 services and 11 walking changes to the timetable planner, tickets, destination controls, clock, skip, arrival, police and travel statistics. Generated 71 station prints. Native and shared ride rendering use sampled track profiles, articulated carriage poses, portal heights and tunnel cutaways. Surface sound follows ride visibility. Player eye view hides head materials while retaining shadows. Seat-space foot correction follows driver exits and crash slow motion defaults on unless explicitly disabled. Strict Windows and Wasm checks and six-crate test compilation passed. Revalidate Metro and rail routing, terrain residency, HUD and inspector journeys, shader visibility, player views and settings. Cached PID has no Praha-Zlichov service. No runtime or qualification claim.

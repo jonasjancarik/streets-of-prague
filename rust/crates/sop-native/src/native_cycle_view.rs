@@ -305,6 +305,7 @@ pub struct CycleView {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) middle:simple_people::middle::Selection,
     bags: Vec<ground_bags::Instance>,
+    worn: Vec<ground_bags::Worn>,
     detailed: Detailed,
     mounted:Vec<Option<Mounted>>,
     mounted_evaluator:sop_world::models::avatar::AvatarEvaluator,
@@ -356,7 +357,7 @@ impl CycleView {
         #[cfg(not(target_arch="wasm32"))]
         self.middle.reset();
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
-        self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
+        self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.worn.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
     }
     /// Census-funded logical Moto CPU rows. This does not enlarge mounted
     /// people, packet banks, a model cache, GPU buffers or the physical union.
@@ -398,7 +399,7 @@ impl CycleView {
         middle+size_of::<Self>() + MAX_CYCLES*size_of::<usize>() + 2048*(size_of::<(CityActorId,usize)>()+1)+32
             +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
             +(cohort-SIMPLE_RIDERS)*(size_of::<PersonPose>()+size_of::<Option<Slot>>()+8)+MAX_MOUNTED*size_of::<Pending>()
-            +(cohort+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
+            +(cohort+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()+DETAILED_RIDERS*size_of::<ground_bags::Worn>()
             +PreparedAvatar::CONTROLLER_BYTES-size_of::<AvatarController>()
             +MAX_CYCLES*size_of::<Option<Mounted>>()
             +DETAILED_RIDERS*size_of::<(CityActorId,AvatarDrawPacket)>()
@@ -486,6 +487,7 @@ impl CycleView {
             #[cfg(not(target_arch="wasm32"))]
             middle:Default::default(),
             bags: Vec::with_capacity(128),
+            worn:Vec::with_capacity(DETAILED_RIDERS),
             mounted:(0..MAX_CYCLES).map(|_|None).collect(),
             mounted_evaluator:prepared.clips.evaluator(&prepared.source)?,
             mounted_packets:Vec::with_capacity(DETAILED_RIDERS),
@@ -824,6 +826,7 @@ impl CycleView {
         #[cfg(not(target_arch="wasm32"))]
         self.middle.begin();
         self.bags.clear();
+        self.worn.clear();
         let mut detailed = false;
         #[cfg(not(target_arch="wasm32"))]
         {let exit=self.ejected_instance().is_some();if let Some(n)=&mut self.natural{n.driver_exit=exit;n.prepare(&self.detailed.prepared,&self.people,&mut self.people_slots,driver,&self.poses,&self.selected,&self.group_heads,&self.group_order[..self.group_count],input,self.ready,roles)?;}}
@@ -910,6 +913,12 @@ impl CycleView {
                 let packet=prepared.mounted_packet(&mut self.mounted_evaluator,state.weights,AvatarAction{
                     name:ride.name(),time:ride.time,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:false,blend:false,gait:0.,phase:0.,foot_down:ride.foot_down,
                 },frame,size,outfit)?;
+                if let Some(colour)=p.courier {
+                    let root=frame*glam::DMat4::from_quat(sop_world::models::avatar::avatar_front())
+                        *glam::DMat4::from_scale(glam::DVec3::splat(size));
+                    self.worn.push(ground_bags::Worn::from_rig(colour,&prepared.source,&self.mounted_evaluator,root)?);
+                    self.frames.last_mut().unwrap().key.courier=None;
+                }
                 self.mounted_packets.push((p.id,packet));
             } else {
                 if !simple_ids.contains(&Some(p.id)) {continue;}
@@ -1165,6 +1174,7 @@ impl CycleView {
         }
         if r.ground_bags_ready() {
             r.update_ground_bags(&self.bags)?;
+            r.wear_rider_bags(&self.worn)?;
         } else {
             ensure!(self.bags.is_empty(), "courier bag GPU readiness lost");
         }
@@ -1295,6 +1305,7 @@ impl CycleView {
             + self.frames.capacity() * size_of::<CycleInstance>()
             + self.simple.capacity() * size_of::<simple_people::Instance>()
             + self.bags.capacity() * size_of::<ground_bags::Instance>()
+            + self.worn.capacity() * size_of::<ground_bags::Worn>()
             +self.mounted.capacity()*size_of::<Option<Mounted>>()
             +self.mounted_packets.capacity()*size_of::<(CityActorId,AvatarDrawPacket)>()
             +self.mounted_evaluator.retained_bytes()-size_of::<sop_world::models::avatar::AvatarEvaluator>()
@@ -1307,7 +1318,7 @@ pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
 
 // Target-sized nominal Source room used by the actual cold Graph invoice.
 #[cfg(target_arch="wasm32")]
-const _: ()=assert!(CycleView::population_bytes(2480)==2_945_232);
+const _: [();2_948_704]=[();CycleView::population_bytes(2480)];
 
 #[cfg(test)]
 mod cache_picture_tests{

@@ -10,10 +10,50 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sop_core::driving::{CourierColour, cycle::bags::BagColour};
-use sop_world::models::cycles::{BagPose, PreparedParts};
+use sop_world::models::cycles::PreparedParts;
+#[cfg(test)]
+use sop_world::models::cycles::BagPose;
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 128;
+#[path="worn_bags_descriptor.rs"]
+mod worn;
+const RIDERS: usize = 48;
+const SLOTS: usize = MAX_INSTANCES + 1 + RIDERS;
+const GEOMETRY: &[u8; (4*worn::BODY as usize+14*worn::STRAPS as usize)*40] =
+    include_bytes!("../../../assets/worn-bags-v1.bin");
+
+#[derive(Clone,Copy)]
+pub struct Worn {
+    colour: BagColour,
+    donor: usize,
+    model: [[f32;4];4],
+}
+impl Worn {
+    pub fn from_rig(colour: BagColour, source: &sop_world::models::avatar::AvatarSource,
+        evaluator: &sop_world::models::avatar::AvatarEvaluator, root: glam::DMat4) -> Result<Self> {
+        use glam::{DVec3,DMat4};
+        let donor=source.choice.index();
+        let [up,forward]=worn::FIT[donor];
+        let index=source.rig.nodes.iter().position(|n|n.name=="Bip01_Spine2").context("courier spine")?;
+        let spine=root * *evaluator.globals().get(index).context("courier pose bone")?;
+        let cm=spine.x_axis.truncate().length().recip();
+        let axes=DMat4::from_cols(DVec3::Y.extend(0.),DVec3::X.extend(0.),(-DVec3::Z).extend(0.),glam::DVec4::W);
+        let model=(spine*DMat4::from_scale(DVec3::splat(cm))
+            *DMat4::from_translation(glam::dvec3(up,forward,0.))*axes).as_mat4().to_cols_array_2d();
+        crate::city_cycles::affine(model)?;
+        Ok(Self{colour,donor,model})
+    }
+}
+// car.ts boxGeometry applies SCALE after rotation and offset.
+fn fixed(model:[[f32;4];4], ground:bool)->[[f32;4];4] {
+    use glam::{Mat4,Vec3};
+    let (at,lean)=if ground {(glam::vec3(0.,0.16,0.),std::f32::consts::FRAC_PI_2)}
+        else {(glam::vec3(-0.21,0.9,0.),0.08)};
+    (Mat4::from_cols_array_2d(&model)*Mat4::from_scale(Vec3::splat(1.35))
+        *Mat4::from_translation(at)*Mat4::from_rotation_z(-lean)).to_cols_array_2d()
+}
+#[cfg(test)]
 const COLOURS: [BagColour; 4] = [
     BagColour::Courier(CourierColour::Pink),
     BagColour::Courier(CourierColour::Green),
@@ -50,7 +90,7 @@ pub struct Instance {
 #[derive(Clone, Copy)]
 pub struct CarriedInstance {
     pub colour: BagColour,
-    /// Actual walker.body world matrix; the Source geometry already bakes SCALE.
+    /// Unscaled walker body. The publication applies the car.ts fixed attachment.
     pub model: [[f32; 4]; 4],
 }
 fn validate_carried(instance: CarriedInstance) -> Result<()> {
@@ -196,7 +236,24 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
             },
         );
     s.replace_range(begin..end, &vertex);
-    if profile.is_some(){crate::source_wear::remove_far_entry(&mut s)?;}
+    if profile.is_some(){
+        crate::source_wear::remove_far_entry(&mut s)?;
+        let avatar=include_str!("../../../shaders/avatar.wgsl");
+        let (_,brdf)=avatar.split_once("fn material_roughness(").context("courier roughness")?;
+        let (brdf,_)=brdf.split_once("fn standard_light(").context("courier GGX")?;
+        let standard=if profile==Some(SourceProfile::BaseLightingAtmosphereNoPost) {
+            source_shaders::atmosphere_shader(Family::Avatar)?
+        }else{source_shaders::shader(Family::Avatar)?};
+        let (_,lighting)=standard.split_once("fn standard_light(").context("courier lighting")?;
+        let (lighting,_)=lighting.split_once("@fragment fn fs_body").context("courier standard")?;
+        let old="source_lambert(in.color,normalize(in.normal),in.world)";
+        ensure!(s.contains(old),"bag shading seam");
+        s=s.replace(old,"standard_light(in.color,normalize(in.normal),in.world,material_roughness(.62,dpdx(in.normal),dpdy(in.normal)))");
+        s.push_str("fn material_roughness(");
+        s.push_str(brdf);
+        s.push_str("fn standard_light(");
+        s.push_str(&lighting.replace("material.flags.w","0."));
+    }
     Ok(s)
 }
 fn layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
@@ -217,11 +274,6 @@ fn layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
         },
     ]
 }
-struct Mesh {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    count: u32,
-}
 struct Scene {
     token: Arc<()>,
     profile: SourceProfile,
@@ -232,8 +284,9 @@ pub struct ReadyGroundBags {
     renderer: Arc<()>,
     generation: u64,
     scene: Option<Scene>,
-    /// Four ground meshes, then four foot meshes, all prepared once.
-    meshes: [Mesh; 8],
+    geometry: wgpu::Buffer,
+    carried_donor: Option<usize>,
+    riders: [Option<(BagColour,usize)>;RIDERS],
     instances: wgpu::Buffer,
     legacy: crate::sun_shadows::Pipeline,
     source_pipeline: Option<crate::sun_shadows::Pipeline>,
@@ -242,8 +295,8 @@ pub struct ReadyGroundBags {
     frame: Frame,
 }
 pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadyGroundBags>()+MAX_INSTANCES*(8+size_of::<Tagged>()+size_of::<[[f32;4];4]>());
-pub fn source_gpu_bytes(source:&PreparedParts)->usize{
-    (0..8).map(|slot|{let mesh=source.bag_picture(COLOURS[slot%4],if slot<4{BagPose::Ground}else{BagPose::Foot});mesh.vertices().len()*40+mesh.indices().len()*4}).sum::<usize>()+(MAX_INSTANCES+1)*64
+pub fn source_gpu_bytes(_source:&PreparedParts)->usize{
+    GEOMETRY.len()+SLOTS*64
 }
 impl ReadyGroundBags {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
@@ -276,12 +329,7 @@ impl ReadyGroundBags {
         Ok(())
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.instances.size()
-            + self
-                .meshes
-                .iter()
-                .map(|m| m.vertices.size() + m.indices.size())
-                .sum::<u64>()
+        self.instances.size()+self.geometry.size()
     }
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<Frame>() + self.frame.cpu_bytes()
@@ -292,7 +340,7 @@ impl ReadyGroundBags {
         stats: &mut DrawStats,
         source: bool,
     ) {
-        if self.frame.status.visible == 0 && !self.frame.status.carried_visible {
+        if self.frame.status.visible == 0 && !self.frame.status.carried_visible && self.riders[0].is_none() {
             return;
         }
         p.set_pipeline(if source {
@@ -304,32 +352,41 @@ impl ReadyGroundBags {
             p.set_bind_group(1, &self.empty, &[]);
             p.set_bind_group(2, &self.empty, &[]);
         }
-        p.set_vertex_buffer(1, self.instances.slice(..));
-        for (m, range) in self.meshes.iter().zip(&self.frame.ranges) {
-            if range.is_empty() {
-                continue;
-            }
-            p.set_vertex_buffer(0, m.vertices.slice(..));
-            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..m.count, 0, range.clone());
-            stats.actor_draws += 1;
-            stats.ground_bag_draws += 1;
-            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+        self.draw_instances(p, stats);
+    }
+    fn draw_instances<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats) {
+        p.set_vertex_buffer(0,self.geometry.slice(..));
+        p.set_vertex_buffer(1,self.instances.slice(..));
+        for (i,range) in self.frame.ranges.iter().enumerate() {
+            if range.is_empty(){continue}
+            let start=i as u32*worn::BODY;
+            p.draw(start..start+worn::BODY,range.clone());
+            stats.actor_draws+=1;
+            stats.ground_bag_draws+=1;
+            stats.triangles+=u64::from(worn::BODY)*u64::from(range.end-range.start)/3;
         }
-        stats.ground_bag_instances += self.frame.status.visible as u64;
-        if let Some(colour) = self.frame.status.carried_colour {
-            let m = &self.meshes[4 + colour_slot(colour)];
-            p.set_vertex_buffer(0, m.vertices.slice(..));
-            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(
-                0..m.count,
-                0,
-                MAX_INSTANCES as u32..MAX_INSTANCES as u32 + 1,
-            );
-            stats.actor_draws += 1;
-            stats.carried_bag_draws += 1;
-            stats.carried_bag_instances += 1;
-            stats.triangles += u64::from(m.count) / 3;
+        stats.ground_bag_instances+=self.frame.status.visible as u64;
+        let mut draw=|slot:usize,colour:BagColour,donor:Option<usize>|{
+            let i=slot as u32;
+            let start=colour_slot(colour) as u32*worn::BODY;
+            p.draw(start..start+worn::BODY,i..i+1);
+            let mut draws=1;
+            stats.triangles+=u64::from(worn::BODY)/3;
+            if let Some(id)=donor {
+                let start=4*worn::BODY+id as u32*worn::STRAPS;
+                p.draw(start..start+worn::STRAPS,i..i+1);
+                stats.triangles+=u64::from(worn::STRAPS)/3;
+                draws+=1;
+            }
+            stats.actor_draws+=draws;
+            stats.carried_bag_draws+=draws;
+            stats.carried_bag_instances+=1;
+        };
+        if let Some(colour)=self.frame.status.carried_colour {
+            draw(MAX_INSTANCES,colour,self.carried_donor);
+        }
+        for (i,&(colour,id)) in self.riders.iter().map_while(Option::as_ref).enumerate(){
+            draw(MAX_INSTANCES+1+i,colour,Some(id));
         }
     }
     pub(crate) fn draw_sun_shadow<'a>(
@@ -338,7 +395,7 @@ impl ReadyGroundBags {
         stats: &mut DrawStats,
         source: bool,
     ) {
-        if self.frame.status.visible == 0 && !self.frame.status.carried_visible {
+        if self.frame.status.visible == 0 && !self.frame.status.carried_visible && self.riders[0].is_none() {
             return;
         }
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if source {
@@ -350,33 +407,7 @@ impl ReadyGroundBags {
             p.set_bind_group(1, &self.empty, &[]);
             p.set_bind_group(2, &self.empty, &[]);
         }
-        p.set_vertex_buffer(1, self.instances.slice(..));
-        for (m, range) in self.meshes.iter().zip(&self.frame.ranges) {
-            if range.is_empty() {
-                continue;
-            }
-            p.set_vertex_buffer(0, m.vertices.slice(..));
-            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..m.count, 0, range.clone());
-            stats.actor_draws += 1;
-            stats.ground_bag_draws += 1;
-            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
-        }
-        stats.ground_bag_instances += self.frame.status.visible as u64;
-        if let Some(colour) = self.frame.status.carried_colour {
-            let m = &self.meshes[4 + colour_slot(colour)];
-            p.set_vertex_buffer(0, m.vertices.slice(..));
-            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(
-                0..m.count,
-                0,
-                MAX_INSTANCES as u32..MAX_INSTANCES as u32 + 1,
-            );
-            stats.actor_draws += 1;
-            stats.carried_bag_draws += 1;
-            stats.carried_bag_instances += 1;
-            stats.triangles += u64::from(m.count) / 3;
-        }
+        self.draw_instances(p, stats);
     }
 }
 fn pipeline(
@@ -452,22 +483,10 @@ impl Renderer {
             l.max_vertex_buffers >= 2
                 && l.max_vertex_attributes >= 8
                 && l.max_vertex_buffer_array_stride >= 64
-                && l.max_buffer_size >= ((MAX_INSTANCES + 1) * 64) as u64,
+                && l.max_buffer_size >= (SLOTS * 64) as u64,
             "ground bag vertex/instance limits"
         );
-        let payload = (0..8)
-            .map(|slot| {
-                let pose = if slot < 4 {
-                    BagPose::Ground
-                } else {
-                    BagPose::Foot
-                };
-                let m = s.bag_picture(COLOURS[slot % 4], pose);
-                m.vertices().len() * 40 + m.indices().len() * 4
-            })
-            .sum::<usize>()
-            + (MAX_INSTANCES + 1) * 64;
-        ensure!(payload <= 64 * 1024, "ground bag GPU budget");
+        ensure!(source_gpu_bytes(s)<=1024*1024 && GEOMETRY.len() as u64<=l.max_buffer_size,"courier mesh budget");
         let scene = self.source_scene.as_ref().map(|s| Scene {
             token: s.city_token().clone(),
             profile: s.profile(),
@@ -502,34 +521,13 @@ impl Renderer {
             .transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let meshes = std::array::from_fn(|slot| {
-            let pose = if slot < 4 {
-                BagPose::Ground
-            } else {
-                BagPose::Foot
-            };
-            let m = s.bag_picture(COLOURS[slot % 4], pose);
-            Mesh {
-                vertices: self
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("actual source ground bag vertices"),
-                        contents: bytemuck::cast_slice(m.vertices()),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                indices: self
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("actual source ground bag indices"),
-                        contents: bytemuck::cast_slice(m.indices()),
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-                count: m.indices().len() as u32,
-            }
+        let geometry=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+            label:Some("Source courier fabric and fitted straps"),
+            contents:GEOMETRY, usage:wgpu::BufferUsages::VERTEX,
         });
         let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained ground bag poses"),
-            size: ((MAX_INSTANCES + 1) * 64) as u64,
+            size: (SLOTS * 64) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -573,7 +571,7 @@ impl Renderer {
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
             scene,
-            meshes,
+            geometry, carried_donor:None, riders:[None;RIDERS],
             instances,
             legacy,
             source_pipeline,
@@ -598,6 +596,7 @@ impl Renderer {
         let b = self.ground_bags.as_mut().unwrap();
         let (status, ranges) = b.frame.prepare(instances)?;
         if !b.frame.packed.is_empty() {
+            for model in &mut b.frame.packed {*model=fixed(*model,true);}
             let bytes = bytemuck::cast_slice(&b.frame.packed);
             self.queue.write_buffer(&b.instances, 0, bytes);
             if self.profiling {
@@ -625,11 +624,35 @@ impl Renderer {
             self.queue.write_buffer(
                 &b.instances,
                 (MAX_INSTANCES * 64) as u64,
-                bytemuck::bytes_of(&instance.model),
+                bytemuck::bytes_of(&fixed(instance.model,false)),
             );
         }
+        b.carried_donor=None;
         b.frame.status.carried_visible = instance.is_some();
         b.frame.status.carried_colour = instance.map(|i| i.colour);
+        Ok(())
+    }
+    pub fn wear_player_bag(&mut self, bag: Worn)->Result<()> {
+        self.ground_bags.as_ref().context("player courier bank")?.check(self)?;
+        let b=self.ground_bags.as_mut().unwrap();
+        self.queue.write_buffer(&b.instances,(MAX_INSTANCES*64) as u64,bytemuck::bytes_of(&bag.model));
+        b.carried_donor=Some(bag.donor);
+        b.frame.status.carried_visible=true;
+        b.frame.status.carried_colour=Some(bag.colour);
+        Ok(())
+    }
+    pub fn wear_rider_bags(&mut self, bags:&[Worn])->Result<()> {
+        ensure!(bags.len()<=RIDERS,"courier rider budget");
+        self.ground_bags.as_ref().context("rider courier bank")?.check(self)?;
+        let b=self.ground_bags.as_mut().unwrap();
+        b.riders.fill(None);
+        if bags.is_empty(){return Ok(())}
+        let mut models=[[[0f32;4];4];RIDERS];
+        for (i,bag) in bags.iter().enumerate(){
+            b.riders[i]=Some((bag.colour,bag.donor));
+            models[i]=bag.model;
+        }
+        self.queue.write_buffer(&b.instances,((MAX_INSTANCES+1)*64)as u64,bytemuck::cast_slice(&models[..bags.len()]));
         Ok(())
     }
     pub fn ground_bags_ready(&self) -> bool {
@@ -653,7 +676,7 @@ impl Renderer {
     }
     pub(crate) fn check_ground_bags_source(&self) -> Result<()> {
         if let Some(b) = &self.ground_bags
-            && (b.frame.status.visible > 0 || b.frame.status.carried_visible)
+            && (b.frame.status.visible > 0 || b.frame.status.carried_visible || b.riders[0].is_some())
         {
             b.check(self)?;
             ensure!(
@@ -697,19 +720,7 @@ mod tests {
         assert_eq!(r, [0..1, 1..2, 2..3, 3..4]);
         assert_eq!(f.packed[2], input[0].model);
         assert_eq!(f.packed[2][3][1], 7.);
-        let gpu = (MAX_INSTANCES + 1) * 64
-            + (0..8)
-                .map(|slot| {
-                    let pose = if slot < 4 {
-                        BagPose::Ground
-                    } else {
-                        BagPose::Foot
-                    };
-                    let m = parts.bag_picture(COLOURS[slot % 4], pose);
-                    m.vertices().len() * 40 + m.indices().len() * 4
-                })
-                .sum::<usize>();
-        assert_eq!(gpu, 25_920);
+        assert_eq!(source_gpu_bytes(&parts),875_328);
         assert_ne!(
             bytemuck::cast_slice::<_, u8>(
                 parts.bag_picture(COLOURS[0], BagPose::Ground).vertices()

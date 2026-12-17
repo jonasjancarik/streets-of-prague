@@ -140,6 +140,12 @@ impl ForegroundPoses {
     pub fn replace_detailed(&mut self, controller: AvatarController) {
         self.detailed = Some(controller);
     }
+    pub fn worn_bag(&self,mvp:&Mvp,colour:sop_core::driving::cycle::bags::BagColour)
+        ->Result<sop_render::ground_bags::Worn> {
+        let c=self.detailed.as_ref().context("courier controller absent")?;
+        let source=&mvp.detailed_avatar.as_ref().context("courier actor absent")?.source;
+        sop_render::ground_bags::Worn::from_rig(colour,source,c.evaluator(),c.state().root)
+    }
     pub fn avatar_packet(&self, mvp: &Mvp) -> Result<Option<AvatarDrawPacket>> {
         mvp.detailed_avatar
             .as_ref()

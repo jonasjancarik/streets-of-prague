@@ -10218,15 +10218,6 @@ impl App {
                 return;
             }
         };
-        // Idle play does not validate/upload an unchanged empty bag bank.
-        if let Some(gpu) = self.gpu.as_mut()
-            && (carried.is_some()
-                || gpu.renderer.ground_bag_status().is_some_and(|s| s.carried_visible))
-            && let Err(error) = gpu.renderer.update_carried_bag(carried)
-        {
-            self.cycle_error = Some(format!("carried bag publication: {error:#}"));
-            return;
-        }
         if let Some(view)=&mut self.source_hatch {
             let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,(&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer,&mut self.car_areas))})();
             if let Err(e)=result{self.cycle_error=Some(format!("Source Hatch picture: {e:#}"));return;}
@@ -10501,6 +10492,18 @@ impl App {
             };
             result.expect("prepared detailed foreground ownership and finite source inputs");
         }
+        // Publish after posing the actual spine, before the same frame is drawn.
+        let worn = if gpu.renderer.detailed_avatar_claimed() {
+            if bodies.cycle.is_some() {g.car.courier} else {carried.map(|c|c.colour)}
+        } else {None};
+        let bag_result=if let Some(colour)=worn {
+            self.poses.as_ref().context("courier pose missing")
+                .and_then(|poses|poses.worn_bag(mvp,colour))
+                .and_then(|bag|gpu.renderer.wear_player_bag(bag))
+        } else if carried.is_some() || gpu.renderer.ground_bag_status().is_some_and(|s|s.carried_visible) {
+            gpu.renderer.update_carried_bag(carried)
+        } else { Ok(()) };
+        if let Err(e)=bag_result {self.cycle_error=Some(format!("carried bag publication: {e:#}"));return;}
         drop(hud_phase);
         let hud_phase = native_cpu_phase("hud_departures");
         if self.options.departures.is_some() {
@@ -11316,6 +11319,7 @@ impl App {
                 if let Some(owner)=&self.medical.owner{for m in owner.crew(){let member=usize::from(m.policy.member);offer(Offer{key:Key::role(m.id(),Revision::Medical(m.revision),member),point:m.policy.point,warm:gpu.renderer.medical_people_ready(member,&owner.assets().medics[member].source,1024)});}}
             }Ok(())
         };
+        let cold=sop_core::season::Season::at(self.progress.season_day).context("crowd wardrobe")?.cold>0.5;
         view.update_global_people(
             &mvp.avatar,
             claimed.then(|| bridge.merged_cycle_poses(traffic).copied()
@@ -11326,7 +11330,13 @@ impl App {
                 .map(|p| native_cycle_view::PersonPose {
                     id: p.id,
                     revision: p.revision,
-                    appearance: p.appearance,
+                    // Only the visual donor changes. Driver overrides happen at
+                    // claim time and dismounted riders retain their seeded donor.
+                    appearance: if cold && p.rider_seed.is_none() {
+                        let mut look=p.appearance;
+                        look.choice=match look.choice {0=>4,1=>5,3=>2,7=>8,id=>id};
+                        look
+                    } else { p.appearance },
                     rider_seed: p.rider_seed,
                     animation: p.animation,
                     transform: p.transform,
@@ -11378,7 +11388,7 @@ impl App {
             let cycle = bodies.and_then(|b| b.cycle);
             let rider_life_size = bodies.is_some_and(|b| b.detailed_view);
             let mut cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, rider_life_size, night)).transpose()?;
-            if let Some(packet)=&mut cycle_packet{let c=cycle.unwrap();let world=environment.1.context("actual SELF cycle environment ground")?;packet.lamps=environment.0.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
+            if let Some(packet)=&mut cycle_packet{if rider_life_size && mvp.detailed_avatar.is_some(){packet.key.courier=None;}let c=cycle.unwrap();let world=environment.1.context("actual SELF cycle environment ground")?;packet.lamps=environment.0.pack(c.id.encoded(),[c.frame.origin[0],c.frame.origin[1]],packet.lamps,world)?;}
             let simple_packet = cycle
                 .filter(|_| !rider_life_size || mvp.detailed_avatar.is_none())
                 .map(|c| c.simple_instance(&mvp.avatar, rider_life_size))
