@@ -149,6 +149,9 @@ pub struct Tab {
     pub stations: Vec<usize>,
 }
 pub struct Network {
+    // A closed journey returns its line samples to this map alone. The
+    // graph memory credit moves with the samples, including while idle.
+    rail_profiles: std::sync::Mutex<Option<crate::rail_ride::Ride>>,
     tabs: Vec<Tab>,
     lines: Vec<Line>,
     stations: Vec<Station>,
@@ -307,6 +310,7 @@ impl Network {
         let memory = budget.reserve_memory(bytes)?;
         drop(staging);
         Ok(Self {
+            rail_profiles: Default::default(),
             tabs,
             lines,
             stations,
@@ -354,7 +358,8 @@ impl Network {
         &self.stations
     }
     pub fn retained_bytes(&self) -> usize {
-        self.bytes
+        self.bytes + self.rail_profiles.lock().unwrap_or_else(|e| e.into_inner())
+            .as_ref().map_or(0, |rail| rail.retained_bytes())
     }
     /// Compatibility entry for cold catalogue callers without a live clock.
     pub fn plan(&self, from: usize, to: usize) -> Result<Option<Plan>, Error> {
@@ -536,6 +541,15 @@ pub struct Update {
     pub announcement: Option<Route>,
     pub arrived: bool,
 }
+impl Drop for Trip {
+    fn drop(&mut self) {
+        if let Some(mut rail) = self.rail.take() {
+            rail.reset_trip();
+            let mut slot = self.network.rail_profiles.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = Some(rail);
+        }
+    }
+}
 impl Trip {
     /// All graph bytes and schedule/step limits are checked BEFORE Math.random's
     /// first wait draw. This RNG is intentionally separate from shared city RNG.
@@ -572,8 +586,15 @@ impl Trip {
         steps
             .try_reserve_exact(len)
             .map_err(|_| Error::Limit("Metro trip allocation"))?;
-        let rail = plan.legs().any(|leg|network.lines[leg.line].rail.is_some())
-            .then(||crate::rail_ride::Ride::new(&network)).transpose()?;
+        let rail = if plan.legs().any(|leg| network.lines[leg.line].rail.is_some()) {
+            let saved = network.rail_profiles.lock().unwrap_or_else(|e| e.into_inner()).take();
+            Some(match saved {
+                Some(rail) => rail,
+                None => crate::rail_ride::Ride::new(&network)?,
+            })
+        } else {
+            None
+        };
         let mut t = 0.;
         for (n, leg) in plan.legs().enumerate() {
             let line = &network.lines[leg.line];
@@ -838,12 +859,36 @@ mod tests {
     use super::*;
     use crate::network::GraphLimits;
     fn network() -> Arc<Network> {
+        fixture(None)
+    }
+    #[test]
+    fn repeat_train_trip_reuses_the_line_allocation() {
+        let net = fixture(Some(Rail {
+            tunnels: vec![[25., 70.]],
+            refs: vec!["S1".into()],
+            towards: ["start".into(), "end".into()],
+        }));
+        let clock = Clock { t: 200., linked_time: false };
+        let begin = || Trip::begin(net.clone(), 0, 1, &clock, &mut || 0.5).unwrap().unwrap();
+        let base = net.retained_bytes();
+        drop(begin());
+        let retained = net.retained_bytes();
+        assert!(retained > base);
+        let idle = net.budget.usage().bytes;
+        let trip = begin();
+        assert_eq!(net.retained_bytes(), base);
+        assert!(trip.rail_view().is_none());
+        drop(trip);
+        assert_eq!(net.budget.usage().bytes, idle);
+        assert_eq!(net.retained_bytes(), retained);
+    }
+    fn fixture(rail: Option<Rail>) -> Arc<Network> {
         let b = GraphBudget::new(GraphLimits::default());
         Arc::new(
             Network::prepare(
                 &b,
                 vec![Line {
-                    rail: None,
+                    rail,
                     reference: "A".into(),
                     colour: 0x00a650,
                     track: Track::new(vec![[0., 0.], [100., 0.]]).unwrap(),

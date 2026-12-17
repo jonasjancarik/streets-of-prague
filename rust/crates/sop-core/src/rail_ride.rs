@@ -35,6 +35,15 @@ pub struct Ride {
     _memory: GraphMemory,
 }
 impl Ride {
+    // Source clears the portal easing map at departure. The profile's
+    // raw heights and probe belong to the line and survive a change of trip.
+    pub(crate) fn reset_trip(&mut self) {
+        self.height = None;
+        self.view = None;
+        for profile in self.profiles.iter_mut().flatten() {
+            profile.portals = [None; TUNNELS];
+        }
+    }
     pub fn retained_bytes(&self) -> usize {
         self.profiles.capacity() * size_of::<Option<Profile>>()
             + self
@@ -114,9 +123,9 @@ impl Ride {
                 {
                     profile.last = None;
                 } else {
-                    let adjacent = profile
-                        .last
-                        .is_some_and(|k| k as isize + step == i as isize);
+                    // RailProfile.last starts at -1, adjacent to the
+                    // first forward sample even after a gap.
+                    let adjacent = profile.last.map_or(-1, |k| k as isize) == i as isize - step;
                     if !adjacent {
                         profile.probe.level = None;
                     }

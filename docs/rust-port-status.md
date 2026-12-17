@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1095 Retain sampled rail heights across journeys on the same network (17 Dec 2026)
+
+Keep line profiles and their charged graph storage with the exact transit network between trips. Clear train visibility, portal easing and tracking height at handoff. Match the first forward sample after a probe reset. The real journey constructor and teardown own this transfer. Focused repeat train ownership test passed. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1094 Restore root collars on occupied grass and exclude bridge cover (17 Dec 2026)
 
 Match main.ts root and blade predicates. Tree roots accept their occupied trunk cell and reject water. Scattered grass still checks the fence and blocking grid. Both reject any positive deck including railway spans and wait on missing level grids. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
