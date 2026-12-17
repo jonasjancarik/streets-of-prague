@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R910 Share tile sky across shelters and roofs and fund overlapping geometry (17 Dec 2026)
+
+Ground, shell, roof fixtures and shelter panels now use one tile sky field when relief is present. Standalone shelters bake once per tile. The worker prepays reusable polygon crossings, shelter staging and index storage, charges sky work by row, and keeps actual facade, shell and IPR overlaps through sign extraction. The ordinary relief and sky targets can borrow from paid capacity. The native-only Metro statistics reader is excluded from wasm. Recheck dense shelter tiles, passage and sign memory, roof and shelter shading, cancellation and renderer recovery. Static checks do not qualify previous scene evidence.
+
 ## R909 Count native map, transport and driving activities at their source (17 Dec 2026)
 
 The opt-in session now counts map use and selections, jump edges, radio changes, aircraft and water boarding, tram and bus door actions and funicular admission. Held taxi, tram driving, fare evasion, fast travel, assist, horn and spray events count on rising edges. Wanted transitions count increases only. Static regression covers held events across flush. Other activity producers, lifecycle and actual delivery remain open.

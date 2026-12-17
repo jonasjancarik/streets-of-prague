@@ -1021,6 +1021,26 @@ impl TileBytes {
         // Source ground relief + sky view, in this same paid worker, after the
         // World's TIN/lattice and before the shell, whose walls then reuse the
         // identical sky field (same World, same neighbour shapes).
+        // These inputs remain live through shelter installation, passage
+        // paint and sign-wall extraction. metadata_budget already pays
+        // for the sign neighbours. The IPR shell bound pays raw.len().
+        let backing = checked_bytes([
+            navigation_bytes, parking_bytes, sound_bytes,
+            render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
+            capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+            self.metadata.capacity(), decoded_metadata.capacity(), self.heights.capacity(),
+            self.ipr.as_ref().map_or(0,Vec::capacity), self.tin.as_ref().map_or(0,Vec::capacity),
+            self.levels.as_ref().map_or(0,Vec::capacity),
+            facades.as_ref().map_or(0,|f|f.retained_bytes()), 64*1024,
+        ])?;
+        let captured_bytes = captured_ipr.as_ref().map_or(0, |b|b.capacity()
+            + std::mem::size_of::<Vec<u8>>() + 2*std::mem::size_of::<usize>());
+        let phase_bytes = |world:&crate::bounded::World, metadata:usize,
+                           chunks:&Vec<crate::facade_route::FacadeChunk>, extra:usize| {
+            checked_bytes([backing,world.retained_bytes()?,metadata,captured_bytes,
+                chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
+                chunks.iter().map(|c|c.retained_bytes()).sum(), extra])
+        };
         let mut relief_field=None;
         let ground_relief=(||->Result<Option<Arc<crate::ground_relief::Prepared>>>{
             if self.ground_relief_request!=crate::ground_relief::Request::Requested{return Ok(None);}
@@ -1036,10 +1056,7 @@ impl TileBytes {
             // whole decode capacity is charged here, before it is allocated.
             let n=world.tiles[0].grid.n;
             let heights_bound=n.checked_mul(n).and_then(|s|s.checked_mul(3)).context("ground relief lattice bound")?;
-            let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
-                capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
-                self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),heights_bound+1,self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
-                captured_ipr.as_ref().map_or(0,|b|b.capacity()),facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
+            let live=phase_bytes(&world,metadata_budget,&facade_chunks,heights_bound+1)?;
             let available=worker_bytes.checked_sub(live).context("ground relief same actual worker envelope")?;
             let mut heights=physics_budget::decoded(&self.heights,heights_bound).context("ground relief own lattice decode")?;
             if let Some(p) = &world.index.bridge_preview {
@@ -1058,6 +1075,7 @@ impl TileBytes {
         // live sum and the final residency include; its inputs are gone below.
         let relief_bytes=ground_relief.as_ref().map_or_else(String::capacity,|p|p.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()));
         metadata_budget=checked_bytes([metadata_budget,relief_bytes])?;
+        let sky_bytes=relief_field.as_ref().map_or(0,crate::sky_view::Field::retained_bytes);
         let shell=(||->Result<Option<Box<crate::building_shell::Receipt>>>{
             if !self.shell_requested{return Ok(None);}
             let Some(input)=self.shell.as_ref().map_err(|e|anyhow::anyhow!("{e}"))? else{anyhow::bail!("shell requested input unavailable")};
@@ -1066,7 +1084,7 @@ impl TileBytes {
                 let raw=captured_ipr.as_deref().context("shell actual IPR absent")?;
                 let start=shell_span.context("shell authenticated span absent")?.shell_start(&world.mesh)?;
                 let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());if let Some(p)=&world.passages.prepared{excluded.extend(p.edits.iter().map(|e|e.parent));}excluded.extend(world.landmarks.parents());excluded.sort_unstable();excluded.dedup();
-                let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),relief_field.as_ref().map_or(0,crate::sky_view::Field::retained_bytes),64*1024])?;
+                let live=phase_bytes(&world,metadata_budget,&facade_chunks,sky_bytes + excluded.capacity()*std::mem::size_of::<u32>())?.checked_sub(raw.len()).context("IPR shell source backing")?;
                 ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=worker_bytes,"shell same actual worker envelope");
                 let mut prepared=crate::building_shell::prepare_limited_with_sky_cancelled(&world,input,raw,&excluded,worker_bytes-live,relief_field.as_ref(),&cancelled)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
                 facade_chunks.try_reserve_exact(prepared.chunks.len()+prepared.roof_chunks.len()+prepared.surface_chunks.len())?;let(ready,mut chunks)=prepared.install(&mut world.mesh,start)?;
@@ -1076,20 +1094,21 @@ impl TileBytes {
             if source.stats.triangles==0&&receipt.is_some(){return Ok(receipt.map(Box::new));}
             let start=source.render_start(&world)?;
             let chunk_offset=facade_chunks.iter().filter(|c|matches!(c.family,crate::facade_route::FacadeFamily::Shell|crate::facade_route::FacadeFamily::OsmBuilding)).count();
-            let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),receipt.as_ref().map_or(0,crate::building_shell::Receipt::retained_context_bytes),self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),relief_field.as_ref().map_or(0,crate::sky_view::Field::retained_bytes),64*1024])?;
+            let live=phase_bytes(&world,metadata_budget,&facade_chunks,checked_bytes([sky_bytes,receipt.as_ref().map_or(0,crate::building_shell::Receipt::retained_context_bytes)])?)?;
             let mut prepared=crate::building_shell::prepare_osm(&world,input,&source,worker_bytes.checked_sub(live).context("OSM Shell same remaining worker")?,relief_field.as_ref())?;
             prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;let(other,mut chunks)=prepared.install(&mut world.mesh,start)?;facade_chunks.append(&mut chunks);
-            let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),receipt.as_ref().map_or(0,crate::building_shell::Receipt::retained_context_bytes),other.retained_context_bytes(),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
+            let live=phase_bytes(&world,metadata_budget,&facade_chunks,checked_bytes([sky_bytes,receipt.as_ref().map_or(0,crate::building_shell::Receipt::retained_context_bytes),other.retained_context_bytes()])?)?;
             let receipt=if let Some(first)=receipt{first.join(other,&world.index,world.tiles[0].metadata.ipr.as_ref().map_or(0,|p|p.triangles),chunk_offset,worker_bytes.checked_sub(live).context("OSM Shell join worker")?)?}else{other};
             Ok(Some(Box::new(receipt)))
         })().map_err(|e|format!("{e:#}"));
+        let shell_context_bytes=shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,crate::building_shell::Receipt::retained_context_bytes));
         if shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0 {
-            let live=checked_bytes([metadata_budget,world.retained_bytes()?,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),facade_chunks.iter().map(|c|c.retained_bytes()).sum(),self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),64*1024])?;
+            let live=phase_bytes(&world,metadata_budget,&facade_chunks,checked_bytes([sky_bytes,shell_context_bytes])?)?;
             let budget=worker_bytes.checked_sub(live).context("shelter same actual worker envelope")?.min(crate::stop_shelters::PREPARATION_BYTES);
             let sky=self.shell.as_ref().ok().and_then(Option::as_ref);
             let runtime=sources.as_ref().context("Source shelter map runtime context")?.shelter_runtime();
-            let mut prepared=shelter_inputs.prepare(&world,sky,self.shell_requested,runtime,budget,&cancelled)?;
+            let mut prepared=shelter_inputs.prepare_with_field(&world,(sky,relief_field.as_ref()),self.shell_requested,runtime,budget,&cancelled)?;
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;
             facade_chunks.extend(std::mem::take(&mut prepared.chunks).into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::Shelter,geometry}));
             world.shelters=Some(Box::new(prepared));
@@ -1105,20 +1124,13 @@ impl TileBytes {
         metadata_budget=metadata_budget.checked_sub(shell_input_bytes).context("dropped shell input accounting")?;
         drop(relief_field);self.relief_inputs=None;
         metadata_budget=metadata_budget.checked_sub(relief_input_bytes).context("dropped ground relief shadower accounting")?;
-        let shell_context_bytes=shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,crate::building_shell::Receipt::retained_context_bytes));
         if let Some(p)=world.passages.prepared.clone(){
-            let live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
-                render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
-                capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
-                self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
-                self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
-                facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),
-                facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),64*1024])?;
+            let live=phase_bytes(&world,metadata_budget,&facade_chunks,shell_context_bytes)?;
             ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=worker_bytes,"passage same actual worker envelope");
             p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?,shell.as_ref().ok().and_then(|s|s.as_deref())).context("Source passage coherent visual publication")?;
         }
         let sign_walls=if self.signs.is_some(){
-            let live=checked_bytes([metadata_budget,world.retained_bytes()?,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),captured_ipr.as_ref().map_or(0,|b|b.capacity()),self.signs.as_ref().and_then(|s|s.as_ref().ok()).map_or(0,|s|s.retained_bytes()),64*1024])?;
+            let live=phase_bytes(&world,metadata_budget,&facade_chunks,shell_context_bytes)?;
             Some(crate::traffic_signs::walls::Input::prepare(&world,captured_ipr.as_ref().map(|b|b.as_slice()),worker_bytes.checked_sub(live).context("sign same paid wall phase")?,&cancelled).map_err(|e|format!("{e:#}")))
         }else{None};
         let sign_input_bytes=checked_bytes([self.signs.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes())),sign_walls.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes()))])?;

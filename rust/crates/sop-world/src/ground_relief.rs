@@ -26,7 +26,7 @@ pub enum Request {
 }
 /// Largest texture side a tile layer may have (a 250 m tile: 251 relief texels).
 pub const MAX_EXTENT: u32 = 512;
-/// Cold preparation scratch: the sky field's land/height field (<= 2 MiB at a
+/// Typical cold preparation target: the sky field's land/height field (<= 2 MiB at a
 /// 250 m tile), the texels, the noise lattice and the source heights.
 pub const PREPARATION_BYTES: usize = 4 * 1024 * 1024;
 /// Rays, field fill and TIN samples; a 250 m tile measures about 16 M.
@@ -350,11 +350,11 @@ pub(crate) fn prepare(
     let layers = relief_side * relief_side * 2 + sky_n * sky_n * 2;
     // The sample row is dropped before sky_view allocates its field.
     let row = if world.relief_has_tin() { relief_side * size_of::<EdgeSample>() } else { 0 };
-    let peak = sky_view::scratch_bytes(b)?
+    let peak = sky_view::scratch_for(b, shapes)?
         .max(row)
         .checked_add(2 * layers + 256 * 256 + 4096)
         .context("ground relief preparation overflow")?;
-    ensure!(peak <= PREPARATION_BYTES.min(available), "ground relief preparation exceeds the remaining actual worker");
+    ensure!(peak <= available, "ground relief preparation exceeds the remaining actual worker");
     let mut work = Work { used: 0, cancelled };
     let broad = math::Broad(math::lattice());
     let mut flat = 0;

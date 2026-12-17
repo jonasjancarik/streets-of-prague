@@ -213,6 +213,17 @@ impl Inputs {
         available: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Prepared> {
+        self.prepare_with_field(world,(sky,None),picture,runtime,available,cancelled)
+    }
+    pub(crate) fn prepare_with_field(
+        self,
+        world: &World,
+        (sky,shared): (Option<&crate::building_shell::Inputs>,Option<&crate::sky_view::Field>),
+        picture: bool,
+        runtime:&Arc<Runtime>,
+        available: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Prepared> {
         ensure!(
             available <= PREPARATION_BYTES && self.bytes < available && !cancelled(),
             "shelter current preparation envelope"
@@ -338,7 +349,33 @@ impl Inputs {
                 "shelter cell preparation overlap"
             );
         }
+        // Ground relief, walls, roof fixtures and shelters all sample the
+        // same tile and nine-tile shadower set. Without a relief request
+        // compute the field once here, never once per shelter.
+        drop(footprints);
+        let mut live = self.bytes + size_of::<Prepared>() + panes.iter().map(|p|p.id.len()).sum::<usize>()
+            + cells.capacity() * size_of::<Cell>()
+            + panes.capacity() * size_of::<Pane>() + self.drawn.len() * size_of::<Roof>();
+        let private = if picture && !self.drawn.is_empty() && shared.is_none() {
+            let input = sky.context("shelter Source sky context required")?;
+            let scratch = crate::sky_view::scratch_for(world.bounds,&input.shapes)?;
+            ensure!(live.checked_add(scratch).is_some_and(|n|n<=available), "shelter sky worker credit");
+            let field = crate::sky_view::field(world,&input.shapes,&mut |n|{
+                let before=work;
+                charge(&mut work,n)?;
+                ensure!(before >> 16 == work >> 16 || !cancelled(),"shelter sky cancelled");
+                Ok(())
+            })?;
+            live += field.retained_bytes();
+            Some(field)
+        } else { None };
+        let field = shared.or(private.as_ref());
         let mut chunks = Vec::new();
+        if picture {
+            live += self.drawn.len() * size_of::<StoneChunk>();
+            ensure!(live <= available,"shelter chunk directory");
+            chunks.try_reserve_exact(self.drawn.len())?;
+        }
         let mut roofs = Vec::new();
         roofs.try_reserve_exact(self.drawn.len())?;
         for &(row, shape) in &self.drawn {
@@ -347,22 +384,27 @@ impl Inputs {
                 .iter()
                 .map(|p| world.capture_height(p[0], p[1]))
                 .fold(f64::INFINITY, f64::min);
+            let parts=shape.parts();
             roofs.push(Roof {
                 row,
-                part: shape.parts()[0],
+                part: parts[0],
                 base,
             });
             // A pure World/physics caller has no presentation request. Its
             // authored roof and grid still exist; native's requested pictures
             // must instead have the real Source sky context below.
             if !picture { continue; }
-            let (mut vertices, attrs) = emit(shape, base, world)?;
+            let staging = parts.capacity() * size_of::<Part>() + parts.len() * 30 * (size_of::<Vertex>() + size_of::<[f32;4]>()
+                + size_of::<FacadeVertex>() + size_of::<f32>() + size_of::<u32>());
+            ensure!(!cancelled() && live.checked_add(staging).is_some_and(|n|n<=available),
+                "shelter geometry preparation unavailable");
+            let (mut vertices, attrs) = emit(parts, base, world)?;
             charge(&mut work, vertices.len() as u64)?;
             let mut attributes = Vec::new();
             attributes.try_reserve_exact(attrs.len())?;
             let sky = sky
                 .context("shelter Source sky context required")?
-                .detail_sky(world, &vertices, &attrs, &mut work)?;
+                .detail_sky(world, &vertices, &attrs, &mut work, field)?;
             attributes.extend(
                 attrs
                     .into_iter()
@@ -389,17 +431,12 @@ impl Inputs {
                 bounds,
                 visibility: Default::default(),
             });
-            let bytes = chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>();
-            ensure!(
-                self.bytes
-                    + bytes
-                    + cells.capacity() * size_of::<Cell>()
-                    + panes.capacity() * size_of::<Pane>()
-                    + 2 * 1024 * 1024
-                    < available,
-                "shelter geometry/sky preparation overlap"
-            );
+            live += chunks.last().unwrap().retained_bytes();
+            ensure!(live <= available, "shelter geometry/sky preparation overlap");
         }
+        live -= private.as_ref().map_or(0,crate::sky_view::Field::retained_bytes);
+        drop(private);
+        ensure!(live + cells.len() * size_of::<(u32,u32)>() <= available, "shelter index credit");
         let mut index: Vec<_> = cells
             .iter()
             .enumerate()
@@ -710,8 +747,7 @@ impl Descriptor {
         })
     }
 }
-fn emit(shape: Shape, base: f64, world: &World) -> Result<(Vec<Vertex>, Vec<[f32; 4]>)> {
-    let parts = shape.parts();
+fn emit(parts: Vec<Part>, base: f64, world: &World) -> Result<(Vec<Vertex>, Vec<[f32; 4]>)> {
     let (mut vertices, mut attrs) = (Vec::new(), Vec::new());
     vertices.try_reserve_exact(parts.len() * 30)?;
     attrs.try_reserve_exact(parts.len() * 30)?;

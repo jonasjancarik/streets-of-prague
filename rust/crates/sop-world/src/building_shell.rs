@@ -166,9 +166,9 @@ pub struct Inputs {
 impl Inputs {
     /// Same Source plain sky field for original generated shelter parts. This
     /// adds no clock, source copy, per-frame rays or IPR-parent relation.
-    pub(crate) fn detail_sky(&self,world:&World,vertices:&[Vertex],attrs:&[[f32;4]],work:&mut u64)->Result<Vec<f32>>{
+    pub(crate) fn detail_sky(&self,world:&World,vertices:&[Vertex],attrs:&[[f32;4]],work:&mut u64,field:Option<&crate::sky_view::Field>)->Result<Vec<f32>>{
         ensure!(self.owner.ptr_eq(&Arc::downgrade(&world.index))&&self.tile==crate::streaming::TileId(world.tiles[0].metadata.i,world.tiles[0].metadata.j),"shelter sky current Source context");
-        sky::prepare(world,self,vertices,attrs,work,None,None)
+        sky::prepare(world,self,vertices,attrs,work,field,None)
     }
     pub async fn fetch(
         source: &impl AssetSource,
@@ -465,7 +465,10 @@ pub(crate) fn prepare_limited_with_sky_cancelled(
         input.tile == crate::streaming::TileId(tile.i, tile.j),
         "shell actual tile owner"
     );
-    let bound = preparation_bound(input, raw)?;
+    let extra=if sky.is_none(){
+        crate::sky_view::scratch_for(tile.r#box,&input.shapes)?.saturating_sub(crate::sky_view::SCRATCH_LIMIT)
+    }else{0};
+    let bound = preparation_bound(input, raw)?.checked_add(extra).context("shell private sky credit")?;
     let limit = available.min(crate::facade_route::MAX_PREPARATION_BYTES);
     ensure!(bound <= limit, "shell actual remaining preparation budget");
     let counts = tile.ipr.as_ref().context("shell actual IPR required")?;
@@ -480,7 +483,7 @@ pub(crate) fn prepare_limited_with_sky_cancelled(
         ..Default::default()
     };
     let (faces, attrs, parents, mapped,specs,roof_chunks,roof_stats) =
-        placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,cancel)?;
+        placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,sky,cancel)?;
     finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof_chunks,roof_stats),stats,crate::asset_hash::sha256(raw),excluded,sky,false)
 }
 #[allow(clippy::too_many_arguments,reason="One Source placement packet and its actual same-worker finishing context")]
@@ -611,6 +614,10 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
         return Ok(Prepared{roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),passage_roof_parents:Vec::new(),passage_artifact:None,close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
     }
     let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(2*1024*1024+crate::building_close::SOURCE_BYTES)).context("OSM facade preparation bound")?;let bound=bound.checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?).context("OSM complete context scratch prepayment")?;
+    let bound=if sky.is_none(){
+        bound.checked_add(crate::sky_view::scratch_for(world.tiles[0].metadata.r#box,&input.shapes)?
+            .saturating_sub(crate::sky_view::SCRATCH_LIMIT)).context("OSM private sky credit")?
+    }else{bound};
     ensure!(bound<=available&&bound<=crate::facade_route::MAX_PREPARATION_BYTES,"OSM same facade preparation envelope before copies");
     let mut vertices=Vec::new();vertices.try_reserve_exact(source.body_vertices)?;vertices.extend_from_slice(&source.vertices[..source.body_vertices]);
     let mut stats=Stats{raw_triangles:n,context_bytes:input.bytes,preparation_bound:bound,preparation_limit:available,..Default::default()};

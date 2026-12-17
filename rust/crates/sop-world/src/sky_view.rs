@@ -20,7 +20,7 @@ const DIRS: usize = 16;
 const REACH: [f64; 15] = [
     1.5, 3., 4.5, 6., 8., 10., 13., 16., 20., 25., 30., 37., 45., 52., 60.,
 ];
-/// Scratch land + field (f32 each) and the texels; the existing shell bound.
+/// Ordinary private field allowance already included in the shell bound.
 pub const SCRATCH_LIMIT: usize = 2 * 1024 * 1024;
 
 /// The tile's sky-view texels, `n` x `n` over [x0, y0, x0 + n, y0 + n].
@@ -63,6 +63,30 @@ pub fn scratch_bytes(r#box: [f64; 4]) -> Result<usize> {
     let w = n + 2 * MARGIN;
     Ok(w * w * 8 + n * n)
 }
+// At most one crossing per edge. A single reusable scanline is
+// released before allocating texels. Unstable sorting needs no heap
+// scratch and ties in a list of scalar crossings are interchangeable.
+fn crossing_capacity(shapes: &[Shape]) -> Result<usize> {
+    let mut peak = 0;
+    for shape in shapes {
+        let edges = shape
+            .rings
+            .iter()
+            .try_fold(0usize, |n, ring| n.checked_add(ring.len()))
+            .ok_or_else(|| anyhow::anyhow!("sky edge count overflow"))?;
+        peak = peak.max(edges);
+    }
+    Ok(peak)
+}
+pub(crate) fn scratch_for(bounds: [f64; 4], shapes: &[Shape]) -> Result<usize> {
+    let n = extent(bounds)?;
+    let scan = crossing_capacity(shapes)?
+        .checked_mul(size_of::<f64>())
+        .ok_or_else(|| anyhow::anyhow!("sky scanline overflow"))?;
+    scratch_bytes(bounds)?
+        .checked_add(scan.saturating_sub(n * n))
+        .ok_or_else(|| anyhow::anyhow!("sky field scratch overflow"))
+}
 /// The tile's own ground under the field: Source passes the plain lattice
 /// (heightSampler without labels), which `HeightGrid::sample` is.
 pub(crate) fn field(
@@ -76,15 +100,11 @@ pub(crate) fn field(
     let w = n + 2 * MARGIN;
     let ox = b[0] - MARGIN as f64;
     let oy = b[1] - MARGIN as f64;
-    ensure!(
-        scratch_bytes(b)? <= SCRATCH_LIMIT,
-        "sky view field preparation category"
-    );
     let terrain = |x: f64, y: f64| tile.grid.sample(x - b[0], y - b[1]);
     let mut land = Vec::new();
     land.try_reserve_exact(w * w)?;
-    charge((w * w) as u64)?;
     for j in 0..w {
+        charge(w as u64)?;
         for i in 0..w {
             land.push(terrain(ox + i as f64 + 0.5, oy + j as f64 + 0.5) as f32);
         }
@@ -93,6 +113,7 @@ pub(crate) fn field(
     field.try_reserve_exact(w * w)?;
     field.extend_from_slice(&land);
     let mut xs = Vec::new();
+    xs.try_reserve_exact(crossing_capacity(shapes)?)?;
     for s in shapes {
         let Some(r) = s.rings.first().filter(|r| !r.is_empty()) else {
             continue;
@@ -128,7 +149,7 @@ pub(crate) fn field(
                     k = i;
                 }
             }
-            xs.sort_by(f64::total_cmp);
+            xs.sort_unstable_by(f64::total_cmp);
             for pair in xs.as_chunks::<2>().0 {
                 let i0 = ((pair[0] - ox - 0.5).ceil().max(0.) as usize).min(w);
                 let i1 = ((pair[1] - ox - 0.5).floor().max(-1.) as isize).min(w as isize - 1);
@@ -151,11 +172,12 @@ pub(crate) fn field(
                 + (0.5 + t.cos() * d / STEP).floor() as isize;
         }
     }
-    charge((n * n * DIRS * REACH.len()) as u64)?;
+
     let mut texels = Vec::new();
     texels.try_reserve_exact(n * n)?;
     texels.resize(n * n, 0u8);
     for j in 0..n {
+        charge((n * DIRS * REACH.len()) as u64)?;
         for i in 0..n {
             let c = (j + MARGIN) * w + i + MARGIN;
             // On a roof (or wherever the field stands above the land) the whole sky is in view.
@@ -176,4 +198,29 @@ pub(crate) fn field(
         }
     }
     Ok(Field { n, texels })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scanline_peak_includes_holes_and_reuses_space_across_shapes_and_texels() {
+        let building = || {
+            serde_json::from_str::<Shape>(
+                r#"{"h":3,"rings":[[[0,0],[1,0],[1,1],[0,1]],[[0.1,0.1],[0.2,0.2],[0.2,0.1]]]}"#,
+            )
+            .unwrap()
+        };
+        let shapes = [building(), building()];
+        let small = [0., 0., 4., 4.];
+        assert_eq!(
+            scratch_for(small, &shapes).unwrap(),
+            scratch_bytes(small).unwrap() - 16 + 7 * 8
+        );
+        let ordinary = [0., 0., 250., 250.];
+        assert_eq!(
+            scratch_for(ordinary, &shapes).unwrap(),
+            scratch_bytes(ordinary).unwrap()
+        );
+    }
 }
