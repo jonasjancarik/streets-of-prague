@@ -503,7 +503,8 @@ impl World {
             side,
             self.index.reference(),
         );
-        crate::bridge_walk::after_grade(self.underpass.as_deref(), [x,y], side, self.index.reference(), h)
+        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(), [x,y], side, self.index.reference(), h);
+        self.landing_base(x,y,side,h)
     }
     pub(crate) fn capture_height(&self, x: f64, y: f64) -> f64 {
         self.capture_base_on(x, y, None)

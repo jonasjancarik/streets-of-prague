@@ -76,6 +76,7 @@ pub struct WeatherProjection {
     samplers: Vec<Sampler>,
     tin: Option<Tin>,
     grades: Grades,
+    landings:Vec<crate::path_bridges::Landing>,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
     road_profile: Option<crate::road_height::Prepared>,
     survey: Option<crate::road_surfaces::Prepared<'static>>,
@@ -107,6 +108,7 @@ impl World {
             samplers: self.terrain_samplers,
             tin: self.tin,
             grades: self.grades,
+            landings:self.landings,
             underpass: self.underpass,
             road_profile: self.road_profile,
             survey: self.survey,
@@ -162,7 +164,8 @@ impl WeatherProjection {
             side,
             self.reference,
         );
-        crate::bridge_walk::after_grade(self.underpass.as_deref(), point, side, self.reference, h)
+        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(), point, side, self.reference, h);
+        crate::path_bridges::sample(&self.landings,point[0],point[1],side,h)
     }
     pub fn weather_terrain(&self, point: [f64; 2], on_water: bool) -> Option<f64> {
         // Match World's lamp_terrain proof BEFORE choosing the water side,
@@ -198,6 +201,7 @@ impl WeatherProjection {
             self.samplers.capacity() * size_of::<Sampler>(),
             self.samplers.iter().map(Sampler::retained_bytes).sum(),
             self.tin.as_ref().map_or(0, Tin::retained_bytes),
+            self.landings.capacity()*std::mem::size_of::<crate::path_bridges::Landing>(),
             self.underpass.as_deref().map_or(0, crate::bridge_walk::Fit::retained_bytes),
             self.survey.as_ref().map_or(0, crate::road_surfaces::Prepared::owned_bytes),
             self.grades

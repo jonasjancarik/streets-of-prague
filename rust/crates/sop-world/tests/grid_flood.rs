@@ -89,6 +89,7 @@ fn unpublished_grid_rejects_invalid_input_and_resource_work_before_publication()
         drop: 0.,
         wet: false,
         parapet: false,
+        railing: false,
         first: true,
         last: true,
     };

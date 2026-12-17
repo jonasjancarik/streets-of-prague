@@ -42,6 +42,28 @@ impl<'a> Sides<'a> {
         }
         0
     }
+    fn boundary(&self, own: u8, x: f64, y: f64, nx: f64, ny: f64) -> Option<(u8, u8)> {
+        let left = self.at(x + nx * 0.001, y + ny * 0.001);
+        let right = self.at(x - nx * 0.001, y - ny * 0.001);
+        if left == right {
+            return None;
+        }
+        if shared(own, left, right) {
+            let other = self
+                .terraces
+                .iter()
+                .find(|t| t.label == left.max(right) && t.label != 1)?;
+            let d = if left == own { 0.001 } else { -0.001 };
+            if !other
+                .polys
+                .iter()
+                .any(|p| in_polygon(p, x + nx * d, y + ny * d))
+            {
+                return None;
+            }
+        }
+        Some((left, right))
+    }
     pub fn outlines(&self) -> impl Iterator<Item = (u8, &'a Polygon)> + '_ {
         self.water.iter().map(|p| (1, p)).chain(
             self.terraces
@@ -76,6 +98,8 @@ pub struct Edge {
     pub drop: f64,
     pub wet: bool,
     pub parapet: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub railing: bool,
     pub first: bool,
     pub last: bool,
 }
@@ -84,6 +108,15 @@ pub fn edges(
     height: impl Fn(f64, f64, u8) -> f64,
     bounds: [f64; 4],
     ways: &[Crosser],
+) -> Result<Vec<Edge>> {
+    landing_edges(sides, height, bounds, ways, &[])
+}
+pub(crate) fn landing_edges(
+    sides: &Sides<'_>,
+    height: impl Fn(f64, f64, u8) -> f64,
+    bounds: [f64; 4],
+    ways: &[Crosser],
+    landings: &[crate::path_bridges::Landing],
 ) -> Result<Vec<Edge>> {
     let mut found = Vec::new();
     for (owner, rings) in sides.outlines() {
@@ -103,13 +136,6 @@ pub fn edges(
                 }
                 let nx = -dy / len;
                 let ny = dx / len;
-                let mx = (a[0] + b[0]) / 2.;
-                let my = (a[1] + b[1]) / 2.;
-                let left = sides.at(mx + nx * 0.2, my + ny * 0.2);
-                let right = sides.at(mx - nx * 0.2, my - ny * 0.2);
-                if left == right || shared(owner, left, right) {
-                    continue;
-                }
                 let n = len.ceil().max(1.) as usize;
                 ensure!(
                     found.len().saturating_add(n) <= 1_000_000,
@@ -124,6 +150,11 @@ pub fn edges(
                         a[0] + dx * ((k + 1) as f64 / n as f64),
                         a[1] + dy * ((k + 1) as f64 / n as f64),
                     ];
+                    let Some((left, right)) =
+                        sides.boundary(owner, (p[0] + r[0]) / 2., (p[1] + r[1]) / 2., nx, ny)
+                    else {
+                        continue;
+                    };
                     let (pl, pr, rl, rr) = (
                         height(p[0], p[1], left),
                         height(p[0], p[1], right),
@@ -140,7 +171,8 @@ pub fn edges(
                     }
                     let up = if drop > 0. { 1. } else { -1. };
                     let wet = if drop > 0. { right } else { left } == 1;
-                    found.push(Edge {
+                    let mut edge = Edge {
+                        railing: false,
                         a: p,
                         b: r,
                         nx: nx * up,
@@ -152,7 +184,10 @@ pub fn edges(
                         parapet: !wet || drop.abs() >= 2.5,
                         first: false,
                         last: false,
-                    });
+                    };
+                    if !landings.iter().any(|l| l.opens(owner, &mut edge)) {
+                        found.push(edge)
+                    }
                 }
             }
         }
@@ -302,7 +337,7 @@ pub(crate) fn parapets_with_source(
     // parapetArrays shares wallMesh's material, unlike the retaining faces.
     let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
     for e in edges {
-        if !e.parapet {
+        if !e.parapet || e.railing {
             continue;
         }
         let a = e.a;
@@ -530,13 +565,6 @@ pub(crate) fn walls_with_source(
                 }
                 let nx = -dy / len;
                 let ny = dx / len;
-                let mx = (a[0] + b[0]) / 2.;
-                let my = (a[1] + b[1]) / 2.;
-                let left = sides.at(mx + nx * 0.2, my + ny * 0.2);
-                let right = sides.at(mx - nx * 0.2, my - ny * 0.2);
-                if left == right || shared(owner, left, right) {
-                    continue;
-                }
                 let n = (len / 2.).ceil().max(1.) as usize;
                 for k in 0..n {
                     let p = [
@@ -547,6 +575,11 @@ pub(crate) fn walls_with_source(
                         a[0] + dx * ((k + 1) as f64 / n as f64),
                         a[1] + dy * ((k + 1) as f64 / n as f64),
                     ];
+                    let Some((left, right)) =
+                        sides.boundary(owner, (p[0] + r[0]) / 2., (p[1] + r[1]) / 2., nx, ny)
+                    else {
+                        continue;
+                    };
                     let (pl, pr, rl, rr) = (
                         height(p[0], p[1], left),
                         height(p[0], p[1], right),

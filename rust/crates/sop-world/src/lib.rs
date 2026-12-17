@@ -14,6 +14,7 @@ pub mod ambience_spatial;
 pub mod asset_hash;
 pub mod bounded;
 pub mod bridge_walk;
+pub mod path_bridges;
 pub mod bridges;
 pub mod bridge_stone;
 pub mod building_stone;
@@ -360,6 +361,8 @@ pub struct IprCounts {
 }
 #[derive(Debug, Deserialize)]
 pub struct TileMetadata {
+    #[serde(default,rename="pathBridges")]
+    pub path_bridges: Vec<path_bridges::Path>,
     #[serde(default,rename="nativePaint")]
     pub native_paint:Option<Box<road_markings::StreetPaint>>,
     #[serde(default)]
@@ -434,6 +437,8 @@ impl TileMetadata {
         }
         let extras=serde_json::from_slice::<Extras>(&decoded)?;
         t.source_solid_present=extras.solid.is_some();
+        path_bridges::validate(&t.path_bridges)?;
+        path_bridges::canopies(&mut t);
         if let Some(p)=&t.native_paint {
             ensure!(p.stops.len()<=4096 && p.stops.iter().all(|l|
                 [l.x,l.y,l.ang,l.near,l.far,l.from,l.to].into_iter().all(f64::is_finite)

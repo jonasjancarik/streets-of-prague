@@ -135,6 +135,8 @@ fn actual_source_ramps_grades_and_composed_wrappers_preserve_calls_and_bits() {
 fn first_repeated_queries_and_failure_readiness_are_bounded() {
     let ramps = [Ramp {
         fallback: false,
+        feather: None,
+        bounds: None,
         w: 1.,
         pts: vec![[-3., -3., 181.], [0., 0., 184.], [3., 3., 187.]],
     }];
@@ -166,6 +168,8 @@ fn first_repeated_queries_and_failure_readiness_are_bounded() {
     let over: Vec<_> = (0..65537)
         .map(|_| Ramp {
             fallback: false,
+            feather: None,
+            bounds: None,
             w: 1.,
             pts: vec![],
         })
@@ -175,6 +179,8 @@ fn first_repeated_queries_and_failure_readiness_are_bounded() {
     assert!(SourceGrades::new(&broad, 0, 180.).is_err());
     let invalid = [Ramp {
         fallback: false,
+        feather: None,
+        bounds: None,
         w: 1.,
         pts: vec![[f64::NAN, 0., 180.]],
     }];

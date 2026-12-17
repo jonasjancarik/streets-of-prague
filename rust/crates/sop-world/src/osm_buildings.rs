@@ -231,11 +231,17 @@ pub(crate) fn prepare(
         );
         let h = b.h.context("OSM Source building height missing")?;
         let ring = b.rings.first().context("OSM outer footprint absent")?;
-        let mut base = f64::INFINITY;
-        for p in ring {
+        let base = if let Some([x,y])=b.canopy_base {
             work.take(1)?;
-            base = base.min(world.capture_height(p[0], p[1]));
-        }
+            world.capture_height(x,y)
+        }else{
+            let mut base = f64::INFINITY;
+            for p in ring {
+                work.take(1)?;
+                base = base.min(world.capture_height(p[0], p[1]));
+            }
+            base
+        };
         ensure!(base.is_finite(), "OSM real supported building ground");
         let spec = geometry::Spec {
             id: &b.id,

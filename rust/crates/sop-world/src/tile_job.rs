@@ -766,6 +766,7 @@ impl TileBytes {
         } else {
             None
         };
+        let mut ramp_bytes=0;
         let levels = self
             .levels
             .as_ref()
@@ -782,6 +783,7 @@ impl TileBytes {
                 if let Some(p) = &index.bridge_preview {
                     p.patch_grid(&index, &tile, None, Some(decoded))?;
                 }
+                let walk=crate::bridge_walk::deck_for_tile(&tile).map_err(|e|anyhow::anyhow!("deck landing: {e:?}"))?;
                 crate::levels::decode(
                     decoded,
                     &index.terrain,
@@ -790,13 +792,22 @@ impl TileBytes {
                     [tile.r#box[0], tile.r#box[1]],
                 )?
                 .into_iter()
-                .zip(&tile.structures)
-                .map(|(grid, s)| crate::levels::Level::new(grid, s, tile.r#box))
+                .zip(&mut tile.structures)
+                .map(|(grid, s)| {
+                    if let Some(ramp)=walk.as_ref().and_then(|fit|fit.deck_ramp(s.level,&grid,index.reference())).or_else(||crate::path_bridges::motol(&tile.path_bridges,s.level)){
+                        let before=s.ramps.capacity();
+                        s.ramps.try_reserve_exact(1)?;
+                        ramp_bytes=checked_bytes([ramp_bytes,(s.ramps.capacity()-before)*std::mem::size_of::<crate::levels::Ramp>(),ramp.pts.capacity()*24])?;
+                        s.ramps.push(ramp);
+                    }
+                    crate::levels::Level::new(grid, s, tile.r#box)
+                })
                 .collect::<Result<Vec<_>>>()
             })
             .transpose()?
             .unwrap_or_default();
         drop(captured_levels);
+        let captured_input=checked_bytes([captured_input,ramp_bytes])?;
         if source_render {
             let model_pins=self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::retained_model_bytes);
             let input=checked_bytes([captured_input.checked_sub(model_pins).context("landmark decoded model input ownership")?,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),

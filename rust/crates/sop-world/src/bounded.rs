@@ -46,6 +46,9 @@ pub struct Building {
     pub no_ipr:bool,
     #[serde(default)]
     pub minh: f64,
+    pub shelter:Option<u8>,
+    #[serde(skip)]
+    pub canopy_base:Option<[f64;2]>,
 }
 #[derive(Debug, Deserialize)]
 pub struct Structure {
@@ -157,7 +160,9 @@ pub struct World {
     perimeter: bool,
     terrain_samplers: Vec<crate::terrain::Sampler>,
     tin: Option<crate::tin::Tin>,
-    levels: Vec<crate::levels::Level>,
+    pub(crate) levels: Vec<crate::levels::Level>,
+    landings: Vec<crate::path_bridges::Landing>,
+    pub(crate) landing_rails:Vec<[[f64;3];2]>,
     grades: crate::levels::Grades,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
     road_profile: Option<crate::road_height::Prepared>,
@@ -514,6 +519,8 @@ impl World {
             survey: surfaces.survey,
             tin: surfaces.tin,
             levels: surfaces.levels,
+            landings: Vec::new(),
+            landing_rails: Vec::new(),
             grades,
             roofs,
             water,
@@ -523,6 +530,9 @@ impl World {
             gutter_edges,
             kerbs: source_kerbs.as_ref().and_then(|k| k.raster.clone()),
         };
+        if !world.perimeter && world.underpass.is_none() && !world.tiles[0].metadata.path_bridges.is_empty() {
+            world.landings=crate::path_bridges::prepare(&world)?;
+        }
         let mut passage_state=std::mem::take(&mut world.passages);
         passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),passage_coverage);world.passages=passage_state;
         ensure!(world.passages.prepared.as_ref().is_none_or(|p|p.edits.iter().all(|e|!world.landmarks.excludes(e.parent))),"whole landmark and passage original-parent ownership overlap");
@@ -1698,7 +1708,14 @@ impl World {
     fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
         let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,
             ||self.surveyed(x,y,side,||self.raw_ground_on(x,y,side)),[x,y],side,self.index.reference());
-        crate::bridge_walk::after_grade(self.underpass.as_deref(),[x,y],side,self.index.reference(),h)
+        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(),[x,y],side,self.index.reference(),h);
+        self.landing_base(x,y,side,h)
+    }
+    fn landing_base(&self,x:f64,y:f64,side:Option<u8>,h:f64)->f64{
+        if self.landings.is_empty(){return h}
+        // Consumers apply their own kerb term after the shared terrain sample.
+        let depth=self.tram_depth(x,y,false);
+        crate::path_bridges::sample(&self.landings,x,y,side,h-depth)+depth
     }
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
@@ -1756,11 +1773,12 @@ impl World {
             };
             let bounds = metadata.r#box;
             let raw = |x, y, side| self.base_ground_on(x, y, side);
-            let edges = crate::steps::edges(
+            let edges = crate::steps::landing_edges(
                 &sides,
                 |x, y, s| raw(x, y, Some(s)),
                 bounds,
                 &crate::roads::crossers(tile),
+                &self.landings,
             )?;
             let mut source = |t| -> Result<()> {
                 if let Some(c) = capture.as_deref_mut() {
@@ -1790,6 +1808,11 @@ impl World {
                 }
                 Ok(())
             })?;
+            for e in edges.iter().filter(|e|e.railing){
+                let at=|[x,y]:[f64;2],h|[x+0.1*e.nx,y+0.1*e.ny,h];
+                self.landing_rails.try_reserve(1)?;
+                self.landing_rails.push([at(e.a,e.ha),at(e.b,e.hb)]);
+            }
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
             let geo = crate::raster::Geo::from_bounds(self.bounds);
             crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
@@ -2224,6 +2247,8 @@ impl World {
                 .sum(),
             self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
             self.grades.retained_bytes(),
+            self.landing_rails.capacity()*48,
+            self.landings.capacity()*std::mem::size_of::<crate::path_bridges::Landing>(),
             self.underpass.as_deref().map_or(0,crate::bridge_walk::Fit::retained_bytes),
             self.survey.as_ref().map_or(0,crate::road_surfaces::Prepared::owned_bytes),
             self.roofs.retained_bytes(),

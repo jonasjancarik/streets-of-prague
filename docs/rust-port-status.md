@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1035 Fit bridge terminals and open surveyed path landings (17 Dec 2026)
+
+R1034 joins both Charles Bridge banks to real deck heights. R1035 consumes whole path terminals, the Motol hospital ramp and raised station canopies. The shared samples preserve lower crossings. Step pieces resolve overlapping outlines independently and admit transverse landings with permanent metal rails along exposed edges. Deck ramps now blend feathered approaches against measured grids. Tests cover water, lower paths and the western abutment. Fresh path data required outside existing walk joins. Revalidate bridge openings, garden walls and foot access with physical readback.
+
 ## R1033 Stop traffic for boarding trams and place island boards (17 Dec 2026)
 
 R1032 feeds surveyed boarding lanes into the frozen traffic snapshot in tram order. Stopped cars queue behind the boarding area without creating another contact body. R1033 places independent low keep-right boards on surveyed island noses. Regenerated the 396-image road sign bank. Isolated Ujezd map preparation produced four stop lanes and eight island noses. Fresh survey output and matching map banks remain required for production coverage. Recheck queue release, sign clearance and sign receipts after assembly.

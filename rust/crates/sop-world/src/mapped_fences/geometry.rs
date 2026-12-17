@@ -471,5 +471,10 @@ pub(super) fn build(
             along += len;
         }
     }
+    // Permanent rails reuse metalwork only. The step owns contact.
+    for &[[x,y,z],[u,v,h]] in &world.landing_rails {
+        out.tick(1,cancel)?;
+        railings::build(&mut out,Kind::Railing,[x,y],[u,v],z,h,1.05,1.,0.,cancel)?;
+    }
     Ok(out)
 }

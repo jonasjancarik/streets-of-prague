@@ -17,6 +17,8 @@ pub enum Kind {
 pub struct Ramp {
     #[serde(default)]
     pub fallback: bool,
+    pub feather: Option<f64>,
+    pub bounds: Option<[f64; 4]>,
     pub w: f64,
     pub pts: Vec<[f64; 3]>,
 }
@@ -40,7 +42,11 @@ impl Ramps {
                 "ramp preparation budget"
             );
             ensure!(
-                r.w.is_finite()
+                r.feather.is_none_or(|v| v.is_finite() && v >= 0.)
+                    && r.bounds.is_none_or(|b| b.into_iter().all(f64::is_finite)
+                        && b[0] <= b[2]
+                        && b[1] <= b[3])
+                    && r.w.is_finite()
                     && r.w >= 0.
                     && r.w <= 1000.
                     && r.pts
@@ -96,9 +102,10 @@ impl Ramps {
         y: f64,
         reference: f64,
     ) -> std::result::Result<f64, E> {
-        let find = |fallback| {
+        let find = |fallback: bool| {
             let mut best = f64::INFINITY;
             let mut h = f64::NAN;
+            let mut weight = 1.;
             for (r, b) in ramps
                 .iter()
                 .zip(&self.boxes)
@@ -123,19 +130,42 @@ impl Ramps {
                     if d <= b[4] && d < best {
                         best = d;
                         h = ah + (bh - ah) * u - reference;
+                        weight = 1.;
+                        if !fallback && let Some(f) = r.feather.filter(|v| *v > 0.) {
+                            let len = hypot2(dx, dy);
+                            let end = if r.bounds.is_some() { 4. } else { f };
+                            weight = 1_f64.min((b[4] - d) / f);
+                            if i == 0 {
+                                weight = weight.min(t * len / end)
+                            }
+                            if i == last {
+                                weight = weight.min((1. - t) * len / end)
+                            }
+                            if let Some([a, b, c, d]) = r.bounds {
+                                weight *= (x - a).min(y - b).min(c - x).min(d - y).clamp(0., 1.);
+                            }
+                        }
                     }
                 }
             }
-            (best < f64::INFINITY).then_some(h)
+            (best < f64::INFINITY).then_some((h, weight))
         };
         let measured = match find(false) {
-            Some(h) => h,
+            Some((h, weight)) if weight < 1. => {
+                let z = base()?;
+                if z.is_finite() {
+                    z + weight * (h - z)
+                } else {
+                    h
+                }
+            }
+            Some((h, _)) => h,
             None => base()?,
         };
         if measured.is_finite() || !ramps.iter().any(|r| r.fallback) {
             Ok(measured)
         } else {
-            Ok(find(true).unwrap_or(f64::NAN))
+            Ok(find(true).map_or(f64::NAN, |(h, _)| h))
         }
     }
     fn bytes(&self) -> usize {

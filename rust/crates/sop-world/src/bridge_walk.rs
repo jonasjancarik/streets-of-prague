@@ -48,7 +48,131 @@ pub struct Segment {
     pub dz: f64,
     pub half: f64,
 }
+#[derive(Clone, Copy)]
+struct Join {
+    x: f64,
+    y: f64,
+    ux: f64,
+    uy: f64,
+    width: f64,
+    level: i32,
+    square: bool,
+}
+impl Join {
+    fn height(self, s: f64) -> f64 {
+        if self.square {
+            193.43 + 0.061 * s
+        } else {
+            192.94 + 0.046 * s
+        }
+    }
+    fn blend(self, x: f64, y: f64, h: f64, reference: f64) -> f64 {
+        let (dx, dy) = (x - self.x, y - self.y);
+        let s = dx * self.ux + dy * self.uy;
+        let across = (dx * self.uy - dy * self.ux).abs();
+        let (outside, inside) = if self.square {
+            ((s + 27.) / 5., (16. - s) / 3.)
+        } else {
+            (s + 13., 1.8 - s)
+        };
+        let mix = clamp01(outside.min(inside).min(self.width / 2. + 1. - across));
+        h + (self.height(s) - reference - h) * mix * mix * (3. - 2. * mix)
+    }
+}
+#[derive(Clone, Copy)]
+struct Path<'a> {
+    u: &'a str,
+    v: &'a str,
+    bridge: bool,
+    level: i32,
+    width: f64,
+    pts: &'a [[f64; 2]],
+}
+fn charles<'a>(paths: impl Iterator<Item = Path<'a>> + Clone) -> Result<Option<Fit>, PrepareError> {
+    let stub = paths
+        .clone()
+        .find(|p| p.u == "2455467935" && p.v == "5070400055" && p.bridge);
+    let square = paths
+        .clone()
+        .find(|p| p.u == "295173688" && p.v == "5010098613");
+    let east = paths
+        .clone()
+        .find(|p| p.u == "1083674658" && p.v == "2596760291" && p.bridge);
+    for (p, level, square) in [
+        stub.map(|p| {
+            let l = p.level;
+            (p, l, false)
+        }),
+        square.zip(east).map(|(p, b)| (p, b.level, true)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if level == 0 || p.pts.len() < if square { 3 } else { 2 } {
+            continue;
+        }
+        let [x, y] = p.pts[if square { 1 } else { p.pts.len() - 1 }];
+        let [ex, ey] = p.pts[0];
+        if ![x, y, ex, ey, p.width].into_iter().all(scalar) || p.width <= 0. {
+            return Err(PrepareError::Invalid);
+        }
+        let length = hypot2(ex - x, ey - y);
+        if length > 0.01 {
+            let r = if square { 34. } else { 19. };
+            return Ok(Some(Fit {
+                box_: [x - r, y - r, x + r, y + r],
+                segments: Vec::new(),
+                join: Some(Join {
+                    x,
+                    y,
+                    ux: (ex - x) / length,
+                    uy: (ey - y) / length,
+                    width: p.width,
+                    level,
+                    square,
+                }),
+            }));
+        }
+    }
+    Ok(None)
+}
+impl Fit {
+    pub(crate) fn deck_ramp(
+        &self,
+        level: i32,
+        grid: &crate::levels::Grid,
+        reference: f64,
+    ) -> Option<crate::levels::Ramp> {
+        let j = self.join.filter(|j| j.level == level)?;
+        let at = |s: f64| [j.x + s * j.ux, j.y + s * j.uy, j.height(s)];
+        let mut inside = at(if j.square { 22. } else { 16. });
+        inside[2] = grid.sample(inside[0], inside[1]) + reference;
+        inside[2].is_finite().then(|| crate::levels::Ramp {
+            fallback: false,
+            feather: None,
+            bounds: None,
+            w: j.width + 0.6,
+            pts: vec![at(-1.5), at(0.), inside],
+        })
+    }
+}
+pub(crate) fn deck_for_tile(tile: &crate::TileMetadata) -> Result<Option<Fit>, PrepareError> {
+    if tile.walk.len() > Limits::default().edges {
+        return Err(PrepareError::Limit);
+    }
+    charles(tile.walk.iter().filter_map(|e| {
+        Some(Path {
+            u: e.u.as_deref()?,
+            v: e.v.as_deref()?,
+            bridge: e.bridge,
+            level: e.level.unwrap_or(0),
+            width: e.width.unwrap_or(f64::NAN),
+            pts: &e.pts,
+        })
+    }))
+}
 pub struct Fit {
+    join: Option<Join>,
     box_: [f64; 4],
     segments: Vec<Segment>,
 }
@@ -94,10 +218,19 @@ pub(crate) fn for_tile(tile: &crate::TileMetadata) -> Result<Option<Box<Fit>>, P
         .structures
         .iter()
         .any(|s| s.kind == crate::levels::Kind::Bridge)
-        || !tile
-            .walk
-            .iter()
-            .any(|e| [e.u.as_deref(), e.v.as_deref()].contains(&Some("1238413407")))
+    {
+        return Ok(None);
+    }
+    if tile.walk.len() > Limits::default().edges {
+        return Err(PrepareError::Limit);
+    }
+    if let Some(join) = deck_for_tile(tile)? {
+        return Ok(Some(Box::new(join)));
+    }
+    if !tile
+        .walk
+        .iter()
+        .any(|e| [e.u.as_deref(), e.v.as_deref()].contains(&Some("1238413407")))
     {
         return Ok(None);
     }
@@ -241,6 +374,16 @@ pub fn compile(ways: &[RawStreetEdge], limits: Limits) -> Result<Option<Fit>, Pr
         }
     }
     add(&mut bytes, text, limits.bytes)?;
+    if let Some(join) = charles(ways.iter().map(|e| Path {
+        u: &e.u,
+        v: &e.v,
+        bridge: e.bridge,
+        level: e.level.unwrap_or(0),
+        width: e.width,
+        pts: &e.pts,
+    }))? {
+        return Ok(Some(join));
+    }
     if !ways
         .iter()
         .any(|e| e.u == "1238413407" || e.v == "1238413407")
@@ -340,7 +483,11 @@ fn build<'a>(
             s += d;
         }
     }
-    Ok((!segments.is_empty()).then_some(Fit { box_, segments }))
+    Ok((!segments.is_empty()).then_some(Fit {
+        box_,
+        segments,
+        join: None,
+    }))
 }
 #[expect(
     clippy::manual_clamp,
@@ -378,6 +525,9 @@ pub fn sample<E>(
     if matches!(side, Some(Side::True | Side::Label(1))) || x < x0 || x > x1 || y < y0 || y > y1 {
         return Ok(h);
     }
+    if let Some(j) = fit.join {
+        return Ok(j.blend(x, y, h, reference));
+    }
     let mut nearest = f64::INFINITY;
     let mut target = h;
     let mut width = 0.;
@@ -396,4 +546,36 @@ pub fn sample<E>(
     }
     let mix = clamp01((width + 1.4 - nearest.sqrt()) / 1.4);
     Ok(h + (target - h) * mix * mix * (3. - 2. * mix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn west_abutment_uses_survey_at_zero_and_real_deck_interior() {
+        let fit = charles(std::iter::once(Path {
+            u: "2455467935",
+            v: "5070400055",
+            bridge: true,
+            level: 2,
+            width: 4.,
+            pts: &[[4., 0.], [0., 0.]],
+        }))
+        .unwrap()
+        .unwrap();
+        let g = crate::levels::Grid {
+            heights: vec![14.; 4],
+            n: 2,
+            step: 16.,
+            corner: [0.; 2],
+        };
+        let ramp = fit.deck_ramp(2, &g, 180.).unwrap();
+        assert_eq!(ramp.pts[1], [0., 0., 192.94]);
+        assert_eq!(ramp.pts[2], [16., 0., 194.]);
+        assert_eq!(
+            after_grade(Some(&fit), [0., 0.], None, 180., 5.),
+            192.94 - 180.
+        );
+        assert_eq!(after_grade(Some(&fit), [0., 0.], Some(1), 180., 5.), 5.);
+    }
 }
