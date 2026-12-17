@@ -55,23 +55,7 @@ fn cell(x: f64) -> i32 {
     (x / 2.).floor() as i32
 }
 
-pub(super) fn apply(
-    chunks: &mut [Chunk],
-    available: usize,
-    cancel: Option<&dyn Fn() -> bool>,
-) -> Result<()> {
-    let stone = |c: &Chunk| matches!(c.material, Family::Setts | Family::AreaSetts);
-    if !chunks.iter().any(stone) {
-        return Ok(());
-    }
-    let n = chunks
-        .iter()
-        .filter(|c| paint(c.material))
-        .map(|c| c.vertices.len())
-        .sum::<usize>();
-    if n == 0 {
-        return Ok(());
-    }
+fn allocate(n: usize, available: usize) -> Result<Vec<Sample>> {
     ensure!(
         n <= available / size_of::<Sample>(),
         "paint laying scratch credit"
@@ -82,20 +66,14 @@ pub(super) fn apply(
         samples.capacity() <= available / size_of::<Sample>(),
         "paint laying allocation credit"
     );
-    for (chunk, c) in chunks.iter().enumerate().filter(|(_, c)| paint(c.material)) {
-        ensure!(!cancel.is_some_and(|f| f()), "paint laying cancelled");
-        for (vertex, v) in c.vertices.iter().enumerate() {
-            let p = v.position.map(f64::from);
-            samples.push(Sample {
-                chunk,
-                vertex,
-                cell: [cell(p[0]), cell(p[2])],
-                p,
-                near: 0.49,
-                lay: 0.,
-            });
-        }
-    }
+    Ok(samples)
+}
+fn lookup(
+    chunks: &[Chunk],
+    samples: &mut [Sample],
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<usize> {
+    let stone = |c: &Chunk| matches!(c.material, Family::Setts | Family::AreaSetts);
     samples.sort_unstable_by_key(|s| s.cell);
     let mut work = 0usize;
     for c in chunks.iter().filter(|c| stone(c)) {
@@ -129,6 +107,95 @@ pub(super) fn apply(
         }
         ensure!(!cancel.is_some_and(|f| f()), "paint laying cancelled");
     }
+    Ok(work)
+}
+
+pub(crate) fn deck_paint(
+    bank: &mut crate::static_tram::Prepared,
+    chunks: &[Chunk],
+    budget: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<usize> {
+    use crate::static_tram::Kind;
+    let retained = bank.retained_bytes();
+    if bank.stats.held_vertices == 0
+        || !chunks
+            .iter()
+            .any(|c| matches!(c.material, Family::Setts | Family::AreaSetts))
+    {
+        return Ok(0);
+    }
+    let n = bank
+        .parts
+        .iter()
+        .filter(|part| part.kind == Kind::Paint)
+        .map(|p| p.vertices.len())
+        .sum::<usize>();
+    let mut samples = allocate(
+        n,
+        budget.checked_sub(retained).context("deck paint scratch")?,
+    )?;
+    bank.stats.preparation_peak = bank
+        .stats
+        .preparation_peak
+        .max(retained + samples.capacity() * size_of::<Sample>());
+    for (chunk, part) in bank
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| part.kind == Kind::Paint)
+    {
+        for (vertex, v) in part.vertices.iter().enumerate() {
+            let p = v.position.map(f64::from);
+            samples.push(Sample {
+                chunk,
+                vertex,
+                cell: [cell(p[0]), cell(p[2])],
+                p,
+                near: 0.49,
+                lay: 0.,
+            });
+        }
+    }
+    let work = lookup(chunks, &mut samples, Some(cancel))?;
+    for s in samples {
+        bank.parts[s.chunk].vertices[s.vertex].coordinate = s.lay;
+    }
+    Ok(work)
+}
+pub(super) fn apply(
+    chunks: &mut [Chunk],
+    available: usize,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<()> {
+    let stone = |c: &Chunk| matches!(c.material, Family::Setts | Family::AreaSetts);
+    if !chunks.iter().any(stone) {
+        return Ok(());
+    }
+    let n = chunks
+        .iter()
+        .filter(|c| paint(c.material))
+        .map(|c| c.vertices.len())
+        .sum::<usize>();
+    if n == 0 {
+        return Ok(());
+    }
+    let mut samples = allocate(n, available)?;
+    for (chunk, c) in chunks.iter().enumerate().filter(|(_, c)| paint(c.material)) {
+        ensure!(!cancel.is_some_and(|f| f()), "paint laying cancelled");
+        for (vertex, v) in c.vertices.iter().enumerate() {
+            let p = v.position.map(f64::from);
+            samples.push(Sample {
+                chunk,
+                vertex,
+                cell: [cell(p[0]), cell(p[2])],
+                p,
+                near: 0.49,
+                lay: 0.,
+            });
+        }
+    }
+    lookup(chunks, &mut samples, cancel)?;
     for s in samples.into_iter().filter(|s| s.lay != 0.) {
         // Paint has a constant up normal from sports_ground::finish. Carry
         // the angle in its magnitude only after all contact and clipping

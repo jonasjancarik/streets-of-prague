@@ -306,6 +306,18 @@ impl Meter<'_> {
         Ok(())
     }
 }
+#[cfg(not(target_arch="wasm32"))]
+impl Prepared {
+    pub(crate) fn drape_paint(&mut self, chunks:&[crate::chunks::Chunk], budget:Budget, cancel:&dyn Fn()->bool,profile:crate::ground_work::Profile)->Result<()> {
+        if profile != crate::ground_work::Profile::Shared {
+            let work=crate::bounded::physics::deck_paint(self,chunks,budget.preparation_bytes,cancel)?;
+            let mut meter=Meter{profile,budget,stats:self.stats,cancel,external_bytes:0};
+            meter.work(work as u64)?;
+            self.stats=meter.stats;
+        }
+        Ok(())
+    }
+}
 pub fn prepare(
     world: &Arc<World>,
     digest: [u8; 32],

@@ -5,6 +5,8 @@ use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask, SOURCE_GROUND_WORK};
 mod render_parts;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use render_parts::deck_paint;
 mod ground_render;
 pub(crate) use ground_render::depth_boxes;
 mod kerb_render;

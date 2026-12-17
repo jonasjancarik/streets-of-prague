@@ -156,6 +156,7 @@ pub(crate) struct Ready {
     pipeline: Vec<crate::antialiasing::Pipeline>,
     projection: projection::Ready,
     asphalt: wgpu::BindGroup,
+    has_setts: bool,
     pavement: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
     cut: wgpu::Buffer,
@@ -259,7 +260,7 @@ impl Ready {
             p.set_vertex_buffer(1, hold.slice(..));
         }
         p.set_index_buffer(part.indices.slice(..), part.index_format);
-        let first=instance(part.kind,part.level);
+        let first=instance(part.kind,part.level)+if part.kind==Kind::Paint && !self.has_setts {2}else{0};
         let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
         if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,first..first+1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[slot(part.kind,part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
         if selected<part.count{p.draw_indexed(selected..part.count, 0, first..first+1);}
@@ -604,6 +605,7 @@ impl crate::Renderer {
             pipeline: pipelines,
             projection,
             asphalt: asphalt.bind.clone(),
+            has_setts: asphalt.paint_setts.is_some(),
             pavement: pavement.bind.clone(),
             layout,
             cut,

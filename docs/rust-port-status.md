@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1084 Drape bridge paint against surveyed street and square setts (17 Dec 2026)
+
+Deck paint now uses the same height-filtered lookup as surface paint and carries the laying angle in its existing coordinate channel. The worker charges the additional scratch and intersection work. Paint width offsets and bridge visibility remain independent. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1083 Stage native surveys beside the delivered city (17 Dec 2026)
 
 Added --stage to rust-survey-lanes.mjs for isolated assembly against an existing map. The worker projects traffic, technical parking, native paint, fitted terrain, tram neighbours and courtyard geometry from the original surveys. It preserves binary companions and the original index, requires distinct input and output and excludes stale passage banks. Static Prague preparation in progress. This is separate from fresh geography acquisition. Node syntax checks passed. Over 5000 tiles staged so far. No runtime qualification.

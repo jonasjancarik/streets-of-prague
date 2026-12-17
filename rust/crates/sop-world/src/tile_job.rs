@@ -1454,7 +1454,15 @@ impl TileBytes {
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
                 let retained_bytes=if capture_physics{physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?}else{preparation_bytes};
-                Ok(Some(Box::new(crate::static_tram::prepare_with_profile(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled,self.ground_work)?)))
+                let budget=crate::static_tram::Budget{preparation_bytes,retained_bytes};
+                let prepared=crate::static_tram::prepare_with_profile(&world,source_digest,budget,&cancelled,self.ground_work)?;
+                #[cfg(not(target_arch="wasm32"))]
+                let prepared={
+                    let mut bank=prepared;
+                    bank.drape_paint(&chunks,budget,&cancelled,self.ground_work)?;
+                    bank
+                };
+                Ok(Some(Box::new(prepared)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,static_tram.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;

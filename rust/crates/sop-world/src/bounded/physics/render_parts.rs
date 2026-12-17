@@ -5,6 +5,8 @@ use super::*;
 mod border;
 #[cfg(not(target_arch="wasm32"))]
 mod paint_laying;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use paint_laying::deck_paint;
 mod junction;
 /// Snapshot of the real cold Source caller, after clipping/kerb scratch drops.
 /// Metadata/container estimates stay conservative; shared model data is billed once.
