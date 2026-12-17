@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1079 Include play frames and device loss in local feedback (17 Dec 2026)
+
+Added the e0af0444 recent frame window and session histogram with main and queue times, settled hitch causes, graphics levels and device loss summaries. Explicit capsule export snapshots the play interval before the dialog. Local history is independent of anonymous statistics consent and sends nothing. Browser device APIs deferred. Strict Windows and native test compilation passed. No runtime qualification.
+
 ## R1078 Keep tram contact wires below bridges and support edge tracks (17 Dec 2026)
 
 Clipped the ten metre neighbour survey in Source tile order for new maps and 675 exact existing Prague and Ujezd tile digests. Native spans clear bends, ends, adjoining rails and bridge soffits. Added one-sided braced arms after all slide attempts. Static removal covers every brace while Rapier keeps the original pole body and fallen mesh. Regenerated the offline Source wire oracle. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

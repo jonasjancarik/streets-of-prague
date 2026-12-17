@@ -6,6 +6,7 @@ impl App {
             "open web services first"
         );
         anyhow::ensure!(self.presentation_frame_ready, "Native picture is preparing");
+        let seen=Instant::now();
         self.clear_play_input();
         let path = if let Some(path) = scripted {
             anyhow::ensure!(
@@ -81,16 +82,17 @@ impl App {
             .reserve_temporary_gpu(gpu_bytes)
             .context("feedback capture GPU is busy; try again")?;
         let camera = self.camera.context("feedback current camera unavailable")?;
+        let adapter=gpu.renderer.adapter.get_info();
         let context = format!(
-            "Streets of Prague Native {}\nPhysical handling; scene {}\nMap {} / {}\nGraphics {:?}{}\nFramebuffer {}x{}; HUD and minimap omitted\nNative diagnostic, not a browser replay. No saved game or local paths attached.",
+            "Streets of Prague Native {}\nPhysical handling; scene {}\nMap {} / {}\nGraphics {:?}{} ({:?}, {:?})\nFramebuffer {}x{}; HUD and minimap omitted\nNative diagnostic. No saved game or local paths attached.\n{}",
             env!("CARGO_PKG_VERSION"),
             self.scene_epoch,
             stream.index().area,
             stream.index().built,
-            gpu.renderer.adapter.get_info().name,
+            adapter.name,
             if gpu.software_graphics { " (software rendering)" } else { "" },
-            w,
-            h
+            adapter.backend, adapter.device_type,
+            w, h, self.statistics.feedback_report(seen)
         );
         let conditions = self.progress.weather.conditions();
         let scenario = format!(

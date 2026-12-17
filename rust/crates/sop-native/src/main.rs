@@ -6662,6 +6662,8 @@ impl App {
         });
         let Some(fault) = fault else { return false };
         self.statistics.fault(native_statistics::Fault::Device);
+        self.statistics.graphics_lost(fault["callback"]["reason"].as_str().unwrap_or("unknown"),
+            self.streaming.as_ref().map(|s|(s.cache.counts().gpu_bytes,s.cache.gpu_capacity())));
         self.profiler.marker("device_lost", fault.clone());
         self.last_device_fault = Some(fault);
         let retired=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
@@ -13470,7 +13472,8 @@ impl ApplicationHandler<Event> for App {
                     else{native_auto_metrics::Blocked::Ready};
                 let report_play=timing_block==native_auto_metrics::Blocked::Ready && self.input_focused && !self.start.screen.is_open();
                 if report_play{self.sample_statistics(dt);}
-                let mut measure=self.statistics.begin_measure(report_play,
+                self.statistics.feedback_level(now,self.audio_preferences.graphics().tier().as_str());
+                let mut measure=self.statistics.begin_measure(report_play,self.game.paused,
                     now, dt, self.generation, self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()));
                 let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
                     native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0),
@@ -14057,8 +14060,12 @@ impl ApplicationHandler<Event> for App {
                         if source_packet.is_some()&&retained_display.is_none()
                             &&let Some(timing)=timing_frame.take()
                             &&let Some(completion)=timing.submitted(Instant::now()){
-                            if let Some(m)=&mut measure {m.submitted(self.generation,completion.identity());}
-                            gpu.renderer.queue.on_submitted_work_done(move||completion.complete(Instant::now()));
+                            let feedback=measure.as_mut().and_then(|m|m.submitted(self.generation,completion.identity()));
+                            gpu.renderer.queue.on_submitted_work_done(move||{
+                                let now=Instant::now();
+                                completion.complete(now);
+                                if let Some(ack)=feedback {ack.complete(now);}
+                            });
                         }
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);

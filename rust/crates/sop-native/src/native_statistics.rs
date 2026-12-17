@@ -348,6 +348,7 @@ struct Session {
 }
 #[derive(Default)]
 pub(crate) struct Statistics {
+    local: Box<hitches::History>,
     endpoint: Option<reqwest::Url>,
     session: Option<Box<Session>>,
 }
