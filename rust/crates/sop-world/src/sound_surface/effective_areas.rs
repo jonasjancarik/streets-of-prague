@@ -24,14 +24,23 @@ impl Receipt {
         ensure!(sound.r#box==tile.r#box,"effective patches Source box differs");
         sound.validate()?;
         let memorial=crate::tile_sources::memorial::apply(sources.memorial_center(TileId(tile.i,tile.j)),sources.manifest_digest(),sound,tile,index,raw,budget)?;
+        // tiles.ts adds strips before withPatches. Keep the same square group
+        // for drawn paving, walking sounds, and the vegetation exclusion.
+        let solid_bytes=if tile.ipr.is_some(){group_bytes(&tile.solid)?}else{0};
+        ensure!(memorial.peak+solid_bytes<=budget,"frontage solid preparation");
+        if solid_bytes>0{sound.solid=tile.solid.clone();sound.validate()?;}
+        let (strips,street_index)=super::footing::frontage(sound,budget-memorial.peak-solid_bytes)?;
+        let paved=!strips.is_empty();
+        if paved{sound.areas.entry("square".into()).or_default().extend(strips);}
         let groups=checked_bytes(KEYS.iter().filter_map(|key|sound.areas.get(*key)).map(group_bytes).collect::<Result<Vec<_>>>()?)?;
         let patches=checked_bytes([sound.patches.paving.as_ref(),sound.patches.bed.as_ref(),sound.patches.pool.as_ref()].into_iter().flatten().map(group_bytes).collect::<Result<Vec<_>>>()?)?;
         // Preflight Vec growth, plot-ring copies, all possible authored patios,
         // and the existing Source building-id lookup BEFORE generating them.
         let plots=checked_bytes([sound.plots.iter().map(|p|p.ring.capacity()*16).sum(),sound.plots.len()*512])?;
-        let peak=checked_bytes([memorial.peak,checked_bytes([groups,patches,plots,512])?.checked_mul(4).ok_or_else(||anyhow::anyhow!("effective patches growth overflow"))?,sound.buildings.len()*96,size_of::<Self>()])?;
+        let peak=checked_bytes([memorial.peak,solid_bytes,street_index,checked_bytes([groups,patches,plots,512])?.checked_mul(4).ok_or_else(||anyhow::anyhow!("effective patches growth overflow"))?,sound.buildings.len()*96,size_of::<Self>()])?;
         ensure!(peak<=budget,"effective patches actual remaining input phase");
-        let changed=sound.apply_patches()?;
+        let mut changed=sound.apply_patches()?;
+        changed[0]|=paved;
         let mut added_bytes=checked_bytes([size_of::<Self>(),memorial.retained])?;
         for (i,key) in KEYS.iter().enumerate(){
             if !changed[i]{continue;}

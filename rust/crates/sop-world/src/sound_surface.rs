@@ -3,6 +3,7 @@
 use crate::bounded::Polygon;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+mod footing;
 mod sound_patio;
 mod tyre;
 pub use tyre::{TyreLatch, tyre_surface_streets};
@@ -74,6 +75,8 @@ pub struct EffectiveSource {
 }
 #[derive(Debug, Deserialize)]
 pub struct SoundTile {
+    #[serde(skip)]
+    solid: Vec<Polygon>,
     pub r#box: [f64; 4],
     pub areas: BTreeMap<String, Vec<Polygon>>,
     pub roads: BTreeMap<String, Vec<Polygon>>,
@@ -223,6 +226,7 @@ impl SoundTile {
             .values()
             .chain(self.roads.values())
             .flatten()
+            .chain(self.solid.iter())
             .chain(self.patches.paving.iter().flatten())
             .chain(self.patches.bed.iter().flatten())
             .chain(self.patches.pool.iter().flatten())
@@ -421,6 +425,7 @@ struct Segment {
 pub struct PreparedTile {
     bounds: [f64; 4],
     foot: Regions,
+    caps: footing::Caps,
     raised: Regions,
     passages: Vec<Segment>,
     passage_bins: Bins,
@@ -432,7 +437,9 @@ impl PreparedTile {
         }
         tile.validate()?;
         tile.apply_patches()?;
+        let caps = footing::Caps::prepare(&tile)?;
         let mut foot = Regions::default();
+        for p in tile.solid { foot.add(p, Footing::Hard)?; }
         fn add(
             out: &mut Regions,
             map: &mut BTreeMap<String, Vec<Polygon>>,
@@ -486,6 +493,7 @@ impl PreparedTile {
         let mut this = Self {
             bounds: tile.r#box,
             foot,
+            caps,
             raised: Regions::default(),
             passages: Vec::new(),
             passage_bins: Bins::default(),
@@ -553,11 +561,16 @@ impl PreparedTile {
         if level != 0 || self.passage(x, y, &mut work)? {
             return Ok(Footing::Hard);
         }
-        Ok(self.foot.at(x, y, &mut work)?.unwrap_or(Footing::Hard))
+        let surface = self.foot.at(x, y, &mut work)?.unwrap_or(Footing::Hard);
+        if surface == Footing::Grass && self.caps.covers(x, y, &mut work)? {
+            return Ok(Footing::Hard);
+        }
+        Ok(surface)
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.foot.retained_bytes()
+            + self.caps.bytes()
             + self.raised.retained_bytes()
             + self.passage_bins.retained_bytes()
             + self.passages.capacity() * std::mem::size_of::<Segment>()

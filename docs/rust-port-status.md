@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1059 Share frontage paving and kerb footing across native ground (17 Dec 2026)
+
+Ported e0af0444 frontagePaving before effective area patches. IPR solid cover takes precedence in the shared foot/lawn query. Indexed road, sett, trambed and parking edges include horizontal seams and island holes. Effective square strips reach drawing and ground consumers. Strict native and Wasm checks plus native/world test compilation passed. Regression cases compiled for a continuous frontage and paired inner and outer kerb boundaries. No new runtime evidence.
+
 ## R1058 Match slope-aware lawn placement and ranked draw ranges (17 Dec 2026)
 
 Replaced the old random scatter with e0af0444 interleaved lawn cells, verge narrowing, two-scale growth, slope lighting, fade-ranked draw counts and distant lawn colour. Source-sliced retries preserve draws and charge retained ranks. Pinned TypeScript supplied negative-cell UVs and five draw counts for regression code. Strict native and Wasm checks plus native/world/render test compilation passed. Kerb and frontage ground queries follow separately. No runtime or visual evidence.
