@@ -779,6 +779,7 @@ impl App {
                     && !self.missions.as_ref().is_some_and(|m| m.dialog_active())
                 {
                     self.input.jump = true;
+                    self.statistics.did(crate::native_statistics::Event::Jump);
                 }
             }
             Action::Taxi | Action::CancelTaxi => {

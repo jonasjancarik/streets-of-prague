@@ -577,6 +577,7 @@ impl App {
             }
             o.board(id, p, z, &waters)
                 .map_err(|e| anyhow::anyhow!("Source boat E: {e:?}"))?;
+            self.statistics.did(crate::native_statistics::Event::Boat);
             self.input.jump = false;
         }
         self.native_follow

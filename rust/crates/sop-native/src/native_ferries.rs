@@ -672,6 +672,7 @@ impl App {
             .unwrap()
             .board(id)
             .map_err(|e| anyhow::anyhow!("actual ferry boarding: {e:?}"))?;
+        self.statistics.did(crate::native_statistics::Event::Ferry);
         // Source E hides the shore Walker; the original ferry update/seat
         // phase attaches it on the next actual world step. Do not expose a
         // remote deck plane to the still-on-shore camera before that phase.

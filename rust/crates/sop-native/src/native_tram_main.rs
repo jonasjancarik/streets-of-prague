@@ -763,6 +763,7 @@ impl App {
             self.police.inspector.as_mut().unwrap().cancel_trip();
             return Err(e);
         }
+        self.statistics.did(crate::native_statistics::Event::Tram);
         self.tram_service.permit = Some(permit);
         self.tram_service.ride_at = None;
         self.pointer.invalidate();

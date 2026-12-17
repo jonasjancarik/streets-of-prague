@@ -494,6 +494,7 @@ impl App {
         };
         let permit = Some(permit);
         ensure!(self.funicular.owner.board(id), "actual funicular admission");
+        self.statistics.did(crate::native_statistics::Event::Funicular);
         self.funicular.standing=Some(floor);
         self.funicular.permit = permit;
         self.funicular.at = None;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R909 Count native map, transport and driving activities at their source (17 Dec 2026)
+
+The opt-in session now counts map use and selections, jump edges, radio changes, aircraft and water boarding, tram and bus door actions and funicular admission. Held taxi, tram driving, fare evasion, fast travel, assist, horn and spray events count on rising edges. Wanted transitions count increases only. Static regression covers held events across flush. Other activity producers, lifecycle and actual delivery remain open.
+
 ## R908 Connect optional anonymous session totals to native settings and lifecycle (17 Dec 2026)
 
 Native builds configured with VITE_TELEMETRY_URL expose an explicit opt-in profile preference outside --go. A bounded worker sends start and aggregate play, view, job and manual save totals to the HTTPS service on lifecycle boundaries. Disabling clears pending work. Native defaults off. Shared panel row indexing covers touch changes. Other Source event producers remain partial. Service delivery, shutdown timing and privacy review remain open. No live reports or qualification.

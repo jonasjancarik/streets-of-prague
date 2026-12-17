@@ -31,6 +31,7 @@ impl App {
     fn navigation_air(&self)->Option<([f64;2],f64)>{
         self.player_air.current().map(|(_,a)|(a.point,a.heading))
     }
+    pub(super) fn map_walking(&self)->bool { self.game.view==sop_core::play::View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger() }
     pub(super) fn navigation_passenger(&self)->bool {
         self.surface_ride() || self.metro_trip.active()
     }
@@ -88,6 +89,7 @@ impl App {
                 self.satnav.goal(),
                 self.game.paused,
             )?;
+            self.statistics.did(crate::native_statistics::Event::Map);
             self.game.paused = true;
             self.clear_play_input();
             self.physics.discard_wall_debt();
@@ -103,6 +105,8 @@ impl App {
                 self.satnav
                     .pick(&mvp.world.index, &stream.navigation, goal)
                     .map_err(|e| anyhow::anyhow!("map selection: {e:?}"))?;
+                use crate::native_statistics::Event;
+                self.statistics.did(if self.map_walking(){Event::Walk}else{Event::Drive});
             } else if out.clear {
                 self.satnav.clear();
             }

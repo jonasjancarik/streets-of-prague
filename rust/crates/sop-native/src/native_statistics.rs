@@ -56,9 +56,47 @@ impl Frames {
             "p95Ms":self.percentile(0.95),"hitches":self.hitches,"stalls":self.stalls})
     }
 }
+macro_rules! activities {
+    ($($event:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum Event { $($event),+ }
+        const NAMES: &[&str] = &[$($name),+];
+    };
+}
+activities! {
+    Completed => "finished a job",
+    Failed => "failed or gave up a job",
+    Saved => "saved the game by hand",
+    Map => "opened the map",
+    Walk => "picked a place to walk to",
+    Drive => "picked a place to drive to",
+    Jump => "jumped",
+    Radio => "changed the radio station",
+    Tram => "rode a tram",
+    Doors => "opened the tram doors",
+    Assist => "used lane assist",
+    Spray => "sprayed the water cannon",
+    Boat => "took a pedal boat",
+    Ferry => "took a ferry",
+    Funicular => "rode the funicular",
+    Air => "flew a helicopter",
+    BusDoors => "opened the bus doors",
+    Horn => "honked",
+    Driver => "took over a tram",
+    Rider => "rode in a taxi",
+    Call => "called a taxi",
+    Dodge => "rode without a ticket",
+    Fast => "sped up a ride or a wait",
+    One => "wanted: 1 star",
+    Two => "wanted: 2 stars",
+    Three => "wanted: 3 stars",
+    Four => "wanted: 4 stars",
+    Five => "wanted: 5 stars",
+}
 #[derive(Default)]
 struct Totals {
-    activity: [Activity; 3],
+    previous_stars: u8,
+    activity: [Activity; NAMES.len()],
     all: Frames,
     views: [Frames; 3],
     modes: [f64; 5],
@@ -74,16 +112,39 @@ struct Totals {
 }
 #[derive(Default)]
 struct Activity {
+    ongoing: bool,
     times: u64,
     first_at: f64,
     changed: bool,
 }
 impl Totals {
-    fn did(&mut self, index: usize, n: u32) {
+    fn doing(&mut self, event: Event, on: bool) {
+        let was = std::mem::replace(&mut self.activity[event as usize].ongoing, on);
+        if on && !was {
+            self.did(event, 1);
+        }
+    }
+    fn wanted(&mut self, stars: u8) {
+        self.stars = self.stars.max(u64::from(stars));
+        if stars > self.previous_stars
+            && let Some(&event) = [
+                Event::One,
+                Event::Two,
+                Event::Three,
+                Event::Four,
+                Event::Five,
+            ]
+            .get(usize::from(stars) - 1)
+        {
+            self.did(event, 1);
+        }
+        self.previous_stars = stars;
+    }
+    fn did(&mut self, event: Event, n: u32) {
         if n == 0 || self.tier.is_empty() {
             return;
         }
-        let a = &mut self.activity[index];
+        let a = &mut self.activity[event as usize];
         if a.times == 0 {
             a.first_at = self.all.seconds.round();
         }
@@ -130,17 +191,13 @@ impl Totals {
                 views.push(fields);
             }
         }
-        play["saves"] = self.activity[2].times.into();
+        play["saves"] = self.activity[Event::Saved as usize].times.into();
         let mut packets = vec![("frames", frames), ("play", play)];
         if !views.is_empty() {
             packets.push(("view", Value::Array(views)));
         }
         let mut changed = Vec::new();
-        for (a, name) in self.activity.iter_mut().zip([
-            "finished a job",
-            "failed or gave up a job",
-            "saved the game by hand",
-        ]) {
+        for (a, name) in self.activity.iter_mut().zip(NAMES) {
             if std::mem::take(&mut a.changed) {
                 changed.push(json!({"kind":"did","name":name,"seq":self.seq,"firstAt":a.first_at,"times":a.times,"amount":0}));
             }
@@ -197,9 +254,9 @@ impl Statistics {
             }));
         }
     }
-    pub fn manual_saved(&mut self) {
+    pub fn did(&mut self, event: Event) {
         if let Some(s) = self.session.as_mut() {
-            s.totals.did(2, 1);
+            s.totals.did(event, 1);
         }
     }
     pub fn flush(&mut self, runtime: &Runtime) {
@@ -301,19 +358,46 @@ impl App {
             totals.changes += 1;
         }
         totals.tier = tier;
-        totals.did(0, jobs[0]);
-        totals.did(1, jobs[1]);
+        totals.did(Event::Completed, jobs[0]);
+        totals.did(Event::Failed, jobs[1]);
         totals.money = self.progress.wallet.balance;
         totals.tally = [
             self.wrecked,
             self.police.arrest.as_ref().map_or(0, |a| a.busted),
             self.recovery.wasted,
         ];
-        totals.stars = totals.stars.max(
-            self.police
-                .owner
-                .as_ref()
-                .map_or(0, |p| u64::from(p.wanted.stars())),
+        totals.wanted(self.police.owner.as_ref().map_or(0, |p| p.wanted.stars()));
+        totals.doing(
+            Event::Assist,
+            self.game.driving && self.lane_assist.hint().is_some(),
+        );
+        totals.doing(
+            Event::Spray,
+            self.game.driving && self.fire.cannon.jet.is_some(),
+        );
+        totals.doing(Event::Horn, self.audio_events.horn_held());
+        totals.doing(Event::Driver, self.tram_service.driving());
+        totals.doing(Event::Rider, self.taxi.riding());
+        totals.doing(Event::Call, self.taxi.coming());
+        let dodging = Some(sop_core::money::PidState::Dodging);
+        totals.doing(
+            Event::Dodge,
+            self.metro_trip.dodging()
+                || self.tram_service.active()
+                    && self.tram_service.owner.as_ref().and_then(|o| o.pid.state) == dodging
+                || self.bus_service.active() && self.bus_service.pid.state == dodging
+                || self.funicular.active() && self.funicular.pid.state == dodging
+                || self.ferries.active() && self.ferries.pid.state == dodging,
+        );
+        totals.doing(
+            Event::Fast,
+            self.tram_service.wait_scale > 1.5
+                || self.input.run
+                    && (self.tram_service.active()
+                        || self.bus_service.active()
+                        || self.taxi.riding()
+                        || self.funicular.active()
+                        || self.ferries.active()),
         );
         let start = session.start.is_some();
         totals.sample(dt, self.game.paused, view, mode, point);
@@ -325,6 +409,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn held_actions_survive_flush_and_wanted_counts_only_increases() {
+        let mut t = Totals {
+            tier: "high",
+            ..Default::default()
+        };
+        t.doing(Event::Horn, true);
+        t.wanted(3);
+        t.flush();
+        t.doing(Event::Horn, true);
+        t.wanted(2);
+        assert!(t.flush().is_empty());
+        t.doing(Event::Horn, false);
+        t.doing(Event::Horn, true);
+        t.wanted(3);
+        assert_eq!(t.stars, 3);
+        let packets = t.flush();
+        let activity = packets.last().unwrap().1.as_array().unwrap();
+        assert_eq!(activity.len(), 2);
+        assert!(activity.iter().all(|a| a["times"] == 2));
+    }
     #[test]
     fn totals_exclude_pause_gaps_and_jumps_and_never_serialize_points() {
         let mut t = Totals::default();

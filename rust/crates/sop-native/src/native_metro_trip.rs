@@ -310,6 +310,7 @@ impl State {
         std::mem::size_of::<Self>()+2*std::mem::size_of::<usize>()
             +32*(std::mem::size_of::<String>()+128*4)+4*1024
     }
+    pub fn dodging(&self)->bool { self.active() && self.dodging }
     pub fn active(&self) -> bool {
         self.phase.is_some()
     }

@@ -711,6 +711,9 @@ impl App {
             ensure!(self.options.stop_waiting,"bus passenger doors require actual stop queues");
             let id=self.player_vehicle.city_id().context("actual driven bus identity")?;
             let result=self.stop_waiting.toggle_driven_doors(id,&mut self.game.car);
+            if matches!(result,crate::native_stop_waiting::DoorAction::Opened(_)) {
+                self.statistics.did(crate::native_statistics::Event::BusDoors);
+            }
             self.ticket_notice.bus_doors(result,self.pause_menu.status().language);
             return Ok(true);
         }

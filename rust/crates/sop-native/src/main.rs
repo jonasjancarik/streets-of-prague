@@ -3298,6 +3298,7 @@ impl App {
             audio::RadioCommand::Next
         })?;
         let station=self.radio.as_ref().and_then(|live|live.status().station);
+        self.statistics.did(native_statistics::Event::Radio);
         self.ticket_notice.radio(station,self.pause_menu.status().language);
         Ok(())
     }
@@ -9039,7 +9040,7 @@ impl App {
                 }
                 KeyCode::KeyM if self.streaming.is_some() => self.toggle_street_sound(),
                 KeyCode::Space if !self.game.driving && !self.game.paused && !self.player_air.active()
-                    && (self.game.walker.flight.is_some() || !self.taxi.coming()) => self.input.jump = true,
+                    && (self.game.walker.flight.is_some() || !self.taxi.coming()) => { self.input.jump = true; self.statistics.did(native_statistics::Event::Jump); },
                 KeyCode::Escape => self.request_exit(event_loop),
                 KeyCode::F5 => self.manual_save_key(),
                 KeyCode::KeyP => self.game.paused = !self.game.paused,
@@ -9527,7 +9528,7 @@ impl App {
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_camera");
         let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
-        let map_walking=self.game.view==View::Eye && !self.game.driving && !self.player_air.active() && !self.navigation_passenger();
+        let map_walking=self.map_walking();
         let pad_camera = self.pad.using_pad() && self.settings_view_available() && self.first_person_settings.is_open()
             && self.camera_panel_ready(self.input_focused || self.options.scripted);
         let pad_photo = pad_camera && self.photo_scene_available();
@@ -12274,7 +12275,7 @@ impl ApplicationHandler<Event> for App {
                 let full = written.storage_full();
                 let (saved, retired) = self.saves.finish(written);
                 if manual {
-                    if saved{self.statistics.manual_saved();}
+                    if saved{self.statistics.did(native_statistics::Event::Saved);}
                     self.pause_menu.report(if saved {
                         native_pause_menu::Notice::Saved
                     } else if full {

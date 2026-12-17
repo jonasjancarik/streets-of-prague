@@ -535,6 +535,7 @@ impl App {
                     return Ok(true);
                 }
                 owner.set_occupied(occupied)?;
+                if occupied.is_some() { self.statistics.did(crate::native_statistics::Event::Air); }
                 self.game.walker = walker;
                 self.game.walker_support = support;
                 self.player_air.interaction_needed = None;

@@ -233,6 +233,7 @@ impl App {
                 self.tram_alight(true)?;
             }
             KeyCode::KeyX => {
+                self.statistics.did(crate::native_statistics::Event::Doors);
                 let owner = self.tram_service.owner.as_mut().unwrap();
                 let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
                 if owner.passengers.vehicle.is_some()||owner.passengers.open_pending() {
