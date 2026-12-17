@@ -28,6 +28,12 @@ impl PlacementQueries for Queries<'_, '_> {
             .sealed_car_placement_region_ready(self.stamp, bounds)
             .map_err(|_| Error::Unready("sealed placement actual Source region"))
     }
+    #[cfg(feature="rapier-physics")]
+    fn mission_region(&self, epoch: u64, bounds: [[f64; 2]; 2]) -> Result<bool, Error> {
+        self.epoch(epoch)?;
+        self.physics.borrow().sealed_mission_region_ready(self.stamp, bounds)
+            .map_err(|_| Error::Unready("sealed mission placement region"))
+    }
     fn clear(&self, epoch: u64, car: &Car, matrix: [[f64; 4]; 4]) -> Result<bool, Error> {
         self.epoch(epoch)?;
         self.physics

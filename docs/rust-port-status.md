@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R928 Keep mission fallback searches live at surveyed boundaries (17 Dec 2026)
+
+Fetch, Wreck and Fire now wait for the full indexed search area, including post owners, without requiring absent map cells to become resident. Unknown providers retain strict readiness. Every concrete candidate still needs the entire R2 support envelope and actual collider query. Physical pinning and admission use the clipped tile interior for narrow final strips. Added gap and strip regressions. Native and wasm strict checks passed, native/core/physics test code compiled. Recheck map edges and missing-tile holds, constructor draws, failed search retries, support pinning and false alarms.
+
 ## R927 Classify standing barrier impacts from the solved fence mesh (17 Dec 2026)
 
 R2 reads the winning horizontal contact on the actual mapped panel, selects the surviving Source section by its compacted triangle span and sends fence, hedge or rail material to existing player and NPC crash and debris listeners. Broken sections already supplied material. Rapier motion, speed, damage and landing selection are unchanged. Strict native and wasm passed, including type checks for native and physics test code. Replay scrapes, debris RNG and audio after mixed breaks and reloads.

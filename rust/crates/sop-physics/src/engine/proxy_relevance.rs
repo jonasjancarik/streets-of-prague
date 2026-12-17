@@ -138,7 +138,11 @@ impl SealedPlacement<'_> {
     }
     pub fn region(&self, bounds: [[f64; 2]; 2]) -> Result<(), Error> {
         self.current()?;
-        self.scene.placement_region_geometry(bounds)
+        self.scene.placement_region_geometry(bounds, false)
+    }
+    pub fn mission_region(&self, bounds: [[f64; 2]; 2]) -> Result<(), Error> {
+        self.current()?;
+        self.scene.placement_region_geometry(bounds, true)
     }
     pub fn clear(&self, car: &Car, matrix: [[f64; 4]; 4]) -> Result<bool, Error> {
         self.current()?;
@@ -197,7 +201,7 @@ impl Scene {
         self.check_sealed_placement(stamp)?;
         Ok(SealedPlacement { scene: self, stamp })
     }
-    pub fn check_car_placement_region(
+    pub fn check_mission_search_region(
         &self,
         epoch: u64,
         bounds: [[f64; 2]; 2],
@@ -206,9 +210,11 @@ impl Scene {
         if !self.r2_budget || self.r2.as_ref().is_none_or(|r| r.pending) {
             return Err(Error::ForeignSource);
         }
-        self.placement_region_geometry(bounds)
+        self.placement_region_geometry(bounds, true)
     }
-    fn placement_region_geometry(&self, bounds: [[f64; 2]; 2]) -> Result<(), Error> {
+    // A mission search can span a permanent gap. Only its indexed cells
+    // can require a chunk. Concrete shapes always use the strict path.
+    fn placement_region_geometry(&self, bounds: [[f64; 2]; 2], search: bool) -> Result<(), Error> {
         if bounds.into_iter().flatten().any(|n| !n.is_finite())
             || bounds[0][0] > bounds[1][0]
             || bounds[0][1] > bounds[1][1]
@@ -233,13 +239,11 @@ impl Scene {
         for i in lo[0]..=hi[0] {
             for j in lo[1]..=hi[1] {
                 let tile = sop_world::streaming::TileId(i as i32, j as i32);
-                if !self.map.contains_tile(tile){return Err(Error::Outside(bounds[0]));}
-                let centre = [
-                    (i as f64 + 0.5) * self.map.tile - self.map.origin[0],
-                    (j as f64 + 0.5) * self.map.tile - self.map.origin[1],
-                ];
-                if self.pins.at(centre) == Some(tile)
-                    && !self
+                if self.pins.tile_interior(tile).and_then(|p| self.pins.at(p)) != Some(tile) {
+                    if search { continue; }
+                    return Err(Error::Outside(bounds[0]));
+                }
+                if !self
                         .chunks
                         .iter()
                         .any(|c| c.ticket.tile == tile && self.expected.contains(&c.ticket))
@@ -278,7 +282,7 @@ impl Scene {
         self.placement_region_geometry([
             [bounds.mins.x, -bounds.maxs.z],
             [bounds.maxs.x, -bounds.mins.z],
-        ])?;
+        ], false)?;
         for (handle, collider) in self.backend.world.colliders.iter() {
             if !collider.is_enabled() {
                 continue;

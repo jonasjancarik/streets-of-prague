@@ -8,6 +8,12 @@ pub trait Ground {
     /// Full prepared owner coverage for a suspended Source query box. Unknown
     /// providers fail closed; sparse point probes are not whole-region proof.
     fn ready_region(&self, _bounds:[[f64;2];2])->bool {false}
+    /// Search only. Permanent holes are known blocked cells, while every
+    /// indexed tile must be ready before any constructor draws. A body still
+    /// needs full ready_region coverage before the host may install it.
+    fn placement_region_ready(&self, bounds: [[f64; 2]; 2]) -> bool {
+        self.ready_region(bounds)
+    }
     /// Source TileWorld.grid.at. Cold placement can retain a pending query.
     /// 254 is isolated open ground, 255 is solid. Tracked actors use cell_at.
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
@@ -85,6 +91,7 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
         (**self).crowd_fence(x,y,radius,up,include)
     }
     fn ready_region(&self, bounds:[[f64;2];2])->bool {(**self).ready_region(bounds)}
+    fn placement_region_ready(&self, bounds:[[f64;2];2])->bool {(**self).placement_region_ready(bounds)}
     fn height(&self, x: f64, y: f64) -> f64 {
         (**self).height(x, y)
     }

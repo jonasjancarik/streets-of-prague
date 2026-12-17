@@ -406,7 +406,7 @@ impl State {
     }
     pub fn prepare_car_placement(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<bool>{
         let Some(scene)=self.scene.as_deref()else{return Ok(false);};
-        match scene.check_car_placement_region(epoch,bounds){
+        match scene.check_mission_search_region(epoch,bounds){
             Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(tile))=>{self.add_demand(tile)?;Ok(false)},
             Err(crate::native_physics::Error::ForeignSource)=>Ok(false),
             Err(e)=>Err(anyhow::anyhow!("mission car region: {e:?}")),
@@ -414,7 +414,7 @@ impl State {
     }
     pub fn car_placement_region_ready(&self,epoch:u64,bounds:[[f64;2];2])->Result<bool>{
         let Some(scene)=self.scene.as_deref()else{return Ok(false);};
-        match scene.check_car_placement_region(epoch,bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_)|crate::native_physics::Error::ForeignSource)=>Ok(false),Err(e)=>Err(anyhow::anyhow!("mission car region: {e:?}"))}
+        match scene.check_mission_search_region(epoch,bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_)|crate::native_physics::Error::ForeignSource)=>Ok(false),Err(e)=>Err(anyhow::anyhow!("mission car region: {e:?}"))}
     }
     pub fn car_placement_clear(&self,epoch:u64,car:&Car,matrix:[[f64;4];4])->Result<bool>{
         self.scene.as_deref().ok_or_else(||anyhow::anyhow!("mission car Scene unavailable"))?.car_placement_clear(epoch,car,matrix).map_err(|e|anyhow::anyhow!("mission car actual query: {e:?}"))
@@ -430,6 +430,11 @@ impl State {
         let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
         let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
         match query.region(bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_))=>Ok(false),Err(e)=>Err(anyhow::anyhow!("sealed placement region: {e:?}"))}
+    }
+    pub fn sealed_mission_region_ready(&self,stamp:(u64,u64),bounds:[[f64;2];2])->Result<bool>{
+        let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
+        let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
+        match query.mission_region(bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_))=>Ok(false),Err(e)=>Err(anyhow::anyhow!("sealed placement region: {e:?}"))}
     }
     /// Separate demand publication after a read-only sealed query reported a
     /// real missing indexed tile. Never changes the Scene/solve/receipt itself.

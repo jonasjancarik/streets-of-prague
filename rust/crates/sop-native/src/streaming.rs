@@ -2592,6 +2592,7 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn placement_region_ready(&self, bounds:[[f64;2];2])->bool { self.source_crowd_region_ready(bounds) }
     fn outside_coverage(&self, x:f64, y:f64) -> bool {
         match self { Self::Stream(w)=>w.outside_coverage(x,y), Self::Bounded(w)=>w.outside_coverage(x,y) }
     }
@@ -2717,6 +2718,7 @@ impl Streaming {
     }
 }
 impl Ground for Streaming {
+    fn placement_region_ready(&self, bounds:[[f64;2];2])->bool { self.source_crowd_region_ready(bounds) }
     fn outside_coverage(&self, x: f64, y: f64) -> bool {
         x.is_finite() && y.is_finite() && self.coverage.at([x,y]).is_none()
     }

@@ -41,7 +41,7 @@ pub fn place<'a>(
     }) {
         return Err(Error::Invalid("mission car paint"));
     }
-    if !ground.ready_region(area) {
+    if !ground.placement_region_ready(area) {
         return Err(Error::Unready("mission car whole ground region"));
     }
     let mut n = 0;
@@ -94,6 +94,30 @@ mod tests {
         fn solid(&self, _: f64, _: f64) -> bool {
             false
         }
+    }
+    #[test]
+    fn permanent_gap_is_blocked_without_spending_a_constructor_draw() {
+        struct Edge;
+        impl Ground for Edge {
+            fn placement_region_ready(&self, _: [[f64; 2]; 2]) -> bool { true }
+            fn placement_cell(&self, x: f64, _: f64) -> Option<u8> {
+                Some(if x < 0. { 255 } else { 0 })
+            }
+            fn height(&self, _: f64, _: f64) -> f64 { 12. }
+            fn solid(&self, x: f64, _: f64) -> bool { x < 0. }
+        }
+        let mut draws = 0;
+        let mut checks = 0;
+        let (car, _) = place(FourWheelClass::Sedan, [-0.5, 0.], None, &std::sync::Arc::new(Edge),
+            &mut || { draws += 1; 0.5 },
+            &mut |_, _| { checks += 1; Ok(false) },
+            &mut |_| Ok(true)).unwrap().unwrap();
+        assert_eq!([car.x,car.y], [3.5,0.]);
+        assert_eq!(checks, 1);
+        let mut expected = 1;
+        crate::traffic::source_constructor_profile(FourWheelClass::Sedan,
+            &mut || { expected += 1; 0.5 }).unwrap();
+        assert_eq!(draws, expected);
     }
     #[test]
     fn full_source_search_preserves_constructor_draws_and_refuses_unprepared_ground() {

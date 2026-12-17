@@ -90,10 +90,7 @@ impl Pins {
             for j in a.1..=b.1 {
                 for i in a.0..=b.0 {
                     let id = TileId(i, j);
-                    let p = [
-                        (f64::from(i) + 0.5) * self.map.tile - self.map.origin[0],
-                        (f64::from(j) + 0.5) * self.map.tile - self.map.origin[1],
-                    ];
+                    let p = self.tile_interior(id).ok_or(Error::Outside([x0, y0]))?;
                     if self.at(p) != Some(id) {
                         return Err(Error::Outside(p));
                     }
@@ -126,6 +123,12 @@ impl Pins {
             + self.available.capacity()
             + (self.tiles.capacity() + self.next.capacity()) * std::mem::size_of::<TileId>()
     }
+    // The final surveyed strip can end before the nominal tile midpoint.
+    // Membership is still authenticated by at() against the actual map.
+    pub(super) fn tile_interior(&self, id: TileId) -> Option<[f64; 2]> {
+        let [x, y, u, v] = self.map.tile_bounds(id)?;
+        Some([(x + u) * 0.5, (y + v) * 0.5])
+    }
     pub(super) fn at(&self, p: [f64; 2]) -> Option<TileId> {
         if p.iter().any(|v| !v.is_finite()) {
             return None;
@@ -147,6 +150,16 @@ mod tests {
     fn map() -> Arc<MapIndex> {
         Arc::new(MapIndex::decode(br#"{"format":2,"area":"physics-pin-fixture","built":"primitive","size":[750,250],"origin":[0,0],"tile":250,"cols":3,"rows":1,"tiles":[[0,0,0],[1,0,0],[2,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap())
     }
+    #[test]
+    fn narrow_survey_strip_retains_only_actual_support() {
+        let map = Arc::new(MapIndex::decode(br#"{"format":2,"area":"physics-pin-fixture","built":"primitive","size":[280,250],"origin":[0,0],"tile":250,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let mut pins = Pins::new(map.clone(), 2, 2).unwrap();
+        pins.prepare(&map, [Footprint { bounds: [248., 20., 266., 38.] }]).unwrap();
+        assert!(pins.requires(TileId(1, 0)));
+        assert!(matches!(pins.prepare(&map, [Footprint { bounds: [266., 20., 280., 38.] }]), Err(Error::Outside(_))));
+        assert!(pins.requires(TileId(0, 0)));
+    }
+
     #[test]
     fn sleeping_footprints_keep_support_required_and_refusal_is_atomic() {
         let map = map();

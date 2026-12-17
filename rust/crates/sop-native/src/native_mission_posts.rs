@@ -16,7 +16,7 @@ use sop_world::{
         context::Page,
         producer::{Post, touches},
     },
-    streaming::{Cache, TemporaryCpu, TileId},
+    streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
 };
 use std::cell::RefCell;
@@ -39,54 +39,50 @@ impl Street<'_> {
             return Ok(false);
         };
         let stream = self.stream;
-        let (Some(lo), Some(hi)) = (stream.coverage.at(bounds[0]), stream.coverage.at(bounds[1]))
-        else {
-            return Ok(false);
-        };
-        ensure!(
-            lo.cells_through(hi).is_some_and(|n| n <= 9),
-            "mission placement tile span"
-        );
+        // Permanent holes have no standing owners. Never let a clipped
+        // map corner conceal the neighbouring indexed cells or delay their
+        // admission. Keep the same bounded i-major traversal as the grid.
+        let mut owners = [None; 9];
         let probe = Probe::Placement(bounds);
-        for i in lo.0..=hi.0 {
-            for j in lo.1..=hi.1 {
-                let Some(resident) = stream.cache.resident(TileId(i, j)) else {
-                    return Ok(false);
-                };
-                let Some(tile) = resident.payload.as_ref() else {
-                    return Ok(false);
-                };
-                let world = &tile.world;
-                if !self.lamps.parking_recipe_ready(source, world) {
-                    return Ok(false);
-                }
-                let Some(wire_receipt) = stream.parking_wire_receipt(resident.ticket) else {
-                    return Ok(false);
-                };
-                if world.standing.is_none() {
-                    return Ok(false);
-                }
-                let page = Page::from_prepared(stream.index(), resident.ticket, tile)?;
-                let sources = Sources {
-                    epoch: self.epoch,
-                    page,
-                    lamps: self.lamps,
-                    lamp_source: source,
-                    wires: &stream.wire_poles,
-                    physics: self.physics,
-                    wire_receipt,
-                    signals: self.signals,
-                    stops: self.stops,
-                    stream,
-                };
-                if !sources.visit_live(probe, &mut add)? {
-                    return Ok(false);
-                }
+        for (count, id) in stream.coverage.source_support(bounds)?.enumerate() {
+            ensure!(count < owners.len(), "mission placement tile span");
+            owners[count] = Some(id);
+            let Some(resident) = stream.cache.resident(id) else {
+                return Ok(false);
+            };
+            let Some(tile) = resident.payload.as_ref() else {
+                return Ok(false);
+            };
+            let world = &tile.world;
+            if !self.lamps.parking_recipe_ready(source, world) {
+                return Ok(false);
+            }
+            let Some(wire_receipt) = stream.parking_wire_receipt(resident.ticket) else {
+                return Ok(false);
+            };
+            if world.standing.is_none() {
+                return Ok(false);
+            }
+            let page = Page::from_prepared(stream.index(), resident.ticket, tile)?;
+            let sources = Sources {
+                epoch: self.epoch,
+                page,
+                lamps: self.lamps,
+                lamp_source: source,
+                wires: &stream.wire_poles,
+                physics: self.physics,
+                wire_receipt,
+                signals: self.signals,
+                stops: self.stops,
+                stream,
+            };
+            if !sources.visit_live(probe, &mut add)? {
+                return Ok(false);
             }
         }
         for resident in stream.cache.residents() {
             let id = resident.ticket.tile;
-            if (lo.0..=hi.0).contains(&id.0) && (lo.1..=hi.1).contains(&id.1) {
+            if owners.contains(&Some(id)) {
                 continue;
             }
             let Some(tile) = &resident.payload else { continue };
@@ -188,7 +184,7 @@ impl<F: Fn(Region, &mut Visitor<'_>) -> Result<bool>> PlacementQueries for Place
             return Err(Error::Invalid("mission posts epoch"));
         }
         let mut bank = self.bank.borrow_mut();
-        match self.physical.region(epoch, bounds) {
+        match self.physical.mission_region(epoch, bounds) {
             Ok(true) => {}
             unavailable => {
                 *bank = None;

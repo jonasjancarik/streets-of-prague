@@ -119,6 +119,10 @@ impl<B:HostBodies> Actual<'_,B>{
 /// Borrows the existing Rapier Scene; implementations cannot move/allocate a car.
 pub trait PlacementQueries {
     fn region(&self, epoch: u64, bounds: [[f64; 2]; 2]) -> Result<bool, Error>;
+    #[cfg(feature="rapier-physics")]
+    fn mission_region(&self, epoch: u64, bounds: [[f64; 2]; 2]) -> Result<bool, Error> {
+        self.region(epoch, bounds)
+    }
     fn clear(&self, epoch: u64, car: &Car, matrix: [[f64; 4]; 4]) -> Result<bool, Error>;
 }
 pub struct Placement<'a> {
@@ -174,7 +178,7 @@ fn place_car_inner<G: Ground, B: HostBodies>(
 ) -> Result<Option<Found<Key>>, Error> {
     let bounds = sop_core::mission_car::bounds(at)?;
     if !resources.pictures
-        || !world.ready_region(bounds)
+        || !world.placement_region_ready(bounds)
         || !resources.queries.region(resources.epoch, bounds)?
     {
         return Ok(None);
@@ -208,6 +212,13 @@ fn place_car_inner<G: Ground, B: HostBodies>(
             Ok(motion.loose().iter().any(|b|hit(&b.vehicle().car))||parked.is_some_and(|p|p.logical().any(|c|hit(c.car()))))
         },
         &mut |car| {
+            // The broad search may overlap a permanent hole. A winning
+            // body must still retain its complete R2 support footprint.
+            let region = sop_core::play::native_car::readiness_region(car, 0.)
+                .map_err(|_| Error::Invalid("mission car support footprint"))?;
+            if !world.ready_region(region) {
+                return Ok(false);
+            }
             let mut support = sop_core::support::Support::default();
             support.track(world, car.x, car.y);
             let transform = sop_core::presentation::car_transform(car, &support, world)
