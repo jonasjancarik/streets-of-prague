@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 pub mod physics_budget;
 mod r1_facades;
+mod courtyard;
 
 pub struct TileBytes {
     trial_digest: Option<[u8;32]>,
@@ -588,7 +589,7 @@ impl TileBytes {
         let shelter_inputs=crate::stop_shelters::Inputs::decode(&index,self.id,&decoded_metadata,&hides,sources.as_ref().is_some_and(|s|s.shelter_porch(self.id)),crate::stop_shelters::PREPARATION_BYTES)?.source_digest(source_digest);
         if shelter_inputs.has_glass(){ensure!(sources.as_ref().is_some_and(|s|s.known()),"Source shelter requires actual effective landmark context");}
         let shelter_rows=shelter_inputs.glass_rows().collect::<Vec<_>>();
-        let osm_excluded_rows=shelter_inputs.osm_excluded_rows().collect::<Vec<_>>();
+        let mut osm_excluded_rows=shelter_inputs.osm_excluded_rows().collect::<Vec<_>>();
         let furniture_sites=catalogue.as_ref().filter(|_|sources.is_some()&&(capture_physics||self.source_ground_requested||self.passages.prepared.is_some()))
             .map(|c|crate::native_bins::sites::Sites::request(c,&tile,&decoded_metadata)).transpose()?.flatten();
         let site_bytes=furniture_sites.as_ref().map_or(0,|p|p.bytes());
@@ -666,7 +667,7 @@ impl TileBytes {
         if sources.as_ref().is_some_and(|s|s.requires_memorial(self.id)){
             fields.as_ref().map_err(|e|anyhow::anyhow!("required effective memorial source: {e}"))?;
         }
-        let (sound, carriageway, effective_patches) = match fields {
+        let (mut sound, mut carriageway, effective_patches) = match fields {
             Ok((source, tile, patches)) => {
                 // Source carriageways combine the three road surfaces,
                 // parking and tram beds after effective area preparation.
@@ -697,7 +698,7 @@ impl TileBytes {
             Err(error) => (Err(error.clone()), Err(error.clone()), Err(error)),
         };
         metadata_budget=checked_bytes([metadata_budget,effective_patches.as_ref().map_or_else(|e|e.capacity(),|p|p.added_bytes)])?;
-        let sound_bytes = sound.as_ref().map_or_else(
+        let mut sound_bytes = sound.as_ref().map_or_else(
             |e| e.capacity(),
             crate::sound_surface::PreparedTile::retained_bytes,
         );
@@ -919,7 +920,25 @@ impl TileBytes {
             }
             _ => (coverage, 0),
         };
-        metadata_budget=checked_bytes([metadata_budget,landmarks.landscape(&index,&mut tile)?])?;
+        let gardens=landmarks.landscape(&index,&mut tile)?;
+        metadata_budget=checked_bytes([metadata_budget,gardens])?;
+        let court=courtyard::replace(&mut tile,&landmarks,&decoded_metadata,&mut osm_excluded_rows,&mut metadata_budget)?;
+        if court || gardens>0 {
+            let source=sources.as_ref().context("landmark garden map owner")?;
+            drop(sound);
+            sound=courtyard::foot(&tile,&decoded_metadata)
+                .and_then(|input|source.prepare_sound(self.id,input))
+                .map_err(|e|format!("{e:#}"));
+            sound_bytes=sound.as_ref().map_or_else(|e|e.capacity(),crate::sound_surface::PreparedTile::retained_bytes);
+        }
+        if court {
+            drop(carriageway);
+            let groups=[tile.roads.get("road"),tile.roads.get("sett"),tile.roads.get("dirt"),
+                tile.areas.get("parking"),tile.roads.get("trambed")];
+            carriageway=crate::carriageway::Mask::prepare_cancellable(tile.r#box,
+                groups.into_iter().flatten().flat_map(|p|p.iter()),&cancelled).map_err(|e|format!("{e}"));
+            ensure!(!cancelled(),"courtyard carriageway preparation cancelled");
+        }
         let tile = Tile {
             metadata: tile,
             grid,

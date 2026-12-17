@@ -76,7 +76,7 @@ pub struct EffectiveSource {
 #[derive(Debug, Deserialize)]
 pub struct SoundTile {
     #[serde(skip)]
-    solid: Vec<Polygon>,
+    pub(crate) solid: Vec<Polygon>,
     pub r#box: [f64; 4],
     pub areas: BTreeMap<String, Vec<Polygon>>,
     pub roads: BTreeMap<String, Vec<Polygon>>,

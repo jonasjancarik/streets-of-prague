@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1061 Restore Invalidovna gardens and landmark canopy clearances (17 Dec 2026)
+
+Applied the upstream garden polygon difference to three authenticated original road surveys and integrated nativeCourt production into fresh assemblies. Successful landmark replacement refreshes effective footing, carriageway and rendering. Terminal 1 excludes the two original shells by immutable row identity. Municipal House omits the independent canopy extrusion. Strict Windows and Wasm checks and native/world test compilation passed. The original court masks regenerated identically. Check walking, parking demand, IPR coverage, surveyed paving and seasonal planting on future full-map journeys.
+
 ## R1060 Meet stair skirts and retaining panels at terrain cuts (17 Dec 2026)
 
 Mapped stair sides use the actual corner heights. Surveyed treads extend 5 mm below the lesser of terrain and tread top. The native base pass collects labelled positions before conformance or from the cut lattice, then uses their projected stations for the shared wall mesh and solid triangles, including door splits. Unlabelled input retains Source spacing. Strict Windows and Wasm checks and native/world test compilation passed. Pinned stairGeometry confirmed the 12 synthetic cases and supplied a new transverse slope case. Real tile fingerprints, wall joins and quality changes need revalidation.

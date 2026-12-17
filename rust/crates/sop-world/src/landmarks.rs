@@ -303,7 +303,8 @@ impl Replacement {
                 .iter()
                 .fold([0., 0.], |a, p| [a[0] + p[0], a[1] + p[1]])
                 .map(|v| v / ring.len() as f64);
-            if hide(p) {
+            if hide(p) || (entry.name=="prg-terminal-1"
+                && matches!(b.id.as_str(),"way/893795901"|"way/900798517")) {
                 houses.push(row as u32);
             }
         }

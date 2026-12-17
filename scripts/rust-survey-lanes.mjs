@@ -11,6 +11,8 @@ const { paintIndex } = await import('../src/map/signs.ts');
 const dir = process.argv[2];
 const json=name=>existsSync(join(dir,name))?JSON.parse(readFileSync(join(dir,name),'utf8')):{};
 const {terrainPrinter}=await import('./rust-terrain-fit.mjs');
+const {gardenPrinter}=await import('./rust-invalidovna.mjs');
+const garden=gardenPrinter(json('index.json'),json);
 const terrain=terrainPrinter(dir,json('index.json'));
 const tags=json('traffic-signs.json'), paint=paintIndex(tags.paint??[]);
 const {streetPrinter}=await import('./rust-street-paint.mjs');
@@ -60,7 +62,7 @@ async function lanes(i,j,drive) {
       middle:e.middle,offset:e.laneOffset,width:c?.width,kerbs:c?.kerbs,stretches:e.stretches,
       center:c?.pts,speed:e.speed,levels:e.laneLevels}};
   });
-  return {rows,nativePaint,nativeTerrain};
+  return {rows,nativePaint,nativeTerrain,nativeCourt:garden(i+'_'+j)};
 }
 const {closeDeckMasks}=await import('./rust-deck-paint.mjs');
 try{for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
