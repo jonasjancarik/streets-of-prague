@@ -78,7 +78,7 @@ impl JobCard {
         mission:Option<&mut native_mission_runtime::NativeMissionRuntime>, door:Option<usize>, board:Option<sop_render::DepartureBadges>,
     )->Result<Option<Self>>{
         let stage_door=|renderer:&mut sop_render::Renderer|{
-            if let Some(badges)=board && rows.len()==12 {renderer.stage_departures(badges);}
+            if let Some(badges)=board && rows.len()==12 {renderer.stage_departures(badges,rows.len());}
             if let Some(i)=door && let Some(line)=rows.get(i){
                 renderer.stage_row_action(rows.len()-1-i,line);
             }

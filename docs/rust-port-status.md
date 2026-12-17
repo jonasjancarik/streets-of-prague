@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R994 Display ride line colours and limit funicular speed to passengers (17 Dec 2026)
+
+Tram cab and passenger, bus passenger and Metro ride headers carry the actual line colour, with the Source yellow and dark lettering for taxi choices. Route cells stay anchored to the published card with concurrent jobs or optional headings. Funicular bystanders now see the balance without a speedometer. Added header placement regression coverage. Windows and Wasm strict checks and native, app and renderer test compilation passed. Ride transitions and device contrast await observation.
+
 ## R993 Restore route badges and platform contrast on departure boards (17 Dec 2026)
 
 Native live bus and tram rows and scheduled bus pages carry Source route colours and other-platform shading through the renderer, including alongside missions. Folded summaries stay plain. Cell positions and spoken text are unchanged. Added a renderer regression for colour invalidation and expiry. Strict native and Wasm checks and native, render, physics and world test compilation passed. Device contrast and the scheduled feed journey remain open.

@@ -1151,8 +1151,8 @@ impl Renderer {
             hud.state.stage_job(tone, rows, compact, trailing);
         }
     }
-    pub fn stage_departures(&mut self, badges: DepartureBadges) {
-        if let Some(hud) = &mut self.hud { hud.state.stage_departures(badges); }
+    pub fn stage_departures(&mut self, badges: DepartureBadges, rows:usize) {
+        if let Some(hud) = &mut self.hud { hud.state.stage_departures(badges.for_rows(rows)); }
     }
     /// Move only the authored interaction prefix of the next street panel.
     pub fn stage_foot_action(&mut self, street_rows: usize, cells: Option<usize>) {

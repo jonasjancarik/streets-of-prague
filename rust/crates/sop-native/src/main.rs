@@ -10673,9 +10673,12 @@ impl App {
             paint_modal!(gpu,pointer_layout);
         } else if self.metro_trip.active() {
             let riding = self.metro_trip.phase() == Some(native_metro_trip::Phase::Ride);
-            match self.metro_trip.rows_with_status(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad(), (gpu.config.height.saturating_sub(16)/20) as usize,metro_footer) {
-                Ok(rows) if riding => gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height),
-                Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
+            match self.metro_trip.ride_rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad(), (gpu.config.height.saturating_sub(16)/20) as usize,metro_footer) {
+                Ok((rows,badges)) if riding => {
+                    gpu.renderer.stage_departures(badges,rows.len());
+                    gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
+                }
+                Ok((rows,_))=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
                 Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
             }
         } else if self.police.active() {
@@ -10693,7 +10696,8 @@ impl App {
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad(),tap),gpu.config.width,gpu.config.height);}
-        } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
+        } else if let Some(t)=&self.city_traffic && let Some((rows,label))=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
+            if label {gpu.renderer.stage_departures(sop_render::DepartureBadges::taxi(),rows.len());}
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
                 if listening && (pointer_panel==native_pointer::Panel::Taxi ||
@@ -10788,6 +10792,7 @@ impl App {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
                 }
                 if driving{
+                    gpu.renderer.stage_departures(badges,rows.len());
                     gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 }else{
                     job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],

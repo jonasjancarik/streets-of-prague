@@ -349,6 +349,7 @@ impl State {
         let _ = write!(self.rows[0], "   {}", sop_core::money::kc(balance,cs));
         if o.active() {
             let v = o.ride.actual(&o.service).ok()?;
+            badges.ride_tram(&line.reference,line.colour.as_deref());
             let _ = write!(self.rows[0], "   {:.0} KM/H", (v.speed * 3.6).round());
             if o.driving(){
                 self.rows[1].push_str(if hud.touch {hud.text("DRIVING","ŘÍZENÍ")} else if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});

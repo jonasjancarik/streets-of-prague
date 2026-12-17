@@ -208,9 +208,8 @@ impl State {
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
         mission:Option<&[String;crate::native_mission_hud::ROWS]>,
     ) -> Option<(&[String],sop_render::DepartureBadges)> {
-        let mut badges=sop_render::DepartureBadges::default();
         let owner = self.owner.as_ref()?;
-        crate::native_bus_hud::rows(owner,traffic,(hud.lang,hud.touch),balance,driven,&self.pid,&mut self.rows)?;
+        let (_,mut badges)=crate::native_bus_hud::rows_with_badges(owner,traffic,(hud.lang,hud.touch),balance,driven,&self.pid,&mut self.rows)?;
         if let Some((_,_,open))=driven {
             hud.bus_controls(&mut self.rows,platform.driven_stop,open,platform.assist);
         }
@@ -224,9 +223,6 @@ impl State {
                 crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, None);
             }
             if let Some(sign) = owner.board.selected {
-                for (i,d) in owner.board.due.iter().take(6).enumerate(){
-                    badges.bus(i,&owner.assets.service.lines[d.route].reference,d.mine);
-                }
                 if let Some(board)=platform.board {
                     let live=owner.shown();
                     badges.scheduled(platform.departures.fill_page(sign,live,cs,&mut self.rows,!board.expanded));

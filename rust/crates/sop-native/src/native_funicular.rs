@@ -278,12 +278,10 @@ impl State {
             r.clear();
         }
         self.rows[0].push_str(&line.spec.name);
-        let _ = write!(
-            self.rows[1],
-            "{}   {:.0} KM/H",
-            sop_core::money::kc(balance,hud.lang==sop_app::persistence::preferences::Lang::Cs),
-            (pose.velocity[0].hypot(pose.velocity[1]) * 3.6).round()
-        );
+        let _ = write!(self.rows[1],"{}",sop_core::money::kc(balance,hud.lang==sop_app::persistence::preferences::Lang::Cs));
+        if self.owner.rider.is_some(){
+            let _ = write!(self.rows[1],"   {:.0} KM/H",(pose.velocity[0].hypot(pose.velocity[1]) * 3.6).round());
+        }
         let rider = self.owner.rider.map(|_| &self.pid);
         hud.funicular(&mut self.rows, line, pose, car.path.length, self.owner.scale, rider);
         Some(&self.rows)

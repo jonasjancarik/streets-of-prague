@@ -1,12 +1,13 @@
 //! Source board.ts. Keep cell ownership independent of translated departure text.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub struct DepartureBadges([Option<Badge>; 9]);
+pub struct DepartureBadges([Option<Badge>; 9], Option<(usize, Badge)>);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Badge {
     pub(super) start: u8,
     pub(super) count: u8,
     rgb: [u8; 3],
+    taxi: bool,
     other: bool,
 }
 const BUS: [u8; 3] = [10, 114, 184];
@@ -16,7 +17,10 @@ impl DepartureBadges {
         self.live(i, reference, BUS, mine);
     }
     pub fn tram(&mut self, i: usize, reference: &str, colour: Option<&str>, mine: bool) {
-        let rgb = colour
+        self.live(i, reference, Self::line_rgb(colour), mine);
+    }
+    fn line_rgb(colour: Option<&str>) -> [u8; 3] {
+        colour
             .and_then(|s| {
                 let hex = s.strip_prefix('#').unwrap_or(s);
                 if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -25,8 +29,7 @@ impl DepartureBadges {
                 let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
                 Some([r, g, b])
             })
-            .unwrap_or([196, 22, 28]);
-        self.live(i, reference, rgb, mine);
+            .unwrap_or([196, 22, 28])
     }
     fn live(&mut self, i: usize, reference: &str, rgb: [u8; 3], mine: bool) {
         if let Some(slot) = self.0.get_mut(i)
@@ -37,6 +40,7 @@ impl DepartureBadges {
                 start: 2,
                 count,
                 rgb,
+                taxi: false,
                 other: !mine,
             });
         }
@@ -48,12 +52,57 @@ impl DepartureBadges {
                     start: 0,
                     count,
                     rgb: BUS,
+                    taxi: false,
                     other: false,
                 });
             }
         }
     }
+    fn ride(&mut self, row: usize, col: usize, reference: &str, rgb: [u8; 3], taxi: bool) {
+        if let Ok(start) = u8::try_from(col)
+            && let Ok(count) = u8::try_from(reference.chars().count())
+            && count > 0
+        {
+            self.1 = Some((
+                row,
+                Badge {
+                    start,
+                    count,
+                    rgb,
+                    taxi,
+                    other: false,
+                },
+            ));
+        }
+    }
+    pub fn ride_bus(&mut self, col: usize, reference: &str) {
+        self.ride(0, col, reference, BUS, false);
+    }
+    pub fn ride_tram(&mut self, reference: &str, colour: Option<&str>) {
+        self.ride(0, 5, reference, Self::line_rgb(colour), false);
+    }
+    pub fn metro(&mut self, row: usize, reference: &str, colour: u32) {
+        let [_, r, g, b] = colour.to_be_bytes();
+        self.ride(row, 0, reference, [r, g, b], false);
+    }
+    pub fn taxi() -> Self {
+        let mut badges = Self::default();
+        badges.ride(0, 0, "TAXI", [233, 198, 47], true);
+        badges
+    }
+    // Resolve the header against the published suffix before missions or street titles are prepended.
+    pub(crate) fn for_rows(mut self, rows: usize) -> Self {
+        self.1 = self
+            .1
+            .and_then(|(row, b)| Some((rows.checked_sub(row + 1)?, b)));
+        self
+    }
     pub(super) fn row(&self, below: usize) -> Option<Badge> {
+        if let Some((at, b)) = self.1
+            && at == below
+        {
+            return Some(b);
+        }
         self.0[8usize.checked_sub(below)?]
     }
 }
@@ -77,6 +126,9 @@ impl Badge {
     }
     pub(super) fn ink(self, col: usize, ink: [f32; 3]) -> [f32; 3] {
         let inside = col.wrapping_sub(self.start as usize) < self.count as usize;
+        if inside && self.taxi {
+            return [0.015996, 0.013702, 0.010960];
+        }
         self.shade(if inside { [1.; 3] } else { ink })
     }
 }
@@ -121,4 +173,16 @@ fn badges_follow_board_suffix_and_expire_even_when_text_is_unchanged() {
             .unwrap()
     );
     assert_eq!(state.vertices.len(), plain);
+}
+
+#[test]
+fn ride_header_stays_on_route_when_mission_or_heading_precedes_it() {
+    let mut b = DepartureBadges::default();
+    b.metro(2, "A", 0x00a650);
+    let b = b.for_rows(13);
+    assert!(b.row(11).is_none());
+    assert_eq!(b.row(10).unwrap().rgb, [0, 166, 80]);
+    let t = DepartureBadges::taxi().for_rows(4).row(3).unwrap();
+    assert!(t.ink(0, [1.; 3])[0] < 0.02);
+    assert_eq!(t.ink(4, [1.; 3]), [1.; 3]);
 }

@@ -2,7 +2,12 @@
 #[path = "native_departure.rs"]
 pub(crate) mod departure;
 
+#[cfg(target_arch="wasm32")]
 pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic,(lang,touch):(sop_app::persistence::preferences::Lang,bool),balance:f64,driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,pid:&sop_core::money::PidRide,rows:&'a mut[String;12])->Option<&'a[String]>{
+    rows_with_badges(o,traffic,(lang,touch),balance,driven,pid,rows).map(|(rows,_)|rows)
+}
+pub fn rows_with_badges<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic,(lang,touch):(sop_app::persistence::preferences::Lang,bool),balance:f64,driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,pid:&sop_core::money::PidRide,rows:&'a mut[String;12])->Option<(&'a[String],sop_render::DepartureBadges)>{
+        let mut badges=sop_render::DepartureBadges::default();
         use std::fmt::Write;
         if driven.is_none() && !o.active() && o.board.selected.is_none() {
             return None;
@@ -20,6 +25,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
         }else if o.active() {
             let a = o.ride.actual(traffic.core_traffic()).ok()?;
             let run = a.bus()?;
+            badges.ride_bus(rows[0].chars().count()+3,&run.line.reference);
             let _ = write!(
                 rows[0],
                 "   {}   {:.0} KM/H",
@@ -64,6 +70,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
             if !touch {departure::platform(&mut rows[1], cs, false, 1., None);}
             for (i, d) in o.board.due.iter().take(6).enumerate() {
                 let l = &o.assets.service.lines[d.route];
+                badges.bus(i,&l.reference,d.mine);
                 let _ = write!(
                     rows[3 + i],
                     "{} {} ",
@@ -78,7 +85,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 rows[3 + i].extend(l.destination.chars().take(36));
             }
         }
-        Some(&rows[..])
+        Some((&rows[..],badges))
 
 }
 

@@ -786,6 +786,17 @@ impl State {
     pub fn visible_rows(&mut self,lang:Lang,wallet:&Wallet,pad:bool,room:usize)->Result<&[String]>{
         self.rows_with_status(lang,wallet,pad,room,None)
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(super) fn ride_rows(&mut self,lang:Lang,wallet:&Wallet,pad:bool,room:usize,footer:Option<&'static str>)->Result<(&[String],sop_render::DepartureBadges)>{
+        self.rows_with_status(lang,wallet,pad,room,footer)?;
+        let mut badges=sop_render::DepartureBadges::default();
+        if self.phase==Some(Phase::Ride) && let (Some(k),Some(t),Some(p))=(self.row_key,&self.trip,&self.prepared){
+            let step=&t.steps()[t.watched_step().min(t.steps().len()-1)];
+            let line=&p.network.lines()[step.leg.line];
+            badges.metro(k.first(),&line.reference,line.colour);
+        }
+        Ok((&self.rows,badges))
+    }
     pub(super) fn rows_with_status(&mut self,lang:Lang,wallet:&Wallet,pad:bool,room:usize,footer:Option<&'static str>)->Result<&[String]>{
         let room=room.clamp(8,32);
         if !self.active() {

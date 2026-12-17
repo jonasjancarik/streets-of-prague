@@ -980,7 +980,7 @@ impl State {
         pad: bool,
         cs: bool,
         touch: bool,
-    ) -> Option<&[String]> {
+    ) -> Option<(&[String],bool)> {
         use std::fmt::Write;
         if !self.busy() && self.note_t <= 0. {
             return None;
@@ -994,11 +994,11 @@ impl State {
         match self.phase {
             Phase::Off => {
                 self.note.write(&mut self.rows[1], None, cs);
-                return Some(&self.rows[..2]);
+                return Some((&self.rows[..2],false));
             }
             Phase::Menu => {
                 self.menu_rows(pad,cs,touch);
-                return Some(&self.rows[..4]);
+                return Some((&self.rows[..4],true));
             }
             _ => {}
         }
@@ -1019,7 +1019,7 @@ impl State {
                 sop_core::money::kc(f64::from(order.firm.fare(self.metres).ok()?),cs),
             );
             if !touch {let _=write!(self.rows[0],"   {enter} {}",if cs {"Vystoupit"}else{"Get out"});}
-            Some(self.destination_rows(pad,cs,a.source_state().jam,touch))
+            Some((self.destination_rows(pad,cs,a.source_state().jam,touch),true))
         } else {
             let dx = c.x - game.walker.x;
             let dy = c.y - game.walker.y;
@@ -1065,7 +1065,7 @@ impl State {
                     "Waiting at the kerb. Walk to the yellow marker"
                 });
             }
-            Some(&self.rows[..2])
+            Some((&self.rows[..2],false))
         }
     }
 }
