@@ -1303,6 +1303,7 @@ struct App {
     map_search_rate:Option<Arc<native_map_search::Rate>>,
     navigation_line:native_navigation_line::State,
     navigation_line_error:Option<String>,
+    indicator_glows: bool,
     navigation_indicators:native_navigation_indicators::State,
     steer_guide:native_steer_guide::State,
     signal_head_source_error: Option<String>,
@@ -9452,7 +9453,13 @@ impl App {
             handbrake:(self.game.driving||self.player_air.active()||self.tram_service.owner.as_ref().is_some_and(|o|o.driving())) && self.keys.contains(&KeyCode::Space),
             run:self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight), jump:self.input.jump, ..Default::default()
         });
-        self.merge_street_touch();
+        let wheel=self.render_life_size() || (self.options.heading_up && !self.photo.active());
+        self.merge_street_touch(wheel);
+        if wheel {
+            let nose=self.tram_service.owner.as_ref().filter(|o|o.driving())
+                .and_then(|o|o.service.actor(o.ride.vehicle?)).map(|v|v.parts[0].angle);
+            sop_app::touch::wheel_controls(&mut self.input,self.game.driving||self.player_air.active(),nose);
+        }
     }
     fn mission_dialog_key(&mut self,key:native_mission_dialog::Key)->Result<bool> {
         if self.profile_frame_pending() { return self.retain_line(key); }
@@ -11529,7 +11536,7 @@ impl App {
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true,
                 "haptics":self.haptics.status(self.audio_preferences.haptics()),"rumble":self.pad_device.rumble_status(),
                 "haptics_persistence":self.haptics_receipt.map(|p|format!("{p:?}"))});
-            value["overhead_zoom"] = serde_json::json!({"profile":"native_100m_source_input","heading_up":self.options.heading_up,"screen_up":self.compass.screen_up(),"factor":self.overhead_zoom.factor(),"height":self.overhead_zoom.height(),"min":0.5,"max":4.0,"normal_height":100.0,"source_camera_parity":false,"error":self.overhead_zoom_error.map(|e|format!("{e:?}"))});
+            value["overhead_zoom"] = serde_json::json!({"profile":"native_overhead_source_input","heading_up":self.options.heading_up,"screen_up":self.compass.screen_up(),"factor":self.overhead_zoom.factor(),"height":self.overhead_zoom.height(),"min":0.5,"max":4.0,"normal_height":sop_core::camera::WALK_CAMERA_HEIGHT,"source_camera_parity":false,"error":self.overhead_zoom_error.map(|e|format!("{e:?}"))});
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
             value["taxi_mission"] = self.mission_status();
@@ -15018,6 +15025,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         map_search_rate:None,
         navigation_line:Default::default(),
         navigation_line_error:None,
+        indicator_glows: false,
         navigation_indicators:Default::default(),
         steer_guide:Default::default(),
         signal_head_source_error: None,

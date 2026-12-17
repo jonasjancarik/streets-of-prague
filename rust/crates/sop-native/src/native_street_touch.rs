@@ -348,11 +348,16 @@ impl State {
             stick_only: self.published.is_some_and(|s| s.layout.stick_only),
         }
     }
-    fn merge(
+    #[cfg(test)]
+    fn merge(&self,controls:sop_core::driving::Controls,heading:f64,forward:f64)->sop_core::driving::Controls {
+        self.merge_view(controls,heading,forward,false)
+    }
+    fn merge_view(
         &self,
         controls: sop_core::driving::Controls,
         heading: f64,
         forward: f64,
+        wheel: bool,
     ) -> sop_core::driving::Controls {
         let Some(s) = self.published else {
             return controls;
@@ -373,11 +378,11 @@ impl State {
             }
             return merged;
         }
-        let air = raw.stick_only && s.seat == Seat::Aircraft;
+        let air = !wheel && raw.stick_only && s.seat == Seat::Aircraft;
         if air {
             raw.stick_only = false;
         }
-        let mut merged = raw.merge(controls, s.layout.pedals, heading, forward);
+        let mut merged = raw.merge_vehicle(controls, s.layout.pedals, heading, forward, wheel);
         // Only a live touch aim supplies helicopter power. A gamepad aim
         // falling through the dead zone must keep its own pedals.
         if air && let Some(a) = raw.merge(Default::default(), false, 0., 0.).aim {
@@ -744,7 +749,7 @@ impl App {
             None
         }
     }
-    pub(super) fn merge_street_touch(&mut self) {
+    pub(super) fn merge_street_touch(&mut self,wheel:bool) {
         if !self.street_touch.held() && self.street_touch.assist.is_none() {
             return;
         }
@@ -752,7 +757,7 @@ impl App {
         if self.street_touch.published.is_some() {
             let car = &self.game.car;
             let forward = car.vx * car.h.cos() + car.vy * car.h.sin();
-            self.input = self.street_touch.merge(self.input, car.h, forward);
+            self.input = self.street_touch.merge_view(self.input, car.h, forward,wheel);
         }
     }
     pub(super) fn sync_touch_horn(&mut self) {

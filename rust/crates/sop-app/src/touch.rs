@@ -19,11 +19,14 @@ impl Raw {
     /// Source touch.move || pad.move || keyboard, with shared Core aim handling.
     pub fn merge(
         self,
-        mut controls: Controls,
+        controls: Controls,
         driving: bool,
         heading: f64,
         forward: f64,
     ) -> Controls {
+        self.merge_vehicle(controls,driving,heading,forward,false)
+    }
+    pub fn merge_vehicle(self, mut controls:Controls, driving:bool, heading:f64, forward:f64, wheel:bool)->Controls {
         let mag = self.x.hypot(self.y).min(1.);
         let mut aim = (mag > 0.12).then(|| Aim {
             h: self.y.atan2(self.x),
@@ -32,7 +35,9 @@ impl Raw {
         let mut move_by = self.pedal;
         if driving && self.stick_only {
             move_by = 0.;
-            if let Some(ref mut a) = aim {
+            if wheel {
+                move_by=aim.map_or(0.,|a|a.h.sin()*a.mag);
+            } else if let Some(ref mut a) = aim {
                 let reversing = forward < -0.3;
                 let angle = a.h - heading;
                 let off = angle.sin().atan2(angle.cos()).abs();
@@ -54,9 +59,31 @@ impl Raw {
     }
 }
 
+/// Source main.ts applies the rotating view after merging all input devices.
+pub fn wheel_controls(controls:&mut Controls,vehicle:bool,tram_heading:Option<f64>) {
+    if let Some(a)=controls.aim.as_mut() {
+        if vehicle {
+            controls.steer=-a.h.cos()*a.mag;
+            controls.aim=None;
+        } else if let Some(nose)=tram_heading {
+            a.h=nose+a.h-std::f64::consts::FRAC_PI_2;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screen_wheel_retains_pedals_and_rotates_manual_tram_aim() {
+        let raw=Raw{x:0.6,y:-0.8,stick_only:true,..Default::default()};
+        let mut c=raw.merge_vehicle(Controls::default(),true,1.3,-1.,true);
+        wheel_controls(&mut c,true,None);
+        assert!(c.aim.is_none() && (c.throttle+0.8).abs()<1e-12 && (c.steer+0.6).abs()<1e-12);
+        let mut t=Raw{y:1.,..Default::default()}.merge(Controls::default(),false,0.,0.);
+        wheel_controls(&mut t,false,Some(0.7));
+        assert!((t.aim.unwrap().h-0.7).abs()<1e-12);
+    }
     #[test]
     fn source_thumb_dead_zone_priority_and_reverse_hysteresis() {
         let keyboard = Controls {

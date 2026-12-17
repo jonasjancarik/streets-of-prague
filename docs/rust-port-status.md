@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1072 Apply screen steering and manual tram aim in rotating views (17 Dec 2026)
+
+Merged stick and pedal intent before wheel steering, preserving north-up reverse hysteresis and manual tram heading. Restored opt-in navigation glows via Shift+F8 and suppressed them in street views. Strict Windows and Wasm checks and native and app test compilation passed. No runtime qualification.
+
 ## R1071 Keep surveyed open underpasses intact in street views (17 Dec 2026)
 
 Applied the e0af0444 oriented box test and exact level before cutting earth. Separated elevated deck and close photo decisions from model detail and enabled detailed ground depth for street, deck cutaways and ambient shading. Recheck portals and depth in all views. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

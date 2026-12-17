@@ -51,6 +51,18 @@ impl App {
                     )
                 }
             }
+            KeyCode::F8 if self.keyboard_keys.contains(&KeyCode::ShiftLeft)
+                || self.keyboard_keys.contains(&KeyCode::ShiftRight) => {
+                self.indicator_glows = !self.indicator_glows;
+                let cs = self.pause_menu.status().language == Lang::Cs;
+                self.ticket_notice.show(match (cs, self.indicator_glows) {
+                    (false, true) => "Indicator glows on",
+                    (false, false) => "Indicator glows off",
+                    (true, true) => "Z\u{e1}\u{159}e blinkr\u{16f} zapnuta",
+                    (true, false) => "Z\u{e1}\u{159}e blinkr\u{16f} vypnuta",
+                });
+                return true;
+            }
             KeyCode::F8 => {
                 self.options.heading_up = !self.options.heading_up;
                 if self.options.heading_up {

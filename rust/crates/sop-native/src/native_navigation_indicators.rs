@@ -230,7 +230,7 @@ impl State {
     }
 }
 impl App {
-    /// Source `blinkers.update(dt, inCar, inCar ? satnav.signal(inCar.speed) : null)`.
+    /// Source `blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null)`.
     /// Only the driven, occupied road body; passenger rides, aircraft and Metro
     /// show their own vehicle, never this Car. No line on the road, no signal.
     pub(super) fn navigation_indicator_input(&self) -> Input {
@@ -238,7 +238,7 @@ impl App {
         let speed = c.speed();
         let station = self.satnav.station();
         let line = self.navigation_line.geometry().is_some() && !self.metro_trip.active();
-        let signal = if line { self.satnav.signal(speed) } else { None };
+        let signal = if line && !self.render_detail() { self.satnav.signal(speed) } else { None };
         let driven = self.game.driving
             && !self.game.boarding.active()
             && !self.player_air.active()
@@ -250,7 +250,7 @@ impl App {
             && body_indicates(c);
         let key = self.player_vehicle.city_id().map_or(Key::Original, Key::City);
         Input {
-            on: signal.filter(|_| driven).map(|side| {
+            on: signal.filter(|_| driven && self.indicator_glows).map(|side| {
                 (
                     Owner {
                         epoch: self.scene_epoch,
