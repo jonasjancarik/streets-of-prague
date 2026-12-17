@@ -2202,6 +2202,7 @@ impl App {
         if on == self.audio_preferences.haptics() {
             return;
         }
+        self.statistics.switch("Vibration",on);
         self.haptics_receipt = Some(self.audio_preferences.set_haptics(on));
         if !on {
             self.pad_device.stop_rumble();
@@ -2311,7 +2312,7 @@ impl App {
                     self.saved_games.open();
                     self.refresh_saved_catalog()?;
                 }
-                Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
+                Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.statistics.setting("Difficulty",self.audio_preferences.difficulty().as_str());self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
                 Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);}},
                 Action::Language => self.switch_language(),
@@ -3473,11 +3474,20 @@ impl App {
         {
             Action::Sound(on) => {
                 self.set_audio_on(on)?;
+                self.statistics.switch("Sound",on);
                 if on {
                     self.audio_gesture();
                 }
             }
-            Action::Edit(edit) => self.audio_preference(edit)?,
+            Action::Edit(edit) => {
+                use sop_app::persistence::preferences::PreferenceEdit;
+                self.audio_preference(edit)?;
+                match edit {
+                    PreferenceEdit::Anc(on) => self.statistics.switch("Noise cancelling",on),
+                    PreferenceEdit::Radio(on) => self.statistics.switch("Car radio",on),
+                    _=>{}
+                }
+            }
             Action::Stations(change) => {
                 if let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut()) {
                     let result = live.edit_stations(change, sound, self.audio_preferences.radio_store());
@@ -3581,7 +3591,11 @@ impl App {
             SettingsAction::Activate => Key::Activate,
         };
         let snapshot = self.settings_snapshot();
-        match self.settings_panel.input(key, snapshot) {
+        let action = self.settings_panel.input(key, snapshot);
+        if let Action::Edit(edit)=action && !self.manual_quality_pending() && !self.auto_quality_pending(){
+            self.statistics.edit(edit);
+        }
+        match action {
             Action::Edit(_) if self.manual_quality_pending()||self.auto_quality_pending()=>{},
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
@@ -9047,6 +9061,7 @@ impl App {
             && (self.keyboard_keys.contains(&KeyCode::ShiftLeft)||self.keyboard_keys.contains(&KeyCode::ShiftRight)) {
             if state==ElementState::Pressed && !repeat && self.require_weather_picture().is_ok(){
                 self.ticket_notice.cycle_weather(&mut self.progress.weather,self.pause_menu.status().language);
+                self.statistics.setting("Weather",sop_app::weather_settings::Choice::Fixed(self.progress.weather.kind()).id());
                 self.poll_live_weather();
                 self.sync_audio_state();
             }

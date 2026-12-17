@@ -453,32 +453,29 @@ impl Statistics {
         if self
             .session
             .as_ref()
-            .is_some_and(|s| s.pending && s.worker.as_ref().is_none_or(JoinHandle::is_finished))
+            .is_some_and(|s| (s.pending || !s.life.packets.is_empty()) && s.worker.as_ref().is_none_or(JoinHandle::is_finished))
         {
-            self.flush(runtime);
+            self.send(runtime, false);
         }
     }
     pub fn flush(&mut self, runtime: &Runtime) {
+        self.send(runtime, true);
+    }
+    fn send(&mut self, runtime: &Runtime, aggregate: bool) {
         let (Some(s), Some(url)) = (&mut self.session, &self.endpoint) else {
             return;
         };
         if s.worker.as_ref().is_some_and(|t| !t.is_finished()) {
-            s.pending = true;
+            s.pending |= aggregate;
             return;
         }
-        s.pending = false;
-        let mut packets = if s.start.is_some() {
-            Vec::new()
-        } else {
-            s.totals.flush()
-        };
+        let aggregate = std::mem::take(&mut s.pending) || aggregate;
+        let mut packets = std::mem::take(&mut s.life.packets);
         if let Some(start) = s.start.take() {
-            packets.insert(0, ("start", start));
-        }
-        if !s.life.packets.is_empty(){
-            let mut first=std::mem::take(&mut s.life.packets);
-            first.append(&mut packets);
-            packets=first;
+            let at = packets.iter().position(|(event,_)| *event=="setting").unwrap_or(packets.len());
+            packets.insert(at, ("start", start));
+        } else if aggregate {
+            packets.extend(s.totals.flush());
         }
         if packets.is_empty() {
             return;

@@ -447,6 +447,7 @@ impl App {
     pub(super) fn switch_language(&mut self) {
         use native_pause_menu::language::{Lang, Receipt, next};
         let language = next(self.pause_menu.status().language);
+        self.statistics.setting("Language",if language==Lang::Cs{"cs"}else{"en"});
         self.pause_menu.set_language(language);
         self.saved_games.set_language(language);
         self.audio_settings.set_language(language);

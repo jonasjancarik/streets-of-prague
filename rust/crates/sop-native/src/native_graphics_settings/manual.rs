@@ -35,6 +35,7 @@ impl App {
             || self.city_continuation.is_some() || self.tram_service.frame_pending()
             || self.pending_restore.is_some() || self.exit_requested { return; }
         let choice=sop_app::settings::next_graphics_choice(self.audio_preferences.graphics().choice);
+        self.statistics.setting("Graphics",choice.as_str());
         self.game.paused=true;
         let receipt=if choice==Choice::Auto {
             self.graphics_auto_quality()

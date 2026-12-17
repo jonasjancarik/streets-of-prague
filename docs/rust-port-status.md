@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R950 Route Source settings choices through bounded consented events (17 Dec 2026)
+
+Opt-in settings reports use the original fixed English Custom labels and bounded native chip values. Wired graphics, weather, language, sound, vibration, view, driving and difficulty controls. The statistics switch and native-only memory control are excluded. Instant events drain independently of aggregate play reporting. The bounded queue and exit grace can drop events when offline. Strict native and test compilation passed. Service delivery, consent changes and offline behavior remain unverified.
+
 ## R949 Connect opt-in launch, recovery and rider activity reports (17 Dec 2026)
 
 Track begun, native ready, first Start click, first playable presentation and terminal startup outcomes once per opted-in launch. Start includes measured readiness, display, time, weather, month and selection origins. Record initial and changed camera view and actual cannon knock totals. Native device loss and fatal errors use deduplicated fixed categories only. No raw device, exception, profile or save text. Counters stay off without prior consent. Native stage boundaries differ from browser resource timing. Strict native, Wasm and native/app test compilation passed. Real lifecycle delivery and conditions pending.

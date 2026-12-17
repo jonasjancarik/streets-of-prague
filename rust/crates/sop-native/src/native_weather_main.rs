@@ -110,6 +110,11 @@ impl App {
         self.require_weather_picture()?;
         let choice = self.weather.borrow_mut().input(action);
         if let Some(choice) = choice {
+            self.statistics.setting("Weather",match choice {
+                native_weather::Choice::Automatic=>"auto",
+                native_weather::Choice::Live=>"live",
+                native_weather::Choice::Fixed(kind)=>sop_app::weather_settings::Choice::Fixed(kind).id(),
+            });
             match choice {
                 native_weather::Choice::Fixed(kind) => self.progress.weather.set(kind, false),
                 native_weather::Choice::Automatic => {
