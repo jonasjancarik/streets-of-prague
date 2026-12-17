@@ -269,7 +269,7 @@ fn prepare_inner(
             let mut bottom = vector(ring.len())?;
             for &[x, y] in ring {
                 let g = height(x, y)?;
-                bottom.push((if g.is_finite() { g } else { top - 0.3 }).min(top - 0.2));
+                bottom.push(if g.is_finite() { g.min(top) - 0.005 } else { top - 0.3 });
             }
             for i in 0..ring.len() {
                 let j = if i == 0 { ring.len() - 1 } else { i - 1 };

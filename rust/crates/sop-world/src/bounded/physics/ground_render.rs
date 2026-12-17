@@ -110,14 +110,14 @@ impl GroundPicture {
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,None,None,cancel,work,&mut|t,_,held|emit(t,held))
+        self.finish_attributed(world,input,cache,None,None,None,cancel,work,&mut|t,_,held|emit(t,held))
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,Some(extra),None,cancel,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
+        self.finish_attributed(world,input,cache,Some(extra),None,None,cancel,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
+    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
         let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
@@ -125,7 +125,7 @@ impl GroundPicture {
         // The existing16MiB mesh ceiling bounds both current+growth allocations;
         // reserve that exact worst construction band BEFORE the kernel allocates.
         let bytes=bytes.checked_sub(32*1024*1024).context("ground batch geometry/display overlap")?;
-        let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,cancel,emit)?;
+        let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,base,cancel,emit)?;
         *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
     }
 
@@ -185,7 +185,7 @@ fn seed(world:&World,mut p:[[f64;2];3],available:usize,work_budget:u64,cancel:Op
     let g=prepared.geometry;for ids in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");emit(ids.map(|i|{let p=g.positions[i];[p[0],-p[2],0.]}))?;}Ok(work)
 }
 #[allow(clippy::too_many_arguments)]
-fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
+fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
     spacing.validate()?;ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");
     // Existing shared kernel's128MiB ceiling remains unchanged. This child is
     // additionally capped by the real remaining prepaid Source worker tail.
@@ -233,6 +233,14 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     let refined=kernel(g::prepare_refined_render(geometry,g::RefinementSettings{bend:g::BendSettings{fine,flat:spacing.flat,road_boxes:(!boxes.is_empty()).then_some(boxes.as_slice()),has_sides:source.sides.is_some()},afloat:false,raster:None},&mut source,limits)).context("Source ground render refinement")?;
     #[cfg(test)] let refinement_work=refined.work;
     let (refined,sides)=if let Some(s)=&source.sides {let copied=s.outlines().map(|(_,p)|p.clone()).collect();let cut=kernel(g::prepare_cut(refined,copied,&mut source,limits)).context("Source ground step arrangement")?;(cut.prepared,Some(cut.sides))}else{(refined,None)};
+    if let (Some(base),Some(labels))=(base,sides.as_ref()){
+        let n=labels.iter().filter(|&&s|s!=0).count();
+        ensure!(n<=131_072,"labelled base exceeds admitted terrain vertices");
+        base.reserve(n)?;
+        for (p,&side) in refined.geometry.positions.iter().zip(labels){
+            if side!=0 {base.add([p[0],-p[2]])?;}
+        }
+    }
     #[cfg(test)] let cut_work=refined.work;
     let mut conformed=kernel(g::conform(refined,sides,tile.r#box,2.,limits)).context("Source ground tile-edge conform")?;
     // Same height-present tail as pack_draped, retaining f64 until the existing

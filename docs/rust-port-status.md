@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1060 Meet stair skirts and retaining panels at terrain cuts (17 Dec 2026)
+
+Mapped stair sides use the actual corner heights. Surveyed treads extend 5 mm below the lesser of terrain and tread top. The native base pass collects labelled positions before conformance or from the cut lattice, then uses their projected stations for the shared wall mesh and solid triangles, including door splits. Unlabelled input retains Source spacing. Strict Windows and Wasm checks and native/world test compilation passed. Pinned stairGeometry confirmed the 12 synthetic cases and supplied a new transverse slope case. Real tile fingerprints, wall joins and quality changes need revalidation.
+
 ## R1059 Share frontage paving and kerb footing across native ground (17 Dec 2026)
 
 Ported e0af0444 frontagePaving before effective area patches. IPR solid cover takes precedence in the shared foot/lawn query. Indexed road, sett, trambed and parking edges include horizontal seams and island holes. Effective square strips reach drawing and ground consumers. Strict native and Wasm checks plus native/world test compilation passed. Regression cases compiled for a continuous frontage and paired inner and outer kerb boundaries. No new runtime evidence.

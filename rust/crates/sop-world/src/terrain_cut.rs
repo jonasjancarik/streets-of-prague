@@ -4,6 +4,8 @@
 use crate::bounded::{Polygon, cross};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
+mod base;
+pub(crate) use base::BaseCuts;
 pub(crate) mod arrangement;
 pub(crate) mod earcut;
 #[cfg(test)]
@@ -79,6 +81,7 @@ impl Segment {
     }
 }
 pub struct Index {
+    pub(crate) collecting:Option<BaseCuts>,
     segments: Vec<Segment>,
     cells: BTreeMap<(i64, i64), Vec<usize>>,
     seen: Vec<u32>,
@@ -87,6 +90,7 @@ pub struct Index {
 impl Index {
     pub fn new<'a>(polys: impl Iterator<Item = &'a Polygon>) -> Result<Self> {
         let mut result = Self {
+            collecting:None,
             segments: Vec::new(),
             cells: BTreeMap::new(),
             seen: Vec::new(),

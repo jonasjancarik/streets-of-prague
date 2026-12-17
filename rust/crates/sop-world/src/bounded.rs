@@ -129,6 +129,7 @@ pub struct World {
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
     /// Actual shared f64 ground/render producer; independent of IR emission.
     pub source_ground:bool,
+    wall_cuts:crate::terrain_cut::BaseCuts,
     render_ground:Option<crate::physics_source::render_ground::Witness>,
     pub(crate) render_bore:crate::tunnel_earth::Witness,
     pub passages:crate::passages::State,
@@ -497,6 +498,7 @@ impl World {
             landmarks:surfaces.landmarks,
             shelters:None,
             source_ground,
+            wall_cuts:Default::default(),
             render_ground:None,
             render_bore:Default::default(),
             road_profile: index.road_trial.as_ref().and_then(|trial|{
@@ -701,6 +703,8 @@ impl World {
                 let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
                 let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
+                world.wall_cuts=std::mem::take(&mut ground.wall_cuts);
+                world.wall_cuts.sort();
                 world.render_ground=ground.witness.take();
                 if let Some(parts)=render_parts.as_deref_mut(){parts.enable_bore_witness(world.render_ground.is_some());}
                 let render_work=ground.work;
@@ -1308,6 +1312,7 @@ impl World {
         ensure!(utility_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"utility decoration changed physical source receipt");
         if !perimeter {
             world.add_steps(capture.as_deref_mut(),render_profile)?;
+            world.wall_cuts=Default::default();
             if source_ground && pavement_budget.is_some() && world.tiles.len() == 1 {
                 let scope = stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),
                     render_parts.as_ref().map_or(0, |p| p.retained_bytes())]);
@@ -1594,7 +1599,7 @@ impl World {
             t.terraces.as_deref(),
             t.areas.get("water").map_or(&[][..], Vec::as_slice),
         );
-        let pieces = if let (Some(index), Some(sides)) = (cut_index, &sides) {
+        let pieces = if let (Some(index), Some(sides)) = (cut_index.as_mut(), &sides) {
             index
                 .cut(
                     triangle.map(|p| crate::terrain_cut::Vertex { p, alpha: 0. }),
@@ -1611,6 +1616,9 @@ impl World {
             "terrain mesh exceeds byte budget"
         );
         for (side, tri) in pieces {
+            if side.is_some_and(|s|s!=0) && let Some(base)=cut_index.as_mut().and_then(|i|i.collecting.as_mut()){
+                for p in tri {base.add(p)?;}
+            }
             let positions = tri.map(|p| {
                 let h = crate::steps::edge_height(
                     |x, y, s| self.base_ground_on(x, y, s),
@@ -1843,6 +1851,7 @@ impl World {
             };
             let mut walls = crate::steps::walls_with_source(
                 &sides,
+                &self.wall_cuts,
                 |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s)),
                 bounds,
                 doors.iter().any(|ways|!ways.is_empty()),
@@ -2312,6 +2321,7 @@ impl World {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.wall_cuts.bytes(),
             self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::heap_bytes),
             self.render_bore.retained_bytes(),
             #[cfg(not(target_arch="wasm32"))]

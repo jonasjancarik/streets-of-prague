@@ -571,6 +571,7 @@ pub fn walls(
 ) -> Result<Walls> {
     walls_with_source(
         sides,
+        &Default::default(),
         height,
         bounds,
         true,
@@ -588,12 +589,14 @@ pub fn walls(
 }
 pub(crate) fn walls_with_source(
     sides: &Sides<'_>,
+    base:&crate::terrain_cut::BaseCuts,
     height: impl Fn(f64, f64, u8) -> f64,
     bounds: [f64; 4],
     has_doors: bool,
     door: impl Fn(f64, f64, f64, f64) -> Option<Door>,
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Walls> {
+    let mut station_work=0;
     let mut out = Walls {
         faces: Mesh::default(),
         door_fills: Mesh::default(),
@@ -626,12 +629,14 @@ pub(crate) fn walls_with_source(
                     let [x, y] = at(t);
                     door(x, y, dx / len, dy / len).is_some()
                 };
+                let cuts=base.stations(a,b,&mut station_work)?;
+                let n=if cuts.is_empty(){n}else{cuts.len()+1};
                 let mut stations = Vec::new();
                 stations.try_reserve_exact(if has_doors { 2 * n + 1 } else { n + 1 })?;
                 stations.push(0.);
                 for j in 0..n {
-                    let mut lo = j as f64 / n as f64;
-                    let end = (j + 1) as f64 / n as f64;
+                    let mut lo = *stations.last().expect("initial wall station");
+                    let end=if cuts.is_empty(){(j+1) as f64/n as f64}else{cuts.get(j).copied().unwrap_or(1.)};
                     if has_doors {
                         let mut hi = end;
                         let before = open(lo);

@@ -29,7 +29,6 @@ struct Section {
     s: f64,
     left: Point,
     right: Point,
-    lo: f64,
     hi: f64,
     ok: bool,
 }
@@ -205,7 +204,6 @@ fn flight(
             s,
             left,
             right,
-            lo,
             hi,
             ok,
         });
@@ -276,12 +274,12 @@ fn flight(
             [-half, -half, half, half],
         );
         body(
-            [(p.left, p.lo), (p.left, h), (q.left, h), (q.left, q.lo)],
+            [(p.left, height(p.left)), (p.left, h), (q.left, h), (q.left, height(q.left))],
             [-uy, 0., ux],
             [half; 4],
         );
         body(
-            [(q.right, q.lo), (q.right, h), (p.right, h), (p.right, p.lo)],
+            [(q.right, height(q.right)), (q.right, h), (p.right, h), (p.right, height(p.right))],
             [uy, 0., -ux],
             [-half; 4],
         );
@@ -364,7 +362,7 @@ pub(crate) mod tests {
         let obstacles = polygons.each_ref().map(Block::new);
         for (case, expected) in [
             2721819681, 2721819681, 3818291729, 326297313, 2166136261, 2166136261, 2166136261,
-            2166136261, 2166136261, 2166136261, 1026019099, 2166136261,
+            2166136261, 2166136261, 2166136261, 1026019099, 2166136261, 773312102,
         ]
         .into_iter()
         .enumerate()
@@ -386,6 +384,7 @@ pub(crate) mod tests {
                 9 => x * 0.9,
                 10 if x > 3. => x * 0.34 + 0.5,
                 11 if x == 3.4 => f64::NAN,
+                12 => x * 0.34 + y * 0.05,
                 _ => x * 0.34,
             };
             let blocks = match case {

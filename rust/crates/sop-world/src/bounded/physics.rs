@@ -449,6 +449,7 @@ fn coverage_prepared<'a>(
     Ok((mask, scans))
 }
 pub(super) struct Ground {
+    pub wall_cuts:crate::terrain_cut::BaseCuts,
     pub witness:Option<crate::physics_source::render_ground::Witness>,
     pub witness_work:u64,
     pub work:u64,
@@ -518,6 +519,16 @@ impl World {
         let work_limit=profile.limit();
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
+        // Cover the complete pre-conform position stream alongside the kernel.
+        // Physical-only passes leave collection to the subsequent visible base.
+        let lattice=matches!(picture,GroundPicture::Default{..}) && cut.is_some();
+        let corners=if lattice {3*TRIANGLES}else if quality && self.water_has_labels(){131_072}else{0};
+        let picture=picture.remaining(corners*16)?;
+        if lattice && let Some(index)=cut.as_mut(){
+            let mut base=crate::terrain_cut::BaseCuts::default();
+            base.reserve(corners)?;
+            index.collecting=Some(base);
+        }
         // Opt-in cold producer diagnostics: existing metered work only, no
         // retained state, geometry change or extra query/triangle traversal.
         #[cfg(not(target_arch="wasm32"))]
@@ -650,6 +661,7 @@ impl World {
         } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
+            wall_cuts:cut.as_mut().and_then(|i|i.collecting.take()).unwrap_or_default(),
             witness:None,
             witness_work:0,
             work:0,mask_work:0,refine_work:0,
@@ -670,7 +682,7 @@ impl World {
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
-        terrain_picture.remaining(witness.bytes())?.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t,held|terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel))?;
+        terrain_picture.remaining(witness.bytes())?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,&mut render_work,&mut|t,_,held|terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel))?;
         drop(seeds);
         let mut street=ground_render::Street::default();
         for (i, (name, p)) in ordered.iter().enumerate() {
@@ -750,7 +762,7 @@ impl World {
             let mask_work=mask.work();drop(mask);drop(input);
             if joined {
                 road_picture.capped(road_phase.bytes().checked_sub(witness.bytes()).context("street witness kernel phase")?)
-                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),cancel,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
+                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),None,cancel,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
                 work+=scans+mask_work;
                 if ordered.get(i+1).is_some_and(|(next,_)|matches!(*next,"sett"|"road")){continue;}
                 drop(seeds);
