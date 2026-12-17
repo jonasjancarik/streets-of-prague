@@ -79,9 +79,9 @@ pub fn side_uv(side: &Side, cap: f64) -> [[[f32; 2]; 4]; 3] {
     let hb = rounded(side.hb);
     let uv = |x: f64, y: f64, h: f64, reference: f64, j: usize| {
         let v = if j >= 8 {
-            if j < 10 { 0.803 } else { 0.978 }
+            if j < 10 { 0.9015 } else { 0.989 }
         } else {
-            0.070 + ((rounded(h) - reference + 1.2) / 2.2).clamp(0., 1.) * 0.691
+            (0.8805 - 0.3455 * (reference + 1. - rounded(h)).max(0.) / 2.2).max(0.035)
         };
         [
             ((rounded(x) * 0.966 - rounded(y) * 0.259) / 5.8) as f32,

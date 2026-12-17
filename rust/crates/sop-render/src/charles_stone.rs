@@ -5,7 +5,7 @@ use crate::{Renderer, source_scene::SCENE_FORMAT};
 use anyhow::{Context, Result, ensure};
 use sop_world::{Vertex, bridge_stone::Skin};
 use std::sync::{Arc, Weak};
-pub const GPU_ALLOWANCE_BYTES: u64 = 8 * 1024 * 1024;
+pub const GPU_ALLOWANCE_BYTES: u64 = 16 * 1024 * 1024;
 pub const CPU_ALLOWANCE_BYTES: usize = 256 * 1024;
 pub const PREPARATION_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +95,7 @@ impl Ready {
     }
     pub fn gpu_bytes(&self) -> u64 {
         (0..self.texture.mip_level_count())
-            .map(|m| u64::from((1024u32 >> m).max(1)) * u64::from((512u32 >> m).max(1)) * 4)
+            .map(|m| u64::from((1024u32 >> m).max(1)) * u64::from((1024u32 >> m).max(1)) * 4)
             .sum::<u64>()
             + 16
     }
@@ -170,15 +170,15 @@ impl Renderer {
             size == (1024, 512) && self.device.limits().max_texture_dimension_2d >= 1024,
             "Charles genuine sandstone dimensions"
         );
-        let rgba_bytes = 1024 * 512 * 4;
+        let rgba_bytes = 1024 * 1024 * 4;
         ensure!(
-            (code.len() + setts_code.len()) * 2 + 5 * rgba_bytes + CPU_ALLOWANCE_BYTES
+            (code.len() + setts_code.len()) * 2 + 3 * rgba_bytes + CPU_ALLOWANCE_BYTES
                 < PREPARATION_BYTES,
             "Charles image/shader CPU preallocation"
         );
         let old = self.charles_stone.as_ref().map_or(0, Ready::gpu_bytes);
         ensure!(
-            old + 2796204 + 16 + rgba_bytes as u64 + 20 <= GPU_ALLOWANCE_BYTES,
+            old + 5_592_404 + 16 + rgba_bytes as u64 + 20 <= GPU_ALLOWANCE_BYTES,
             "Charles old/new/mip/Queue GPU invoice"
         );
         crate::building_plaster_mips::validate_format(
@@ -186,16 +186,9 @@ impl Renderer {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
             self.adapter.get_downlevel_capabilities().flags,
         )?;
-        let mut reader = image::ImageReader::with_format(
-            std::io::Cursor::new(source.bytes()),
-            image::ImageFormat::WebP,
-        );
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(1024);
-        limits.max_image_height = Some(512);
-        limits.max_alloc = Some((4 * rgba_bytes) as u64);
-        reader.limits(limits);
-        let pixels = reader.decode()?.into_rgba8();
+        // Skin authenticated the original 1024x512 photograph above. Sample
+        // the pinned offline canvas with its extra courses and neutral texel.
+        let pixels = crate::land_use::sandstone()?;
         ensure!(
             pixels.len() == rgba_bytes,
             "Charles complete sandstone pixels"
@@ -212,7 +205,7 @@ impl Renderer {
                 self,
                 &pixels,
                 1024,
-                512,
+                1024,
                 wgpu::TextureFormat::Rgba8UnormSrgb,
                 4,
             );

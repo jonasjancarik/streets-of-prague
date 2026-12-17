@@ -15,11 +15,11 @@ fn charles_stone_and_existing_setts_shaders_and_joint_upload_are_bounded() {
         assert_eq!(code.matches("fn source_sun_visibility").count(), 1);
     }
     let retained = (0..11)
-        .map(|m| (1024u64 >> m).max(1) * (512u64 >> m).max(1) * 4)
+        .map(|m| (1024u64 >> m).max(1) * (1024u64 >> m).max(1) * 4)
         .sum::<u64>()
         + 16;
-    assert_eq!(retained, 2_796_220);
-    let peak = 2 * retained + 1024 * 512 * 4 + 20;
+    assert_eq!(retained, 5_592_420);
+    let peak = 2 * retained + 1024 * 1024 * 4 + 20;
     assert!(peak <= sop_render::charles_stone::GPU_ALLOWANCE_BYTES);
     let arch_retained = 12_281_592;
     let statue_retained = 13_039_188;

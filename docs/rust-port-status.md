@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1077 Match Charles Bridge courses to the extended sandstone atlas (17 Dec 2026)
+
+Moved bridge coping and face UVs to the pinned wallPanels.ts coordinates and consumed the same checked canvas as the quay. Preserved original photograph identity and deck geometry. The full 1024-square mip chain plus cut uniform costs 5592420 bytes. The independent upload reservation now covers replacement and queued bytes. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1076 Follow surveyed foundations and level sandstone coping (17 Dec 2026)
 
 Ported both-foot sampling and the six-centimetre bend decision at three-metre intervals from map/buildings.ts. The R1 triangle callback and visible mesh share the same foundation and level crest. Added continuous station, coping and end UVs to parapets and walls and a double-sided land pass using the pinned sandstone canvas. Exported Source positions, normals and UVs for the existing cases. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

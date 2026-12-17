@@ -1,10 +1,9 @@
-//! Source wallTextures.ts. Keep the extended quay courses separate from the
-//! original bridge texture. The bind group retains both views until retirement.
+//! The Source wallTextures.ts canvas is also sampled by Charles Bridge.
 use anyhow::{Result, ensure};
 const STONE: &[u8] = include_bytes!("../../../../assets/quay-sandstone-v1.bin.gz");
 const CONCRETE: &[u8] = include_bytes!("../../../../../public/retaining-concrete.webp");
 pub(super) const MIPS: usize = 9786704;
-pub(super) fn pixels() -> Result<[Vec<u8>; 2]> {
+pub(crate) fn sandstone() -> Result<Vec<u8>> {
     let stone = sop_world::countryside::archive::gunzip_limited(STONE, 5 * 1024 * 1024)?;
     ensure!(
         stone.len() == 1024 * 1024 * 4
@@ -16,6 +15,10 @@ pub(super) fn pixels() -> Result<[Vec<u8>; 2]> {
                 ],
         "quay sandstone canvas"
     );
+    Ok(stone)
+}
+pub(super) fn pixels() -> Result<[Vec<u8>; 2]> {
+    let stone = sandstone()?;
     ensure!(
         sop_world::asset_hash::sha256(CONCRETE)
             == [

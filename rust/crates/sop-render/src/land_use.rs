@@ -2,6 +2,7 @@
 crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 mod walls;
+pub(crate) use walls::sandstone;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 #[derive(Clone, Copy, Debug)]
