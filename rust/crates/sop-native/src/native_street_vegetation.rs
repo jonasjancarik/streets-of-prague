@@ -490,7 +490,7 @@ impl State {
         if let Some(mut pending) = self.grass.take() {
             if pending.data.is_none() {
                 match source_slice(
-                    || pending.builder.as_mut().unwrap().step(&mut ground, 32),
+                    || pending.builder.as_mut().unwrap().step(&mut ground, 24),
                     1000,
                 ) {
                     Ok(true) => pending.data = Some(pending.builder.take().unwrap().finish()?),

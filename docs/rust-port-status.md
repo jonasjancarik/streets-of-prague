@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1058 Match slope-aware lawn placement and ranked draw ranges (17 Dec 2026)
+
+Replaced the old random scatter with e0af0444 interleaved lawn cells, verge narrowing, two-scale growth, slope lighting, fade-ranked draw counts and distant lawn colour. Source-sliced retries preserve draws and charge retained ranks. Pinned TypeScript supplied negative-cell UVs and five draw counts for regression code. Strict native and Wasm checks plus native/world/render test compilation passed. Kerb and frontage ground queries follow separately. No runtime or visual evidence.
+
 ## R1057 Share street tag artwork across close facades (17 Dec 2026)
 
 One retained linear 2048 by 1536 atlas and mip chain now feed upstream painted-over patches, bubble lettering and tags on masonry, plinths, dressed stone, infill and closed shop shutters. Preparation, recovery, filtering and GPU accounting share the owner. Masonry now reads window quality flags at both binding sites. Strict native and Wasm checks and native/world/render test compilation passed. Shader validation, visual evidence and preset transitions remain outstanding.

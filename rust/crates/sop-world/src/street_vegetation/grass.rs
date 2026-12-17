@@ -1,10 +1,10 @@
 //! Authentic Source6m grass cells, private per-cell cosmetic stream.
-use super::{Ground, finite};
+use super::Ground;
 use anyhow::{Result, ensure};
 pub const CELL: f64 = 6.;
 pub const REACH: f64 = 24.;
 pub const FORGET: f64 = 40.;
-pub const CARDS: usize = 1656;
+pub const CARDS: usize = 36 * 34;
 pub const VERTICES: usize = CARDS * 4;
 pub const INDICES: usize = CARDS * 6;
 // A retained cell centre lies in the80m forget square: at most15 by15 centres.
@@ -16,9 +16,10 @@ pub struct Vertex {
     pub corner: [f32; 3],
     pub uv: [f32; 2],
     pub blade: [f32; 3],
+    pub lie: [f32; 2],
 }
-const _: () = assert!(std::mem::size_of::<Vertex>() == 44 && VERTICES <= u16::MAX as usize);
-pub const GEOMETRY_BYTES: usize = VERTICES * 44 + INDICES * 2;
+const _: () = assert!(std::mem::size_of::<Vertex>() == 52 && VERTICES <= u16::MAX as usize);
+pub const GEOMETRY_BYTES: usize = VERTICES * 52 + INDICES * 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct Cell(pub i32, pub i32);
 impl Cell {
@@ -49,10 +50,12 @@ impl Cell {
 pub struct Card {
     pub centre: [f32; 3],
     pub corners: [[f32; 3]; 4],
+    pub root: f32,
     pub us: [f32; 2],
     pub blade: [f32; 3],
+    pub lie: [f32; 2],
 }
-const _: () = assert!(std::mem::size_of::<Card>() == 80);
+const _: () = assert!(std::mem::size_of::<Card>() == 92);
 impl Card {
     pub fn vertices(&self) -> [Vertex; 4] {
         std::array::from_fn(|i| Vertex {
@@ -60,9 +63,10 @@ impl Card {
             corner: self.corners[i],
             uv: [
                 self.us[usize::from(i == 1 || i == 2)],
-                if i >= 2 { 1. } else { 0. },
+                if i >= 2 { 1. } else { self.root },
             ],
             blade: self.blade,
+            lie: self.lie,
         })
     }
 }
@@ -76,7 +80,7 @@ impl Prepared {
         std::mem::size_of::<Self>() + self.cards.capacity() * std::mem::size_of::<Card>()
     }
     pub fn vertex_bytes(&self) -> usize {
-        self.cards.len() * 4 * 44
+        self.cards.len() * 4 * 52
     }
     pub fn index_bytes(&self) -> usize {
         self.cards.len() * 6 * 2
@@ -86,6 +90,9 @@ pub struct Builder {
     out: Prepared,
     seed: u32,
     at: usize,
+    shift: usize,
+    levels: [f64; 36],
+    sampled: usize,
     #[cfg(test)]
     baseline: Vec<Vertex>,
 }
@@ -104,6 +111,9 @@ impl Builder {
             out: Prepared { cell, cards },
             seed: (cell.0 as u32).wrapping_mul(73856093) ^ (cell.1 as u32).wrapping_mul(19349663),
             at: 0,
+            shift: 0,
+            levels: [0.; 36],
+            sampled: 0,
             #[cfg(test)]
             baseline: Vec::new(),
         }
@@ -113,6 +123,7 @@ impl Builder {
         if self.seed == 0 {
             self.seed = 1;
         }
+        self.shift = (self.rand() * CARDS as f64) as usize;
         self
     }
     fn rand(&mut self) -> f64 {
@@ -124,6 +135,14 @@ impl Builder {
     /// A fixed number of Source attempts, called only in the actual render
     /// preparation phase. Unknown floor restores this attempt's cosmetic stream.
     pub fn step(&mut self, g: &mut impl Ground, attempts: usize) -> Result<bool> {
+        // Keep completed samples on a pending indexed floor, before any candidate draws.
+        while self.sampled < 36 {
+            let k = self.sampled;
+            let x = f64::from(self.out.cell.0) * CELL + ((k % 6) as f64 - 1.) * 2.;
+            let y = f64::from(self.out.cell.1) * CELL + ((k / 6) as f64 - 1.) * 2.;
+            self.levels[k] = g.height([x, y])?.unwrap_or(f64::NAN);
+            self.sampled += 1;
+        }
         for _ in 0..attempts {
             if self.at == CARDS {
                 return Ok(true);
@@ -137,62 +156,111 @@ impl Builder {
         }
         Ok(self.at == CARDS)
     }
+    fn slope(&self, x: f64, y: f64, delta: usize) -> f32 {
+        let [cx, cy] = self.out.cell.centre();
+        let u = ((x - cx + 3.) / 2.).clamp(0., 2.999);
+        let v = ((y - cy + 3.) / 2.).clamp(0., 2.999);
+        let start = 7 + u as usize + 6 * (v as usize);
+        let rise = |k: usize| {
+            let d = (self.levels[k + delta] - self.levels[k - delta]) / 4.;
+            if d.is_finite() {
+                d.clamp(-1.5, 1.5)
+            } else {
+                0.
+            }
+        };
+        let row = |k| rise(k) * (1. - u.fract()) + rise(k + 1) * u.fract();
+        (row(start) * (1. - v.fract()) + row(start + 6) * v.fract()) as f32
+    }
     fn card(&mut self, g: &mut impl Ground) -> Result<()> {
-        let x = (f64::from(self.out.cell.0) + self.rand()) * CELL;
-        let y = (f64::from(self.out.cell.1) + self.rand()) * CELL;
-        let turn = self.rand() * std::f64::consts::PI;
-        let wide = 0.22 + 0.2 * self.rand();
-        let tone = self.rand();
-        let rank = self.rand();
+        let slot = (self.shift + 461 * self.at) % CARDS;
+        let x = (f64::from(self.out.cell.0)
+            + ((slot % 36) as f64 + 0.08 + 0.84 * self.rand()) / 36.)
+            * CELL;
+        let y = (f64::from(self.out.cell.1)
+            + ((slot / 36) as f64 + 0.08 + 0.84 * self.rand()) / 34.)
+            * CELL;
+        let (sin, cos) = (self.rand() * std::f64::consts::PI).sin_cos();
+        let wide = 0.181 + 0.143 * self.rand();
+        let rank = (self.at as f64 + self.rand()) / CARDS as f64;
+        let (mut dx, mut dy) = (cos * wide / 2., sin * wide / 2.);
+        if !g.grass([x, y])? {
+            return Ok(());
+        }
+        let mut verge = 1.;
+        if !g.grass([x + dx, y + dy])? || !g.grass([x - dx, y - dy])? {
+            if self.rand() > 0.47 {
+                return Ok(());
+            }
+            dx *= 0.45;
+            dy *= 0.45;
+            if !g.grass([x + dx, y + dy])? || !g.grass([x - dx, y - dy])? {
+                return Ok(());
+            }
+            verge = 0.54;
+        } else {
+            let margin = 0.17 + self.rand() * 0.23;
+            if !g.grass([x - sin * margin, y + cos * margin])?
+                || !g.grass([x + sin * margin, y - cos * margin])?
+            {
+                verge = 0.58 + 0.28 * self.rand();
+            }
+        }
+        let (Some(a), Some(b)) = (g.height([x - dx, y - dy])?, g.height([x + dx, y + dy])?) else {
+            return Ok(());
+        };
+        if !(a + b).is_finite() || (a - b).abs() > 1.58 * dx.hypot(dy) {
+            return Ok(());
+        }
+        let h = (a + b) / 2.;
+        let growth = patch(x, y, 4.65, 3.);
+        let clump = patch(x, y, 0.83, 6.);
+        let short = self.rand() < 0.31;
+        let tall = (0.112 + 0.099 * growth.powi(2) + 0.067 * clump.powi(2))
+            * (0.84 + 0.32 * self.rand())
+            * verge
+            * if short { 0.72 } else { 1. };
+        let tone = 0.65 * self.rand() + 0.35 * clump;
+        let lean = (self.rand() - 0.5) * (if short { 0.88 } else { 0.43 }) * tall;
+        let fan = (self.rand() - 0.5) * 0.417 * tall;
+        let spread = (if short { 1.05 } else { 0.72 }) + self.rand() * 0.36;
+        let skew = (self.rand() - 0.5) * 0.49;
         let u0 = self.rand();
-        let dx = turn.cos() * wide / 2.;
-        let dy = turn.sin() * wide / 2.;
-        if !g.grass([x, y])? || !g.grass([x + dx, y + dy])? || !g.grass([x - dx, y - dy])? {
-            return Ok(());
-        }
-        let tall = length_at(x, y) * (0.75 + 0.5 * self.rand());
-        let Some(za) = g.height([x - dx, y - dy])? else {
-            return Ok(());
-        };
-        let za = finite(za)?;
-        let Some(zb) = g.height([x + dx, y + dy])? else {
-            return Ok(());
-        };
-        let zb = finite(zb)?;
-        let zm = (za + zb) / 2.;
-        let lean = (if self.rand() < 0.5 { -1. } else { 1. }) * (0.2 + 0.45 * self.rand()) * tall;
+        let root = 0.061 + 0.118 * self.rand();
+        let lie = [self.slope(x, y, 1), self.slope(x, y, 6)];
         let mut corners = [[0.; 3]; 4];
-        for (i, (side, up)) in [(-1., 0.), (1., 0.), (1., 1.), (-1., 1.)]
-            .into_iter()
-            .enumerate()
-        {
-            corners[i] = [
-                (side * dx - up * turn.sin() * lean) as f32,
-                ((if side < 0. { za } else { zb }) - zm - 0.015 + up * tall) as f32,
-                -(side * dy + up * turn.cos() * lean) as f32,
+        let centre = [x as f32, h as f32, -y as f32];
+        let blade = [tone as f32, rank as f32, tall as f32];
+        for (k, corner) in corners.iter_mut().enumerate() {
+            let side = if k == 1 || k == 2 { 1. } else { -1. };
+            let up = k > 1;
+            let span = if up { side * spread + skew } else { side };
+            let tip = if up { lean + side * fan } else { 0. };
+            let height = if up { tall * (1. + side * skew) } else { 0. };
+            *corner = [
+                (span * dx - sin * tip) as f32,
+                ((if side < 0. { a } else { b }) - h - 0.012 + height) as f32,
+                (-span * dy - cos * tip) as f32,
             ];
-        }
-        #[cfg(test)]
-        for (side, up) in [(-1., 0.), (1., 0.), (1., 1.), (-1., 1.)] {
+            #[cfg(test)]
             self.baseline.push(Vertex {
-                centre: [x as f32, zm as f32, -y as f32],
-                corner: [
-                    (side * dx - up * turn.sin() * lean) as f32,
-                    ((if side < 0. { za } else { zb }) - zm - 0.015 + up * tall) as f32,
-                    -(side * dy + up * turn.cos() * lean) as f32,
-                ],
+                centre,
+                corner: *corner,
                 uv: [
                     (u0 + if side > 0. { wide / 0.55 } else { 0. }) as f32,
-                    up as f32,
+                    if up { 1. } else { root as f32 },
                 ],
-                blade: [tone as f32, rank as f32, tall as f32],
+                blade,
+                lie,
             });
         }
         self.out.cards.push(Card {
-            centre: [x as f32, zm as f32, -y as f32],
+            centre,
             corners,
             us: [u0 as f32, (u0 + wide / 0.55) as f32],
-            blade: [tone as f32, rank as f32, tall as f32],
+            blade,
+            lie,
+            root: root as f32,
         });
         Ok(())
     }
@@ -214,17 +282,26 @@ fn hash(x: f64, y: f64, salt: f64) -> f64 {
     let n = (x * 127.1 + y * 311.7 + salt * 74.7).sin() * 43758.5453;
     n - n.floor()
 }
-fn length_at(x: f64, y: f64) -> f64 {
-    let i = (x / 9.).floor();
-    let j = (y / 9.).floor();
-    let fx = x / 9. - i;
-    let fy = y / 9. - j;
+fn patch(x: f64, y: f64, spacing: f64, salt: f64) -> f64 {
+    let i = (x / spacing).floor();
+    let j = (y / spacing).floor();
+    let fx = x / spacing - i;
+    let fy = y / spacing - j;
     let (a, b, c, d) = (
-        hash(i, j, 3.),
-        hash(i + 1., j, 3.),
-        hash(i, j + 1., 3.),
-        hash(i + 1., j + 1., 3.),
+        hash(i, j, salt),
+        hash(i + 1., j, salt),
+        hash(i, j + 1., salt),
+        hash(i + 1., j + 1., salt),
     );
-    let k = a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-    0.14 + 0.2 * (k - 0.45).max(0.) / 0.55
+    a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
+}
+
+/// Conservative lower bound to the nearest centre, as in map/lawn.ts.
+pub fn elements(distance: f64, ranks: &[f32]) -> u32 {
+    let nearest = distance - CELL * std::f64::consts::FRAC_1_SQRT_2 - 0.01;
+    let n = ranks.partition_point(|rank| {
+        let t = ((0.85 - f64::from(*rank)) / 0.7).clamp(0., 1.);
+        5. + (REACH - 5.) * t * t * (3. - 2. * t) >= nearest
+    });
+    n as u32 * 6
 }

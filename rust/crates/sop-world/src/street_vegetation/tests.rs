@@ -47,9 +47,17 @@ fn unknown_grass_attempt_retains_exact_cosmetic_stream_and_full_source_cards() {
         bytemuck::cast_slice::<_, u8>(&a_vertices),
         bytemuck::cast_slice::<_, u8>(&b_vertices)
     );
-    assert_eq!(grass::RECIPE_BYTES, 132480);
+    assert_eq!(grass::RECIPE_BYTES, 112608);
+    // Pinned e0af0444 lawnCell(-1,2), all grass, rise .001 in each axis.
+    let ranks: Vec<_> = direct.cards.iter().map(|c| c.blade[1]).collect();
+    assert_eq!(
+        [0., 12., 20., 28., 30.].map(|d| grass::elements(d, &ranks)),
+        [7344, 5010, 3444, 1452, 0]
+    );
+    assert_eq!(a_vertices[0].lie, [0.001, 0.001]);
+    assert_eq!(a_vertices[0].uv, [0.82534087, 0.100306235]);
     assert_eq!(a.first, b.first);
-    assert_eq!(grass::GEOMETRY_BYTES, 311328);
+    assert_eq!(grass::GEOMETRY_BYTES, 269280);
 }
 #[test]
 fn authentic_litter_fans_retry_unknown_floor_without_changing_leaf_identity() {

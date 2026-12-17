@@ -9,7 +9,7 @@ use sop_world::street_vegetation::{grass, litter};
 use std::{sync::Arc, time::Duration};
 // Same World GPU envelope: retained kit plus a complete cold/recovery upload.
 pub const KIT_GPU_BYTES: usize = 2 * (assets::MIP_BYTES + litter::INDEX_BYTES + 48);
-pub const CPU_METADATA_BYTES: usize = 512 * 1024;
+pub const CPU_METADATA_BYTES: usize = 512 * 1024 + (grass::CELLS + 1) * grass::CARDS * size_of::<f32>();
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     values: [[f32; 4]; 3],
@@ -101,6 +101,7 @@ impl GrassBounds {
     fn bounds(&self) -> [[f32;3];2] { [self.lo.to_array(), self.hi.to_array()] }
 }
 struct Part {
+    ranks: Vec<f32>,
     grass_bounds: GrassBounds,
     vertices: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
@@ -150,9 +151,8 @@ impl Ready {
             let focus=input.photo_focus.unwrap_or([f64::from(camera.eye[0]), -f64::from(camera.eye[2])]);
             let matrix = glam::Mat4::from_cols_array_2d(main.matrix);
             for (cell, p) in &self.cells {
-                if cell.distance(focus)
-                    >= grass::REACH + grass::CELL
-                {
+                let count=grass::elements(cell.distance(focus),&p.ranks);
+                if count==0 {
                     continue;
                 }
                 let bounds = p.grass_bounds.bounds();
@@ -162,7 +162,7 @@ impl Ready {
                 }
                 if main.hidden(bounds) {
                     stats.street_grass_culled += 1;
-                    stats.omitted_street_part(u64::from(p.count)/3);
+                    stats.omitted_street_part(u64::from(count)/3);
                     continue;
                 }
                 pass.set_vertex_buffer(0, p.vertices.slice(..));
@@ -170,9 +170,9 @@ impl Ready {
                     p.indices.as_ref().unwrap().slice(..),
                     wgpu::IndexFormat::Uint16,
                 );
-                pass.draw_indexed(0..p.count, 0, 0..1);
+                pass.draw_indexed(0..count, 0, 0..1);
                 stats.street_grass_draws += 1;
-                stats.triangles += u64::from(p.count) / 3;
+                stats.triangles += u64::from(count) / 3;
             }
         }
         if input.litter
@@ -435,7 +435,7 @@ impl Renderer {
         });
         let (pipelines, workers) = crate::antialiasing::street_variants::prepare(self, |i| {
             let a = if i == 0 {
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x3]
+                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x3,4=>Float32x2]
                     .to_vec()
             } else {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2,4=>Float32x3,5=>Float32x2].to_vec()
@@ -448,7 +448,7 @@ impl Renderer {
                         entry_point: Some(if i == 0 { "vs_grass" } else { "vs_litter" }),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: if i == 0 { 44 } else { 64 },
+                            array_stride: if i == 0 { 52 } else { 64 },
                             step_mode: wgpu::VertexStepMode::Vertex,
                             attributes: &a,
                         })],
@@ -585,6 +585,12 @@ impl Renderer {
         Ok(())
     }
     async fn vegetation_part(&self, data: Geometry<'_>) -> Result<Part> {
+        let mut ranks=Vec::new();
+        if let Geometry::Grass(p)=&data {
+            ranks.try_reserve_exact(p.cards.len())?;
+            ranks.extend(p.cards.iter().map(|card|card.blade[1]));
+            ensure!(ranks.capacity()<=grass::CARDS && ranks.is_sorted(),"lawn rank storage and order");
+        }
         let (vertex_bytes, index_bytes, count) = match data {
             Geometry::Grass(p) => (p.vertex_bytes(), p.index_bytes(), p.cards.len() * 6),
             Geometry::Litter(p) => (p.vertex_bytes(), 0, p.leaves() * litter::RIM * 3),
@@ -615,7 +621,7 @@ impl Renderer {
                             let v = card.vertices();
                             for vertex in &v { grass_bounds.include(vertex); }
                             mapped
-                                .slice(i * 176..(i + 1) * 176)
+                                .slice(i * 208..(i + 1) * 208)
                                 .copy_from_slice(bytemuck::cast_slice(&v));
                         }
                     }
@@ -681,6 +687,7 @@ impl Renderer {
         );
         let (vertices, indices) = buffers?;
         Ok(Part {
+            ranks,
             grass_bounds,
             vertices,
             indices,
@@ -697,7 +704,7 @@ mod tests {
         let card = grass::Card {
             centre: [-4062., 23., -1436.],
             corners: [[-0.7,0.,0.4],[0.7,0.,-0.4],[0.8,1.2,-0.5],[-0.8,1.2,0.5]],
-            us:[0.,1.], blade:[0.5,0.2,1.4],
+            root:0.1, lie:[0.,0.], us:[0.,1.], blade:[0.5,0.2,1.4],
         };
         let mut b = GrassBounds::new();
         for v in card.vertices() { b.include(&v); }
