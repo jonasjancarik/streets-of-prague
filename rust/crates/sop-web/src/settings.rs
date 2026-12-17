@@ -783,6 +783,7 @@ impl<S: Storage> Settings<S> {
             "selected": self.panel.selected(),
             "page": if self.sound.is_open() { "Sound" } else if self.game { "Game" } else if self.first_person.is_open() { "FirstPerson" } else { match self.panel.page() {
                 sop_app::settings::Page::Main => "Main",
+                sop_app::settings::Page::SlowOffer => "SlowOffer",
                 sop_app::settings::Page::Graphics => "Graphics",
                 sop_app::settings::Page::Shadows => "Shadows",
                 sop_app::settings::Page::Materials => "Materials",

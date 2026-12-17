@@ -17,6 +17,7 @@ struct Sample { frame:u64, interval_ms:f64, cpu_ms:f64, queue_ms:f64, work_ms:f6
 pub(crate) enum Event { Frame{interval_ms:f64,busy:bool},Work(f64) }
 const EVENTS:usize=SAMPLES+CALLBACKS;
 struct State {
+    watch:sop_app::persistence::graphics::auto::SlowWatch, slow:bool, watch_after:Instant,
     credit:TemporaryCpu,
     context:Option<Context>, blocked:Blocked, automatic:bool, epoch:u64, frame:u64,
     hold_until:Instant, skipped:bool, submitted:bool, latest:Option<Sample>,
@@ -40,17 +41,25 @@ pub(crate) const CPU_BYTES:usize=size_of::<Owner>()+2*size_of::<usize>()+size_of
 
 impl State {
     fn event(&mut self,at:Instant,event:Event){
-        // Fixed presets have no policy consumer. Keep their measured samples
-        // without filling the Auto event ring and resetting timing every 120 frames.
-        if !self.automatic { return; }
+        // Consume fixed samples synchronously without filling the Auto ring.
+        if !self.automatic {
+            if at >= self.watch_after {
+                match event {
+                    Event::Frame{interval_ms,busy:false} => self.slow |= self.watch.record(interval_ms),
+                    Event::Frame{busy:true,..} => (),
+                    Event::Work(ms) => self.watch.work(ms),
+                }
+            }
+            return;
+        }
         if self.event_count==EVENTS{self.full=self.full.saturating_add(1);self.invalidate(at);return;}let i=(self.event_read+self.event_count)%EVENTS;self.events[i]=Some((at,event));self.event_count+=1;}
-    fn clear(&mut self){self.count=0;self.write=0;self.latest=None;self.submitted=false;self.skipped=false;self.events.fill(None);self.event_read=0;self.event_count=0;}
+    fn clear(&mut self){self.watch.reset();self.slow=false;self.count=0;self.write=0;self.latest=None;self.submitted=false;self.skipped=false;self.events.fill(None);self.event_read=0;self.event_count=0;}
     fn invalidate(&mut self, now:Instant){self.epoch=self.epoch.checked_add(1).expect("frame timing epoch exhausted");self.clear();self.hold_until=now+Duration::from_secs(4);}
 }
 impl Metrics {
     pub(crate) fn new<T>(cache:&Cache<T>)->Result<Self>{
         let credit=cache.reserve_temporary_cpu(CPU_BYTES).context("bounded actual frame/Queue timing CPU credit")?;
-        Ok(Self{owner:Arc::new(Owner{state:Mutex::new(State{credit,context:None,blocked:Blocked::Loading,automatic:true,epoch:0,frame:0,
+        Ok(Self{owner:Arc::new(Owner{state:Mutex::new(State{watch:Default::default(),slow:false,watch_after:Instant::now(),credit,context:None,blocked:Blocked::Loading,automatic:true,epoch:0,frame:0,
             hold_until:Instant::now(),skipped:false,submitted:false,latest:None,samples:[Sample::default();SAMPLES],count:0,write:0,pending:0,completed:0,stale:0,full:0,events:[None;EVENTS],event_read:0,event_count:0})})})
     }
     /// Existing incoming Cache boundary: prepay the SAME allocation and all its
@@ -84,6 +93,15 @@ impl Metrics {
         s.submitted=false;
         let busy = std::mem::take(&mut s.skipped) || busy;
         Frame{owner:self.owner.clone(),epoch:s.epoch,frame:s.frame,began,interval_ms,resolved:false,busy}
+    }
+    pub(crate) fn settle_manual(&self){
+        let mut s=self.owner.state.lock().unwrap();
+        s.watch.reset();
+        s.slow=false;
+        s.watch_after=Instant::now()+Duration::from_secs(3);
+    }
+    pub(crate) fn take_slow(&self)->bool {
+        std::mem::take(&mut self.owner.state.lock().unwrap().slow)
     }
     pub(crate) fn drain(&self,mut visit:impl FnMut(u64,Instant,Event)){let mut s=self.owner.state.lock().unwrap();while s.event_count>0{let i=s.event_read;let (at,event)=s.events[i].take().expect("funded timing event");s.event_read=(i+1)%EVENTS;s.event_count-=1;visit(s.epoch,at,event);}}
     pub(crate) fn block(&self,blocked:Blocked){let mut s=self.owner.state.lock().unwrap();s.invalidate(Instant::now());s.blocked=blocked;}

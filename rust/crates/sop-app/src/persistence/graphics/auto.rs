@@ -223,3 +223,81 @@ impl Selection {
 #[cfg(test)]
 #[path = "auto_tests.rs"]
 mod tests;
+
+/// graphics.ts SlowWatch. Manual settings never change without consent.
+/// The host filters busy frames and owns visibility and settling deadlines.
+pub struct SlowWatch {
+    samples: [f64; SAMPLES],
+    worked: [f64; SAMPLES * 2],
+    frames: usize,
+    work_count: usize,
+    spent: f64,
+    stalled: f64,
+    slow: u32,
+}
+impl Default for SlowWatch {
+    fn default() -> Self {
+        Self { samples: [0.; SAMPLES], worked: [0.; SAMPLES * 2],
+            frames: 0, work_count: 0, spent: 0., stalled: 0., slow: 0 }
+    }
+}
+impl SlowWatch {
+    fn clear_window(&mut self) {
+        self.frames = 0;
+        self.work_count = 0;
+        self.spent = 0.;
+        self.stalled = 0.;
+    }
+    pub fn reset(&mut self) {
+        self.clear_window();
+        self.slow = 0;
+    }
+    pub fn work(&mut self, ms: f64) {
+        if self.work_count < self.worked.len() && ms.is_finite() && ms >= 0. {
+            self.worked[self.work_count] = ms;
+            self.work_count += 1;
+        }
+    }
+    pub fn record(&mut self, ms: f64) -> bool {
+        const LIMIT: f64 = 1000. / 25.;
+        if !(0. ..=1000.).contains(&ms) { return false; }
+        self.spent += ms;
+        if ms > LIMIT * 2. { self.stalled += ms; }
+        if ms > 250. { return false; }
+        self.samples[self.frames] = ms;
+        self.frames += 1;
+        if self.frames < SAMPLES { return false; }
+        self.samples.sort_unstable_by(f64::total_cmp);
+        let trim = &self.samples[SAMPLES / 10..SAMPLES - SAMPLES / 10];
+        let mean = trim.iter().sum::<f64>() / trim.len() as f64;
+        let work = &mut self.worked[..self.work_count];
+        work.sort_unstable_by(f64::total_cmp);
+        let waiting = work.len() >= SAMPLES / 2 && work[work.len()/2] < self.samples[SAMPLES/2] * 0.5;
+        self.slow = if !waiting && (mean > LIMIT || self.stalled > self.spent * 0.25) {
+            self.slow.saturating_add(1)
+        } else { 0 };
+        self.clear_window();
+        self.slow >= 5
+    }
+}
+#[cfg(test)]
+mod manual_windows {
+    use super::*;
+    #[test]
+    fn slow_windows_ignore_waiting_and_pauses_but_include_hitches() {
+        let mut watch = SlowWatch::default();
+        for _ in 0..SAMPLES*5 {
+            watch.work(19.);
+            assert!(!watch.record(50.));
+        }
+        for i in 0..SAMPLES*5 {
+            if i % SAMPLES == 0 { assert!(!watch.record(500.)); }
+            assert_eq!(watch.record(16.), i+1 == SAMPLES*5);
+        }
+        watch.reset();
+        for _ in 0..SAMPLES*5 {
+            assert!(!watch.record(1001.));
+            assert!(!watch.record(40.));
+        }
+    }
+}

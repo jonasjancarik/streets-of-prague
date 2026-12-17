@@ -52,9 +52,12 @@ pub enum Page {
     Roofs,
     Population,
     Quality,
+    SlowOffer,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
+    KeepLevel,
+    SwitchAuto,
     // Main page.
     CameraView,
     FirstPerson,
@@ -422,6 +425,7 @@ fn order(page: Page) -> &'static [Row] {
         Page::Roofs => &ROOF_ORDER,
         Page::Population=>&POPULATION_ORDER,
         Page::Quality=>&QUALITY_ORDER,
+        Page::SlowOffer=>&[Row::KeepLevel,Row::SwitchAuto],
     }
 }
 impl Panel {
@@ -496,6 +500,13 @@ impl Panel {
         self.open = true;
         self.cache = None;
     }
+    pub fn offer_auto(&mut self) {
+        if self.open && self.page==Page::Main && self.factor_entry.is_none() {
+            self.page=Page::SlowOffer;
+            self.selected=0;
+            self.cache=None;
+        }
+    }
     /// Leave the whole panel; returns whether it was open. The next open
     /// starts on the main page (on the Graphics row if that page was left).
     pub fn close(&mut self) -> bool {
@@ -510,6 +521,7 @@ impl Panel {
     /// closes. Returns whether the panel is still open.
     pub fn back(&mut self) -> bool {
         if self.factor_entry.take().is_some(){self.cache=None;return true;}
+        if self.open&&self.page==Page::SlowOffer{self.leave_graphics();self.cache=None;return true;}
         if self.open&&self.page==Page::Population{self.page=Page::Materials;self.selected=6;self.cache=None;return true;}
         if self.open&&self.page==Page::Roofs{self.page=Page::Materials;self.selected=4;self.cache=None;return true;}
         if self.open&&matches!(self.page,Page::Shadows|Page::Materials|Page::Quality){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
@@ -559,6 +571,12 @@ impl Panel {
             return Action::Consumed;
         }
         match row {
+            Row::KeepLevel|Row::SwitchAuto=>{
+                if step!=0 {return Action::Consumed;}
+                self.leave_graphics();
+                self.cache=None;
+                if row==Row::SwitchAuto{Action::Edit(Edit::ManualQuality(Choice::Auto))}else{Action::Consumed}
+            },
             Row::QualityBack=>{self.page=Page::Graphics;self.selected=0;self.cache=None;Action::Consumed},
             Row::ManualQuality=>{
                 if g.choice==Choice::Auto&&step==0{return Action::Edit(Edit::ManualQuality(Choice::parse(g.auto_tier.as_str()).expect("Source drawn tier")));}
@@ -679,6 +697,7 @@ impl Panel {
             Page::Materials => ("DISPLAY - SURFACES",28),
             Page::Roofs => ("DISPLAY - SCENE DETAILS",36),
             Page::Population=>("DISPLAY - PEOPLE AND CARS",28),
+            Page::SlowOffer=>("GAME RUNNING SLOWLY",28),
             Page::Quality=>("DISPLAY - GRAPHICS LEVELS",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
@@ -725,6 +744,7 @@ impl Panel {
             Page::Materials => "DISPLAY - SURFACES",
             Page::Roofs => "DISPLAY - SCENE DETAILS",
             Page::Population=>"DISPLAY - PEOPLE AND CARS",
+            Page::SlowOffer=>"GAME RUNNING SLOWLY",
             Page::Quality=>"DISPLAY - GRAPHICS LEVELS",
         };
         Items {
@@ -815,6 +835,8 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
             "First-person controls",
             if s.supports.first_person { "F11" } else { "-" },
         ),
+        Row::KeepLevel=>("Keep these settings","ENTER"),
+        Row::SwitchAuto=>("Switch to Auto","ENTER"),
         Row::Graphics | Row::Quality | Row::ManualQuality => ("Graphics", choice_label(g)),
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
@@ -883,6 +905,8 @@ fn population_owner(s:Snapshot)->bool{s.supports.crowd_density||s.supports.traff
 fn editable(row: Row, s: Snapshot) -> bool {
     if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
+        Row::KeepLevel=>true,
+        Row::SwitchAuto=>s.supports.automatic_quality&&!s.graphics.ground_preparing,
         Row::PopulationControls|Row::PopulationBack=>true,
         Row::CrowdDensity=>s.supports.crowd_density&&!s.graphics.population.crowd_fixed&&!s.graphics.ground_preparing,
         Row::TrafficDensity=>s.supports.traffic_density&&!s.graphics.ground_preparing,
@@ -938,6 +962,8 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::FirstPerson if s.supports.first_person => {
             "ENTER OPENS FIELD OF VIEW AND WALKING CAMERA"
         }
+        Row::SwitchAuto if !editable(selected,s)=>waiting,
+        Row::KeepLevel|Row::SwitchAuto=>"AUTO LOWERS GRAPHICS FOR SMOOTHER PLAY",
         Row::PopulationControls=>"ENTER OPENS PEOPLE AND MOVING CARS",
         Row::PopulationBack=>"ENTER RETURNS TO SURFACES",
         Row::CrowdDensity if g.population.crowd_fixed=>fixed,
@@ -1034,6 +1060,10 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         return en;
     }
     match en {
+        "Keep these settings"=>"Nechat nastavení",
+        "Switch to Auto"=>"Přepnout na Auto",
+        "GAME RUNNING SLOWLY"=>"HRA BĚŽÍ POMALU",
+        "AUTO LOWERS GRAPHICS FOR SMOOTHER PLAY"=>"AUTO SNÍŽÍ GRAFIKU PRO PLYNULOU HRU",
         "Streaming memory" => "Paměť pro načítání okolí",
         "Auto" => "Automaticky",
         "AUTO USES ACTUAL FRAMES - TEXTURES NEXT START" => "AUTO PODLE SNÍMKOVÉ FREKVENCE - TEXTURY OD PŘÍŠTÍHO SPUŠTĚNÍ",

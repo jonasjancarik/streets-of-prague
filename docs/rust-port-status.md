@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1018 Offer Auto when a manual graphics level stays slow (17 Dec 2026)
+
+Fixed presets consume real frame intervals and work acknowledgements in five consecutive Source windows. Pause, stall, waiting, busy, warmup and settling rules keep manual timing separate from Auto. Separate seen keys distinguish lowest and chosen-level warnings. The localized HUD points to Pause > Settings where Keep or Switch to Auto use normal keyboard, controller and touch actions and the existing transactional selection path. Software rendering retains the driver notice. Shared status now handles the extra page. Strict native and Wasm checks and app/native test compilation passed. Verify presentation, controls, admission and persistence on device.
+
 ## R1017 Seasonal lamp banners and street-level mist (17 Dec 2026)
 
 The three e0af0444 seasonal prints use live calendar boundaries, including dates outside terrace season. Generated Source RGBA hash 3764da4c4ec080f90f38ac34d9f328a8b32ae95abfa30354a1280b51cc4eea2e. All three textures participate in filtering changes and resource billing. Street views suppress thin sheets and fade nearby mist over 12 to 50 metres. Strict native and Wasm checks and six-crate test compilation passed. Seasonal appearance and mist transitions await runtime review.

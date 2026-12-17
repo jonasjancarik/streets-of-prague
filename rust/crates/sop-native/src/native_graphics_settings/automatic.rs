@@ -13,9 +13,9 @@ use slot::Slot;
 pub(super) struct State {
     policy:Option<AutoTier>,origin:Instant,timing_epoch:u64,desired:Option<Tier>,
     request:Option<Request>,admitted:Option<(u32,u64)>,resize:bool,
-    pub(super) deferred:Option<Box<crate::Event>>,hint:bool,hint_claimed:bool,hint_visible:bool,
+    pub(super) deferred:Option<Box<crate::Event>>,hint:bool,level:bool,level_claimed:bool,hint_claimed:bool,hint_visible:bool,
 }
-impl Default for State{fn default()->Self{Self{policy:None,origin:Instant::now(),timing_epoch:0,desired:None,request:None,admitted:None,resize:false,deferred:None,hint:false,hint_claimed:false,hint_visible:false}}}
+impl Default for State{fn default()->Self{Self{policy:None,origin:Instant::now(),timing_epoch:0,desired:None,request:None,admitted:None,resize:false,deferred:None,hint:false,level:false,level_claimed:false,hint_claimed:false,hint_visible:false}}}
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("SourceAuto").field("admitted",&self.admitted).field("desired",&self.desired).field("pending",&self.request.is_some()).finish()}}
 pub(super) const CPU_BYTES:usize=size_of::<State>()+auto::STATE_CPU_BYTES+auto::SORT_SCRATCH_BYTES+size_of::<crate::Event>()+sop_app::persistence::graphics::AUTO_SESSION_PREF_CPU_BYTES;
 struct Loans {target:crate::native_render_targets::Credit,shadow:TemporaryGpu,auxiliary:TemporaryGpu,borrowed:TemporaryGpu}
@@ -40,24 +40,37 @@ impl State {
                 "HRU KRESLÍ PROCESOR MÍSTO GRAFICKÉ KARTY",
                 "ZKONTROLUJ NASTAVENÍ GRAFICKÉ KARTY PRO HRU",
                 "AKTUALIZUJ OVLADAČ GRAFIKY A RESTARTUJ HRU",
-                "F11 - NASTAVENÍ GRAFIKY A ZAVŘENÍ ZPRÁVY",
+                "PAUZA - NASTAVENÍ - ZAVŘÍT ZPRÁVU",
             ][i]}else{[
                 "THE GAME IS USING THE CPU INSTEAD OF THE GPU",
                 "CHECK WHICH GRAPHICS CARD IS SET FOR THIS GAME",
                 "UPDATE THE GRAPHICS DRIVER AND RESTART THE GAME",
-                "F11 - GRAPHICS SETTINGS AND DISMISS NOTICE",
+                "PAUSE - SETTINGS TO DISMISS THIS NOTICE",
+            ][i]});
+        }
+        if self.level {
+            return Some(if lang==sop_app::persistence::preferences::Lang::Cs {[
+                "S TÍMHLE NASTAVENÍM GRAFIKY HRA BĚŽÍ POMALU",
+                "AUTO SNÍŽÍ GRAFIKU PRO PLYNULOU HRU",
+                "PAUZA - NASTAVENÍ - PŘEPNOUT NA AUTO",
+                "NEBO NECHAT NASTAVENÍ",
+            ][i]}else{[
+                "THE GAME RUNS SLOWLY AT THESE GRAPHICS SETTINGS",
+                "AUTO LOWERS THEM UNTIL THE GAME RUNS SMOOTHLY",
+                "PAUSE - SETTINGS TO SWITCH TO AUTO",
+                "OR KEEP THESE SETTINGS",
             ][i]});
         }
         Some(if lang==sop_app::persistence::preferences::Lang::Cs{[
             "POMALE I NA NEJNIZSI GRAFICE - HRA KRESLI CELE MESTO",
             "HRA POTREBUJE POMERNE NOVY POCITAC",
             "ZKUSTE NAPAJENI, ZAVRIT JINE APLIKACE CI MENSI OKNO",
-            "F11: NASTAVENI GRAFIKY / ZAVRIT TUTO ZPRAVU",
+            "PAUZA - NASTAVENÍ - ZAVŘÍT ZPRÁVU",
         ][i]}else{[
             "SLOW EVEN AT LOWEST - THE GAME DRAWS A WHOLE CITY IN 3D",
             "THE GAME NEEDS A FAIRLY RECENT COMPUTER",
             "TRY PLUGGING IN, CLOSING OTHER APPS, OR A SMALLER WINDOW",
-            "F11: GRAPHICS SETTINGS / DISMISS THIS NOTICE",
+            "PAUSE - SETTINGS TO DISMISS THIS NOTICE",
         ][i]})
     }
     fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;r.slot.cancel.store(true,std::sync::atomic::Ordering::Release);}self.desired=None;self.admitted=None;}
@@ -175,7 +188,14 @@ impl App {
         Ok(())
     }
     pub(crate) fn poll_auto_quality(&mut self){
-        if self.graphics_settings.automatic.hint_visible&&self.settings_panel.is_open(){self.graphics_settings.automatic.hint=false;}
+        if self.graphics_settings.automatic.hint_visible && self.settings_panel.is_open() {
+            if self.graphics_settings.automatic.level && self.gpu.as_ref().is_some_and(|g|!g.software_graphics)
+                && self.audio_preferences.graphics().choice!=Choice::Auto {
+                self.settings_panel.offer_auto();
+            }
+            self.graphics_settings.automatic.hint=false;
+            self.graphics_settings.automatic.hint_visible=false;
+        }
         if self.manual_quality_pending(){return;}
         if let Some(mut request)=self.graphics_settings.automatic.request.take(){
             if request.boundary.check(auto::Boundary{epoch:self.scene_epoch,device:self.generation,viewport:self.gpu.as_ref().map_or([0,0],|g|[g.config.width,g.config.height])},request.cancel).is_err(){request.cancel=true;}
@@ -277,7 +297,24 @@ impl App {
         if self.graphics_settings.automatic.resize{self.graphics_settings.automatic.resize=false;if let(Some(gpu),Some(window),Some(stream))=(&mut self.gpu,&self.window,&self.streaming)&&let Err(error)=gpu.resize(window.inner_size(),&self.runtime,Some(&stream.cache),window.scale_factor()){self.graphics_settings.refuse(Row::Quality,&error);}}
         if self.gpu.is_none()&&!self.initializing&&!self.suspended&&self.graphics_settings.automatic.deferred.is_none(){self.initialize();}
         if self.cold_startup.is_some() {return;}
-        if self.audio_preferences.graphics().choice!=Choice::Auto{self.graphics_settings.automatic.admitted=None;self.graphics_settings.automatic.desired=None;return;}
+        if self.audio_preferences.graphics().choice!=Choice::Auto{
+            let level=self.graphics_settings.inputs().tier!=Tier::Lowest;
+            let state=&mut self.graphics_settings.automatic;
+            state.admitted=None;
+            state.desired=None;
+            if self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()).is_some_and(|m|m.take_slow()) {
+                let claimed=if level{&mut state.level_claimed}else{&mut state.hint_claimed};
+                if !*claimed {
+                    *claimed=true;
+                    if self.audio_preferences.claim_auto_slow_hint(level) {
+                        state.hint=true;
+                        state.level=level;
+                        state.hint_visible=false;
+                    }
+                }
+            }
+            return;
+        }
         if self.graphics_settings.automatic.admitted!=Some((self.scene_epoch,self.generation)){
             if !self.auto_quality_available(){return;}
             let inputs=*self.graphics_settings.inputs();
@@ -292,7 +329,7 @@ impl App {
                 match event{crate::native_auto_metrics::Event::Work(ms)=>policy.work(ms,now),crate::native_auto_metrics::Event::Frame{interval_ms,busy}=>{if !busy&&let Some(tier)=policy.record(interval_ms,now,|a,b|auto::same_settings(a,b,true,false,ratio,fixed)){state.desired=Some(tier);}}}
             });
             self.statistics.capped_windows(policy.capped().saturating_sub(capped));
-            if policy.hint_due()&&!state.hint_claimed{state.hint_claimed=true;state.hint=self.audio_preferences.claim_auto_slow_hint();}
+            if policy.hint_due()&&!state.hint_claimed{state.hint_claimed=true;if self.audio_preferences.claim_auto_slow_hint(false){state.level=false;state.hint=true;state.hint_visible=false;}}
         }
         let wanted=state.desired;self.graphics_settings.automatic=state;
         if let Some(tier)=wanted&&self.preflight_manual_population(*self.graphics_settings.inputs()).is_ok(){

@@ -1140,3 +1140,21 @@ fn configured_statistics_uses_published_row_after_touch_appears(){
     assert!(p.rows(snap())[11].contains("statistiky"));
     assert_eq!(p.input(Key::Activate,snap()),Action::Edit(Edit::Statistics(false)));
 }
+
+#[test]
+fn slow_offer_requires_explicit_activation() {
+    let mut s=snap();
+    s.graphics.choice=Choice::High;
+    let mut p=Panel::default();
+    p.open();
+    p.offer_auto();
+    assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+    assert_eq!(p.page(),Page::Main);
+    p.offer_auto();
+    p.input(Key::Down,s);
+    s.supports.automatic_quality=false;
+    assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+    s.supports.automatic_quality=true;
+    assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::ManualQuality(Choice::Auto)));
+    assert_eq!(p.page(),Page::Main);
+}

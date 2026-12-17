@@ -235,6 +235,7 @@ impl App {
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
+        if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.settle_manual();}
         if self.streaming.as_ref().is_some_and(|s| s.shadow_wait.is_some()) { return None; }
         if let Edit::ManualQuality(choice)=edit{return if choice==sop_app::persistence::graphics::Choice::Auto{self.graphics_auto_quality()}else if self.auto_quality_pending(){None}else{self.graphics_manual_quality(choice)};}
         if self.auto_quality_pending(){return None;}
