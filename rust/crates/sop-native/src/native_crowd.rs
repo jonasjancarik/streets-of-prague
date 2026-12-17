@@ -40,6 +40,8 @@ pub(crate) use source_birth::{SourceBirth,SourceBirthKey,SourceBirthKind};
 mod population;
 #[path="native_crowd/tours.rs"]
 mod tours;
+#[path="native_crowd/markets.rs"]
+mod markets;
 #[path="native_crowd/shared_admission.rs"]
 mod shared_admission;
 #[path="native_crowd/medical.rs"]
@@ -236,6 +238,7 @@ pub struct NativeCrowd {
     source_population: Option<population::State>,
     pub(crate) street_cycles: StreetCycles,
     source_coverage:Option<std::sync::Weak<sop_world::streaming::Coverage>>,
+    markets:Option<Box<markets::Markets>>,
     tours:Option<Box<crowd::tours::Tours>>,
     tours_snapshot:Option<Box<tours::Snapshot>>,
     tours_map:Option<std::sync::Weak<sop_world::MapIndex>>,
@@ -337,7 +340,7 @@ impl NativeCrowd {
             revision: None,
             limit,
             source_birth_marker:std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),source_birth_serial:0,
-            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),street_cycles:Default::default(),source_coverage:None,tours:None,tours_snapshot:None,tours_map:None,tours_needed:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
+            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),street_cycles:Default::default(),source_coverage:None,markets:None,tours:None,tours_snapshot:None,tours_map:None,tours_needed:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
@@ -516,6 +519,7 @@ impl NativeCrowd {
     }
     pub fn retained_bytes(&self) -> usize {
         self.core.retained_bytes()
+            + self.markets.as_deref().map_or(0,markets::Markets::bytes)
             + self.tours.as_deref().map_or(0,crowd::tours::Tours::retained_bytes)
             + self.tours_snapshot.as_deref().map_or(0,tours::Snapshot::retained_bytes)
             +std::mem::size_of_val(&self.shared_people)+std::mem::size_of_val(&self.shared_admission)

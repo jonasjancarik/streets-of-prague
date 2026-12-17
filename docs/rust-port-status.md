@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1014 Recruit Christmas market sellers and customers from the city crowd (17 Dec 2026)
+
+Ported the four projected sites and 37 counters from christmasTree.ts. MarketCustomers runs between stop queues and Tours, including interrupted step ownership, actual walk and tour eligibility, route-clear visible approaches, hidden staffing, turnover, rain, season, crowd factor, threat release and rejoin. Graph reservation bounds the coordinator and selection order. The Christmas stall grid and rendered geometry remain a separate required integration. Prior crowd RNG and seasonal journeys require revalidation.
+
 ## R1013 Stream Saturday farmers markets at the quay and roundabout (17 Dec 2026)
 
 Pinned farmersMarkets and marketStall now place the 35 and 24 scheduled pitches with real tile, water, street, slope and grid checks. Ticketed separate stamps retire without clearing overlapping obstacles. Rapier scenes share counter and rear tent foot colliders with the static arena, with geometry approximated by three fixed boxes per tent. Source signs and eight detail meshes use the canopy lit and shadow passes with a dedicated two-sided pipeline. Offline geometry SHA256 734406c550b3d09f83aa37eda1b1e3f13e8291761761c05b0000682b592c853e. Revalidate physical clearance, renderer and schedule during stabilization. Christmas markets are separate.

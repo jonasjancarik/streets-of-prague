@@ -19,6 +19,7 @@ struct Tent {
 }
 #[derive(Default)]
 pub struct Markets {
+    pub festive:Vec<sop_world::festive::Site>,
     tents: Vec<Tent>,
     next: f64,
     mask: u8,
@@ -26,7 +27,7 @@ pub struct Markets {
     pub bodies: Vec<(Ticket, [f64; 4])>,
     cells: Vec<(Ticket, usize)>,
 }
-pub const CPU: usize = size_of::<Markets>()
+pub const CPU: usize = size_of::<Markets>() + 4*size_of::<sop_world::festive::Site>() + 37*size_of::<[f64;3]>()
     + MAX
         * (size_of::<Tent>()
             + size_of::<Stall>()
@@ -39,6 +40,7 @@ fn open(first: f64, day: f64, hour: f64, date: f64) -> bool {
 impl Markets {
     pub fn new(map: &MapIndex) -> Result<Self> {
         let mut m = Self {
+            festive:sop_world::festive::sites(map)?,
             tents: Vec::new(),
             mask: 0,
             next: 0.,
