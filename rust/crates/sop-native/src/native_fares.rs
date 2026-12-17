@@ -83,12 +83,12 @@ impl App {
         if !pid.on() && seat != Seat::Bus && !(seat == Seat::Tram && key == KeyCode::KeyB) {
             return Ok(false);
         }
-        self.ticket_notice.buy(
+        if self.ticket_notice.buy(
             pid,
             &mut self.progress,
             ticket,
             self.pause_menu.status().language,
-        );
+        ) { self.statistics.ticket(); }
         Ok(true)
     }
 

@@ -28,6 +28,7 @@ impl Fall {
 
     pub(super) fn apply(self, app: &mut crate::App, (context,caps): (Context,Capabilities)) -> Result<()> {
         ensure!(!app.tram_service.active(), "tram must release rider before fall");
+        app.statistics.did(crate::native_statistics::Event::MovingExit);
         self.knock(&mut app.game);
         crate::native_foot_injury::apply(app,self.points,(context,caps))?;
         app.camera_shake = app.camera_shake.max(0.6);

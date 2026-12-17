@@ -107,8 +107,13 @@ pub struct MoneyEvent<'a> {
     pub amount: f64,
 }
 
+/// Closed list of Source onSpend categories. Never retain a caller's string.
+pub const SPEND_KINDS:[&str;5]=["ticket","taxi","fine","shared bike","shared bike left outside a station"];
+pub type Spending=[(u32,f64);SPEND_KINDS.len()];
+
 #[derive(Clone, Debug)]
 pub struct Wallet {
+    spending: Option<Spending>,
     pub balance: f64,
     pub paid: f64,
     pub paid_t: f64,
@@ -130,6 +135,7 @@ impl Wallet {
             balance: money
                 .filter(|n| n.is_finite() && *n >= 0.0)
                 .map_or(START_MONEY, f64::floor),
+            spending:None,
             paid: 0.0,
             paid_t: 0.0,
             got: 0.0,
@@ -146,6 +152,14 @@ impl Wallet {
         self.balance >= n
     }
 
+    /// A new opt-in interval discards the previous counters, also on opt-out.
+    pub fn observe_spending(&mut self,on:bool){
+        self.spending=on.then(Spending::default);
+    }
+    pub fn drain_spending(&mut self)->Option<Spending>{
+        self.spending.as_mut().map(std::mem::take)
+    }
+
     pub fn take(&mut self, n: f64, what: &str) -> f64 {
         self.take_with(n, what, |_, _| {})
     }
@@ -159,6 +173,11 @@ impl Wallet {
         let got = js_max(0.0, js_min(self.balance, js_round(n)));
         self.balance -= got;
         if got > 0.0 {
+            if let Some(rows)=self.spending.as_mut()
+                && let Some(i)=SPEND_KINDS.iter().position(|&s|s==what) {
+                rows[i].0=rows[i].0.saturating_add(1);
+                rows[i].1+=got;
+            }
             self.paid = got;
             self.paid_t = 3.0;
             on_spend(

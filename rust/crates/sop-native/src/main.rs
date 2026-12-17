@@ -1678,6 +1678,7 @@ impl App {
         result
     }
     fn announce_seat(&mut self) {
+        self.statistics.seated(&self.game.car);
         self.ticket_notice.seated(self.game.car.four_wheel().and_then(|p|p.variant.as_ref()));
     }
     fn interact_street(&mut self) -> Result<bool> {
@@ -1708,6 +1709,7 @@ impl App {
                 .interact_owned_cabin(&mut self.game, motion, &world)
                 .map_err(|e| anyhow::anyhow!("cabin interaction: {e:?}"))?;
             if let native_player_vehicle::CabinAction::ImmediateExit(outcome) = action {
+                self.statistics.exited(&outcome);
                 if outcome.hurt_points > 0. {
                     self.hurt_on_foot(outcome.hurt_points)?;
                 }
@@ -1746,6 +1748,7 @@ impl App {
                 let mvp=self.mvp.as_ref().context("bag World preparing")?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
                 let contacts=self.cycle_contacts.as_mut().context("actual bag owner preparing")?;
                 match action{native_player_vehicle::BagAction::Take(id)=>contacts.take_bag(id,&mut self.carried_bag)?,native_player_vehicle::BagAction::PutDown=>{let w=&self.game.walker;contacts.put_down_bag(&mut self.carried_bag,[w.x+w.h.cos()*0.7,w.y+w.h.sin()*0.7],w.h,&world)?;}}
+                self.statistics.did(match action{native_player_vehicle::BagAction::Take(_)=>native_statistics::Event::BagTake,native_player_vehicle::BagAction::PutDown=>native_statistics::Event::BagDrop});
                 return Ok(true);
             },native_player_vehicle::InteractionChoice::Vehicle(key)=>key,
         };
@@ -1920,7 +1923,7 @@ impl App {
             if self.r2_prefix.is_some() {return Ok(true);}
             if let Some(impact) = self.player_vehicle.original_immediate_exit(&mut self.game,&world)
                 .map_err(|e|anyhow::anyhow!("starting car exit: {e:?}"))? {
-                if impact.hurt_points>0. { self.hurt_on_foot(impact.hurt_points)?; }
+                if impact.hurt_points>0. { self.statistics.did(native_statistics::Event::MovingExit); self.hurt_on_foot(impact.hurt_points)?; }
                 self.camera_shake=self.camera_shake.max(impact.shake);
                 self.foreground_bodies=None;
                 return Ok(true);
@@ -1940,6 +1943,7 @@ impl App {
             .quick_exit(&mut self.game, motion, &world, cause)
             .map_err(|e| anyhow::anyhow!("cycle exit: {e:?}"))?;
         native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,outcome.vehicle,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet)?;
+        self.statistics.exited(&outcome);
         if outcome.hurt_points > 0. {
             self.hurt_on_foot(outcome.hurt_points)?;
         }
@@ -2251,6 +2255,7 @@ impl App {
         if matches!(action, PauseMenuAction::Toggle) {
             match self.pause_menu.toggle(self.game.paused, snapshot.operation) {
                 Transition::Opened => {
+                    self.statistics.did(native_statistics::Event::Settings);
                     self.clear_play_input();
                     self.game.paused = true;
                 }
@@ -2909,6 +2914,11 @@ impl App {
         if let Some(view)=&mut cycles{view.reset_scene(self.streaming.as_ref().map(|s|s.navigation.drive.budget()))?;}
         let follow = native_follow::NativeFollow::new(u64::from(epoch))
             .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
+        let profile_event=match &prepared{
+            native_live_new_game_main::Session::Restored(_)=>native_statistics::Event::Loaded,
+            native_live_new_game_main::Session::FreshHeldStart(p) if p.intent==native_live_new_game::Intent::New=>native_statistics::Event::New,
+            native_live_new_game_main::Session::FreshHeldStart(_)=>native_statistics::Event::Menu,
+        };
         let (game,progress,police_heat,radio,held)=match prepared {
             native_live_new_game_main::Session::Restored(p)=>{
                 let data=p.data.clone();
@@ -2959,7 +2969,9 @@ impl App {
         self.radio_remembered = radio.and_then(|(data,station)|car_key.zip(station.source_value()).map(|(key,station)|(key,station,data)));
         if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.reset_city_car_scene();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
         self.police.reset_scene(police_heat);self.player_air=Default::default();
+        self.statistics.collect(&mut self.progress.wallet);
         self.progress = progress;
+        self.statistics.observe(&mut self.progress.wallet);
         self.ticket_notice = Default::default();
         self.poses = Some(poses);
         self.photo.reset_on_commit();
@@ -2971,6 +2983,7 @@ impl App {
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
         self.street.clear();
+        self.statistics.did(profile_event);
         self.scene_epoch = epoch;self.car_areas.reset_scene();self.scene_stop.clear();
         self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene_with_prepared_source(epoch,prepared_source);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
@@ -3563,7 +3576,9 @@ impl App {
             }
             Action::Edit(Edit::Statistics(on))=>{
                 if let Some(p)=self.mission_progress.as_mut(){p.take_job_events();}
+                if let Some(i)=self.police.inspector.as_mut(){i.activity=[0;2];}
                 self.statistics.enable(on);
+                self.statistics.observe(&mut self.progress.wallet);
                 self.settings_receipt=Some(self.audio_preferences.set_statistics(on));
                 self.settings_panel.expose_statistics(on);
             }
@@ -4305,6 +4320,7 @@ impl App {
             }
         }
         if !was_driving && self.game.driving {
+            self.statistics.seated(&self.game.car);
             self.ticket_notice.seated(self.game.car.four_wheel().and_then(|p|p.variant.as_ref()));
         }
         if let Some(fall) = self.player_vehicle.controller_fall(&self.game) {
@@ -4322,6 +4338,7 @@ impl App {
                 )
                 .map_err(|e| anyhow::anyhow!("cycle fall: {e:?}"))?;
             native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.ticket_notice,outcome.vehicle,motion,self.progress.clock.t,self.pause_menu.status().language,&mut self.progress.wallet)?;
+            self.statistics.exited(&outcome);
             if outcome.hurt_points > 0. {
                 self.hurt_on_foot(outcome.hurt_points)?;
             }
@@ -5735,6 +5752,7 @@ impl App {
             })
         };
         if let Some(outcome)=thrown{
+            self.statistics.exited(&outcome);
             if outcome.hurt_points>0. {
                 hurt_player(&mut self.ticket_notice,outcome.hurt_points,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
             }
@@ -12218,6 +12236,8 @@ impl ApplicationHandler<Event> for App {
         self.initialize();
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.statistics.collect(&mut self.progress.wallet);
+        self.statistics.flush(&self.runtime);
         self.cancel_desktop_input();
         self.cancel_source_exit();
         self.retire_auto_quality_device();
@@ -13128,7 +13148,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Occluded(value) => {
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if value{native_auto_metrics::Blocked::Hidden}else{native_auto_metrics::Blocked::Loading});}
                 self.occluded = value;
-                if value { self.live_status.begin(false); }
+                if value { self.statistics.collect(&mut self.progress.wallet);self.statistics.flush(&self.runtime);self.live_status.begin(false); }
                 self.observe_visibility();
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
@@ -13140,6 +13160,7 @@ impl ApplicationHandler<Event> for App {
                 self.reduced_motion.refresh(&self.runtime);
             }
             WindowEvent::Focused(false) => {
+                self.statistics.collect(&mut self.progress.wallet);
                 self.statistics.flush(&self.runtime);
                 self.input_focused = false;
                 self.live_status.begin(false);
@@ -13957,6 +13978,7 @@ impl ApplicationHandler<Event> for App {
         if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
     }
     fn exiting(&mut self,_:&ActiveEventLoop){
+        self.statistics.collect(&mut self.progress.wallet);
         self.statistics.finish(&self.runtime);
         // A rejected final write returns to the same live city.
         self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
@@ -13964,6 +13986,7 @@ impl ApplicationHandler<Event> for App {
         self.release_look();
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.statistics.retry_pending(&self.runtime);
         #[cfg(windows)]
         if self.live_status.take_settings_change() {
             self.reduced_motion.refresh(&self.runtime);
@@ -14829,6 +14852,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
     if let Some(on)=app.statistics.configure(app.options.go,app.audio_preferences.statistics_enabled()){
+        app.statistics.observe(&mut app.progress.wallet);
         app.settings_panel.expose_statistics(on);
     }
     if app.options.touch || (app.options.stream && !app.options.scripted && native_street_touch::primary_touch()) {

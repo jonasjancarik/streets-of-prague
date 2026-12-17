@@ -66,6 +66,33 @@ macro_rules! activities {
 activities! {
     Completed => "finished a job",
     Failed => "failed or gave up a job",
+    Car => "drove: car",
+    Van => "drove: van",
+    Taxi => "drove: taxi",
+    Police => "drove: police car",
+    Bike => "drove: bicycle",
+    Moto => "drove: motorbike",
+    Truck => "drove: lorry",
+    Artic => "drove: articulated lorry",
+    Bus => "drove: bus",
+    Minibus => "drove: minibus",
+    Fire => "drove: fire engine",
+    Garbage => "drove: dustcart",
+    Shared => "rented a shared bike",
+    MovingExit => "jumped from a moving vehicle",
+    Over => "went over the handlebars",
+    Fell => "fell off a bike",
+    Thrown => "thrown off a bike",
+    BagTake => "picked up a courier's bag",
+    BagDrop => "put down a courier's bag",
+    Inspection => "ticket inspection",
+    Run => "ran from the inspector",
+    MetroEntrance => "went down into the metro",
+    MetroArrival => "travelled by metro",
+    Settings => "opened the settings",
+    Loaded => "loaded a saved game",
+    New => "started a new game from the settings",
+    Menu => "went back to the main menu",
     Saved => "saved the game by hand",
     Map => "opened the map",
     Walk => "picked a place to walk to",
@@ -93,10 +120,33 @@ activities! {
     Four => "wanted: 4 stars",
     Five => "wanted: 5 stars",
 }
-#[derive(Default)]
+impl Default for Totals {
+    fn default() -> Self {
+        Self {
+            previous_stars: 0,
+            activity: std::array::from_fn(|_| Activity::default()),
+            spent: Default::default(),
+            tickets: 0,
+            all: Default::default(),
+            views: Default::default(),
+            modes: [0.; 5],
+            last: None,
+            metres: 0.,
+            graphics: "",
+            tier: "",
+            changes: 0,
+            seq: 0,
+            stars: 0,
+            money: 0.,
+            tally: [0; 3],
+        }
+    }
+}
 struct Totals {
     previous_stars: u8,
     activity: [Activity; NAMES.len()],
+    spent: [Activity; sop_core::money::SPEND_KINDS.len()],
+    tickets: u64,
     all: Frames,
     views: [Frames; 3],
     modes: [f64; 5],
@@ -112,6 +162,7 @@ struct Totals {
 }
 #[derive(Default)]
 struct Activity {
+    amount: f64,
     ongoing: bool,
     times: u64,
     first_at: f64,
@@ -151,6 +202,22 @@ impl Totals {
         a.times += u64::from(n);
         a.changed = true;
     }
+    fn spending(&mut self, rows: sop_core::money::Spending) {
+        if self.tier.is_empty() {
+            return;
+        }
+        for (a, (times, amount)) in self.spent.iter_mut().zip(rows) {
+            if times == 0 {
+                continue;
+            }
+            if a.times == 0 {
+                a.first_at = self.all.seconds.round();
+            }
+            a.times += u64::from(times);
+            a.amount += amount;
+            a.changed = true;
+        }
+    }
     fn sample(&mut self, frame: f64, paused: bool, view: usize, mode: usize, point: [f64; 2]) {
         let previous = self.last.replace(point);
         if !(0. ..=2.).contains(&frame) {
@@ -168,7 +235,7 @@ impl Totals {
         }
     }
     fn flush(&mut self) -> Vec<(&'static str, Value)> {
-        if !self.all.changed && !self.activity.iter().any(|a| a.changed) {
+        if !self.all.changed && !self.activity.iter().chain(&self.spent).any(|a| a.changed) {
             return Vec::new();
         }
         self.all.changed = false;
@@ -191,6 +258,7 @@ impl Totals {
                 views.push(fields);
             }
         }
+        play["tickets"] = self.tickets.into();
         play["saves"] = self.activity[Event::Saved as usize].times.into();
         let mut packets = vec![("frames", frames), ("play", play)];
         if !views.is_empty() {
@@ -201,6 +269,17 @@ impl Totals {
             if std::mem::take(&mut a.changed) {
                 changed.push(json!({"kind":"did","name":name,"seq":self.seq,"firstAt":a.first_at,"times":a.times,"amount":0}));
             }
+        }
+        for (a, name) in self.spent.iter_mut().zip(sop_core::money::SPEND_KINDS) {
+            if std::mem::take(&mut a.changed) {
+                changed.push(json!({"kind":"spent","name":name,"seq":self.seq,"firstAt":a.first_at,"times":a.times,"amount":a.amount}));
+            }
+        }
+        // Source telemetry.ts MOST_ROWS.
+        while changed.len() > 40 {
+            let rest = changed.split_off(40);
+            packets.push(("activity", Value::Array(changed)));
+            changed = rest;
         }
         if !changed.is_empty() {
             packets.push(("activity", Value::Array(changed)));
@@ -213,6 +292,7 @@ struct Session {
     id: String,
     totals: Totals,
     worker: Option<JoinHandle<()>>,
+    pending: bool,
     start: Option<Value>,
 }
 #[derive(Default)]
@@ -250,8 +330,53 @@ impl Statistics {
                 id: format!("{nonce:016x}"),
                 totals: Totals::default(),
                 worker: None,
+                pending: false,
                 start: None,
             }));
+        }
+    }
+    pub fn seated(&mut self, car: &sop_core::driving::Car) {
+        self.did(match car.logical_key() {
+            "van" => Event::Van,
+            "taxi" => Event::Taxi,
+            "police" => Event::Police,
+            "bike" => Event::Bike,
+            "moto" => Event::Moto,
+            "truck" => Event::Truck,
+            "artic" => Event::Artic,
+            "bus" => Event::Bus,
+            "minibus" => Event::Minibus,
+            "fire" => Event::Fire,
+            "garbage" => Event::Garbage,
+            _ => Event::Car,
+        });
+        if car.share.is_some() {
+            self.did(Event::Shared);
+        }
+    }
+    pub fn exited(&mut self, outcome: &crate::native_player_vehicle::PlayerOutcome) {
+        use crate::native_player_vehicle::ExitCause;
+        self.did(match outcome.cause {
+            ExitCause::Exit if outcome.hurt_points > 0. => Event::MovingExit,
+            ExitCause::Exit => return,
+            ExitCause::ControllerFall(sop_core::two_wheel::Fall::Over) => Event::Over,
+            ExitCause::ControllerFall(_) => Event::Fell,
+            ExitCause::ContactThrow => Event::Thrown,
+        });
+    }
+    pub fn observe(&self, wallet: &mut sop_core::money::Wallet) {
+        wallet.observe_spending(self.session.is_some());
+    }
+    pub fn collect(&mut self, wallet: &mut sop_core::money::Wallet) {
+        if let Some(rows) = wallet.drain_spending()
+            && let Some(s) = self.session.as_mut()
+        {
+            s.totals.spending(rows);
+        }
+    }
+    pub fn ticket(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.totals.tickets += 1;
         }
     }
     pub fn did(&mut self, event: Event) {
@@ -259,13 +384,24 @@ impl Statistics {
             s.totals.did(event, 1);
         }
     }
+    pub fn retry_pending(&mut self, runtime: &Runtime) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.pending && s.worker.as_ref().is_none_or(JoinHandle::is_finished))
+        {
+            self.flush(runtime);
+        }
+    }
     pub fn flush(&mut self, runtime: &Runtime) {
         let (Some(s), Some(url)) = (&mut self.session, &self.endpoint) else {
             return;
         };
         if s.worker.as_ref().is_some_and(|t| !t.is_finished()) {
+            s.pending = true;
             return;
         }
+        s.pending = false;
         let mut packets = if s.start.is_some() {
             Vec::new()
         } else {
@@ -293,23 +429,31 @@ impl Statistics {
         }));
     }
     pub fn finish(&mut self, runtime: &Runtime) {
-        self.flush(runtime);
-        if let Some(s) = self.session.as_mut()
-            && let Some(mut job) = s.worker.take()
-        {
-            runtime.block_on(async {
-                if tokio::time::timeout(Duration::from_millis(300), &mut job)
-                    .await
-                    .is_err()
-                {
-                    job.abort();
-                }
-            });
+        // Wait for a busy start/visibility request before the final aggregate,
+        // sharing the existing 300 ms exit allowance across both operations.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        for _ in 0..2 {
+            self.flush(runtime);
+            let Some(mut job) = self.session.as_mut().and_then(|s| s.worker.take()) else {
+                break;
+            };
+            let expired = runtime
+                .block_on(async { tokio::time::timeout_at(deadline, &mut job).await.is_err() });
+            if expired {
+                job.abort();
+                break;
+            }
         }
     }
 }
 impl App {
     pub(super) fn sample_statistics(&mut self, dt: f64) {
+        self.statistics.collect(&mut self.progress.wallet);
+        let inspections = self
+            .police
+            .inspector
+            .as_mut()
+            .map_or([0; 2], |i| std::mem::take(&mut i.activity));
         let jobs = self
             .mission_progress
             .as_mut()
@@ -358,6 +502,8 @@ impl App {
             totals.changes += 1;
         }
         totals.tier = tier;
+        totals.did(Event::Inspection, inspections[0]);
+        totals.did(Event::Run, inspections[1]);
         totals.did(Event::Completed, jobs[0]);
         totals.did(Event::Failed, jobs[1]);
         totals.money = self.progress.wallet.balance;
@@ -409,6 +555,49 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spending_tracks_only_accepted_payments_in_opted_in_intervals() {
+        let mut w = sop_core::money::Wallet::new(Some(145.));
+        w.take(10., "taxi");
+        assert!(w.drain_spending().is_none());
+        w.observe_spending(true);
+        w.take(5., "not an approved category");
+        w.take(75., "taxi");
+        w.take(90., "taxi");
+        w.take(20., "fine");
+        let mut t = Totals {
+            tier: "high",
+            ..Default::default()
+        };
+        t.spending(w.drain_spending().unwrap());
+        let packets = t.flush();
+        let rows = packets.last().unwrap().1.as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["kind"], "spent");
+        assert_eq!(rows[0]["name"], "taxi");
+        assert_eq!(rows[0]["times"], 2);
+        assert_eq!(rows[0]["amount"], 130.);
+        t.spending(w.drain_spending().unwrap());
+        assert!(t.flush().is_empty());
+        w.observe_spending(false);
+        assert!(w.drain_spending().is_none());
+    }
+    #[test]
+    fn full_activity_rows_respect_service_batch_size() {
+        let mut totals = Totals::default();
+        for a in &mut totals.activity {
+            a.times = 1;
+            a.changed = true;
+        }
+        let packets = totals.flush();
+        let batches: Vec<_> = packets
+            .iter()
+            .filter(|p| p.0 == "activity")
+            .map(|p| p.1.as_array().unwrap().len())
+            .collect();
+        assert_eq!(batches, [40, NAMES.len() - 40]);
+        assert!(totals.flush().is_empty());
+    }
     #[test]
     fn held_actions_survive_flush_and_wanted_counts_only_increases() {
         let mut t = Totals {

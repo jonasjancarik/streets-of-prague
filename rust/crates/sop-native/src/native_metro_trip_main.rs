@@ -193,6 +193,7 @@ impl App {
             &mut self.progress,
             &ready,
         )?;
+        self.statistics.did(crate::native_statistics::Event::MetroEntrance);
         self.keys.clear();
         self.keyboard_keys.clear();
         self.pad.suspend();self.street_touch.cancel();
@@ -340,6 +341,7 @@ impl App {
                     }
                     self.street.clear();
                     if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
+                    self.statistics.did(crate::native_statistics::Event::MetroArrival);
                     self.ticket_notice.metro_station(self.metro_trip.destination_name()?);
                     let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;
                     if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.transit_random.check()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R915 Connect consent-bound activity and wallet counters to native events (17 Dec 2026)
+
+The native opt-in aggregate reporter now observes successful spending in five fixed categories, street tickets, Metro entry and arrival, inspections, menus and committed profile changes, bag transfers, actual vehicle seats, falls and moving exits. Preserve the 40-row service cap, clear pending counters at consent changes, coalesce visibility requests and share the existing exit deadline. No free text or gameplay RNG. Disabled by default and absent for --go. Strict native and shared wasm checks passed and native and core tests typechecked. No reporting or network tests.
+
 ## R914 Use original street shells and camera-selected patrol bodies (17 Dec 2026)
 
 The original requestStreetForm and bodyGeometry producers supply six ordinary close shells, four patrol close variants and four distant patrol pages. Native loads bounded, authenticated geometry over the original banks, preserving chassis anchors, cabin layouts, full identity and physical pose ownership. Distance, street view and previous-frame KEEP select patrol pages including on replay. The accepted pages drive glass, driver selection, shadow and headlamp mounts. Native eagerly prepares forms during cold load instead of browser network timing. Strict native and wasm checks passed and test sources typechecked. Focused CPU test passed on all shipped pages. Refresh prior vehicle appearance, driver, headlamp, shadow, memory, cost and recovery evidence.

@@ -165,13 +165,14 @@ impl TicketNotice {
         self.text = if lang==Lang::Cs { format!("Počasí: {name}") } else { format!("Weather: {name}") };
 
     }
-    pub fn buy(&mut self, pid: &mut PidRide, progress: &mut Progress, kind: TicketKind, lang: Lang) {
+    pub fn buy(&mut self, pid: &mut PidRide, progress: &mut Progress, kind: TicketKind, lang: Lang) -> bool {
         if !matches!(pid.state, Some(PidState::Grace | PidState::Dodging)) {
-            return;
+            return false;
         }
         let price = kind.price;
         self.show("");
-        self.text = if pid.buy(&mut progress.wallet, progress.clock.t, kind) {
+        let bought=pid.buy(&mut progress.wallet, progress.clock.t, kind);
+        self.text = if bought {
             progress.ticket_capture = TicketCapture::Purchased;
             let (duration, unit) = sop_app::hud::ticket_label(kind);
             if lang == Lang::Cs {
@@ -184,7 +185,7 @@ impl TicketNotice {
         } else {
             format!("Not enough money for a ticket ({price} Kč)")
         };
-
+        bought
     }
 
 }

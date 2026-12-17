@@ -88,6 +88,7 @@ pub struct Inspector {
     pub support: Support,
     trip_reserved: bool,
     pub checks: u64,
+    pub activity:[u32;2],
     pub last_roll: Option<f64>,
     pub fines: u64,
     pub last_paid: Option<f64>,
@@ -136,6 +137,7 @@ impl Inspector {
             support: Default::default(),
             trip_reserved: false,
             checks: 0,
+            activity:[0;2],
             last_roll: None,
             fines: 0,
             last_paid: None,
@@ -207,7 +209,7 @@ impl Inspector {
         {
             return Err(NetworkError::Invalid("tram inspector admission"));
         }
-        self.core.start(inspector::Where::Tram, point)?;
+        self.core.start(inspector::Where::Tram, point)?;self.activity[0]=self.activity[0].saturating_add(1);
         self.reconcile();
         self.checks += 1;
         self.last_roll = Some(roll);
@@ -215,11 +217,11 @@ impl Inspector {
     }
     pub fn start_funicular(&mut self,permit:&NoTicketPermit,epoch:u64,point:Point,roll:f64)->Result<(),NetworkError>{
         if !self.owns_permit(permit,epoch)||!point.into_iter().all(f64::is_finite)||!(0. ..1.).contains(&roll)||self.checks==u64::MAX{return Err(NetworkError::Invalid("funicular inspector admission"));}
-        self.core.start(inspector::Where::Funicular,point)?;self.reconcile();self.checks+=1;self.last_roll=Some(roll);Ok(())
+        self.core.start(inspector::Where::Funicular,point)?;self.activity[0]=self.activity[0].saturating_add(1);self.reconcile();self.checks+=1;self.last_roll=Some(roll);Ok(())
     }
     pub fn start_ferry(&mut self,permit:&NoTicketPermit,epoch:u64,point:Point,roll:f64)->Result<(),NetworkError>{
         if !self.owns_permit(permit,epoch)||!point.into_iter().all(f64::is_finite)||!(0. ..1.).contains(&roll)||self.checks==u64::MAX{return Err(NetworkError::Invalid("ferry inspector admission"));}
-        self.core.start(inspector::Where::Ferry,point)?;self.reconcile();self.checks+=1;self.last_roll=Some(roll);Ok(())
+        self.core.start(inspector::Where::Ferry,point)?;self.activity[0]=self.activity[0].saturating_add(1);self.reconcile();self.checks+=1;self.last_roll=Some(roll);Ok(())
     }
     pub fn cancel_trip(&mut self) {
         self.trip_reserved = false;
@@ -255,7 +257,7 @@ impl Inspector {
             self.last_roll = Some(roll);
             self.reset_for_teleport();
             if roll < CHECK_METRO {
-                self.core.start(inspector::Where::Street, point)?;
+                self.core.start(inspector::Where::Street, point)?;self.activity[0]=self.activity[0].saturating_add(1);
             }
         }
         if !dodging {
@@ -525,6 +527,7 @@ impl Inspector {
             target.validate()?;
             police.target = Some(target);
         }
+        let deciding=self.core.phase==Phase::Decide;
         let mut core = std::mem::take(&mut self.core);
         let result = {
             let mut frame = Frame {
@@ -557,6 +560,7 @@ impl Inspector {
                 )
             }
         };
+        if result.is_ok()&&deciding&&core.phase==Phase::Chase{self.activity[1]=self.activity[1].saturating_add(1);}
         self.core = core;
         if result.is_ok() {
             if let Some(p) = &self.core.person {
