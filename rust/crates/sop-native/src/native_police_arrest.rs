@@ -17,10 +17,17 @@ use sop_world::MapIndex;
 type DefaultDensity=Arc<crate::native_footfall::Prepared>;
 #[cfg(target_arch="wasm32")]
 type DefaultDensity=Arc<dyn Density>;
-fn source_cell(index:&MapIndex,stars:u8)->Result<Option<Point>,NetworkError>{
-    let projection=index.projection().map_err(|_|NetworkError::Invalid("Source prison actual map projection"))?;
-    let point=if stars>=3&&projection.contains(14.43747,50.05786){[14.43747,50.05786]}else{[14.41636,50.08256]};
-    if projection.contains(point[0],point[1]){projection.to_local(point[0],point[1]).map(Some).map_err(|_|NetworkError::Invalid("Source prison actual geography"))}else{Ok(None)}
+fn source_cell(index: &MapIndex, stars: u8) -> Result<Option<(Point, f64)>, NetworkError> {
+    use sop_app::recovery::{PRISON_EXIT, STATION_EXIT};
+    let projection = index.projection().map_err(|_| NetworkError::Invalid("custody projection"))?;
+    let ([lon, lat], bearing) = if stars >= 3 && projection.contains(PRISON_EXIT.0[0], PRISON_EXIT.0[1]) {
+        PRISON_EXIT
+    } else {
+        STATION_EXIT
+    };
+    if !projection.contains(lon, lat) { return Ok(None); }
+    let point = projection.to_local(lon, lat).map_err(|_| NetworkError::Invalid("custody exit"))?;
+    Ok(Some((point, (90. - bearing) * std::f64::consts::PI / 180.)))
 }
 pub trait Transitions {
     fn busted(&mut self,wallet:&mut sop_core::money::Wallet);
@@ -56,6 +63,7 @@ pub struct Scene<F=DefaultDensity> {
     pub busted: u64,
     pub last_jump: Option<f64>,
     cell: Option<Point>,
+    exit_heading: Option<f64>,
     index: Arc<MapIndex>,
     footfall: F,
 }
@@ -68,18 +76,7 @@ impl<F:Density> Scene<F> {
         if !footfall.owns(&index, &nav.walk) {
             return Err(NetworkError::Invalid("police arrival map/graph"));
         }
-        let projection = index
-            .projection()
-            .map_err(|_| NetworkError::Invalid("police actual map projection"))?;
-        let cell = if projection.contains(14.41636, 50.08256) {
-            Some(
-                projection
-                    .to_local(14.41636, 50.08256)
-                    .map_err(|_| NetworkError::Invalid("Bartolomejska projection"))?,
-            )
-        } else {
-            None
-        };
+        let cell = source_cell(&index, 0)?.map(|x| x.0);
         Ok(Self {
             core: Default::default(),
             kept: None,
@@ -91,6 +88,7 @@ impl<F:Density> Scene<F> {
             busted: 0,
             last_jump: None,
             cell,
+            exit_heading: None,
             index,
             footfall,
         })
@@ -274,6 +272,7 @@ impl<F:Density> Scene<F> {
             &mut |traffic,game|release(traffic, police, game),
         )?;
         if ready {
+            if let Some(h) = self.exit_heading.take() { game.walker.h = h; }
             self.arrival = None;
         }
         Ok(ready)
@@ -447,7 +446,7 @@ impl<F:Density,E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host f
         }
         // Source chooses from CURRENT stars before leave/forgive. An actual
         // out-of-map cell remains absent, including both cells in Ujezd.
-        let cell=if self.police.full_source(){source_cell(&self.scene.index,self.police.wanted.stars())?}else{self.scene.cell};
+        let exit = source_cell(&self.scene.index, self.police.wanted.stars())?;
         self.player
             .arrest_cancel(self.motion, None)
             .map_err(player_error)?;
@@ -464,7 +463,8 @@ impl<F:Density,E: Environment, T: Transitions, R: FnMut() -> f64> arrest::Host f
             self.transitions
                 .retired(&mut self.scene.retired, self.police)?;
         }
-        self.scene.cell=cell;
+        self.scene.cell = exit.map(|x| x.0);
+        self.scene.exit_heading = exit.map(|x| x.1);
         self.police.wanted.forgive();
         let seconds = (3. + sample(self.random)? * 5.) * 3600.;
         self.progress.clock.advance(seconds);

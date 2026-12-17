@@ -89,11 +89,13 @@ impl App {
         self.hospital.released = at.traffic_released;
         self.hospital.arrival = None;
         self.hospital.hold = None;
-        self.recovery.pending = None;
         self.finish_hospital();
         Ok(())
     }
     pub(super) fn finish_hospital(&mut self) {
+        if let Some(target) = self.recovery.pending.take() {
+            self.game.walker.h = target.exit_heading();
+        }
         if let Some(paused) = self.audio_settings.close() {
             self.game.paused = paused;
         }

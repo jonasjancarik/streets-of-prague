@@ -348,15 +348,24 @@ pub struct HospitalTarget {
     pub lon_lat: [f64; 2],
     pub local: [f64; 2],
 }
+// Source recovery.ts uses pavement origins in the city-landmarks placement data.
+pub const STATION_EXIT: ([f64; 2], f64) = ([14.417856558,50.08313012], 315.);
+pub const PRISON_EXIT: ([f64; 2], f64) = ([14.437401571,50.058131258], 229.6);
+const HOSPITAL_BEARINGS: [f64; 8] = [354.34000000000003, 350., 337.43, 355.35, 178.4, 268., 350., 357.];
+impl HospitalTarget {
+    pub fn exit_heading(self) -> f64 {
+        (90. - HOSPITAL_BEARINGS[self.id]) * std::f64::consts::PI / 180.
+    }
+}
 pub const HOSPITALS: [([f64; 2], &str); 8] = [
-    ([14.42275, 50.07468], "Všeobecná fakultní nemocnice"),
-    ([14.4217, 50.09185], "Nemocnice Na Františku"),
-    ([14.3412, 50.0753], "Nemocnice Motol"),
-    ([14.4745, 50.0737], "Nemocnice Vinohrady"),
-    ([14.463, 50.1163], "Nemocnice Bulovka"),
-    ([14.4604, 50.0306], "Thomayerova nemocnice"),
-    ([14.368, 50.072], "Nemocnice Na Homolce"),
-    ([14.366, 50.093], "Ústřední vojenská nemocnice"),
+    ([14.421149551,50.073487376], "Všeobecná fakultní nemocnice"),
+    ([14.421392041,50.092814701], "Nemocnice Na Františku"),
+    ([14.339882988,50.073649051], "Nemocnice Motol"),
+    ([14.475431281,50.076264399], "Nemocnice Vinohrady"),
+    ([14.461780891,50.115271972], "Nemocnice Bulovka"),
+    ([14.456332334,50.030014227], "Thomayerova nemocnice"),
+    ([14.354143667,50.075542354], "Nemocnice Na Homolce"),
+    ([14.362571073,50.089051047], "Ústřední vojenská nemocnice"),
 ];
 /// Strict bbox interior, geographic projection, nearest local distance. Ties
 /// retain source catalogue order (Array.sort is stable); no epsilon is invented.
@@ -385,4 +394,23 @@ pub fn select_hospital(
         }
     }
     Ok(nearest)
+}
+
+#[cfg(test)]
+#[test]
+fn releases_match_surveyed_doors() {
+    let sites: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../assets/city-landmarks/placement.json"
+    )).unwrap();
+    let check = |id: &str, (point, bearing): ([f64; 2], f64)| {
+        let site = sites.as_array().unwrap().iter().find(|x| x["name"] == id).unwrap();
+        let coords: [f64; 2] = serde_json::from_value(site["origin"].clone()).unwrap();
+        assert!(point.into_iter().zip(coords).all(|(a,b)| (a-b).abs() < 1e-12));
+        assert!((site["exitHeading"].as_f64().unwrap() - bearing).abs() < 1e-12);
+    };
+    check("bartolomejska", STATION_EXIT);
+    check("pankrac", PRISON_EXIT);
+    for (i,id) in ["vfn","na-frantisku","motol","vinohrady-hospital","bulovka","thomayerova","na-homolce","uvn"].into_iter().enumerate() {
+        check(id, (HOSPITALS[i].0, HOSPITAL_BEARINGS[i]));
+    }
 }

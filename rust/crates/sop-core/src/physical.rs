@@ -55,6 +55,7 @@ struct Spring {
 }
 #[derive(Clone, Debug)]
 pub struct Physics {
+    class: crate::vehicle::FourWheelClass,
     mass: f64,
     spec: PhysicalSpec,
     axles: Axles,
@@ -372,6 +373,7 @@ impl Physics {
         let around = Perimeter::new(shape).map_err(|_| crate::driving::RequiresFourWheel)?;
         let this = Self {
             mass: m,
+            class: chassis.class,
             spec,
             axles,
             grip: (1.02 * spec.grip / 8.5).clamp(0.85, 1.1),
@@ -712,19 +714,9 @@ impl Physics {
         let forward = self.v.x * fx + self.v.y * fy;
         let speed = forward.abs();
         let wb = self.axles.front - self.axles.rear;
-        let available = (wb / spec.radius)
-            .atan()
-            .min(0.065 + (wb * 12. / (speed * speed + 1.)).atan());
-        let wanted = ctl.steer.clamp(-1., 1.) * available;
-        let unwinding = self.steer * wanted <= 0. || wanted.abs() < self.steer.abs();
-        self.steer += (wanted - self.steer)
-            * (1.
-                - (-(if unwinding {
-                    11.
-                } else {
-                    (spec.response * 0.76).min(9.)
-                }) * dt)
-                    .exp());
+        let lateral = -self.v.x * fy + self.v.y * fx;
+        self.steer = steering_step(spec, wb, [forward, lateral], ctl.steer, self.steer, dt);
+        let lateral_grip = cornering_grip(self.class, speed);
         let input = ctl.throttle.clamp(-1., 1.);
         let direction = sign(input);
         if direction != 0. && direction != self.gear && speed < 0.25 && !ctl.handbrake {
@@ -873,7 +865,7 @@ impl Physics {
             } else {
                 1. - drive_front
             };
-            let drive = pull * driven * 0.5;
+            let drive = traction_control(pull * driven * 0.5, most, road);
             let resist = braking
                 * (if w.front { 0.67 } else { 0.33 })
                 * 0.5
@@ -883,7 +875,7 @@ impl Physics {
             let stop = resist.min(0.97 * most).min(along.abs() * each);
             let demand = drive - sign(along) * stop;
             let u = demand / most;
-            let shape = if w.front { 1.45 } else { 1.3 };
+            let shape = if w.front { 1.45 } else { 1.2 };
             let stiff = (std::f64::consts::PI / (2. * shape)).tan();
             let sx = if u.abs() <= 1. {
                 sign(u) * (u.abs().clamp(0., 1.).asin() / shape).tan() / stiff
@@ -898,7 +890,7 @@ impl Physics {
             if slip > 1e-9 {
                 let f = most * (shape * (stiff * slip).atan()).sin();
                 fa = f * sx / slip;
-                fs = -f * sy / slip;
+                fs = -f * sy / slip * lateral_grip;
             }
             fs = fs.clamp(-across.abs() * each, across.abs() * each);
             if !w.front && self.rear_lock > 0.01 {
@@ -1072,5 +1064,66 @@ impl Physics {
         }
         self.touch(lever, V::new(nx, ny, 0.), 0.1, 0.4);
         Ok(Some([nx, ny]))
+    }
+}
+
+/// Source physicalHandling.ts rack travel and pedal-independent response.
+/// The caller supplies signed forward and left speeds from its own chassis.
+pub fn steering_step(
+    spec: PhysicalSpec,
+    wheelbase: f64,
+    velocity: [f64; 2],
+    input: f64,
+    current: f64,
+    dt: f64,
+) -> f64 {
+    let [forward, left] = velocity;
+    let catch = if forward > 2. && input * left > 0. {
+        ((left.abs() / forward - 0.04) / 0.35).clamp(0., 1.)
+    } else {
+        0.
+    };
+    let lock = (wheelbase / spec.radius).atan();
+    let normal = lock.min(0.065 + (wheelbase * 12. / (forward * forward + 1.)).atan());
+    let available = normal + ((2. * lock).min(0.85) - normal) * catch;
+    let wanted = input.clamp(-1., 1.) * available;
+    let response = if current * wanted <= 0. || wanted.abs() < current.abs() {
+        11.
+    } else {
+        (spec.response * 0.76).min(9.)
+    };
+    current + (wanted - current) * (1. - (-(response + 5. * catch) * dt).exp())
+}
+
+pub fn cornering_grip(class: crate::vehicle::FourWheelClass, speed: f64) -> f64 {
+    if class == crate::vehicle::FourWheelClass::Coupe {
+        1. + 0.15 * ((speed * 3.6 - 50.) / 50.).clamp(0., 1.)
+    } else {
+        1.
+    }
+}
+
+pub fn traction_control(requested: f64, peak: f64, road: f64) -> f64 {
+    let traction = ((1. - road) / 0.12).clamp(0., 1.);
+    let limit = 0.85 * peak.max(0.);
+    requested + (requested.clamp(-limit, limit) - requested) * traction
+}
+
+#[cfg(test)]
+mod handling_delta {
+    use super::*;
+    use crate::vehicle::FourWheelClass::{Coupe, Sedan};
+    #[test]
+    fn slide_catch_and_power_limits() {
+        let rack = |speed, left| steering_step(PhysicalSpec::default(), 2.42, [speed, left], 1., 0., 1. / 60.);
+        assert!(rack(22., 9.) > rack(22., 0.));
+        assert_eq!(rack(22., -9.), rack(22., 0.));
+        assert_eq!(rack(-22., 9.), rack(-22., 0.));
+        assert_eq!(cornering_grip(Sedan, 40.), 1.);
+        assert_eq!(cornering_grip(Coupe, 10.), 1.);
+        assert_eq!(cornering_grip(Coupe, 40.), 1.15);
+        assert_eq!(traction_control(-100., 40., 1.), -100.);
+        assert_eq!(traction_control(-100., 40., 0.7), -34.);
+        assert!((traction_control(100., 40., 0.94) - 67.).abs() < 1e-10);
     }
 }

@@ -63,7 +63,7 @@ impl Hatch {
             } else {
                 1. - input.driven_front
             };
-            let drive = input.pull * driven * 0.5;
+            let drive = sop_core::physical::traction_control(input.pull * driven * 0.5, most, input.road);
             let resist = input.braking
                 * if front {
                     0.67
@@ -77,7 +77,7 @@ impl Hatch {
                 .min(0.97 * most)
                 .min(along.abs() * self.mass / 4. / FIXED_DT);
             let u = (drive - along.signum() * stop) / most;
-            let shape = if front { 1.45 } else { 1.3 };
+            let shape = if front { 1.45 } else { 1.2 };
             let stiff = (std::f64::consts::PI / (2. * shape)).tan();
             let sx = if u.abs() <= 1. {
                 (u.abs().asin() / shape).tan() / stiff

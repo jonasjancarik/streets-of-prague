@@ -12627,7 +12627,6 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 self.hospital_placing = false;
-                self.recovery.pending = None;
                 match result {
                     Ok([x, y]) => {
                         if let Some(police)=&mut self.police.owner && let Err(error)=police.reset_for_arrival(){self.fail(event_loop,format!("police hospital cleanup: {error:?}"));return;}
@@ -12641,6 +12640,7 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                     Err(error) => {
+                        self.recovery.pending = None;
                         tracing::warn!(%error,"hospital placement failed");
                         self.hospital_error = Some(error);
                     }

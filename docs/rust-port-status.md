@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R999 Connect Source slide recovery, wet traction and surveyed release points (17 Dec 2026)
+
+Ported forward-only slide catch, Coupe speed-dependent cornering and slippery-road drive limiting. R2 uses the last completed ray loads for demand and scales the retained wheel side stiffness. The new rear slip curve feeds shared PhysicalHandling and R2 skid presentation. Rapier remains the sole contact and movement solver. Revalidate grip and skid adaptation on dry, wet and icy roads. Replaced station, prison and eight hospital release coordinates from the landmark survey including post-placement headings. Existing star threshold, forgiveness, clock draws and nearest-hospital order retained. Ambulance destinations use the same geography. Strict Windows and Wasm checks and native/core/app/physics test compilation passed. New deterministic checks written, runtime deferred.
+
 ## R998 Adopt pinned city art and regenerate authenticated vehicle geometry (17 Dec 2026)
 
 Imported all 160 changed public assets. The 25 replacements live in public/e0af0444 to preserve delivered R790 files. Checkout reads, Source serving and package inputs resolve the overlay. Updated mask and sky admission (RGBA measured with local WebP decoder, fresh GPU comparison pending). Regenerated authenticated road, police, Coupe and Sedan geometry including Source cavity, glazing, plates, wheels and finish channels. Foreground Hatch uses the authenticated matching prefix. New uncompressed CPU caches in .codex-attachments/cache-e0af0444 for future candidates only. Full catalogue file identities and three packager cache readers agree. Native and Wasm strict checks plus native/world/render test compilation passed. No device runs. New landmarks, market surfaces, additional vehicle variants and animation consumers still require integration. Revalidate matching caches, package, optics, shading, damage, mounts and peak storage.

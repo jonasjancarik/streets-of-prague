@@ -332,6 +332,23 @@ impl Hatch {
         Self::validate_controls(controls)?;
         backend.world.colliders[self.collider()].user_data=super::bridge_opening::source_origin_tag(self.reference_up);
         let damage=super::wheel_damage::Cache::preview(self.wheel_damage,source)?;
+        // Use the last accepted chassis state. Only the retained Rapier wheels
+        // supply lateral impulses and contacts during the next world step.
+        let mut tires = tires;
+        let chassis = &backend.world.bodies[self.body()];
+        let body_forward = chassis.rotation() * Vector::X;
+        let horizontal = body_forward.x.hypot(body_forward.z);
+        let direction = if horizontal > 0. {
+            Vector::new(body_forward.x, 0., body_forward.z) / horizontal
+        } else {
+            Vector::ZERO
+        };
+        let signed_forward = chassis.linvel().dot(direction);
+        let lateral = chassis.linvel().dot(Vector::Y.cross(direction));
+        let grip = sop_core::physical::cornering_grip(self.class, signed_forward.abs());
+        for side in &mut tires.side_friction_stiffness {
+            *side *= grip;
+        }
         if self.tires.apply(self.vehicle.controller_mut(), tires)? {
             backend.world.wake_up(self.body(), true);
         }
@@ -354,19 +371,9 @@ impl Hatch {
         spec.drag *= tune.drag;
         spec.vmax *= tune.vmax;
         let wb = self.axles.front - self.axles.rear;
-        let available = (wb / spec.radius)
-            .atan()
-            .min(0.065 + (wb * 12. / (abs * abs + 1.)).atan());
-        let wanted = ctl.steer.clamp(-1., 1.) * available;
-        let unwind = self.steer * wanted <= 0. || wanted.abs() < self.steer.abs();
-        self.steer += (wanted - self.steer)
-            * (1.
-                - (-(if unwind {
-                    11.
-                } else {
-                    (spec.response * 0.76).min(9.)
-                }) * FIXED_DT)
-                    .exp());
+        self.steer = sop_core::physical::steering_step(
+            spec, wb, [signed_forward, lateral], ctl.steer, self.steer, FIXED_DT,
+        );
         let input = ctl.throttle.clamp(-1., 1.);
         let direction = input.signum();
         if input != 0. && direction != self.gear && abs < 0.25 && !ctl.handbrake {
@@ -416,6 +423,14 @@ impl Hatch {
             Drive::Rwd => 0.,
             Drive::Awd => 0.48,
         };
+        // The controller resolves suspension and traction together. Limit
+        // demand with the last completed ray loads, never a second contact solve.
+        let front_share = match spec.drive {
+            Drive::Fwd => 0.6,
+            Drive::Rwd => 0.51,
+            Drive::Awd => 0.55,
+        };
+        let tyre_grip = (1.02 * spec.grip * tune.grip / 8.5).clamp(0.85, 1.1);
         let command = VehicleCommand {
             steering: std::array::from_fn(|i|if i<2{self.steer+damage.wheels[i].toe}else{damage.wheels[i].toe}),
             engine_force: std::array::from_fn(|i| {
@@ -423,7 +438,15 @@ impl Hatch {
                 // Logical pedal smoothing stays intact; the real rear handbrake
                 // must still reach its wheels, including the RWD Van axle.
                 if ctl.handbrake && i >= 2 {0.}else{
-                    pull * if i < 2 { front / 2. } else { (1. - front) / 2. }
+                    let demand = pull * if i < 2 { front / 2. } else { (1. - front) / 2. };
+                    let share = if i < 2 { front_share } else { 1. - front_share };
+                    let static_load = self.mass * 9.81 * share * 0.5;
+                    let wheel = &self.vehicle.controller().wheels()[i];
+                    let load = wheel.wheel_suspension_force.min(wheel.max_suspension_force)
+                        .clamp(0., 3.5 * static_load);
+                    let peak = tyre_grip * damage.wheels[i].grip * tires.multiplier
+                        * (1. - 0.05 * (load / static_load - 1.)).clamp(0.88, 1.04) * load;
+                    sop_core::physical::traction_control(demand, peak, tires.multiplier)
                 }
             }),
             brake: std::array::from_fn(|i| {
