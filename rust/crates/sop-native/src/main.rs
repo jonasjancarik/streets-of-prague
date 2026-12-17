@@ -438,7 +438,7 @@ struct Options {
     launch: native_launch::Launch,
     #[command(flatten)]
     situation: native_launch::Situation,
-    /// Start directly without loading a save or offering unsolicited jobs.
+    /// Start directly without loading, autosaving or offering unsolicited jobs.
     #[arg(long, requires="stream", conflicts_with="resume")]
     go: bool,
     /// Check the published web version on city load and return to visibility.
@@ -4566,7 +4566,7 @@ impl App {
         if self.player_vehicle.contact_throw_required(&self.game) {
             self.exit_controlled(native_player_vehicle::ExitCause::ContactThrow)?;
         }
-        if self.saves.enabled() && !self.tram_service.world_step {
+        if self.autosave_enabled() && !self.tram_service.world_step {
             self.saves.interval += dt;
         }
         if self.recovery.pending.is_some() {
@@ -6096,6 +6096,11 @@ impl App {
         native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),Some(camera),dt,bodies.game().view!=View::Overhead,bodies.game().view!=View::Overhead)?;
         Ok(())
     }
+    // Source only enables automatic captures after the ordinary start
+    // screen. A --go session may still make explicit manual saves.
+    fn autosave_enabled(&self) -> bool {
+        self.saves.enabled() && !self.options.go
+    }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
         self.request_save_for_menu(slot, None)
     }
@@ -6238,7 +6243,7 @@ impl App {
     fn begin_passenger_frame(&mut self, dt:f64) -> Result<()> {
         anyhow::ensure!(dt.is_finite() && (0. ..=0.25).contains(&dt),"invalid passenger frame");
         self.progress.wallet.update(dt);
-        if self.saves.enabled() && dt>0. {
+        if self.autosave_enabled() && dt>0. {
             self.saves.interval += dt;
             if self.saves.interval > 5. { self.maybe_autosave(); }
         }
@@ -6250,7 +6255,7 @@ impl App {
     }
     fn maybe_autosave(&mut self) {
         self.flush_hidden_save();
-        if self.saves.enabled()
+        if self.autosave_enabled()
             && !self.profile_frame_pending()
             && !self.menu_loading
             && self.saved_io.is_none()
@@ -6319,7 +6324,7 @@ impl App {
         // releases it. Scripted clocks cannot advance from redraw.
         if !self.exit_requested && !self.options.scripted && self.options.rapier_r1
             && (self.retained_r2_frame() || self.metro_trip.arrival.is_some()) && !self.fixed_frame_held()
-            && self.started.is_some() && self.saves.enabled() && !self.start.holds()
+            && self.started.is_some() && self.autosave_enabled() && !self.start.holds()
             && !self.options.foundation && !self.transfer.busy() && !self.transfer.is_open()
             && self.saved_io.is_none() && !self.player_air.active()
             && !self.photo.active() && (!self.metro_trip.active() || self.metro_trip.arrival.is_some()) && !self.navigation_map.active()
@@ -6334,7 +6339,7 @@ impl App {
         // A visible pause menu cannot drain this credit. Keep the game
         // open and explain how to finish instead of silently abandoning
         // the latest progress or serializing half of a simulation tick.
-        if !self.options.scripted && !self.suspended && !self.occluded
+        if self.autosave_enabled() && !self.options.scripted && !self.suspended && !self.occluded
             && self.visible_panel(true) == native_pointer::Panel::Pause
             && self.pause_snapshot().save == native_pause_menu::Gate::ResumeFirst
             && !self.player_air.active() && self.player_settled()
@@ -6364,7 +6369,7 @@ impl App {
             event_loop.exit();
             return;
         }
-        if !self.save_settled() {
+        if !self.autosave_enabled() || !self.save_settled() {
             // Source settled guard retains the last good slot. A currently
             // owned valid write still finishes before closing.
             if !self.saves.busy() {

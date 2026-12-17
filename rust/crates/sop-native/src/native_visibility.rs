@@ -28,7 +28,7 @@ impl Visibility {
 
 impl App {
     fn playable_save_epoch(&self) -> Option<u32> {
-        (self.saves.enabled()
+        (self.autosave_enabled()
             && self.started.is_some()
             && self.mvp.is_some()
             && !self.start.holds()

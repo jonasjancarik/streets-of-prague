@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R943 Protect the auto slot during direct go launches (17 Dec 2026)
+
+Source leaves automatic capture inactive on direct go launches even with a profile. Guard both interval clocks, visibility, retained-frame exit and ordinary exit. Menu return preserves the old slot through the existing KeepAuto transition. Explicit saves, load and confirmed New remain available. Strict native and test compilation passed including the return intent matrix. Exercise all transitions with isolated profiles before qualification.
+
 ## R942 Enable cancellable station lookups on Linux and macOS (17 Dec 2026)
 
 Live stations and weather use bounded system address lookup helpers on Linux and macOS. Cancellation kills and reaps each helper before reusing its slot. Windows keeps its existing resolver. Strict Windows native and test compilation passed including portable helper code. Real Unix targets, playback, timeout and shutdown remain unverified.

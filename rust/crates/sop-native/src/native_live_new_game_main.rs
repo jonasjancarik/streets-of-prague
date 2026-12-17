@@ -46,7 +46,7 @@ impl App {
         self.begin_held_menu(native_live_new_game::Intent::New)
     }
     pub(super) fn begin_return_to_menu(&mut self) -> Result<()> {
-        self.begin_held_menu(native_live_new_game::Intent::return_to_menu(self.player_air.active()))
+        self.begin_held_menu(native_live_new_game::Intent::return_to_menu(self.player_air.active(), self.options.go))
     }
     fn begin_held_menu(&mut self, intent: native_live_new_game::Intent) -> Result<()> {
         anyhow::ensure!(
@@ -60,7 +60,7 @@ impl App {
         anyhow::ensure!(
             !self.profile_frame_pending() && self.player_settled()
                 && (intent == native_live_new_game::Intent::New
-                    || intent == native_live_new_game::Intent::return_to_menu(self.player_air.active()))
+                    || intent == native_live_new_game::Intent::return_to_menu(self.player_air.active(), self.options.go))
                 && self.tram_service.takeover.is_none(),
             "finish the current Source phase first"
         );

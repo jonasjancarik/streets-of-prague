@@ -20,10 +20,10 @@ pub(super) enum Intent {
     KeepAuto,
 }
 impl Intent {
-    // Source settings.exit only refuses a failed write. In flight autosave
+    // Source settings.exit only refuses a failed write. In flight or with --go it
     // returns undefined without touching the old slot. New still clears auto.
-    pub fn return_to_menu(flying: bool) -> Self {
-        if flying { Self::KeepAuto } else { Self::Return }
+    pub fn return_to_menu(flying: bool, go: bool) -> Self {
+        if flying || go { Self::KeepAuto } else { Self::Return }
     }
 
     /// Only the exact Return launch may acknowledge its auto write. Ordinary
@@ -44,10 +44,12 @@ mod tests {
     #[test]
     fn aircraft_return_does_not_accept_even_a_matching_write() {
         let stamp = Stamp { serial: 7, scene: 3 };
-        let flight = Intent::return_to_menu(true);
+        let flight = Intent::return_to_menu(true, false);
         assert_eq!(flight, Intent::KeepAuto);
         assert!(!flight.accepts_auto(stamp, Some(stamp), 7, 3, "auto"));
-        assert_eq!(Intent::return_to_menu(false), Intent::Return);
+        assert_eq!(Intent::return_to_menu(false, false), Intent::Return);
+        assert_eq!(Intent::return_to_menu(false, true), Intent::KeepAuto);
+        assert_eq!(Intent::return_to_menu(true, true), Intent::KeepAuto);
     }
     #[test]
     fn return_requires_its_exact_auto_launch_and_current_scene() {
