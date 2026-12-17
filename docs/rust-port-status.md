@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1038 Fit the Rokytka cycle crossing and surveyed deck finishes (17 Dec 2026)
+
+R1037–38 against e0af0444. The A26 crossing replaces just its polygons on both Prague tiles, including the shared tram level. Source approach, rail, bicycle and arrow meshes feed production drawing and appropriate physical faces. Walking, tree and road masks use the fitted span. Shared deck sides classify track openings, path rails, buried faces and exposed banks. Tapered asphalt and recessed concrete use the same end offsets while contact stays on the riding surface. Surveyed pieces omit covered bases, join staggered ballast and draw exact outlines for pavement, road, grass and gravel. Windows and Wasm strict checks and Windows native, world and render test compilation passed. The two-tile Source counts are a fixture, not runtime evidence. Recheck bridge geometry, contact and renderer evidence after stabilization.
+
 ## R1036 Apply surveyed road grades, retaining banks and bridge approaches (17 Dec 2026)
 
 Pinned Source assembly now fits each declared TIN against its lattice, deck grids and full street survey. The Rust worker repairs the measured wall vertices and deck profiles, installs portal and joint aprons, prepares indexed section and bank queries, and applies cuttings, grades, rail beds, stairs, landings, flyovers, slab caps and tram joints in the shared terrain sampler. Contact and display receive fitted stair flights. Ground subdivision checks short banks, lawn slopes, approaches and wall ends. Two isolated assemblies of nine real Prague tiles produced identical terrain records with one fitted flight and 1800 steep-cell runs. This is data preparation only. A complete map rebuild is outstanding. Check seams, sampled heights, retained size and contacts against the new data. The R995 water failure remains separate.

@@ -364,6 +364,7 @@ pub fn crossers(tile: &Tile) -> Vec<Crosser> {
         }
     };
     let mut out = Vec::new();
+    if crate::rokytka::active(t){out.extend(crate::rokytka::crossers(t.r#box))}
     for (e, p) in clipped {
         if !e.bridge && !e.tunnel {
             for pts in short(&p) {

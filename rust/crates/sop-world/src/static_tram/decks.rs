@@ -289,6 +289,15 @@ pub(super) fn prepare(
         .enumerate()
         .filter(|(i, _)| t.structures[*i].kind == crate::levels::Kind::Bridge)
     {
+        // The A26 path owns its riding surface and markings. A tram span can
+        // share the level, so filter polygons rather than skipping that level.
+        let structure=&t.structures[i];
+        let ordinary;
+        let polys=if crate::rokytka::active(t)&&structure.polys.iter().any(crate::rokytka::span){
+            ordinary=structure.polys.iter().filter(|p|!crate::rokytka::span(p)).cloned().collect::<Vec<_>>();
+            if ordinary.is_empty(){continue}
+            &ordinary
+        }else{&structure.polys};
         let trains=railway.into_iter().flatten()
             .filter(|r|r.level==t.structures[i].level)
             .map(|r|r.pts.as_slice()).collect::<Vec<_>>();
@@ -313,18 +322,24 @@ pub(super) fn prepare(
                     + edges.iter().map(|e| e.pts.capacity() * 16).sum::<usize>(),
             )
             .context("deck actual edge overlap")?;
-        let structure = &t.structures[i];
         let mut order = -599;
+        if let Some(fit)=world.deck_fit(){for e in &mut edges{fit.extend_span(structure.level,&mut e.pts)}}
+        let mut bare=Vec::new();
+        let base=if let Some(s)=&structure.deck_surface && (!edges.is_empty()||structure.roads){
+           for p in polys {if survey::bare(p,s,m)?{bare.push(p.clone())}}
+           &bare
+        }else{polys};
+        let paving=if structure.deck_surface.is_some(){Kind::SurveyBase}else{Kind::DeckMosaic};
         if edges.is_empty() {
             m.stats.plain_decks += 1;
-            let g = geometry::polygons(&structure.polys, m)?;
-            let kind=if trains.is_empty(){Kind::DeckAsphalt}else{Kind::DeckBallast};
+            let g = geometry::polygons(base, m)?;
+            let kind=if structure.roads{paving}else if trains.is_empty(){Kind::DeckAsphalt}else{Kind::DeckBallast};
             finish::append(out, world, g, kind, Some(i), order, m)?;
             order += 1;
         } else {
             m.stats.road_decks += 1;
-            let g = geometry::polygons(&structure.polys, m)?;
-            finish::append(out, world, g, Kind::DeckMosaic, Some(i), order, m)?;
+            let g = geometry::polygons(base, m)?;
+            finish::append(out, world, g, paving, Some(i), order, m)?;
             order += 1;
             let widths = edges
                 .iter()
@@ -359,11 +374,14 @@ pub(super) fn prepare(
             m.external_bytes -= width_bytes + kerb_bytes + refs.capacity() * size_of::<&[Point]>();
         }
         if let Some(s) = &structure.deck_surface {
-            for (polys, kind) in [
+            let ballast=survey::ballast(&s.ballast,&trams,m)?;
+            for (layer, kind) in [
+                (&s.grass,Kind::SurveyGrass),
+                (&ballast,Kind::SurveyBallast),
                 (&s.pavement, Kind::SurveyPavement),
                 (&s.road, Kind::SurveyRoad),
             ] {
-                let g = geometry::polygons(polys, m)?;
+                let g = geometry::polygons(layer, m)?;
                 finish::append(out, world, g, kind, Some(i), order, m)?;
                 order += 1;
             }

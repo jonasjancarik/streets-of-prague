@@ -4,7 +4,8 @@ struct TramFrame{cut:vec4<f32>,held:vec4<f32>};
 @group(2) @binding(0) var<uniform> tram_frame:TramFrame;
 @group(2) @binding(1) var tram_mask:texture_2d<f32>;
 @group(2) @binding(2) var<uniform> tram_bounds:TramBounds;
-fn tram_keep(p:vec3<f32>){let c=tram_frame.cut;if(c.w>0.&&distance(p.xz,c.xz)<c.w&&p.y>c.y){discard;}let b=tram_bounds.bounds;if(b.z>b.x){let uv=vec2((p.x-b.x)/(b.z-b.x),(-p.z-b.y)/(b.w-b.y));let size=vec2<i32>(textureDimensions(tram_mask));let at=vec2<i32>(floor(vec2(uv.x,1.-uv.y)*vec2<f32>(size)));if(any(at<vec2(0))||any(at>=size)){discard;}if(textureLoad(tram_mask,at,0).r<.5){discard;}}}
+fn tram_cut(p:vec3<f32>){let c=tram_frame.cut;if(c.w>0.&&distance(p.xz,c.xz)<c.w&&p.y>c.y){discard;}}
+fn tram_keep(p:vec3<f32>){tram_cut(p);let b=tram_bounds.bounds;if(b.z>b.x){let uv=vec2((p.x-b.x)/(b.z-b.x),(-p.z-b.y)/(b.w-b.y));let size=vec2<i32>(textureDimensions(tram_mask));let at=vec2<i32>(floor(vec2(uv.x,1.-uv.y)*vec2<f32>(size)));if(any(at<vec2(0))||any(at>=size)){discard;}if(textureLoad(tram_mask,at,0).r<.5){discard;}}}
 fn tram_linear(c:vec3<f32>)->vec3<f32>{return select(c/12.92,pow((c+vec3(.055))/1.055,vec3(2.4)),c>vec3(.04045));}
 fn tram_output(position:vec3<f32>,coordinate:f32,instance:u32)->Output{var o:Output;o.world=position;o.normal=vec3(0.,1.,0.);o.color=vec3(1.);o.clip=camera.view_projection*vec4(position,1.);o.view_depth=o.clip.w;o.lay=coordinate;o.source_ground=instance;return o;}
 fn tram_normal(p:vec3<f32>,front:bool)->vec3<f32>{let n=cross(dpdx(p),dpdy(p));let up=normalize(select(n,-n,n.y<0.));return select(-up,up,front);}
@@ -22,13 +23,13 @@ fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
  if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);var gloss=1.;if(id==18u){gloss=tram_band(i.lay,.483,.865,.01)*1.5+.8;}shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&ripple*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*ripple*puddle;}}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}
  var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
- c=source_dig_colour(c,i.world,i.source_ground!=0u);var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);tram_keep(i.world);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ c=source_dig_colour(c,i.world,i.source_ground!=0u);var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);if(id==12u||id==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_tram_rail(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_profile(tram_linear(vec3(58.,59.,61.)/255.),i.lay),18u,front);}
 @fragment fn fs_tram_kerb(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_granite(tram_linear(vec3(171.,167.,158.)/255.),vec2(i.world.x,-i.world.z),i.lay,i.world.y),20u,front);}
 @fragment fn fs_tram_asphalt(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(109.,108.,106.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_keep(i.world);return c;}
-@fragment fn fs_tram_survey_pavement(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(146.,144.,140.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_keep(i.world);return c;}
-@fragment fn fs_tram_survey_road(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(98.,98.,100.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_keep(i.world);return c;}
+@fragment fn fs_tram_survey_pavement(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(146.,144.,140.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_cut(i.world);return c;}
+@fragment fn fs_tram_survey_road(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(98.,98.,100.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_cut(i.world);return c;}
 fn tram_hash32(p:vec2<f32>)->vec3<f32>{var q=fract(vec3(p.x,p.y,p.x)*vec3(.1031,.1030,.0973));q+=vec3(dot(q,q.yxz+vec3(33.33)));return fract((q.xxy+q.yzz)*q.zyx);}
 fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;var d2=64.;var id=0.;for(var y= -1;y<=1;y++){for(var x= -1;x<=1;x++){let g=vec2(f32(x),f32(y));let h=tram_hash32(i+g);let r=g+h.xy*.8+vec2(.1)-f;let d=dot(r,r);if(d<d1){d2=d1;d1=d;id=h.z;}else if(d<d2){d2=d;}}}return vec2(sqrt(d2)-sqrt(d1),id);}
 @fragment fn fs_tram_gravel(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
@@ -46,10 +47,11 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
     if(tag==3u){g=tram_linear(vec3(58.,59.,61.)/255.);}
     if(tag==5u){g=tram_linear(vec3(139.,129.,117.)/255.);}
     if(tag==6u){g=tram_linear(vec3(196.,190.,177.)/255.);}
-    let lit=tram_lit(material,g,11u,front);
+    if(tag==7u){g=tram_linear(vec3(110.,138.,78.)/255.)*(.82+.32*road_fbm(p*.18));g=mix(g,g*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);g*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*tram_detail(p,.45);}
+    let lit=tram_lit(material,g,select(11u,select(12u,13u,tag==8u),tag>=7u),front);
     // Keep derivative evaluation uniform. The native two-sided variant
     // must not show railway paint through the underside of a bridge.
-    if(tag>=2u && !front){discard;}
+    if(tag>=2u && tag<=6u && !front){discard;}
     return lit;
 }
 

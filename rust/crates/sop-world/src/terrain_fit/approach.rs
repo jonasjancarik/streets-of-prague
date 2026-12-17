@@ -6,6 +6,7 @@ struct Cut {
 }
 #[derive(Deserialize, Debug)]
 struct Span {
+    level:i32,
     length: f64,
     #[serde(rename = "box")]
     bounds: [f64; 4],
@@ -133,6 +134,7 @@ impl Axis {
 }
 #[derive(Deserialize, Debug)]
 struct Flyover {
+    from:i32,to:i32,
     x: f64,
     y: f64,
     z: f64,
@@ -183,6 +185,30 @@ pub(super) struct Approaches {
     ramps: Vec<Axis>,
 }
 impl Approaches {
+    pub(super) fn lift(&self,level:i32,x:f64,y:f64)->f64{
+        let d=|a,b|crate::source_math::hypot2(x-a,y-b);
+        let mut nearest=f64::INFINITY;
+        let mut reach=15.;
+        if let Some(f)=&self.flyover{
+            if f.from==level {nearest=d(f.upper[0],f.upper[1]); reach=7.}
+            else if f.to==level{nearest=d(f.stub[0],f.stub[1]);}
+        }
+        for p in &self.landings{
+            if p.span.as_ref().is_some_and(|s|s.level==level){nearest=nearest.min(d(p.x,p.y))}
+        }
+        if nearest.is_infinite(){return 0.12}
+        0.015+0.105*((nearest-reach)/5.).clamp(0.,1.)
+    }
+    pub(super) fn extend(&self,level:i32,points:&mut [[f64;2]]){
+        for [x,y] in points{
+            if let Some(p)=self.landings.iter().find(|p|p.span.as_ref().is_some_and(|s|s.level==level)&&crate::source_math::hypot2(*x-p.x,*y-p.y)<0.3){
+                *x+=p.dx;*y+=p.dy;
+            }
+            if let Some(f)=&self.flyover && f.from==level && crate::source_math::hypot2(*x-f.upper[0],*y-f.upper[1])<0.3{
+                *x-=4.*f.limit[0];*y-=4.*f.limit[1];
+            }
+        }
+    }
     pub(super) fn bytes(&self) -> usize {
         [
             &self.boxes,

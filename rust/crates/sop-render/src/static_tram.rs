@@ -37,10 +37,14 @@ fn instance(kind:Kind,level:i32)->u32 {
         Kind::StationBed=>4,
         Kind::StationSleeper=>5,
         Kind::StationSteel=>6,
+        Kind::SurveyGrass=>7,
+        Kind::SurveyBallast=>8,
         _=>u32::from(level==0),
     }
 }
 fn slot(kind:Kind,top_only:bool)->usize {
+    if matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast){return slot(Kind::Trambed,false)}
+    if kind==Kind::SurveyBase{return slot(Kind::SurveyPavement,false)}
     if kind.railway() {
         debug_assert!(top_only);
         return slot(Kind::Trambed,SIDES.len()==2);

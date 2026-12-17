@@ -52,6 +52,8 @@ pub struct Building {
 }
 #[derive(Debug, Deserialize)]
 pub struct Structure {
+    #[serde(default)]
+    pub roads:bool,
     pub level: i32,
     pub kind: crate::levels::Kind,
     pub polys: Vec<Polygon>,
@@ -161,7 +163,8 @@ pub struct World {
     terrain_samplers: Vec<crate::terrain::Sampler>,
     tin: Option<crate::tin::Tin>,
     pub(crate) levels: Vec<crate::levels::Level>,
-    landings: Vec<crate::path_bridges::Landing>,
+    pub(crate) landings: Vec<crate::path_bridges::Landing>,
+    pub(crate) deck_ends:Vec<crate::bridge_ends::Ends>,
     pub(crate) landing_rails:Vec<[[f64;3];2]>,
     grades: crate::levels::Grades,
     underpass: Option<Box<crate::bridge_walk::Fit>>,
@@ -526,6 +529,7 @@ impl World {
             tin: surfaces.tin,
             levels: surfaces.levels,
             landings: Vec::new(),
+            deck_ends:Vec::new(),
             landing_rails: Vec::new(),
             grades,
             roofs,
@@ -539,6 +543,7 @@ impl World {
         if !world.perimeter && world.underpass.is_none() && !world.tiles[0].metadata.path_bridges.is_empty() {
             world.landings=crate::path_bridges::prepare(&world)?;
         }
+        if !world.perimeter{world.deck_ends=crate::bridge_ends::prepare(&world)?}
         let mut passage_state=std::mem::take(&mut world.passages);
         passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),passage_coverage);world.passages=passage_state;
         ensure!(world.passages.prepared.as_ref().is_none_or(|p|p.edits.iter().all(|e|!world.landmarks.excludes(e.parent))),"whole landmark and passage original-parent ownership overlap");
@@ -1726,6 +1731,17 @@ impl World {
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
     /// before the road/kerb/grade wrappers. Read-only; the ground_relief bake.
+    pub(crate) fn deck_fit(&self)->Option<&crate::terrain_fit::Fit>{self.tin.as_ref()?.fit.as_deref()}
+    pub(crate) fn deck_finish(&self,d:usize,x:f64,y:f64,h:f64)->f64{
+        let terrain=|u,v|self.deck_terrain(u,v);
+        let height=|u,v|{
+            let h=self.declared_level_sample(d,u,v).unwrap_or(f64::NAN);
+            if h.is_nan(){terrain(u,v)}else{h}
+        };
+        let (lift,off)=self.deck_ends.get(d).map_or((1.,0.),|ends|ends.meet(x,y,&height,&terrain));
+        let level=self.tiles[0].metadata.structures[d].level;
+        h+off+self.deck_fit().map_or(0.12,|fit|fit.approach_lift(level,x,y))*lift
+    }
     pub(crate) fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{
         self.tin.as_ref()?.fit.as_ref()?.detail(x,y)
     }
@@ -2083,7 +2099,7 @@ impl World {
         let mut mesh = Mesh::default();
         let stone = crate::bridges::stone_levels(tile, &self.levels)?;
         let finish=crate::bridge_stone::Recipe::prepare(&self.index,tile)?;
-        for (l, s) in self.levels.iter().zip(&tile.structures) {
+        for (i,(l, s)) in self.levels.iter().zip(&tile.structures).enumerate() {
             if s.kind != crate::levels::Kind::Bridge {
                 continue;
             }
@@ -2092,10 +2108,18 @@ impl World {
                 let h = self.unmasked_level_height(l, s, x, y);
                 if h.is_nan() { terrain(x, y) } else { h }
             };
+            // Another bridge can share A26's level. Keep its original slab.
+            let ordinary;
+            let polys=if crate::rokytka::active(tile)&&s.polys.iter().any(crate::rokytka::span){
+                mesh.append(crate::rokytka::layers(tile.r#box,s.level,height,source.as_deref_mut())?);
+                if s.polys.len()==1{continue}
+                ordinary=s.polys.iter().filter(|p|!crate::rokytka::span(p)).cloned().collect::<Vec<_>>();
+                &ordinary
+            }else{&s.polys};
             let geometry = if let Some(source) = source.as_deref_mut() {
-                crate::bridges::slab_finished(&s.polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),Some(&mut |part,tri|source(s.level,part,tri)),finish.as_ref())?
+                crate::bridges::slab_finished(polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),Some(&mut |part,tri|source(s.level,part,tri)),finish.as_ref(),self.deck_ends.get(i))?
             }else{
-                crate::bridges::slab_finished(&s.polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),None,finish.as_ref())?
+                crate::bridges::slab_finished(polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),None,finish.as_ref(),self.deck_ends.get(i))?
             };
             mesh.append(geometry);
         }
@@ -2261,6 +2285,7 @@ impl World {
             self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
             self.grades.retained_bytes(),
             self.landing_rails.capacity()*48,
+            self.deck_ends.capacity()*size_of::<crate::bridge_ends::Ends>()+self.deck_ends.iter().map(crate::bridge_ends::Ends::bytes).sum::<usize>(),
             self.landings.capacity()*std::mem::size_of::<crate::path_bridges::Landing>(),
             self.underpass.as_deref().map_or(0,crate::bridge_walk::Fit::retained_bytes),
             self.survey.as_ref().map_or(0,crate::road_surfaces::Prepared::owned_bytes),

@@ -131,6 +131,8 @@ pub(crate) struct Fit {
     pub(crate) footprint: Vec<Polygon>,
 }
 impl Fit {
+    pub(crate) fn approach_lift(&self,level:i32,x:f64,y:f64)->f64{self.approaches.lift(level,x,y)}
+    pub(crate) fn extend_span(&self,level:i32,pts:&mut [[f64;2]]){self.approaches.extend(level,pts)}
     pub(crate) fn retained_bytes(&self) -> usize {
         let profiles =
             |v: &Vec<Ramp>| heap(v) + v.iter().map(|r| heap(&r.pts)).sum::<usize>() + v.len() * 40;

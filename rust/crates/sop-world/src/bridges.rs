@@ -20,6 +20,10 @@ type Emit<'a> = dyn FnMut(Part, [[f64; 3]; 3]) -> Result<()> + 'a;
 pub struct DeckSurface {
     pub road: Vec<Polygon>,
     pub pavement: Vec<Polygon>,
+    #[serde(default)]
+    pub ballast:Vec<Polygon>,
+    #[serde(default)]
+    pub grass:Vec<Polygon>,
 }
 /// Source paintOn selection, including older maps that do not name the level.
 /// The most frequent sampled candidate wins, with source insertion-order ties.
@@ -88,7 +92,7 @@ pub fn stone_levels(
     }
     Ok(stone)
 }
-#[derive(Debug)]
+#[derive(Clone,Copy,Debug)]
 pub struct Side {
     pub a: [f64; 2],
     pub b: [f64; 2],
@@ -104,6 +108,16 @@ pub fn open_sides(
     terrain: &impl Fn(f64, f64) -> f64,
     surveyed: Option<&DeckSurface>,
 ) -> Result<Vec<Side>> {
+    Ok(all_sides(polys,bounds,mask,height,terrain,surveyed)?.into_iter().filter_map(|(s,meet)|(!meet).then_some(s)).collect())
+}
+pub(crate) fn all_sides(
+    polys: &[Polygon],
+    bounds: [f64; 4],
+    mask: &Mask,
+    height: &impl Fn(f64, f64) -> f64,
+    terrain: &impl Fn(f64, f64) -> f64,
+    surveyed: Option<&DeckSurface>,
+) -> Result<Vec<(Side,bool)>> {
     let mut sides = Vec::new();
     let mut work = 0_usize;
     for rings in polys {
@@ -156,13 +170,15 @@ pub fn open_sides(
                     let b = at((s + 1) as f64);
                     let mx = (a[0] + b[0]) / 2.;
                     let my = (a[1] + b[1]) / 2.;
+                    let mut meets=false;
                     let out =
                         if hole && fitted(surveyed, mx - 0.18 * uy * sign, my + 0.18 * ux * sign) {
                             [uy * sign, -ux * sign]
                         } else {
                             let left = mask.at(mx - uy * 0.8, my + ux * 0.8);
                             let right = mask.at(mx + uy * 0.8, my - ux * 0.8);
-                            if left == right || (height(mx, my) - terrain(mx, my)).abs() < 1.2 {
+                            meets=(height(mx, my) - terrain(mx, my)).abs() < 1.2;
+                            if left == right {
                                 continue;
                             }
                             if left { [uy, -ux] } else { [-uy, ux] }
@@ -173,18 +189,18 @@ pub fn open_sides(
                         ha.is_finite() && hb.is_finite(),
                         "nonfinite bridge side height"
                     );
-                    sides.push(Side { a, b, ha, hb, out });
+                    sides.push((Side { a, b, ha, hb, out },meets));
                 }
             }
         }
     }
     Ok(sides)
 }
-fn fitted(s: Option<&DeckSurface>, x: f64, y: f64) -> bool {
+pub(crate) fn fitted(s: Option<&DeckSurface>, x: f64, y: f64) -> bool {
     s.is_some_and(|s| {
         s.road
             .iter()
-            .chain(&s.pavement)
+            .chain(&s.pavement).chain(&s.ballast).chain(&s.grass)
             .any(|p| in_polygon(p, x, y))
     })
 }
@@ -471,7 +487,7 @@ pub fn slab(
     surveyed: Option<&DeckSurface>,
 ) -> Result<Mesh> {
     slab_inner(
-        polys, bounds, mask, height, terrain, stone, surveyed, None, None,
+        polys, bounds, mask, height, terrain, stone, surveyed, None, None,None,
     )
 }
 /// Genuine f64 source faces in map [east,north,height-relative] coordinates,
@@ -497,7 +513,7 @@ pub fn slab_with_source(
         stone,
         surveyed,
         Some(emit),
-        None,
+        None,None,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -511,9 +527,10 @@ pub(crate) fn slab_finished(
     surveyed: Option<&DeckSurface>,
     emit: Option<&mut Emit<'_>>,
     finish: Option<&crate::bridge_stone::Recipe>,
+    ends:Option<&crate::bridge_ends::Ends>,
 ) -> Result<Mesh> {
     slab_inner(
-        polys, bounds, mask, height, terrain, stone, surveyed, emit, finish,
+        polys, bounds, mask, height, terrain, stone, surveyed, emit, finish,ends,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -527,14 +544,20 @@ fn slab_inner(
     surveyed: Option<&DeckSurface>,
     mut emit: Option<&mut Emit<'_>>,
     finish: Option<&crate::bridge_stone::Recipe>,
+    ends:Option<&crate::bridge_ends::Ends>,
 ) -> Result<Mesh> {
     let color = [crate::linear(142), crate::linear(139), crate::linear(132)];
+    let meet=|x,y|ends.map_or((1.,0.),|e|e.meet(x,y,&height,&terrain));
+    let slab=|x,y|{let (lift,off)=meet(x,y);height(x,y)+off-0.45*(1.-lift)};
     let mut top = if let Some(source) = emit.as_deref_mut() {
         let mut geometry = crate::drape::Geometry::polygons(polys)?;
         geometry.subdivide(2.)?;
-        geometry.mesh_with_source(&height, color, &mut |triangle| source(Part::Deck, triangle))?
+        geometry.mesh_with_source(slab, color, &mut |triangle| {
+            // The recessed concrete is a visual underlay. Contact follows the riding surface.
+            source(Part::Deck,triangle.map(|[x,y,h]|[x,y,h+0.45*(1.-meet(x,y).0)]))
+        })?
     } else {
-        crate::drape::polygons(polys, 2., &height, color)?
+        crate::drape::polygons(polys, 2., slab, color)?
     };
     let mut wall_emit = |triangle: [[f64; 3]; 3]| {
         if let Some(source) = emit.as_deref_mut() {
@@ -550,7 +573,13 @@ fn slab_inner(
         rails.try_reserve_exact(4096)?;
     }
     let mut run = 0.;
-    for side in open_sides(polys, bounds, mask, &height, &terrain, surveyed)? {
+    use crate::bridge_ends::Treatment;
+    let original;
+    let sides=if let Some(e)=ends{&e.sides}else{
+        original=open_sides(polys,bounds,mask,&height,&terrain,surveyed)?.into_iter().map(|s|(s,Treatment::Ordinary)).collect::<Vec<_>>();
+        &original
+    };
+    for &(side,treatment) in sides {
         let Side {
             a,
             b,
@@ -560,6 +589,15 @@ fn slab_inner(
         } = side;
         let out = [ox, 0., -oy];
         let inn = [-ox, 0., oy];
+        match treatment{
+            Treatment::Hidden|Treatment::Flush=>continue,
+            Treatment::Face(_)|Treatment::Track=>{
+                let [la,lb]=if let Treatment::Face(z)=treatment{z}else{[ha-1.2,hb-1.2]};
+                quad(&mut walls,[[a[0],la,-a[1]],[b[0],lb,-b[1]],[b[0],hb,-b[1]],[a[0],ha,-a[1]]],out,color,&mut wall_emit)?;
+                continue
+            }
+            _=>{}
+        }
         if stone {
             quad(
                 &mut walls,
@@ -577,7 +615,7 @@ fn slab_inner(
             rail.stone(run)?;
             run += rail.len;
         } else {
-            let rail = fitted(
+            let rail = matches!(treatment,Treatment::Steel)||fitted(
                 surveyed,
                 (a[0] + b[0]) / 2. - 0.18 * ox,
                 (a[1] + b[1]) / 2. - 0.18 * oy,

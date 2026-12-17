@@ -16,6 +16,7 @@ pub mod bounded;
 pub mod bridge_walk;
 pub mod path_bridges;
 pub mod bridges;
+mod bridge_ends;
 pub mod bridge_stone;
 pub mod building_stone;
 pub mod building_shell;
@@ -74,6 +75,7 @@ pub mod road_order;
 pub mod road_surfaces;
 pub mod bridge_preview;
 pub mod roads;
+mod rokytka;
 pub mod roof_surface;
 pub mod sign_placement;
 pub mod signals;
@@ -460,6 +462,7 @@ impl TileMetadata {
                 "tile box disagrees with map origin/scale"
             );
         }
+        rokytka::fit(&mut t);
         Ok(t)
     }
 }

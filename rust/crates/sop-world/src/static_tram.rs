@@ -2,6 +2,7 @@
 //! No tram movement,
 //! support rewrite, rigid contact or railway/funicular substitution.
 mod decks;
+mod survey;
 mod finish;
 mod geometry;
 mod paint;
@@ -67,6 +68,9 @@ pub enum Kind {
     StationBed,
     StationSleeper,
     StationSteel,
+    SurveyGrass,
+    SurveyBallast,
+    SurveyBase,
 }
 impl Kind {
     pub fn railway(self) -> bool {

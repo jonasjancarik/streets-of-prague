@@ -224,6 +224,10 @@ pub(crate) fn for_tile(tile: &crate::TileMetadata) -> Result<Option<Box<Fit>>, P
     if tile.walk.len() > Limits::default().edges {
         return Err(PrepareError::Limit);
     }
+    if crate::rokytka::active(tile) {
+        let (box_,segment)=crate::rokytka::walk(tile.r#box);
+        return Ok(Some(Box::new(Fit{box_,segments:vec![segment],join:None})))
+    }
     if let Some(join) = deck_for_tile(tile)? {
         return Ok(Some(Box::new(join)));
     }

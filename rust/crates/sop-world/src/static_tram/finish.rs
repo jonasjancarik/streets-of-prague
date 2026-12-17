@@ -5,6 +5,7 @@ struct Source<'a> {
     sides: Option<crate::steps::Sides<'a>>,
     deck: Option<usize>,
     street: bool,
+    drop:f64,
     cancel: &'a dyn Fn() -> bool,
     terrain_fallback_samples: std::cell::Cell<usize>,
 }
@@ -23,7 +24,7 @@ impl Source<'_> {
             } else {
                 h
             };
-            h + 0.12
+            self.world.deck_finish(d,x,y,h)-self.drop
         } else {
             let side = match side {
                 Side::Label(n) => Some(n),
@@ -46,6 +47,7 @@ impl g::BendSource for Source<'_> {
         Ok(self.sides.as_ref().map_or(0, |s| s.at(x, y)))
     }
     fn heights(&mut self, x: f64, y: f64, side: Side) -> Result<[f64; 3]> {
+        if self.deck.is_some(){return Ok([self.height(x,y,side)?,0.,0.])}
         Ok([
             self.height(x, y, side)?,
             self.world.tram_depth(x, y, true),
@@ -54,7 +56,7 @@ impl g::BendSource for Source<'_> {
     }
 }
 impl g::RefinementSource for Source<'_>{
-    fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{self.world.terrain_detail(x,y)}
+    fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{if self.deck.is_some(){None}else{self.world.terrain_detail(x,y)}}
     fn height(&mut self, x: f64, y: f64, side: Option<Side>) -> Result<f64> {
         Source::height(self, x, y, side.unwrap_or(Side::False))
     }
@@ -129,11 +131,13 @@ pub(super) fn append(
         world,
         sides,
         deck,
+        drop:if kind==Kind::SurveyBase{0.03}else{0.},
         street: kind == Kind::Trambed,
         cancel: m.cancel,
         terrain_fallback_samples: std::cell::Cell::new(0),
     };
-    let p = if deck.is_some() {
+    let surveyed=deck.is_some_and(|i|t.structures[i].deck_surface.is_some());
+    let p = if deck.is_some() && !surveyed {
         let mut slice = m.stats.work / crate::facade_shade::SLICE_WORK;
         kernel(g::prepare_uniform::<anyhow::Error>(geometry, 2., limits, |work| {
             let at = (m.stats.work + work) / crate::facade_shade::SLICE_WORK;
@@ -148,8 +152,8 @@ pub(super) fn append(
             geometry,
             g::RefinementSettings {
                 bend: g::BendSettings {
-                    fine: 8.,
-                    flat: 0.,
+                    fine: if surveyed{0.5}else{8.},
+                    flat: if surveyed{2.}else{0.},
                     road_boxes: None,
                     has_sides: source.sides.is_some(),
                 },

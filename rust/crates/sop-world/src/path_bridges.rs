@@ -10,9 +10,9 @@ use serde::Deserialize;
 pub struct Path {
     id: i64,
     hw: String,
-    pts: Vec<[f64; 2]>,
+    pub(crate) pts: Vec<[f64; 2]>,
     ends: Vec<usize>,
-    level: i32,
+    pub(crate) level: i32,
 }
 pub(crate) fn validate(paths: &[Path]) -> Result<()> {
     ensure!(
@@ -52,6 +52,7 @@ pub(crate) fn motol(paths: &[Path], level: i32) -> Option<Ramp> {
 }
 #[derive(Debug)]
 pub(crate) struct Landing {
+    level:i32,
     x: f64,
     y: f64,
     dx: f64,
@@ -150,6 +151,7 @@ pub(crate) fn prepare(w: &World) -> Result<Vec<Landing>> {
                 let approach = grade || samples[1..4].iter().all(|h| h.abs() < 0.75);
                 out.try_reserve(1)?;
                 out.push(Landing {
+                    level:s.level,
                     x,
                     y,
                     dx,
@@ -192,6 +194,9 @@ pub(crate) fn sample(fits: &[Landing], x: f64, y: f64, side: Option<u8>, h: f64)
     h
 }
 impl Landing {
+    pub(crate) fn opening(&self,level:i32)->Option<([[f64;2];2],f64)>{
+        (self.level==level).then_some(([[self.x-self.dx,self.y-self.dy],[self.x+2.*self.dx,self.y+2.*self.dy]],2.*self.half+0.5))
+    }
     pub(crate) fn opens(&self, owner: u8, e: &mut crate::steps::Edge) -> bool {
         if Some(owner) != self.pad && !e.wet {
             return false;
@@ -266,6 +271,7 @@ mod tests {
     #[test]
     fn approach_leaves_shore_and_lower_walk_intact() {
         let fits = [Landing {
+            level:1,
             x: 0.,
             y: 0.,
             dx: 1.,
