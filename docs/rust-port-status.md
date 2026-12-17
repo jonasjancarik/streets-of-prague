@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R919 Count actual vehicle and recovery events after statistics consent (17 Dec 2026)
+
+Opted-in native sessions count the occupied chassis crossing the Source tip threshold, own-car ignition, unblamed blasts, arrests and fatal recoveries. Profile changes rebase host counters and mid-session consent excludes earlier wrecks and injuries. No simulation writes or additional random draws. Strict native passed, native test code compiled. Event sequences and hosted packets unverified.
+
 ## R918 Connect opt-in published web checks to visibility and menus (17 Dec 2026)
 
 --stream --check-web-version checks the existing web version document on city load and visible return. The default remains manual to preserve native network consent. Both paths share the fifteen-minute throttle, bounded transport and epoch checks. Background results survive panel departure and update localized start and settings rows. No native installer is implied. Strict native and wasm passed and app/native tests typechecked. Live requests and UI checks deferred.

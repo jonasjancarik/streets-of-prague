@@ -79,6 +79,11 @@ activities! {
     Fire => "drove: fire engine",
     Garbage => "drove: dustcart",
     Shared => "rented a shared bike",
+    Arrested => "arrested",
+    Killed => "killed",
+    Rolled => "rolled a car over",
+    OwnFire => "own car caught fire",
+    NearbyBlast => "a car blew up nearby",
     MovingExit => "jumped from a moving vehicle",
     Over => "went over the handlebars",
     Fell => "fell off a bike",
@@ -139,6 +144,7 @@ impl Default for Totals {
             stars: 0,
             money: 0.,
             tally: [0; 3],
+            previous: [0; 3],
         }
     }
 }
@@ -159,6 +165,7 @@ struct Totals {
     stars: u64,
     money: f64,
     tally: [u64; 3],
+    previous: [u64; 3],
 }
 #[derive(Default)]
 struct Activity {
@@ -169,6 +176,18 @@ struct Activity {
     changed: bool,
 }
 impl Totals {
+    // The host counters belong to a profile. Reports belong to a consent
+    // session, which can span several profiles or start midway through one.
+    fn consequences(&mut self, current: [u64; 3]) {
+        let delta: [u64; 3] = std::array::from_fn(|i| current[i].saturating_sub(self.previous[i]));
+        self.previous = current;
+        for (total, n) in self.tally.iter_mut().zip(delta) {
+            *total = total.saturating_add(n);
+        }
+        for (event, n) in [(Event::Arrested, delta[1]), (Event::Killed, delta[2])] {
+            self.did(event, u32::try_from(n).unwrap_or(u32::MAX));
+        }
+    }
     fn doing(&mut self, event: Event, on: bool) {
         let was = std::mem::replace(&mut self.activity[event as usize].ongoing, on);
         if on && !was {
@@ -333,6 +352,11 @@ impl Statistics {
                 pending: false,
                 start: None,
             }));
+        }
+    }
+    pub fn baseline(&mut self, current: [u64; 3]) {
+        if let Some(session) = &mut self.session {
+            session.totals.previous = current;
         }
     }
     pub fn seated(&mut self, car: &sop_core::driving::Car) {
@@ -507,11 +531,11 @@ impl App {
         totals.did(Event::Completed, jobs[0]);
         totals.did(Event::Failed, jobs[1]);
         totals.money = self.progress.wallet.balance;
-        totals.tally = [
+        totals.consequences([
             self.wrecked,
             self.police.arrest.as_ref().map_or(0, |a| a.busted),
             self.recovery.wasted,
-        ];
+        ]);
         totals.wanted(self.police.owner.as_ref().map_or(0, |p| p.wanted.stars()));
         totals.doing(
             Event::Assist,
@@ -581,6 +605,21 @@ mod tests {
         assert!(t.flush().is_empty());
         w.observe_spending(false);
         assert!(w.drain_spending().is_none());
+    }
+    #[test]
+    fn recovery_counts_exclude_pre_consent_and_do_not_repeat_on_resume() {
+        let mut totals = Totals {
+            tier: "high",
+            previous: [5, 2, 1],
+            ..Default::default()
+        };
+        totals.consequences([6, 3, 1]);
+        totals.consequences([6, 3, 1]);
+        totals.previous = [0; 3];
+        totals.consequences([0, 0, 1]);
+        assert_eq!(totals.tally, [1, 1, 1]);
+        assert_eq!(totals.activity[Event::Arrested as usize].times, 1);
+        assert_eq!(totals.activity[Event::Killed as usize].times, 1);
     }
     #[test]
     fn full_activity_rows_respect_service_batch_size() {

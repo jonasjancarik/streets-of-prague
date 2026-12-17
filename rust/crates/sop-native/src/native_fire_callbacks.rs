@@ -36,6 +36,7 @@ impl Birth {
     }
 }
 pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
+    pub statistics: &'a mut crate::native_statistics::Statistics,
     pub notice:&'a mut crate::native_ticket_notice::TicketNotice,
     pub lang:sop_app::persistence::preferences::Lang,
     pub parked:Option<&'a mut crate::native_parking_registry::Registry>,
@@ -346,6 +347,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             self.birth.key = None;
         }
         if self.bodies.game().driving && self.bodies.controlled_key()==native_fire_sources::car_key(key) {
+            self.statistics.did(crate::native_statistics::Event::OwnFire);
             self.notice.car_fire(self.lang);
         }
         if !self.sources.is_reserved(key) {
@@ -565,6 +567,8 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 origin,
                 random,
             )?;
+        } else {
+            self.statistics.did(crate::native_statistics::Event::NearbyBlast);
         }
         Ok(true)
     }

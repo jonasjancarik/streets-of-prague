@@ -3046,6 +3046,7 @@ impl App {
         self.contact_audio = native_contact_audio::State::default();
         self.recovery = Default::default();
         self.wrecked = 0;
+        self.statistics.baseline([0;3]);
         self.visibility_loss = 0.;
         self.hospital_placing = false;
         self.hospital = Default::default();
@@ -3581,6 +3582,7 @@ impl App {
                 if let Some(p)=self.mission_progress.as_mut(){p.take_job_events();}
                 if let Some(i)=self.police.inspector.as_mut(){i.activity=[0;2];}
                 self.statistics.enable(on);
+                self.statistics.baseline([self.wrecked,self.police.arrest.as_ref().map_or(0, |a| a.busted),self.recovery.wasted]);
                 self.statistics.observe(&mut self.progress.wallet);
                 self.settings_receipt=Some(self.audio_preferences.set_statistics(on));
                 self.settings_panel.expose_statistics(on);
@@ -4131,6 +4133,8 @@ impl App {
         }
         // Source Shift assist filters ordinary input immediately before the SAME mover.
         let was_driving=self.game.driving;
+        let upright_driver=(was_driving && self.game.car.two_wheel().is_none()
+            && !self.game.car.overturned()).then(||self.car_key());
         let assist_body=self.car_key();
         let stick=ctl;
         let ctl=if let Some(stream)=&self.streaming {
@@ -4228,6 +4232,9 @@ impl App {
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.
         let impacts = self.game.take_native_impacts();
+        if self.game.driving && upright_driver==Some(self.car_key()) && self.game.car.overturned() {
+            self.statistics.did(native_statistics::Event::Rolled);
+        }
         self.driver_impact.step(self.car_key(), &self.game, dt);
         if self.options.rapier_r2 && self.game.driving && self.game.car.four_wheel().is_some()
             && self.game.car.external_motion.is_some(){
@@ -5865,7 +5872,7 @@ impl App {
             let mut ready_picture=|p:&sop_core::crowd::Person|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready&&(self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)));
             let fire_passenger=self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||self.funicular.active()||self.ferries.active()||self.boats.active();
             let mut complete=if fires_resume&&fires.finished(stamp){true}else{loop{
-                let mut events=native_fire_callbacks::Events{notice:&mut self.ticket_notice,lang:self.pause_menu.status().language,missions:self.missions.as_ref(),parked:self.parking.live.as_deref_mut(),player_air:self.player_air.owner.as_deref_mut(),epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.visibility_loss,physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
+                let mut events=native_fire_callbacks::Events{statistics:&mut self.statistics,notice:&mut self.ticket_notice,lang:self.pause_menu.status().language,missions:self.missions.as_ref(),parked:self.parking.live.as_deref_mut(),player_air:self.player_air.owner.as_deref_mut(),epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.visibility_loss,physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
                 if fires.update(self.scene_epoch,stamp,dt,centre,radius+40.,&mut events,&mut random)? { break true; }
                 let Some(points)=fires.take_injury(self.scene_epoch,stamp)? else {break false;};
                 hurt_player(&mut self.ticket_notice,points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),
