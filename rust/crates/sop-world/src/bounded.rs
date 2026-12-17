@@ -552,7 +552,7 @@ impl World {
         let mut passage_state=std::mem::take(&mut world.passages);
         passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),passage_coverage);world.passages=passage_state;
         ensure!(world.passages.prepared.as_ref().is_none_or(|p|p.edits.iter().all(|e|!world.landmarks.excludes(e.parent))),"whole landmark and passage original-parent ownership overlap");
-        if let Some(p)=&world.passages.prepared{
+        if let Some(p)=&world.passages.prepared && surfaces.ipr_source.is_some(){
             let bound=crate::roof_surface::RoofSurface::passage_preparation_bound(p)?;
             let retained=world.retained_bytes()?;
             let captured=capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes);

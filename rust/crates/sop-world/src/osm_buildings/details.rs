@@ -565,13 +565,13 @@ fn tri(
     ];
     let flip = n.iter().zip(want).map(|(a, b)| a * b).sum::<f64>() < 0.;
     let start = out.vertices.len();
-    out.tri(p[0], p[1], p[2], [rgb; 3], want, 0., size, origin, work)?;
+    out.raw_tri(p[0], p[1], p[2], [rgb; 3], want, 0., size, origin, work)?;
     let order = if flip { [0, 2, 1] } else { [0, 1, 2] };
     for (i, k) in order.into_iter().enumerate() {
         out.vertices[start + i].normal = [want[0] as f32, want[2] as f32, -want[1] as f32];
         out.attrs[start + i] = fac[k].map(|v| v as f32);
     }
-    Ok(())
+    out.cut_last(work)
 }
 #[allow(clippy::too_many_arguments)]
 fn quad(

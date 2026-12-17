@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::{collections::BTreeMap,io::Read,mem::size_of,sync::Arc};
 mod descriptor;
 mod upstream;
+mod surveyed;
 // Previously qualified banks still authenticate against their exact producer.
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
@@ -28,6 +29,7 @@ pub struct Prepared {
     #[serde(skip)]artifact:[u8;32],
     format:String,source_digest:String,pub tile:[i32;2],pub r#box:[f64;4],
     index_sha256:String,pub input_hashes:BTreeMap<String,String>,
+    #[serde(default)] pub(crate) sections:Vec<crate::osm_buildings::passages::Section>,
     pub ipr_triangles:usize,pub raw_passages:Vec<Path>,pub edits:Vec<Edit>,
     pub ground_samples:Vec<[f64;3]>,pub lining:Option<Lining>,
 }
@@ -41,7 +43,7 @@ impl State {
     pub fn status(&self)->serde_json::Value{serde_json::json!({"declared":self.declared,"ready":self.declared==0||self.prepared.is_some(),"scope":if self.prepared.is_some(){"actual_source_passages"}else{"coarse_blocked"},"error":self.error,"needed_ground_tiles":self.needed_ground,"required_ground_tiles":self.required_ground,"parents":self.prepared.as_ref().map_or(0,|p|p.edits.len()),"lining_triangles":self.prepared.as_ref().and_then(|p|p.lining.as_ref()).map_or(0,|l|l.position.len()/9),"bytes":self.retained_bytes()})}
     pub(crate) fn verify(&mut self,world:&World,raw:Option<&[u8]>,coverage:&[crate::native_wires::Coverage]){
         if let Some(p)=self.prepared.take(){
-            let result=(||->Result<(Vec<TileId>,Vec<TileId>)>{let neighbors=p.ground_check(world,coverage)?;let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
+            let result=(||->Result<(Vec<TileId>,Vec<TileId>)>{let neighbors=p.ground_check(world,coverage)?;if raw.is_none()&&p.ipr_triangles==0&&p.edits.is_empty()&&world.tiles[0].metadata.ipr.is_none()&&p.format=="source_passages_v4"{return Ok(neighbors);}let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
                 for e in &p.edits{let t=e.parent as usize;let points=std::array::from_fn(|v|{let at=8+t*18+v*6;let word=|i|f64::from(i16::from_le_bytes([raw[at+i],raw[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});p.cut(e.parent,points,|_|Ok(()))?;}Ok(neighbors)})();
             match result{Ok((required,missing))=>{self.required_ground=required;if missing.is_empty(){self.prepared=Some(p);}else{self.needed_ground=missing;self.pending_ground=Some(p);self.error=Some("actual compatible neighboring ground coverage pending".into());}},Err(e)=>self.error=Some(format!("{e:#}"))}
         }
@@ -57,6 +59,8 @@ impl Prepared {
         let producer = match result.format.as_str() {
             "source_passages_v1" => result.source_digest == V1_DIGEST
                 && !result.input_hashes.contains_key("landmarks.json"),
+            "source_passages_v4" => result.source_digest == surveyed::UPSTREAM_DIGEST
+                && result.input_hashes.contains_key("landmarks.json"),
             "source_passages_v3" => result.source_digest == upstream::UPSTREAM_DIGEST
                 && result.input_hashes.contains_key("landmarks.json"),
             "source_passages_v2" => result.source_digest == descriptor::SOURCE_DIGEST
@@ -67,6 +71,7 @@ impl Prepared {
         let x=f64::from(id.0)*index.tile-index.origin[0];let y=f64::from(id.1)*index.tile-index.origin[1];
         ensure!(result.r#box.into_iter().zip([x,y,(x+index.tile).min(index.size[0]-index.origin[0]),(y+index.tile).min(index.size[1]-index.origin[1])]).all(|(a,b)|(a-b).abs()<0.02),"passage map frame");
         ensure!(result.input_hashes.len()<=64&&result.input_hashes.get("index.json")==Some(&result.index_sha256)&&result.ipr_triangles<=262144,"passage input category bound");
+        ensure!(result.sections.len()<=16384&&result.sections.iter().all(|s|s.valid()),"passage section bounds");
         ensure!(result.raw_passages.len()<=4096&&result.raw_passages.iter().map(|p|p.pts.len()).sum::<usize>()<=131072,"passage path bound");
         for p in &result.raw_passages{ensure!(p.w.is_finite()&&p.w>0.5&&p.w<=16.&&p.pts.iter().flatten().all(|n|n.is_finite()&&n.abs()<1e6),"finite Source passage strip");}
         let mut previous=None;let mut cut=0;
@@ -87,7 +92,7 @@ impl Prepared {
     }
     pub fn retained_bytes(&self)->usize{
         size_of::<Self>()+self.format.capacity()+self.source_digest.capacity()+self.index_sha256.capacity()+self.input_hashes.iter().map(|(k,v)|k.capacity()+v.capacity()+128).sum::<usize>()+
-        self.raw_passages.capacity()*size_of::<Path>()+self.raw_passages.iter().map(|p|p.pts.capacity()*16).sum::<usize>()+self.edits.capacity()*size_of::<Edit>()+self.edits.iter().map(|e|e.vertices.capacity()*40).sum::<usize>()+self.ground_samples.capacity()*24+
+        self.sections.capacity()*size_of::<crate::osm_buildings::passages::Section>()+self.raw_passages.capacity()*size_of::<Path>()+self.raw_passages.iter().map(|p|p.pts.capacity()*16).sum::<usize>()+self.edits.capacity()*size_of::<Edit>()+self.edits.iter().map(|e|e.vertices.capacity()*40).sum::<usize>()+self.ground_samples.capacity()*24+
         self.lining.as_ref().map_or(0,|l|(l.position.capacity()+l.color.capacity()+l.uv.capacity()+l.finish.capacity()+l.portal_position.capacity()+l.portal_color.capacity())*8)
     }
     pub fn artifact(&self)->[u8;32]{self.artifact}

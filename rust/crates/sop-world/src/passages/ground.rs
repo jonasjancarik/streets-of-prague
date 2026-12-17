@@ -5,6 +5,13 @@ impl Prepared{
         let mut missing=Vec::new();
         let mut required=Vec::new();
         for &[x,y,h]in &self.ground_samples{
+            // The upstream worker receives only tile.source.ground, including
+            // for extended strips. Keep the prior banks' neighbor contract.
+            if self.format=="source_passages_v4" {
+                let actual=world.capture_height(x,y);
+                ensure!((actual-h).abs()<0.001,"passage worker ground differs at [{x},{y}]: actual={actual} prepared={h}");
+                continue;
+            }
             // Same floor-selected home tile as Source groundAt, including exact
             // shared edges. A clamped home sampler is never neighbor readiness.
             let i=((x+world.index.origin[0])/world.index.tile).floor();let j=((y+world.index.origin[1])/world.index.tile).floor();

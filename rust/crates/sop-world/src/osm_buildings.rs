@@ -2,6 +2,7 @@
 //! Local roof decisions use Source's id hashes; no gameplay/session RNG is read.
 mod details;
 mod geometry;
+pub(crate) mod passages;
 mod rules;
 mod skeleton;
 use crate::{MapIndex, Vertex, bounded::World, streaming::TileId};
@@ -14,6 +15,7 @@ use std::{
 /// This is a view of the caller's already-paid worker envelope, not a second
 /// reservation or persistent allocator. Output remains charged by TileJob.
 struct Work<'a> {
+    sections: &'a [passages::Section],
     available: usize,
     held: usize,
     peak: usize,
@@ -59,7 +61,7 @@ pub(crate) struct FlatDetailParts{
 pub(crate) fn flat_details(site:FlatDetailSite<'_>,ground:&dyn Fn(f64,f64)->f64,size:[f64;2],origin:[f64;2],available:usize,max_work:u64,cancel:&dyn Fn()->bool)->Result<FlatDetailParts>{
     let rings=Vec::new();
     let inner=geometry::Site{id:site.id,kind:"",rings:&rings,z:site.z,height:site.height,area:site.area,bounds:site.bounds,axis:site.axis};
-    let mut work=Work{available,held:0,peak:0,work:0,max_work,cancel};
+    let mut work=Work{sections:&[],available,held:0,peak:0,work:0,max_work,cancel};
     let mut out=geometry::Output::new(0,&mut work)?;
     let headers=size_of::<FlatDetailSite<'_>>()+size_of::<FlatDetailParts>()+size_of::<Work<'_>>();
     work.phase(headers)?;work.held+=headers;
@@ -190,6 +192,7 @@ pub(crate) fn prepare(
     let size = [tile.r#box[2] - tile.r#box[0], tile.r#box[3] - tile.r#box[1]];
     let origin = [-tile.r#box[0], -tile.r#box[1]];
     let mut work = Work {
+        sections: world.passages.prepared.as_ref().map_or(&[], |p| p.sections.as_slice()),
         available,
         held: 0,
         peak: 0,

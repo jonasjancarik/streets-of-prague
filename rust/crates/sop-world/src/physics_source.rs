@@ -732,15 +732,7 @@ impl<'a> Collector<'a> {
                     self.triangle_inner(Kind::Building,Provenance::PristineIpr,0,Role::Solid,points)?;
                 }
             }
-            if let Some(l)=passages.and_then(|p|p.lining.as_ref()){
-                for (i,t)in l.position.as_chunks::<9>().0.iter().enumerate(){
-                    // Source's .045m drawn floor is an overlay on the SAME terrain
-                    // support, not another competing ground/collider authority.
-                    if l.finish[i*3]==2.{continue;}
-                    self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;
-                }
-                for t in l.portal_position.as_chunks::<9>().0{self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;}
-            }
+            self.passage_lining(passages)?;
             if let Some(landmarks)=landmarks{for source in &landmarks.replacements{let model=&source.model;for tri in &model.triangles{
                 let points=tri.map(|i|{let p=model.positions[i as usize];[p[0],-p[2],p[1]]});
                 self.triangle_inner(Kind::Building,Provenance::Landmark,0,Role::Solid,points)?;
@@ -748,6 +740,18 @@ impl<'a> Collector<'a> {
             if finalize{self.complete(Kind::Building)}else{Ok(())}
         })();
         self.reject(result)
+    }
+    fn passage_lining(&mut self,passages:Option<&crate::passages::Prepared>)->Result<()> {
+        if let Some(l)=passages.and_then(|p|p.lining.as_ref()){
+            for (i,t)in l.position.as_chunks::<9>().0.iter().enumerate(){
+                // Source's .045m drawn floor is an overlay on the SAME terrain
+                // support, not another competing ground/collider authority.
+                if l.finish[i*3]==2.{continue;}
+                self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;
+            }
+            for t in l.portal_position.as_chunks::<9>().0{self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;}
+        }
+        Ok(())
     }
     pub(crate) fn source_buildings(&mut self,world:&World,raw:Option<&[u8]>,counts:Option<&IprCounts>,available:usize)->Result<()> {
         let prior_limit=self.limits.bytes;
@@ -757,7 +761,7 @@ impl<'a> Collector<'a> {
             if !Arc::ptr_eq(&self.index,&world.index)||self.tile!=osm.tile()||!osm.belongs(world){return Err(Error::Identity);}
             match (raw,counts){
                 (Some(raw),Some(counts))=>self.pristine_ipr_inner(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks),false)?,
-                (None,None)=>{for source in &world.landmarks.replacements{let model=&source.model;for tri in &model.triangles{self.triangle_inner(Kind::Building,Provenance::Landmark,0,Role::Solid,tri.map(|i|{let p=model.positions[i as usize];[p[0],-p[2],p[1]]}))?;}}},
+                (None,None)=>{self.passage_lining(world.passages.prepared.as_deref())?;for source in &world.landmarks.replacements{let model=&source.model;for tri in &model.triangles{self.triangle_inner(Kind::Building,Provenance::Landmark,0,Role::Solid,tri.map(|i|{let p=model.positions[i as usize];[p[0],-p[2],p[1]]}))?;}}},
                 _=>return Err(Error::Identity),
             }
             for tri in osm.physical(){self.triangle_inner(Kind::Building,Provenance::OsmBuilding,0,Role::Solid,*tri)?;}

@@ -6,7 +6,7 @@ import Delaunator from 'delaunator';
 import Constrainautor from '@kninnug/constrainautor';
 import proj4 from 'proj4';
 import ts from 'typescript';
-import {existsSync,readFileSync,writeFileSync,mkdirSync,statSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync,mkdirSync,statSync,statfsSync} from 'node:fs';
 import {resolve,dirname,extname,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync,gunzipSync} from 'node:zlib';
@@ -91,56 +91,145 @@ const hasFace=new Function(transpile(faceText.replaceAll('export ',''))+';return
 const keys=values('--tile');if(!keys.length&&!args.includes('--all'))throw Error('supply --tile I_J (repeatable) or --all');
 const tiles=keys.length?keys:[...available];const ab=b=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);
 const kerbProducer=sourceKerbProducer(root,source);
-try{for(const key of tiles){
+const {buildBuildings}=load('src/map/buildings.ts'),{streetOf}=load('src/map/roofRules.ts');
+const {stopLines,shelterOf}=load('src/map/stopShelters.ts'),{landingCanopy}=load('src/map/pathBridges.ts');
+const {fitCycleBridge}=load('src/map/rokytkaBridge.ts');
+// Only wall crossings are consumed here. Rust remaps the actual native
+// geometry (including normals, UVs and facade attributes) during assembly.
+function roofHits(meta,marks,hide,bases,sections,paths,height){
+ const [x,y,X,Y]=meta.box,size=[X-x,Y-y],origin=[-x,-y],water=meta.areas?.water??[];
+ const canopy=marks.some(l=>l.name==='obecni')?'way/482524693':null;
+ const buildings=meta.buildings.filter(b=>{
+  if(!b.own||meta.ipr&&!b.noIpr||b.id===canopy)return false;
+  const r=b.rings[0],mean=i=>r.reduce((n,p)=>n+p[i],0)/r.length;
+  return !hide.some(poly=>inPolygon(mean(0),mean(1),poly));
+ });
+ const stops=stopLines(meta),marked=buildings.some(b=>b.shelter),parts=[];
+ let length=0;
+ for(const b of buildings){
+  if(shelterOf(b,stops,marked))continue;
+  const ring=b.rings[0];
+  const base=bases.has(b.id)?height(...bases.get(b.id)):Math.min(...ring.map(([u,v])=>height(u,v)));
+  const {mesh}=buildBuildings({size,origin,buildings:[{...b,base,street:streetOf(ring,meta.drive??[])}],areas:{water}});
+  const a=mesh.geometry.attributes,pos=a.position.array;
+  for(let i=1;i<pos.length;i+=3)pos[i]+=base;
+  length+=pos.length;
+  if(length>9*262144)throw Error('passage roof production triangle bound');
+  parts.push(a);
+ }
+ if(!length||!sections.length)return;
+ const channels={};
+ for(const k of ['position','normal','color']){
+  const values=channels[k]=new Float32Array(length);
+  let at=0;for(const a of parts){values.set(a[k].array,at);at+=a[k].array.length;}
+ }
+ return opening.openPassages({...channels,facade:new Float32Array(length/3*4)},paths,height).facades;
+}
+const bridges=load('src/map/pathBridges.ts');
+const tramAst=ts.createSourceFile('ground.ts',source(resolve(root,'src/ground.ts')),ts.ScriptTarget.Latest,true);
+const tramText=tramAst.statements.filter(n=>['along','splitByLevel','splitTrams','segCross','tramTips'].includes(n.name?.text)
+ ||ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(tramAst)==='DECK_FLOAT')).map(n=>n.getText(tramAst)).join('\n');
+const {splitTrams,tramTips}=new Function('onPolygons','segDist',transpile(tramText.replaceAll('export ',''))+';return {splitTrams,tramTips}')(load('src/map/geo.ts').onPolygons,load('src/network.ts').segDist);
+function deckSupport(k,m,g){
+ const structures=m.structures??[];
+ const tram=m.deckRails?.length&&structures.some(l=>l.deckSurface?.ballast?.length);
+ if(!structures.length||!tram&&(!m.pathBridges?.length||g.underpass))return;
+ const encoded=input('tiles/'+k+'.levels.bin'+(index.gzip?'.gz':''));
+ const heights=terrain.decodeLevels(ab(index.gzip?gunzipSync(encoded):encoded),g.n,structures.length,g.ref);
+ for(const [i,j,z] of m.nativeTerrain?.grids??[])heights[i][j]=z??NaN;
+ const fitted=new Map(m.nativeTerrain?.decks??[]);
+ const levels=structures.map((s,i)=>{
+  const raw=terrain.heightSampler(heights[i],g.box,g.n,g.step);
+  const join=g.underpass?.charlesJoin?.level===s.level?groundDeps.charlesDeckRamp(g.underpass,s.level,raw,g.ref):undefined;
+  const profile=join??bridges.motolFootbridge(m.pathBridges,s.level);
+  const ramps=fitted.get(i)??s.ramps;
+  return {...s,height:terrain.withRamps(raw,profile?[...(ramps??[]),profile]:ramps,g.ref)};
+ });
+ if(m.pathBridges&&!g.underpass)g.landings=bridges.pathLandings(m.pathBridges,levels,m.terraces??[],groundAt(g),g.box,g.ref);
+ if(tram){
+  const tracks=m.rails.filter(r=>r.kind==='tram').map(r=>r.pts);
+  const decks=m.deckRails.filter(r=>levels.some(l=>l.level===r.level));
+  g.tramTips=tramTips(groundAt(g),levels,splitTrams(tracks,decks,levels));
+ }
+}
+const hits=new Map();
+async function prepare(key,crossingsOnly){
+
  if(!/^\d+_\d+$/.test(key)||!available.has(key))throw Error('unknown passage tile '+key);
  inputs={'index.json':hash(indexBytes)};edits=undefined;lining=undefined;
- const meta=JSON.parse(input(`tiles/${key}.json`));if(!meta.passages?.length)continue;
+ const meta=JSON.parse(input(`tiles/${key}.json`));if(!meta.passages?.length){hits.set(key,null);return;}
  if(meta.passages.length>4096||meta.passages.reduce((n,p)=>n+p.pts.length,0)>131072)throw Error('passage path count bound');
- const groundCache=new Map(),samples=new Map(),kerbs=new Map(),metas=new Map([[key,meta]]);
+ const samples=new Map(),kerbs=await kerbProducer.prepare(meta);let at;
  function height(x,y){
   if(![x,y].every(Number.isFinite))throw Error('nonfinite actual passage support');
-  const i=Math.floor((x+index.origin[0])/index.tile),j=Math.floor((y+index.origin[1])/index.tile),k=`${i}_${j}`;
-  if(!available.has(k))throw Error('required neighboring passage ground unavailable: '+k);
-  if(Math.abs(i-meta.i)>1||Math.abs(j-meta.j)>1)throw Error('passage support beyond actual 3x3 bound');
-  let at=groundCache.get(k);if(!at){
-   if(!kerbs.has(k)){const e=new Error("actual neighboring kerb preparation required");e.kerbKey=k;throw e;}
-   const m=metas.get(k),hb=gunzipSync(input(`tiles/${k}.height.bin.gz`)),g={hm:terrain.decodeHeights(ab(hb),index.terrain.n,index.iprRef??0,index.terrain.unit??.1),labels:terrain.pointLabels(ab(hb),index.terrain.n),box:m.box,n:index.terrain.n,step:index.terrain.step,unit:index.terrain.unit??.1,ref:index.iprRef??0,terraces:m.terraces,stepLines:m.stepLines,kerbs:kerbs.get(k)};
+  const k=key;
+  if(!at){
+   const m=meta,hb=gunzipSync(input(`tiles/${k}.height.bin.gz`)),g={hm:terrain.decodeHeights(ab(hb),index.terrain.n,index.iprRef??0,index.terrain.unit??.1),labels:terrain.pointLabels(ab(hb),index.terrain.n),box:m.box,n:index.terrain.n,step:index.terrain.step,unit:index.terrain.unit??.1,ref:index.iprRef??0,terraces:m.terraces,stepLines:m.stepLines,kerbs};
    if(index.tin?.tiles?.includes(k))g.tin=prepareSourceTin(input(`tiles/${k}.tin.bin.gz`,TIN_LIMITS.encoded),m.box,tin).mesh;
-   if(g.tin&&m.nativeTerrain)g.tin.fit=m.nativeTerrain.fit;
+   if(g.tin&&m.nativeTerrain){g.tin.fit=m.nativeTerrain.fit;for(const [i,z] of m.nativeTerrain.repairs)g.tin.height[i]=z;}
+   g.underpass=fitCycleBridge(m.structures,m.box)?.walk??(m.structures?.some(s=>s.kind==="bridge")?groundDeps.bridgeWalk(m.walk):undefined);
    g.magistrala=m.magistrala;
    g.roadSurfaces=marksFor(k,m).flatMap(l=>registered.get(l.name)?.grades??[]);
    if(!g.roadSurfaces.length)delete g.roadSurfaces;
-   at=groundAt(g);groundCache.set(k,at);
+   deckSupport(k,m,g);at=groundAt(g);
   }
   const h=at(x,y);if(!Number.isFinite(h))throw Error('actual passage support unavailable');samples.set(`${x}/${y}`,[x,y,h]);if(samples.size>65536)throw Error('passage support work bound');return h;
  }
  input('landmarks.json');
  const marks=marksFor(key,meta);
  if(marks.some(l=>l.name==='prg-terminal-1'))meta.buildings=meta.buildings.filter(b=>!['way/893795901','way/900798517'].includes(b.id));
+ const bases=new Map();
+ if(meta.pathBridges)meta.buildings=meta.buildings.map(b=>{
+  if(b.kind!=='roof'||b.minh||b.h<3.3||b.shelter)return b;
+  const at=landingCanopy(b.rings,meta.pathBridges,meta.walk??[]);
+  if(!at)return b;
+  bases.set(b.id,at);return {...b,minh:b.h-.3};
+ });
  const houses=meta.buildings.filter(b=>!(b.minh>=3)&&b.h>=3.25);let paths,sections;
- if(!meta.ipr)throw Error('Source OSM-only passage geometry requires its own prepared producer');
- const raw=gunzipSync(input(`tiles/${key}.ipr.bin.gz`)),n=raw.readUInt32LE(0);if(n!==meta.ipr.triangles||n>262144)throw Error('actual passage IPR count bound');
+ const raw=meta.ipr?gunzipSync(input("tiles/"+key+".ipr.bin.gz")):null,n=raw?raw.readUInt32LE(0):0;if(n!==(meta.ipr?.triangles??0)||n>262144)throw Error('actual passage IPR count bound');
  const hide=hidden(marks,meta);
  const liningMasks=hide.filter(rings=>!marks.some(l=>l.mapPassages&&l.polygons.includes(rings))).concat(marks.flatMap(l=>floors.get(l.name)??[]));
- const parents=visibleParents(raw,n,meta,hide),count=parents.length;
+ const parents=raw?visibleParents(raw,n,meta,hide):[],count=parents.length;
  const position=new Float64Array(count*9),normal=new Float64Array(count*9),color=new Float32Array(count*9),facade=new Float32Array(count*12),colourAt=(8+n*18+3)&~3;
  for(const [slot,t] of parents.entries()){
   const points=[0,1,2].map(v=>{const p=8+t*18+v*6;return new THREE.Vector3(meta.box[0]+raw.readInt16LE(p)/100,raw.readInt16LE(p+2)/100,-meta.box[1]-raw.readInt16LE(p+4)/100);});
   const norm=points[1].clone().sub(points[0]).cross(points[2].clone().sub(points[0])).normalize();
   for(let v=0;v<3;v++){position.set(points[v].toArray(),slot*9+v*3);normal.set(norm.toArray(),slot*9+v*3);color.set([0,1,2].map(k=>raw[colourAt+t*3+k]/255),slot*9+v*3);}
  }
- let completed=false;for(let attempt=0;attempt<=9;attempt++){
-  try{edits=lining=undefined;paths=opening.reachPassages(meta.passages,houses,meta.box);sections=opening.passageSections(paths,height);if(sections.length>16384)throw Error('actual passage section bound');
-   const opened=opening.openPassages({position,normal,color,facade},paths,height);liner.passageLining(paths,houses,meta.box,height,liningMasks,opened.facades);completed=true;break;
-  }catch(e){if(!e.kerbKey||kerbs.size===9)throw e;const k=e.kerbKey;if(!metas.has(k))metas.set(k,JSON.parse(input('tiles/'+k+'.json')));kerbs.set(k,await kerbProducer.prepare(metas.get(k)));}
- }if(!completed)throw Error('actual passage dependency preparation did not settle');
+ paths=opening.reachPassages(meta.passages,houses,meta.box);sections=opening.passageSections(paths,height);if(sections.length>16384)throw Error('actual passage section bound');
+   const opened=opening.openPassages({position,normal,color,facade},paths,height);
+   if(!hits.has(key)){
+    const saved=edits,roof=roofHits(meta,marks,hide,bases,sections,paths,(x,y)=>{if(!at)height(x,y);return at(x,y)});
+    edits=saved;
+    hits.set(key,{data:Float32Array.from([...(opened.facades??[]),...(roof??[])]),deps:{...inputs}});
+   }
+   if(crossingsOnly)return;
+   const near=[];
+   for(let i=meta.i-1;i<=meta.i+1;i++)for(let j=meta.j-1;j<=meta.j+1;j++){
+    const f=hits.get(i+'_'+j);if(!f?.data.length)continue;
+    for(const v of f.data)near.push(v);
+    Object.assign(inputs,f.deps);
+   }
+   liner.passageLining(paths,houses,meta.box,height,liningMasks,Float32Array.from(near));
  const changes=[...(edits??[])].map(([slot,vertices])=>({parent:parents[slot],vertices}));
  const source_digest=hash(Buffer.from(JSON.stringify(Object.entries(sources).sort(([a],[b])=>a.localeCompare(b)))));
- if(args.includes('--write-descriptor')){mkdirSync(resolve(root,'rust/crates/sop-world/src/passages'),{recursive:true});writeFileSync(resolve(root,'rust/crates/sop-world/src/passages/upstream.rs'),'// Actual Source passage preparation functions/dependencies.\npub const UPSTREAM_DIGEST: &str = '+JSON.stringify(source_digest)+';\n');}
- const doc={source_digest,format:'source_passages_v3',tile:[meta.i,meta.j],box:meta.box,index_sha256:hash(indexBytes),source_hashes:sources,input_hashes:inputs,ipr_triangles:n,raw_passages:meta.passages,open_passages:paths,sections,edits:changes,ground_samples:[...samples.values()],lining:lining??null,profile:{ground:'actual Source TIN/labelled heights and exact Source kerb caller/CPU Canvas per required home/neighbor; optional road-profile/road-surface absent and runtime verifies same support',parent_identity:'original IPR triangle; f64 point and barycentric weights before display conversion',geometry:'actual Source reachPassages/openPassages/passageLining',render_and_physics_atomic:true}};
+ if(args.includes('--write-descriptor')){mkdirSync(resolve(root,'rust/crates/sop-world/src/passages'),{recursive:true});writeFileSync(resolve(root,'rust/crates/sop-world/src/passages/surveyed.rs'),'// Actual Source passage preparation functions/dependencies.\npub const UPSTREAM_DIGEST: &str = '+JSON.stringify(source_digest)+';\n');}
+ const doc={source_digest,format:'source_passages_v4',tile:[meta.i,meta.j],box:meta.box,index_sha256:hash(indexBytes),source_hashes:sources,input_hashes:inputs,ipr_triangles:n,raw_passages:meta.passages,open_passages:paths,sections,edits:changes,ground_samples:[...samples.values()],lining:lining??null,profile:{ground:'actual Source TIN/labelled heights and exact Source kerb caller/CPU Canvas on the tile worker home grid; optional road-profile/road-surface absent and runtime verifies same support',parent_identity:'original IPR triangle; f64 point and barycentric weights before display conversion',geometry:'actual Source reachPassages/openPassages/passageLining',render_and_physics_atomic:true}};
  const encoded=Buffer.from(JSON.stringify(doc)),compressed=gzipSync(encoded,{level:9});if(encoded.length>16*1024*1024||compressed.length>4*1024*1024)throw Error('prepared passage bank byte bound: '+encoded.length+' bytes, '+compressed.length+' compressed, '+(lining?.position.length??0)/9+' triangles');
  mkdirSync(resolve(out,'tiles'),{recursive:true});const path=resolve(out,`tiles/${key}.passages.json.gz`);writeFileSync(path,compressed);
- console.log(JSON.stringify({tile:key,paths:paths.length,sections:sections.length,parents:changes.length,cut_triangles:changes.reduce((n,e)=>n+e.vertices.length/3,0),lining_triangles:(lining?.position.length??0)/9,portal_triangles:(lining?.portalPosition.length??0)/9,support_samples:samples.size,neighbor_ground_tiles:groundCache.size,encoded:compressed.length,decoded:encoded.length,sha256:hash(compressed),path}));
+ console.log(JSON.stringify({tile:key,paths:paths.length,sections:sections.length,parents:changes.length,cut_triangles:changes.reduce((n,e)=>n+e.vertices.length/3,0),lining_triangles:(lining?.position.length??0)/9,portal_triangles:(lining?.portalPosition.length??0)/9,support_samples:samples.size,worker_ground_tiles:at?1:0,encoded:compressed.length,decoded:encoded.length,sha256:hash(compressed),path}));
 }
 
-}finally{await kerbProducer.close();}
+try{for(const key of tiles){
+ const disk=statfsSync(data);if(disk.bavail*disk.bsize<26*1024**3)throw Error('passage production disk guard');
+ try{
+  if(!/^\d+_\d+$/.test(key)||!available.has(key))throw Error('unknown passage tile '+key);
+  if(!JSON.parse(readFileSync(resolve(data,'tiles/'+key+'.json'))).passages?.length)continue;
+  const [x,y]=key.split('_').map(Number);
+  for(let i=x-1;i<=x+1;i++)for(let j=y-1;j<=y+1;j++){
+   const k=i+'_'+j;
+   if(k!==key&&available.has(k)&&!hits.has(k))await prepare(k,true);
+  }
+  await prepare(key,false);
+ }catch(e){if(!args.includes('--all'))throw e;console.error(key,e.message);process.exitCode=1;}
+}}finally{await kerbProducer.close();}

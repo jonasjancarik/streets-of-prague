@@ -60,7 +60,7 @@ impl Output {
         work.held = bytes;
         Ok(out)
     }
-    fn reserve(&mut self, work: &mut Work<'_>) -> Result<()> {
+    pub(super) fn reserve(&mut self, work: &mut Work<'_>) -> Result<()> {
         let needed = self.vertices.len() + 3;
         if needed <= self.vertices.capacity() {
             return Ok(());
@@ -91,6 +91,25 @@ impl Output {
         reason = "Source primitive, ground lift and same paid output context"
     )]
     pub(super) fn tri(
+        &mut self,
+        p: [f64; 3],
+        q: [f64; 3],
+        r: [f64; 3],
+        col: [Rgb; 3],
+        want: [f64; 3],
+        base: f64,
+        size: [f64; 2],
+        origin: [f64; 2],
+        work: &mut Work<'_>,
+    ) -> Result<()> {
+        self.raw_tri(p, q, r, col, want, base, size, origin, work)?;
+        self.cut_last(work)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Source primitive, ground lift and same paid output context"
+    )]
+    pub(super) fn raw_tri(
         &mut self,
         p: [f64; 3],
         mut q: [f64; 3],

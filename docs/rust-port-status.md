@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1087 Cut mapped passage openings through native OSM walls (17 Dec 2026)
+
+Source section subtraction now carries parent weights through flat and vaulted OSM cuts into f64 contacts, roof queries and attributed presentation. The v4 producer observes neighboring wall crossings, deck support and repaired home terrain even on IPR-free pages. The isolated survey generated 671 of 684 banks including all 42 OSM-only pages. All 9,915 dependencies matched. Thirteen large linings exceed byte or sample bounds and merged drives can exceed the old width check. These need a streaming representation. Original delivered banks remain in place. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1086 Authenticate new Prague turn and cycle data against the sign atlas (17 Dec 2026)
 
 Generation verified identical ordered names, points and direction records across all 69812 signs and 960 direction boards. The surveyed catalogue now shares the existing art while preserving its own byte identity and the atlas index check. All 1548 regenerated signal edges, walk head keys and 742 cycle boxes matched the staged drive graph. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.

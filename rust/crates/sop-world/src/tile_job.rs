@@ -1017,7 +1017,7 @@ impl TileBytes {
         };
         world.install_carriageway(carriageway);
         let landmark_start=if !world.landmarks.is_empty()&&world.tiles[0].metadata.ipr.is_some(){Some(if let Some(span)=ipr_span{span.shell_start(&world.mesh)?}else{shell_start.context("landmark original IPR append location")?})}else{None};
-        let passage_start=if world.passages.prepared.is_some(){if let Some(span)=ipr_span{Some(span.shell_start(&world.mesh)?)}else{shell_start}}else{None};
+        let passage_start=if world.passages.prepared.is_some()&&world.tiles[0].metadata.ipr.is_none(){Some(0)}else if world.passages.prepared.is_some(){if let Some(span)=ipr_span{Some(span.shell_start(&world.mesh)?)}else{shell_start}}else{None};
         // Authenticate the ordinary append before any fine policy mutation.
         // R1 already supplies the same captured-source render span.
         let shell_span=if (self.shell_requested||has_passages)&&world.tiles[0].metadata.ipr.is_some(){
