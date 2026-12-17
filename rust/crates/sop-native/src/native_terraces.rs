@@ -42,6 +42,7 @@ impl App {
             let festive = sop_core::season::Season::at(self.progress.season_day)
                 .is_some_and(|s| s.festive > 0.5);
             let windows = self.lighting_state.map_or(0., |s| s.windows as f32);
+            gpu.renderer.banner_season(self.progress.season_day);
             gpu.renderer.show_christmas_lights(festive, windows)?;
         }
         let street=self.render_detail();

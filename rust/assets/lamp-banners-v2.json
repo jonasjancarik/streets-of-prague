@@ -1,0 +1,126 @@
+{
+  "format": 2,
+  "source": {
+    "src/lampBanners.ts": "66993b88a238c785bbd277c04725b66f9900fe470af87bb818aa47249df5d130",
+    "src/lamps.ts": "296f806064d59a4e608b489902a34fdd9fd16a4437890df2bf7996b9fce2e580"
+  },
+  "three": "187",
+  "width": 1024,
+  "height": 750,
+  "colour": "srgb",
+  "flip_y": true,
+  "anisotropy": 8,
+  "parts": [
+    {
+      "design": 0,
+      "vertices": 408,
+      "offset": 0,
+      "bytes": 17952,
+      "bounds": [
+        [
+          8.344650304081824e-9,
+          3.299999952316284,
+          -0.009708204306662083
+        ],
+        [
+          0.8500000238418579,
+          5.5,
+          0.039000000804662704
+        ]
+      ],
+      "sha256": "87ffd128cdfeddba0db67a3f1aca3fb0f55b68381ffd094f029e91a2b252af8f"
+    },
+    {
+      "design": 1,
+      "vertices": 408,
+      "offset": 17952,
+      "bytes": 17952,
+      "bounds": [
+        [
+          8.344650304081824e-9,
+          3.299999952316284,
+          -0.009708204306662083
+        ],
+        [
+          0.8500000238418579,
+          5.5,
+          0.039000000804662704
+        ]
+      ],
+      "sha256": "f0110506d62536ed247d019d68f9aefd9442b4fff20df249b9074fa76bde8263"
+    },
+    {
+      "design": 2,
+      "vertices": 408,
+      "offset": 35904,
+      "bytes": 17952,
+      "bounds": [
+        [
+          8.344650304081824e-9,
+          3.299999952316284,
+          -0.009708204306662083
+        ],
+        [
+          0.8500000238418579,
+          5.5,
+          0.039000000804662704
+        ]
+      ],
+      "sha256": "295295c96be0462302b7d7b40f856dc73d7a16258d5817aa44360748fcd39aaf"
+    },
+    {
+      "design": 3,
+      "vertices": 408,
+      "offset": 53856,
+      "bytes": 17952,
+      "bounds": [
+        [
+          8.344650304081824e-9,
+          3.299999952316284,
+          -0.009708204306662083
+        ],
+        [
+          0.8500000238418579,
+          5.5,
+          0.039000000804662704
+        ]
+      ],
+      "sha256": "d8f5258e60906e6a46ff935b3d2efd29961b2619d14b65bb5bf5dd221a389adb"
+    }
+  ],
+  "rgba_offset": 71808,
+  "rgba_bytes": 9216000,
+  "rgba_sha256": "3764da4c4ec080f90f38ac34d9f328a8b32ae95abfa30354a1280b51cc4eea2e",
+  "raw_bytes": 9289240,
+  "raw_sha256": "057e86db28e2d0fbf23ca853eeeb2d46f5650b61dc0a25c174a957dd30529202",
+  "encoded_bytes": 166174,
+  "encoded_sha256": "1bbc3d775aebdb683233f43a64a70cd0ebb126898bbf1b2335eab32dd3f91b0b",
+  "geometry_bytes": 71808,
+  "generator_sha256": "55886991b20c761a0e3c14ae39ad68d9087a17200cd96756e3a4dfd24cd25ff4",
+  "artwork": {
+    "producer": "Actual Source lampBanners.ts atlas()/DESIGNS/text(), software Canvas2D",
+    "browser": "158.0.8127.108",
+    "font_stack": "bold <size>px \"Arial Narrow\", \"Roboto Condensed\", Arial, sans-serif",
+    "fonts": [
+      {
+        "name": "arialn.ttf",
+        "bytes": 175956,
+        "sha256": "cad552553cf2a75afca01955751aaa115e2a64fd6c6eea42e1fbd236630b7e0a",
+        "redistributed": false
+      },
+      {
+        "name": "arialnb.ttf",
+        "bytes": 180740,
+        "sha256": "6c4a4b643461def5411e0217b74a625dcf2fb681252ef5da1db0af4eae80aa7e",
+        "redistributed": false
+      },
+      {
+        "name": "arialbd.ttf",
+        "bytes": 990008,
+        "sha256": "4d59199834e7439c67ea4949407639961060b21b173833f566eb60ac6fd8f5af",
+        "redistributed": false
+      }
+    ],
+    "license": "Existing project artwork and Source-installed OS fonts; generated whole artwork only, no font or glyph library redistribution."
+  }
+}

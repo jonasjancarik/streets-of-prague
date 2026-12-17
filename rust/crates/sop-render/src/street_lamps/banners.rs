@@ -4,22 +4,23 @@ use super::*;
 use sop_world::models::lamp_banners as source;
 pub const BANNER_CAPACITY: usize = source::CAPACITY;
 pub const BANNER_GPU_BYTES: u64 =
-    4_094_732 + source::GEOMETRY_BYTES as u64 + (BANNER_CAPACITY * 4) as u64;
+    3*4_094_732 + source::GEOMETRY_BYTES as u64 + (BANNER_CAPACITY * 4) as u64;
 // Whole level0 Queue staging, largest gather reference upload, and the cold
 // mip helper's temporary no-flip uniform. This is separate from the lamp kit.
 pub const BANNER_GPU_ALLOWANCE_BYTES: u64 = BANNER_GPU_BYTES
-    + (source::WIDTH * source::HEIGHT * 4) as u64
+    + 3*(source::WIDTH * source::HEIGHT * 4) as u64
     + (BANNER_CAPACITY * 4) as u64
-    + 4;
+    + 3*4;
 pub use source::Banner;
 pub(super) struct Banners {
     source: Arc<source::Prepared>,
     geometry: wgpu::Buffer,
     references: wgpu::Buffer,
-    bind: wgpu::BindGroup,
+    bind: [wgpu::BindGroup;3],
+    pub(super) phase:std::sync::atomic::AtomicUsize,
     pipeline: crate::antialiasing::Pipeline,
     shadow_pipeline:wgpu::RenderPipeline,
-    _texture: wgpu::Texture,
+    _texture: [wgpu::Texture;3],
     _sampler: wgpu::Sampler,
     indices: Vec<u32>,
     ranges: [Range<u32>; 4],
@@ -34,16 +35,16 @@ pub(super) fn shader() -> Result<String> {
     Ok(format!("{}\n{}", &s[..at], include_str!("banners.wgsl")))
 }
 impl Banners {
-    pub(super) fn stage_filtering(&self,d:&wgpu::Device,q:crate::texture_filtering::Filtering,models:&wgpu::Buffer)->(wgpu::BindGroup,wgpu::Sampler){
+    pub(super) fn stage_filtering(&self,d:&wgpu::Device,q:crate::texture_filtering::Filtering,models:&wgpu::Buffer)->([wgpu::BindGroup;3],wgpu::Sampler){
         let sampler=d.create_sampler(&q.sampler(wgpu::SamplerDescriptor{mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,mipmap_filter:wgpu::MipmapFilterMode::Linear,anisotropy_clamp:8,..Default::default()}));
-        let view=self._texture.create_view(&Default::default());
-        let bind=d.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source banner filtering candidate"),layout:&self.pipeline.get_bind_group_layout(1),entries:&[
+        let bind=self._texture.each_ref().map(|t|{let view=t.create_view(&Default::default());
+        d.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source banner filtering candidate"),layout:&self.pipeline.get_bind_group_layout(1),entries:&[
             wgpu::BindGroupEntry{binding:0,resource:models.as_entire_binding()},
             wgpu::BindGroupEntry{binding:1,resource:self.references.as_entire_binding()},
             wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::TextureView(&view)},
-            wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&sampler)}]});(bind,sampler)
+            wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&sampler)}]})});(bind,sampler)
     }
-    pub(super) fn publish_filtering(&mut self,(bind,sampler):(wgpu::BindGroup,wgpu::Sampler)){self.bind=bind;self._sampler=sampler;}
+    pub(super) fn publish_filtering(&mut self,(bind,sampler):([wgpu::BindGroup;3],wgpu::Sampler)){self.bind=bind;self._sampler=sampler;}
 
     pub fn prepare(
         r: &Renderer,
@@ -55,7 +56,7 @@ impl Banners {
         ensure!(
             source.vertices().len() == 1632
                 && source::texture_bytes() == 4_094_732
-                && BANNER_GPU_ALLOWANCE_BYTES <= 8 * 1024 * 1024,
+                && BANNER_GPU_ALLOWANCE_BYTES <= 24 * 1024 * 1024,
             "complete Source banner fixed GPU allowance"
         );
         let mut indices = Vec::new();
@@ -79,16 +80,15 @@ impl Banners {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Source whole banner atlas mips"),
             });
-        let texture = crate::formed_sedan::upload_mips_levels(
+        let texture = source.prints().map(|rgba|crate::formed_sedan::upload_mips_levels(
             r,
             &mut encoder,
-            source.rgba(),
+            rgba,
             source::WIDTH,
             source::HEIGHT,
             wgpu::TextureFormat::Rgba8UnormSrgb,
             11,
-        );
-        let view = texture.create_view(&Default::default());
+        ));
         let sampler = r.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Source banner Canvas SRGB linear anisotropy8"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -122,7 +122,7 @@ impl Banners {
                     },
                 ],
             });
-        let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind = texture.each_ref().map(|t|{let view=t.create_view(&Default::default());r.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source banner existing model ownership"),
             layout: &layout,
             entries: &[
@@ -143,7 +143,7 @@ impl Banners {
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
-        });
+        })});
         let empty = r
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -187,7 +187,7 @@ impl Banners {
             references,
             bind,
             pipeline,shadow_pipeline,
-            _texture: texture,
+            _texture: texture,phase:Default::default(),
             _sampler: sampler,
             indices,
             ranges: std::array::from_fn(|_| 0..0),
@@ -247,7 +247,7 @@ impl Banners {
             return;
         }
         p.set_pipeline(&self.pipeline);
-        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(1, &self.bind[self.phase.load(std::sync::atomic::Ordering::Relaxed)], &[]);
         p.set_vertex_buffer(0, self.geometry.slice(..));
         for (design, range) in self.ranges.iter().enumerate() {
             if range.is_empty() {
@@ -267,7 +267,7 @@ impl Banners {
             return;
         }
         p.set_pipeline(&self.shadow_pipeline);
-        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(1, &self.bind[self.phase.load(std::sync::atomic::Ordering::Relaxed)], &[]);
         p.set_vertex_buffer(0, self.geometry.slice(..));
         for (design, range) in self.ranges.iter().enumerate() {
             if range.is_empty() {

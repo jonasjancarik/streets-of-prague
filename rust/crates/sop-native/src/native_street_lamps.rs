@@ -75,7 +75,7 @@ impl Loaded {
         tokio::task::spawn_blocking(move||{
             let placement=Arc::new(Placement::decode(encoded,lit,index)?);
             let models=Arc::new(Prepared::prepare()?);
-            ensure!(models.retained_bytes()+sop_world::models::lamp_banners::Prepared::preparation_bytes()<=8*1024*1024,"whole lamp/banner model assets cold envelope");
+            ensure!(models.retained_bytes()+sop_world::models::lamp_banners::Prepared::preparation_bytes()<=16*1024*1024,"whole lamp/banner model assets cold envelope");
             let banners=Arc::new(sop_world::models::lamp_banners::Prepared::prepare()?);
             Ok(Arc::new(Self{placement,models,banners}))
         }).await?

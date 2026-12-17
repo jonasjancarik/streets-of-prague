@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1017 Seasonal lamp banners and street-level mist (17 Dec 2026)
+
+The three e0af0444 seasonal prints use live calendar boundaries, including dates outside terrace season. Generated Source RGBA hash 3764da4c4ec080f90f38ac34d9f328a8b32ae95abfa30354a1280b51cc4eea2e. All three textures participate in filtering changes and resource billing. Street views suppress thin sheets and fade nearby mist over 12 to 50 metres. Strict native and Wasm checks and six-crate test compilation passed. Seasonal appearance and mist transitions await runtime review.
+
 ## R1016 Restore third-person footsteps and unload arriving services beyond the view (17 Dec 2026)
 
 The native street gait now runs in both on-foot views with the pinned dry and echo input scaling. First-person gain is 0.7 and third-person 0.35 of the previous recipe (-3.10 and -9.12 dB). The new offline oracle preserves the old trace separately. All 192 Source footfall cases matched those factors. The shared web caller keeps its first-person setting. StopWaiting now computes departing riders at arrival even just beyond the camera as in e0af0444. Revalidate RNG and door capacity at the view boundary.

@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result, ensure};
 use std::{io::Read, mem::size_of};
 #[path = "lamp_banners_descriptor.rs"]
 mod descriptor;
-const ENCODED: &[u8] = include_bytes!("../../../../assets/lamp-banners-v1.bin.gz");
+const ENCODED: &[u8] = include_bytes!("../../../../assets/lamp-banners-v2.bin.gz");
 pub const CAPACITY: usize = 4000;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -18,7 +18,7 @@ const _: () = assert!(size_of::<Banner>() == 8);
 pub const GEOMETRY_BYTES: usize = 4 * 408 * 44;
 pub const WIDTH: u32 = 1024;
 pub const HEIGHT: u32 = 750;
-pub const PREPARATION_BYTES: usize = 8 * 1024 * 1024;
+pub const PREPARATION_BYTES: usize = 12 * 1024 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -84,14 +84,14 @@ impl Prepared {
         ensure!(
             raw.len() == descriptor::RAW_BYTES
                 && hex(&sha256(&raw)) == descriptor::RAW_HASH
-                && &raw[..8] == b"SOPBNR01",
+                && &raw[..8] == b"SOPBNR02",
             "actual complete Source banner raw identity"
         );
         let n = u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
         ensure!(n <= 4096 && 12 + n <= raw.len(), "banner metadata bound");
         let m: Metadata = serde_json::from_slice(&raw[12..12 + n])?;
         ensure!(
-            m.format == 1
+            m.format == 2
                 && m.three == "187"
                 && m.source.len() == 2
                 && m.source.values().all(|s| s.len() == 64)
@@ -102,7 +102,7 @@ impl Prepared {
                 && m.anisotropy == 8
                 && m.parts.len() == 4
                 && m.rgba_offset == GEOMETRY_BYTES
-                && m.rgba_bytes == (WIDTH * HEIGHT * 4) as usize
+                && m.rgba_bytes == (3 * WIDTH * HEIGHT * 4) as usize
                 && m.rgba_sha256 == descriptor::RGBA_HASH,
             "complete Source banner metadata recipe"
         );
@@ -168,8 +168,10 @@ impl Prepared {
     pub fn vertices(&self) -> &[Vertex] {
         &self.vertices
     }
-    pub fn rgba(&self) -> &[u8] {
-        &self.raw[self.rgba.clone()]
+    pub fn rgba(&self) -> &[u8] {self.prints()[0]}
+    pub fn prints(&self)->[&[u8];3]{
+        let pixels=&self.raw[self.rgba.clone()];let size=(WIDTH*HEIGHT*4)as usize;
+        std::array::from_fn(|i|&pixels[i*size..(i+1)*size])
     }
     pub fn retained_bytes(&self) -> usize {
         self.bytes
@@ -190,6 +192,10 @@ impl Prepared {
 }
 fn hex(b: &[u8; 32]) -> String {
     b.iter().map(|n| format!("{n:02x}")).collect()
+}
+/// Source lampBanners.bannerSeason, in the baked atlas order.
+pub fn phase(day:f64)->usize{
+    if day>=330.||day<=6.{2}else if (121.0..=273.0).contains(&day){0}else{1}
 }
 /// Source120m stretch/design policy. No new RNG or timer.
 pub fn at(x: f64, y: f64) -> Option<u8> {
@@ -225,6 +231,8 @@ mod tests {
         let s = Prepared::prepare().unwrap();
         assert_eq!(s.vertices().len(), 1632);
         assert_eq!(s.rgba().len(), 3072000);
+        assert_eq!([6.,7.,120.,121.,273.,274.,329.,330.].map(phase),[2,1,1,0,0,1,1,2]);
+        assert_ne!(s.prints()[0],s.prints()[1]);assert_ne!(s.prints()[1],s.prints()[2]);
         assert_eq!(at(-4.8743920326, -186.678344727), None);
         assert_eq!(at(-9.3907289505, -89.384925842), Some(2));
         assert!(Prepared::decode(&ENCODED[..ENCODED.len() - 1]).is_err());

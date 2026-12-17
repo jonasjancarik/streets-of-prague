@@ -2,7 +2,7 @@
 // lamp maps are retained by the atmosphere. Straight alpha before shared grade.
 struct Camera { view_projection:mat4x4<f32>, eye:vec4<f32> };
 @group(0) @binding(0) var<uniform> camera:Camera;
-struct Frame { centre:vec4<f32>, shape:vec4<f32>, fog:vec4<f32>, scales:vec4<f32>, blend:vec4<f32> };
+struct Frame { centre:vec4<f32>, shape:vec4<f32>, fog:vec4<f32>, scales:vec4<f32>, blend:vec4<f32>, street:vec4<f32> };
 @group(1) @binding(0) var<uniform> f:Frame;
 @group(3) @binding(4) var repeat_sampler:sampler;
 @group(3) @binding(7) var noise:texture_2d<f32>;
@@ -21,7 +21,8 @@ fn display_to_scene(d:vec3<f32>)->vec3<f32>{
  let p=i.world.xz;let h=i.height;let t=f.shape.z;
  let bank=vnoise(p/f.scales.x+t*vec2(.006,.002));
  let wisp=vnoise(p/f.scales.y+h*1.9+t*vec2(.03,.012))*.65+vnoise(p/f.scales.z+7.-h*3.1-t*vec2(.02,.035))*.35;
- let alpha=f.shape.w*smoothstep(f.blend.z,f.blend.w,bank*f.blend.x+wisp*f.blend.y-h*f.scales.w);
+ let fade=select(1.,smoothstep(12.,50.,distance(camera.eye.xyz,i.world)),f.street.x>.5);
+ let alpha=f.shape.w*fade*smoothstep(f.blend.z,f.blend.w,bank*f.blend.x+wisp*f.blend.y-h*f.scales.w);
  // Zero straight alpha leaves both the stored colour and depth untouched.
  if alpha==0. {return vec4(0.);}
  let colour=f.fog.rgb+(1.-exp(source_lamp_particle(i.world)*(-.5)))*.6;

@@ -3,7 +3,7 @@
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
-pub const UNIFORM_BYTES: u64 = 80;
+pub const UNIFORM_BYTES: u64 = 96;
 pub const WGSL: &str = concat!(
     include_str!("street_lamps/lookup.wgsl"),
     "\n",
@@ -11,7 +11,7 @@ pub const WGSL: &str = concat!(
 );
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Input {
-    values: [[f32; 4]; 5],
+    values: [[f32; 4]; 6],
     low:f64,
     pub sheets: u32,
 }
@@ -78,6 +78,7 @@ impl Input {
             ],
             [m.bank_size as f32,m.wisp_size as f32,m.fine_size as f32,m.thin as f32],
             [m.bank_share as f32,m.wisp_share as f32,m.from as f32,(m.from + m.soft) as f32],
+            [f32::from(v.street),0.,0.,0.],
         ];
         ensure!(
             values.iter().flatten().all(|v| v.is_finite())
@@ -88,7 +89,7 @@ impl Input {
         Ok(Self {
             values,
             low:m.low,
-            sheets: if mist > 0.01 { sheets } else { 0 },
+            sheets: if mist > 0.01 && (!v.street || mist>=0.4) { sheets } else { 0 },
         })
     }
 }
@@ -108,7 +109,7 @@ impl Ready {
             .as_ref()
             .context("mist actual atmosphere owner")?;
         let uniform = r.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Source mist current frame80"),
+            label: Some("Source mist current frame96"),
             size: UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

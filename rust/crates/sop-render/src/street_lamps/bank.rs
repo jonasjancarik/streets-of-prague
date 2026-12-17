@@ -879,6 +879,9 @@ impl Renderer {
     pub fn street_lamps_ready(&self) -> bool {
         self.street_lamps.is_some()
     }
+    pub fn banner_season(&self,day:f64){
+        if let Some(bank)=&self.street_lamps{bank.banners.phase.store(sop_world::models::lamp_banners::phase(day),std::sync::atomic::Ordering::Relaxed);}
+    }
     pub fn street_banner_status(&self)->Option<BannerStatus>{self.street_lamps.as_ref().map(|s|s.banners.status())}
     pub fn street_lamp_status(&self) -> Option<Status> {
         self.street_lamps.as_ref().map(|s| {let mut status=s.status;status.shadow_uploaded_sequence=s.shadows.flushed();if let Some(a)=&self.shared_atmosphere{let c=&a.lamps.close;status.ultra_available=c.available;status.ultra_active=c.active();status.ultra_depth_passes=c.passes.load(std::sync::atomic::Ordering::Relaxed);status.ultra_atlas_width=if c.available{6144}else{1};}status})

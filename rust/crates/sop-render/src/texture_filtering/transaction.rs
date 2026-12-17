@@ -39,7 +39,7 @@ struct PreparedFiltering {
     stop: Option<(wgpu::BindGroup, wgpu::Sampler)>,
     metro: Option<(wgpu::BindGroup, wgpu::Sampler)>,
     tunnel: Option<([wgpu::BindGroup; 2], wgpu::Sampler)>,
-    banners: Option<(wgpu::BindGroup, wgpu::Sampler)>,
+    banners: Option<([wgpu::BindGroup;3], wgpu::Sampler)>,
     hatch: Option<(wgpu::BindGroup, Option<wgpu::BindGroup>, wgpu::Sampler)>,
     near: Option<wgpu::BindGroup>,
     police: Option<wgpu::BindGroup>,
