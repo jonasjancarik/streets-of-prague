@@ -204,7 +204,7 @@
       ]
     },
     "presentation": {
-      "reader": "Installed Native material, Charles, CastleHorizon, StreetIronwork and vegetation consumers",
+      "reader": "Installed Native material, Charles, CastleHorizon, StreetIronwork and vegetation consumers plus native_start_poster and native_birds",
       "files": [
         "charles-arches.glb",
         "charles-sandstone.webp",
@@ -213,7 +213,34 @@
         "ironwork.webp",
         "ironwork-normal.webp",
         "hradcany-horizon.glb",
-        "hradcany-lights.webp"
+        "hradcany-lights.webp",
+        "skylines/hradcany.webp",
+        "skylines/stare-mesto.webp",
+        "skylines/zizkov.webp",
+        "skylines/jizni-mesto.webp",
+        "portraits/marek.webp",
+        "portraits/courier.webp",
+        "portraits/veteran.webp",
+        "portraits/tattooed.webp",
+        "portraits/drifter.webp",
+        "portraits/rocker.webp",
+        "portraits/conductor.webp",
+        "portraits/foreman.webp",
+        "portraits/bouncer.webp",
+        "portraits/mechanic.webp",
+        "portraits/barmaid.webp",
+        "portraits/grandma.webp",
+        "portraits/punk.webp",
+        "portraits/inspector.webp",
+        "portraits/hacker.webp",
+        "portraits/boss.webp",
+        "portraits/lawyer.webp",
+        "portraits/journalist.webp",
+        "portraits/policewoman.webp",
+        "portraits/detective.webp",
+        "portraits/paramedic.webp",
+        "portraits/guard.webp",
+        "street-pigeon.glb"
       ]
     },
     "medical": {
@@ -1179,6 +1206,86 @@
     "vltava-banks.webp": {
       "bytes": 396334,
       "sha256": "ddf3027f7b63b3b151510f25f4e591ff6f5b69ef73afb26fc1b50f6d1bdeeeef"
+    },
+    "skylines/stare-mesto.webp": {
+      "bytes": 440664,
+      "sha256": "591906c4f123e207f367bf1c858ff08274111820dd59e0f8edc24763b91e9160"
+    },
+    "skylines/zizkov.webp": {
+      "bytes": 1113104,
+      "sha256": "80868117b2bee17d216e929f865f7ce0a37b0870d5f8f0c7b0af4f4af00d8b4e"
+    },
+    "skylines/jizni-mesto.webp": {
+      "bytes": 793974,
+      "sha256": "09c1138b8425fc843320047780d89314b06ed7d2a6feaca8b11e7df5af4ee2e9"
+    },
+    "portraits/marek.webp": {
+      "bytes": 89522,
+      "sha256": "196de3409f382397cd6ed563bc0c1a8199d5c52acfca6159095848303bba5679"
+    },
+    "portraits/veteran.webp": {
+      "bytes": 105036,
+      "sha256": "84f9ff0462b597ee97a65d407cc027e5a6bf65481cee547ac696613fdf81cabd"
+    },
+    "portraits/tattooed.webp": {
+      "bytes": 106840,
+      "sha256": "45f368b65fc1c7f1c55a2e09d737ada1bee2f6a8e747b20a6ffef2228e82eae4"
+    },
+    "portraits/drifter.webp": {
+      "bytes": 130112,
+      "sha256": "6032538badc9f053deb33462de3a9dadc55a065fce98344ecc019363a877b593"
+    },
+    "portraits/rocker.webp": {
+      "bytes": 83032,
+      "sha256": "3c1cafebb81650aee264ac9b19a49255393cb5a9813669271b5c59386ae7245f"
+    },
+    "portraits/grandma.webp": {
+      "bytes": 155918,
+      "sha256": "8133381803efb4ccc224046cd28f13ce3f9f04f0aefa5675bf4fea0ed549f952"
+    },
+    "portraits/punk.webp": {
+      "bytes": 108110,
+      "sha256": "fb65bf7d915adf12fac3a7cb015c6a553673006fd878219db72afdead4f46db6"
+    },
+    "portraits/inspector.webp": {
+      "bytes": 94958,
+      "sha256": "4da210f6c13dfc88dc133a8f3aaa9191178915c33122b837be4f3ec039ec4414"
+    },
+    "portraits/hacker.webp": {
+      "bytes": 98200,
+      "sha256": "6c0f4bf249cd8c7a83cf63ac17e5a971fd62b2ff8020478c0d13abf2a2cb751c"
+    },
+    "portraits/boss.webp": {
+      "bytes": 80806,
+      "sha256": "604fbcd1d2796efb77919b34c542c644076c4f82b0e8ad922d818cfbd2bb6911"
+    },
+    "portraits/lawyer.webp": {
+      "bytes": 92372,
+      "sha256": "18f5821fd974f2edbd0c81a00cace8263673ed7f23d5c5519d5e27d559d4a711"
+    },
+    "portraits/journalist.webp": {
+      "bytes": 123174,
+      "sha256": "59799522d1b5cb4280656116d0e317960158fdd8f9df0716d5d749fd0e572a73"
+    },
+    "portraits/policewoman.webp": {
+      "bytes": 111630,
+      "sha256": "df0a46f0bad6ab175725b2c9e4f50b23d108420165cb37914cee74dbe50975ff"
+    },
+    "portraits/detective.webp": {
+      "bytes": 91374,
+      "sha256": "5474e22b23b2c00c97a725bbd5482bf1484e9fb57f41df667f53ea9a5d5dfe80"
+    },
+    "portraits/paramedic.webp": {
+      "bytes": 122292,
+      "sha256": "452e75c7e9b7c5143554006c10850fbb110dd30770ad3590fc734185e25533b5"
+    },
+    "portraits/guard.webp": {
+      "bytes": 96362,
+      "sha256": "89970bf683b7f63dc7905aaa5a3ec3e0c4c68770379f303d259ecd41af85c2ae"
+    },
+    "street-pigeon.glb": {
+      "bytes": 85544,
+      "sha256": "c8f0214bf0ed98de46277e0842c36bd7be7dfcf88d804bc6c17b35620ca8db01"
     }
   }
 }

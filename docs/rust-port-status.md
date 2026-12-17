@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R913 Include all loading poster choices and street birds in full Native inputs (17 Dec 2026)
+
+The full presentation group now covers all 26 loading screen images and the street pigeon GLB. Matched their exact identities to the native decoders. Added a catalogue regression assertion including the middle crowd pair. The static union of 165 input paths matches its identity keys. Existing player and launcher arguments are unchanged. Recheck installed startup, bird and crowd assets in later package qualification.
+
 ## R912 Render the Source street crowd animation atlas (17 Dec 2026)
 
 Integrated the 14 Rocketbox middle-distance identities with camera and budget selection, motion rows, wardrobe dyes, native scene and shadow passes, paid GPU recovery and both input catalogues. Reset selection on scene change and exclude Metro journeys. The focused CPU test decoded real WebP mip levels, checked animation bytes and selection, and validated both WGSL variants. Strict native and shared wasm checks passed and native, render and world test code compiled. Refresh crowd appearance, shadows, transitions and cost evidence on device.

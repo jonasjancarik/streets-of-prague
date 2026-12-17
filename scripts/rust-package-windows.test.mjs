@@ -130,6 +130,12 @@ test('full Native catalogue includes all admitted body portraits, roles and inst
   const files=new Set(Object.values(full.groups).flatMap(g=>g.files));
   assert.equal(full.groups.characters.files.filter(f=>f.startsWith('rocketbox/')).length,14);
   assert.equal(full.groups.characters.files.filter(f=>f.startsWith('portraits/')).length,28);
+  const source=readFileSync(join(repo,'rust/crates/sop-render/src/start_poster.rs'),'utf8');
+  const posters=[...source.matchAll(/path: "((?:portraits|skylines)[/][^"]+[.]webp)"/g)].map(m=>m[1]);
+  assert.equal(posters.length,26);
+  for(const file of [...posters,'street-pigeon.glb','rocketbox/crowd.bin.gz','rocketbox/crowd.webp']){
+    for(const launcher of full.launchers)assert(launcher.groups.some(g=>full.groups[g].files.includes(file)),file);
+  }
   assert.equal(full.groups.missionDialog.files.length,10);
   for(const id of ['courier','driver','paramedic-f','conductor','foreman','mechanic','barmaid','bouncer'])assert(files.has('portraits/'+id+'.webp'));
   assert(files.has('skylines/hradcany.webp')&&files.has('portraits/cast.json'));
