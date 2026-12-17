@@ -37,8 +37,73 @@ pub(crate) fn near_ring(p: [f64; 2], tread: &[f64]) -> bool {
     }
     inside
 }
+fn roadside(page: Page<'_>, visit: &mut impl FnMut(Shape) -> Result<()>) -> Result<()> {
+    use crate::mapped_fences::Kind;
+    let world = page.world();
+    if let Some(state) = world.fence_sections.get() {
+        for s in state.sections() {
+            if ![Kind::Railing, Kind::GuardRail, Kind::Chain].iter().any(|k| s.kind == *k as u32) {
+                continue;
+            }
+            let [x,y,u,v]=s.endpoints.map(f64::from);
+            let z=world.parking_source_height((x+u)/2.,(y+v)/2.);
+            ensure!(z.is_finite(),"parking railing height");
+            if (f64::from(s.ground)-z).abs()>2.5 {continue;}
+            let dx=u-x;
+            let dy=v-y;
+            let n=(hypot2(dx,dy)/0.4).ceil().max(1.) as usize;
+            ensure!(n<=1_000_000,"parking railing sample bound");
+            for i in 0..=n {
+                visit(Shape{x:x+dx*i as f64/n as f64,y:y+dy*i as f64/n as f64,radius:0.25})?;
+            }
+        }
+    }
+    let roads=&world.tiles[0].metadata.roads;
+    let Some(beds)=roads.get("trambed") else {return Ok(());};
+    let street=["road","sett","dirt"].map(|key|roads.get(key).map_or(&[][..],Vec::as_slice));
+    if street.iter().all(|polys|polys.is_empty()){return Ok(());}
+    let input=page.receipt().inputs();
+    for rings in beds {
+        for (k,ring) in rings.iter().enumerate(){
+            let edges=||ring.iter().zip(ring.iter().cycle().skip(1));
+            let area=edges().map(|(a,b)|a[0]*b[1]-b[0]*a[1]).sum::<f64>();
+            if area==0.{continue;}
+            let side=area.signum()*if k==0 {1.}else{-1.};
+            for (&[x,y],&[u,v]) in edges(){
+                let dx=u-x;
+                let dy=v-y;
+                let len=hypot2(dx,dy);
+                if len==0.{continue;}
+                let nx=side*dy/len;
+                let ny=-side*dx/len;
+                let n=(len/1.2).ceil() as usize;
+                ensure!(n<=1_000_000,"parking island sample bound");
+                for j in 0..n {
+                    let t=(j as f64+0.5)/n as f64;
+                    let a=x+dx*t;
+                    let b=y+dy*t;
+                    for step in 0..10 {
+                        let d=0.25+0.5*f64::from(step);
+                        let px=a+nx*d;
+                        let py=b+ny*d;
+                        if beds.iter().any(|p|in_polygon(p,px,py)) || input.surveyed([px,py]) {break;}
+                        if street.iter().any(|polys|polys.iter().any(|p|in_polygon(p,px,py))){
+                            let radius=(d-0.25)/2.;
+                            if radius>=0.5 {
+                                visit(Shape{x:a+nx*radius,y:b+ny*radius,radius})?;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
 fn each(page: Page<'_>, mut visit: impl FnMut(Shape) -> Result<()>) -> Result<()> {
     page.visit_trunks(&mut visit)?;
+    roadside(page,&mut visit)?;
     let meta = &page.world().tiles[0].metadata;
     for edge in page.walk() {
         if edge.hw != "steps"

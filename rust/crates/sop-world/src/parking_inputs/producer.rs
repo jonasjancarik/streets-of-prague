@@ -54,6 +54,7 @@ pub fn touches(car: &Car, post: Post) -> bool {
     crate::source_math::hypot2(x.max(0.), y.max(0.)) < post.radius
 }
 struct Environment<'a> {
+    terraces:&'a crate::terraces::Parking,
     home: Page<'a>,
     obstacles: &'a [Shape],
     posts: &'a [Post],
@@ -61,6 +62,7 @@ struct Environment<'a> {
     index: &'a Arc<MapIndex>,
 }
 impl placement::Environment for Environment<'_> {
+    fn terrace(&self,p:[f64;2])->bool{self.terraces.near(p)}
     fn inside(&self, p: [f64; 2]) -> bool {
         self.home.contains(p)
     }
@@ -121,6 +123,7 @@ pub struct Output {
     pub counts: Counts,
 }
 pub struct Frame<'a> {
+    pub terraces:&'a crate::terraces::Parking,
     pub home: &'a Home,
     pub index: &'a Arc<MapIndex>,
     pub neighbors: &'a Neighborhood<'a>,
@@ -135,6 +138,7 @@ pub struct Frame<'a> {
 /// is dropped before returning fresh Car data to the existing ownership host.
 pub fn prepare(frame: Frame<'_>, available: usize) -> Result<Output> {
     let Frame {
+        terraces,
         home,
         index,
         neighbors,
@@ -194,6 +198,7 @@ pub fn prepare(frame: Frame<'_>, available: usize) -> Result<Output> {
         .checked_add(size_of::<Vec<Shape>>() + obstacles.capacity() * size_of::<Shape>())
         .context("parking obstacle overlap")?;
     let mut environment = Environment {
+        terraces,
         home: page,
         obstacles: &obstacles,
         posts,

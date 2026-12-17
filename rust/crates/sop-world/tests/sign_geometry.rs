@@ -208,6 +208,7 @@ fn source_asset() -> Arc<raw::Asset> {
 }
 fn sections(code: &str) -> Vec<parking::Section> {
     vec![parking::Section {
+        bays: None,
         code: code.into(),
         category: "RES".into(),
         polys: vec![vec![vec![

@@ -468,7 +468,7 @@ impl App {
             #[cfg(feature="rapier-physics")] stream,
             wire_receipt: &wires, signals: self.signal_head_placement.as_ref(), stops };
         let snapshot = context.snapshot(post_bytes)?;
-        let mut work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
+        let mut work = Work::new(Start { terraces:self.terraces.parking(), epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
         work.zones = self.parking.zones.clone();
         work.previous=self.parking.previous.take();

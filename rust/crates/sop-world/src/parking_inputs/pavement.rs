@@ -27,7 +27,7 @@ fn samples(e: &DriveEdge, side: usize) -> Option<(f64, bool, usize)> {
     let raw = e.raw();
     let kerb = raw.kerb.and_then(|v| v[side])?;
     let sign = if side == 0 { 1. } else { -1. };
-    let only = raw.park.is_none_or(|p| p[side].is_none())
+    let only = raw.hw=="residential" && raw.park.is_none_or(|p| p[side].is_none())
         && (sign * (kerb - 1.05) - e.lane_offset()).abs() < 2.3;
     let mut count = 2usize;
     let mut s = 16.;

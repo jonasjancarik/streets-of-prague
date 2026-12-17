@@ -42,6 +42,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from contextlib import ExitStack
 
 from osm_area import OUT
 import barrier_levels
@@ -597,7 +598,39 @@ def assemble_treesize(area: str) -> dict:
     print(f"{area}: tree sizes and canopy put into {written} tiles; other layers preserved", flush=True)
 
 
+def technical_parking(stack):
+    """Project the final Source parking shapes once, retaining the raw lots for future updates."""
+    worker = None
+
+    def apply(tile):
+        nonlocal worker
+        tile.pop("technicalLots", None)
+        sections = tile.get("sections", [])
+        if not any("bays" in s for s in sections):
+            return
+        if worker is None:
+            script = Path(__file__).resolve().parents[1] / "scripts" / "rust-technical-parking.mjs"
+            worker = stack.enter_context(subprocess.Popen(
+                ["node", str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                text=True, encoding="utf-8"))
+        request = {"sections": sections, "lots": tile.get("lots"),
+                   "areas": {"parking": tile.get("areas", {}).get("parking", [])}}
+        worker.stdin.write(dumps(request) + "\n")
+        worker.stdin.flush()
+        result = json.loads(worker.stdout.readline())
+        if not isinstance(result, list):
+            raise ValueError("Invalid technical parking result")
+        tile["technicalLots"] = result
+
+    return apply
+
+
 def assemble_parking(area: str) -> dict:
+    with ExitStack() as stack:
+        return _assemble_parking(area, technical_parking(stack))
+
+
+def _assemble_parking(area, project_parking):
     """Update paid-parking sections without reassembling unrelated map layers.
 
     The geometry build timestamp and road-fit.json stay paired. A parking refresh
@@ -618,9 +651,10 @@ def assemble_parking(area: str) -> dict:
                 continue
             sections = parking.get(f"{i}_{j}", {}).get("sections", [])
             tile = json.loads(path.read_text(encoding="utf-8"))
-            if tile.get("sections", []) == sections:
+            if tile.get("sections", []) == sections and not any("bays" in s for s in sections) and "technicalLots" not in tile:
                 continue
             tile["sections"] = sections
+            project_parking(tile)
             written += write(path, dumps(tile))
     index["parkingInTiles"] = bool(meta.get("parking"))
     index["parkingBuilt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -643,6 +677,11 @@ def assemble(area: str, strict=False) -> dict:
 
 
 def put_together(area: str, strict=False) -> dict:
+    with ExitStack() as stack:
+        return _put_together(area, strict, technical_parking(stack))
+
+
+def _put_together(area, strict, project_parking):
     meta = read_meta(area)
     if not meta:
         raise SystemExit(f"{area}: no layers yet; run build_tiles.py {area} first")
@@ -883,6 +922,7 @@ def put_together(area: str, strict=False) -> dict:
         if k in magistrala:
             t["magistrala"] = magistrala[k]
         t["areas"].pop("channel", None)  # terrain input only, after checking cover inputs
+        project_parking(t)
         text = dumps(t)
         written += write(out_dir / "tiles" / f"{k}.json", text)
         if tin_rec["tiles"]:  # (what its ground mesh is made from, as the file has it)

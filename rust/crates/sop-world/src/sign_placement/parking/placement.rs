@@ -205,6 +205,23 @@ fn zone<'a>(
     }
     Ok(None)
 }
+fn allows(inputs:&InputsVersion,x:f64,y:f64,b:&mut Budget)->Result<bool>{
+    let mut detailed=false;
+    for s in &inputs.sections {
+        let Some(bays)=&s.bays else {continue;};
+        for p in bays {
+            b.take(1+p.iter().map(Vec::len).sum::<usize>())?;
+            if crate::bounded::in_polygon(p,x,y){return Ok(true);}
+        }
+        if !detailed {
+            for p in &s.polys {
+                b.take(1+p.iter().map(Vec::len).sum::<usize>())?;
+                if crate::bounded::in_polygon(p,x,y){detailed=true;break;}
+            }
+        }
+    }
+    Ok(!detailed)
+}
 fn near_crossing(inputs: &InputsVersion, x: f64, y: f64, b: &mut Budget) -> Result<bool> {
     for line in &inputs.crossings {
         b.take(1)?;
@@ -335,6 +352,9 @@ pub(super) fn prepare(
                     let x = q[0] + q[2].sin() * offset;
                     let y = q[1] - q[2].cos() * offset;
                     let section = zone(inputs, &boxes, x, y, b)?;
+                    let bx=q[0]+q[2].sin()*row.kerb*row.side;
+                    let by=q[1]-q[2].cos()*row.kerb*row.side;
+                    if !allows(inputs,bx,by,b)? {code=None;continue;}
                     let here =
                         section.filter(|s| ["RES", "MIX", "VIS"].contains(&s.category.as_str()));
                     let next = here.map(|s| s.code.as_str());

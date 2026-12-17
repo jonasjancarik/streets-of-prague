@@ -302,6 +302,7 @@ fn missing_recipe_true_absence_caps_foreign_requests_and_cancelled_output_do_not
             &f.graph,
             &f.batch,
             vec![parking::Section {
+        bays: None,
                 code: "P2-100".into(),
                 category: "MIX".into(),
                 polys: vec![vec![vec![

@@ -290,9 +290,9 @@ impl Source {
                 .map(|s| {
                     s.code.capacity()
                         + s.category.capacity()
-                        + s.polys.capacity() * size_of::<Polygon>()
+                        + (s.polys.capacity()+s.bays.as_ref().map_or(0,Vec::capacity)) * size_of::<Polygon>()
                         + s.polys
-                            .iter()
+                            .iter().chain(s.bays.iter().flatten())
                             .map(|p| {
                                 p.capacity() * size_of::<Vec<[f64; 2]>>()
                                     + p.iter().map(|r| r.capacity() * 16).sum::<usize>()
@@ -313,6 +313,7 @@ impl Source {
                 code: s.code.clone(),
                 category: s.category.clone(),
                 polys: s.polys.clone(),
+                bays: s.bays.clone(),
             });
         }
         let crossings = t.crossings.clone();

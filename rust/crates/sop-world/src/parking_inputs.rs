@@ -34,6 +34,7 @@ pub struct Section {
     pub occ_night: Option<f64>,
     pub share: Option<f64>,
     pub polys: Vec<Polygon>,
+    pub bays: Option<Vec<Polygon>>,
 }
 #[derive(Debug, Deserialize)]
 pub struct Drive {
@@ -83,6 +84,8 @@ pub struct Inputs {
     r#box: [f64; 4],
     /// None means source fallback to areas.parking; Some(empty) disables it.
     pub lots: Option<Vec<Lot>>,
+    #[serde(rename="technicalLots")]
+    technical_lots: Option<Vec<Lot>>,
     #[serde(default)]
     pub areas: Areas,
     #[serde(default)]
@@ -94,6 +97,15 @@ pub struct Inputs {
     pub passages: Option<Vec<Passage>>,
 }
 impl Inputs {
+    pub fn detailed_at(&self,[x,y]:[f64;2])->bool{
+        self.sections.iter().flatten().any(|s|s.bays.is_some() && s.polys.iter().any(|p|crate::bounded::in_polygon(p,x,y)))
+    }
+    pub fn surveyed(&self,[x,y]:[f64;2])->bool{
+        self.sections.iter().flatten().flat_map(|s|s.bays.iter().flatten()).any(|p|crate::bounded::in_polygon(p,x,y))
+    }
+    pub fn allows(&self,point:[f64;2])->bool{
+        !self.detailed_at(point) || self.surveyed(point)
+    }
     /// Source parking.ts: lots ?? areas.parking.map(rings => ({rings, o:null})).
     /// An explicitly empty lots array therefore disables the fallback.
     pub fn effective_lots(&self) -> impl Iterator<Item = LotRecipe<'_>> {
@@ -335,6 +347,10 @@ fn validate(inputs: &Inputs) -> Result<usize> {
                     .all(f64::is_finite),
                 "invalid parking section scalar"
             );
+            if let Some(bays)=&s.bays {
+                c.vec(bays)?;
+                for p in bays { c.poly(p)?; }
+            }
             c.vec(&s.polys)?;
             for p in &s.polys {
                 c.poly(p)?;
@@ -375,7 +391,13 @@ impl Receipt {
     /// is independent of whether that neighbor has a playable World yet.
     pub fn prepare_metadata(index: Arc<MapIndex>, tile: TileId, decoded_json: &[u8]) -> Result<Self> {
         preflight(decoded_json)?;
-        let inputs: Inputs = serde_json::from_slice(decoded_json)?;
+        let mut inputs: Inputs = serde_json::from_slice(decoded_json)?;
+        if inputs.sections.iter().flatten().any(|s|s.bays.is_some()) {
+            let lots=inputs.technical_lots.take().ok_or_else(||anyhow::anyhow!("surveyed parking needs technicalLots from layers.assemble"))?;
+            inputs.lots=Some(lots);
+            inputs.areas.parking=None;
+        }
+        ensure!(inputs.technical_lots.is_none(),"unexpected technical parking geometry");
         ensure!(TileId(inputs.i, inputs.j)==tile && index.contains_tile(tile), "parking metadata canonical tile");
         let bounds=index.tile_bounds(tile).ok_or_else(||anyhow::anyhow!("parking authenticated tile bounds"))?;
         ensure!(inputs.r#box.iter().zip(bounds).all(|(a,b)|a.is_finite()&&(*a-b).abs()<0.02), "parking map revision/bounds mismatch");

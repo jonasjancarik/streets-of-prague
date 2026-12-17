@@ -16,6 +16,7 @@ use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 /// lamp/wire posts and complete bus-stop exclusions. Missing is an error, never
 /// a flat/empty fallback. All pages remain owned throughout this cold call.
 pub trait Environment {
+    fn terrace(&self,_point:[f64;2])->bool{false}
     fn inside(&self, point: [f64; 2]) -> bool;
     fn solid(&mut self, point: [f64; 2]) -> Result<bool>;
     fn height(&mut self, point: [f64; 2]) -> Result<f64>;
@@ -441,7 +442,7 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
     let mut assigned = Vec::with_capacity(offers.slots.len());
     let mut free_count = 0;
     for slot in &offers.slots {
-        if !env.inside(slot.point) {
+        if !env.inside(slot.point) || !input.allows(slot.point) {
             assigned.push(usize::MAX - 1);
             continue;
         }
@@ -525,7 +526,7 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
     let pavement = pavement::prepare(own_edges, &mut draw, pavement_bytes)?;
     for p in pavement {
         let slot = p.slot;
-        if !geometry.env.inside(slot.point) {
+        if input.detailed_at(slot.point) || geometry.env.terrace(slot.point) || !geometry.env.inside(slot.point) {
             continue;
         }
         let chance = if p.only && !p.corner {
@@ -539,7 +540,7 @@ pub fn prepare(frame: Frame<'_, impl Environment>, available: usize) -> Result<P
             continue;
         }
         let kind = if sample(&mut draw)? < if p.only { 0.08 } else { 0.45 } {
-            Kind::Ordinary(FourWheelClass::Van)
+            Kind::Ordinary(if sample(&mut draw)? < 0.4 {FourWheelClass::Smallvan} else {FourWheelClass::Van})
         } else {
             random::kind(&mut draw)?
         };

@@ -93,6 +93,7 @@ struct Raw {
     bytes: Vec<u8>,
 }
 pub(crate) struct Work {
+    terraces:sop_world::terraces::Parking,
     pub key: Key,
     pub home: Home,
     index: Arc<MapIndex>,
@@ -111,6 +112,7 @@ pub(crate) struct Work {
     extra: [Option<TemporaryCpu>; 2],
 }
 pub(crate) struct Start {
+    pub terraces:sop_world::terraces::Parking,
     pub epoch: u32,
     pub serial: u64,
     pub home: Home,
@@ -198,6 +200,7 @@ impl Work {
             source,
             snapshot,
             night,
+            terraces,
             graph,
             cancel,
             permit,
@@ -230,6 +233,7 @@ impl Work {
             posts: snapshot.posts,
             post_stamp: snapshot.stamp,
             night,
+            terraces,
             graph,
             cancel,
             permit,
@@ -465,6 +469,7 @@ impl Work {
         let _constructor = crate::native_cpu_phase("parking_worker_constructor");
         let result = producer::prepare(
             producer::Frame {
+                terraces:&self.terraces,
                 home: &self.home,
                 index: &self.index,
                 neighbors: &neighbors,
@@ -779,7 +784,7 @@ mod worker_invoice_tests{
         eprintln!("actual parking fixture paid Snapshot={post_bytes}B; initial={initial}B; former underpayment={underpaid}B");
         let permit=Arc::new(cache.reserve_temporary_cpu(initial).unwrap());
         let home=Home::pin(&index,ticket,tile,home_bytes).unwrap();
-        let work=Work::new(Start{epoch:2,serial:852,home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit:permit.clone()}).unwrap();
+        let work=Work::new(Start{terraces:Default::default(),epoch:2,serial:852,home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit:permit.clone()}).unwrap();
         let key=work.key.clone();cohort.begin(&work,&index).unwrap();
         let lengths=tiles.map(|t|std::fs::metadata(files.0.join(format!("tiles/{}_{}.json",t.0,t.1))).unwrap().len()as usize);
         let required=Work::typed_credit(initial,lengths,None).unwrap();assert!(required>initial);
@@ -824,7 +829,7 @@ mod worker_invoice_tests{
             let home=Home::pin(&index,ticket,tile,home_bytes).unwrap();
             let snapshot=crate::native_parking_context::Snapshot{candidate_epoch:None,posts:Vec::new(),stamp:0};
             let permit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
-            let work=Work::new(Start{epoch:2,serial:cohort.next_serial().unwrap(),home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit}).unwrap();
+            let work=Work::new(Start{terraces:Default::default(),epoch:2,serial:cohort.next_serial().unwrap(),home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit}).unwrap();
             cohort.begin(&work,&index).unwrap();
             assert!(work.local());
             cohort.finish(work.run_local(),&index,&cache,Some(true),&graph).unwrap();

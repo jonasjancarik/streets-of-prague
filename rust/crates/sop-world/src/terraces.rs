@@ -11,6 +11,7 @@ const PER_PLACE: usize = 6;
 pub const CPU_BYTES: usize = MAX_FILE
     + 2 * MAX_PLACES * size_of::<(f64, f64, u8)>()
     + MAX_PLACES * size_of::<Place>()
+    + 2 * MAX_PLACES * size_of::<[f64;2]>() + 2 * size_of::<usize>()
     + size_of::<Terraces>()
     + MOST * 48;
 const PALETTE: [u32; 12] = [
@@ -104,9 +105,19 @@ impl Place {
     }
 }
 
+/// Parking consults surveyed sites year-round, independently of table visibility.
+#[derive(Clone, Default)]
+pub struct Parking(std::sync::Arc<[[f64;2]]>);
+impl Parking {
+    pub fn near(&self,[x,y]:[f64;2])->bool{
+        const D:f64=12.+2.9*2.;
+        self.0.iter().any(|[a,b]|(a-x).abs()<D && (b-y).abs()<D && crate::source_math::hypot2(a-x,b-y)<D)
+    }
+}
 #[derive(Default)]
 pub struct Terraces {
     places: Vec<Place>,
+    parking: Parking,
     wait: f64,
     reach: Option<f64>,
     tables: Vec<Table>,
@@ -143,11 +154,13 @@ impl Terraces {
         let mut tables = Vec::new();
         tables.try_reserve_exact(MOST)?;
         Ok(Self {
+            parking: Parking(places.iter().map(|p|[p.x,p.y]).collect()),
             places,
             tables,
             ..Self::default()
         })
     }
+    pub fn parking(&self)->Parking{self.parking.clone()}
     pub fn places(&self) -> usize {
         self.places.len()
     }

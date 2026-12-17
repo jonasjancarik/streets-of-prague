@@ -804,6 +804,13 @@ fn parking(
                 let p = [q[0] + q[2].sin() * off, q[1] - q[2].cos() * off];
                 let mut excluded =
                     p[0] < box_[0] || p[0] > box_[2] || p[1] < box_[1] || p[1] > box_[3];
+                for s in sections.iter().filter(|s|s.bays.is_some()) {
+                    for poly in &s.polys {
+                        b.take(poly.iter().map(Vec::len).sum())?;
+                        if in_polygon(poly,p[0],p[1]) {excluded=true;break;}
+                    }
+                    if excluded {break;}
+                }
                 for poly in mapped {
                     b.take(poly.iter().map(Vec::len).sum())?;
                     if in_polygon(poly, p[0], p[1]) {

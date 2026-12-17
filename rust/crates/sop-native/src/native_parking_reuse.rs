@@ -130,6 +130,7 @@ mod tests {
             )
             .unwrap();
             let mut work = Work::new(Start {
+                terraces:Default::default(),
                 epoch: 2,
                 serial: 901,
                 home,

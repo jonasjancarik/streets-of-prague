@@ -423,8 +423,18 @@ impl TileMetadata {
     pub(crate) fn decode_original(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
         let decoded=unpack(bytes)?;
         let mut t:Self=serde_json::from_slice(&decoded).context("invalid tile JSON")?;
-        #[derive(Deserialize)]struct SolidPresence{solid:Option<serde::de::IgnoredAny>}
-        t.source_solid_present=serde_json::from_slice::<SolidPresence>(&decoded)?.solid.is_some();
+        #[derive(Deserialize)]
+        struct Extras {
+            solid:Option<serde::de::IgnoredAny>,
+            #[serde(rename="technicalLots")]
+            technical_lots:Option<Vec<crate::parking_inputs::Lot>>,
+        }
+        let extras=serde_json::from_slice::<Extras>(&decoded)?;
+        t.source_solid_present=extras.solid.is_some();
+        if let Some(lots)=extras.technical_lots {
+            ensure!(t.sections.iter().any(|s|s.bays.is_some()),"unexpected technical parking geometry");
+            t.areas.insert("parking".into(),lots.into_iter().map(|l|l.rings).collect());
+        }
         ensure!(
             t.i == i && t.j == j,
             "tile coordinates disagree with requested {i}_{j}"

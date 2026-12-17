@@ -40,6 +40,7 @@ impl Fixture {
         let mut graph = DriveGraph::default();
         let batch=Arc::new(graph.add_batch(serde_json::from_str(r#"[{"id":"atlas-source","u":"u","v":"v","hw":"residential","width":8,"kerb":[6,6],"pts":[[0,0],[100,0]]}]"#).unwrap()).unwrap());
         let sections = vec![parking::Section {
+        bays: None,
             code: "P1-100".into(),
             category: "RES".into(),
             polys: vec![vec![vec![

@@ -45,6 +45,7 @@ pub struct Section {
     pub code: String,
     pub category: String,
     pub polys: Vec<Vec<Vec<Point2>>>,
+    pub bays: Option<Vec<Vec<Vec<Point2>>>>,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Flags {
@@ -378,13 +379,13 @@ fn inspect_inputs(
         b.bytes(
             section.code.capacity()
                 + section.category.capacity()
-                + section.polys.capacity() * size_of::<Vec<Vec<Point2>>>(),
+                + (section.polys.capacity()+section.bays.as_ref().map_or(0,Vec::capacity)) * size_of::<Vec<Vec<Point2>>>(),
         )?;
-        polys = polys.checked_add(section.polys.len()).ok_or(Error::Limit)?;
+        polys = polys.checked_add(section.polys.len()+section.bays.as_ref().map_or(0,Vec::len)).ok_or(Error::Limit)?;
         if polys > limits.polygons {
             return Err(Error::Limit.into());
         }
-        for poly in &section.polys {
+        for poly in section.polys.iter().chain(section.bays.iter().flatten()) {
             b.take(1)?;
             if poly.is_empty() {
                 return Err(Error::Invalid.into());

@@ -80,6 +80,7 @@ fn simple_batch(g: &mut DriveGraph, id: &str) -> Arc<sop_core::network::DriveBat
 }
 fn sections() -> Vec<Section> {
     vec![Section {
+        bays: None,
         code: "P1-100".into(),
         category: "RES".into(),
         polys: vec![vec![vec![
