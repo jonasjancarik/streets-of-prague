@@ -32,6 +32,7 @@ fn playing_is_admission_not_a_second_audio_clock() {
         strength: 0.5,
         footing: Some(Footing::Hard),
         shelter: Some(1.0),
+        third: false,
         reflections_ready: true,
     };
     assert!(matches!(
@@ -142,6 +143,7 @@ fn source_suspend_resume_and_mute_preserve_voices_returns_and_compressor() {
                         strength: 0.5,
                         footing: Some(Footing::Hard),
                         shelter: Some(1.0),
+                        third: false,
                         reflections_ready: events.reflections_ready(),
                     };
                     let stamp = EventStamp {

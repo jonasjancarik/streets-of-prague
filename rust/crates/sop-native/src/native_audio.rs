@@ -137,6 +137,7 @@ pub struct Events {
     tyre: sop_world::sound_surface::TyreLatch,
     gait: WalkingGait,
     gait_active: bool,
+    third: bool,
     contacts: u64,
     foot_calls: u64,
     feet: VecDeque<FootRecord>,
@@ -168,6 +169,7 @@ impl Default for Events {
             tyre: Default::default(),
             gait: WalkingGait::default(),
             gait_active: false,
+            third:false,
             contacts: 0,
             foot_calls: 0,
             feet: VecDeque::with_capacity(HISTORY),
@@ -218,8 +220,9 @@ impl Events {
             sound.begin_epoch(self.epoch());
         }
     }
-    pub fn begin_foot_view(&mut self, game: &Game, walking_eye: bool, arrested: bool) {
-        self.before_walk(walking_eye && !arrested && !game.boarding.active() && game.walker.down <= 0.);
+    pub fn begin_foot_view(&mut self, game: &Game, walking_view: bool, arrested: bool) {
+        self.third=game.view==sop_core::play::View::Third;
+        self.before_walk(walking_view && !arrested && !game.boarding.active() && game.walker.down <= 0.);
     }
     fn before_walk(&mut self, active: bool) {
         if !active && self.gait_active {
@@ -333,6 +336,7 @@ impl Events {
                 WorldFooting::Snow => Footing::Snow,
             }),
             shelter: self.shelter,
+            third:self.third,
             reflections_ready: sound
                 .as_ref()
                 .is_some_and(|s| s.footfall_reflections_ready()),

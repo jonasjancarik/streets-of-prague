@@ -4216,7 +4216,7 @@ impl App {
         }else{play_options};
         // A passenger's hidden Walker can travel a full route. Never feed
         // that distance into the first-person gait or the next landing.
-        self.audio_events.begin_foot_view(&self.game, self.walking_eye(), self.police.active());
+        self.audio_events.begin_foot_view(&self.game, self.walking_street_view(), self.police.active());
         let foot_before = [self.game.walker.x, self.game.walker.y];
         if let Some((motion, _)) = &self.city_motion {
             self.player_vehicle

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1016 Restore third-person footsteps and unload arriving services beyond the view (17 Dec 2026)
+
+The native street gait now runs in both on-foot views with the pinned dry and echo input scaling. First-person gain is 0.7 and third-person 0.35 of the previous recipe (-3.10 and -9.12 dB). The new offline oracle preserves the old trace separately. All 192 Source footfall cases matched those factors. The shared web caller keeps its first-person setting. StopWaiting now computes departing riders at arrival even just beyond the camera as in e0af0444. Revalidate RNG and door capacity at the view boundary.
+
 ## R1015 Integrate festive market geometry, seasonal collision and stove smoke (17 Dec 2026)
 
 Four sites and 37 counters now reach the streamed grid, shared Rapier static scene and lit wgpu colour and shadow passes. Offline Source constructors reproduce 752046 vertices across 279 ranges with separate ground anchors, snow cover, mapped timber, shingles, goods and needles, bulbs, glow and nine stove pipes. Generated bank comparison passed. The geometry uses Prague seeds. Remaining work includes the extra street tree strings on Wenceslas Square, terrain-following light pools, seed variation on other maps, and verifying upstream material fidelity, clock and physical contacts. No visual or gameplay approval.

@@ -1066,7 +1066,8 @@ impl State {
                 q.arrived = self.clock;
                 q.leaving = 0;
                 if let Some(a) = at {
-                    if a.off&&!offscreen(q.stop.point[0], q.stop.point[1]) {
+                    // Source unloads at arrival even just beyond the camera.
+                    if a.off {
                         let n = if a.end {
                             3. + r() * 6.
                         } else {

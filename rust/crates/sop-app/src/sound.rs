@@ -165,6 +165,7 @@ pub struct FootfallInput {
     pub strength: f64,
     pub footing: Option<Footing>,
     pub shelter: Option<f64>,
+    pub third: bool,
     pub reflections_ready: bool,
 }
 #[derive(Clone, Copy, Debug)]
@@ -233,11 +234,11 @@ impl FootfallPicker {
             } else {
                 0.94 + input.strength * 0.12
             }) + pitch * 0.05,
-            gain: if land {
+            gain: (if land {
                 0.38
             } else {
                 0.14 + 0.14 * input.strength
-            },
+            }) * if input.third { 0.35 } else { 0.7 },
             pan: None,
             lowpass: None,
             q_db: 0.7,
@@ -246,8 +247,8 @@ impl FootfallPicker {
 }
 
 /// Actual streetView.ts WalkingGait contact producer. Host advances it only for
-/// admitted source FPV on-foot movement, including while sound is off. Reset on
-/// leaving that view/context. TPV expansion is not part of this parity slice.
+/// admitted street-view on-foot movement, including while sound is off. Reset on
+/// leaving that view/context.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WalkingGait {
     pub phase: f64,

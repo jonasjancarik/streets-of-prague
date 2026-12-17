@@ -153,6 +153,7 @@ mod tests {
                             strength: 0.5,
                             footing: Some(Footing::Hard),
                             shelter: Some(1.0),
+                            third: false,
                             reflections_ready: true
                         },
                         || panic!("unqualified stereo must reject before RNG")
@@ -207,6 +208,7 @@ mod tests {
                                     strength: e["strength"].as_f64().unwrap(),
                                     footing: Some(footing),
                                     shelter: e["shelter"].as_f64(),
+                                    third: false,
                                     reflections_ready: events.reflections_ready()
                                 },
                                 || 0.5

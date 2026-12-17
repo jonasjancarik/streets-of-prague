@@ -191,7 +191,10 @@ impl App {
         self.desktop.release_keyboard();
     }
     pub(super) fn walking_eye(&self) -> bool {
-        self.game.view == View::Eye
+        self.game.view == View::Eye && self.walking_street_view()
+    }
+    pub(super) fn walking_street_view(&self) -> bool {
+        matches!(self.game.view, View::Eye | View::Third)
             && !self.game.driving
             && !self.player_air.active()
             && !self.surface_ride()

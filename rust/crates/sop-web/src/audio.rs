@@ -496,6 +496,7 @@ impl Audio {
             strength,
             footing: footing_shared,
             shelter: self.shelter,
+            third: false,
             reflections_ready: false,
         };
         let stamp = self.stamp()?;

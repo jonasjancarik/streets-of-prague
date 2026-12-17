@@ -4,7 +4,7 @@ use sop_app::sound::{
     WalkingGait,
 };
 fn fixture() -> Value {
-    serde_json::from_slice(include_bytes!("../../../tests/fixtures/sound.json")).unwrap()
+    serde_json::from_slice(include_bytes!("../../../tests/fixtures/sound-e0af0444.json")).unwrap()
 }
 fn n(v: &Value) -> f64 {
     v.as_f64().unwrap()
@@ -49,6 +49,7 @@ fn recorded_door_and_foot_recipes_match_actual_source_nodes() {
                 FootfallInput {
                     kind: serde_json::from_value::<Contact>(i["kind"].clone()).unwrap(),
                     strength: n(&i["strength"]),
+                    third: i["third"].as_bool().unwrap(),
                     footing: Some(serde_json::from_value::<Footing>(i["footing"].clone()).unwrap()),
                     shelter: Some(0.0),
                     reflections_ready: false,
@@ -126,6 +127,7 @@ fn unqualified_samples_footing_and_shelter_do_not_consume_audio_rng() {
     let input = FootfallInput {
         kind: Contact::Land,
         strength: 0.5,
+        third: false,
         footing: None,
         shelter: Some(0.0),
         reflections_ready: false,

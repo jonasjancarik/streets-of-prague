@@ -855,6 +855,7 @@ mod tests {
             strength: 0.5,
             footing: None,
             shelter: Some(0.0),
+            third: false,
             reflections_ready: false,
         };
         assert!(matches!(
@@ -877,6 +878,7 @@ mod tests {
                 FootfallInput {
                     footing: Some(sound::Footing::Hard),
                     shelter: Some(0.5),
+                    third: false,
                     reflections_ready: false,
                     ..input
                 },
