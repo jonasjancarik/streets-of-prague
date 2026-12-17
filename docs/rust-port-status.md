@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R981 Pin release lockfile bytes across Windows and Unix source checkouts (17 Dec 2026)
+
+Fresh checkouts now preserve the exact LF Cargo lock and street form report plus binary body banks. Both release planners verify the bounded lock bytes against the regular tracked Git blob before building so a filtered checkout cannot fail only after compilation when the source companion authenticates SHA-256. Added a CRLF fixture. Node syntax and diff checks passed and current lock bytes match Git. Release and packaging remain deferred.
+
 ## R980 Preserve transit controls and payment intent across held city frames (17 Dec 2026)
 
 Ordered frame input now carries fare type and current bus, tram, ferry or funicular identity, or a specific inspection decision. A retained purchase never becomes payment of a new fine. Stop keys, pointer strips, manual junction commands and driver doors or bell use their live actor and current choices. Bell release before completion still rings once without leaving a held horn. Added a quick tap, second press and epoch reset regression. Strict native checks and native test compilation passed. Verify decision expiry, wallet charges, accelerated stops and queue pressure with real controls.

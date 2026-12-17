@@ -57,6 +57,9 @@ passthrough is unchanged. Neither mode deploys, packages assets or runs the game
 Use a separately reviewed clean checkout; do not stage/reset the current working
 tree to manufacture a clean stamp. A full checkout is required: sparse,
 skip-worktree, assume-unchanged, submodule and tracked build-input links refuse.
+The release planner compares the lockfile bytes and mode with the tracked Git
+blob before compilation. A fresh checkout keeps `rust/Cargo.lock` at LF even
+with automatic CRLF conversion. The source companion checks its SHA-256 again.
 The sole instruction-metadata exception is the repository's exact `.claude/skills`
 Git mode120000/blob `2b7a412b8fa0fb7e985b0793321bd4e698f2b6cd`: its bytes
 `../.agents/skills` must name the real internal tracked instruction directory, with

@@ -58,3 +58,11 @@ rust/assets/countryside-archive-v1.json text eol=lf
 
 # Reviewed Ash/Vulkan notice fragments and fixed provenance retain exact bytes.
 rust/third_party/ash-vulkan/** -text
+
+# Native source companions authenticate the Git lock blob before compilation.
+rust/Cargo.lock text eol=lf
+# Generated Source body banks and their reproduction report.
+rust/assets/street-road-v1.bin.gz binary
+rust/assets/street-patrol-v1.bin.gz binary
+rust/assets/street-distant-v1.bin.gz binary
+rust/assets/street-forms-v1.json text eol=lf

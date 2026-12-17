@@ -116,6 +116,11 @@ export function cleanNativeReleaseSource(checkout,env=process.env){
   const describe=git('describe','--tags','--always');releaseCheck(token(describe),'actual Source game version');
   const epoch=git('show','-s','--format=%ct','HEAD');releaseCheck(/^[0-9]{1,10}$/.test(epoch)&&Number(epoch)<=0xffffffff,'actual commit timestamp');
   const lock=boundedFile(join(checkout,'rust/Cargo.lock'));
+  // Git status permits checkout filters such as LF -> CRLF. The source
+  // companion streams Git blobs and authenticates this exact input again.
+  const lockBlob=createHash('sha1').update('blob '+lock.length+'\0').update(lock).digest('hex');
+  releaseCheck(stage.includes('100644 '+lockBlob+' 0\trust/Cargo.lock'),
+    'rust/Cargo.lock checkout bytes or mode differ from Git, use a fresh checkout with LF');
   const toolchain=boundedFile(join(checkout,'rust/rust-toolchain.toml')).toString('utf8');
   const channel=toolchain.match(/^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$/m)?.[1];releaseCheck(channel,'exact pinned Rust channel');
   const workspace=boundedFile(join(checkout,'rust/Cargo.toml')).toString('utf8');

@@ -79,6 +79,13 @@ test('release source reads actual clean HEAD/lock/time and refuses dirty or hidd
   writeFileSync(join(f.root,'untracked.rs'),'// real untracked input');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/dirty or has untracked/);unlinkSync(join(f.root,'untracked.rs'));
   appendFileSync(join(f.root,'rust/Cargo.lock'),'\n# changed');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/dirty/);
 });
+test('release source rejects filtered lockfile bytes even when Git reports clean',()=>{
+  const f=releaseSourceFixture(), lock=join(f.root,'rust/Cargo.lock');
+  f.git('config','core.autocrlf','true');
+  writeFileSync(lock,readFileSync(lock,'utf8').replaceAll('\n','\r\n'));
+  assert.equal(f.git('status','--porcelain=v1'),'');
+  assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/Cargo.lock checkout bytes/);
+});
 test('release source refuses sparse checkout rather than calling omitted source clean',()=>{
   const f=releaseSourceFixture();f.git('config','core.sparseCheckout','true');assert.throws(()=>cleanNativeReleaseSource(f.root,{}),/sparse/);
 });
