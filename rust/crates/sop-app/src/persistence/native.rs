@@ -11,7 +11,7 @@ pub const MAX_STORED_BYTES: usize = 16 * 1024 * 1024;
 // An unsupported slot may be larger than any valid decoded game. Limit
 // synchronous recovery I/O independently from the decoder and JSON buffers.
 // Oversized sparse or runaway files must still fail before copying.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const MAX_OPAQUE_COPY: u64 = 64 * 1024 * 1024;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -114,13 +114,13 @@ fn publish_move(source: &Path, destination: &Path, mode: Publication) -> io::Res
 pub struct FileStorage {
     root: PathBuf,
     max_bytes: usize,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     recovery_limit: u64,
 }
 impl FileStorage {
     pub fn open(root: impl AsRef<Path>) -> io::Result<Self> {
         let store = Self::open_with_limit(root, MAX_STORED_BYTES)?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let store = Self { recovery_limit: MAX_OPAQUE_COPY, ..store };
         Ok(store)
     }
@@ -142,31 +142,51 @@ impl FileStorage {
         Ok(Self {
             root, max_bytes,
             // Explicit limits also constrain recovery for small stores.
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             recovery_limit: max_bytes.min(MAX_STORED_BYTES) as u64,
         })
     }
     pub fn root(&self) -> &Path {
         &self.root
     }
-    #[cfg(windows)]
-    fn recover_without_links(&self, source: &Path, recovery: &Path) -> io::Result<()> {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    // Check the opened handle as well as the directory entry. Never
+    // follow a replacement symlink or block the storage worker on a FIFO.
+    fn open_regular(source: &Path, _copying: bool) -> io::Result<File> {
+        #[cfg(windows)]
+        let file = {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+            };
+            let mut options = OpenOptions::new();
+            options.read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            if _copying {
+                options.share_mode(FILE_SHARE_READ);
+            }
+            let file = options.open(source)?;
+            if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            file
         };
-
-        // A filesystem without links can still preserve a bounded opaque file.
-        // Keep the source exclusively readable until the copy is durable.
-        let mut original = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(source)?;
-        let metadata = original.metadata()?;
-        if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let file = {
+            use rustix::fs::{Mode, OFlags, open};
+            let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+            File::from(open(source, flags, Mode::empty())?)
+        };
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let file = File::open(source)?;
+        if !file.metadata()?.is_file() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        Ok(file)
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn recover_without_links(&self, source: &Path, recovery: &Path) -> io::Result<()> {
+        let mut original = Self::open_regular(source, true)?;
+        let metadata = original.metadata()?;
         let len = metadata.len();
         if len > self.recovery_limit {
             return Err(io::ErrorKind::FileTooLarge.into());
@@ -178,6 +198,20 @@ impl FileStorage {
             }
             file.sync_all()
         })?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            // Unix open handles do not deny replacement. Reject a changed
+            // source or name before committing the opaque backup.
+            use std::os::unix::fs::MetadataExt;
+            let stamp = |m: &fs::Metadata| {
+                (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+            };
+            if stamp(&metadata) != stamp(&original.metadata()?)
+                || stamp(&metadata) != stamp(&fs::symlink_metadata(source)?)
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
         staged.insert(recovery)
     }
 
@@ -191,6 +225,13 @@ impl FileStorage {
                 e.raw_os_error().map(|n| n as u32),
                 Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
             ) {
+                return self.recover_without_links(source, recovery);
+            }
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Err(e) = &result {
+            use rustix::io::Errno;
+            if matches!(Errno::from_io_error(e), Some(Errno::OPNOTSUPP | Errno::NOSYS)) {
                 return self.recover_without_links(source, recovery);
             }
         }
@@ -465,7 +506,16 @@ impl Staged {
         for _ in 0..16 {
             let number = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("{prefix}-{}-{number}.tmp", std::process::id()));
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                // Copies, profile data and diagnostic exports can contain
+                // private player state. Publication keeps the staged mode.
+                options.mode(0o600);
+            }
+            match options.open(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         path,
@@ -504,7 +554,7 @@ impl Storage for FileStorage {
         if !Self::regular(&path)? {
             return Ok(None);
         }
-        let file = File::open(path)?;
+        let file = Self::open_regular(&path, false)?;
         if file.metadata()?.len() > self.max_bytes as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::FileTooLarge,
@@ -672,7 +722,7 @@ mod tests {
         fs::remove_dir(dir)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn opaque_recovery_does_not_expand_game_decode_limits() -> io::Result<()> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -700,7 +750,7 @@ mod tests {
         fs::remove_dir(dir)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn bounded_recovery_without_links_preserves_bytes_and_refuses_oversize() -> io::Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -719,6 +769,15 @@ mod tests {
         fs::write(&source, bytes)?;
         store.recover_without_links(&source, &backup)?;
         assert_eq!(fs::read(&backup)?, bytes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, symlink};
+            assert_eq!(fs::metadata(&backup)?.mode() & 0o077, 0);
+            let alias = dir.join("alias");
+            symlink(&source, &alias)?;
+            assert!(FileStorage::open_regular(&alias, true).is_err());
+            fs::remove_file(alias)?;
+        }
         fs::write(&source, b"new")?;
         assert_eq!(
             store

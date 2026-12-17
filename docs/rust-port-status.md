@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R974 Recover unsupported save slots on Unix volumes without hard links (17 Dec 2026)
+
+On Linux and macOS, unsupported hard links now permit the same bounded opaque backup as Windows. Verify the Unix source handle and path identity around the copy and retain exclusive publication. Fail closed on denied access, quota, oversized copy or missing exclusive publication. New Unix staging files use owner-only permissions. Windows and Wasm checks and native/app test compilation passed. Unix targets absent locally. Verify on real no-link and network volumes, collision, interruption and low storage.
+
 ## R973 Bind an optional project source companion to a verified native package (17 Dec 2026)
 
 Added the cross-platform source subcommand for clean matching revisions. It checks executable metadata, safe paths and disk headroom, streams pinned Git objects with mode and hash checks and emits a separate USTAR gzip and internal catalogue. Linked guides and CI metadata tests. Node syntax and two deterministic metadata tests passed, with a read-only HEAD inventory. No package or source archive created. Real writer, extraction, independent rebuild, external dependency provision, legal and device review remain open.
