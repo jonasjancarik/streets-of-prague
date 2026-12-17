@@ -212,6 +212,63 @@ struct Rail {
     look: f64,
 }
 
+#[derive(Clone, Copy)]
+struct Path {
+    a: Point,
+    b: Point,
+    gap: f64,
+}
+fn near([x, y]: Point, [ax, ay]: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - ax, b[1] - ay);
+    let len2 = dx * dx + dy * dy;
+    let u = if len2 == 0. {
+        0.
+    } else {
+        (((x - ax) * dx + (y - ay) * dy) / len2).clamp(0., 1.)
+    };
+    hypot2(ax + dx * u - x, ay + dy * u - y)
+}
+fn approaches(
+    tile: &TileMetadata,
+    available: usize,
+    spend: &mut impl FnMut(usize) -> Result<()>,
+) -> Result<Vec<Path>> {
+    let n = tile
+        .walk
+        .iter()
+        .map(|e| e.pts.len().saturating_sub(1))
+        .sum::<usize>();
+    ensure!(
+        n <= available / size_of::<Path>(),
+        "railing walk approach phase"
+    );
+    let mut list = Vec::new();
+    list.try_reserve_exact(n)?;
+    ensure!(
+        list.capacity() <= available / size_of::<Path>(),
+        "railing walk capacity"
+    );
+    let mut on_zebra = |p: Point| -> Result<bool> {
+        for crossing in &tile.crossings {
+            spend(crossing.len() + 1)?;
+            if crossing.windows(2).any(|s| near(p, s[0], s[1]) < 1.) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    for edge in &tile.walk {
+        let gap = 1_f64.max(edge.width.unwrap_or_default() / 2.);
+        for s in edge.pts.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            if !on_zebra(a)? || !on_zebra(b)? {
+                list.push(Path { a, b, gap });
+            }
+        }
+    }
+    Ok(list)
+}
+
 pub(crate) fn crossings(
     index: &MapIndex,
     tile: &mut TileMetadata,
@@ -266,15 +323,22 @@ pub(crate) fn crossings(
         ensure!(work <= 100_000_000, "crossing rail work bound");
         Ok(())
     };
-    let blocks = ground_footprints::prepare_polygons(polygons, remaining, &mut spend)?;
+    let paths = approaches(tile, remaining, &mut spend)?;
+    let blocks = ground_footprints::prepare_polygons(
+        polygons,
+        remaining - paths.capacity() * size_of::<Path>(),
+        &mut spend,
+    )?;
     let rails = place(
         &Core::new(index)?,
         tile.r#box,
         &out.ends,
+        &paths,
         &blocks,
         &mut spend,
     )?;
     drop(blocks);
+    drop(paths);
     drop(out);
     drop(inputs);
     if rails.is_empty() {
@@ -317,6 +381,7 @@ fn place(
     core: &Core,
     [x0, y0, x1, y1]: [f64; 4],
     ends: &[zebra::End<'_>],
+    paths: &[Path],
     blocks: &[Block<'_>],
     mut spend: impl FnMut(usize) -> Result<()>,
 ) -> Result<Vec<Rail>> {
@@ -359,7 +424,17 @@ fn place(
             {
                 return Ok(false);
             }
-            spend(ends.len())?;
+            spend(ends.len() + paths.len())?;
+            if paths.iter().any(|path| {
+                let [rx, ry] = end.along;
+                let dx = path.b[0] - path.a[0];
+                let dy = path.b[1] - path.a[1];
+                let len = hypot2(dx, dy);
+                ((dx * rx + dy * ry) / if len == 0. { 1. } else { len }).abs() < 0.7
+                    && near([x, y], path.a, path.b) <= path.gap
+            }) {
+                return Ok(false);
+            }
             Ok(ends
                 .iter()
                 .enumerate()
@@ -405,11 +480,22 @@ mod tests {
             end([x, 0.], "primary_link"),
             end([x + 4., 0.], "residential"),
         ];
-        let rails = place(&core, [-30., -30., 30., 30.], &ends, &[], |_| Ok(()))?;
+        let rails = place(&core, [-30., -30., 30., 30.], &ends, &[], &[], |_| Ok(()))?;
         assert_eq!(rails.len(), 1);
         assert_eq!(rails[0].pts[0], [x - 2.1, 0.45]);
         assert!(rails[0].pts[1][0] < x - 8.8);
         assert_eq!(rails[0].look, 1.);
+        let path = Path {
+            a: [x - 3., -1.],
+            b: [x - 3., 2.],
+            gap: 1.,
+        };
+        assert!(
+            place(&core, [-30., -30., 30., 30.], &ends, &[path], &[], |_| Ok(
+                ()
+            ))?
+            .is_empty()
+        );
         Ok(())
     }
     #[test]

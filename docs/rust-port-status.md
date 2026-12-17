@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1054 Keep pedestrian, railway and deck crossings clear of conflicting guards (17 Dec 2026)
+
+Apply the surveyed crossing angle and path width before publishing zebra rails. Trim railway crossers at tunnel mouths and orient parapets with the high side on the left. Apply low deck clearance before parapet emission. Use Source separateWalls against portal axes and overlapping dry coping before collision rasterization and R1 collection. Added a path approach regression.
+
 ## R1053 Texture retaining walls and quays with the upstream wall maps (17 Dec 2026)
 
 Bake the canvas extension from the original sandstone, preserving the Charles bridge texture. Bind both authored mip chains and filtering updates on the land pass. Retain the bottom edge through indexed vertex packing and extend the depth skirt only outside tunnel pages. Account for map preparation, recovery and resident textures.

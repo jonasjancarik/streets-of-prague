@@ -11,6 +11,7 @@ fn point(p: [f64; 2], h: f64) -> [f32; 3] {
 }
 pub(crate) mod physics;
 mod tunnels;
+mod wall_separation;
 pub mod paved;
 mod tram_source;
 #[cfg(test)]
@@ -153,7 +154,7 @@ pub struct World {
     // Source worker grid before panel contacts and model substitution.
     // Only tiles where the two masks may differ need a separate bitset.
     placement: Vec<u64>,
-    crossing_rail_bytes: usize,
+    wall_and_rail_bytes: usize,
     fence_only:Vec<u64>,
     isolated:crate::tile_grid::reach::Islands,
     base_grid_digest:[u8;32],
@@ -517,7 +518,7 @@ impl World {
             standing_request:Default::default(),standing:None,standing_error:None,land_use_request:surfaces.land_use_request,mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
             placement: Vec::new(),
-            crossing_rail_bytes: 0,
+            wall_and_rail_bytes: 0,
             fence_only:Vec::new(),
             isolated:Default::default(),
             base_grid_digest:[0;32],
@@ -763,6 +764,18 @@ impl World {
             }
         }
         let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
+        if stroke_walls && world.tiles.len()==1 && !world.tiles[0].metadata.walls.is_empty(){
+            let scope=stage_scope!([
+                crate::pavement_laying::mesh_bytes(&paved_areas),
+                render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
+                captured_ground.as_ref().map_or(0, |g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())
+            ]);
+            let available=scope.limit.checked_sub(scope.held()?).context("shared wall worker credit")?;
+            if let Some((walls,bytes))=world.separated_walls(available,source_cancel)?{
+                world.tiles[0].metadata.walls=walls;
+                world.wall_and_rail_bytes=bytes;
+            }
+        }
         if stroke_walls && world.tiles.len() == 1 && surfaces.section_fences {
             let scope = stage_scope!([
                 crate::pavement_laying::mesh_bytes(&paved_areas),
@@ -774,7 +787,7 @@ impl World {
             let available = scope.limit.checked_sub(scope.held()?).context("surveyed railing worker credit")?;
             crate::mapped_fences::places::classify(&world.index, &mut world.tiles[0].metadata.fences,
                 available, &|| source_cancel.is_some_and(|f| f()))?;
-            world.crossing_rail_bytes = crate::mapped_fences::places::crossings(
+            world.wall_and_rail_bytes += crate::mapped_fences::places::crossings(
                 &world.index, &mut world.tiles[0].metadata, marking_sources.as_deref(),
                 available, &|| source_cancel.is_some_and(|f| f()))?;
         }
@@ -1809,7 +1822,7 @@ impl World {
             };
             let bounds = metadata.r#box;
             let raw = |x, y, side| self.base_ground_on(x, y, side);
-            let edges = crate::steps::landing_edges(
+            let mut edges = crate::steps::landing_edges(
                 &sides,
                 |x, y, s| raw(x, y, Some(s)),
                 bounds,
@@ -1836,6 +1849,22 @@ impl World {
                 |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy),
                 &mut source,
             )?;
+            // tileWorker.underDecks applies to the parapet geometry. The
+            // original step remains in the stamping stream below.
+            let mut deck_work=0usize;
+            for e in edges.iter_mut().filter(|e|e.parapet){
+                let x=(e.a[0]+e.b[0])/2.;
+                let y=(e.a[1]+e.b[1])/2.;
+                let top=e.ha.max(e.hb);
+                for (s,l) in metadata.structures.iter().zip(&self.levels).filter(|(s,_)|s.level>0){
+                    deck_work=deck_work.checked_add(1+s.polys.iter().flatten().map(Vec::len).sum::<usize>()).context("parapet coverage work")?;
+                    ensure!(deck_work<=134_217_728,"parapet coverage bound");
+                    if !s.polys.iter().any(|poly|in_polygon(poly,x,y)){continue;}
+                    let h=self.unmasked_level_height(l,s,x,y);
+                    if h>top-0.3&&h-top<2.5{e.parapet=false;break;}
+                }
+            }
+            if let Some(c)=capture.as_deref_mut(){c.cold_source_work(deck_work)?;}
             let parapets = crate::steps::parapets_with_source(&edges, &mut |t| {
                 if let Some(c)=capture.as_deref_mut(){
                     let mut work=0;
@@ -2299,7 +2328,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
-            self.crossing_rail_bytes, self.cells.capacity(),self.placement.capacity()*size_of::<u64>(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
+            self.wall_and_rail_bytes, self.cells.capacity(),self.placement.capacity()*size_of::<u64>(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
             self.passages.retained_bytes(),
             self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
             self.standing_error.as_ref().map_or(0,String::capacity),

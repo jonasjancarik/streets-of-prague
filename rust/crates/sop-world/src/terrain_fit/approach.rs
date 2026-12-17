@@ -185,6 +185,9 @@ pub(super) struct Approaches {
     ramps: Vec<Axis>,
 }
 impl Approaches {
+    pub(super) fn portal_axes(&self)->impl ExactSizeIterator<Item=[f64;6]>+'_{
+        self.portals.iter().map(|p|[p.x,p.y,p.dx,p.dy,p.half,p.depth])
+    }
     pub(super) fn formation(&self)->bool{self.boxes.iter().any(|b|b.level==0)}
     pub(super) fn lift(&self,level:i32,x:f64,y:f64)->f64{
         let d=|a,b|crate::source_math::hypot2(x-a,y-b);

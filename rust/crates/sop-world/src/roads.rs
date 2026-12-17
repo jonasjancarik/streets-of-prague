@@ -398,5 +398,16 @@ pub fn crossers(tile: &Tile) -> Vec<Crosser> {
             }
         }
     }
+    // Only surface and deck tracks open the parapet. Shorten the approach
+    // where it meets a tunnel, keeping the guard above the mouth.
+    let tracks=t.bridge_tracks.as_deref().unwrap_or_default();
+    let mouths=tracks.iter().filter(|r|r.level<0&&r.pts.len()>1)
+        .flat_map(|r|[r.pts[0],r.pts[r.pts.len()-1]]).collect::<Vec<_>>();
+    for track in t.rails.iter().flatten().filter(|r|r.kind=="rail").map(|r|&r.pts)
+        .chain(tracks.iter().filter(|r|r.level>=0).map(|r|&r.pts)).filter(|p|p.len()>1){
+        for pts in shorten_into(track,&mouths,4.){
+            out.push(Crosser{pts,half:Some(2.2),hw:"rail".into()});
+        }
+    }
     out
 }

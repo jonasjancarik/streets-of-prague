@@ -340,11 +340,16 @@ pub(crate) fn parapets_with_source(
         if !e.parapet || e.railing {
             continue;
         }
-        let a = e.a;
-        let b = e.b;
+        // Trace with high ground to the left on both ring orientations.
+        let flip = (e.b[0] - e.a[0]) * e.ny < (e.b[1] - e.a[1]) * e.nx;
+        let (a, b, ha, hb, first, last) = if flip {
+            (e.b, e.a, e.hb, e.ha, e.last, e.first)
+        } else {
+            (e.a, e.b, e.ha, e.hb, e.first, e.last)
+        };
         let ai = [a[0] + e.nx * 0.4, a[1] + e.ny * 0.4];
         let bi = [b[0] + e.nx * 0.4, b[1] + e.ny * 0.4];
-        let (a0, a1, b0, b1) = (e.ha - 0.1, e.ha + 0.9, e.hb - 0.1, e.hb + 0.9);
+        let (a0, a1, b0, b1) = (ha - 0.1, ha + 0.9, hb - 0.1, hb + 0.9);
         let p = |p: [f64; 2], h| [p[0], p[1], h];
         quad(
             &mut mesh,
@@ -371,7 +376,7 @@ pub(crate) fn parapets_with_source(
         let len = if len == 0. { 1. } else { len };
         let tx = (b[0] - a[0]) / len;
         let ty = (b[1] - a[1]) / len;
-        if e.first {
+        if first {
             quad(
                 &mut mesh,
                 [p(ai, a0), p(a, a0), p(a, a1), p(ai, a1)],
@@ -380,7 +385,7 @@ pub(crate) fn parapets_with_source(
                 emit,
             )?;
         }
-        if e.last {
+        if last {
             quad(
                 &mut mesh,
                 [p(b, b0), p(bi, b0), p(bi, b1), p(b, b1)],
@@ -552,7 +557,9 @@ fn wall_quad(
         v.uv = uv[i].map(|x| x as f32);
         // U is nonnegative. Preserve the bottom edge through indexed chunk
         // packing for the additional depth skirt on pages without a tunnel.
-        if i<2{v.uv[0]=-1.-v.uv[0];}
+        if i < 2 {
+            v.uv[0] = -1. - v.uv[0];
+        }
     }
     Ok(())
 }
