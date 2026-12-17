@@ -79,19 +79,25 @@ pub(crate) struct Scoped<'a> {
     _credit: Credit<'a>,
     scratch: Scratch<'a>,
 }
-struct RangeSource {
+struct RangeSource<'a> {
+    opening: Option<&'a crate::assets::retry::Attempts>,
     source: Assets,
     name: String,
     expected_bytes: u64,
     cancel: Arc<AtomicBool>,
 }
-impl archive::Source for RangeSource {
+impl archive::Source for RangeSource<'_> {
     async fn range(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
         ensure!(
             !self.cancel.load(Ordering::Acquire),
             "country archive cancelled"
         );
-        let r = self.source.read_range(&self.name, offset, length).await?;
+        // Once open the enclosing tile ticket owns transfer retries.
+        let request = || self.source.read_range(&self.name, offset, length);
+        let r = match self.opening {
+            Some(attempts) => attempts.read(request).await?,
+            None => request().await?,
+        };
         ensure!(
             r.total == self.expected_bytes,
             "actual country archive length changed"
@@ -127,6 +133,7 @@ impl archive::Source for Source {
             return Ok(read.bytes);
         }
         RangeSource {
+            opening: None,
             source: self.owner.archive.clone(),
             name: self.owner.name.clone(),
             expected_bytes: self.owner.extent.recipe().archive.bytes,
@@ -322,6 +329,7 @@ impl Assets {
             "country transport metadata path bound"
         );
         let base = Assets::new(base)?;
+        let attempts = crate::assets::retry::Attempts::default();
         let raw = if let Some([lat, lon]) = anywhere {
             ensure!(
                 lat.is_finite()
@@ -332,14 +340,15 @@ impl Assets {
             );
             anywhere_bytes([lon - 0.0005, lat - 0.0005, lon + 0.0005, lat + 0.0005])?
         } else {
-            base.read_bounded("index.json", 8 * 1024 * 1024).await?
+            attempts.read(|| base.read_bounded("index.json", 8 * 1024 * 1024)).await?
         };
         let index = MapIndex::decode(&raw)?;
         let (archive,name,opened) = if archive_path==protomaps::SELECTOR {
-            protomaps::open().await?
+            protomaps::open(&attempts).await?
         } else {
             let (archive,name) = location(archive_path)?;
             let reader = archive::Reader::open(RangeSource {
+                opening: Some(&attempts),
                 source: archive.clone(), name: name.clone(),
                 expected_bytes: archive::Identity::embedded()?.bytes,
                 cancel: Arc::new(AtomicBool::new(false)),

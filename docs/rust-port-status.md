@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R953 Preserve archive identity through interrupted countryside startup (17 Dec 2026)
+
+Prepared catalogues, regional archives and daily Protomaps opens share one bounded retry budget for the original reads. Temporary server failures and truncated range bodies retain typed errors. Retries reuse the selected object, validators, exact intervals and producer checks. A failed opening still refuses admission. The transfer policy lives with assets so standalone native consumers compile. Strict native and test compilation passed including a 503 recovery case. No network run.
+
 ## R952 Recover transient auxiliary tile reads before conversion to diagnostics (17 Dec 2026)
 
 Each cold tile, R1 upgrade and fine-wire job now shares two bounded retry delays across the original input reads, before shell, passage, relief, sign or facade errors can become feature-local diagnostics. Absent resources and invalid geometry receive no extra attempts. Wire components charge successful bytes once and recheck cancellation. Exhaustion retains the existing host hold or diagnostic. Strict native and test compilation passed. Interrupted transfers remain unverified.

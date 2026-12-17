@@ -14,6 +14,11 @@ impl Assets {
         let mut request=client.get(url).header(reqwest::header::RANGE,format!("bytes={offset}-{}",end-1)).header(reqwest::header::ACCEPT_ENCODING,"identity");
         if let Some(tag)=expected {request=request.header(reqwest::header::IF_MATCH,tag);}
         let mut response=request.send().await?;
+        // A temporary gateway failure isn't a different archive. Classify
+        // it before inspecting entity headers, retaining the pinned If-Match.
+        if response.status().is_server_error() || response.status() == reqwest::StatusCode::REQUEST_TIMEOUT {
+            response.error_for_status_ref()?;
+        }
         ensure!(response.headers().get(reqwest::header::CONTENT_ENCODING)
             .is_none_or(|v|v.as_bytes().eq_ignore_ascii_case(b"identity")), "archive range encoding");
         let tag=response.headers().get(reqwest::header::ETAG)
@@ -28,7 +33,10 @@ impl Assets {
         ensure!(start.parse::<u64>()?==offset&&last.parse::<u64>()?==end-1&&end<=total,"archive server returned a different range");
         ensure!(response.content_length().is_none_or(|n|n==length as u64),"archive range Content-Length differs");
         let mut bytes=Vec::with_capacity(length);while let Some(chunk)=response.chunk().await?{ensure!(bytes.len()+chunk.len()<=length,"archive range response exceeds exact bound");bytes.extend_from_slice(&chunk);}
-        ensure!(bytes.len()==length,"short HTTP archive range");Ok((RangeRead{bytes,total},tag))
+        if bytes.len() != length {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "short HTTP archive range").into());
+        }
+        Ok((RangeRead{bytes,total},tag))
     }
     pub async fn read_range(&self,path:&str,offset:u64,length:usize)->Result<RangeRead>{
         validate_path(path)?;ensure!((1..=RANGE_BYTES).contains(&length),"archive range read bound");
@@ -49,24 +57,25 @@ impl Assets {
     pub async fn with_country(base:&str,cache:&str,archive:&str)->Result<Self>{
         ensure!(base.len()<=4096&&cache.len()<=4096&&archive.len()<=4096,"country transport path bound");
         let base=Self::new(base)?;let prepared=Self::new(cache)?;
-        let raw_index=base.read_bounded("index.json",8*1024*1024).await?;
+        let attempts = crate::assets::retry::Attempts::default();
+        let raw_index=attempts.read(|| base.read_bounded("index.json",8*1024*1024)).await?;
         let index=sop_world::MapIndex::decode(&raw_index)?;
-        let encoded=prepared.read_bounded("manifest.json",MANIFEST_BYTES).await?;
+        let encoded=attempts.read(|| prepared.read_bounded("manifest.json",MANIFEST_BYTES)).await?;
         let extent=Arc::new(Extent::prepare(&encoded,&raw_index,&index)?);
         let next=extent.recipe().inputs.iter().chain(&extent.recipe().elevation).map(|f|f.bytes).max().unwrap_or(0);
         ensure!(sop_world::streaming::checked_bytes([raw_index.capacity(),encoded.capacity(),index.retained_bytes()?,extent.retained_bytes()?,next.checked_mul(2).context("country dependency growth")?,2*RANGE_BYTES])?<=sop_world::countryside::PREPARATION_BYTES,"country actual cold owner/next IO overlap");
         drop(raw_index);drop(encoded);drop(index);
         // Validate every actual producer dependency before exposing the adapter.
-        for input in &extent.recipe().inputs{let bytes=base.read_bounded(&input.path,input.bytes).await?;input.check(&bytes)?;}
-        for input in &extent.recipe().elevation{let bytes=prepared.read_bounded(&input.path,input.bytes).await?;input.check(&bytes)?;}
+        for input in &extent.recipe().inputs{let bytes=attempts.read(|| base.read_bounded(&input.path,input.bytes)).await?;input.check(&bytes)?;}
+        for input in &extent.recipe().elevation{let bytes=attempts.read(|| prepared.read_bounded(&input.path,input.bytes)).await?;input.check(&bytes)?;}
         let (archive_source,name)=if archive.starts_with("http://")||archive.starts_with("https://"){
             let url=reqwest::Url::parse(archive)?;ensure!(url.query().is_none()&&url.fragment().is_none(),"archive URL query/fragment");
             let split=archive.rfind('/').context("archive URL path")?;(Self::new(&archive[..split])?,archive[split+1..].to_owned())
         }else{let p=std::path::Path::new(archive);(Self::new(p.parent().context("archive parent")?.to_str().context("archive parent UTF8")?)?,p.file_name().context("archive filename")?.to_str().context("archive filename UTF8")?.to_owned())};
-        let header=archive_source.read_range(&name,0,127).await?;
+        let header=attempts.read(|| archive_source.read_range(&name,0,127)).await?;
         ensure!(header.total==extent.recipe().archive.bytes&&header.bytes.starts_with(b"PMTiles\x03")&&header.bytes[97]==2&&header.bytes[98]==2&&header.bytes[99]==1,"actual Source PMTiles v3/gzip/MVT identity differs");
         for range in &extent.recipe().archive.ranges{
-            let actual=archive_source.read_range(&name,range.offset,range.length).await?;
+            let actual=attempts.read(|| archive_source.read_range(&name,range.offset,range.length)).await?;
             ensure!(actual.total==extent.recipe().archive.bytes&&hex(sop_world::asset_hash::sha256(&actual.bytes))==range.sha256,"actual archive dependency differs");
         }
         Ok(Self::Country(Box::new(Country{base,prepared,extent})))
@@ -123,11 +132,12 @@ mod tests {
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let source=Assets::new(&format!("http://{}/",listener.local_addr()?))?;
         let server=tokio::spawn(async move{
-            for response in ["HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-6/10\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc","HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc","HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-7/10\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc"]{
+            for response in ["HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n","HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-6/10\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc","HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc","HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-7/10\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc"]{
                 let(mut socket,_)=listener.accept().await.unwrap();let mut request=[0;4096];let n=socket.read(&mut request).await.unwrap();let request=String::from_utf8_lossy(&request[..n]).to_ascii_lowercase();assert!(request.contains("range: bytes=4-6\r\n"));assert!(request.contains("accept-encoding: identity\r\n"));socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
-        let actual=source.read_range("country.pmtiles",4,3).await?;assert_eq!(actual.bytes,b"abc");assert_eq!(actual.total,10);
+        let attempts=crate::assets::retry::Attempts::default();
+        let actual=attempts.read(|| source.read_range("country.pmtiles",4,3)).await?;assert_eq!(actual.bytes,b"abc");assert_eq!(actual.total,10);
         assert!(source.read_range("country.pmtiles",4,3).await.is_err());assert!(source.read_range("country.pmtiles",4,3).await.is_err());server.await?;Ok(())
     }
     #[tokio::test]

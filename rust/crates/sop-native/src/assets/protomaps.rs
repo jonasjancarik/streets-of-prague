@@ -58,13 +58,14 @@ pub(super) async fn range(assets:&Assets, key:&str, offset:u64, len:usize, tag:O
     Ok((read,actual.context("daily range requires strong ETag")?))
 }
 
-pub(super) async fn open() -> Result<(Assets, String, archive::Opened)> {
-    let key = latest(&origin(CATALOGUE)?.read_bounded("builds.json",512*1024).await?)?;
+pub(super) async fn open(attempts: &crate::assets::retry::Attempts) -> Result<(Assets, String, archive::Opened)> {
+    let catalogue = origin(CATALOGUE)?;
+    let key = latest(&attempts.read(|| catalogue.read_bounded("builds.json",512*1024)).await?)?;
     let (assets, name) = rebind(&key)?;
-    let (first,tag) = range(&assets,&key,0,127,None).await?;
+    let (first,tag) = attempts.read(|| range(&assets,&key,0,127,None)).await?;
     let header = archive::Header::decode(&first.bytes,first.total)?;
-    let (metadata,_) = range(&assets,&key,header.metadata[0],header.metadata[1] as usize,Some(&tag)).await?;
-    let (root,_) = range(&assets,&key,header.root[0],header.root[1] as usize,Some(&tag)).await?;
+    let (metadata,_) = attempts.read(|| range(&assets,&key,header.metadata[0],header.metadata[1] as usize,Some(&tag))).await?;
+    let (root,_) = attempts.read(|| range(&assets,&key,header.root[0],header.root[1] as usize,Some(&tag))).await?;
     ensure!(first.total==metadata.total && first.total==root.total,"daily archive length changed");
     let opened = archive::Daily::open(&key,&tag,first.total,&first.bytes,&metadata.bytes,&root.bytes)?;
     Ok((assets,name,opened))
