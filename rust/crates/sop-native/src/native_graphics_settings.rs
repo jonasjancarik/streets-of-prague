@@ -248,7 +248,7 @@ impl App {
         if current.choice != sop_app::persistence::graphics::Choice::Custom
             && (current.custom().is_some() || current.choice == sop_app::persistence::graphics::Choice::Auto)
             && !matches!(edit, Edit::Water(_) | Edit::Reflections(_) | Edit::StreamingMemory(_)
-                | Edit::View(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_)
+                | Edit::View(_) | Edit::Statistics(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_)
                 | Edit::Minimap(_) | Edit::Tunnels(_))
             && self.manual_quality_available()
         {
@@ -308,7 +308,7 @@ impl App {
                 Some(self.audio_preferences.set_water(on))
             }
             Edit::Look(on)=>self.graphics_look(on),
-            Edit::ManualQuality(_) | Edit::View(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
+            Edit::ManualQuality(_) | Edit::View(_) | Edit::Statistics(_) | Edit::TouchDrive(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
         }
     }
     /// Source setCustom: Custom is chosen (from the level drawn, or the

@@ -51,6 +51,7 @@ pub struct Status {
     pub pubs: f64,
 }
 pub struct State {
+    job_events:[u32;2],
     had_done_keys: bool,
     scope: Scope,
     sequence: u64,
@@ -83,6 +84,7 @@ impl State {
         Self {
             scope,
             sequence: 0,
+            job_events:[0;2],
             had_done_keys: seed.has_done_keys(),
             progress: seed.progress(),
             standing: seed.standing(),
@@ -207,11 +209,14 @@ impl State {
         }
         Ok(Rebind(self))
     }
+    // Drain on the presentation thread. Imported progress and duplicate
+    // receipts must never count as jobs just played in this session.
+    pub(crate) fn take_job_events(&mut self)->[u32;2]{std::mem::take(&mut self.job_events)}
     pub fn observe(&mut self, receipt: &Receipt<'_>) -> Result<Observed, Error> {
         if !self.scope.same(receipt.scope()) {
             return Err(Error::Foreign);
         }
-        self.observe_work(
+        let observed=self.observe_work(
             receipt.sequence(),
             receipt.progress(),
             Some(receipt.courier_done()),
@@ -223,7 +228,20 @@ impl State {
             Some(receipt.fire_done()),
             Some(receipt.tram_done()),
             receipt.core_events(),
-        )
+        )?;
+        if observed==Observed::Applied {
+            for event in receipt.core_events(){
+                let slot=match event {
+                    Event::Failed(_)|Event::GaveUp=>1,
+                    Event::Done{..}|Event::CourierDone{..}|Event::AmbulanceDone{..}|
+                    Event::FireDone{..}|Event::TourDone{..}|Event::FetchDone{..}|
+                    Event::WreckDone{..}|Event::GetawayDone{..}|Event::TramDone{..}=>0,
+                    _=>continue,
+                };
+                self.job_events[slot]=self.job_events[slot].saturating_add(1);
+            }
+        }
+        Ok(observed)
     }
     #[cfg(test)]
     fn observe_events<'a, K: 'a>(

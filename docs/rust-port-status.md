@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R908 Connect optional anonymous session totals to native settings and lifecycle (17 Dec 2026)
+
+Native builds configured with VITE_TELEMETRY_URL expose an explicit opt-in profile preference outside --go. A bounded worker sends start and aggregate play, view, job and manual save totals to the HTTPS service on lifecycle boundaries. Disabling clears pending work. Native defaults off. Shared panel row indexing covers touch changes. Other Source event producers remain partial. Service delivery, shutdown timing and privacy review remain open. No live reports or qualification.
+
 ## R907 Order water, flat bridge shadows, rail beds and paint on published pages (17 Dec 2026)
 
 Water and shoreline now precede roads. Trambed and parking lines follow wear, then legacy flat bridges, station, rails, funicular, lane and arrow paint, zebras, covers, stairs, kerbs and wall shade. Flat bridges alone reuse finished GPU geometry at Source offset and opacity for their shadow. One-time stable phase links are charged in Page and GpuChunk and rebuilt on replacement, leaving immutable upload ordinals intact. Strict native and wasm, affected test compilation and the actual WGSL test passed. Recheck draw order, occlusion, page replacement, underground cuts and earlier ground evidence.

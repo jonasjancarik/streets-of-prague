@@ -637,7 +637,7 @@ impl<S: Storage> Settings<S> {
                 if self.glow_ready { self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:Some(on),ao:None})); }
                 Applied::default()
             }
-            Action::Edit(Edit::CrashSlowMo(_) | Edit::TouchDrive(_))=>Applied::default(),
+            Action::Edit(Edit::Statistics(_) | Edit::CrashSlowMo(_) | Edit::TouchDrive(_))=>Applied::default(),
             Action::Edit(Edit::MotionBlur(on))=>{if self.motion_ready{self.edit(PreferenceEdit::MotionBlur(on));}Applied::default()}
             Action::Edit(Edit::Ambient(level))=>{
                 self.ambient_refused=false;

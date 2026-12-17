@@ -65,6 +65,7 @@ pub enum Row {
     CarHandling,
     CrashSlowMo,
     TouchDrive,
+    Statistics,
     // Graphics page, Source Display order.
     /// Source 'Graphics' (Auto/Ultra/.../Custom).
     Quality,
@@ -92,6 +93,17 @@ const TOUCH_ORDER: [Row; 8] = {
     let mut rows = [Row::TouchDrive; 8];
     let mut i = 0;
     while i < ORDER.len() { rows[i] = ORDER[i]; i += 1; }
+    rows
+};
+const STATS_ORDER:[Row;8]={
+    let mut rows=TOUCH_ORDER;
+    rows[7]=Row::Statistics;
+    rows
+};
+const TOUCH_STATS_ORDER:[Row;9]={
+    let mut rows=[Row::Statistics;9];
+    let mut i=0;
+    while i<TOUCH_ORDER.len(){rows[i]=TOUCH_ORDER[i];i+=1;}
     rows
 };
 pub const GRAPHICS_ORDER: [Row; 6] = [
@@ -134,6 +146,7 @@ pub enum Edit {
     View(SourceView),
     CrashSlowMo(bool),
     TouchDrive(bool),
+    Statistics(bool),
     MotionBlur(bool),
     Minimap(bool),
     /// Source setCustom({ post }).
@@ -353,6 +366,7 @@ struct DisplayKey {
 }
 pub struct Panel {
     touch_drive: Option<bool>,
+    statistics: Option<bool>,
     factor_entry:Option<FactorEntry>,
     lang: Lang,
     open: bool,
@@ -366,6 +380,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             touch_drive: None,
+            statistics: None,
             factor_entry:None,
             lang: Lang::En,
             open: false,
@@ -412,12 +427,24 @@ impl Panel {
     /// existing menu indices and the non-touch keyboard wrap order.
     pub fn expose_touch_drive(&mut self, stick: bool) {
         if self.touch_drive != Some(stick) {
+            let statistics=self.page==Page::Main && self.selected()==Row::Statistics;
             self.touch_drive = Some(stick);
+            if statistics {self.selected=8;}
             self.cache = None;
         }
     }
+    pub fn expose_statistics(&mut self,enabled:bool){
+        if self.statistics!=Some(enabled){
+            let selected=self.selected();
+            self.statistics=Some(enabled);
+            if let Some(i)=self.order().iter().position(|row|*row==selected){self.selected=i as u8;}
+            self.cache=None;
+        }
+    }
     fn order(&self) -> &'static [Row] {
-        if self.page == Page::Main && self.touch_drive.is_some() {
+        if self.page==Page::Main && self.statistics.is_some(){
+            if self.touch_drive.is_some(){&TOUCH_STATS_ORDER}else{&STATS_ORDER}
+        }else if self.page == Page::Main && self.touch_drive.is_some() {
             &TOUCH_ORDER
         } else {
             order(self.page)
@@ -606,6 +633,7 @@ impl Panel {
                 })
             }
             Row::Water => on_off(g.water,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Water(on))),
+            Row::Statistics => on_off(self.statistics.unwrap_or(false),step).map_or(Action::Consumed,|on|Action::Edit(Edit::Statistics(on))),
             Row::TouchDrive => on_off(self.touch_drive.unwrap_or(false), -step)
                 .map_or(Action::Consumed, |stick| Action::Edit(Edit::TouchDrive(stick))),
             Row::CrashSlowMo => on_off(s.crash_slow_mo, step)
@@ -647,7 +675,7 @@ impl Panel {
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
         for (i, row) in self.order().iter().enumerate() {
-            let (label, value) = cell(*row, snapshot, self.touch_drive);
+            let (label, value) = cell(*row, snapshot, self.touch_drive, self.statistics);
             let line = &mut self.lines[FIRST_ROW + i];
             line.push_str(if i == usize::from(self.selected) {
                 " - "
@@ -690,7 +718,7 @@ impl Panel {
             title: [t(TITLE[0]), t(title)],
             rows: std::array::from_fn(|i| {
                 let row = self.order().get(i).copied().unwrap_or(Row::RoofBack);
-                let (label, value) = cell(row, snapshot, self.touch_drive);
+                let (label, value) = cell(row, snapshot, self.touch_drive, self.statistics);
                 Item {
                     row,
                     label: t(label),
@@ -755,7 +783,7 @@ pub(crate) fn preset_label(choice: Choice, auto_tier: Tier) -> &'static str {
     }
 }
 /// English label and value keys for one row.
-fn cell(row: Row, s: Snapshot, touch: Option<bool>) -> (&'static str, &'static str) {
+fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) -> (&'static str, &'static str) {
     let on = |v: bool| if v { "On" } else { "Off" };
     let g = s.graphics;
     match row {
@@ -806,6 +834,7 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>) -> (&'static str, &'static s
         Row::ShadowBack=>("Back","Enter"),
         Row::Minimap => ("Minimap", on(s.minimap)),
         Row::Tunnels=>("Tunnels",match s.tunnel_view{sop_core::source_cutaway::Mode::Normal=>"Usual view",sop_core::source_cutaway::Mode::Wide=>"Wider view",sop_core::source_cutaway::Mode::Full=>"Whole tunnel"}),
+        Row::Statistics => ("Anonymous statistics",on(statistics.unwrap_or(false))),
         Row::TouchDrive => ("Driving", if touch == Some(true) { "Stick only" } else { "Stick and pedals" }),
         Row::CarHandling => ("Car handling", "Physical"),
         Row::CrashSlowMo => ("Crash slow motion", on(s.crash_slow_mo)),
@@ -877,7 +906,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
-        Row::TouchDrive => true,
+        Row::TouchDrive | Row::Statistics => true,
         Row::CarHandling => false,
         Row::CrashSlowMo => s.supports.crash_camera,
     }
@@ -888,6 +917,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
     let custom = "CHANGING THIS CHOOSES CUSTOM GRAPHICS";
     let fixed = "SET FOR THIS RUN BY A LAUNCH OPTION";
     match selected {
+        Row::Statistics => "SEND PLAY AND PERFORMANCE TOTALS",
         Row::TouchDrive => "STICK ONLY - PULL BACK TO BRAKE, LET GO TO COAST",
         Row::CameraView if !s.view_available => "CAMERA CANNOT CHANGE RIGHT NOW",
         Row::FirstPerson if s.supports.first_person => {
@@ -1001,6 +1031,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "As usual"=>"Jako obvykle",
         "1.5× (demanding)"=>"1,5× (náročné)",
         "Double (demanding)"=>"Dvojnásobek (náročné)",
+        "Anonymous statistics"=>"Anonymní statistiky",
+        "SEND PLAY AND PERFORMANCE TOTALS"=>"ODESLAT SOUHRNY HRY A VÝKONU",
         "Other…"=>"Jiné…",
         "Times the usual"=>"Krát obvyklý počet",
         "People and moving cars"=>"Lidé a jedoucí auta",

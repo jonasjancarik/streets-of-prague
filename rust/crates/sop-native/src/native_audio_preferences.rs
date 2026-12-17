@@ -344,6 +344,16 @@ where
         self.prefs.help_folded
     }
     pub fn touch_stick(&self) -> bool { self.touch_stick }
+    pub fn statistics_enabled(&self)->bool {
+        self.store.get_item("telemetry").ok().flatten().as_deref()==Some("on")
+    }
+    pub fn set_statistics(&mut self,on:bool)->Persistence {
+        let outcome=match self.store.set_item("telemetry",if on{"on"}else{"off"}){
+            Ok(())=>PersistenceOutcome::Stored,
+            Err(_)=>PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
+    }
     pub fn set_touch_stick(&mut self, stick: bool) -> Persistence {
         self.touch_stick = stick;
         let outcome = match self.store.set_item("touchDrive", if stick { "stick" } else { "pedals" }) {

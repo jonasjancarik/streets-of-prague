@@ -1117,3 +1117,20 @@ fn detailed_models_follow_source_order_and_wait_for_publication() {
         assert_eq!(p.input(Key::Activate,s),Action::Consumed);
     }
 }
+
+#[test]
+fn configured_statistics_uses_published_row_after_touch_appears(){
+    let mut p=Panel::default();
+    p.open();
+    assert!(!p.order().contains(&Row::Statistics));
+    p.expose_statistics(false);
+    select(&mut p,Row::Statistics);
+    assert_eq!(p.input(Key::Activate,snap()),Action::Edit(Edit::Statistics(true)));
+    p.expose_statistics(true);
+    p.expose_touch_drive(false);
+    assert_eq!(p.selected(),Row::Statistics);
+    assert!(p.rows(snap())[11].contains("Anonymous statistics"));
+    p.set_language(Lang::Cs);
+    assert!(p.rows(snap())[11].contains("statistiky"));
+    assert_eq!(p.input(Key::Activate,snap()),Action::Edit(Edit::Statistics(false)));
+}

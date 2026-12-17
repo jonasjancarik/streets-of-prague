@@ -29,6 +29,7 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
+mod native_statistics;
 mod native_web_services;
 mod native_visibility;
 mod native_loading;
@@ -1161,6 +1162,7 @@ struct App {
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     /// Pause-menu Settings (shared sop_app view-model), nested under the menu.
+    statistics: native_statistics::Statistics,
     settings_panel: sop_app::settings::Panel,
     start: native_start_screen::Flow,
     /// Start screen Character: the prepared body awaiting its atomic install.
@@ -3557,6 +3559,12 @@ impl App {
             Action::Edit(Edit::Tunnels(mode))=>{self.settings_receipt=Some(self.audio_preferences.set_tunnel_view(mode));}
             Action::Edit(Edit::Minimap(on)) => {
                 self.settings_receipt = Some(self.audio_preferences.set_minimap(on));
+            }
+            Action::Edit(Edit::Statistics(on))=>{
+                if let Some(p)=self.mission_progress.as_mut(){p.take_job_events();}
+                self.statistics.enable(on);
+                self.settings_receipt=Some(self.audio_preferences.set_statistics(on));
+                self.settings_panel.expose_statistics(on);
             }
             Action::Edit(Edit::TouchDrive(stick))=>{
                 self.settings_receipt=Some(self.audio_preferences.set_touch_stick(stick));
@@ -12266,6 +12274,7 @@ impl ApplicationHandler<Event> for App {
                 let full = written.storage_full();
                 let (saved, retired) = self.saves.finish(written);
                 if manual {
+                    if saved{self.statistics.manual_saved();}
                     self.pause_menu.report(if saved {
                         native_pause_menu::Notice::Saved
                     } else if full {
@@ -13122,6 +13131,7 @@ impl ApplicationHandler<Event> for App {
                 self.reduced_motion.refresh(&self.runtime);
             }
             WindowEvent::Focused(false) => {
+                self.statistics.flush(&self.runtime);
                 self.input_focused = false;
                 self.live_status.begin(false);
                 self.observe_visibility();
@@ -13200,6 +13210,7 @@ impl ApplicationHandler<Event> for App {
                     else if self.manual_quality_pending(){native_auto_metrics::Blocked::ManualQuality}
                     else if self.started.is_none()||self.menu_loading||self.startup_pending(){native_auto_metrics::Blocked::Loading}
                     else{native_auto_metrics::Blocked::Ready};
+                if timing_block==native_auto_metrics::Blocked::Ready && self.input_focused{self.sample_statistics(dt);}
                 let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
                     native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0),
                     self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Auto)));
@@ -13937,6 +13948,7 @@ impl ApplicationHandler<Event> for App {
         if let winit::event::DeviceEvent::MouseMotion{delta}=event {self.relative_look(delta);}
     }
     fn exiting(&mut self,_:&ActiveEventLoop){
+        self.statistics.finish(&self.runtime);
         // A rejected final write returns to the same live city.
         self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
         if let Some(stream) = &mut self.streaming { stream.cancel_navigation(); }
@@ -14613,6 +14625,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         source_links:Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,
+        statistics: Default::default(),
         settings_panel: Default::default(),
         start: Default::default(),
         character_ready: None,
@@ -14806,6 +14819,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
+    if let Some(on)=app.statistics.configure(app.options.go,app.audio_preferences.statistics_enabled()){
+        app.settings_panel.expose_statistics(on);
+    }
     if app.options.touch || (app.options.stream && !app.options.scripted && native_street_touch::primary_touch()) {
         app.street_touch.enable();
         app.settings_panel.expose_touch_drive(app.audio_preferences.touch_stick());
