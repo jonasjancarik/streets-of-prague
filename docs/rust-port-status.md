@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1107 Accept Source slip-road fork paint during DX12 deck upload (17 Dec 2026)
+
+R1106A 57f5c02c ordinary-1797545852313 reached Zborovska TPV, 226 ticks, accepted job, hand:1, exit 0. Real-time API throttle did not move the walker. South-1797545921935 passed map art, interaction blocked with no original present. Seam-1797546091445 walked 44.09m, demand 25 to 30, stopped at an obstacle. Inland-1797545964940 entered and exited, only 0.09m driving, 8.25m walked, GPU generation 0 to 1, save and exit 0. Updated bed_gravel uses the ordered road surface, no legacy bed projection. Restored-1797546139867 recovered position and eye view, job idle, then rejected rail projection 54_62. Busride-1797546049853 exited 1 before boarding. The upload guard only recognized 13cm paint despite ground.ts:2249 and native deckLayers emitting 38cm fork bars. Admit both exact widths. Optimized retest pending. No qualification.
+
 ## R1106 Fit R2 standing contacts to surveyed broadleaf geometry (17 Dec 2026)
 
 R1105A 36c03031 ordinary-1797545382057 passed Start and Setup, 1358 parked actors, 29 fine tiles and 187 frames without land or water errors but failed at tick zero with cold templates ForeignSource. Both new stems have 134 vertices and 219 faces. Preserve exact fitted wood, address the ten authenticated junction vertices by final ring and charge both updated meshes. South-1797545442710 reached ground then refused missing close label 0eb95f6b. Verified SHA and lengths and linked 18696 immutable missing labels from the existing complete Prague print bank into the local survey map. Optimized retest pending. No qualification.

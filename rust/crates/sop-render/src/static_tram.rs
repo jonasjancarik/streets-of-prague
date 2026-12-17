@@ -738,7 +738,12 @@ impl crate::Renderer {
                 .as_ref()
                 .is_none_or(|h| h.len() == part.vertices.len()
                     && h.iter()
-                        .all(|v| v.iter().all(|v| v.is_finite()) && if part.kind==Kind::PathBorder{v[0].abs()<=0.3&&v[1]==0.&&v[2]==0.}else{v[2] == 0.13})),
+                        .all(|v| v.iter().all(|v| v.is_finite()) && match part.kind {
+                            Kind::PathBorder => v[0].abs() <= 0.3 && v[1] == 0. && v[2] == 0.,
+                            // ground.ts deckLayers uses wider solid bars at slip-road forks.
+                            Kind::Paint => v[2] == 0.13 || v[2] == 0.38,
+                            _ => false,
+                        })),
             "surface auxiliary vertex input"
         );
         ensure!(
