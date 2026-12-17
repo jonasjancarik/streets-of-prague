@@ -113,7 +113,7 @@ fn actual_general_deck_packets() {
                             .all(|h| h.iter().all(|v| v.is_finite()) && h[2] == 0.13)
                     );
                 } else {
-                    assert!(p.hold.is_none());
+                    if p.kind==Kind::PathBorder{let values=p.hold.as_ref().unwrap();assert_eq!(values.len(),p.vertices.len());assert!(values.iter().all(|v|v[0].abs()<=0.3&&v[1]==0.&&v[2]==0.));}else{assert!(p.hold.is_none());}
                 }
                 assert!(!p.top_only);
             }
@@ -416,7 +416,7 @@ fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
                             .all(|h| h.iter().all(|x| x.is_finite()) && h[2] == 0.13)
                     );
                 } else {
-                    assert!(p.hold.is_none());
+                    if p.kind==Kind::PathBorder{let values=p.hold.as_ref().unwrap();assert_eq!(values.len(),p.vertices.len());assert!(values.iter().all(|v|v[0].abs()<=0.3&&v[1]==0.&&v[2]==0.));}else{assert!(p.hold.is_none());}
                 }
                 assert_eq!(
                     p.bytes(),

@@ -2,6 +2,7 @@
 //! No tram movement,
 //! support rewrite, rigid contact or railway/funicular substitution.
 mod decks;
+mod border;
 pub(crate) mod streets;
 mod formed;
 mod survey;
@@ -82,7 +83,7 @@ pub enum Kind {
     RailHead,
     SurveyRail,
     LiftDeck, LiftBed, LiftTies, LiftHead,
-    GroundBed, GroundTies, GroundHead, ServiceBed, FormationBed, MouthFloor, EndCurtain,
+    GroundBed, GroundTies, GroundHead, ServiceBed, FormationBed, MouthFloor, EndCurtain, PathBorder,
 }
 impl Kind {
     pub fn railway(self) -> bool {
@@ -386,6 +387,7 @@ pub(crate) fn prepare_with_profile(
     }
     let green=t.roads.get("bed_grass").map_or(&[][..],Vec::as_slice);
     formed::kerbs(gravel,green,world,&mut out,&mut m)?;
+    border::append(world,&mut out,&mut m)?;
     let runs=rail_runs::runs(world,&mut m)?;
     m.external_bytes=runs.bytes();
     m.phase(out.retained_bytes())?;

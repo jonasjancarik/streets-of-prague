@@ -16,7 +16,7 @@ pub use overlay::Upload;
 const SIDES: [bool; 1] = [false];
 #[cfg(target_arch="wasm32")]
 const SIDES: [bool; 2] = [false,true];
-const FAMILIES: [(Kind, &str); 9] = [
+const FAMILIES: [(Kind, &str); 10] = [
     (Kind::Rail, "fs_tram_rail"),
     (Kind::Trambed, "fs_tram_gravel"),
     (Kind::DeckMosaic, "fs_tram_mosaic"),
@@ -26,6 +26,7 @@ const FAMILIES: [(Kind, &str); 9] = [
     (Kind::SurveyRoad, "fs_tram_survey_road"),
     (Kind::Paint, "fs_deck_paint"),
     (Kind::EndCurtain,"fs_end_curtain"),
+    (Kind::PathBorder,"fs_path_border"),
 ];
 
 pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
@@ -49,6 +50,7 @@ fn instance(kind:Kind,level:i32)->u32 {
     }
 }
 fn slot(kind:Kind,top_only:bool)->usize {
+    if kind==Kind::PathBorder{return 9*SIDES.len()+usize::from(top_only)}
     if kind==Kind::EndCurtain{return 8*SIDES.len()+usize::from(top_only)}
     if kind==Kind::SurveyRail{return slot(Kind::Rail,false)}
     if instance(kind,0)>=14||matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast|Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead){return slot(Kind::Trambed,false)}
@@ -235,7 +237,7 @@ impl Ready {
             return;
         }
         // Held paint grows with depth in vs_deck_paint, past the raw bounds.
-        if part.hold.is_none() && view.main.hidden(part.bounds) {
+        if part.kind!=Kind::Paint && view.main.hidden(part.bounds) {
             stats.omitted_street_part(u64::from(part.count)/3);
             return;
         }
@@ -522,13 +524,13 @@ impl crate::Renderer {
                         layout: Some(&pl),
                         vertex: wgpu::VertexState {
                             module,
-                            entry_point: Some(if kind == Kind::Paint {
+                            entry_point: Some(if kind==Kind::PathBorder {"vs_path_border"}else if kind == Kind::Paint {
                                 "vs_deck_paint"
                             } else {
                                 "vs_static_tram"
                             }),
                             compilation_options: Default::default(),
-                            buffers: if kind == Kind::Paint {
+                            buffers: if matches!(kind,Kind::Paint|Kind::PathBorder) {
                                 &layouts
                             } else {
                                 &layouts[..1]
@@ -734,12 +736,12 @@ impl crate::Renderer {
                 .as_ref()
                 .is_none_or(|h| h.len() == part.vertices.len()
                     && h.iter()
-                        .all(|v| v.iter().all(|v| v.is_finite()) && v[2] == 0.13)),
-            "deck paint complete held input"
+                        .all(|v| v.iter().all(|v| v.is_finite()) && if part.kind==Kind::PathBorder{v[0].abs()<=0.3&&v[1]==0.&&v[2]==0.}else{v[2] == 0.13})),
+            "surface auxiliary vertex input"
         );
         ensure!(
-            (part.kind == Kind::Paint) == part.hold.is_some(),
-            "deck paint attribute family"
+            matches!(part.kind,Kind::Paint|Kind::PathBorder) == part.hold.is_some(),
+            "surface auxiliary attribute family"
         );
         let hold = part
             .hold

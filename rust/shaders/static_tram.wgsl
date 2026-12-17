@@ -22,7 +22,7 @@ fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
  var c=c0*source_ground_relief(p);var wet=w.x;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}var shine=0.;let ripple=tram_detail(p,.12);
  if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);var gloss=1.;if(id==18u){gloss=tram_band(i.lay,.483,.865,.01)*1.5+.8;}shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&ripple*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*ripple*puddle;}}}
  if(w.y>.01&&id!=17u){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}
- var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
+ var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==27u){n=tram_bumped(i.world,smoothstep(0.,.012,path_border_edge(p,i.lay,i.color.x))*.005*asphalt_frame.control.w,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
  c=source_dig_colour(c,i.world,i.source_ground==1u);var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);if(id==12u||id==13u||i.source_ground==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_tram_rail(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_profile(tram_linear(vec3(58.,59.,61.)/255.),i.lay),18u,front);}
@@ -67,3 +67,32 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
 @fragment fn fs_deck_paint(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let p=vec2(i.world.x,-i.world.z);var c=tram_linear(vec3(239.,237.,228.)/255.);c*=vec3(.93,.92,.88)*(.88+.14*road_fbm(p*.35));let wear=smoothstep(.5,.8,road_fbm(p*1.1+vec2(13.))*.7+road_noise(p*4.3)*.3);let near=tram_detail(p,.04);let flaky=smoothstep(.45,.7,road_fbm(p*2.3+vec2(5.)));let chips=smoothstep(.55,.7,road_noise(p*34.))*flaky*near;let specks=smoothstep(.86,.95,road_noise(p*61.+vec2(7.)))*near;c=mix(c,vec3(.3,.3,.29),clamp(wear*.72+chips*.7,0.,.85))*(1.-specks*.35);if(asphalt_frame.control.z>.5){for(var j=0;j<2;j++){let g=textureSample(asphalt_grit,asphalt_noise_sampler,(p+vec2(f32(j)*41.))/512.).rg;c*=(1.-g.x*.22)*(1.-g.y*.12*tram_detail(p,.6));}}return tram_lit(i,c,22u,front);}
 
 @fragment fn fs_end_curtain(i:Output)->@location(0) vec4<f32>{tram_cut(i.world);return vec4(0.);}
+
+@vertex fn vs_path_border(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@location(2) across:vec3<f32>,@builtin(instance_index) instance:u32)->Output{
+ var o=tram_output(position,coordinate,instance);
+ o.color=across;
+ return o;
+}
+fn path_border_edge(p:vec2<f32>,lay:f32,k:f32)->f32{
+ let q=(lay+(road_noise(p*32.)-.5)*.006)/.22;
+ return min(min(k,.13-k),abs(fract(q+.5)-.5)*.22);
+}
+@fragment fn fs_path_border(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+ let p=vec2(i.world.x,-i.world.z);
+ let k=i.color.x;
+ let edge=path_border_edge(p,i.lay,k);
+ let aa=max(.001,fwidth(edge)*.6);
+ let joint=smoothstep(.003-aa,.005+aa,edge);
+ let block=road_noise(vec2(floor(i.lay/.22),7.3))*.28+.86;
+ let grain=(textureSample(asphalt_scan,asphalt_sampler,p*3.1/4.).r-.5)*1.6+1.;
+ var stone=tram_linear(vec3(183.,175.,160.)/255.)*grain*block*(joint*.54+.46);
+ let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
+ if asphalt_frame.control.z>.5 {stone*=(1.-grit.x*.22)*(1.-grit.y*.12*(1.-smoothstep(.12,.42,length(fwidth(p)))));}
+ let flecks=road_noise(p*55.);
+ let wear=max(.009,road_noise(p*2.8)*.085+flecks*.055-.045);
+ let grass=smoothstep(.008,.11,-k)*.65;
+ let soil=mix(vec3(.175,.128,.077),vec3(.14,.20,.057),grass)*grain*(flecks+.55)*(smoothstep(0.,.022,-k)*.49+.51);
+ let c=tram_lit(i,select(stone,soil,k<0.),27u,front);
+ if k < -wear {discard;}
+ return c;
+}

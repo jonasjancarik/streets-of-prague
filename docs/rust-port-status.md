@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1051 Lay stone and worn grass borders along surveyed paths (17 Dec 2026)
+
+Trace path rings against lawn and hard surfaces at 1.5 m intervals, omitting tile cuts. Drape both bands on resident ground, measure signed distance to the nearest edge and shade the joints, worn soil and grass transition. Added a reversed-ring and pavement-break regression.
+
 ## R1050 Match raised granite kerb tops and faces at terrain bends (17 Dec 2026)
 
 Use the same bounded midpoint refinement as ground edges, preserving parent segment identity, stair clipping and the single R1 collector. Emit level caps, two face normals and signed edge distance into the granite pipeline for wear, chips, grain and tyre scuffs. The existing coarse footprint remains the lower layer exclusion. Revalidate physical seams and render witnesses.
