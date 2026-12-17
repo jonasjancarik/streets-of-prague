@@ -59,7 +59,7 @@ impl Corners {
 
     fn credit_rect(self) -> Option<Rect> {
         let [w, h] = self.size.map(|x| f64::from(x) / self.scale);
-        let cells = self.credit_text().chars().count() as f64;
+        let width = f64::from(super::Font::body(12.,true).width(self.credit_text()).ceil());
         match self.attribution {
             Attribution::Hidden => None,
             Attribution::Touch => {
@@ -67,9 +67,9 @@ impl Corners {
                     .boxes()
                     .map(|(_, rect)| rect.0 - 6.)
                     .fold(w - 12., f64::min);
-                Some(Rect(r - 10. * cells - 18., 12., r, 54.))
+                Some(Rect(r - width - 18., 12., r, 54.))
             }
-            _ => Some(Rect(12., h - 26., 24. + 8. * cells, h - 8.)),
+            _ => Some(Rect(12., h - 26., 24. + width, h - 8.)),
         }
     }
 
@@ -160,7 +160,7 @@ impl Corners {
         } == request
     }
     fn label(self) -> &'static str {
-        if self.cs { "PŘIPOMÍNKY" } else { "FEEDBACK" }
+        if self.cs { "Připomínky" } else { "Feedback" }
     }
     fn vertex_bound(self) -> usize {
         // The four original icons plus the feedback edge and at most
@@ -209,7 +209,7 @@ impl Corners {
             let r = w - 12. - col as f64 * (s + 6.);
             let t = 12. + row as f64 * (s + 6.);
             let width = if k == Command::Feedback && self.fit == Fit::Label {
-                s + 12. * self.label().chars().count() as f64 + 8.
+                s + f64::from(super::Font::body(12.,true).width(self.label()).ceil()) + 8.
             } else {
                 s
             };

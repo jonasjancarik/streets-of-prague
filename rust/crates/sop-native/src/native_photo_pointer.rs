@@ -242,7 +242,7 @@ mod tests {
             columns: [0; 32],
             start_card: false,
             offer_dock: None,
-            board: None,
+            board: None, pause: None,
             advances: [[0;128];32],
         };
         l.columns[..8].copy_from_slice(&[48, 48, 48, 48, 14, 18, 44, 20]);

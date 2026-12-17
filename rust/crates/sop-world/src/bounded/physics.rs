@@ -8,7 +8,7 @@ mod render_parts;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) use render_parts::deck_paint;
 mod ground_render;
-pub(crate) use ground_render::depth_boxes;
+pub(crate) use ground_render::{depth_boxes,grade_boxes};
 mod kerb_render;
 pub(super) use ground_render::GroundPicture;
 pub(super) const fn ground_bounds_bytes()->usize{ground_render::Bounds::MAX_BYTES}

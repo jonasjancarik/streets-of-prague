@@ -873,7 +873,7 @@ impl Scene {
         if !Arc::ptr_eq(&self.map, seed.map()) {
             return Err(Error::ForeignMap);
         }
-        if seed.row() >= 1 << 18 { return Err(Error::Limit); }
+        if !sop_world::native_bins::valid_row_id(seed.row()) { return Err(Error::Limit); }
         if self.props.iter().any(|p| p.row == Some(seed.row())) {
             return Err(Error::DuplicateProp);
         }

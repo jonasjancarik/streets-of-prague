@@ -614,8 +614,8 @@ pub fn prepare(
 ) -> Result<Prepared> {
     let d = &world.tiles[0].metadata;
     ensure!(
-        d.areas.get("water").is_some_and(|p| !p.is_empty()) && d.magistrala.is_empty(),
-        "water complete weir/refinement-box recipe unavailable"
+        d.areas.get("water").is_some_and(|p| !p.is_empty()),
+        "water Base requires mapped polygons"
     );
     let mut out = prepare_profile(world, digest, budget, cancel, true)?;
     let mut m = Meter {

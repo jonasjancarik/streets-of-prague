@@ -144,8 +144,8 @@ impl Scene {
                 }
                 let seed = bins::Seed::from_receipt(r.clone(), item.row, &self.assets)
                     .map_err(|_| Error::ForeignSource)?;
-                if item.row >= 1 << 18
-                    || next[..n]
+                if !sop_world::native_bins::valid_row_id(item.row) {return Err(Error::Limit);}
+                if next[..n]
                         .iter()
                         .flatten()
                         .any(|v| v.source.row() == item.row)

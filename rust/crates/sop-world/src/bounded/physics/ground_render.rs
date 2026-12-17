@@ -139,7 +139,7 @@ impl g::RefinementSource for Source<'_>{
 impl g::CutSource for Source<'_>{type Error=anyhow::Error;fn label(&mut self,x:f64,y:f64)->Result<u8>{g::BendSource::side(self,x,y)}}
 fn kernel<T,E:std::fmt::Debug>(r:std::result::Result<T,g::Error<E>>)->Result<T>{r.map_err(|e|anyhow::anyhow!("ground render Source finish: {e:?}"))}
 // Exact Source magistrala.ts gradeBoxes insertion order/union; not road polygons.
-fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
+pub(crate) fn grade_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{
     collect_boxes(world,available,true)
 }
 pub(crate) fn depth_boxes(world:&World,available:usize)->Result<(Vec<[f64;4]>,u64)>{

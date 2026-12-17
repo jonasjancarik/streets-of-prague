@@ -1,35 +1,36 @@
 //! Source #hud and board.ts at a live stop. Keep the published row indices
 //! for jobs, speech and controller input while the board flows visually.
 use super::{DepartureBadges, MAX_COLUMNS, Vertex, solid, typeface::Font};
-const INK: [f32;3] = [0.8388,0.7758,0.6724];
-const PAPER: [f32;3] = [0.007,0.004,0.00368];
+pub(super) const INK: [f32;3] = [0.8388,0.7758,0.6724];
+pub(super) const PAPER: [f32;3] = [0.007,0.004,0.00368];
 
 #[derive(Clone,Copy,Debug)]
 pub struct Board {
     base: usize,
     right: f32,
+    tram: bool,
 }
 impl Board {
     pub fn rect(self, row:usize)->Option<[f64;4]> {
         let y=if row==0 {26.} else if row<self.base {114.} else {
             match row-self.base {
-                0=>52.,1=>140.,2=>76.,i @ 3..=8=>165.+(i-3) as f64*28.,_=>return None,
+                0=>52.,1 if self.tram=>140.,2 if !self.tram=>140.,1|2=>76.,i @ 3..=8=>165.+(i-3) as f64*28.,_=>return None,
             }
         };
         Some([34.,y,self.right as f64,y+20.])
     }
 }
-struct Painter<'a> {
-    out:&'a mut Vec<Vertex>,
-    extent:(u32,u32),
+pub(super) struct Painter<'a> {
+    pub(super) out:&'a mut Vec<Vertex>,
+    pub(super) extent:(u32,u32),
 }
 impl Painter<'_> {
-    fn rect(&mut self, xywh:[f32;4], rgb:[f32;3], alpha:f32) {
+    pub(super) fn rect(&mut self, xywh:[f32;4], rgb:[f32;3], alpha:f32) {
         let i=self.out.len();
         solid(self.out,self.extent,xywh,rgb);
         for v in &mut self.out[i..] {v.normal[1]=alpha;}
     }
-    fn text(&mut self, text:&str, font:Font, mut x:f32, baseline:f32, color:[f32;3])->f32 {
+    pub(super) fn text(&mut self, text:&str, font:Font, mut x:f32, baseline:f32, color:[f32;3])->f32 {
         for c in text.chars(){
             if !c.is_whitespace(){font.draw(self.out,self.extent,c,[x,baseline],color);}
             x+=font.advance(c);
@@ -64,7 +65,14 @@ pub(super) fn paint(
     let time=Font::body(13.,false);
     let face=Font::display(18.);
     let title=Font::display(22.);
-    let mut right=265_f32.max(34.+width(prefix,title)+94.).max(34.+width(place,body)+156.);
+    let hold=if cs{"Podržením "}else{"Hold "};
+    let key=if cs{"mezerníku"}else{"Space"};
+    let wait=match (cs,tram){(true,true)=>" počkáš na tramvaj",(true,false)=>" počkáš na autobus",(false,true)=>" to wait for a tram",_=>" to wait for a bus"};
+    let from=match (cs,tram){(true,true)=>"Tramvaje z ",(true,false)=>"Autobusy z ",(false,true)=>"Trams from ",_=>"Buses from "};
+    let at=if platform.is_empty(){""}else if cs{", nástupiště "}else{", platform "};
+    let mut right=265_f32.max(34.+width(prefix,title)+94.).max(34.+width(place,body)+156.)
+        .max(34.+width(hold,body)+width(key,body)+15.+width(wait,body))
+        .max(34.+width(from,body)+width(place,body)+width(at,body)+width(platform,body));
     let mut n=0;
     for i in 0..6 {
         let line=row(i+3);
@@ -75,12 +83,13 @@ pub(super) fn paint(
         let destination=line.get(b..)?;
         let eta=line.get(a..b)?.trim();
         line.get(..a)?.get(..2+usize::from(badge.count))?;
-        right=right.max(84.+width(destination,body)+34.+width(eta,time));
+        right=right.max(84.+width(destination,body)+34.+width(eta,time).max(50.));
         n=i+1;
     }
     if n==0 || right>extent.0 as f32-180.{return None;}
     let mut p=Painter{out,extent};
     p.out.clear();
+    job.fill(0);
     let h=155.+28.*n as f32;
     p.rect([20.,20.,right-2.,h],[0.;3],0.3);
     p.rect([16.,16.,right-2.,h],PAPER,0.8);
@@ -95,12 +104,11 @@ pub(super) fn paint(
         face.draw(p.out,extent,c,[x,43.],dim);x+=face.advance(c);
     }
     p.text(money,face,34.,68.,dim);
-    let x=p.text(if cs{"Podržením "}else{"Hold "},body,34.,90.,INK);
-    let key=if cs{"mezerníku"}else{"Space"};
+    let x=p.text(hold,body,34.,90.,INK);
     let kw=width(key,body)+12.;
     p.rect([x,76.,kw,18.],INK,1.);
     p.text(key,body,x+6.,90.,PAPER);
-    p.text(match (cs,tram){(true,true)=>" počkáš na tramvaj",(true,false)=>" počkáš na autobus",(false,true)=>" to wait for a tram",_=>" to wait for a bus"},body,x+kw+3.,90.,INK);
+    p.text(wait,body,x+kw+3.,90.,INK);
     p.rect([34.,102.,right-34.,2.],INK,0.15);
     if !task.is_empty() {
         p.rect([34.,116.,19.,17.],INK,0.75);
@@ -109,10 +117,10 @@ pub(super) fn paint(
         *job=super::typeface::Row::measure(task,false,false,false).widths;
         job[..3].copy_from_slice(&[18,4,4]);
     }
-    let x=p.text(match (cs,tram){(true,true)=>"Tramvaje z ",(true,false)=>"Autobusy z ",(false,true)=>"Trams from ",_=>"Buses from "},body,34.,155.,INK);
+    let x=p.text(from,body,34.,155.,INK);
     let x=p.text(place,body,x,155.,INK);
     if !platform.is_empty(){
-        let x=p.text(if cs{", nástupiště "}else{", platform "},body,x,155.,INK);
+        let x=p.text(at,body,x,155.,INK);
         p.text(platform,body,x,155.,INK);
     }
     for i in 0..n {
@@ -128,7 +136,7 @@ pub(super) fn paint(
         p.text(reference,face,55.-width(reference,face)*0.5,y+19.,badge.ink(2,INK));
         let color=badge.ink(end,INK);
         p.text(&line[b..],body,84.,y+17.,color);
-        let x=right-76.;
+        let x=right-26.-width(eta,time).max(50.);
         if !platform.is_empty(){
             for rect in [[x,y+3.,20.,1.],[x,y+21.,20.,1.],[x,y+3.,1.,18.],[x+19.,y+3.,1.,18.]] {p.rect(rect,color,1.);}
             p.text(platform,body,x+10.-width(platform,body)*0.5,y+16.,color);
@@ -139,5 +147,5 @@ pub(super) fn paint(
             time.draw(p.out,extent,c,[x,y+17.],eta_color);x+=time.advance(c);
         }
     }
-    Some(Board{base,right})
+    Some(Board{base,right,tram})
 }

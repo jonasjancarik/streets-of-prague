@@ -1,6 +1,6 @@
 //! Source main.ts showBanner and index.html #banner, in the existing HUD bank.
 //! A narrow screen wraps notes at words. A long unbroken name still advances.
-use super::{MAX_VERTICES, Vertex, glyph};
+use super::{MAX_VERTICES, Vertex, typeface::Font};
 use crate::car_environment::frame::titles::{Banner, Title};
 
 struct Layout<'a> {
@@ -37,7 +37,7 @@ fn layout(title: &Title, width: u32, height: u32, rows: usize) -> Option<Layout<
     let big = if headline.is_empty() {
         0.
     } else {
-        (size / 12.).min((w - 40.) / (6 * headline.chars().count()) as f32)
+        size.min((w - 40.) / Font::display(1.).width(headline)) / 12.
     };
     let small = if mobile { 1.6 } else { 2. };
     let columns = ((w - 32.).min(520.) - 36.) / (6. * small);
@@ -105,14 +105,10 @@ pub(super) fn append(out: &mut Vec<Vertex>, title: Title, width: u32, height: u3
     let edge = [0.578, 0.018, 0.012];
     let dark = [0.007, 0.005, 0.004];
     let note_y = l.top + l.big * 12. + 12.;
-    if let Some(cols) = l
-        .lines
-        .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .filter(|n| *n > 0)
-    {
-        let size = cols as f32 * 6. * l.small + 36.;
+    let note_font=Font::body(8.*l.small,true);
+    let longest=l.lines.iter().map(|line|note_font.width(line)).fold(0.,f32::max);
+    if longest>0. {
+        let size=longest.min((w-68.).min(484.))+36.;
         let left = (w - size) / 2.;
         rect(
             left + 4.,
@@ -139,59 +135,28 @@ pub(super) fn append(out: &mut Vec<Vertex>, title: Title, width: u32, height: u3
             1.,
         );
     }
-    let mut draw = |text: &str, y: f32, dx: f32, dy: f32, offset: f32, color| {
-        let x = (w - (text.chars().count() as f32 * 6. - 1.) * dx) / 2.;
-        for (col, ch) in text.chars().enumerate() {
-            for (row, bits) in glyph(ch).rows().into_iter().enumerate() {
-                let mut i = 0;
-                while i < 5 {
-                    if bits & (16 >> i) == 0 {
-                        i += 1;
-                        continue;
-                    }
-                    let first = i;
-                    while i < 5 && bits & (16 >> i) != 0 {
-                        i += 1;
-                    }
-                    rect(
-                        x + (col * 6 + first) as f32 * dx + offset,
-                        y + row as f32 * dy + offset,
-                        (i - first) as f32 * dx,
-                        dy,
-                        color,
-                        1.,
-                    );
-                }
+    let mut draw = |text:&str, y:f32, font:Font, offset:f32, color| {
+        let mut x=(w-font.width(text))*0.5+offset;
+        for c in text.chars() {
+            if !c.is_whitespace(){
+                if out.len()+6>MAX_VERTICES {full=true;return;}
+                let first=out.len();
+                font.draw(out,(width,height),c,[x,y+offset],color);
+                for v in &mut out[first..]{v.normal[1]=title.alpha;}
             }
+            x+=font.advance(c);
         }
     };
-    if !l.headline.is_empty() {
-        draw(
-            l.headline,
-            l.top,
-            l.big,
-            l.big * 1.3,
-            l.big * 0.6,
-            if alert { dark } else { edge },
-        );
-        draw(
-            l.headline,
-            l.top,
-            l.big,
-            l.big * 1.3,
-            0.,
-            if alert { [1., 0.11, 0.054] } else { ink },
-        );
+    if !l.headline.is_empty(){
+        let font=Font::display(12.*l.big);
+        let y=l.top+10.*l.big;
+        draw(l.headline,y,font,l.big*0.6,if alert{dark}else{edge});
+        draw(l.headline,y,font,0.,ink);
     }
-    for (i, line) in l.lines.iter().enumerate() {
-        draw(
-            line,
-            note_y + 9. + i as f32 * l.small * 12.,
-            l.small,
-            l.small * 1.2,
-            0.,
-            ink,
-        );
+    for (i,line) in l.lines.iter().enumerate(){
+        if line.is_empty(){continue;}
+        let size=(8.*l.small).min((w-68.).min(484.)/Font::body(1.,true).width(line));
+        draw(line,note_y+9.+(i as f32*12.+9.)*l.small,Font::body(size,true),0.,ink);
     }
     if full {
         out.truncate(start);
@@ -222,7 +187,7 @@ mod tests {
                 assert!(l.top >= 104. && l.bottom < h as f32);
                 v.clear();
                 append(&mut v, t, w, h, 4);
-                assert!(v.len() > 120);
+                assert!(v.iter().any(|p|p.normal[0]<0.));
                 assert!(
                     v.iter().all(|p| p.normal[1] > 0.
                         && p.normal[1] <= 0.5

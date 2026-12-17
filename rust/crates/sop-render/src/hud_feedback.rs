@@ -1,6 +1,6 @@
 //! Source main.ts health, tank, payments and ticket validity. This packet
 //! contains only visible results from the host's single progress sample.
-use super::{MAX_VERTICES, Vertex, glyph};
+use super::{MAX_VERTICES, Vertex, typeface::Font};
 use std::fmt::{self, Write};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
@@ -231,24 +231,13 @@ impl Canvas<'_> {
 }
 impl Write for Canvas<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let d = self.scale;
+        let font=Font::display(9.*self.scale);
         for c in s.chars() {
-            for (row, bits) in glyph(c).rows().into_iter().enumerate() {
-                for i in 0..5 {
-                    if bits & (16 >> i) != 0 {
-                        self.rect(
-                            [
-                                self.cursor[0] + i as f32 * d,
-                                self.cursor[1] + row as f32 * d,
-                            ],
-                            [d, d],
-                            self.colour,
-                            1.,
-                        )?;
-                    }
-                }
+            if !c.is_whitespace() {
+                if self.out.len()+6>MAX_VERTICES {return Err(fmt::Error);}
+                font.draw_scaled(self.out,self.extent.map(|v|2./v),c,[self.cursor[0],self.cursor[1]+8.*self.scale],self.colour);
             }
-            self.cursor[0] += 6. * d;
+            self.cursor[0]+=font.advance(c);
         }
         Ok(())
     }

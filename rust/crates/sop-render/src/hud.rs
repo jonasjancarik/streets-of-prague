@@ -3,6 +3,8 @@
 pub(crate) mod typeface;
 #[path="hud_board.rs"]
 mod board;
+#[path="hud_pause.rs"]
+mod pause;
 #[path="hud_destinations.rs"]
 mod destinations;
 #[path="hud_notice.rs"]
@@ -74,6 +76,8 @@ pub struct HudLayout {
     #[serde(skip)]
     pub board: Option<board::Board>,
     #[serde(skip)]
+    pub pause: Option<pause::Panel>,
+    #[serde(skip)]
     pub advances: [[u8; MAX_COLUMNS]; MAX_ROWS],
 }
 impl HudLayout {
@@ -91,6 +95,7 @@ impl HudLayout {
     }
     pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
         if row >= usize::from(self.rows) || self.columns[row] == 0 {return None;}
+        if let Some(p)=self.pause {return Some(p.row(row));}
         if let Some(b)=self.board {return b.rect(row);}
         let [x,y,s]=self.grid();
         let [x,top]=self.offer_dock.map_or([x,y+row as f64*10.*s],|d|d.origin((self.width,self.height),row).map(f64::from));
@@ -105,7 +110,7 @@ impl HudLayout {
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite()||y<top {return None;}
-        let row=if self.offer_dock.is_some() || self.board.is_some(){
+        let row=if self.offer_dock.is_some() || self.board.is_some() || self.pause.is_some(){
             (0..usize::from(self.rows)).find(|&r|self.row_rect(r).is_some_and(|[_,a,_,b]|y>=a&&y<b))?
         }else{((y-top)/(10.*s)).floor() as usize};
         let [left,top,right,bottom]=self.row_rect(row)?;
@@ -116,7 +121,7 @@ impl HudLayout {
             edge+=f64::from(w)*s/2.;
             if x<edge{return Some((row,i));}
         }
-        None
+        self.pause.filter(|_|(4..=12).contains(&row)).map(|_|(row,3))
     }
 }
 impl HudStatus {
@@ -205,6 +210,7 @@ pub(crate) struct State {
     marks: offer::Marks,
     next_marks: offer::Marks,
     board: Option<board::Board>,
+    pause: Option<pause::Panel>,
     advances: [[u8; MAX_COLUMNS]; MAX_ROWS],
     pub(crate) fare: [String;2],
 }
@@ -229,7 +235,7 @@ impl State {
             dock: None,
             marks: Default::default(),
             next_marks: Default::default(),
-            board: None,
+            board: None, pause: None,
             advances: [[0; MAX_COLUMNS]; MAX_ROWS],
             fare: Default::default(),
         }
@@ -348,6 +354,7 @@ impl State {
         }
         self.dock=plan.dock;
         self.board=None;
+        self.pause=if placement.is_none() && self.start.is_none() && bars==0. {pause::Panel::fit(lines,width,height)} else {None};
         if self.start.is_some() {
             let mut rows=["";MAX_ROWS];
             for (dest,line) in rows.iter_mut().zip(lines).skip(1){*dest=line.as_ref();}
@@ -355,6 +362,8 @@ impl State {
             let mut text=self::plan(rows,width,height)?;
             text.start_card=true;
             build((&mut self.vertices, &mut self.advances),rows,(width,height),&text,true,bars,marks);
+        }else if let Some(panel)=self.pause {
+            panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
         }else if bars==0. && self.dock.is_none() && marks.action.is_none()
             && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,&mut self.advances[1]) {
             self.board=Some(board);
@@ -378,6 +387,7 @@ impl State {
             }
             [p.origin[0],p.origin[1],p.origin[0]+(plan.columns as f32*6.+4.)*p.scale,p.origin[1]+(lines.len() as f32*10.+3.)*p.scale]
         });
+        if let Some(panel)=self.pause {self.status.panel=Some(panel.bounds());}
         self.placement=placement;
         if let Some(cs)=self.start {start::wordmark(&mut self.vertices,width,height,cs,self.entrance);}
         for (cached, line) in self.lines.iter_mut().zip(lines) {
@@ -415,7 +425,7 @@ impl State {
             width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,
             columns:std::array::from_fn(|i|if i<self.count&&(i!=0||self.start.is_none()){self.lines[i].chars().count() as u8}else{0}),
             start_card:self.start.is_some(),
-            offer_dock:self.dock, board:self.board, advances:self.advances,
+            offer_dock:self.dock, board:self.board, pause:self.pause, advances:self.advances,
         })
     }
     pub fn retained_bytes(&self) -> usize {
@@ -546,7 +556,7 @@ fn build(
         let fixed = choice.fill.is_some() || choice.cursor.is_some() || badge.is_some()
             || plan.dock.is_some() || action.is_some_and(|a|a.0==row)
             || street.as_ref().is_some_and(|p|row==p.status && p.speed.is_some())
-            || text.contains("   ") || text.contains('[') || text.contains('|');
+            || text.contains('[');
         let measured=typeface::Row::measure(text,row==0 && !fixed,plan.start_card || street.as_ref().is_some_and(|p|p.status==row),fixed);
         advances[row]=measured.widths;
         let mut pen=ox as f32;
@@ -953,20 +963,20 @@ mod tests {
         let mut state = State::new();
         state.update(&[line.into()], 960, 640).unwrap();
         assert_eq!(usize::from(state.status().columns), line.chars().count());
-        // Decode the actual lit quads in the captured 960x640 heading.
-        let mut rows = [0u8; 9];
-        for quad in state.vertices()[6..].chunks_exact(6) {
-            let [x, y, _] = quad[0].position;
-            let x = ((x + 1.) * 480.).round() as i32 - 16 - col as i32 * 12;
-            if (0..10).contains(&x) {
-                let y = ((1. - y) * 320.).round() as usize;
-                rows[(y - 12) / 2] |= 1 << (4 - x / 2);
-            }
-        }
-        assert_eq!(&rows[..2], &[8, 4]);
-        assert_eq!(&rows[2..], &ascii_glyph('E'));
-        assert_eq!(rows, glyph('è').rows());
-        assert_ne!(rows, glyph('É').rows());
+        // The heading uses one atlas quad per visible character. Verify
+        // both the actual grave glyph and the published pointer span.
+        let index=line.chars().take(col).filter(|c|!c.is_whitespace()).count();
+        let quad=&state.vertices()[6+index*6..12+index*6];
+        let uv=|c| {
+            let mut v=Vec::new();
+            typeface::Font::display(22.).draw(&mut v,(960,640),c,[0.;2],[1.;3]);
+            v[0].normal
+        };
+        assert_eq!(quad[0].normal,uv('È'));
+        assert_ne!(quad[0].normal,uv('É'));
+        let l=state.layout().unwrap();
+        let [x,y,r,b]=l.span_rect(0,col,col+1).unwrap();
+        assert_eq!(l.cell_at((x+r)/2.,(y+b)/2.),Some((0,col)));
     }
 
     #[test]

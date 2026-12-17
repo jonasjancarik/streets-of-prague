@@ -1,6 +1,6 @@
 //! Source #t-steer and #t-right. Both hit tests and the retained HUD use
 //! logical pixels. Convert to physical coordinates only at publication.
-use super::{MAX_VERTICES, State, Vertex, glyph};
+use super::{MAX_VERTICES, State, Vertex, typeface::Font};
 #[path="hud_corners.rs"]
 pub mod corners;
 pub type Point = [f64; 2];
@@ -343,21 +343,14 @@ impl Paint<'_> {
         self.caption(rect, text, ink);
     }
     fn caption(&mut self, Rect(l,t,r,b): Rect, text: &str, ink: [f32;3]) {
-        let cells = text.chars().count() as f64;
-        let unit = 2_f64
-            .min((r - l - 8.) / (6. * cells - 1.))
-            .min((b - t - 2.) / 11.);
-        let x = (l + r - unit * (6. * cells - 1.)) / 2.;
-        for (i, c) in text.chars().enumerate() {
-            for (row, bits) in glyph(c).rows().into_iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (16 >> col) != 0 {
-                        let x = x + (6 * i + col) as f64 * unit;
-                        let y = (t + b) / 2. + (row as f64 - 5.5) * unit;
-                        self.rect(Rect(x, y, x + unit, y + unit), ink, 1.);
-                    }
-                }
-            }
+        if text.is_empty() || r-l<=8. || b-t<=2. {return;}
+        let size=12_f32.min((r-l-8.) as f32/Font::body(1.,true).width(text)).min((b-t-2.) as f32);
+        let font=Font::body(size,true);
+        let mut x=((l+r) as f32-font.width(text))*0.5;
+        let y=(t+b) as f32*0.5+size*0.35;
+        for c in text.chars(){
+            if !c.is_whitespace(){font.draw_scaled(self.out,self.scale.map(|v|v as f32),c,[x,y],ink);}
+            x+=font.advance(c);
         }
     }
 }

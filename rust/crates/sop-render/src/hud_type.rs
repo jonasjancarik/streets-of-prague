@@ -1,6 +1,6 @@
 //! Source CSS type faces. Metrics and coverage are baked together by
 //! scripts/rust-hud-fonts.mjs. No per-frame rasterization or font discovery.
-use super::{Vertex, solid};
+use super::Vertex;
 use wgpu::util::DeviceExt;
 
 const TABLE: usize = 352 * 4 * 16;
@@ -66,12 +66,21 @@ impl Font {
     }
 
     pub fn draw(self, out: &mut Vec<Vertex>, extent: (u32,u32), ch: char, origin: [f32;2], color: [f32;3]) {
-        let [x,y,w,h,l,a,_,size] = self.metrics(ch);
-        let s = self.1 / size;
-        let start = out.len();
-        solid(out, extent, [origin[0]-l*s, origin[1]-a*s, w*s, h*s], color);
-        for (v,(u,t)) in out[start..].iter_mut().zip([(0.,0.),(0.,1.),(1.,0.),(1.,0.),(0.,1.),(1.,1.)]) {
-            v.normal = [-1.-(x+u*w)/2048., 1., (y+t*h)/1024.];
+        self.draw_scaled(out,[2./extent.0 as f32,2./extent.1 as f32],ch,origin,color);
+    }
+
+    pub fn width(self, text: &str) -> f32 {
+        text.chars().map(|ch|self.advance(ch)).sum()
+    }
+
+    pub fn draw_scaled(self, out:&mut Vec<Vertex>, scale:[f32;2], ch:char, origin:[f32;2], color:[f32;3]) {
+        let [x,y,w,h,l,a,_,size]=self.metrics(ch);
+        let s=self.1/size;
+        for (u,t) in [(0.,0.),(0.,1.),(1.,0.),(1.,0.),(0.,1.),(1.,1.)] {
+            out.push(Vertex {
+                position:[(origin[0]+(u*w-l)*s)*scale[0]-1.,1.-(origin[1]+(t*h-a)*s)*scale[1],0.],
+                color, normal:[-1.-(x+u*w)/2048.,1.,(y+t*h)/1024.], uv:[0.;2],
+            });
         }
     }
 }

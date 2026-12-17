@@ -23,6 +23,22 @@ const MAX_SURVEY_ROWS: usize = 262_144;
 const MAX_SURVEY_ENCODED: usize = 2 * 1024 * 1024;
 const MAX_SURVEY_DECODED: usize = 4 + MAX_SURVEY_ROWS * 9;
 const MAX_BINS: usize = 1024;
+
+/// Mapped furniture uses catalogue indices. Inferred furniture uses the
+/// two 15-bit coordinates from inference::row. Bit 31 belongs to audio.
+/// Callers still authenticate the actual row against its tile receipt.
+pub const fn valid_row_id(row:u32)->bool {
+    row < MAX_ROWS as u32 || row >> 30 == 1
+}
+
+#[test]
+fn bin_identity_domains_are_disjoint_from_audio() {
+    assert!(valid_row_id(54_266));
+    assert!(valid_row_id(0x6026_40d9));
+    assert!(valid_row_id(0x7fff_ffff));
+    assert!(!valid_row_id(MAX_ROWS as u32));
+    assert!(!valid_row_id(0xe026_40d9));
+}
 pub(crate) const MAX_PREP: usize = 64 * 1024 * 1024;
 #[derive(Clone, Copy)]
 struct Row {

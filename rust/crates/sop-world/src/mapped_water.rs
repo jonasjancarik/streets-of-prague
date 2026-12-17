@@ -259,11 +259,24 @@ pub(crate) fn drape(
         ),
         cancel,
     };
+    // tileWorker.ts supplies the same ordered roadSurfaceBoxes for all
+    // ground layers. ground.ts only tests them on non-afloat faces.
+    let input_bytes=mesh.retained_bytes();
+    let (boxes,box_work)=if worker_recipe && !afloat {
+        crate::bounded::physics::grade_boxes(world,limits.bytes.checked_sub(input_bytes)
+            .context("water grade input overlap")?)?
+    } else {(Vec::new(),0)};
+    let held=boxes.capacity()*size_of::<[f64;4]>();
+    let limits=g::Limits {
+        bytes:limits.bytes.checked_sub(held).context("water grade retention")?,
+        work:limits.work.checked_sub(box_work).context("water grade work")?,
+        ..limits
+    };
     let settings = g::RefinementSettings {
         bend: g::BendSettings {
             fine: if worker_recipe { world.water_refinement() } else { 2. },
             flat: 8.,
-            road_boxes: None,
+            road_boxes: (!boxes.is_empty()).then_some(boxes.as_slice()),
             has_sides: source.sides.is_some(),
         },
         afloat,
@@ -289,7 +302,12 @@ pub(crate) fn drape(
         (p, None)
     };
     let p = kernel(g::conform(p, sides, d.r#box, 2., limits))?;
-    kernel(g::pack_draped(p, afloat, &mut source, limits))
+    let mut arrays=kernel(g::pack_draped(p, afloat, &mut source, limits))?;
+    arrays.work+=box_work;
+    // The ordered grouping table is freed before refinement starts.
+    let groups=if worker_recipe && !afloat {d.magistrala.len()*size_of::<(i64,[f64;4])>()}else{0};
+    arrays.peak_bytes=held+arrays.peak_bytes.max(input_bytes+groups);
+    Ok(arrays)
 }
 
 #[cfg(not(target_arch="wasm32"))]
