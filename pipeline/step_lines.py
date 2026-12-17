@@ -45,6 +45,13 @@ SPAN = 6.0  # m either side of the line: the scan's rise across it caps a half-w
 STEP_SLACK = 0.5  # m over the scan's rise a half-walked step may be
 WALKED = 0.6  # share of a side's points the walk must find a height for, or the side isn't walked
 WATER = 1
+# A side's ground may be two grounds along one line: round the corner where a railway's
+# cutting meets its tunnel's face, the hill beside the face and the cutting's floor are
+# both plain ground on the line's low side, 5 m apart. Smoothed together, the face's foot
+# came up to the hill over its first metres and the mouth had wall across it there
+# (Libeň). Readings next to each other CLIFF apart, the ground steady CLIFF_RUN either
+# side, are a cliff, and nothing is smoothed across one.
+CLIFF, CLIFF_RUN = 2.0, 4.0  # m, m along the line
 # Trial (November 2026): each wall's top as straight pieces at an even grade
 # (straight_tops), off by default.
 STRAIGHT_TOPS = False
@@ -216,14 +223,32 @@ def heights(run, read, at, box, flat=()):
 
 def _smoothed(s, h):
     """Smoothed along the line over SIGMA (the points with no height left out), and no
-    height where the nearest reading along it is further than GAP."""
+    height where the nearest reading along it is further than GAP. Not across a cliff
+    (CLIFF): each side of one by itself."""
     ok = np.isfinite(h)
     if ok.any():
         w = np.exp(-((s[:, None] - s[None, ok]) ** 2) / (2 * SIGMA * SIGMA))
+        part = _parts(s[ok], h[ok])
+        if part[-1]:
+            # (A point with no reading is on its nearest reading's side.)
+            mine = part[np.abs(s[:, None] - s[None, ok]).argmin(axis=1)]
+            w = np.where(mine[:, None] == part[None, :], w, 0.0)
         with np.errstate(invalid="ignore"):  # far from any reading: no height, below
             h = (w * h[ok]).sum(axis=1) / w.sum(axis=1)
         h[np.abs(s[:, None] - s[None, ok]).min(axis=1) > GAP] = np.nan
     return h
+
+
+def _parts(s, h):
+    """Which stretch of the line each reading is in, the stretches parted at the cliffs
+    (CLIFF): where two readings next to each other differ by CLIFF and so does the
+    ground CLIFF_RUN either side of them (their medians: one reading off is no cliff)."""
+    part = np.zeros(len(h), dtype=int)
+    for k in np.nonzero((np.abs(np.diff(h)) >= CLIFF) & (np.diff(s) <= GAP))[0]:
+        a, b = h[(s >= s[k] - CLIFF_RUN) & (s <= s[k])], h[(s >= s[k + 1]) & (s <= s[k + 1] + CLIFF_RUN)]
+        if len(a) >= 2 and len(b) >= 2 and abs(np.median(a) - np.median(b)) >= CLIFF and np.ptp(a) < CLIFF and np.ptp(b) < CLIFF:
+            part[k + 1:] += 1
+    return part
 
 
 def _walked(s, read_, walks, run, pts, normal, read):
@@ -305,7 +330,7 @@ def _carried_in_rows(z, line):
     return np.where(count == 0, line, out)
 
 
-def for_tile(box, water, terraces, read, driven=None, soft=None):
+def for_tile(box, water, terraces, read, driven=None, soft=None, channels=()):
     """The tile's step lines (see the top), from its map water (polygons as rings) and
     its terraces (dtm_heights.py; a label-1 one is its water as the terrain has it).
     `read(xs, ys, label)`: the ground's height on that side at the points. `driven(xs,
@@ -314,6 +339,10 @@ def for_tile(box, water, terraces, read, driven=None, soft=None):
     street meets no sharp step. `soft`: where an outline was only cut (a wall's top
     strip's ends and far side, dtm_heights.SOFT_NEAR): a line within SOFT of it is level,
     at the sides' mean."""
+    # On a river inferred from a centre line there is no surveyed quay. The
+    # nearest dry sample can be several metres up the slope (Rokytka). Keep
+    # the bank low at the waterline and let the terrain rise behind it.
+    channel = shapely.union_all([shapely.Polygon(p[0], p[1:]).buffer(.2) for p in channels]) if channels else None
     own_water = next((t["polys"] for t in terraces if t["label"] == WATER), None)
     water = own_water if own_water is not None else water
     at = sides(water, terraces)
@@ -324,6 +353,12 @@ def for_tile(box, water, terraces, read, driven=None, soft=None):
         pts, hl, hr = heights(run, read, at, box, flat)
         if not len(pts):
             continue
+        inferred = False
+        if channel is not None and set(run["lr"]) == {0, WATER}:
+            bank, surface = (hl, hr) if run["lr"][0] == 0 else (hr, hl)
+            near = shapely.contains_xy(channel, pts[:, 0], pts[:, 1]) & np.isfinite(surface)
+            bank[near] = surface[near] + .35
+            inferred = near.any()
         # Hardly a step: the ground runs on across the line, at the two sides' mean.
         low = np.abs(hl - hr) < STEP_MIN
         hl[low] = hr[low] = (hl[low] + hr[low]) / 2
@@ -341,7 +376,7 @@ def for_tile(box, water, terraces, read, driven=None, soft=None):
             hl[crossed], hr[crossed] = np.nan, np.nan
         if not (np.isfinite(hl) | np.isfinite(hr)).any():
             continue
-        lines.append({"l": run["lr"][0], "r": run["lr"][1],
+        lines.append({"l": run["lr"][0], "r": run["lr"][1], **({"channel": True} if inferred else {}),
                       "pts": [[round(float(x), 2), round(float(y), 2), round(float(a), 2) if np.isfinite(a) else None,
                                round(float(b), 2) if np.isfinite(b) else None] for (x, y), a, b in zip(pts, hl, hr)]})
     return lines

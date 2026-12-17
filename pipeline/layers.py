@@ -35,13 +35,16 @@ with the terrain heights.
 
 import gzip
 import json
+import math
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 from osm_area import OUT
+import barrier_levels
 import build_cache
 import tin_record
 
@@ -314,6 +317,42 @@ def utility_processing() -> list:
     return [build_cache.digest(Path(__file__).with_name("ipr_utility.py").read_bytes())]
 
 
+def beds_processing() -> list:
+    return [build_cache.digest(Path(__file__).with_name("tram_beds.py").read_bytes())]
+
+
+BED_KINDS = ("bed_gravel", "bed_grass", "bed_sett")
+RAISED_KINDS = ("raised_gravel", "raised_grass")  # beds on a strip the map has as pavement
+
+
+def merge_beds(t: dict, beds: dict | None):
+    """Put what the trams' beds are made of (tram_beds.py) into a tile's roads: the beds of
+    ballast or grass it found in the carriageway join the survey's `trambed`, and every tile
+    with a bed says which of it is ballast, grass or setts (the rest is asphalt), even when
+    none is: the game takes a tile with none of these keys for one from before, all ballast."""
+    roads = dict(t["roads"])
+    if beds and beds.get("trambed"):
+        roads["trambed"] = [*roads.get("trambed", []), *beds["trambed"]]
+    if roads.get("trambed"):
+        for k in BED_KINDS:
+            roads[k] = (beds or {}).get(k, [])
+    for k in RAISED_KINDS:
+        if beds and beds.get(k):
+            roads[k] = beds[k]
+    t["roads"] = roads
+
+
+SKIPPED: list[str] = []  # what the last assembly left out (put_together lists it again at the end)
+
+
+def skipped(message: str):
+    """A layer or step the assembly goes on without (not --strict). Said as a warning, on
+    stderr, and listed again when the assembly ends: a single line in a long log went
+    unseen in December 2026, and two betas went out without the trees' canopy."""
+    SKIPPED.append(message)
+    print(f"WARNING: {message}", file=sys.stderr, flush=True)
+
+
 def surveyed_layer(area, name, processing, meta, command, strict):
     """An optional layer made from a survey (ipr_greenery.py, ipr_utility.py), or None if it
     isn't there or was made by other code, from other downloads or for other tiles."""
@@ -323,7 +362,7 @@ def surveyed_layer(area, name, processing, meta, command, strict):
         message = f"{area}: the {name} layer was made by other code or from other sources; run {command} build {area}"
         if strict:
             raise SystemExit(message)
-        print(message)
+        skipped(message)
         return None
     return layer
 
@@ -393,6 +432,58 @@ def tiles(area: str, meta: dict | None = None):
             yield i, j, {"i": i, "j": j, "box": [round(v, 2) for v in tile_box(meta, i, j)], **{key: t[key] for key in ORDER}}
 
 
+class DeckRoads:
+    """Which bridge decks carry a car road, deck by deck rather than tile by tile. A tile has
+    only the streets clipped to it, and the game paints a deck that has none of them as one
+    without streets (dark asphalt): a corner of the tram ramp up to Barrandov, on one level
+    with K Barrandovu beside it, was asphalt between two paved tiles. Here a tile's piece of a
+    level is marked `roads` when a car road's bridge way of that level runs on the same deck,
+    the level's outlines in the tiles round it joined up. Not where the tile's carriageways
+    cover CARRIAGEWAY of the piece or more, nor where any of the tile's car streets runs over
+    it: that's a road's asphalt deck (the game paints a deck with none of the tile's streets
+    on its level asphalt, and a slip road's deck at 49.983, 14.394 came out paving)."""
+
+    CARRIAGEWAY = 0.2
+
+    def __init__(self, on_levels):
+        self.on_levels, self.lines = on_levels, {}
+
+    def collect(self, streets_chunk):
+        from osm_area import CAR_ROADS
+        from shapely.geometry import LineString
+        for w in streets_chunk.get("structures", []):
+            if w.get("kind") != "bridge" or w.get("hw") not in CAR_ROADS or len(w["pts"]) < 2:
+                continue
+            level = self.on_levels.edge({"bridge": True, "pts": w["pts"]})
+            if level is not None:
+                self.lines.setdefault(level, []).append(LineString(w["pts"]))
+
+    def mark(self, i, j, structures, tiles, roads=None, drive=()):
+        from shapely import STRtree
+        from shapely.geometry import Polygon
+        from shapely.ops import unary_union
+        if not hasattr(self, "trees"):
+            self.trees = {lv: STRtree(lines) for lv, lines in self.lines.items()}
+        shape = lambda polys, grow=0.0: unary_union([Polygon(p[0], p[1:]).buffer(grow) for p in polys])  # noqa: E731
+        for s in structures:
+            tree = self.trees.get(s["level"]) if s["kind"] == "bridge" else None
+            if tree is None:
+                continue
+            # (Each tile's outline is cut at its edge: grown a little, the pieces join up.)
+            near = [p for di in (-1, 0, 1) for dj in (-1, 0, 1) for o in tiles.get(f"{i + di}_{j + dj}", [])
+                    if o["kind"] == "bridge" and o["level"] == s["level"] for p in o["polys"]]
+            joined, own = shape(near, 0.05), shape(s["polys"])
+            from shapely.geometry import LineString
+            if any(len(e["pts"]) > 1 and own.intersects(LineString(e["pts"])) for e in drive):
+                continue
+            if roads and own.area:
+                lanes = shape([r for k in ("road", "sett") for r in roads.get(k, [])])
+                if own.intersection(lanes).area >= self.CARRIAGEWAY * own.area:
+                    continue
+            if any(len(tree.query(g, predicate="intersects")) for g in getattr(joined, "geoms", [joined]) if g.intersects(own)):
+                s["roads"] = True
+
+
 def tunnel_shapes(terrain):
     """The tunnel levels' outlines of every tile, as one shape (None without any)."""
     from shapely.geometry import Polygon
@@ -400,6 +491,30 @@ def tunnel_shapes(terrain):
     shapes = [Polygon(p[0], p[1:]).buffer(0) for tile in (terrain or {}).get("tiles", {}).values()
               for lv in tile if lv["kind"] == "tunnel" for p in lv["polys"]]
     return unary_union(shapes) if shapes else None
+
+
+def tunnel_tracks(tracks, tile):
+    """The railway tunnels' tracks in a tile (the terrain's `tracks` at levels 0 and below,
+    structures.rail_tunnel_pieces; `tile`: its box as a polygon): ([{level, pts}] on the
+    tunnel levels, for its bridgeTracks; [{kind, tunnel, pts}] on the ground, for its rails).
+    The tiles' own rails have no track in a railway tunnel (osm_area.py)."""
+    from shapely.geometry import LineString
+    below, down = [], []
+    for t in tracks:
+        if t["level"] > 0 or len(t["pts"]) < 2:
+            continue
+        line = LineString(t["pts"])
+        if not line.intersects(tile):
+            continue
+        for g in getattr(part := line.intersection(tile), "geoms", [part]):
+            if g.geom_type != "LineString" or g.length < 0.1:
+                continue
+            pts = [[round(x, 2), round(y, 2)] for x, y in g.coords]
+            if t["level"] < 0:
+                below.append({"level": t["level"], "pts": pts})
+            else:
+                down.append({"kind": "rail", "tunnel": True, "pts": pts})
+    return below, down
 
 
 def in_tunnel(shape, pts):
@@ -447,10 +562,81 @@ def add_moravkova_frontage(tile):
                                  "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]})
 
 
+def put_treesize(t: dict, treesize: dict, k: str):
+    """Put the tree_sizes layer into tile k: its canopy, and each measured tree's top,
+    radius, outline and colour after [x, y, kind]. (Putting it twice gives the same tile.)"""
+    if k in treesize.get("canopy", {}):
+        t["canopy"] = treesize["canopy"][k]
+    else:
+        t.pop("canopy", None)
+    sizes = {(s[0], s[1]): s[2:] for s in treesize["tiles"].get(k) or []}
+    if sizes:
+        t["trees"] = [[p[0], p[1], p[2] if len(p) > 2 else 0, *sizes[p[0], p[1]]] if (p[0], p[1]) in sizes else p
+                      for p in t["trees"]]
+
+
+def assemble_treesize(area: str) -> dict:
+    """Put a rebuilt tree_sizes layer into the assembled tiles without reassembling the rest
+    (as assemble_parking does for the parking zones): the ground meshes and the road fit
+    built over the tiles stay theirs. In December 2026 a map's tiles had been assembled
+    while the layer was out of date and went without it."""
+    meta = read_meta(area)
+    treesize = surveyed_layer(area, "treesize", treesize_processing(), meta, "tree_sizes.py", True)
+    if not treesize:
+        raise SystemExit(f"{area}: no tree_sizes layer; run tree_sizes.py build {area} --no-assemble first")
+    out = OUT / f"{area}_now"
+    written = 0
+    for path in sorted((out / "tiles").glob("*_*.json")):
+        k = path.stem
+        tile = json.loads(path.read_text(encoding="utf-8"))
+        before = dumps(tile)
+        put_treesize(tile, treesize, k)
+        raw = dumps(tile)
+        if raw != before:
+            written += write(path, raw)
+    print(f"{area}: tree sizes and canopy put into {written} tiles; other layers preserved", flush=True)
+
+
+def assemble_parking(area: str) -> dict:
+    """Update paid-parking sections without reassembling unrelated map layers.
+
+    The geometry build timestamp and road-fit.json stay paired. A parking refresh
+    has its own timestamp, and never revalidates or drops cached visual layers.
+    """
+    meta = read_meta(area)
+    out = OUT / f"{area}_now"
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    if index.get("format") != FORMAT or any(index.get(k) != meta.get(k) for k in
+                                           ("area", "tile", "cols", "rows", "origin", "size", "bbox_wgs84")):
+        raise ValueError("Parking-only assembly requires an existing map with the same format and tile grid")
+    written = 0
+    for ci, cj in chunks(meta):
+        parking = read_chunk(area, "parking", ci, cj)["tiles"]
+        for i, j in chunk_tiles(meta, ci, cj):
+            path = out / "tiles" / f"{i}_{j}.json"
+            if not path.exists():
+                continue
+            sections = parking.get(f"{i}_{j}", {}).get("sections", [])
+            tile = json.loads(path.read_text(encoding="utf-8"))
+            if tile.get("sections", []) == sections:
+                continue
+            tile["sections"] = sections
+            written += write(path, dumps(tile))
+    index["parkingInTiles"] = bool(meta.get("parking"))
+    index["parkingBuilt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    write(out / "index.json", dumps(index))
+    print(f"{area}: parking sections updated in {written} tiles; other layers preserved", flush=True)
+    return index
+
+
 def assemble(area: str, strict=False) -> dict:
     """Write the game's tiles, index.json and names.json from the layers, then the road
     fit over them (road_fit.after_assemble), which must carry the same build."""
+    SKIPPED.clear()
     index = put_together(area, strict)
+    if SKIPPED:
+        print(f"WARNING: {area} was assembled without {len(SKIPPED)} of its parts; the map lacks them:\n"
+              + "\n".join(f"  - {m}" for m in SKIPPED), file=sys.stderr, flush=True)
     import road_fit  # (it reads the map back through modules that import this one)
     road_fit.after_assemble(index, OUT / f"{area}_now", folder(area) / "road-fit")
     return index
@@ -474,7 +660,7 @@ def put_together(area: str, strict=False) -> dict:
         message = f"{area}: the ground cover was made by other code or from other sources; run ground_cover.py build {area}"
         if strict:
             raise SystemExit(message)
-        print(message)
+        skipped(message)
         cover = None
     young = read_layer(area, "young")
     if young and not (young.get("tile") == meta["tile"] and young.get("processing") == young_processing()
@@ -482,10 +668,11 @@ def put_together(area: str, strict=False) -> dict:
         message = f"{area}: the young woods were made by other code or from other sources; run young_woods.py build {area}"
         if strict:
             raise SystemExit(message)
-        print(message)
+        skipped(message)
         young = None
     greenery = surveyed_layer(area, "greenery", greenery_processing(), meta, "ipr_greenery.py", strict)
     utility = surveyed_layer(area, "utility", utility_processing(), meta, "ipr_utility.py", strict)
+    beds = surveyed_layer(area, "beds", beds_processing(), meta, "tram_beds.py", strict)
     treesize = surveyed_layer(area, "treesize", treesize_processing(), meta, "tree_sizes.py", strict)
     for name, layer in (("ipr", ipr), ("terrain", terrain)):
         options = layer.get("options")
@@ -495,7 +682,7 @@ def put_together(area: str, strict=False) -> dict:
             if strict:
                 raise SystemExit(message)
             if layer:
-                print(message)
+                skipped(message)
     if strict:
         # Check coverage and payloads before the first assembled output is changed.
         keys = set()
@@ -532,18 +719,36 @@ def put_together(area: str, strict=False) -> dict:
     on_levels = None
     if terrain and terrain.get("index", {}).get("wayLevels"):
         import structures
-        on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}))
+        on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}), terrain.get("tracks", []))
     import bridge_joins
     join_shapes, join_spans = {}, {}
+    from path_bridges import PathBridges
+    path_bridges = PathBridges(terrain.get("ways", [])) if on_levels else None
+    deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
+    bridged = []  # (the railway OSM tags as on a bridge: structures.OnLevels.rails)
     for ci, cj in chunks(meta):
-        rails += read_chunk(area, "ground", ci, cj)["rails"]
+        chunk_rails = read_chunk(area, "ground", ci, cj)["rails"]
+        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in chunk_rails]
+        bridged += [r["pts"] for r in chunk_rails if r.get("kind") == "rail" and r.get("bridge") and len(r["pts"]) > 1]
         streets_chunk = read_chunk(area, "streets", ci, cj)
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
+            deck_roads.collect(streets_chunk)
         for name, (length, x, y) in streets_chunk["names"].items():
             if length > names.get(name, (0,))[0]:
                 names[name] = (length, x, y)
+    # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py),
+    # and the tiles' heights, for the levels of the tracks (structures.settle_levels).
+    reach = None
+    if terrain:
+        from rail_reach import RailReach
+        # (With the railway tunnels' tracks the terrain left on the ground: tunnel_tracks.)
+        rails += [{"kind": "rail", "tunnel": True, "pts": t["pts"]} for t in terrain.get("tracks", []) if t["level"] == 0]
+        # (Beyond an edge the ground as the tile there has it: its mesh's where it has one,
+        # from what tin_tiles.py kept of it. So after new meshes, assemble again.)
+        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels,
+                          laid=tin_record.default_work(area) / "rail-heights", meshed=set(tin_rec["tiles"]), bridged=bridged)
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
     magistrala = tile_profiles(meta)
@@ -552,6 +757,10 @@ def put_together(area: str, strict=False) -> dict:
     for i, j, t in tiles(area, meta):
         k = f"{i}_{j}"
         add_moravkova_frontage(t)
+        if terrain:
+            from shapely.geometry import box as shape_box
+            below_ground, tunnel_rails = tunnel_tracks(terrain.get("tracks", []), shape_box(*tile_box(meta, i, j)))
+            t["rails"] = t["rails"] + tunnel_rails
         merged_green = False
         # Where its woods are young, if made for the woods and heights as they are now.
         if young and k in young["inputs"]:
@@ -579,15 +788,14 @@ def put_together(area: str, strict=False) -> dict:
         # [x, y, kind, top, radius].
         # What grows where, and how high (tree_sizes.py, canopy_cells): the game makes trees
         # up only where there are leaves, and fills the canopy no mapped crown covers.
-        if treesize and k in treesize.get("canopy", {}):
-            t["canopy"] = treesize["canopy"][k]
-        if treesize and treesize["tiles"].get(k):
-            sizes = {(s[0], s[1]): s[2:] for s in treesize["tiles"][k]}
-            t["trees"] = [[p[0], p[1], p[2] if len(p) > 2 else 0, *sizes[p[0], p[1]]] if (p[0], p[1]) in sizes else p
-                          for p in t["trees"]]
+        if treesize:
+            put_treesize(t, treesize, k)
         # What lies in and stands on its streets (ipr_utility.py): [x, y, kind].
         if utility and utility["tiles"].get(k):
             t["utility"] = utility["tiles"][k]
+        # What the trams' beds are made of (tram_beds.py).
+        if beds:
+            merge_beds(t, beds["tiles"].get(k))
         got = ipr and ipr["tiles"].get(k)
         if got:
             missing = set(got["noIpr"])
@@ -605,10 +813,15 @@ def put_together(area: str, strict=False) -> dict:
                     if e.get("tunnel") and not in_tunnel(tunnels, e["pts"]):
                         del e["tunnel"]
         # Its bridges and tunnels (the heights are in its .levels.bin).
+        under_ipr = None
         if terrain and terrain.get("tiles", {}).get(k):
             t["structures"] = terrain["tiles"][k]
+            if on_levels:  # (the street's own surfaces on a deck of structures.ipr_bridges)
+                import structures
+                t["structures"] = [dict(st) for st in t["structures"]]
+                under_ipr = structures.ipr_deck_surfaces(t["structures"], t["roads"], terrain.get("ways", []), t["areas"])
         # Which level each street on a bridge or in a tunnel is on, and each stretch of
-        # tram track on a bridge: where two bridges cross, the outlines alone don't say.
+        # tram or railway track on a bridge: where bridges cross, outlines alone don't say.
         if on_levels:
             for edges in (t["drive"], t["walk"]):
                 for e in edges:
@@ -616,6 +829,12 @@ def put_together(area: str, strict=False) -> dict:
                     if cut:  # (a street on the ground over an underpass's cutting: see structures.cuttings)
                         if len(cut) > 1:
                             e["levels"] = cut
+                            # (Its deck's ends meet the street from the terrain's own height,
+                            # not as a landing bridge_joins graded: tin_tiles holds none. Not
+                            # a deck on IPR's bridge: the LiDAR at its ends is the hollow
+                            # under its edge, holes in Strakonická before its deck.)
+                            if not on_levels.over_ipr(e):
+                                e["overCutting"] = True
                         else:
                             e["level"] = cut[0][1]
                         continue
@@ -625,8 +844,27 @@ def put_together(area: str, strict=False) -> dict:
                         along = on_levels.stretches(e)
                         if along:  # (an edge of several ways, not all on one level)
                             e["levels"] = along
+            # A crash barrier along a bridge's or a tunnel's carriageway is on its level (barrier_levels.py).
+            t["fences"] = barrier_levels.on_levels(t["fences"], t["drive"])
+            beyond = reach.tile(k) if reach else []
+            if beyond:
+                t["railReach"] = beyond
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
-                t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"])
+                # (With the tiles' heights: the tracks settled where their levels left a step in them.)
+                t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"], heights=reach)
+                # (And the railway tunnels' tracks on their levels, structures.rail_tunnel_pieces.)
+                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach) + below_ground
+            # (The game doesn't read a track's bridge tag: only deckRails above need it.)
+            t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
+            # (And the ground under those decks without the street's own surfaces, now its
+            # streets have their levels and its trams their decks.)
+            if under_ipr:
+                over = None
+                if reach is not None:
+                    def over(level, x, y, k=k):
+                        h = reach.level_height(reach.key(x, y), level, x, y)
+                        return math.nan if h is None else h - reach.ground(x, y)
+                structures.ipr_clear_under(t, under_ipr, over)
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]
@@ -635,11 +873,16 @@ def put_together(area: str, strict=False) -> dict:
             t["stepLines"] = terrain["steplines"][k]
         if k in join_shapes:
             t["structures"] = join_shapes[k]
+        if path_bridges:
+            path_bridges.attach(t)
+        if deck_roads and t.get("structures"):
+            deck_roads.mark(i, j, t["structures"], terrain.get("tiles", {}), t["roads"], t["drive"])
         bridge_joins.apply_spans(t["drive"], join_spans)
         if station_crossing:
             station_crossing.fit(t)
         if k in magistrala:
             t["magistrala"] = magistrala[k]
+        t["areas"].pop("channel", None)  # terrain input only, after checking cover inputs
         text = dumps(t)
         written += write(out_dir / "tiles" / f"{k}.json", text)
         if tin_rec["tiles"]:  # (what its ground mesh is made from, as the file has it)
@@ -680,7 +923,7 @@ def put_together(area: str, strict=False) -> dict:
             message = f"{len(keys - set(layer['made_for']))} tiles are new since {name}.py ran: run it again"
             if strict:
                 raise SystemExit(message)
-            print(message)
+            skipped(message)
     # The tiles' .bin files are gzipped (.bin.gz) since both IPR steps do it.
     gz = [bool(layer.get("gzip")) for layer in (ipr, terrain) if layer]
     if gz and all(gz):
@@ -688,9 +931,9 @@ def put_together(area: str, strict=False) -> dict:
     elif any(gz):
         print("the IPR buildings and the terrain were built by different versions: run both again")
     if out_of_date:
-        print(f"{out_of_date} tiles changed since their ground cover was made, and have none: run ground_cover.py build {area}")
+        skipped(f"{out_of_date} tiles changed since their ground cover was made, and have none: run ground_cover.py build {area}")
     if young_out_of_date:
-        print(f"{young_out_of_date} tiles changed since their young woods were made, and have none: run young_woods.py build {area}")
+        skipped(f"{young_out_of_date} tiles changed since their young woods were made, and have none: run young_woods.py build {area}")
     write(out_dir / "index.json", dumps(index))
     write(out_dir / "names.json", dumps({k: v[1:] for k, v in sorted(names.items())}))
     write(out_dir / "leaving.json", dumps({graph: list(edges.values()) for graph, edges in outward.items()}))
@@ -735,5 +978,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Assemble the map from completed layers")
     ap.add_argument("area", nargs="?", default="centrum")
     ap.add_argument("--strict", action="store_true", help="reject incomplete chunks or stale IPR/terrain dependencies before publication")
+    ap.add_argument("--trees-only", action="store_true", help="only put the tree_sizes layer into the assembled tiles")
     args = ap.parse_args()
-    assemble(args.area, strict=args.strict)
+    if args.trees_only:
+        assemble_treesize(args.area)
+    else:
+        assemble(args.area, strict=args.strict)

@@ -146,6 +146,7 @@ class ChunkBuildTests(unittest.TestCase):
                                  (di_tracks, "CACHE", self.root / "di"),
                                  (di_tracks, "AXES", self.root / "di" / "axes.pkl"),
                                  (di_tracks, "MOVES", self.root / "di" / "moves.pkl"),
+                                 (di_tracks, "SOURCE", self.root / "di" / "tracks.osm.pbf"),
                                  (build_tiles, "_sections", None),
                                  (build_tiles, "AREAS", {"ujezd": (14.4, 50.08, 14.4005, 50.0805)})]:
             self.stack.enter_context(patch.object(obj, attr, value))
@@ -356,6 +357,13 @@ class ChunkBuildTests(unittest.TestCase):
 <gml:posList>-100 -100 180 400 -100 182 -100 400 184 -100 -100 180</gml:posList>
 </gml:Triangle></root>''', encoding="utf-8")
 
+        # The synthetic triangle only covers part of the tile. Supply an
+        # offline block and exercise its identity through strict assembly.
+        self.stack.enter_context(patch.object(dmr5g, "CACHE", self.root / "ground"))
+        block = dmr5g.raster_path("fixture")
+        block.parent.mkdir()
+        block.write_bytes(b"fixture")
+        self.stack.enter_context(patch.object(dmr5g, "fill_missing", return_value=(0, [block])))
         for obj, attr, value in [(building_age, "CACHE", ages),
                                  (ipr_buildings, "OUT", self.out), (ipr_buildings, "CACHE", cache),
                                  (ipr_buildings, "MESH_COLOURS", self.root / "colours"),
@@ -368,11 +376,16 @@ class ChunkBuildTests(unittest.TestCase):
                                  (dtm_heights, "PACKAGES", self.root / "dtm" / "ZPS_OPL"),
                                  (dtm_heights, "LINES", self.root / "dtm" / "ZPS_KR"),
                                  (structures, "CACHE", cache),
-                                 (structures, "build", lambda *args, **kwargs: {})]:
+                                 (structures, "build", lambda *args, **kwargs: {}),
+                                 # (The fixture's shapefile is an empty file: nothing reads it.)
+                                 (structures, "ipr_decks", lambda *args, **kwargs: {})]:
             self.stack.enter_context(patch.object(obj, attr, value))
         bridge = cache / "mosty" / "mosty.shp"
         bridge.parent.mkdir()
         bridge.touch()
+        # These empty files exercise source tracking. There are no deck
+        # polygons to read, and the .dbf only arrives later in this test.
+        self.stack.enter_context(patch.object(structures, "ipr_decks", return_value={}))
         # The two builds are compared byte for byte, and the index records when it was built.
         self.stack.enter_context(patch.object(layers.time, "gmtime", return_value=layers.time.gmtime(0)))
 
@@ -387,6 +400,7 @@ class ChunkBuildTests(unittest.TestCase):
         layers.assemble("ujezd", strict=True)
         expected = {p.relative_to(self.out): p.read_bytes() for p in self.out.rglob("*") if p.is_file()}
 
+        self.assertIn(str(block.resolve()), layers.read_layer("ujezd", "terrain")["sources"])
         # A warm staged run does not even read sheets. A warm immediate run assembles.
         with patch.object(ipr_buildings, "read_sheet") as b, patch.object(ipr_terrain, "read_sheet") as t, \
                 patch.object(layers, "assemble", wraps=layers.assemble) as assemble:
@@ -486,7 +500,14 @@ class ProcessingKeyTests(unittest.TestCase):
             before = {layer: build_cache.processing(layer) for layer in self.LAYERS}
             for name, old, new, expected in (
                     ("build_audio.py", "", "\n# unrelated audio edit", set()),
-                    ("plots.py", "", "\n# changed garden helper", {"ground"}),
+                    ("plots.py", 'return zlib.crc32("|"', 'return zlib.crc32("/"', {"ground"}),
+                    # Comments, docstrings and layout don't change what the chunk layers' code
+                    # makes; the other layers still count every byte.
+                    ("osm_area.py", "LANE_WIDTH = 3.25", "LANE_WIDTH = 3.25  # a note\n\n", set()),
+                    ("osm_area.py", '"""Today\'s OpenStreetMap', '"""Today\'s fresh OpenStreetMap', set()),
+                    ("osm_area.py", "LANE_WIDTH = 3.25", "LANE_WIDTH = 3.3", {"buildings", "ground", "streets"}),
+                    ("build_tiles.py", "def build_chunk(job):\n", "def build_chunk(job):\n    # a note\n", set()),
+                    ("ipr_buildings.py", "", "\n# a note", {"ipr"}),
                     ("terrain_walls.json", "", " ", {"terrain"}),
                     ("mesh_colours.py", "c = np.asarray(rgb, np.float64).reshape(-1, 3) / 255",
                      "c = np.asarray(rgb, np.float64).reshape(-1, 3) / 256", {"ipr"}),
@@ -531,11 +552,18 @@ def report(x):
     return x * OTHER
 """
 
-    def key(self, source):
+    def key(self, source, plain=False):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "module.py"
             path.write_text(source, encoding="utf-8")
-            return build_cache.reach_key(path, ["made"])
+            return build_cache.reach_key(path, ["made"], plain=plain)
+
+    def test_plain_leaves_out_comments_docstrings_and_layout(self):
+        noted = self.SOURCE.replace("def made(x):\n", 'def made(x):\n    """Made."""\n    # one more\n\n') \
+                           .replace("LIMIT = 3", "LIMIT = (\n    3)  # metres")
+        self.assertEqual(self.key(noted, plain=True), self.key(self.SOURCE, plain=True))
+        self.assertNotEqual(self.key(noted), self.key(self.SOURCE))
+        self.assertNotEqual(self.key(self.SOURCE.replace("+ 1", "+ 2"), plain=True), self.key(self.SOURCE, plain=True))
 
     def test_only_what_the_function_leads_to_changes_the_key(self):
         key = self.key(self.SOURCE)

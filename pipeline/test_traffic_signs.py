@@ -4,7 +4,7 @@ street plans: where each stands, which way it faces, and which junctions get non
 import math
 import unittest
 
-from build_traffic_signs import KERB_GAP, Way, direction_signs, traffic_signs
+from build_traffic_signs import KERB_GAP, Way, apply_fixes, bike_boxes, direction_signs, street_paint, traffic_signs
 
 
 def way(osm_id, pts, nodes, **tags):
@@ -29,6 +29,33 @@ def facing(s):
 
 
 class TrafficSigns(unittest.TestCase):
+    def test_paint_respects_sides_and_direction(self):
+        def row(**tags):
+            return street_paint([way(1, [(0, 0), (100, 0)], [2, 5], **tags)])
+
+        self.assertEqual(row(), [])
+        self.assertEqual(row(lane_markings="no"), [[[2, 5], False, None, None]])
+        self.assertEqual(row(oneway="yes", cycleway="soft_lane"), [[[2, 5], None, "advisory", None]])
+        self.assertEqual(row(oneway="-1", cycleway="lane"), [[[2, 5], None, None, "lane"]])
+        self.assertEqual(row(**{"cycleway:both": "lane", "cycleway:right": "no", "cycleway:left:lane": "pictogram"}),
+                         [[[2, 5], None, None, "shared"]])
+        self.assertEqual(row(**{"cycleway:right": "track", "cycleway:left": "separate"}), [])
+        self.assertEqual(row(**{"cycleway:right": "lane", "cycleway:right:oneway": "-1"}), [])
+        # Lanes counted each way (Lípová before Ječná: one along the way, two against it).
+        self.assertEqual(row(lanes="3", **{"lanes:forward": "1", "lanes:backward": "2"}), [[[2, 5], None, None, None, [1, 2]]])
+        self.assertEqual(row(lanes="3", **{"lanes:backward": "2"}), [[[2, 5], None, None, None, [1, 2]]])
+        self.assertEqual(row(lanes="2", **{"lanes:backward": "2"}), [])
+        # Counts that disagree with the total (Dvořákovo nábřeží) give no split.
+        self.assertEqual(row(lanes="2", **{"lanes:forward": "1", "lanes:backward": "2"}), [])
+        self.assertEqual(row(oneway="yes", lanes="2", **{"lanes:forward": "2"}), [])
+        # A one-way street with no lane count has as many as its turn lanes (Vinohradská's link
+        # to Legerova), none the other way; not where `lanes` says.
+        self.assertEqual(row(oneway="yes", **{"turn:lanes": "through|through;right"}), [[[2, 5], None, None, None, [2, 0]]])
+        self.assertEqual(row(oneway="-1", **{"turn:lanes": "left|through"}), [[[2, 5], None, None, None, [0, 2]]])
+        self.assertEqual(row(oneway="yes", lanes="3", **{"turn:lanes": "left|through"}), [])
+        self.assertEqual(row(oneway="yes", **{"turn:lanes": "through"}), [])
+
+
     def test_one_way_street_between_junctions(self):
         # Node 2 → 5 one-way east, with streets crossing at both ends.
         ways = [way(1, [(0, 0), (100, 0)], [2, 5], oneway="yes"),
@@ -141,7 +168,36 @@ class TrafficSigns(unittest.TestCase):
         ways = cross()
         ways[0].tags["turn:lanes:forward"] = "left|through;right"
         _, turns = traffic_signs(ways, {}, [])
-        self.assertEqual([(n, round(math.degrees(h)), lanes, xy) for n, h, lanes, xy in turns], [(2, 0, "left|through;right", (100, 0))])
+        self.assertEqual([(n, round(math.degrees(h)), lanes, xy) for n, h, lanes, xy, _ in turns], [(2, 0, "left|through;right", (100, 0))])
+
+    def test_lane_arrows_before_lights_short_of_the_junction(self):
+        # A one-way link with lights on it, ending at a node that only joins it to the next
+        # way (Vinohradská before Legerova); without the lights, none.
+        def turns(lit):
+            ways = [way(1, [(0, 0), (20, 0), (30, 0)], [2, 3, 5], oneway="yes", **{"turn:lanes": "through|through;right"}),
+                    way(2, [(30, 0), (40, 0)], [5, 6], oneway="yes")]
+            return [(n, lanes, short) for n, _, lanes, _, short in traffic_signs(ways, {3: ({"highway": "traffic_signals"}, (20, 0))} if lit else {}, [])[1]]
+        self.assertEqual(turns(True), [(5, "through|through;right", True)])
+        self.assertEqual(turns(False), [])
+
+    def test_a_fix_holds_only_while_osm_still_says_what_it_corrects(self):
+        ways = cross()
+        ways[0].tags["turn:lanes:forward"] = "through;right|right"
+        fix = {"way": ways[0].id, "name": "a", "was": {"turn:lanes:forward": "through;right|right"}, "set": {"turn:lanes:forward": "through|right"}}
+        self.assertEqual(apply_fixes(ways, [fix]), [])
+        self.assertEqual(ways[0].tags["turn:lanes:forward"], "through|right")
+        ways[0].tags["turn:lanes:forward"] = "left|right"
+        self.assertEqual(apply_fixes(ways, [fix]), ["a"])
+        self.assertEqual(ways[0].tags["turn:lanes:forward"], "left|right")
+
+    def test_bike_boxes_for_the_traffic_their_direction_says(self):
+        w = way(20, [(0, 0), (50, 0), (100, 0)], [1, 5, 2], highway="tertiary")
+        boxes = lambda **t: bike_boxes([w], {5: ({"cycleway": "asl", **t}, (50, 0))})
+        self.assertEqual(boxes(direction="forward"), [[50.0, 0.0, 0]])
+        self.assertEqual(boxes(direction="backward"), [[50.0, 0.0, 180]])
+        self.assertEqual(boxes(), [[50.0, 0.0, 0], [50.0, 0.0, 180]])
+        w.oneway = -1
+        self.assertEqual(boxes(), [[50.0, 0.0, 180]])
 
 
 class DirectionSigns(unittest.TestCase):

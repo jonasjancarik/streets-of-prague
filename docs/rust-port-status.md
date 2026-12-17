@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1000 Adopt shared survey builders and prepare real inner-ring rail data (17 Dec 2026)
+
+Reconciled the shared map pipeline and credits at e0af0444, keeping the prior shell CLI as a forwarding entry to build_map.py. Skipped the unrelated marking experiment and temporary copy. Parsed 108 Python files. Ran only build_trains.py with isolated output, existing PID archive 20ea60ef, OSM 2a9a095e and local DI survey. Praha bbox matches R995. Output 710b6237 contains 16 timetable patterns, 14 stations and 11 Metro transfers. Builder reported no service to Praha-Zlichov. No invented services. Inputs recorded in .codex-attachments/r997-reconcile/rail-inputs.json. Native rail integration next. Existing map and evidence untouched. Full survey regeneration and geography verification require separate space for the new production data.
+
 ## R999 Connect Source slide recovery, wet traction and surveyed release points (17 Dec 2026)
 
 Ported forward-only slide catch, Coupe speed-dependent cornering and slippery-road drive limiting. R2 uses the last completed ray loads for demand and scales the retained wheel side stiffness. The new rear slip curve feeds shared PhysicalHandling and R2 skid presentation. Rapier remains the sole contact and movement solver. Revalidate grip and skid adaptation on dry, wet and icy roads. Replaced station, prison and eight hospital release coordinates from the landmark survey including post-placement headings. Existing star threshold, forgiveness, clock draws and nearest-hospital order retained. Ambulance destinations use the same geography. Strict Windows and Wasm checks and native/core/app/physics test compilation passed. New deterministic checks written, runtime deferred.

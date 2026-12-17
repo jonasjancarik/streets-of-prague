@@ -9,7 +9,7 @@ together from.
 **Play it at [play.streetsofprague.com](https://play.streetsofprague.com)**, in a recent
 browser on a computer, a tablet or a phone.
 
-![A street in Prague from above, at dusk](site/media/hero.webp)
+![Red roofs, streets and a tram around St Nicholas Church in Malá Strana, seen straight down from above in the game](site/media/og.jpg)
 
 ## What's in it
 
@@ -49,8 +49,8 @@ IPR Praha's data (needed to change how the map is made), install
 [uv](https://docs.astral.sh/uv/) and [osmium](https://osmcode.org/osmium-tool/), then:
 
 ```bash
-pipeline/build_map.sh ujezd --quick   # a few streets under Petřín, about half an hour
-npm run dev                           # then http://localhost:5191/?area=ujezd
+uv run pipeline/build_map.py ujezd --quick   # a few streets under Petřín, about half an hour
+npm run dev                                  # then http://localhost:5191/?area=ujezd
 ```
 
 [Your first build](docs/handbook.md#your-first-build) in the handbook says what that
@@ -108,6 +108,7 @@ libraries to `dist/licenses.txt`.
 - Outdoor stairs: the stairway outlines and their surveyed edges in Digitální technická mapa kraje,
   datový podklad © [IPR Praha](https://geoportalpraha.cz/), CC BY.
 - Paid-parking sections and occupancy: [TSK Praha](https://zps.tsk-praha.cz/).
+- Detailed paid-parking strips: TSK data published by [IPR Praha](https://gs-pub.praha.eu/arcgis/rest/services/dop/placene_parkovani/MapServer/6), CC BY 4.0.
 - Street lamps, manhole covers, storm drains and traffic-light poles: the surface marks
   of the archived utility map (DTMP_CUR_TMISZNAK_B), datový podklad ©
   [IPR Praha](https://geoportalpraha.cz/), CC BY.
@@ -117,6 +118,7 @@ libraries to `dist/licenses.txt`.
 - Unmapped ground: orthophotos and the digital surface model ©
   [IPR Praha](https://geoportalpraha.cz/), CC BY 4.0; older surface model DMP 1G ©
   [ČÚZK](https://geoportal.cuzk.cz/), CC BY 4.0.
+- Terrain beyond the city survey uses resampled [DMR 5G © ČÚZK](https://geoportal.cuzk.gov.cz/Default.aspx?lng=CZ&mapid=8&menu=302&metadataID=CZ-CUZK-DMR5G-V&mode=TextMeta&side=vyskopis), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Tram sounds: [Freesound](https://freesound.org), nearly all CC0; the motor's whine is
   [tramvaj nova prujezd nabrezi MS](https://freesound.org/s/621068/) by ozvuk,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

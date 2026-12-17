@@ -39,11 +39,14 @@ for, KERB_GAP beyond half the street's width, facing that traffic:
   arrows on its own lanes.
 
 traffic-signs.json: {"signs": [name, ...], "points": [[x, y, sign, angle], ...],
-"turns": [[junction node id, heading, "left|through;right", x, y], ...]}: in the area's local
+"turns": [[junction node id, heading, "left|through;right", x, y(, 1 where the node is short
+of the junction: a one-way way with lights on it, painted only before a stop line)], ...]}: in the area's local
 metres (+x east, +y north), the angle in whole degrees anticlockwise from east as
 street-furniture.json has it (the sign's local x to the traffic's right, its face to
 the traffic), the heading the way the traffic drives up to the junction. The game draws
-the signs by name (src/signs.ts).
+the signs by name (src/signs.ts). "boxes": [[x, y, heading], ...]: the cyclists' boxes
+OSM maps (`cycleway=asl`), the heading the way the traffic drives up to them, for
+build_signals.py (run it after this).
 """
 
 import json
@@ -51,6 +54,7 @@ import math
 import re
 import sys
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from pyproj import Transformer
 from shapely import STRtree
@@ -58,6 +62,8 @@ from shapely.geometry import LineString
 
 from build_tiles import PBF, cut
 from osm_area import AREAS, OUT, road_width
+
+FIXES = Path(__file__).with_name("osm_fixes.json")
 
 # The streets' classes, most important first: a give-way sign goes on the lesser street.
 RANK = {"trunk": 6, "trunk_link": 6, "primary": 5, "primary_link": 5, "secondary": 4, "secondary_link": 4,
@@ -456,9 +462,16 @@ def traffic_signs(ways, nodes, restrictions, lit=()):
                 continue
             lanes = w.tags.get("turn:lanes") if w.oneway else w.tags.get("turn:lanes:forward" if d > 0 else "turn:lanes:backward")
             e = w.end(d)
-            if lanes and junction(w.nodes[e]) and len(w.nodes) > 1:
+            # (Or where a one-way way with traffic lights on it ends short of the junction, as
+            # Vinohradská's link from its stop line does, 10 m before Legerova.)
+            # The game paints those only where its cars stop there (flagged: elsewhere OSM often
+            # just splits a way at its lights, and the arrows belong before the junction).
+            short = not junction(w.nodes[e]) and bool(w.oneway) and ends[w.nodes[e]] == 2 and any(
+                nodes.get(n, ({},))[0].get("highway") == "traffic_signals" and math.dist(nodes[n][1], w.pts[e]) < 25
+                for n in w.nodes)
+            if lanes and len(w.nodes) > 1 and (junction(w.nodes[e]) or short):
                 (ax, ay), (bx, by) = w.pts[e - d], w.pts[e]
-                turns.append((w.nodes[e], math.atan2(by - ay, bx - ax), lanes, (bx, by)))
+                turns.append((w.nodes[e], math.atan2(by - ay, bx - ax), lanes, (bx, by), short))
 
     # The same sign for the same traffic once.
     kept, cells = [], defaultdict(list)
@@ -728,7 +741,7 @@ def read(pbf, tf):
     class Handler(osmium.SimpleHandler):
         def node(self, n):
             t = n.tags
-            if t.get("highway") in ("give_way", "stop", "crossing", "traffic_signals") or "traffic_calming" in t:
+            if t.get("highway") in ("give_way", "stop", "crossing", "traffic_signals") or "traffic_calming" in t or t.get("cycleway") == "asl":
                 nodes[n.id] = ({tag.k: tag.v for tag in t}, tf.transform(n.location.lon, n.location.lat))
 
         def way(self, w):
@@ -762,6 +775,102 @@ def read(pbf, tf):
     return ways, nodes, restrictions, gantries
 
 
+def apply_fixes(ways, fixes):
+    """Our own corrections to OSM's tags (osm_fixes.json), where the street seen from
+    above says otherwise. A fix holds only while the way still has the tags it corrects:
+    once OSM changes them, it is left out and named, to be looked at again."""
+    by_id = {w.id: w for w in ways}
+    stale = []
+    for f in fixes:
+        w = by_id.get(f["way"])
+        if w is None:
+            continue
+        if any(w.tags.get(k) != v for k, v in f["was"].items()):
+            stale.append(f["name"])
+            continue
+        w.tags.update(f["set"])
+    return stale
+
+
+def bike_boxes(ways, nodes):
+    """The cyclists' boxes (V19) OSM maps: a `cycleway=asl` node on the street, for the
+    traffic its `direction` says (forward or backward along the way; either way where it
+    says neither, or the way's own on a one-way street). [x, y, heading in whole degrees
+    anticlockwise from east] each; build_signals.py gives them to the streets into
+    junctions with lights."""
+    out = set()
+    for w in ways:
+        if w.hw not in PUBLIC:
+            continue
+        for i, n in enumerate(w.nodes):
+            tags = nodes.get(n, ({},))[0]
+            if tags.get("cycleway") != "asl":
+                continue
+            (ax, ay), (bx, by) = w.pts[max(0, i - 1)], w.pts[min(len(w.pts) - 1, i + 1)]
+            h = math.atan2(by - ay, bx - ax)
+            d = tags.get("direction")
+            ways_on = [1] if d == "forward" else [-1] if d == "backward" else [w.oneway] if w.oneway else [1, -1]
+            for s in ways_on:
+                x, y = w.pts[i]
+                out.add((round(x, 1), round(y, 1), round(math.degrees(h if s > 0 else h + math.pi)) % 360))
+    return sorted([list(b) for b in out])
+
+
+def street_paint(ways):
+    """Preserve the order of the OSM nodes so a reversed edge sees the correct cycle lane."""
+    rows = []
+    for way in ways:
+        tags = way.tags
+        if way.hw not in CAR or way.nodes[0] == way.nodes[-1]:
+            continue
+
+        def cycle(side):
+            key = "cycleway:" + side
+            # An unsided tag on a one-way street describes its traffic side only.
+            default = tags.get("cycleway") if not way.oneway or side == ("right" if way.oneway > 0 else "left") else None
+            value = tags.get(key, tags.get("cycleway:both", default))
+            detail = tags.get(key + ":lane", tags.get("cycleway:both:lane", tags.get("cycleway:lane")))
+            if value not in ("lane", "soft_lane", "shared_lane") or tags.get(key + ":oneway") in ("-1", "no"):
+                return None
+            if value == "shared_lane" or detail == "pictogram":
+                return "shared"
+            return "advisory" if value == "soft_lane" or detail == "advisory" else "lane"
+
+        left, right = cycle("left"), cycle("right")
+        marks = {"yes": True, "no": False}.get(tags.get("lane_markings"))
+        split = lanes_each_way(way)
+        if marks is not None or left or right or split:
+            rows.append([way.nodes, marks, right, left, *([split] if split else [])])
+    return rows
+
+
+def lanes_each_way(way):
+    """A two-way street's lanes [along the way, against it] where OSM counts each way
+    (`lanes:forward`, `lanes:backward`, one of them and `lanes`); None otherwise, and
+    where the counts disagree (Dvořákovo nábřeží: `lanes=2`, one forward and two back).
+    A one-way street with no `lanes` but `turn:lanes` has as many lanes as that names
+    (Vinohradská's link from its stop line to Legerova: two), the other way none."""
+    tags = way.tags
+    if way.oneway:
+        turns = tags.get("turn:lanes")
+        if tags.get("lanes") or not turns:
+            return None
+        n = len(turns.split("|"))
+        return None if n < 2 else [n, 0] if way.oneway > 0 else [0, n]
+    total, fwd, bwd = number(tags.get("lanes")), number(tags.get("lanes:forward")), number(tags.get("lanes:backward"))
+    if fwd is None and bwd is None:
+        return None
+    if fwd is None and total:
+        fwd = total - bwd
+    if bwd is None and total:
+        bwd = total - fwd
+    if not fwd or not bwd or fwd < 1 or bwd < 1 or fwd != int(fwd) or bwd != int(bwd) or fwd + bwd > 8:
+        return None
+    if total and fwd + bwd != total:
+        return None
+    return [int(fwd), int(bwd)]
+
+
 def powered_signs(tf):
     """The survey's powered traffic signs (IPR's `dopravní značka` marks), in local metres."""
     import ipr_open
@@ -781,6 +890,9 @@ def build(area):
             sys.exit(f"needs the OSM extract {PBF} (see 'Building the map' in docs/handbook.md)")
         pbf = cut((w - 0.01, s - 0.01, e + 0.01, n + 0.01), pbf)
     ways, nodes, restrictions, gantries = read(pbf, tf)
+    stale = apply_fixes(ways, json.loads(FIXES.read_text(encoding="utf-8")))
+    if stale:
+        print("OSM has changed where osm_fixes.json corrects it, so those fixes are left out:", "; ".join(stale))
     signs, turns = traffic_signs(ways, nodes, restrictions, powered_signs(tf))
     # The city's parts (build_districts.py), for the white plates of local destinations.
     districts = OUT / f"{area}_now" / "districts.json"
@@ -793,9 +905,11 @@ def build(area):
     print(f"{len(points)} signs:", ", ".join(f"{k} {v}" for k, v in counts.most_common()), f"and {len(turns)} lane arrow sets")
     print(f"{len(directions)} direction signs:", dict(Counter(d[2] for d in directions)),
           "plates", dict(Counter(b[4] for d in directions if d[2] != "gantry" for b in d[4])))
-    return {"signs": names, "points": points,
+    return {"signs": names, "points": points, "paint": street_paint(ways),
             "directions": sorted([round(x, 1), round(y, 1), round(math.degrees(a)) % 360, kind, [list(b) for b in bs], *extra] for x, y, kind, a, bs, *extra in directions),
-            "turns": sorted([str(n), round(math.degrees(h)) % 360, lanes, round(x, 1), round(y, 1)] for n, h, lanes, (x, y) in turns)}
+            "boxes": bike_boxes(ways, nodes),
+            "turns": sorted([str(n), round(math.degrees(h)) % 360, lanes, round(x, 1), round(y, 1), *([1] if short else [])]
+                            for n, h, lanes, (x, y), short in turns)}
 
 
 if __name__ == "__main__":

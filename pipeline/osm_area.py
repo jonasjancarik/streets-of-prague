@@ -97,7 +97,12 @@ GRID = 0.01  # metres, for overlaying the survey's surface
 HOLE_STEP = 2.0   # m: a surveyed street is checked for holes in the survey's surface this often
 HOLE_BARE = 0.5   # share of a step's width the survey must cover, or the step is a hole
 HOLE_MIN = 4.0    # m: shorter holes are left (a crossing, a gap between two carriageways)
+SURFACE_CELL = 100.0  # m: the survey's surface is cut into squares this size to find what lies near a street
 SPARSE_OTHER = 0.04  # of a block's area: a few shops or sheds in a mostly empty block don't make it commercial
+ROOF_ALONG = 3.0  # m of a street on the ground inside a raised carriageway over a tunnel for it to be the tunnel's roof (_roofs)
+ROOF_GAP = 2.5  # m: a gap between a roof's carriageways up to twice this is a median on the roof too
+ROOF_REACH = 8.0  # m round a tunnel's way that a roof is taken (_roofs)
+SLIVER_AREA = 0.05  # m²: a walk's piece left smaller than this goes (_without)
 DECK_ALONG = 8.0  # m of a street on the ground inside a raised carriageway for it to count as the street's (_deck)
 DECK_NEAR = 15.0  # m: how much of a raised carriageway round a street gives its direction (_along)
 DECK_ALIGN = 0.8  # cosine: a street within some 37° of a raised carriageway's direction runs along it
@@ -259,11 +264,16 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     streets = []  # car roads other than service roads, which cut residential areas into blocks
     car_ways = []  # (line, what its tags say, class, a street?), sized after the loop
     mapped_rails = []  # crash barriers as OSM maps them
+    track_bridges = []  # railway and tram tracks on a bridge, for the bridges OSM has no outline of
+    street_bridges = []  # streets and paths on a bridge, which carry their own decks
     sidewalks = []  # footways and paths with their half widths, which may run along a street
     drivable = []  # every car way as the road it covers, to keep inferred parking off it
     below = []  # (outline, orientation) of car parks under the streets (layer < 0)
     service = []  # those of them that aren't streets: they run through blocks of gardens
     maybe = []  # ways that are passages if they run through buildings (passage_tags)
+    tunnel_lines = []  # the ways in tunnels, which the map leaves out: what runs under a street's roof (_roofs)
+    waterways = []
+    extra_water = None
     trams = []  # tram tracks at street level, open where they run through buildings (TRAM_PASSAGE)
     squares = []  # (polygon, own surface, named outline only); decide after all ways and land
     square_ways = []  # (line, mapped surface) on the ground, including untagged ways
@@ -352,9 +362,21 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
         # Track first: a tram lane that is also a street or a bus lane (Lidická, Anděl's
         # busways: OSM maps both on one way) carries its rails too.
         rw = col(row, "railway")
+        on_bridge = col(row, "bridge") not in (None, "no") and isinstance(g, (LineString, MultiLineString))
+        if on_bridge and col(row, "highway"):
+            street_bridges.append(g)
+        # Open metro depot sidings share the ordinary track geometry. Exclude
+        # covered sections and negative levels even without a tunnel tag.
+        if (rw == "subway" and col(row, "service") in ("yard", "siding")
+                and all(col(row, key) in (None, "no") for key in ("covered", "tunnel", "indoor"))
+                and col(row, "location") not in ("underground", "indoor")
+                and all(_ground_level(col(row, key)) for key in ("layer", "level"))):
+            rw = "rail"
         if rw in ("tram", "funicular", "rail") and isinstance(g, (LineString, MultiLineString)) and col(row, "tunnel") != "yes":
             for ls in _lines(g.intersection(clip)):
-                rails.append({"kind": rw, "pts": _coords(ls)})
+                rails.append({"kind": rw, "pts": _coords(ls), **({"bridge": True} if on_bridge else {})})
+            if on_bridge and not col(row, "highway"):
+                track_bridges.append(g)
             if (rw == "tram" and col(row, "bridge") in (None, "no")
                     and _ground_level(col(row, "layer")) and _ground_level(col(row, "level"))):
                 trams.append(g)
@@ -376,6 +398,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             if passage:
                 add_passage(g, hw, width)
             elif col(row, "tunnel"):
+                tunnel_lines.extend(_lines(g))
                 continue
             add_way(row, g, hw, width)
             continue
@@ -409,6 +432,12 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             if isinstance(g, (LineString, MultiLineString)):
                 for ls in _lines(g.intersection(clip)):
                     walls.append({"kind": col(row, "barrier") or col(row, "historic"), "name": col(row, "name"), "pts": _coords(ls)})
+            continue
+
+        if ground and col(row, "waterway") in ("river", "stream") and isinstance(g, (LineString, MultiLineString)):
+            width = channel_width(row, col)
+            if width:
+                waterways.append((g, width))
             continue
 
         if col(row, "waterway") in ("weir", "dam") and isinstance(g, (LineString, MultiLineString)):
@@ -452,6 +481,10 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             elif (col(row, "man_made") == "bridge" or col(row, "bridge")) and not b:
                 areas.setdefault("bridge", []).append(g.buffer(0))
 
+    if waterways:
+        extra_water = channel_water(waterways, areas.get("water", []))
+        if not extra_water.is_empty:
+            areas.setdefault("water", []).append(extra_water)
     if area == "praha":
         _add_moravkova_1685(buildings, tf, clip)
     timer.lap("feature_loop")
@@ -479,6 +512,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                 if row["element"] == "way":
                     ground_ways.add(int(row["id"]))
             elif col(row, "tunnel"):
+                tunnel_lines.extend(_lines(g))
                 continue
             add_way(row, g, hw, width)
 
@@ -500,6 +534,14 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     met = _met(raised, on_ground)
     measure = _areas(shapely.union(_areas(surface), _areas(shapely.intersection(met, clip, grid_size=GRID)), grid_size=GRID)) \
         if not met.is_empty else surface
+    # A street on a tunnel's roof: the survey has its carriageway up on the roof and the
+    # underpass's pavement on the ground under it, which was drawn over the street, a pale
+    # band across Jeremiášova's carriageways by Stodůlky. The roof's carriageway is the
+    # street's surface (after the kerbs are measured: it can reach past them to the
+    # underpass's mouth), and the pavements under it go (below).
+    street_roofs = _roofs(raised, on_ground, tunnel_lines + [ls for ls, est, _, _ in car_ways if est["tunnel"]])
+    if not street_roofs.is_empty:
+        surface = _areas(shapely.union(_areas(surface), _areas(shapely.intersection(street_roofs, clip, grid_size=GRID)), grid_size=GRID))
     timer.lap("dtm_streets")
     kerbs = Kerbs(sidewalks, [LineString(r["pts"]) for r in rails if r["kind"] == "tram"], [w[0] for w in car_ways], measure)
     timer.lap("kerb_index")
@@ -527,6 +569,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     ends = bridge_ends(lines, kerbs, [w[1] for w in car_ways], decks, [d and s < SURVEYED for d, s in zip(decks, shares)])
     timer.lap("kerb_measure")
     surveyed, sett_near = [], []  # (centre line, cobbled?) of streets drawn from the survey
+    cells = None  # the survey's surface in squares, for _survey_holes (made when first needed)
     overhead = []  # the carriageways of car ways not in a tunnel, which hide what lies under them
     for k, ((ls, est, cls, street), (left, right), share) in enumerate(zip(car_ways, measured, shares)):
         # Each side out to its kerb, and round ends so streets join up at crossroads.
@@ -550,7 +593,8 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             if cls == "sett":
                 sett_near.append(ls.buffer(max(left, right) + SETT_REACH))
             if not est["tunnel"]:
-                holes = _survey_holes(ls, left, right, surface)
+                cells = cells or _Cells(surface)
+                holes = _survey_holes(ls, left, right, cells)
                 if holes:
                     road_lines.setdefault(cls, []).extend(holes)
             continue
@@ -604,6 +648,9 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                         for (g, *rest), (half, _) in zip(walking_surfaces, walking_widths)]
     # The pavements, islands and tram beds the technical map has surveyed (pavements.py).
     walks = {} if pavements.DERIVED_ONLY else dtm.walks((w, s, e, n), tf.transform)
+    if walks and not street_roofs.is_empty:
+        # (And not under the medians between a roof's carriageways.)
+        walks = _without(walks, street_roofs.buffer(ROOF_GAP).buffer(-ROOF_GAP))
     paved, walked = pavements.surveyed(
         walks, surface, paved_ways,
         unary_union([g for k, g in land.items() if k != "dtm_yard"]), clip, stats)
@@ -670,7 +717,14 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                                lots, buildings, drivable, natural, [w[0] for w in car_ways], clip))
     timer.lap("inferred_lots")
     road_polys = {k: unary_union(v) for k, v in road_lines.items()}
+    own_decks = track_decks(track_bridges, areas.get("bridge", []), street_bridges)
+    if own_decks:
+        areas.setdefault("bridge", []).extend(own_decks)
+    if stats is not None:
+        stats["track_decks"] = len(own_decks)
     area_polys = {k: unary_union(v).intersection(clip) for k, v in areas.items()}
+    if extra_water is not None and not extra_water.is_empty:
+        area_polys["channel"] = extra_water.intersection(clip)  # terrain only, for the banks
     # The paths' ribbons tidied (plan 018), before they are cut to the chunk.
     keep_off = [*(road_polys[k] for k in ("road", "sett") if k in road_polys), area_polys.get("water", Polygon()),
                 *(Polygon(b["rings"][0], b["rings"][1:]) for b in buildings)]
@@ -802,6 +856,33 @@ def _met(raised, lines):
     keep = [g for g in raised
             if sum(g.intersection(lines[k]).length for k in tree.query(g, predicate="intersects")) >= DECK_ALONG]
     return unary_union(keep) if keep else Polygon()
+
+
+def _roofs(raised, lines, tunnels):
+    """The surveyed carriageways above the ground (dtm.raised) that a street on the ground
+    runs through for ROOF_ALONG m or more and a way in a tunnel (`tunnels`) passes under:
+    the street on the tunnel's roof, as one shape. Only within ROOF_REACH m of the tunnel's
+    way: a bridge's whole carriageway can be one strip 600 m long (Nuselský most)."""
+    if not len(raised) or not lines or not tunnels:
+        return Polygon()
+    tree, under = STRtree(lines), STRtree(tunnels)
+    keep = []
+    for g in raised:
+        hits = under.query(g, predicate="intersects")
+        if len(hits) and sum(g.intersection(lines[k]).length for k in tree.query(g, predicate="intersects")) >= ROOF_ALONG:
+            keep.append(g.intersection(unary_union([tunnels[k].buffer(ROOF_REACH) for k in hits])))
+    return unary_union(keep) if keep else Polygon()
+
+
+def _without(walks, cut):
+    """The survey's walks ({kind: polygons}) less `cut`, the pieces left of each."""
+    out = {}
+    for kind, polys in walks.items():
+        left = shapely.get_parts(shapely.difference(polys, cut, grid_size=GRID))
+        left = left[np.isin(shapely.get_type_id(left), (3, 6)) & (shapely.area(left) > SLIVER_AREA)]
+        if len(left):
+            out[kind] = left
+    return out
 
 
 def _deck(raised, lines, bridges=()):
@@ -970,6 +1051,39 @@ def _above(layer):
         return False
 
 
+def channel_width(row, col):
+    """Metres of open water. A negative layer alone can just mean a bridge overhead."""
+    if any(col(row, key) not in (None, "no") for key in ("covered", "intermittent", "seasonal", "bridge")):
+        return None
+    if col(row, "location") == "underground":
+        return None
+    tunnel = col(row, "tunnel")
+    # OSM calls the whole crossing a tunnel. IPR's twin decks stand six metres
+    # above the continuous Rokytka channel here. Keep actual culverts closed.
+    if tunnel not in (None, "no") and not (tunnel == "yes" and row["element"] == "way" and row["id"] == 30963926):
+        return None
+    try:
+        width = float(str(col(row, "width")).strip().removesuffix("m").replace(",", "."))
+    except ValueError:
+        return None
+    return width if 0 < width <= 100 else None
+
+
+def channel_water(ways, mapped):
+    """Only buffer reaches without mapped banks. Flat ends stop at tunnel mouths."""
+    banks = unary_union(mapped)
+    by_width = {}
+    for line, width in ways:
+        by_width.setdefault(width, []).extend(_lines(line))
+    strips = []
+    for width, lines in by_width.items():
+        # Merge before buffering so a bend at a shared node has no wedge of dry land.
+        line = shapely.line_merge(MultiLineString(lines))
+        for part in _lines(line.difference(banks) if not banks.is_empty else line):
+            strips.append(part.buffer(width / 2, cap_style="flat"))
+    return unary_union(strips)
+
+
 def _area_kind(row, col):
     lu, le, na, am = col(row, "landuse"), col(row, "leisure"), col(row, "natural"), col(row, "amenity")
     if na == "water" or lu in ("basin", "reservoir") or col(row, "waterway") == "riverbank":
@@ -1087,7 +1201,11 @@ def _gardens(homes, buildings, streets, clip, barriers=(), unmapped=None, ways=(
             if isinstance(unmapped, list):
                 pieces = [g for g in shapely.get_parts(np.asarray(unmapped, dtype=object)) if g.area > 0] if unmapped and not implied.is_empty else []
                 hits = STRtree(pieces).query(implied, predicate="intersects") if pieces else []
-                unmapped = unary_union([pieces[k] for k in sorted(hits)]) if len(hits) else Polygon()
+                # Each piece cut to what is left first: the pieces are large (a chunk's
+                # 1,900 that touch it had 540,000 points) and joined whole took seconds.
+                near = shapely.intersection(np.asarray(pieces, dtype=object)[np.sort(hits)], implied) if len(hits) else []
+                near = [g for g in near if not g.is_empty]
+                unmapped = shapely.union_all(near) if near else Polygon()
             implied = implied.difference(unmapped)
             implied = implied.buffer(-3).buffer(3)  # not the slivers between things
     if region.is_empty and implied.is_empty:
@@ -1105,7 +1223,10 @@ def _gardens(homes, buildings, streets, clip, barriers=(), unmapped=None, ways=(
     # block's plots would be laid against again.)
     street_parts = [g for g in streets if not g.is_empty]
     street_tree = STRtree(street_parts) if street_parts else None
-    mapped = unary_union([b.buffer(1.0) for b in barriers]) if len(barriers) else Polygon()
+    # The mapped barriers, grown, joined block by block: lines laid against all of a
+    # chunk's barriers as one shape cost seconds a chunk.
+    grown = np.array([b.buffer(1.0) for b in barriers], dtype=object)
+    grown_tree = STRtree(grown) if len(grown) else None
     for block, fenced in blocks:
         if block.area < 100:
             continue
@@ -1130,6 +1251,9 @@ def _gardens(homes, buildings, streets, clip, barriers=(), unmapped=None, ways=(
             through = unary_union([ways[k].intersection(block) for k in way_tree.query(block, predicate="intersects")]) if way_tree is not None else Polygon()
             beside = sorted(street_tree.query(block.buffer(STREET_NEAR), predicate="intersects")) if street_tree is not None else []
             street_edge = unary_union([street_parts[k] for k in beside]).buffer(1.5) if len(beside) else Polygon()
+            x0, y0, x1, y1 = block.bounds  # (the fences stay within 0.3 m of the block)
+            barriers_near = grown_tree.query(shapely.box(x0 - 1, y0 - 1, x1 + 1, y1 + 1)) if grown_tree is not None else []
+            mapped = unary_union(grown[np.sort(barriers_near)]) if len(barriers_near) else Polygon()
             got = garden_plots.furnish(_plots(block, homes_here), homes_here, [(buildings[k]["kind"], shapes[k]) for k in near],
                                        green, street_edge, mapped, through)
             fences.extend(got["fences"])
@@ -1327,20 +1451,47 @@ def _nearest(lines, surface):
     return _areas(shapely.make_valid(union))
 
 
-def _survey_holes(ls, left, right, surface):
+class _Cells:
+    """A chunk's surveyed street surface cut once into SURFACE_CELL m squares and indexed.
+    What of it lies near a street is taken from the squares there: overlaying the whole
+    surface for each street (in Jižní Město 425,000 vertices, for 857 streets) took over
+    two hours of a chunk's build. The squares don't overlap, so areas measured on them
+    add up to the areas on the whole surface."""
+
+    def __init__(self, surface, cell=SURFACE_CELL):
+        pieces = []
+        if not surface.is_empty:
+            x0, y0, x1, y1 = surface.bounds
+            pieces = [shapely.clip_by_rect(surface, x, y, x + cell, y + cell)
+                      for x in np.arange(x0, x1, cell) for y in np.arange(y0, y1, cell)]
+            pieces = [p for p in pieces if not p.is_empty]
+        self.pieces = np.array(pieces, dtype=object)
+        self.tree = STRtree(self.pieces) if len(pieces) else None
+
+    def near(self, g):
+        """The surface's pieces within `g`, cut to it (an array, maybe empty)."""
+        if self.tree is None:
+            return np.array([], dtype=object)
+        hit = self.tree.query(g, predicate="intersects")
+        cut = shapely.intersection(self.pieces[hit], g)
+        return cut[~shapely.is_empty(cut)]
+
+
+def _survey_holes(ls, left, right, cells):
     """The stretches of a street the survey has but whose surface it lacks (Legerova at
     Vrchlického sady: 20 m of carriageway missing from the survey, which a roadside verge
     then filled with grass). Each is drawn from OSM's width, like a street the survey
-    doesn't have; None where there is none."""
-    if surface.is_empty or ls.length < HOLE_MIN:
+    doesn't have; None where there is none. `cells`: the survey's surface (_Cells)."""
+    if cells.tree is None or ls.length < HOLE_MIN:
         return None
-    near = surface.intersection(ls.buffer(max(left, right) + 1))
+    near = cells.near(ls.buffer(max(left, right) + 1))
     half = min(left, right)
     runs, run = [], []
     for a in np.arange(0, ls.length, HOLE_STEP):
         b = min(a + HOLE_STEP, ls.length)
         strip = shapely.ops.substring(ls, a, b).buffer(half, cap_style="flat")
-        bare = strip.area > 0 and near.intersection(strip).area < HOLE_BARE * strip.area
+        covered = shapely.area(shapely.intersection(near, strip)).sum() if len(near) else 0.0
+        bare = strip.area > 0 and covered < HOLE_BARE * strip.area
         if bare:
             run.append((a, b))
         if (not bare or b >= ls.length) and run:
@@ -1348,6 +1499,33 @@ def _survey_holes(ls, left, right, surface):
             run = []
     holes = [shapely.ops.substring(ls, a, b).buffer(half, cap_style="flat") for a, b in runs if b - a >= HOLE_MIN]
     return holes or None
+
+
+TRACK_DECK = 2.5  # m either side of a track on a bridge OSM has no outline of: a track bed's width
+TRACK_COVERED = 0.5  # share of a track's bridge under a mapped outline or a street's bridge for it to be that one
+
+
+def track_decks(tracks, outlines, streets):
+    """The decks of the railway and tram bridges OSM maps only as tracks tagged bridge, with no
+    man_made=bridge outline (`outlines`) and no street's bridge (`streets`, lines) over
+    most of them: each track's bed, TRACK_DECK either side, the tracks side by side joined.
+    Without one there was no bridge at all, and the ground under it was a gap in the
+    embankment open to the sky (the tram over Mezi Vodami, IPR's bridge 1000087,
+    December 2026)."""
+    if not tracks:
+        return []
+    cover = unary_union([*(o.buffer(0) for o in outlines), *(s.buffer(TRACK_DECK + 1.0) for s in streets)])
+    beds = []
+    for g in tracks:
+        for ls in _lines(g):
+            if ls.length < 1:
+                continue
+            if not cover.is_empty and ls.intersection(cover).length >= TRACK_COVERED * ls.length:
+                continue
+            beds.append(ls.buffer(TRACK_DECK, cap_style="flat"))
+    if not beds:
+        return []
+    return [p for p in _polys(unary_union(beds)) if p.area >= 4]
 
 
 def _areas(g):

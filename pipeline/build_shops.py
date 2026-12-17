@@ -1,6 +1,7 @@
 """Which ground-floor bays are shops, from OpenStreetMap, for the street façades.
 
     uv run build_shops.py praha      # → public/data/praha_now/shops.json
+    uv run build_shops.py praha --refresh-displays  # reclassify existing rows in place
 
 OSM puts a shop, café, restaurant or pub at a point, usually inside the building just
 behind its window. The game casts a ray from the street to that point and turns the
@@ -8,9 +9,12 @@ ground-floor bay it crosses into a shopfront, with the trade's stock in the wind
 its word on the fascia (src/mappedFrontages.ts, src/map/streetFacade.ts). OSM says
 nothing about the window itself: which bay, how wide, the sign are the game's.
 
-shops.json: {"trades": [name, ...], "shops": [[sx, sy, px, py, trade], ...]}, in the
-area's local metres (+x east, +y north): the nearest point of the shop's street, the
-shop's own point, and an index into "trades". Trades are by name so the game's table
+shops.json: {"trades": [name, ...], "names": [name, ...], "shops": [[sx, sy, px, py,
+trade, name, closes], ...]}, in the area's local metres (+x east, +y north): the nearest
+point of the shop's street, the shop's own point, an index into "trades", an index into
+"names" (OSM's `name`, else its `brand`; -1 for none), and the hour it closes on a
+weekday, from `opening_hours` (past midnight as 24 and more, 48 for always open, -1 not
+known; closes_at). The game letters the shop's sign with its name. Trades are by name so the game's table
 (TRADES in src/mappedFrontages.ts) can't drift out of step with this file's order.
 The street is the one in `addr:street` when it runs within 25 m, otherwise the nearest
 street within 20 m. Shops tagged on another `level` (upstairs, in a basement) are left
@@ -24,6 +28,7 @@ extract. Without the osmium command-line tool it reads the files with pyosmium
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -50,18 +55,18 @@ TRADE = {
     "pharmacy": "pharmacy", "chemist": "chemist",
     "bank": "bank", "bureau_de_change": "exchange",
     "clothes": "clothes", "boutique": "clothes", "fashion": "clothes", "shoes": "shoes",
-    "convenience": "grocery", "supermarket": "grocery", "greengrocer": "grocery", "deli": "grocery", "butcher": "butcher",
+    "convenience": "grocery", "supermarket": "grocery", "greengrocer": "greengrocer", "deli": "grocery", "butcher": "butcher",
     "gift": "gift", "souvenir": "gift",
     "hairdresser": "hairdresser", "beauty": "beauty", "cosmetics": "beauty",
     "jewelry": "jewelry",
     "bakery": "bakery", "pastry": "confectionery", "confectionery": "confectionery", "chocolate": "confectionery",
     "books": "books", "stationery": "stationery",
-    "florist": "florist", "garden_centre": "florist",
+    "florist": "florist", "garden_centre": "garden_centre",
     "alcohol": "wine", "wine": "wine", "beverages": "wine",
     "optician": "optician",
     "tobacco": "tobacco", "newsagent": "tobacco", "kiosk": "tobacco",
     "art": "art", "craft": "art", "antiques": "antiques", "ceramics": "art",
-    "toys": "toys", "electronics": "electronics", "mobile_phone": "electronics",
+    "toys": "toys", "electronics": "electronics", "mobile_phone": "mobile",
     "sports": "sports", "travel_agency": "travel", "massage": "massage", "tattoo": "tattoo",
 }
 AMENITIES = {"restaurant", "food_court", "cafe", "bar", "pub", "biergarten", "fast_food", "ice_cream",
@@ -106,6 +111,22 @@ def features(pbf, keys):
     return (_osmium_cli if shutil.which("osmium") else _pyosmium)(pbf, keys)
 
 
+def closes_at(hours):
+    """The latest hour a shop closes on any day of `opening_hours`: past midnight as 24 and
+    more, 48 for 24/7, -1 when it can't tell. (Only the times are read, not which days.)"""
+    if not hours:
+        return -1
+    if "24/7" in hours:
+        return 48
+    latest = -1
+    for a, b, c, d in re.findall(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", hours):
+        start, end = int(a) + int(b) / 60, int(c) + int(d) / 60
+        if end <= start:
+            end += 24
+        latest = max(latest, end)
+    return round(latest, 2)
+
+
 def ground_floor(tags):
     level = tags.get("level", "0").split(";")[0].strip()
     try:
@@ -114,11 +135,52 @@ def ground_floor(tags):
         return True
 
 
+def shop_point(g):
+    if g.geom_type == "Point":
+        return g
+    if g.geom_type in {"Polygon", "MultiPolygon"} or g.is_closed:
+        return g.representative_point()
+    return g.interpolate(.5, normalized=True)
+
+
+def projection(area):
+    w, s, e, n = AREAS[area]
+    return Transformer.from_crs("EPSG:4326", f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 "
+                                "+y_0=0 +ellps=WGS84 +units=m", always_xy=True)
+
+
+def refresh_displays(area, data):
+    """Split the old grocery/florist classes at exact shop points, keeping every ray."""
+    pois = PBF.parent / f"{area}_poi.osm.pbf"
+    if not pois.exists():
+        sys.exit(f"needs the existing cut {pois}")
+    tf = projection(area)
+    changes = {"greengrocer": "grocery", "garden_centre": "florist"}
+    points = {}
+    for tags, g in features(pois, ["shop"]):
+        trade = tags.get("shop")
+        if trade not in changes or not ground_floor(tags) or tags.get("amenity") in AMENITIES:
+            continue
+        p = shop_point(g)
+        x, y = tf.transform(p.x, p.y)
+        points[(round(x, 1), round(y, 1))] = trade
+    trades = data["trades"]
+    count = Counter()
+    for row in data["shops"]:
+        trade = points.get(tuple(row[2:4]))
+        if trade and trades[row[4]] == changes[trade]:
+            if trade not in trades:
+                trades.append(trade)
+            row[4] = trades.index(trade)
+            count[trade] += 1
+    print("reclassified existing shops:", dict(count))
+    return data
+
+
 def shops(area):
     w, s, e, n = AREAS[area]
     # The area's local metres, as the game and the other small data files have them.
-    tf = Transformer.from_crs("EPSG:4326", f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 "
-                              "+y_0=0 +ellps=WGS84 +units=m", always_xy=True)
+    tf = projection(area)
     pois = PBF.parent / f"{area}_poi.osm.pbf"
     streets_pbf = PBF.parent / f"{area}.osm.pbf"
     if not pois.exists() or not streets_pbf.exists():
@@ -134,7 +196,7 @@ def shops(area):
             names.append(tags.get("name"))
     tree = STRtree(lines)
 
-    trades, found, kinds, skipped = [], [], Counter(), Counter()
+    trades, signs, found, kinds, skipped = [], {}, [], Counter(), Counter()
     for tags, g in features(pois, ["shop", "amenity"]):
         amenity, shop = tags.get("amenity"), tags.get("shop")
         if amenity not in AMENITIES and (not shop or shop in NOT_SHOPS):
@@ -142,7 +204,7 @@ def shops(area):
         if not ground_floor(tags):
             skipped["another level"] += 1
             continue
-        c = g if g.geom_type == "Point" else g.representative_point() if g.is_closed else g.interpolate(.5, normalized=True)
+        c = shop_point(g)
         if not (w <= c.x <= e and s <= c.y <= n):
             continue
         p = transform(tf.transform, c)
@@ -165,16 +227,21 @@ def shops(area):
         trade = TRADE.get(amenity if amenity in AMENITIES else shop, "shop")
         if trade not in trades:
             trades.append(trade)
-        found.append([round(foot.x, 1), round(foot.y, 1), round(p.x, 1), round(p.y, 1), trades.index(trade)])
+        name = (tags.get("name") or tags.get("brand") or "").strip()
+        named = signs.setdefault(name, len(signs)) if name else -1
+        found.append([round(foot.x, 1), round(foot.y, 1), round(p.x, 1), round(p.y, 1), trades.index(trade), named,
+                      closes_at(tags.get("opening_hours"))])
         kinds[trade] += 1
     found.sort()
     print(f"{len(found)} shops:", ", ".join(f"{k} {v}" for k, v in kinds.most_common()))
     print("left out:", ", ".join(f"{k} {v}" for k, v in skipped.most_common()) or "none")
-    return {"trades": trades, "shops": found}
+    print(f"{sum(r[5] >= 0 for r in found)} named, {sum(r[6] >= 0 for r in found)} with opening hours")
+    return {"trades": trades, "names": list(signs), "shops": found}
 
 
 if __name__ == "__main__":
     area = sys.argv[1] if len(sys.argv) > 1 else "centrum"
     path = OUT / f"{area}_now" / "shops.json"
-    path.write_text(json.dumps(shops(area), separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    data = refresh_displays(area, json.loads(path.read_text(encoding="utf-8"))) if "--refresh-displays" in sys.argv else shops(area)
+    path.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     print("wrote", path, path.stat().st_size, "bytes")

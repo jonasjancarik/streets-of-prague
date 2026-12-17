@@ -34,6 +34,7 @@ import os
 import pickle
 import re
 import subprocess
+import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import islice
@@ -88,6 +89,13 @@ def cut(bbox, out, source=None, stats=None):
         tmp.replace(out)
         build_cache.write_json(record, {"input": expected, "output": build_cache.identity(out)})
     return out
+
+
+def chunk_osm(area, T, C, ci, cj):
+    """Where a chunk's OSM data is cut to. Chunks of the default size keep their old names;
+    other sizes get their own."""
+    grid = "" if (T, C) == (250.0, 8) else f"_{T:g}x{C}"
+    return PBF.parent / f"{area}{grid}_{ci}_{cj}.osm"
 
 
 def network_filter(network):
@@ -299,6 +307,8 @@ def load_sections(area):
             polys = [Polygon(r[0], r[1:]) for r in sec["polys"]]
             full = sum(p.area for p in polys) / max(sec["inside"], 1e-6)
             meta = {k: sec.get(k) for k in ("code", "category", "spaces", "occDay", "occNight")}
+            if "bays" in sec:
+                meta["bays"] = sec["bays"]
             sections.append((meta, polys, full))
     return sections
 
@@ -332,8 +342,7 @@ def build_chunk(job):
         source = features = None
         if area_pbf:
             # Chunks of the default size keep their old names; other sizes get their own.
-            grid = "" if (T, C) == (250.0, 8) else f"_{T:g}x{C}"
-            osm = cut(bbox, PBF.parent / f"{area}{grid}_{ci}_{cj}.osm", Path(area_pbf), stats)
+            osm = cut(bbox, chunk_osm(area, T, C, ci, cj), Path(area_pbf), stats)
             source, features = read_osm(osm, stats)
         lap["read"] = time.perf_counter() - t0
         t0 = time.perf_counter()
@@ -448,8 +457,11 @@ def build_chunk(job):
                 layer[f"{i}_{j}"] = t
         # Bridges and tunnels, with where they meet the streets on the ground, for
         # ipr_terrain.py to work out their heights (structures.py).
-        found = structures.structure_ways(pickle.loads(source), tf, x["ground_ways"]) if source else []
-        out["streets"] = {"tiles": layer, "names": names, "structures": found}
+        data = pickle.loads(source) if source else None
+        found = structures.structure_ways(data, tf, x["ground_ways"]) if data else []
+        # (And the bridges' outlines over others, with their layers: structures.raised_outlines.)
+        raised = structures.raised_outlines(data, tf) if data else []
+        out["streets"] = {"tiles": layer, "names": names, "structures": found, "raised": raised}
         lap["streets"] = time.perf_counter() - t0
 
     if "parking" in wanted:
@@ -470,7 +482,11 @@ def build_chunk(job):
                 parts = [q for p in polys for q in _polys(p.intersection(bx))]
                 a = sum(q.area for q in parts)
                 if a > 1:
-                    found.append({**sec_meta, "share": round(a / full, 4), "polys": [_rings(q) for q in parts]})
+                    detail = {}
+                    if "bays" in sec_meta:
+                        detail["bays"] = [_rings(q) for r in sec_meta["bays"]
+                                          for q in _polys(Polygon(r[0], r[1:]).buffer(0).intersection(bx))]
+                    found.append({**sec_meta, **detail, "share": round(a / full, 4), "polys": [_rings(q) for q in parts]})
             if found:
                 layer[f"{i}_{j}"] = {"sections": found}
         out["parking"] = {"tiles": layer}
@@ -557,6 +573,15 @@ def main() -> None:
     if (wanted != set(layers.CHUNKED) or only) and (not old or layers.grid_key(old) != layers.grid_key(meta)):
         ap.error("the tiles or chunks aren't the ones already built: build all layers without --chunks first")
     meta["parking"] = bool(load_sections(area)) if "parking" in wanted else old["parking"]
+    # (Without <area>_parking.json the tiles get no paid-parking zones: white bay lines and
+    # no paid-parking signs. A worktree's public/data lacked it for a week in December 2026
+    # and two betas went out without zones, so say it at the start and again at the end.)
+    no_parking = "parking" in wanted and not meta["parking"]
+    parking_warning = (f"WARNING: no paid-parking zones: {OUT / f'{area}_parking.json'} is missing or empty, "
+                       f"so the tiles get white bay lines and no paid-parking signs. Copy it from the main "
+                       f"checkout's public/data or run build_parking.py {area}, then build_tiles.py {area} --layers parking.")
+    if no_parking:
+        print(parking_warning, file=sys.stderr, flush=True)
 
     setup()
     # Cut the area out of the country extract once; chunks are cut from that.
@@ -599,15 +624,24 @@ def main() -> None:
         reused += len(wanted) - len(needed)
         if needed:
             jobs.append((area, meta, ci, cj, needed, area_pbf, keys))
+    # The heaviest chunks first, so the last ones to finish are quick ones, not the
+    # centre's minutes-long chunks with the other workers idle; and the time left is
+    # worked out from the share of the data done. A chunk's weight is the size of its OSM
+    # data from the last build (none on a first build: in order then, by count).
+    sizes = {(job[2], job[3]): chunk_osm(area, T, C, job[2], job[3]) for job in jobs}
+    sizes = {k: p.stat().st_size if p.exists() else 0 for k, p in sizes.items()}
+    jobs.sort(key=lambda job: -sizes[job[2], job[3]])
     prepared = time.perf_counter() - command_started
     started = time.perf_counter()
     print(f"{area}: {x1 - x0:.0f} x {y1 - y0:.0f} m, {len(todo)} chunks, layers {', '.join(sorted(wanted))}, {args.jobs} at a time; "
           f"{len(jobs)} chunks to build, {reused} layer outputs reused", flush=True)
 
-    eta = build_cache.Eta(len(jobs))
+    eta = build_cache.Eta(len(jobs), work=sum(sizes.values()))
+    worked = 0
     for number, (ci, cj, lap) in enumerate(chunk_results(jobs, args.jobs), 1):
+        worked += sizes[ci, cj]
         steps = ", ".join(f"{k} {v:.1f}" for k, v in lap.items() if k not in ("total", "extract", "stats"))
-        print(f"chunk {number}/{len(jobs)} ({ci},{cj}) {lap['total']:.1f} s ({steps}){eta(number)}", flush=True)
+        print(f"chunk {number}/{len(jobs)} ({ci},{cj}) {lap['total']:.1f} s ({steps}){eta(number, worked)}", flush=True)
         build_cache.report_times(f"  extract {ci},{cj}", lap["extract"])
         print(f"  counts/cache {ci},{cj}: {json.dumps(lap['stats'], sort_keys=True)}", flush=True)
     if chunk_cache.inputs(area, meta, wanted, area_pbf, settings) != keys:
@@ -616,7 +650,10 @@ def main() -> None:
     worker_wall = time.perf_counter() - started
     assembly_started = time.perf_counter()
     if not args.no_assemble:
-        layers.assemble(area)
+        if wanted == {"parking"}:
+            layers.assemble_parking(area)
+        else:
+            layers.assemble(area)
     build_cache.report_times(f"{area} build_tiles", {"prepare": prepared, "workers": worker_wall,
                              "assembly": time.perf_counter() - assembly_started,
                              "total": time.perf_counter() - command_started})
@@ -627,6 +664,8 @@ def main() -> None:
         later.append(f"ipr_terrain.py {area} (it works out the bridges and tunnels)")
     for step in later:
         print(f"now run {step}")
+    if no_parking:
+        print(parking_warning, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
