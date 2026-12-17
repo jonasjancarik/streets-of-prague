@@ -24,7 +24,8 @@ struct Case {
     curve: f64,
     door: Option<f64>,
     edges: Vec<Edge>,
-    faces: Vec<f32>,
+    quay: Vec<f32>,
+    dry: Vec<f32>,
     fills: Vec<f32>,
     solid: Vec<usize>,
     edge_samples: Vec<EdgeSample>,
@@ -43,6 +44,7 @@ struct Golden {
     cases: Vec<Case>,
     topology: Vec<Topology>,
     garden_walls: Vec<Garden>,
+    dry_color: [f32; 3],
     quay_color: [f32; 3],
 }
 #[derive(Deserialize)]
@@ -113,11 +115,11 @@ fn malformed_cut_input_fails_before_unbounded_index_or_triangulation_work() {
 #[test]
 fn source_edges_collision_parapets_and_wall_faces() {
     let g: Golden = serde_json::from_slice(
-        &unpack(include_bytes!("../../../tests/fixtures/steps.json.gz")).unwrap(),
+        &unpack(include_bytes!("../../../tests/fixtures/steps-e0af0444.json.gz")).unwrap(),
     )
     .unwrap();
     let panels: Panels = serde_json::from_slice(
-        &unpack(include_bytes!("../../../tests/fixtures/wall-panels-e0af0444.json.gz")).unwrap(),
+        &unpack(include_bytes!("../../../tests/fixtures/wall-panels-cuts-e0af0444.json.gz")).unwrap(),
     ).unwrap();
     assert_eq!(panels.parapets.len(), g.cases.len());
     assert_eq!(panels.gardens.len(), g.garden_walls.len());
@@ -131,7 +133,7 @@ fn source_edges_collision_parapets_and_wall_faces() {
                 + c.curve * x * x
         };
         let Some(sides) = Sides::new(c.terraces.as_deref(), &c.water) else {
-            assert!(c.edges.is_empty() && c.faces.is_empty());
+            assert!(c.edges.is_empty() && c.quay.is_empty() && c.dry.is_empty());
             continue;
         };
         let edges = steps::edges(&sides, |x, y, s| raw(x, y, Some(s)), c.r#box, &c.ways).unwrap();
@@ -215,14 +217,22 @@ fn source_edges_collision_parapets_and_wall_faces() {
             |_, _, _, _| c.door.unwrap_or(f64::NAN),
         )
         .unwrap();
-        check(
-            &floats(&walls.faces),
-            &c.faces,
-            &format!("{} walls", c.name),
-        );
+        let (mut quay, mut dry) = (Vec::new(), Vec::new());
         for v in &walls.faces.vertices {
-            check(&v.color, &g.quay_color, "retaining material");
+            let stream = if (v.color[0] - g.quay_color[0]).abs() < 1e-5 {
+                check(&v.color, &g.quay_color, "quay material");
+                &mut quay
+            } else {
+                check(&v.color, &g.dry_color, "concrete material");
+                &mut dry
+            };
+            let [u, t] = v.uv;
+            stream.extend(v.position);
+            stream.extend(v.normal);
+            stream.extend([if u < 0. { -1. - u } else { u }, t]);
         }
+        check(&quay, &c.quay, &format!("{} quay", c.name));
+        check(&dry, &c.dry, &format!("{} concrete", c.name));
         check(
             &floats(&walls.door_fills),
             &c.fills,

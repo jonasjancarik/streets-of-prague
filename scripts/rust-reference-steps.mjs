@@ -17,14 +17,15 @@ registerHooks({load(url,context,next){
   if(!url.endsWith('/src/ground.ts?rust-reference-walls'))return next(url,context);
   const source=readFileSync(new URL(url),'utf8').replaceAll('import.meta.env','({})')+`
 export function rustReferenceWalls(steps,water,box,height,door){
- const sides=stepSides(steps,water);if(!sides)return {faces:null,fill:null};
+ const sides=stepSides(steps,water);if(!sides)return {quay:null,dry:null,fill:null};
  const [x0,y0,x1,y1]=box;
  const border=(a,b)=>[[0,x0],[0,x1],[1,y0],[1,y1]].some(([k,v])=>Math.abs(a[k]-v)<.05&&Math.abs(b[k]-v)<.05);
  const lines=[],owners=[];
  sides.outlines.forEach((poly,o)=>{for(const ring of poly){let cur=[];for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];if(border(a,b)){if(cur.length>1){lines.push(cur);owners.push(sides.owners[o]);}cur=[];continue;}if(!cur.length)cur.push(a);cur.push(b);}if(cur.length>1){lines.push(cur);owners.push(sides.owners[o]);}}});
- groundHeight=edgeHeightSampler(height,box,STEP_FINE);sideOf=sides.at;doorAt=door;doorFill=door?quads():null;
- try{return {faces:stepWalls(lines,owners),fill:doorFill?joined(polygons([]),doorFill):null};}
- finally{groundHeight=sideOf=doorAt=doorFill=null;}
+ groundHeight=edgeHeightSampler(height,box,STEP_FINE);terraceSides=sides;stepIndex=new TerrainStepIndex(sides.outlines);
+ doorAt=door;doorFill=door?{dark:quads(),frame:quads(true),uv:[]}:null;
+ try{return {...stepWalls(lines,owners),frame:doorFill?{...joined(polygons([]),doorFill.frame),uv:new Float32Array(doorFill.uv)}:null,fill:doorFill?joined(polygons([]),doorFill.dark):null};}
+ finally{groundHeight=terraceSides=stepIndex=doorAt=doorFill=null;}
 }
 `;
   return {format:'module',shortCircuit:true,source:ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};
@@ -36,8 +37,8 @@ function add(name,terraces,water,ways=[],height=[0,0,3,7],box=[-20,-20,20,20],cu
   const raw=(x,y,side=0)=>(height[side]??height[0])+.02*x+.01*y+curve*x*x;
   const edges=stepEdges(terraces??undefined,water,raw,box,ways),parapets=parapetArrays(edges),w=Math.ceil((box[2]-box[0])*2),h=Math.ceil((box[3]-box[1])*2),cells=new Uint8Array(w*h);
   stampEdges(edges,cells,w,h,(x,y)=>[(x-box[0])*2,(y-box[1])*2]);
-  const {faces,fill}=rustReferenceWalls(terraces??undefined,water,box,raw,door===null?null:()=>door);
-  const triangles=g=>g?[...g.index].flatMap(i=>[...g.position.slice(i*3,i*3+3),...g.normal.slice(i*3,i*3+3)]):[];
+  const {quay,dry,frame,fill}=rustReferenceWalls(terraces??undefined,water,box,raw,door===null?null:()=>({floor:door,height:4.4,rail:false,wx:0,wy:0}));
+  const triangles=(g,uv=false)=>g?[...g.index].flatMap(i=>[...g.position.slice(i*3,i*3+3),...g.normal.slice(i*3,i*3+3),...(uv?g.uv.slice(i*2,i*2+2):[])]):[];
   const flat=a=>[...a.position].flatMap((_,i)=>i%3?[]:[...a.position.slice(i,i+3),...a.normal.slice(i,i+3)]);
   const sample=[];const edgeSample=edgeHeightSampler(raw,box,2);
   for(const p of [[box[0],box[1]+.13],[box[2],box[3]-.19],[box[0]+.01,box[1]+.13],[0,0]])for(const side of [null,0,1,2])sample.push([...p,side,edgeSample(...p,side===null?false:side)]);
@@ -52,7 +53,7 @@ function add(name,terraces,water,ways=[],height=[0,0,3,7],box=[-20,-20,20,20],cu
       cuts.push({input,extra,triangles:cut.idx.map(i=>[cut.side[i],cut.pos[i*3],-cut.pos[i*3+2],cut.extra[i]])});
     }
   }
-  cases.push({name,terraces,water,ways,height,box,curve,door,edges,parapets:flat(parapets),faces:triangles(faces),fills:triangles(fill),solid:[...cells].flatMap((v,i)=>v?[i]:[]),edge_samples:sample,cuts});
+  cases.push({name,terraces,water,ways,height,box,curve,door,edges,parapets:flat(parapets),quay:triangles(quay,true),dry:[...triangles(dry,true),...triangles(frame,true)],fills:triangles(fill),solid:[...cells].flatMap((v,i)=>v?[i]:[]),edge_samples:sample,cuts});
 }
 add('missing-steps',null,[square(-8,-8,8,8)]);
 add('island-hole',[{label:2,polys:[[...square(-8,-8,8,8),...square(-2,-2,2,2)]]}],[]);
@@ -78,5 +79,5 @@ const garden_walls=[
   const a=wallArrays({walls},(x,y)=>(x<0?3:8)+.02*x+.01*y+.003*x*x);
   return {walls,vertices:[...a.position].flatMap((_,i)=>i%3?[]:[...a.position.slice(i,i+3),...a.normal.slice(i,i+3)])};
 });
-writeFileSync(new URL('rust/tests/fixtures/steps.json.gz',root),gzipSync(JSON.stringify({source:'src/stepEdges.ts; ground.ts stepWalls via test-only in-memory bridge; map/buildings.ts wallArrays',cases,topology,garden_walls,wall_color:new Color('#cbbd9f').toArray(),quay_color:new Color('#7c776c').toArray()})));
+writeFileSync(new URL('rust/tests/fixtures/steps-e0af0444.json.gz',root),gzipSync(JSON.stringify({source:'src/stepEdges.ts; ground.ts stepWalls via test-only in-memory bridge; map/buildings.ts wallArrays',cases,topology,garden_walls,dry_color:new Color('#9d988c').toArray(),quay_color:new Color('#7c776c').toArray()})));
 console.log(`Exported ${cases.length} step cases, ${cases.reduce((n,c)=>n+c.edges.length,0)} collision edge pieces, ${cases.reduce((n,c)=>n+c.cuts.length,0)} triangle cuts`);

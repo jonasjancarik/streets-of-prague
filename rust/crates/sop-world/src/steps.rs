@@ -309,13 +309,25 @@ fn quad(
     color: [f32; 3],
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<()> {
-    emit([ps[0], ps[1], ps[2]])?;
-    emit([ps[0], ps[2], ps[3]])?;
+    ordered_quad(mesh, ps, normal, color, [0, 1, 2, 0, 2, 3], emit)
+}
+fn ordered_quad(
+    mesh: &mut Mesh,
+    ps: [[f64; 3]; 4],
+    normal: [f64; 3],
+    color: [f32; 3],
+    order: [usize; 6],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
+    let [a,b,c,d,e,f] = order;
+    for [a, b, c] in [[a,b,c],[d,e,f]] {
+        emit([ps[a], ps[b], ps[c]])?;
+    }
     ensure!(
         mesh.vertices.len() + 6 <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<Vertex>(),
         "step mesh exceeds byte budget"
     );
-    for i in [0, 1, 2, 0, 2, 3] {
+    for i in order {
         let p = ps[i];
         mesh.vertices.push(Vertex {
             position: sop_core::render_position(p[0], p[1], p[2]),
@@ -559,8 +571,13 @@ fn wall_quad(
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<()> {
     let start = mesh.vertices.len();
-    quad(mesh, ps, normal, color, emit)?;
-    for (v, i) in mesh.vertices[start..].iter_mut().zip([0, 1, 2, 0, 2, 3]) {
+    // Source quads(true) winds both returns toward the opening. The
+    // ordinary wall panels already run toward the lower side.
+    let [a, b, c, _] = ps;
+    let facing = ((b[1] - a[1]) * normal[0] - (b[0] - a[0]) * normal[1]) * (c[2] - b[2]);
+    let order = if facing < 0. { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] };
+    ordered_quad(mesh, ps, normal, color, order, emit)?;
+    for (v, i) in mesh.vertices[start..].iter_mut().zip(order) {
         v.uv = uv[i].map(|x| x as f32);
         // U is nonnegative. Preserve the bottom edge through indexed chunk
         // packing for the additional depth skirt on pages without a tunnel.
@@ -623,7 +640,11 @@ pub(crate) fn walls_with_source(
                     a.iter().chain(&b).all(|p| p.is_finite()) && len <= 100_000.,
                     "invalid retaining-wall outline"
                 );
-                if len < 1e-6 || border(a, b, bounds) {
+                if border(a, b, bounds) {
+                    station = 0.;
+                    continue;
+                }
+                if len < 1e-6 {
                     continue;
                 }
                 let nx = -dy / len;

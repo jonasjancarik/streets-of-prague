@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1080 Restart wall courses at tile cuts and orient tunnel returns (17 Dec 2026)
+
+Retaining wall UVs restart where Source splits an outline at the tile boundary. Tunnel jamb faces now follow the opening normal in both the world mesh and physical triangle stream. Added separate e0af0444 fixtures for wet and dry UVs, portal fill and updated collision edges on the original 13 inputs. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1079 Include play frames and device loss in local feedback (17 Dec 2026)
 
 Added the e0af0444 recent frame window and session histogram with main and queue times, settled hitch causes, graphics levels and device loss summaries. Explicit capsule export snapshots the play interval before the dialog. Local history is independent of anonymous statistics consent and sends nothing. Browser device APIs deferred. Strict Windows and native test compilation passed. No runtime qualification.
