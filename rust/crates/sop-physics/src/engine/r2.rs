@@ -1176,13 +1176,14 @@ impl Scene {
             }
             let a=if let Some((car,controls))=original.as_mut(){
                 let(v,w)=a_motion.unwrap();
-                Some(self.finish_r2_body(r.hatch.as_mut().unwrap().take_landing(),&mut r.prop_effects,None,car,*controls,before.unwrap(),chassis.unwrap(),am.unwrap(),&props,v,w,fence_a)?)
+                Some(self.finish_r2_body(r.hatch.as_mut().unwrap().take_landing(),&mut r.prop_effects,&mut r.loose,None,car,*controls,before.unwrap(),chassis.unwrap(),am.unwrap(),&props,v,w,fence_a)?)
             }else{None};
             let other = if let Some((id, c, ctl)) = owned.as_mut() {
                 let (v, w) = peer_motion.unwrap();
                 Some(self.finish_r2_body(
                     r.owned.as_mut().unwrap().hatch.take_landing(),
                     &mut r.prop_effects,
+                    &mut r.loose,
                     Some(*id),
                     c,
                     *ctl,
@@ -1205,6 +1206,7 @@ impl Scene {
                 for(i,prop)in self.props.iter_mut().enumerate(){
                     // A broken fixing can own an event even without a solver impulse.
                     if prop.pending_fixing.is_none()&&!pairs.may_contain(prop.body.collider){continue;}
+                    if r.loose.released_contact(&self.backend,prop,Some(id),&mut p.vehicle.car,body,am,props[i])? { continue; }
                     if matches!(prop.source,PropSource::Sign(..)){if let Some(hit)=super::sign_posts::contact(&mut self.backend,&mut self.sign_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Lamp(..)){if let Some(hit)=super::lamp_posts::contact(&mut self.backend,&mut self.lamp_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Board(_)){
                         if let Some(hit)=super::boards::contact(&mut self.backend,&mut self.board_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?
                             && board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}
@@ -1261,6 +1263,7 @@ impl Scene {
         &mut self,
         vehicle_landing: Option<sop_core::physical::Landing>,
         effects: &mut super::prop_impacts::Effects,
+        loose: &mut super::loose_effects::Effects,
         source: Option<sop_core::city_identity::CityActorId>,
         car: &mut Car,
         controls: Option<Controls>,
@@ -1276,6 +1279,7 @@ impl Scene {
         let pairs=self.backend.contact_candidates(chassis.collider);
         for (i, prop) in self.props.iter_mut().enumerate() {
             if prop.pending_fixing.is_none()&&!pairs.may_contain(prop.body.collider){continue;}
+            if loose.released_contact(&self.backend,prop,source,car,chassis,am,props[i])? { continue; }
             if matches!(prop.source,PropSource::Sign(..)){if let Some(hit)=super::sign_posts::contact(&mut self.backend,&mut self.sign_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}
             if matches!(prop.source,PropSource::Lamp(..)){if let Some(hit)=super::lamp_posts::contact(&mut self.backend,&mut self.lamp_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}
             if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}

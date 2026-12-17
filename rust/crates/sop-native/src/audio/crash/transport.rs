@@ -177,8 +177,8 @@ impl Control {
         self.submit_keyed(Input{a:0,b:None,kind:super::Kind::Panel,speed:input.speed,x:input.x,y:input.y,mass:300.},Some(super::SourceKey::Shelter(input.key)),listener,clock,random)
     }
     #[cfg(feature="rapier-physics")]
-    pub fn submit_loose(&mut self,input:Input,epoch:u32,tram:bool,listener:Listener,clock:impl FnMut()->u64,random:impl FnMut()->f64)->Submit {
-        self.submit_keyed(input,Some(super::SourceKey::Loose{epoch,tram}),listener,clock,random)
+    pub(in super::super) fn submit_loose(&mut self,input:Input,key:super::SourceKey,listener:Listener,clock:impl FnMut()->u64,random:impl FnMut()->f64)->Submit {
+        self.submit_keyed(input,Some(key),listener,clock,random)
     }
     fn submit_keyed(&mut self,input:Input,board:Option<super::SourceKey>,listener:Listener,mut clock:impl FnMut()->u64,mut random:impl FnMut()->f64)->Submit {
         let shared = &self.shared;

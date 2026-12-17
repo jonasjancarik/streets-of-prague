@@ -625,6 +625,7 @@ pub(super) fn contact(
             mass: car.mass(),
         }));
     }
+    if prop.detached { return Ok(None); }
     let Some(hit) = super::prop_impacts::solved(backend, chassis, prop.body, a, b)? else {
         return Ok(None);
     };
@@ -657,14 +658,6 @@ pub(super) fn contact(
         car.damage += (hit.closing - tough).max(0.) * scale;
         car.knock_dent(hit.point.x, -hit.point.z, hit.closing, None)
             .map_err(|_| Error::Invalid)?;
-    } else if hit.closing > 3. {
-        car.knock_dent(
-            hit.point.x,
-            -hit.point.z,
-            hit.closing,
-            Some([-hit.normal.x, hit.normal.z]),
-        )
-        .map_err(|_| Error::Invalid)?;
     }
     if hit.closing > 1.5
         && prop

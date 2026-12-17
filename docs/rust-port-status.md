@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R991 Route detached post collisions through loose body effects (17 Dec 2026)
+
+Released boards, lamps, wire poles and sign assemblies now produce mass-scaled dents and looseFurniture.against sounds from actual solver contacts. Preserve maximum standing impact independently and dispatch by release serial after rail sounds. The vehicle and loose body share their respective existing cooldown scopes even if numeric keys coincide. Native player, original and ridden consumer paths use the same event. Added cooldown regression. Strict native and Wasm checks and native/world/physics test compilation passed. Physical response, simultaneous impacts and mix unverified.
+
 ## R990 Restore the chalkboard running radius and car post impact (17 Dec 2026)
 
 Use signFalls Float32 post pivots and 0.32 m radius in the 0.35 m running query. Ordered 8 m cells drive the physical launch, spin draw and timber event. A solved car knock also participates in the maximum post impact with the Source give factor, without another body response. Preserve deck protection. Added edge and direction assertions. Strict native and Wasm checks and native/world/physics test compilation passed. Actual encounters unverified.

@@ -485,6 +485,7 @@ pub(super) fn contact(
     b: super::prop_impacts::Motion,
     sequence: u64,
 ) -> Result<Option<sop_core::driving::motion::Impact>, Error> {
+    if prop.detached && prop.pending_fixing_by != by { return Ok(None); }
     let pair = super::prop_impacts::solved(backend, chassis, prop.body, a, b)?;
     let Some(hit) = super::prop_impacts::furniture_hit(pair, prop, by) else {
         return Ok(None);
@@ -517,32 +518,7 @@ pub(super) fn contact(
             y: -post[2],
             mass: car.mass(),
         }));
-    } else if prop.detached {
-        if hit.closing > 1.5
-            && prop
-                .heard_step
-                .is_none_or(|s| (sequence - s) as f64 * DT > 0.25)
-        {
-            prop.heard_step = Some(sequence);
-            emit(
-                events,
-                prop,
-                hit.closing * (MASS / 300.).sqrt().clamp(0.3, 1.),
-                MASS,
-                hit.point.to_array(),
-                by,
-            )?;
-        }
-        if hit.closing > 3. {
-            car.knock_dent(
-                hit.point.x,
-                -hit.point.z,
-                hit.closing * (MASS / 150.).sqrt().clamp(0.3, 1.),
-                Some([-hit.normal.x, hit.normal.z]),
-            )
-            .map_err(|_| Error::Invalid)?;
-        }
-    } else {
+    } else if !prop.detached {
         let post = of(prop).ok_or(Error::ForeignSource)?.post();
         let tough = match car.kind() {
             sop_core::driving::VehicleKind::FourWheel(_) => car.four_wheel().ok_or(Error::Invalid)?.toughness,

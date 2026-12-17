@@ -751,3 +751,23 @@ fn full_tram_and_both_loose_piece_keys_have_independent_cooldowns(){
     }
     assert_eq!(std::mem::size_of::<Option<Recent>>(),32);
 }
+
+#[test]
+fn released_body_and_vehicle_have_separate_cooldown_scopes() {
+    let mut c = running();
+    let pair = Input { b: Some(44), ..input(42) };
+    let source = Some(SourceKey::LooseCar { epoch: 3 });
+    match c.inspect_keyed(pair, listener(Some(44)), || 0., source).unwrap() {
+        Inspection::Ready(p) => p.commit(0.5).unwrap(),
+        _ => panic!("first loose vehicle impact"),
+    }
+    let piece = Some(SourceKey::Loose { epoch: 3, tram: false });
+    for (who, scope) in [(42, piece), (44, None)] {
+        assert!(matches!(c.inspect_keyed(input(who), listener(None), || 0.1, scope).unwrap(),
+            Inspection::Suppressed(Suppressed::Cooldown)));
+    }
+    for (who, scope) in [(44, piece), (42, None)] {
+        assert!(matches!(c.inspect_keyed(input(who), listener(None), || 0.1, scope).unwrap(),
+            Inspection::Ready(_)));
+    }
+}

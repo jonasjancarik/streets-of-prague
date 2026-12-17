@@ -47,7 +47,7 @@ pub struct TreeKey {pub epoch:u32,pub tile:[i32;2],pub ordinal:usize,pub digest:
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct ShelterKey{pub epoch:u32,pub tile:[i32;2],pub row:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(in super::super) enum SourceKey {Loose{epoch:u32,tram:bool},Sign(SignKey),Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
+pub(in super::super) enum SourceKey {Loose{epoch:u32,tram:bool},LooseCar{epoch:u32},Sign(SignKey),Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Lamp(LampKey),Shelter(ShelterKey)}
 #[derive(Clone,Copy,Debug)]
 pub struct ShelterInput{pub key:ShelterKey,pub speed:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy,Debug)]
@@ -247,9 +247,11 @@ impl Control {
         if t < self.state.last_time {
             return Err(Error::ClockReversed);
         }
-        let mine = board.is_none() && listener
-            .occupied
-            .is_some_and(|k| k == input.a || input.b == Some(k));
+        let loose_car = matches!(board, Some(SourceKey::LooseCar { .. }));
+        let mine = listener.occupied.is_some_and(|k| {
+            (board.is_none() && (k == input.a || input.b == Some(k)))
+                || (loose_car && input.b == Some(k))
+        });
         let mut loud = if mine {
             1.0
         } else {
@@ -261,10 +263,11 @@ impl Control {
         }
         let mut next = self.state;
         let scope=match board {
+            Some(SourceKey::LooseCar{epoch})=>std::num::NonZeroU64::new((u64::from(epoch)<<2) | 3).unwrap(),
             Some(SourceKey::Loose{epoch,tram})=>std::num::NonZeroU64::new((u64::from(epoch)<<2) | if tram{2}else{3}).unwrap(),
             _=>std::num::NonZeroU64::MIN,
         };
-        if let Some(key)=board.filter(|key|!matches!(key,SourceKey::Loose{..})) {
+        if let Some(key)=board.filter(|key|!matches!(key,SourceKey::Loose{..}|SourceKey::LooseCar{..})) {
             for entry in &mut next.boards {if entry.is_some_and(|e|t-e.time>=1.){*entry=None;}}
             if let Some(last)=next.boards.iter().flatten().find(|e|e.key==key){
                 if t-last.time<0.3&&input.speed<last.speed*1.5{return Ok(Inspection::Suppressed(Suppressed::Cooldown));}
@@ -278,7 +281,12 @@ impl Control {
                 *entry = None;
             }
         }
-        for key in [Some(input.a), input.b].into_iter().flatten() {
+        // against() has one released body and one ordinary vehicle.
+        // Equal numeric keys in different identity spaces stay independent.
+        let peer_scope = if loose_car { std::num::NonZeroU64::MIN } else { scope };
+        let keys = [(input.a, scope), (input.b.unwrap_or_default(), peer_scope)];
+        let keys = &keys[..1 + usize::from(input.b.is_some())];
+        for &(key, scope) in keys {
             if let Some(last) = next.recent.iter().flatten().find(|e| e.key == key && e.scope==scope) {
                 if t - last.time < 0.3 && input.speed < last.speed * 1.5 {
                     return Ok(Inspection::Suppressed(Suppressed::Cooldown));
@@ -288,7 +296,7 @@ impl Control {
                 }
             }
         }
-        for key in [Some(input.a), input.b].into_iter().flatten() {
+        for &(key, scope) in keys {
             let slot = next
                 .recent
                 .iter()

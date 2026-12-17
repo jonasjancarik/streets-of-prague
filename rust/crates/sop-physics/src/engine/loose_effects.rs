@@ -6,10 +6,17 @@ use super::{
     foot_bin::Strike,
     prop_impacts::{Motion, solved},
 };
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    Rail,
+    Piece(u64),
+    Car(Option<sop_core::city_identity::CityActorId>),
+}
+const _: () = assert!(size_of::<Target>() <= size_of::<Option<u64>>());
 #[derive(Clone, Copy)]
 pub struct Cue {
     pub origin: u64,
-    pub target: Option<u64>,
+    pub target: Target,
     pub mass: f64,
     pub hit: Strike,
 }
@@ -88,11 +95,48 @@ impl Effects {
         target.heard_step = Some(step);
         self.events.push(Cue {
             origin: by.0,
-            target: (!tram).then(|| serial(b, target)),
+            target: if tram { Target::Rail } else { Target::Piece(serial(b, target)) },
             mass: by.3,
             hit: Strike::piece(b, target, hit.closing),
         });
         Ok(())
+    }
+    /// A released post is a loose body. Its impact cannot replace the
+    /// strongest wall hit or debit structural damage a second time.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn released_contact(
+        &mut self,
+        b: &Backend,
+        prop: &mut Prop,
+        by: Option<sop_core::city_identity::CityActorId>,
+        car: &mut sop_core::driving::Car,
+        chassis: Body,
+        am: Motion,
+        pm: Motion,
+    ) -> Result<bool, Error> {
+        if !prop.detached || prop.pending_fixing.is_some()
+            || matches!(prop.source, super::PropSource::Bin(_) | super::PropSource::Bench(..)) {
+            return Ok(false);
+        }
+        let step = self.sequence.ok_or(Error::ForeignSource)?;
+        let Some(hit) = solved(b, chassis, prop.body, am, pm)? else { return Ok(true) };
+        let strike = Strike::piece(b, prop, hit.closing);
+        let mass = prop.mass();
+        if hit.closing > 3. {
+            car.knock_dent(
+                strike.point[0], strike.point[1],
+                hit.closing * (mass / 150.).sqrt().clamp(0.3, 1.),
+                Some([-hit.normal.x, hit.normal.z]),
+            ).map_err(|_| Error::Invalid)?;
+        }
+        if hit.closing > 1.5 && prop.heard_step.is_none_or(|t| (step - t) as f64 * DT > 0.25) {
+            let origin = serial(b, prop);
+            if origin == 0 { return Err(Error::ForeignSource); }
+            if self.events.len() == CAP { return Err(Error::Limit); }
+            prop.heard_step = Some(step);
+            self.events.push(Cue { origin, target: Target::Car(by), mass, hit: strike });
+        }
+        Ok(true)
     }
     pub(super) fn rails(
         &mut self,
@@ -105,6 +149,10 @@ impl Effects {
             return Ok(());
         }
         let step = self.sequence.ok_or(Error::ForeignSource)?;
+        // Chassis walks are grouped by vehicle. Restore Source release
+        // order for against(), with earlier rail sweeps drained first.
+        self.events.sort_unstable_by_key(|cue| cue.origin);
+        let cars = self.events.len();
         for (s, body) in actors.budget_slots() {
             let Key::Tram(key) = s.key else { continue };
             self.find_contacts(b, body, props)?;
@@ -118,6 +166,7 @@ impl Effects {
                 self.pair(b, by, &mut props[i], pm[i], true, step)?;
             }
         }
+        self.events.rotate_left(cars);
         Ok(())
     }
     // The solver can enumerate a sparse pile in any order. Map each actual
@@ -216,7 +265,7 @@ impl Scene {
             return Err(Error::ForeignSource);
         }
         let end = if rails_only {
-            r.loose.events.partition_point(|c| c.target.is_none())
+            r.loose.events.partition_point(|c| c.target == Target::Rail)
         } else {
             r.loose.events.len()
         };
@@ -316,7 +365,7 @@ mod tests {
             if let Some(c) = cues.events.first() {
                 assert_eq!(
                     (c.origin, c.target, c.mass),
-                    (serial(&b, &roster[1]), Some(serial(&b, &roster[0])), 90.)
+                    (serial(&b, &roster[1]), Target::Piece(serial(&b, &roster[0])), 90.)
                 );
                 assert!((c.hit.speed - 5. * (250_f64 / 300.).sqrt()).abs() < 1e-6);
             }
@@ -357,7 +406,7 @@ mod tests {
             assert_eq!(b.velocity(roster[0].body), velocity);
             assert_eq!(cues.events.len(), count);
             if let Some(c) = cues.events.first() {
-                assert_eq!((c.origin, c.target, c.mass), (id.0, None, 30000.));
+                assert_eq!((c.origin, c.target, c.mass), (id.0, Target::Rail, 30000.));
                 assert!(velocity[0] > 0.);
             }
         }

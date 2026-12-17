@@ -518,13 +518,19 @@ impl Events {
     pub fn loose_cue(&mut self,cue:crate::native_physics::loose_effects::Cue,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
         let hit=cue.hit;
         if !audio::crash::source_emits(hit.speed,true){return;}
-        let input=audio::CrashInput{a:cue.origin,b:cue.target,kind:sweep_sound(hit.material),
+        use crate::native_physics::loose_effects::Target;
+        let peer = match cue.target {
+            Target::Rail => None,
+            Target::Piece(key) => Some(key),
+            Target::Car(id) => Some(id.map_or_else(||self.car_key(), |v| v.encoded())),
+        };
+        let input=audio::CrashInput{a:cue.origin,b:peer,kind:sweep_sound(hit.material),
             speed:hit.speed,x:hit.point[0],y:hit.point[1],mass:cue.mass};
-        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:None,right:listener.right};
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
         self.sequence+=1;
         self.crash_total+=1;
         let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
-        let result=sound.map(|s|s.loose_crash(input,self.epoch,cue.target.is_none(),ears));
+        let result=sound.map(|s|s.loose_crash(input,self.epoch,cue.target,ears));
         if self.crashes.len()==HISTORY{self.crashes.pop_front();}
         self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
     }
