@@ -200,7 +200,7 @@ impl Shape {
         } = self;
         let depth = self.depth.clamp(1.5, 2.2);
         let steel = rgb(0x26292b);
-        let poster = rgb(0xd9dcd6);
+        let poster = rgb(0x454d50);
         let bench = rgb(0x5b4a38);
         let box_at = |u: f64, v: f64, a: f64, b: f64, h: f64, lift: f64, rgb, side| Part {
             x: x + c * u - s * v,

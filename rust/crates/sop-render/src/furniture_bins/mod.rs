@@ -24,7 +24,7 @@ pub use textures::CanonicalBinAtlas;
 pub const MAX_INSTANCES: usize = 1024;
 pub const MAX_TILES: usize = 64;
 const MAX_CANDIDATES: usize = 65536;
-pub const OWNED_GPU_BYTES: u64 = street::BUFFER+street::TEXTURES+179184 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
+pub const OWNED_GPU_BYTES: u64 = street::BUFFER+street::TEXTURES+161232 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
 #[derive(Clone, Copy)]
 pub struct TileView<'a> {
     pub ticket: Ticket,
@@ -41,6 +41,7 @@ pub struct Status {
     pub paving_candidates:[usize;2],
     pub paving_visible:[usize;2],
     pub street_visible:usize,
+    pub shelter_prints:u32,
     street_rows:[[u32;22];2],
     pub fixed_candidates:[usize;3],
     pub fixed_visible:[usize;3],
@@ -382,7 +383,7 @@ impl ReadyBins {
         self.draw_paving(p,stats,index);
         if self.frame.status.visible == 0 {return;}
         p.set_vertex_buffer(0, self.vertices[index].slice(..));
-        let count = if self.frame.status.street { 3984 } else { 108 };
+        let count = if self.frame.status.street { 3576 } else { 108 };
         p.draw(0..count, 0..self.frame.status.visible as u32);
         stats.actor_draws += 1;
         stats.furniture_bin_draws += 1;
@@ -401,7 +402,7 @@ impl ReadyBins {
         self.draw_paving(p,stats,index);
         if self.frame.status.visible == 0 {return;}
         p.set_vertex_buffer(0, self.vertices[index].slice(..));
-        let count = if self.frame.status.street { 3984 } else { 108 };
+        let count = if self.frame.status.street { 3576 } else { 108 };
         p.draw(0..count, 0..self.frame.status.visible as u32);
         stats.actor_draws += 1;
         stats.furniture_bin_draws += 1;

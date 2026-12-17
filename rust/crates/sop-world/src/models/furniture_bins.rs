@@ -5,11 +5,8 @@ use anyhow::{Result, ensure};
 use flate2::read::GzDecoder;
 use std::{io::Read, mem::size_of, sync::Arc};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/furniture-bins-v1.bin.gz");
-const DECODED: usize = 180228;
-const HASH: [u8; 32] = [
-    0xe0, 0xcd, 0x77, 0xcf, 0x9b, 0xba, 0x5a, 0x64, 0xa7, 0x37, 0x4d, 0x07, 0x67, 0xcc, 0xce, 0x2a,
-    0x8c, 0x67, 0x8e, 0x78, 0x09, 0x27, 0xa3, 0x8f, 0xc3, 0xd7, 0x6f, 0x91, 0xc5, 0x8d, 0x1a, 0xb8,
-];
+const DECODED: usize = 162279;
+const HASH:[u8;32]=[0xf6,0xc8,0x5d,0x92,0x68,0xbd,0x90,0x05,0x89,0x94,0x8c,0xb2,0xca,0x95,0x56,0xe3,0x39,0x3a,0x91,0x05,0x1a,0x0b,0xb9,0x09,0xd3,0xcb,0xd9,0x66,0xe2,0x10,0x77,0xca];
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct OverviewVertex {
@@ -43,7 +40,7 @@ impl PreparedBins {
         );
         let at = 16 + u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
         ensure!(
-            at <= 4096 && at + 3984 * 44 + 108 * 36 == bytes.len(),
+            at <= 4096 && at + 3576 * 44 + 108 * 36 == bytes.len(),
             "bin geometry layout"
         );
         let provenance: serde_json::Value = serde_json::from_slice(&bytes[16..at])?;
@@ -51,13 +48,13 @@ impl PreparedBins {
             provenance["kind"] == 1 && provenance["three_revision"] == "187",
             "bin source family/version"
         );
-        let street = bytes[at..at + 3984 * 44]
+        let street = bytes[at..at + 3576 * 44]
             .as_chunks::<44>()
             .0
             .iter()
             .map(|b| bytemuck::pod_read_unaligned::<Vertex>(b))
             .collect();
-        let overview = bytes[at + 3984 * 44..]
+        let overview = bytes[at + 3576 * 44..]
             .as_chunks::<36>()
             .0
             .iter()
@@ -99,7 +96,7 @@ mod tests {
         let b = PreparedBins::prepare().unwrap();
         assert_eq!(size_of::<Vertex>(), 44);
         assert_eq!(size_of::<OverviewVertex>(), 36);
-        assert_eq!(a.street.len(), 3984);
+        assert_eq!(a.street.len(), 3576);
         assert_eq!(a.overview.len(), 108);
         assert!(a.owns(&a.identity()) && !a.owns(&b.identity()));
         assert!(a.street.iter().all(|v| {
@@ -111,7 +108,7 @@ mod tests {
                 .all(f32::is_finite)
         }));
         assert_eq!(a.provenance["atlas"]["color_space"], "srgb");
-        assert_eq!(a.provenance["atlas"]["encoded_bytes"], 62696);
+        assert_eq!(a.provenance["atlas"]["encoded_bytes"], 219260);
         assert!(PreparedBins::decode(&ENCODED[..ENCODED.len() - 1]).is_err());
         assert!(PreparedBins::decode(&vec![0; 256 * 1024 + 1]).is_err());
     }

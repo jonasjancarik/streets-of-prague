@@ -48,7 +48,7 @@ fn boxed_scene(epoch: u64, index: Arc<MapIndex>, assets: Arc<bins::Assets>) -> R
 }
 impl State {
     pub fn new(cache: &Cache<PreparedTile>, index: Arc<MapIndex>, epoch: u64) -> Result<Self> {
-        // Canonical fixed bins recipe:180229B decode +3984*44+108*36 geometry
+        // Canonical fixed bins recipe:162280B decode +3576*44+108*36 geometry
         // +32768B JSON reservation and owner headers fit this prepaid child.
         const ASSET_COLD: usize = 512 * 1024;
         let host = Inputs::heap_capacity_bytes()

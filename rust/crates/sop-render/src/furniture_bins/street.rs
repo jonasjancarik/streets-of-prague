@@ -2,24 +2,47 @@ use super::*;
 use sop_world::furniture_placement::models::{BOUNDS, BYTES, RANGES};
 use wgpu::util::DeviceExt;
 
-pub(super) const BUFFER: u64 = BYTES as u64;
-pub(super) const TEXTURES: u64 = 11_184_812 + 5_592_404 + 2 * textures::GPU_BYTES;
+pub(super) const BUFFER: u64 = BYTES as u64 + 6 * 44;
+pub(super) const TEXTURES: u64 = 11_184_812 + 5_592_404 + 2 * 1_398_100;
 pub(super) struct Bank {
     vertices: wgpu::Buffer,
     materials: Vec<(wgpu::Texture, wgpu::BindGroup)>,
     minute: Option<u32>,
 }
 impl Bank {
+    pub(super) fn prints(&self) -> &wgpu::BindGroup {
+        &self.materials[0].1
+    }
     pub(super) fn upload(
         renderer: &Renderer,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
     ) -> Result<Self> {
+        let mut bytes = sop_world::furniture_placement::street_vertices()?;
+        bytes.try_reserve_exact(6 * 44)?;
+        // PlaneGeometry(1,1) and printRect(0). The instance supplies the
+        // surveyed shelter dimensions, side, heading and edition.
+        for [u, v] in [[0f32, 1.], [0., 0.], [1., 1.], [0., 0.], [1., 0.], [1., 1.]] {
+            let point = [
+                u - 0.5,
+                v - 0.5,
+                0.,
+                0.,
+                0.,
+                1.,
+                1.,
+                1.,
+                1.,
+                (4.5 + 159. * u) / 1024.,
+                1. - (4.5 + 239. * (1. - v)) / 1024.,
+            ];
+            bytes.extend_from_slice(bytemuck::bytes_of(&point));
+        }
         let vertices = renderer
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Source street furniture and dials"),
-                contents: &sop_world::furniture_placement::street_vertices()?,
+                contents: &bytes,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
         let mut materials = Vec::with_capacity(4);
@@ -195,6 +218,52 @@ impl Frame {
                 }
             }
         }
+        for pin in &self.next_pins {
+            let Some(shelters) = pin.receipt.world().shelters.as_ref() else {
+                continue;
+            };
+            for [x, y, base, c, s, w, d] in shelters.lightboxes() {
+                let width = w - 0.09;
+                let height = (width * 1.5).min(1.95);
+                for sign in [-1f32, 1.] {
+                    let offset = sign * (d * 0.5 + 0.004);
+                    let mut m = [
+                        -s * width * sign,
+                        0.,
+                        -c * width * sign,
+                        0.,
+                        0.,
+                        height,
+                        0.,
+                        0.,
+                        c * sign,
+                        0.,
+                        -s * sign,
+                        0.,
+                        x + c * offset,
+                        base + 1.4,
+                        -y - s * offset,
+                        1.,
+                    ];
+                    let bounds = [[-0.5, -0.5, 0.], [0.5, 0.5, 0.]];
+                    if !crate::city_cars::visible(bounds, clip * glam::Mat4::from_cols_array(&m)) {
+                        continue;
+                    }
+                    ensure!(
+                        self.paving.len() < paving::CAPACITY,
+                        "shelter print pose capacity"
+                    );
+                    let mut anchor = m;
+                    anchor[12] = x;
+                    anchor[14] = -y;
+                    m[3] = 43.;
+                    m[7] = ((seed(&anchor, 1.) % 6 + u32::from(sign < 0.)) % 6) as f32;
+                    self.paving.push(m);
+                    status.shelter_prints += 1;
+                    status.street_visible += 1;
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -245,6 +314,15 @@ impl ReadyBins {
             stats.furniture_bin_draws += 1;
             stats.furniture_bin_instances += u64::from(instances);
             stats.triangles += u64::from(count / 3) * u64::from(instances);
+        }
+        if !shadow && s.shelter_prints > 0 {
+            let first = (BYTES / 44) as u32;
+            p.set_bind_group(2, self.street_bank.prints(), &[]);
+            p.draw(first..first + 6, base..base + s.shelter_prints);
+            stats.actor_draws += 1;
+            stats.furniture_bin_draws += 1;
+            stats.furniture_bin_instances += u64::from(s.shelter_prints);
+            stats.triangles += u64::from(s.shelter_prints) * 2;
         }
     }
 }

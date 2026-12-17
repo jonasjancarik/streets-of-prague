@@ -3,7 +3,7 @@
   "kind": 0,
   "three_revision": "187",
   "counts": [
-    3180,
+    3252,
     324
   ],
   "strides": [
@@ -13,31 +13,31 @@
   "physical_box": {
     "minimum": [
       -0.949999988079071,
-      0.006500000134110451,
-      -0.30000001192092896
+      0.039000000804662704,
+      -0.2851046919822693
     ],
     "maximum": [
       0.949999988079071,
-      0.9089342355728149,
-      0.32629409432411194
+      0.8912935853004456,
+      0.33723554015159607
     ]
   },
-  "payload_bytes": 151584,
-  "payload_sha256": "accec56dca53748e1b171dd9cc4b1cd4f24093852720c000fc644e6fc5fc937b",
+  "payload_bytes": 154752,
+  "payload_sha256": "13744f4981c610531b4c0f3f59b9b9573b213753538a0ec4f3b918beaab0aaaf",
   "source_hashes": {
-    "src/furnitureModels.ts": "ea8c0dfb8856317fbe804ecbf94993f4f3186295e0179602663e4c2b985f1e33",
-    "src/furnitureOverview.ts": "89f49d45fa104fbb2b0e8c1a3553117bcdb29ca2d2b535227025c49d42fe95b4",
-    "src/furniture.ts": "b19649b78c400c53edae46e280b17132111121d06b7fbf568b534567467fc0ed",
-    "src/wear.ts": "a8952c8a001611ca7dde334a0cfe8b335f1dc93684eaa98b75d5e808c60130e7",
+    "src/furnitureModels.ts": "083c20ee82824064861f4e40ca54a8ebcadb637056d4bb178bb703a12b348318",
+    "src/furnitureOverview.ts": "b676eca95c96bbc1c34bb21276d158397abde8000a191a80f34cb3119fa4a73c",
+    "src/furniture.ts": "453572da0cf141791203ccee3119947a7c6f097ebacbdcac77463b72715c7b3d",
+    "src/wear.ts": "97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d",
     "src/webgpu/wear.ts": "ae839268e831ab3702a1463268f2ea424c3031f9d58b3c98b6769c5349cba2f5"
   },
-  "generator_sha256": "c76cb2a0be9945149f77fb87478555c2cb7a7d8d6e17b1a44458598354ea59b6",
+  "generator_sha256": "204f2c8b6a7dd60513917b4fd7e153eb23f92a314d152dfb22f8ad7f728f044b",
   "atlas": {
     "file": "public/furniture-surfaces.webp",
-    "encoded_bytes": 62696,
-    "sha256": "5ea2d14823dd29ff120d522bff84bedfa94191d1a983493034c44307a89fd28c",
-    "width": 512,
-    "height": 512,
+    "encoded_bytes": 219260,
+    "sha256": "03b8952d22b833c5c9849d8efb785f93d2d62232f4e6d0c788d86b79feaa070b",
+    "width": 1024,
+    "height": 1024,
     "color_space": "srgb",
     "flip_y": true,
     "wrap_s": "clamp",
@@ -45,7 +45,7 @@
     "anisotropy": 4,
     "mipmaps": true
   },
-  "decoded_bytes": 152790,
-  "decoded_sha256": "8ed15581b8db3b8a352d2e56830d87f45d0a08715f0cecfc60585db74015f31c",
-  "encoded_bytes": 15361
+  "decoded_bytes": 155960,
+  "decoded_sha256": "7299945d4d7f116dd8044abc9816160cf110868ba378c33548ac9cf7efe2bdaa",
+  "encoded_bytes": 19195
 }

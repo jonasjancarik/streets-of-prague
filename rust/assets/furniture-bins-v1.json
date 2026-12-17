@@ -3,29 +3,29 @@
   "kind": 1,
   "three_revision": "187",
   "counts": [
-    3984,
+    3576,
     108
   ],
   "strides": [
     44,
     36
   ],
-  "payload_bytes": 179184,
-  "payload_sha256": "4b89c50862b3086066155d056a03e72ab4d8f17cdc745ff2cdc774d7b771531c",
+  "payload_bytes": 161232,
+  "payload_sha256": "0d16bad5765c8860d0640fbc939132c43fb41902280a55bd69bb0dcd98164250",
   "source_hashes": {
-    "src/furnitureModels.ts": "ea8c0dfb8856317fbe804ecbf94993f4f3186295e0179602663e4c2b985f1e33",
-    "src/furnitureOverview.ts": "89f49d45fa104fbb2b0e8c1a3553117bcdb29ca2d2b535227025c49d42fe95b4",
-    "src/furniture.ts": "b19649b78c400c53edae46e280b17132111121d06b7fbf568b534567467fc0ed",
-    "src/wear.ts": "a8952c8a001611ca7dde334a0cfe8b335f1dc93684eaa98b75d5e808c60130e7",
+    "src/furnitureModels.ts": "083c20ee82824064861f4e40ca54a8ebcadb637056d4bb178bb703a12b348318",
+    "src/furnitureOverview.ts": "b676eca95c96bbc1c34bb21276d158397abde8000a191a80f34cb3119fa4a73c",
+    "src/furniture.ts": "453572da0cf141791203ccee3119947a7c6f097ebacbdcac77463b72715c7b3d",
+    "src/wear.ts": "97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d",
     "src/webgpu/wear.ts": "ae839268e831ab3702a1463268f2ea424c3031f9d58b3c98b6769c5349cba2f5"
   },
-  "generator_sha256": "78794770e8fffa0a82d64cc8599cbe29380588b130da9780863044f8acf0875a",
+  "generator_sha256": "796f5cf8e2df479e7bd5a45d8dceb12c8f0ed283932812d177f7a7a441bd0f1d",
   "atlas": {
     "file": "public/furniture-surfaces.webp",
-    "encoded_bytes": 62696,
-    "sha256": "5ea2d14823dd29ff120d522bff84bedfa94191d1a983493034c44307a89fd28c",
-    "width": 512,
-    "height": 512,
+    "encoded_bytes": 219260,
+    "sha256": "03b8952d22b833c5c9849d8efb785f93d2d62232f4e6d0c788d86b79feaa070b",
+    "width": 1024,
+    "height": 1024,
     "color_space": "srgb",
     "flip_y": true,
     "wrap_s": "clamp",
@@ -33,7 +33,7 @@
     "anisotropy": 4,
     "mipmaps": true
   },
-  "decoded_bytes": 180228,
-  "decoded_sha256": "e0cd77cf9bba5a64a7374d0767ccce2a8c678e780927a38fc3d76f91c58d1ab8",
-  "encoded_bytes": 17211
+  "decoded_bytes": 162279,
+  "decoded_sha256": "f6c85d9268bd900589948cb2ca9556e3393a91051a0bb909d3cbd966e21077ca",
+  "encoded_bytes": 18833
 }

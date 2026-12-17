@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1027 Carry local campaign artwork through moving cases and survey shelter panels (17 Dec 2026)
+
+Regenerated five banks from the e0af0444 constructors and authenticated the 1024-square furniture image and the replacement fence image. Source print selection follows each tile’s first case and remains with the rigid descriptor after detachment. Shelter paper uses both sides of the actual lightbox and receives lighting without casting duplicate shadows. Updated counts, fixed heights, UVs and storage. Native and Wasm strict checks and native/world/render/physics test compilation passed. New surface normal and triplanar details still need integration. Revalidate physical bounds, night prints, filtering and recovery.
+
 ## R1026 Integrate newsstand replacements and authored Prague public seating (17 Dec 2026)
 
 Tile planning now projects ten authored sites and fits newsstands to eligible small shops or open ground. Road, wall, route, parking, vegetation, lamp and neighboring furniture clearance plus height samples precede OSM extrusion. One plan supplies scaled models, standing cells, Rapier footprint dimensions and kiosk exclusions for generated trees. Rectangle intersections use local edge clipping and interior tests. Verify grazing boundaries against Source polygon clipping, shop replacements, generated parking and all three seating locations on the fresh map. Strict Windows and Wasm checks and native/world/physics test compilation passed. The bench material guard now accepts the shared darkness channel, to be rechecked with the print integration.

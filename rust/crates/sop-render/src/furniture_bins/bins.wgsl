@@ -13,7 +13,13 @@ struct SharedLight{sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f3
 @group(3) @binding(3) var clouds:texture_2d<f32>;
 @group(3) @binding(4) var cloud_sampler:sampler;
 struct Out{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) kind:f32};
-fn vertex(p:vec3<f32>,n:vec3<f32>,c:vec3<f32>,uv:vec2<f32>,index:u32)->Out{var o:Out;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);o.kind=m[0].w;o.world=w.xyz;o.clip=camera.view_projection*w;o.normal=(m*vec4(n,0.)).xyz;o.color=c;if(o.kind==39.){let paints=array<vec3<f32>,4>(vec3(0.66538730,0.23074005,0.16826940),vec3(0.74540421,0.46207700,0.15292615),vec3(0.24620133,0.42326767,0.37123768),vec3(0.28314874,0.46207700,0.55834039));o.color*=paints[u32(m[1].w)];}o.uv=uv;o.local=p;o.depth=o.clip.w;return o;}
+fn vertex(p:vec3<f32>,n:vec3<f32>,c:vec3<f32>,uv:vec2<f32>,index:u32)->Out{var o:Out;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);o.kind=m[0].w;o.world=w.xyz;o.clip=camera.view_projection*w;o.normal=(m*vec4(n,0.)).xyz;o.color=c;if(o.kind==39.){let paints=array<vec3<f32>,4>(vec3(0.66538730,0.23074005,0.16826940),vec3(0.74540421,0.46207700,0.15292615),vec3(0.24620133,0.42326767,0.37123768),vec3(0.28314874,0.46207700,0.55834039));o.color*=paints[u32(m[1].w)];}o.uv=uv;
+ if((o.kind==17.||o.kind==43.)&&uv.y>.75){
+    let face=select(0u,3u,uv.x>.4);
+    let edition=(u32(m[1].w)+face)%6u;
+    o.uv.x+=(f32(edition)-f32(face))*(168./1024.);
+ }
+ o.local=p;o.depth=o.clip.w;return o;}
 @vertex fn vs_street(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->Out{return vertex(p,n,c,uv,index);}
 @vertex fn vs_overview(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@builtin(instance_index) index:u32)->Out{return vertex(p,n,c,vec2(0.),index);}
 fn wear_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -30,14 +36,14 @@ fn view_normal(n:vec3<f32>)->vec3<f32>{let x=normalize(vec3(camera.view_projecti
  let n=normalize(i.normal);let v=normalize(camera.eye.xyz-i.world);let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
  let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));let face_normal=normalize(cross(dpdx(i.world),dpdy(i.world)));let wn=face_normal*select(1.,-1.,dot(face_normal,camera.eye.xyz-i.world)<0.);
  let k=i.kind;
- let board=k==20.||k==21.||k==24.||k==25.;
- let ink=(k>=20.&&k<=30.)&&(options.y>.5||board);
- let glowing=ink&&((k>=24.&&k<=28.)||k==30.);
+ let board=k==43.||k==20.||k==21.||k==24.||k==25.;
+ let ink=(k==16.||k==17.||k==43.||(k>=20.&&k<=30.))&&(options.y>.5||board);
+ let glowing=ink&&(k==17.||k==43.||(k>=24.&&k<=28.)||k==30.);
  let uv=select(i.uv,i.uv*vec2(1.,.5),ink);
  let paint=textureSample(atlas,atlas_sampler,uv).rgb;
  let glow=textureSample(atlas,atlas_sampler,uv+vec2(0.,.5)).rgb*select(0.,.85*options.z,glowing);
  var c=i.color;
- if(options.y>.5||board){c*=paint;if(k<20.||k>=35.){c=mix(c,worn(c,i.local,wn,fine),options.x);}}
+ if(options.y>.5||board){c*=paint;if(!ink&&(k<20.||k>=35.)){c=mix(c,worn(c,i.local,wn,fine),options.x);}}
  let rough=min(max(select(select(select(.92,.86,options.y>.5),.8,ink||(k==31.&&options.y>.5)),.48,glowing),.045)+gr,1.);let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
  let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);let radiance=light.radiance.xyz*cloud*source_sun_visibility(i.world,n);
  let f0=vec3(.04);let color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));

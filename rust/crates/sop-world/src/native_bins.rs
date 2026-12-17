@@ -270,7 +270,7 @@ impl MappedInstance {
         use furniture::Kind::*;
         match self.kind {
             WallPostBox => Some([0.8999999761581421, 1.39803147315979]),
-            AdvertisingColumn => Some([0., 3.559999942779541]),
+            AdvertisingColumn => Some([0., 3.490000009536743]),
             DrinkingFountain => Some([0., 1.065000057220459]),
             k if k as usize>=20 && !k.flat()=>Some(furniture::models::BOUNDS[k as usize-20].map(|p|p[1])),
             _ => None,

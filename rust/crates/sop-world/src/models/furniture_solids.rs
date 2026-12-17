@@ -5,12 +5,9 @@ use super::furniture_benches::PreparedBenches;
 use crate::{asset_hash::sha256, furniture_placement::Kind};
 use anyhow::{Result, ensure};
 
-const BYTES: &[u8; 1835952] = include_bytes!("../../../../assets/furniture-street-props-v1.bin");
-const SHA: [u8; 32] = [
-    0x99, 0x48, 0x3d, 0xc4, 0x81, 0x36, 0xa0, 0x35, 0xb8, 0x43, 0xb9, 0xae, 0x6d, 0x8e, 0x4f, 0xb7,
-    0xbb, 0xbe, 0xd8, 0x28, 0x68, 0x0c, 0x98, 0x20, 0x4f, 0xae, 0x9d, 0x0b, 0xb2, 0x1b, 0xdf, 0xb0,
-];
-pub const GPU_BYTES: u64 = 151584 + BYTES.len() as u64;
+const BYTES: &[u8; 1869744] = include_bytes!("../../../../assets/furniture-street-props-v1.bin");
+const SHA: [u8;32]=[0xdd,0xba,0x72,0x4a,0x67,0x47,0x77,0x39,0x80,0x7d,0x63,0xdf,0x9f,0x8c,0xfd,0xed,0x3e,0x3c,0x16,0x6a,0x8b,0xaa,0x52,0xb7,0x22,0xc9,0x9a,0xa8,0xcf,0x62,0xae,0xe2];
+pub const GPU_BYTES: u64 = 154752 + BYTES.len() as u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[repr(u8)]
 pub enum Family {
@@ -47,11 +44,11 @@ pub const ALL: [Family; 14] = [
 ];
 const COUNTS: [[usize; ALL.len()]; 2] = [
     [
-        3180, 840, 1224, 648, 1080, 312, 540, 324, 6120, 6120, 6120, 6120, 5712, 5712,
+        3252, 840, 1224, 1176, 1080, 462, 654, 300, 6120, 6120, 6120, 6120, 5712, 5712,
     ],
     [324, 252, 108, 72, 36, 72, 36, 36, 72, 72, 72, 72, 72, 72],
 ];
-const STREET_BYTES: usize = 1798368;
+const STREET_BYTES: usize = 1832160;
 
 impl Family {
     pub fn castors(self) -> bool {

@@ -11,6 +11,7 @@ pub(crate) struct BenchMaterials {
     pipelines: [crate::sun_shadows::Pipeline; 2],
     pose_bind: wgpu::BindGroup,
     material_bind: wgpu::BindGroup,
+    print_bind: wgpu::BindGroup,
     poses: wgpu::Buffer,
 }
 impl BenchMaterials {
@@ -68,10 +69,11 @@ impl BenchMaterials {
         vertices: &'a wgpu::Buffer,
         start: u32,
         count: u32,
+        poster:bool,
     ) {
         pass.set_pipeline(&self.pipelines[usize::from(!street)]);
         pass.set_bind_group(1, &self.pose_bind, &[]);
-        pass.set_bind_group(2, &self.material_bind, &[]);
+        pass.set_bind_group(2, if poster && street{&self.print_bind}else{&self.material_bind}, &[]);
         pass.set_vertex_buffer(0, vertices.slice(..));
         let count_vertices = vertices.size() / if street { 44 } else { 36 };
         pass.draw(0..count_vertices as u32, start..start + count);
@@ -107,6 +109,7 @@ impl Renderer {
             pipelines: b.pipelines.clone(),
             pose_bind: b.pose_bind.clone(),
             material_bind: b.material_bind.clone(),
+            print_bind:b.street_bank.prints().clone(),
             poses: b.poses.clone(),
         })
     }

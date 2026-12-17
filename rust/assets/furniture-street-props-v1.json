@@ -39,17 +39,17 @@
     {
       "view": "street",
       "kind": 4,
-      "count": 648,
+      "count": 1176,
       "stride": 44,
       "bounds": [
         [
           -0.2199999988079071,
           -1.7881393032936899e-9,
-          -0.16500000655651093
+          -0.1850000023841858
         ],
         [
           0.2199999988079071,
-          1.75,
+          1.7899999618530273,
           0.1599999964237213
         ]
       ]
@@ -75,7 +75,7 @@
     {
       "view": "street",
       "kind": 6,
-      "count": 312,
+      "count": 462,
       "stride": 44,
       "bounds": [
         [
@@ -93,7 +93,7 @@
     {
       "view": "street",
       "kind": 15,
-      "count": 540,
+      "count": 654,
       "stride": 44,
       "bounds": [
         [
@@ -111,18 +111,18 @@
     {
       "view": "street",
       "kind": 17,
-      "count": 324,
+      "count": 300,
       "stride": 44,
       "bounds": [
         [
-          -0.6200000047683716,
-          -0.010000006295740604,
-          -0.10000000149011612
+          -0.6349999904632568,
+          0.005000000819563866,
+          -0.0949999988079071
         ],
         [
-          0.6200000047683716,
-          2.0999999046325684,
-          0.10000000149011612
+          0.6349999904632568,
+          2.2679998874664307,
+          0.0949999988079071
         ]
       ]
     },
@@ -469,13 +469,13 @@
       ]
     }
   ],
-  "bytes": 1835952,
-  "sha256": "99483dc48136a035b843b9ae6d8e4fb7bbbed828680c98204fae9d0bb21bdfb0",
+  "bytes": 1869744,
+  "sha256": "ddba724a67477739807d63df9f8cfded3e3c166a8baa52b722c99aa8cf62aee2",
   "source_hashes": {
-    "src/furnitureModels.ts": "ea8c0dfb8856317fbe804ecbf94993f4f3186295e0179602663e4c2b985f1e33",
-    "src/furnitureOverview.ts": "04c544b1147fed188ad5922d88491d59f162bad550820acebfc89fbd880884f9",
-    "src/map/furniture.ts": "337f804b376b5a24eb7ab8c16f8bd241edc7dd70aa4b65be176bc96e9849cbb2",
-    "scripts/rust-generate-furniture-paving.mjs": "801f1e48ca2080413aa26db31b45e7ce82dea66b03b280632dbc91f5d163a1fd",
-    "src/looseFurniture.ts": "8b0330f92bd9e187bbe3f0fc22d6ca355f0d25d12cc8a9b67cedfc8bd752583e"
+    "src/furnitureModels.ts": "083c20ee82824064861f4e40ca54a8ebcadb637056d4bb178bb703a12b348318",
+    "src/furnitureOverview.ts": "b676eca95c96bbc1c34bb21276d158397abde8000a191a80f34cb3119fa4a73c",
+    "src/map/furniture.ts": "143712ed20d7ed34c3da1009fb051d3f346f14b0248a3fb0d98e2ae9af2528c8",
+    "scripts/rust-generate-furniture-paving.mjs": "dd1c023e37568dc8c06540c618291864182779e401f323e5c24ef58578684766",
+    "src/looseFurniture.ts": "620bf8094b2af8fc37acadda9fda5a4172ed13836ce587d0ca2c520bc553e3cb"
   }
 }

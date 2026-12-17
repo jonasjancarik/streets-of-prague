@@ -156,7 +156,7 @@ impl ReadyBenches {
             if shadow {
                 self.shared.draw_sun_shadow(pass, s.street, vertices, start, count);
             } else {
-                self.shared.draw(pass, s.street, vertices, start, count);
+                self.shared.draw(pass, s.street, vertices, start, count,family==Family::PosterCase);
             }
             start+=count;
             stats.actor_draws+=1;
@@ -256,7 +256,7 @@ impl Renderer {
     pub async fn prepare_furniture_benches(&self, model: &PreparedBenches) -> Result<ReadyBenches> {
         self.poll_device_loss()?;
         ensure!(
-            model.street().len() == 3180 && model.overview().len() == 324,
+            model.street().len() == 3252 && model.overview().len() == 324,
             "complete authentic bench model required"
         );
         let shared = self.bench_materials()?;
@@ -400,6 +400,7 @@ impl Renderer {
             } else {
                 owner = Some(t.receipt.catalogue().clone());
             }
+            let edition=t.receipt.poster_edition();
             for i in t.receipt.instances() {
                 if let Some(p) = rigid.iter().find(|p| p.source().row() == i.row) {
                     ensure!(
@@ -409,6 +410,7 @@ impl Renderer {
                     );
                     continue;
                 }
+                let before=frame.next.len();
                 frame.push(
                     i.row,
                     i.family,
@@ -417,6 +419,9 @@ impl Renderer {
                     clip,
                     &mut status,
                 )?;
+                if street && i.family==Family::PosterCase && let Some(m)=frame.next.get_mut(before){
+                    m[0][3]=17.;m[1][3]=edition as f32;
+                }
             }
             frame.next_pins.push(Pin {
                 ticket: t.ticket,
@@ -426,6 +431,7 @@ impl Renderer {
         }
         for p in rigid {
             let m = p.model().map(|c| c.map(|v| v as f32));
+            let before=frame.next.len();
             frame.push(
                 p.source().row(),
                 p.source().family(),
@@ -434,6 +440,9 @@ impl Renderer {
                 clip,
                 &mut status,
             )?;
+            if street && p.source().family()==Family::PosterCase && let Some(m)=frame.next.get_mut(before){
+                m[0][3]=17.;m[1][3]=p.source().poster_edition as f32;
+            }
             status.rigid += 1;
         }
         group_poses(status.families, &mut frame.groups, &mut frame.next);

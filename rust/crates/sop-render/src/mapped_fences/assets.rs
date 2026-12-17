@@ -5,8 +5,8 @@ use sop_world::models::mapped_fences::{ATLASES, PreparedAtlases};
 pub const FILES: [(&str, usize, &str, (u32, u32)); 3] = [
     (
         "street-fences.webp",
-        174404,
-        "cdbefe370ccdd43eaaecd0e63a922a14687c3f6c90b6d7d48c04109eda81a40f",
+        180564,
+        "c2b718ac12ac6aef203b60a87f8a8583e953e77ef33e7d6ed92779189aed2cb2",
         (768, 1536),
     ),
     (

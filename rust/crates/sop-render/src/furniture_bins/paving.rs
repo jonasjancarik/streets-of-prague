@@ -5,9 +5,9 @@ use super::*;
 use sop_world::furniture_placement::Kind;
 use wgpu::util::DeviceExt;
 
-const SOURCE: &[u8; 60144] = include_bytes!("../../../../assets/furniture-paving-v1.bin");
-const FIXED: &[u8; 190512] = include_bytes!("../../../../assets/furniture-fixed-v1.bin");
-const FIXED_STREET: usize = (252 + 2736 + 1224) * 44;
+const SOURCE: &[u8; 55128] = include_bytes!("../../../../assets/furniture-paving-v1.bin");
+const FIXED: &[u8; 216120] = include_bytes!("../../../../assets/furniture-fixed-v1.bin");
+const FIXED_STREET: usize = (366 + 3204 + 1224) * 44;
 const KINDS: [Kind; 5] = [
     Kind::Stolperstein,
     Kind::TreeGrate,
@@ -27,11 +27,11 @@ impl Status {
         self.street_visible!=0 || self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
     }
 }
-const STREET: usize = (72 + 1236) * 44;
+const STREET: usize = (72 + 1122) * 44;
 pub(super) const CAPACITY: usize = 4096;
 pub(super) const POSE_BYTES: u64 = ((MAX_INSTANCES + CAPACITY) * 64) as u64;
 pub(super) const GPU_BYTES: u64 = (SOURCE.len() + FIXED.len()) as u64;
-const COUNTS: [[u32; 5]; 2] = [[72, 1236, 252, 2736, 1224], [36, 36, 36, 72, 36]];
+const COUNTS: [[u32; 5]; 2] = [[72, 1122, 366, 3204, 1224], [36, 36, 36, 72, 36]];
 pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 4] {
     [
         &SOURCE[..STREET],
@@ -67,6 +67,8 @@ impl Frame {
                     self.paving.len() < CAPACITY,
                     "visible fixed furniture exceeds matrix reservation"
                 );
+                let mut matrix=matrix;
+                if kind==Kind::AdvertisingColumn && status.street{matrix[3]=16.;}
                 self.paving.push(matrix);
                 if i < 2 {
                     status.paving_visible[i] += 1;
@@ -112,8 +114,10 @@ impl ReadyBins {
                 start = 0;
             }
             if instances > 0 {
+                if index==0 && i==3{pass.set_bind_group(2,self.street_bank.prints(),&[]);}
                 pass.set_vertex_buffer(0, self.paving[index + usize::from(i >= 2) * 2].slice(..));
                 pass.draw(start..start + n, first..first + instances as u32);
+                if index==0 && i==3{pass.set_bind_group(2,&self.material_bind,&[]);}
                 stats.actor_draws += 1;
                 if i < 2 {
                     stats.furniture_paving_draws += 1;

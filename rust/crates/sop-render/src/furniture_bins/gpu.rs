@@ -46,7 +46,7 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         validate_limits(&self.device.limits())?;
         ensure!(
-            s.street().len() == 3984
+            s.street().len() == 3576
                 && s.overview().len() == 108
                 && a.upload.len() == textures::BASE_BYTES,
             "complete canonical bin source required"
@@ -84,7 +84,7 @@ impl Renderer {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
             self.adapter.get_downlevel_capabilities().flags,
         )?;
-        let picture=self.picture(&a.upload,[512,512],true)?;
+        let picture=self.picture(&a.upload,[1024,1024],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let texture = picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);

@@ -194,7 +194,7 @@ fn candidate_limit_includes_offscreen_rows_and_does_not_expand_storage() {
 #[test]
 fn canonical_atlas_rejects_replacements_before_decode() {
     assert!(CanonicalBinAtlas::decode(&[]).is_err());
-    assert!(CanonicalBinAtlas::decode(&vec![0; 62696]).is_err());
+    assert!(CanonicalBinAtlas::decode(&vec![0; 219260]).is_err());
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn actual_source_atlas_is_flipped_once_with_source_alpha_and_retained_owner() {
     use image::ImageDecoder;
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../public/furniture-surfaces.webp"
+        "/../../../public/e0af0444/furniture-surfaces.webp"
     ))
     .unwrap();
     let atlas = CanonicalBinAtlas::decode(&bytes).unwrap();
@@ -213,12 +213,12 @@ fn actual_source_atlas_is_flipped_once_with_source_alpha_and_retained_owner() {
     } else {
         4
     };
-    let mut raw = vec![0; 512 * 512 * channels];
+    let mut raw = vec![0; 1024 * 1024 * channels];
     d.read_image(&mut raw).unwrap();
     assert_eq!(atlas.upload.len(), textures::BASE_BYTES);
-    for (y, row) in atlas.upload.as_chunks::<{ 512 * 4 }>().0.iter().enumerate() {
+    for (y, row) in atlas.upload.as_chunks::<{ 1024 * 4 }>().0.iter().enumerate() {
         for (x, p) in row.as_chunks::<4>().0.iter().enumerate() {
-            let i = ((511 - y) * 512 + x) * channels;
+            let i = ((1023 - y) * 1024 + x) * channels;
             assert_eq!(&p[..3], &raw[i..i + 3]);
             assert_eq!(p[3], if channels == 4 { raw[i + 3] } else { 255 });
         }
@@ -228,7 +228,7 @@ fn actual_source_atlas_is_flipped_once_with_source_alpha_and_retained_owner() {
         textures::BASE_BYTES + size_of::<CanonicalBinAtlas>() + 2 * size_of::<usize>()
     );
     let model = PreparedBins::prepare().unwrap();
-    assert_eq!((model.street().len(), model.overview().len()), (3984, 108));
+    assert_eq!((model.street().len(), model.overview().len()), (3576, 108));
 }
 
 // Ensure scopes are popped before either await: native host owns a Send worker future.

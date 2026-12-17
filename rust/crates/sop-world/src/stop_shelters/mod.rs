@@ -388,6 +388,7 @@ impl Inputs {
             roofs.push(Roof {
                 row,
                 part: parts[0],
+                panel:parts[1],
                 base,
             });
             // A pure World/physics caller has no presentation request. Its
@@ -511,11 +512,18 @@ pub struct Prepared {
 }
 #[derive(Clone,Copy)]
 struct Roof {
+    panel:Part,
     row: u32,
     part: Part,
     base: f64,
 }
 impl Prepared {
+    pub fn lightboxes(&self)->impl Iterator<Item=[f32;7]>+'_{
+        self.roofs.iter().map(|r|{
+            let p=&r.panel;
+            [p.x,p.y,r.base,p.c,p.s,p.b,p.a].map(|v|v as f32)
+        })
+    }
     pub fn tile(&self) -> TileId {
         self.tile
     }

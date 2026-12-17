@@ -74,6 +74,12 @@ impl Receipt {
     pub fn metadata_hash(&self) -> [u8; 32] {
         self.metadata_hash
     }
+    pub fn poster_edition(&self)->u8 {
+        self.instances.iter().find(|p|p.family==Family::PosterCase).map_or(0,|p|{
+            let round=|x:f32|((f64::from(x)+0.5).floor() as i32) as u32;
+            ((round(p.matrix[12]).wrapping_mul(73856093)^round(-p.matrix[14]).wrapping_mul(19349663))%6) as u8
+        })
+    }
     pub fn instances(&self) -> &[Instance] {
         &self.instances
     }
@@ -216,6 +222,7 @@ pub(crate) fn stamp(
 /// Immutable actor descriptor, independent of birth-page/render lifetime.
 /// Scene admission authenticates it while its actual World/ticket is current.
 pub struct Bench {
+    pub poster_edition:u8,
     family: Family,
     receipt: Weak<Receipt>,
     world: Weak<World>,
@@ -278,6 +285,7 @@ impl Bench {
             ticket,
             row,
             family: instance.family,
+            poster_edition:if instance.family==Family::PosterCase{receipt.poster_edition()}else{0},
             digest: receipt.digest,
             model: model.identity(),
             spot: instance.spot,

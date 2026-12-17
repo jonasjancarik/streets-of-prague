@@ -5,11 +5,8 @@ use anyhow::{Result, ensure};
 use flate2::read::GzDecoder;
 use std::{io::Read, mem::size_of, sync::Arc};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/furniture-benches-v1.bin.gz");
-const DECODED: usize = 152790;
-const HASH: [u8; 32] = [
-    0x8e, 0xd1, 0x55, 0x81, 0xb8, 0xdb, 0x3b, 0x8a, 0x35, 0x2d, 0x2e, 0x56, 0x83, 0x0d, 0x87, 0xf4,
-    0x5d, 0x0a, 0x08, 0x71, 0x5f, 0x0c, 0xec, 0xfc, 0x60, 0x58, 0x5d, 0xb7, 0x40, 0x15, 0xf3, 0x1c,
-];
+const DECODED: usize = 155960;
+const HASH:[u8;32]=[0x72,0x99,0x94,0x5d,0x4d,0x7f,0x11,0x6d,0xd8,0x04,0x4a,0xbc,0x98,0x16,0x16,0x0c,0xf1,0x10,0x86,0x8b,0xa3,0x78,0xc3,0x35,0x48,0xac,0x9c,0xf7,0xef,0xe2,0xbd,0xaa];
 pub use super::furniture_bins::OverviewVertex;
 pub struct PreparedBenches {
     owner: ModelIdentity,
@@ -38,7 +35,7 @@ impl PreparedBenches {
         );
         let at = 16 + u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
         ensure!(
-            at <= 4096 && at + 3180 * 44 + 324 * 36 == bytes.len(),
+            at <= 4096 && at + 3252 * 44 + 324 * 36 == bytes.len(),
             "bench geometry layout"
         );
         let provenance: serde_json::Value = serde_json::from_slice(&bytes[16..at])?;
@@ -46,13 +43,13 @@ impl PreparedBenches {
             provenance["kind"] == 0 && provenance["three_revision"] == "187",
             "bench source family/version"
         );
-        let street = bytes[at..at + 3180 * 44]
+        let street = bytes[at..at + 3252 * 44]
             .as_chunks::<44>()
             .0
             .iter()
             .map(|b| bytemuck::pod_read_unaligned::<Vertex>(b))
             .collect();
-        let overview = bytes[at + 3180 * 44..]
+        let overview = bytes[at + 3252 * 44..]
             .as_chunks::<36>()
             .0
             .iter()
@@ -114,7 +111,7 @@ mod tests {
         let b = PreparedBenches::prepare().unwrap();
         assert_eq!(size_of::<Vertex>(), 44);
         assert_eq!(size_of::<OverviewVertex>(), 36);
-        assert_eq!(a.street.len(), 3180);
+        assert_eq!(a.street.len(), 3252);
         assert_eq!(a.overview.len(), 324);
         assert!(a.owns(&a.identity()) && !a.owns(&b.identity()));
         assert!(a.street.iter().all(|v| {
@@ -126,7 +123,7 @@ mod tests {
                 .all(f32::is_finite)
         }));
         assert_eq!(a.provenance["atlas"]["color_space"], "srgb");
-        assert_eq!(a.provenance["atlas"]["encoded_bytes"], 62696);
+        assert_eq!(a.provenance["atlas"]["encoded_bytes"], 219260);
         assert!(PreparedBenches::decode(&ENCODED[..ENCODED.len() - 1]).is_err());
         assert!(PreparedBenches::decode(&vec![0; 256 * 1024 + 1]).is_err());
     }

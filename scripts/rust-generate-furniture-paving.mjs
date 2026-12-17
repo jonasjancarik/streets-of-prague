@@ -1,30 +1,22 @@
-// Run the game's own street and overhead builders. Both use the bin atlas.
+// Run the game's own street and overhead builders. Poster cases and columns use the street print atlas.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { registerHooks } from 'node:module';
-import ts from 'typescript';
-
-registerHooks({ load(url, ctx, next) {
-  if (!url.endsWith('.ts')) return next(url, ctx);
-  const compilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext };
-  const { outputText } = ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions });
-  return { format: 'module', shortCircuit: true, source: outputText };
-} });
-const { furnitureModels } = await import('../src/furnitureModels.ts');
+import './offline-city.mjs';
+const { furnitureModel } = await import('../src/furnitureModels.ts');
 const { furnitureOverview } = await import('../src/furnitureOverview.ts');
 const { KIND, FLAT_FURNITURE, KNOCKABLE } = await import('../src/map/furniture.ts');
 const root = new URL('../', import.meta.url);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function writeBank(name, kinds, flat, knockable = false) {
   const parts = [], meshes = [];
-  for (const [view, models] of [['street', furnitureModels()], ['overview', furnitureOverview()]]) {
+  for (const [view, models] of [['street', null], ['overview', furnitureOverview()]]) {
     const attributes = ['position', 'normal', 'color'];
     if (view === 'street') attributes.push('uv');
     for (const kind of kinds) {
       assert.equal(FLAT_FURNITURE.has(kind), flat);
       assert.equal(KNOCKABLE.has(kind), knockable);
-      const g = models[kind], count = g.attributes.position.count;
+      const g = models ? models[kind] : furnitureModel(kind), count = g.attributes.position.count;
       assert.equal(g.index, null);
       assert.deepEqual(Object.keys(g.attributes).sort(), [...attributes].sort());
       g.computeBoundingBox();
@@ -50,6 +42,10 @@ function writeBank(name, kinds, flat, knockable = false) {
   if (knockable) files.push('src/looseFurniture.ts');
   const metadata = { meshes, bytes: data.length, sha256: sha(data),
     source_hashes: Object.fromEntries(files.map(f => [f, sha(readFileSync(new URL(f, root)))])) };
+  if(process.argv.includes('--preview')) {
+    console.log(name, meshes.map(m=>m.count).join(','), data.length,metadata.sha256);
+    return;
+  }
   writeFileSync(new URL(`rust/assets/${name}-v1.bin`, root), data);
   writeFileSync(new URL(`rust/assets/${name}-v1.json`, root), JSON.stringify(metadata, null, 2) + '\n');
   console.log(JSON.stringify({ meshes, bytes: data.length, sha256: metadata.sha256 }));
