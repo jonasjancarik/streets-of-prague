@@ -283,6 +283,7 @@ pub struct CycleView {
     crowd_ids: Vec<u64>,
     cohort_limit: usize,
     include_ambient: bool,
+    pub shared_systems:[Option<usize>;2],
     poses: Vec<CyclePose>,
     people: Vec<PersonPose>,
     selected: Vec<Selected>,
@@ -466,6 +467,7 @@ impl CycleView {
             assets,
             slots, slot_indices, free_slots:(0..MAX_CYCLES).rev().collect(), people_slots: vec![None; cohort-SIMPLE_RIDERS], crowd_ids: Vec::with_capacity(cohort-SIMPLE_RIDERS),
             cohort_limit: cohort, include_ambient,
+            shared_systems:[None;2],
             poses: Vec::with_capacity(MAX_CYCLES),
             people: Vec::with_capacity(cohort-SIMPLE_RIDERS),
             selected: Vec::with_capacity(MAX_CYCLES),
@@ -860,10 +862,10 @@ impl CycleView {
             let size = self.figure_size;
             let cranks = if selected.close && p.kind == Kind::Bike {
                 Some(
-                    cycle::crank_matrices(
+                    cycle::pedal_matrices(
                         frame,
                         p.ride.map_or(0.25, |r| r.crank_phase()),
-                        size,
+                        size, if p.rider.is_some(){p.ride.map_or(0.,|r|r.foot_down)}else{0.},
                     )
                     .map_err(|e| anyhow::anyhow!("actual source crank: {e:?}"))?,
                 )
@@ -871,6 +873,9 @@ impl CycleView {
                 None
             };
             self.frames.push(CycleInstance {
+                shared:p.share_system.and_then(|id|self.shared_systems.iter().position(|v|*v==Some(id)))
+                    .map(|i|if i==0{sop_render::city_cycles::SharedBike::Slapeto}else{sop_render::city_cycles::SharedBike::Pedalek}),
+                stand:p.stand.filter(|_|selected.close && p.rider.is_none()),
                 wheels:p.wheels,
                 id: p.id,
                 key: selected.key,
@@ -1318,7 +1323,7 @@ pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
 
 // Target-sized nominal Source room used by the actual cold Graph invoice.
 #[cfg(target_arch="wasm32")]
-const _: [();2_948_704]=[();CycleView::population_bytes(2480)];
+const _: ()=assert!(CycleView::population_bytes(2480)==2_973_296);
 
 #[cfg(test)]
 mod cache_picture_tests{

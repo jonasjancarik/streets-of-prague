@@ -115,6 +115,7 @@ mod native_cycle_view {
             let leases: Vec<_> = (0..MAX_CYCLES).map(|_| ids.allocate().unwrap()).collect();
             let body = car(Kind::Bike, 3., None);
             let make = |id| CycleInstance {
+                shared:None,stand:None,
                 wheels:None,
                 id,
                 key: Key {
@@ -278,6 +279,7 @@ mod native_cycle_view {
             };
             let (co, si) = (c.h.cos(), c.h.sin());
             CyclePose {
+                share_system:None,stand:c.parked_stand(),
                 wheels:c.external_cycle_wheels(),
                 id,
                 kind,
@@ -449,10 +451,10 @@ mod native_cycle_view {
             assert!(detailed.packet.owns(&a.detailed.source));
             assert_eq!(
                 v.frames[0].cranks.unwrap(),
-                cycle::crank_matrices(
+                cycle::pedal_matrices(
                     pose(leases[0].id(), &cars[0]).transform.render_matrix_f64(),
                     cars[0].cycle_crank_phase(),
-                    1.
+                    1.,cars[0].cycle_animation().unwrap().foot_down
                 )
                 .unwrap()
             );

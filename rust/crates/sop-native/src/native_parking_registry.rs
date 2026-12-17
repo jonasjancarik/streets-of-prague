@@ -348,7 +348,7 @@ impl Registry {
     }
     pub fn cycle_poses(&self)->impl Iterator<Item=crate::native_traffic::CyclePose>+'_ {
         self.homes.iter().flat_map(|h|h.cycle_rows.iter().map(|&i| &h.cars[i])).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
-            Some(crate::native_traffic::CyclePose{id:p.id(),kind,courier:c.courier,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,angular_velocity:0.,loose:true,braking:false,transform:e.pose,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()})})
+            Some(crate::native_traffic::CyclePose{stand:c.parked_stand(),share_system:c.share.as_ref().map(|s|s.system),id:p.id(),kind,courier:c.courier,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,angular_velocity:0.,loose:true,braking:false,transform:e.pose,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()})})
     }
     pub fn visit_accepted_light(&self,visit:&mut AcceptedLightVisitor<'_>)->Result<()>{
         for e in self.homes.iter().flat_map(|h|&h.cars){if let Some(p)=&e.owner&&p.car().four_wheel().is_some(){visit(p.id(),p.car(),e.pose,e.ground.pose,e.ground.floor,e.ground.below)?;}}Ok(())

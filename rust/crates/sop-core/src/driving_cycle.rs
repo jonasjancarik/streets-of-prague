@@ -134,6 +134,11 @@ impl Car {
         self.cycle_animation = Some(a);
         Ok(Some(a))
     }
+    pub fn parked_stand(&self)->Option<f32>{
+        let state=self.two_wheel()?;
+        (self.rider.is_none() && state.tipped.is_none() && !self.overturned() && self.speed()<0.3)
+            .then_some(self.lean() as f32)
+    }
     pub fn cycle_animation(&self) -> Option<Ride> {
         self.cycle_animation
     }
@@ -266,7 +271,10 @@ impl Car {
 /// Exact source CycleCranks.add matrices, four retained source box instances.
 /// Source instance buffers are Float32; all local/world composition is f64.
 pub fn crank_matrices(frame: glam::DMat4, phase: f64, scale: f64) -> Result<[[f32; 16]; 4], Error> {
-    if !frame.is_finite() || ![phase, scale].into_iter().all(f64::is_finite) || scale <= 0. {
+    pedal_matrices(frame,phase,scale,0.)
+}
+pub fn pedal_matrices(frame: glam::DMat4, phase:f64, scale:f64, bracing:f64)->Result<[[f32;16];4],Error>{
+    if !frame.is_finite() || !(0. ..=1.).contains(&bracing) || ![phase, scale].into_iter().all(f64::is_finite) || scale <= 0. {
         return Err(Error::Invalid);
     }
     let angle = std::f64::consts::FRAC_PI_2 - 2. * std::f64::consts::PI * phase;
@@ -282,15 +290,19 @@ pub fn crank_matrices(frame: glam::DMat4, phase: f64, scale: f64) -> Result<[[f3
             -side * 0.075 * scale,
             1.,
         );
-        let mut pedal = glam::DMat4::from_scale(glam::DVec3::new(
+        let a=if side<0. {angle+std::f64::consts::PI} else {angle};
+        let forward=a.cos();
+        let pitch=-0.27+0.205*forward-0.125*a.sin()
+            -if side<0. {bracing*(0.22-0.09*forward)}else{0.};
+        let mut pedal = glam::DMat4::from_rotation_z(pitch)*glam::DMat4::from_scale(glam::DVec3::new(
             0.084 * scale,
             0.020 * scale,
-            0.075 * scale,
+            0.108 * scale,
         ));
         pedal.w_axis = glam::DVec4::new(
             (-0.03 + side * x) * scale,
             (0.30 + side * y) * scale,
-            -side * 0.11 * scale,
+            -side * 0.135 * scale,
             1.,
         );
         out[i * 2] = (frame * arm).as_mat4().to_cols_array();

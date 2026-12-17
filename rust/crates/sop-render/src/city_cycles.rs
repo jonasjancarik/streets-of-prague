@@ -18,13 +18,32 @@ pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Option<Arc<()>>>();
 /// Existing model matrix and paint/lamp packet; area uses spare lamp bits.
 pub const POSE_BYTES:usize=80;
 const BODY_KEYS:usize=20;
-const DRAW_KEYS:usize=BODY_KEYS*4;
+#[path="street_cycles_descriptor.rs"]
+mod street;
+const BANK: &[u8;street::BYTES]=include_bytes!("../../../assets/street-cycles-v2.bin");
+const DRAW_KEYS:usize=BODY_KEYS*4+8;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum SharedBike {Slapeto,Pedalek}
+impl SharedBike {
+    pub fn from_system(id:&str)->Option<Self>{
+        match id {"rekola"=>Some(Self::Slapeto),"nextbike_tg"=>Some(Self::Pedalek),_=>None}
+    }
+}
+fn draw_span(key:usize)->Range<u32>{
+    let (slot,part)=if key<BODY_KEYS {(key,None)}
+        else if key<BODY_KEYS*4 {((key-BODY_KEYS)/3,Some((key-BODY_KEYS)%3))}
+        else {let id=key-BODY_KEYS*4;(BODY_KEYS+id/4,(id%4).checked_sub(1))};
+    let row=street::RANGES[slot];
+    part.map_or(row[0]..row[3],|i|row[i]..row[i+1])
+}
 // Every already-admitted body may own two genuine physical wheel packets.
 // This is a subset of the existing instance envelope, not a second actor cap.
 const RIDDEN_CAPACITY:usize=MAX_INSTANCES;
 const PACKED_CAPACITY:usize=MAX_INSTANCES+2;
 #[derive(Clone, Copy)]
 pub struct CycleInstance {
+    pub shared: Option<SharedBike>,
+    pub stand: Option<f32>,
     pub id: CityActorId,
     pub key: Key,
     pub frame: [[f32; 4]; 4],
@@ -60,6 +79,7 @@ mod tests {
         let frame = glam::DMat4::from_translation(glam::dvec3(3., 4., -7.))
             * glam::DMat4::from_rotation_y(0.7);
         CycleInstance {
+            shared:None,stand:None,
             id,
             key,
             frame: frame.as_mat4().to_cols_array_2d(),
@@ -103,16 +123,7 @@ mod tests {
             );
             assert_eq!(p.paint[..3], parts.crank_colours()[i % 2]);
         }
-        let gpu = source
-            .meshes()
-            .iter().chain(source.parcel_meshes())
-            .map(|m| m.vertices().len() * 40 + m.indices().len() * 4)
-            .sum::<usize>()
-            + 24 * 40
-            + 36 * 4
-            + MAX_INSTANCES * 5 * 80
-            + 2*80
-            + [Detail::Overhead,Detail::Fitted].into_iter().map(|detail|(0..3).map(|p|source.bike_part_indices(detail,p).len()*4).sum::<usize>()).sum::<usize>();
+        let gpu=BANK.len()+24*40+36*4+MAX_INSTANCES*7*80+2*80;
         assert!(gpu < 16*1024*1024,"complete actual source+wheel GPU bank fits unchanged16MiB");
     }
     #[test]
@@ -144,13 +155,14 @@ mod tests {
         crate::city_cars::tests::ALLOCS.set(Some(0));
         for _ in 0..BODY_KEYS{packets.rotate_left(1);let(status,ranges)=frame.prepare(&packets).unwrap();assert_eq!((status.frames,status.wheel_parts),(BODY_KEYS,2*BODY_KEYS));for p in &packets{let k=BODY_KEYS+slot(p.key)*3;assert_eq!(ranges[k].len(),1);assert_eq!(ranges[k+1].len(),1);assert_eq!(ranges[k+2].len(),1);}}
         assert_eq!(crate::city_cars::tests::ALLOCS.replace(None),Some(0));assert_eq!(frame.cpu_bytes(),capacity);
-        let baseline=source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+24*40+36*4+MAX_INSTANCES*5*80;
-        let split=source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.indices().len()*4).sum::<usize>()+2*RIDDEN_CAPACITY*80;
-        let removed_duplicates=source.meshes().iter().chain(source.parcel_meshes()).map(|m|3*m.vertices().len()*40).sum::<usize>();
-        assert_eq!(removed_duplicates,7_613_760,"same20 authentic keys; only repeated immutable vertex allocations removed");
-        assert_eq!(ridden_gpu_bytes(&source,&parts),baseline+split,"complete retained base vertices, all part indices and pose banks");
-        let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap();
-        eprintln!("actual20page ridden GPU current={} upload={} total={} partitionCPU={} frameCPU={}",baseline+split,upload,baseline+split+upload,wheels.retained_bytes(),frame.cpu_bytes());assert!(baseline+split+upload<16*1024*1024);
+        let upload=street::VERTICES.max(BANK.len()-street::VERTICES);
+        assert_eq!(ridden_gpu_bytes(&source,&parts),BANK.len()+24*40+36*4+(MAX_INSTANCES*7+2*RIDDEN_CAPACITY)*80);
+        for (i,row) in street::RANGES.iter().enumerate(){
+            assert!(row.windows(2).all(|p|p[0]<p[1] && p[0]%3==0));
+            let (all,first)=if i<BODY_KEYS{(i,BODY_KEYS+3*i)}else{let base=BODY_KEYS*4+4*(i-BODY_KEYS);(base,base+1)};
+            assert_eq!(draw_span(all).len(),(first..first+3).map(|p|draw_span(p).len()).sum::<usize>());
+        }
+        assert_eq!(street::RANGES.last().unwrap()[3]as usize*4+BANK[..street::VERTICES].len(),BANK.len());
         assert!(Frame::new(&parts).prepare(&packets).is_err());
         // A moving district admitted40 peers plus the actual foreground Bike;
         // its next genuine physical cycle exceeded the obsolete41-wheel split.
@@ -158,7 +170,7 @@ mod tests {
         let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),MAX_INSTANCES).unwrap();
         let leases:Vec<_>=(0..MAX_INSTANCES).map(|_|ids.allocate().unwrap()).collect();
         let full:Vec<_>=leases.iter().enumerate().map(|(n,l)|{let mut p=instance(l.id(),packets[n%BODY_KEYS].key);p.wheels=packets[n%BODY_KEYS].wheels;p}).collect();
-        let gpu=ridden_gpu_bytes(&source,&parts);let queue=(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES;
+        let gpu=ridden_gpu_bytes(&source,&parts);let queue=(MAX_INSTANCES*7+2*RIDDEN_CAPACITY)*POSE_BYTES;
         assert!(2*gpu+upload+queue<16*1024*1024,"same existing current/candidate/upload/Queue payer");
         let cache=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:2*RIDDEN_CPU_CAPACITY_BYTES,gpu_bytes:16*1024*1024,..Default::default()}).unwrap();
         let current_cpu=cache.reserve_temporary_cpu(RIDDEN_CPU_CAPACITY_BYTES).unwrap();let current_gpu=cache.reserve_temporary_gpu(gpu).unwrap();
@@ -322,7 +334,7 @@ impl Frame {
             ids: Vec::with_capacity(MAX_INSTANCES),
             tagged: Vec::with_capacity(packed_capacity),
             packed: Vec::with_capacity(packed_capacity),
-            cranks: Vec::with_capacity(MAX_INSTANCES * 4),
+            cranks: Vec::with_capacity(MAX_INSTANCES * 6),
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
         }
@@ -359,6 +371,10 @@ impl Frame {
                 ensure!(self.wheel_capacity>1||(i.key.kind==Kind::Bike&&i.key.courier.is_none()),"external wheels require authenticated cycle variant");
                 ensure!(w.rotation.into_iter().chain(w.steering).chain(w.travel).all(f64::is_finite)&&w.steering.into_iter().all(|v|v.abs()<=std::f64::consts::FRAC_PI_2)&&w.travel.into_iter().all(|v|v.abs()<=0.1),"invalid actual Bike wheel readback");
             }
+            if let Some(lean)=i.stand {
+                ensure!(lean.is_finite() && lean.abs()<std::f32::consts::FRAC_PI_2 && i.key.detail==Detail::Fitted,"parked stand");
+            }
+            if i.shared.is_some(){ensure!(i.key.kind==Kind::Bike,"shared bicycle model");}
             let moving = i.key.kind == Kind::Bike && i.key.detail == Detail::Fitted;
             ensure!(
                 i.cranks.is_some() == moving,
@@ -384,6 +400,8 @@ impl Frame {
         };
         for i in instances {
             let key = slot(i.key);
+            let shared=i.shared.filter(|_|i.key.detail==Detail::Fitted)
+                .map(|s|BODY_KEYS*4+usize::from(s==SharedBike::Pedalek)*4);
             let scale = (f64::from(i.figure_size) / SOURCE_SCALE).min(1.);
             let model = (glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
                 * glam::DMat4::from_scale(glam::DVec3::splat(scale)))
@@ -391,7 +409,7 @@ impl Frame {
             .to_cols_array_2d();
             let paint=[i.paint[0],i.paint[1],i.paint[2],i.lamps as f32];
             if let Some(w)=i.wheels{
-                let base=BODY_KEYS+slot(i.key)*3;
+                let base=shared.map_or(BODY_KEYS+key*3,|start|start+1);
                 self.tagged.push(Tagged{key:base,pose:Packed{model,paint}});
                 let frame=glam::DMat4::from_cols_array_2d(&i.frame.map(|c|c.map(f64::from)));
                 for n in 0..2{
@@ -408,7 +426,7 @@ impl Frame {
                     self.tagged.push(Tagged{key:base+1+n,pose:Packed{model:wheel.as_mat4().to_cols_array_2d(),paint}});
                 }
                 status.wheel_parts+=2;
-            }else{self.tagged.push(Tagged{key,pose:Packed{model,paint}});}
+            }else{self.tagged.push(Tagged{key:shared.unwrap_or(key),pose:Packed{model,paint}});}
             status.key_counts[key] += 1;
             status.fitted += usize::from(i.key.detail == Detail::Fitted);
             if let Some(matrices) = i.cranks {
@@ -419,6 +437,24 @@ impl Frame {
                     });
                 }
             }
+            if let Some(lean)=i.stand {
+                let moto=i.key.kind==Kind::Moto;
+                let (x,z,foot_z,width)=if moto {(-0.22,-0.131,-0.31,0.025)}else{(-0.145,-0.047,-0.215,0.016)};
+                let lean=f64::from(lean);
+                let foot_y=0.009-foot_z*lean.tan();
+                use glam::{DVec3,DMat4,DQuat,dvec3};
+                let arm=dvec3(-0.087,foot_y-0.31,foot_z-z);
+                let size=f64::from(i.figure_size);
+                let frame=DMat4::from_cols_array_2d(&i.frame.map(|c|c.map(f64::from)));
+                let strut=DMat4::from_scale_rotation_translation(
+                    dvec3(width,arm.length(),width)*size,DQuat::from_rotation_arc(DVec3::Y,arm.normalize()),
+                    dvec3(x-0.0435,(0.31+foot_y)*0.5,(z+foot_z)*0.5)*size);
+                let foot=DMat4::from_scale_rotation_translation(
+                    dvec3(0.05,0.018,0.035)*size,DQuat::from_rotation_x(lean),dvec3(x-0.087,foot_y,foot_z)*size);
+                for (m,paint) in [strut,foot].into_iter().zip(self.crank_colours){
+                    self.cranks.push(Packed{model:(frame*m).as_mat4().to_cols_array_2d(),paint});
+                }
+            }
         }
         status.crank_parts = self.cranks.len();
         self.tagged.sort_unstable_by_key(|v| v.key);
@@ -426,7 +462,6 @@ impl Frame {
         let ranges = std::array::from_fn(|key| {
             // Same genuine body pages as the prepared mesh bank, plus three
             // split parts per admitted wheel page (including Parcel pages).
-            if key>=BODY_KEYS+3*if self.wheel_capacity>1{BODY_KEYS}else{2}{return 0..0;}
             let start = self.packed.len() as u32;
             for t in &self.tagged {
                 if t.key == key {
@@ -485,7 +520,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
 @vertex fn vs_cycle(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) painted:f32,@location(4) m0:vec4<f32>,@location(5) m1:vec4<f32>,@location(6) m2:vec4<f32>,@location(7) m3:vec4<f32>,@location(8) paint:vec4<f32>)->Output{{
  let model=mat4x4<f32>(m0,m1,m2,m3);var out:Output;let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);out.color=color*mix(vec3(1.),paint.rgb,own-2.*lamp);out.lit=0.;
  if(lamp>.5){{let flags=u32(paint.w);let tail=f32((flags/32u)%4u);out.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){{out.lit=-1.;out.color=vec3(.05,.05,.055);}}}}
- let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;out.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);out.plate=vec2(-1.);
+ let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;out.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);if painted>=16.{{out.coat=.08;}}out.plate=vec2(-1.);
  if (u32(paint.w)&128u)!=0u{{let baked=color*mix(vec3(1.),paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;out.color=vec3(g,g,g*1.05);out.lit=-2.;out.coat=mix(.08,1.,smoothstep(.035,.17,g));}}
  let world=model*vec4(position,1.);out.world=world.xyz;out.normal=cycle_normal(model,normal);out.clip=camera.view_projection*world;{depth}return out;
 }}
@@ -522,7 +557,7 @@ pub struct ReadyCityCycles {
     renderer: Arc<()>,
     generation: u64,
     scene: Option<Scene>,
-    meshes: Vec<Mesh>,
+    geometry: Mesh,
     crank: Mesh,
     frames: wgpu::Buffer,
     cranks: wgpu::Buffer,
@@ -534,9 +569,9 @@ pub struct ReadyCityCycles {
 }
 /// Exact retained typed vector/handle ceiling for the existing ridden bank.
 /// Source Arcs are charged once by the prepared-asset owner.
-pub const RIDDEN_CPU_CAPACITY_BYTES:usize=size_of::<ReadyCityCycles>()+MAX_INSTANCES*8+(MAX_INSTANCES+2*RIDDEN_CAPACITY)*(size_of::<Tagged>()+size_of::<Packed>())+MAX_INSTANCES*4*size_of::<Packed>()+DRAW_KEYS*size_of::<Mesh>();
-pub fn ridden_gpu_bytes(source:&PreparedCycles,parts:&PreparedParts)->usize{
-    source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.vertices().len()*40+2*m.indices().len()*4).sum::<usize>()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES
+pub const RIDDEN_CPU_CAPACITY_BYTES:usize=size_of::<ReadyCityCycles>()+MAX_INSTANCES*8+(MAX_INSTANCES+2*RIDDEN_CAPACITY)*(size_of::<Tagged>()+size_of::<Packed>())+MAX_INSTANCES*6*size_of::<Packed>();
+pub fn ridden_gpu_bytes(_source:&PreparedCycles,parts:&PreparedParts)->usize{
+    BANK.len()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*7+2*RIDDEN_CAPACITY)*POSE_BYTES
 }
 impl ReadyCityCycles {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
@@ -549,15 +584,12 @@ impl ReadyCityCycles {
             + self.cranks.size()
             + self.crank.vertices.size()
             + self.crank.indices.size()
-            // Every split draw aliases its own key's immutable base vertex
-            // buffer. Count each allocation once, retaining ALL part indices.
-            + self.meshes.iter().take(BODY_KEYS).map(|m|m.vertices.size()).sum::<u64>()
-            + self.meshes.iter().map(|m|m.indices.size()).sum::<u64>()
+            + self.geometry.vertices.size() + self.geometry.indices.size()
     }
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<Frame>()
             + self.frame.cpu_bytes()
-            + self.meshes.capacity() * size_of::<Mesh>()
+
     }
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
@@ -602,17 +634,19 @@ impl ReadyCityCycles {
         }
         p.set_pipeline(&pipelines[0]);
         p.set_vertex_buffer(1, self.frames.slice(..));
-        for (key,(m, range)) in self.meshes.iter().zip(&self.frame.ranges).enumerate() {
+        let m=&self.geometry;
+        p.set_vertex_buffer(0,m.vertices.slice(..));
+        p.set_index_buffer(m.indices.slice(..),wgpu::IndexFormat::Uint32);
+        for (key,range) in self.frame.ranges.iter().enumerate() {
             if range.is_empty() {
                 continue;
             }
-            p.set_vertex_buffer(0, m.vertices.slice(..));
-            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..m.count, 0, range.clone());
+            let span=draw_span(key);
+            p.draw_indexed(span.clone(),0,range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
-            if key>=BODY_KEYS&&!(key-BODY_KEYS).is_multiple_of(3){stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
-            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+            if (BODY_KEYS..BODY_KEYS*4).contains(&key)&&!(key-BODY_KEYS).is_multiple_of(3)||key>=BODY_KEYS*4&&key%4>=2{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            stats.triangles += u64::from(span.end-span.start) * u64::from(range.end - range.start) / 3;
         }
         if source{p.set_bind_group(2,&self.empty,&[]);}
         self.draw_cranks(p, stats, &pipelines[1]);
@@ -670,17 +704,19 @@ impl ReadyCityCycles {
         }
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[0]));
         p.set_vertex_buffer(1, self.frames.slice(..));
-        for (key,(m, range)) in self.meshes.iter().zip(&self.frame.ranges).enumerate() {
+        let m=&self.geometry;
+        p.set_vertex_buffer(0,m.vertices.slice(..));
+        p.set_index_buffer(m.indices.slice(..),wgpu::IndexFormat::Uint32);
+        for (key,range) in self.frame.ranges.iter().enumerate() {
             if range.is_empty() {
                 continue;
             }
-            p.set_vertex_buffer(0, m.vertices.slice(..));
-            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..m.count, 0, range.clone());
+            let span=draw_span(key);
+            p.draw_indexed(span.clone(),0,range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
-            if key>=BODY_KEYS&&!(key-BODY_KEYS).is_multiple_of(3){stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
-            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+            if (BODY_KEYS..BODY_KEYS*4).contains(&key)&&!(key-BODY_KEYS).is_multiple_of(3)||key>=BODY_KEYS*4&&key%4>=2{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            stats.triangles += u64::from(span.end-span.start) * u64::from(range.end - range.start) / 3;
         }
         if source{p.set_bind_group(2,&self.empty,&[]);}
         if self.frame.status.crank_parts > 0 {
@@ -791,7 +827,7 @@ impl Renderer {
             l.max_vertex_buffers >= 2
                 && l.max_vertex_attributes >= 9
                 && l.max_vertex_buffer_array_stride >= 80
-                && l.max_buffer_size >= (MAX_INSTANCES * 4 * 80) as u64,
+                && l.max_buffer_size >= (MAX_INSTANCES * 6 * 80) as u64,
             "cycle instance/vertex limits"
         );
         let scene = self.source_scene.as_ref().map(|s| Scene {
@@ -838,13 +874,7 @@ impl Renderer {
                 }
             })
             .transpose()?;
-        for m in source.meshes().iter().chain(source.parcel_meshes()) {
-            ensure!(
-                m.vertices().len() * 40 <= l.max_buffer_size as usize
-                    && m.indices().len() * 4 <= l.max_buffer_size as usize,
-                "cycle static stream limit"
-            );
-        }
+        ensure!(BANK.len() as u64<=l.max_buffer_size,"cycle static streams");
         // Adapt the exact shared source unit box to the shared 40B traffic
         // stream once, cold. Colours belong to the source instance attribute.
         let box_vertices = parts
@@ -855,18 +885,9 @@ impl Renderer {
                 color: [1.; 3],
                 painted: 1.,
             });
-        let payload = source
-            .meshes()
-            .iter().chain(source.parcel_meshes())
-            .map(|m| m.vertices().len() * 40 + m.indices().len() * 4)
-            .sum::<usize>()
-            + box_vertices.len() * 40
-            + parts.crank_indices().len() * 4
-            + MAX_INSTANCES * 5 * 80;
-        let extra=if external_bike{source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}).map(|m|m.indices().len()*4).sum::<usize>()+2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}*80}else{0};
-        // The current bank and the largest mapped/upload resource coexist.
-        // Budget that overlap before creating any new GPU buffer.
-        let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap_or(0);
+        let payload=BANK.len()+box_vertices.len()*40+parts.crank_indices().len()*4+MAX_INSTANCES*7*80;
+        let extra=if external_bike{2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}*80}else{0};
+        let upload=street::VERTICES.max(BANK.len()-street::VERTICES);
         let current=self.retained_city_cycle_buffer_bytes() as usize;
         ensure!(current+payload+extra+upload <= 16 * 1024 * 1024, "cycle current/replacement/upload budget");
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -888,22 +909,13 @@ impl Renderer {
                 }),
             count: indices.len() as u32,
         };
-        let mut meshes=Vec::with_capacity(DRAW_KEYS);
-        for m in source.meshes().iter().chain(source.parcel_meshes()){meshes.push(mesh(m.vertices(),m.indices()));}
-        ensure!(meshes.len()==BODY_KEYS,"complete immutable cycle-key base buffers");
-        if external_bike{for (slot,m) in source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}).enumerate(){
-            // Same genuine key and unchanged attribute bits. These VERTEX-only
-            // buffers are never morph/CopyDst writers; only instance matrices
-            // and the independent part indices differ between these draws.
-            ensure!(meshes[slot].vertices.usage()==wgpu::BufferUsages::VERTEX,"immutable cycle-key vertices have no morph/CopyDst writer");
-            let vertices=meshes[slot].vertices.clone();let key=m.key();
-            for p in 0..3{
-                let indices=if let Some(r)=ridden{r.indices(key,p).context("actual Bike variant partition absent")?}else{source.bike_part_indices(key.detail,p)};
-                let indices_buffer=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("actual source cycle split triangles"),contents:bytemuck::cast_slice(indices),usage:wgpu::BufferUsages::INDEX});
-                meshes.push(Mesh{vertices:vertices.clone(),indices:indices_buffer,count:indices.len()as u32});
-                ensure!(meshes.last().unwrap().vertices==meshes[slot].vertices,"same immutable cycle-key GPU vertex owner");
-            }
-        }}
+        let geometry=Mesh{
+            vertices:self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+                label:Some("Source bike, moped and shared frame vertices"),contents:&BANK[..street::VERTICES],usage:wgpu::BufferUsages::VERTEX}),
+            indices:self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+                label:Some("Source frame and hinge ranges"),contents:&BANK[street::VERTICES..],usage:wgpu::BufferUsages::INDEX}),
+            count:((BANK.len()-street::VERTICES)/4)as u32,
+        };
         let crank = mesh(&box_vertices, parts.crank_indices());
         let buffer = |count, label| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -914,7 +926,7 @@ impl Renderer {
             })
         };
         let frames = buffer(if external_bike{MAX_INSTANCES+2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}}else{MAX_INSTANCES}, "retained cycle frames");
-        let cranks = buffer(MAX_INSTANCES * 4, "retained source crank parts");
+        let cranks = buffer(MAX_INSTANCES * 6, "retained source crank parts");
         let empty_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -975,7 +987,7 @@ impl Renderer {
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
             scene,
-            meshes,
+            geometry,
             crank,
             frames,
             cranks,

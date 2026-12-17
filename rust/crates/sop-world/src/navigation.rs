@@ -417,8 +417,8 @@ mod tests {
         peak_delta=peak_delta.max(budget.usage().bytes-base);
         let cache=crate::streaming::Cache::<()>::new(crate::streaming::Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
         let resident=cache.reserve_temporary_cpu(523_714_984).unwrap();
-        // Wasm CycleView::population_bytes(2480), including 1,024 group links and 20 heads, plus 48 worn courier poses.
-        let view=2_948_704usize;
+        // Wasm CycleView::population_bytes(2480), including 1,024 group links and 20 heads, 48 worn courier poses, stands and rental frames.
+        let view=2_973_296usize;
         let current=cache.reserve_temporary_cpu(view).unwrap();
         let candidate=cache.reserve_temporary_cpu(view).unwrap();
         let cold=cache.reserve_temporary_cpu(176*1024*1024).unwrap();

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1003 Render upstream two-wheelers, rental frames, pedals and stands (17 Dec 2026)
+
+Generated 22 body layouts from e0af0444 Three factories. Shared stationary frame, front and rear wheel index intervals retain the existing physical wheel readback. The renderer uses the new bank for both lit and shadow passes, including padded frame boxes and bare frames for riders wearing their bags. Connected rental identity to Slapeto and Pedalek at rest and in use, added paired kickstand parts on settled parked cycles and pitch plus foot-down bracing to moving pedals. Updated CPU and GPU totals, preserving the 16 MiB overlap guard. The original cycle contact fixture remains intact alongside separate new pedal samples. Checks passed on Windows and Wasm, six test targets compiled and offline generation matched. Verify clamping, control transfers, parking, plates, motion and rider contact during stabilization. No gameplay qualification.
+
 ## R1002 Fit courier bags to animated civilian rigs and apply cold weather wardrobe (17 Dec 2026)
 
 Generated reusable rounded courier bodies and per-rig straps with the upstream Three factories and rest skin fits for all 14 donors. Bound the delivery parcel and courier colours to the posed spine after animation, suppressing the corresponding box on detailed riders. Ground and overhead attachments use the upstream fixed transforms and fabric material, including shadow draws. Winter substitutions use visual identities and retain seeded riders and driver overrides. Native strict and native, world and renderer test code checked with harness warnings. Corrected the Wasm pose allocation assertion and passed strict shared check. CPU regeneration matched. Revalidate shadows, ejection, mounted transitions, carrying and winter selection. Street bike and motorbike frames follow separately.

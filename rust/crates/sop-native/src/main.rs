@@ -2088,6 +2088,10 @@ impl App {
             let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual commercial donor bounds")?.put_at(seat,0,false,pose.render_matrix_f64(),Some(sop_render::near_city_cars::dents::Dents::from_car(&self.game.car).seat(seat[0],seat[1],seat[2],seat[3])?))?;
             body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
         }
+        if let Some(bike)=&mut body.cycle {
+            bike.shared=self.game.car.share.as_ref().and_then(|share|self.shared_bikes_source.as_ref()?.systems().get(share.system))
+                .and_then(|s|sop_render::city_cycles::SharedBike::from_system(&s.id));
+        }
         body.select_player_model(!self.photo.active() && self.render_models(), self.metro_trip.trip.is_some());
         // Source walker.mesh.visible gates the whole group, including the
         // detailed figure, carried bag and overhead ring. A driver's own
@@ -11320,6 +11324,8 @@ impl App {
             }Ok(())
         };
         let cold=sop_core::season::Season::at(self.progress.season_day).context("crowd wardrobe")?.cold>0.5;
+        view.shared_systems=["rekola","nextbike_tg"].map(|id|
+            self.shared_bikes_source.as_ref()?.systems().iter().position(|s|s.id==id));
         view.update_global_people(
             &mvp.avatar,
             claimed.then(|| bridge.merged_cycle_poses(traffic).copied()

@@ -254,7 +254,8 @@ fn actual_ride_clock_foot_down_coasting_and_crank_instances() {
         assert_eq!(c.advance_cycle_rider(1., false).unwrap(), None);
         assert_eq!(c.cycle_crank_phase(), phase);
     }
-    for d in f["crankFrames"].as_array().unwrap() {
+    let pedals:Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/cycle-pedals-v2.json")).unwrap();
+    for d in pedals.as_array().unwrap() {
         let m: Vec<_> = d["frame"]
             .as_array()
             .unwrap()
@@ -263,7 +264,7 @@ fn actual_ride_clock_foot_down_coasting_and_crank_instances() {
             .collect();
         let m = glam::DMat4::from_cols_array(m.as_slice().try_into().unwrap());
         let out =
-            sop_core::driving::cycle::crank_matrices(m, d["phase"].as_f64().unwrap(), 1.).unwrap();
+            sop_core::driving::cycle::pedal_matrices(m, d["phase"].as_f64().unwrap(), 1.,d["bracing"].as_f64().unwrap()).unwrap();
         compare(&json!(out), &d["matrices"]);
     }
 }

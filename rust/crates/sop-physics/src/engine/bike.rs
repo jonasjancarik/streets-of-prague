@@ -597,7 +597,9 @@ mod tests {
             let clearance = if kind == Kind::Bike {
                 let parts = sop_core::driving::cycle::crank_matrices(glam::DMat4::IDENTITY, 0., 1.).unwrap();
                 let pedal = parts[3];
-                f64::from(pedal[13] - pedal[5] / 2.)
+                // Pitch changes the vertical projection, not the physical pedal thickness.
+                let half=glam::Vec3::from_slice(&pedal[4..7]).length()*0.5;
+                f64::from(pedal[13] - half)
             } else { 0.08 };
             let full = shape.compute_local_aabb().half_extents() * 2.;
             assert!((full - Vector::new(d.length, d.height - clearance, d.width)).length() < 1e-7);

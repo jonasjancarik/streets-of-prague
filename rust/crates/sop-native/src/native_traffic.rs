@@ -242,6 +242,8 @@ pub struct CycleHonkOrigin {
 /// Genuine cycle data; never a FourWheel class/body proxy.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CyclePose {
+    pub stand:Option<f32>,
+    pub share_system:Option<usize>,
     pub wheels:Option<sop_core::driving::CycleWheels>,
     pub id: CityActorId,
     pub kind: CycleKind,
@@ -1270,7 +1272,7 @@ impl NativeTraffic {
             let (id,color,transform)=self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i)).copied().flatten().ok_or(NetworkError::Invalid("actual cycle published pose"))?;
             if id!=v.id(){return Err(NetworkError::Invalid("actual cycle snapshot generation"));}
             // A traffic rider can already be in the R2 scene before becoming loose.
-            rows.push(CyclePose{wheels:c.external_cycle_wheels(),id,kind,courier:c.courier,paint:[color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
+            rows.push(CyclePose{stand:c.parked_stand(),share_system:c.share.as_ref().map(|s|s.system),wheels:c.external_cycle_wheels(),id,kind,courier:c.courier,paint:[color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                 x:c.x,y:c.y,h:c.h,height:v.support.height.ok_or(NetworkError::Invalid("actual cycle support height"))?,level:v.support.level,
                 vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:false,braking:c.braking,transform,ride:c.cycle_animation(),rider:c.cycle_rider()});
         }Ok(())

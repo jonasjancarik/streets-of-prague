@@ -307,6 +307,7 @@ impl<'a> BodyContext<'a> {
             "SELF body/ride kind mismatch"
         );
         let mounted = MountedSelf {
+            shared:None,
             id,
             frame: frame.actors[0].transform,
             ride,
@@ -329,6 +330,7 @@ impl<'a> BodyContext<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct MountedSelf {
+    pub shared:Option<sop_render::city_cycles::SharedBike>,
     pub id: CityActorId,
     pub frame: Transform,
     pub ride: Ride,
@@ -365,6 +367,7 @@ impl MountedSelf {
     ) -> Result<CycleInstance> {
         let size = if life_size { 1. } else { 1.35 };
         Ok(CycleInstance {
+            shared:self.shared,stand:None,
             wheels:self.wheels,
             id: self.id,
             key: CycleKey {
@@ -389,10 +392,10 @@ impl MountedSelf {
             figure_size: size,
             cranks: if street && self.ride.kind == sop_core::two_wheel::Kind::Bike {
                 Some(
-                    sop_core::driving::cycle::crank_matrices(
+                    sop_core::driving::cycle::pedal_matrices(
                         self.frame.render_matrix_f64(),
                         self.phase,
-                        f64::from(size),
+                        f64::from(size),self.ride.foot_down,
                     )
                     .map_err(|e| anyhow::anyhow!("actual SELF crank packet: {e:?}"))?,
                 )
