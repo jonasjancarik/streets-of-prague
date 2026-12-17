@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1099 Include surveyed passage companions in native package checks (17 Dec 2026)
+
+Package planning and verification require the passage bank for surveyed crossings and authenticate dense companions by length and digest. The staged city has 64,849 files. Public assets, licences and notices together took the package past the old 65,536 entry limit. The bounded entry allowance is now 81,920 with byte ceilings unchanged. The private survey receipt lives beside the data root. Node syntax and inline and dense map closure checks passed. No package or qualification.
+
 ## R1098 Use the same surveyed parking polygons for sound and vegetation (17 Dec 2026)
 
 Shared foot surface decoding now replaces legacy parking areas with the technical lot rings, including explicit empty results, as the street and vehicle paths already do. The staged map test compares both consumers. Four focused Rust tests passed for the survey, rail identity and passage geometry. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

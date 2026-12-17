@@ -63,7 +63,7 @@ def main():
     out = args.stage.resolve()
     if not any((args.parking, args.utility, args.beds)):
         parser.error("supply at least one layer")
-    marker = read(out / ".native-survey-input")
+    marker = read(out.with_name(out.name + ".native-survey-input"))
     original = Path(marker["root"]).resolve()
     if out.is_relative_to((ROOT / "public").resolve()) or out.is_relative_to(original) or original.is_relative_to(out):
         raise ValueError("expected separate native stage")

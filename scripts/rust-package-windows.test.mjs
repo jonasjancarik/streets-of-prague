@@ -380,6 +380,15 @@ test('map closure follows the native tile readers', () => {
   assert.throws(() => dataClosure({ format: 1, tiles: [] }, () => null), /format 2/);
 });
 
+test('survey closure follows packed and inline passage banks',()=>{
+  const index={format:2,tiles:[[0,0],[1,0]]};
+  const rows=dataClosure(index,rel=>rel.endsWith('.json')
+    ? {nativePaint:{},passages:[{}]} : {packed:rel.includes('0_0')?{}:null});
+  assert.deepEqual(rows.filter(r=>r.includes('.passages.')),[
+    'tiles/0_0.passages.json.gz','tiles/0_0.passages.bin.gz','tiles/1_0.passages.json.gz'
+  ]);
+});
+
 test('full-city closure remains bounded and start uses exact indexed coverage',()=>{
   const index={format:2,tiles:Array.from({length:5000},(_,i)=>[i,0]),tin:{tiles:['4999_0']},tile:250,origin:[100,100],size:[1250000,250]};
   const rows=dataClosure(index,()=>({ipr:null}));assert.equal(rows.length,10001);

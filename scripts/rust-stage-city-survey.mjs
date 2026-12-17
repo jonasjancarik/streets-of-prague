@@ -19,9 +19,10 @@ export async function stage(dir, target, survey) {
   if(!Array.isArray(index.tiles) || !index.tiles.length) throw Error('Expected an indexed city');
   const keys=new Set(index.tiles.map(([i,j])=>i+'_'+j));
   if(keys.size!==index.tiles.length) throw Error('Repeated map tile');
-  const marker=join(out,'.native-survey-input');
+  const marker=out+'.native-survey-input';
   const identity=JSON.stringify({root,index:digest(indexBytes)});
   if(!existsSync(out)){
+    if(existsSync(marker))throw Error('Survey receipt already exists');
     mkdirSync(out,{recursive:true});
     writeFileSync(marker,identity,{flag:'wx'});
   }else if(readFileSync(marker,'utf8')!==identity || existsSync(join(out,'index.json'))){

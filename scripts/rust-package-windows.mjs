@@ -43,9 +43,10 @@ const RUNTIME_ASSETS = 'runtime-assets.json';
 const BINARY = 'sop-native.exe';
 const PROFILE = 'profile';
 const LIMITS = {
-  // Measured full Praha:54,061 files. Keep finite bounds for both full input
-  // trees and the complete output, including notices/assets. No map filtering.
-  files: 65536,
+  // Surveyed Praha alone contains 64,849 files. The 165 public files,
+  // 45 licences and 529 existing notice files already exceed 65,536
+  // together. Include directories and the bounded notices allowance.
+  files: 81920,
   depth: 8,
   fileBytes: 512 * 1024 * 1024,
   totalBytes: 4 * 1024 * 1024 * 1024,
@@ -53,7 +54,7 @@ const LIMITS = {
 };
 // Names that must never be shipped. A source tree containing one is refused rather
 // than silently filtered, so the package is always the whole declared directory.
-const FORBIDDEN = /^(\.git|node_modules|\.local-rust|target|evidence|screenshots|\.cache|cache|saves?|profiles?|\.env.*|credentials.*|.*\.(pem|key|pfx|p12)|.*settings\.local\.json)$/i;
+const FORBIDDEN = /^(.*\.native-survey-input|\.git|node_modules|\.local-rust|target|evidence|screenshots|\.cache|cache|saves?|profiles?|\.env.*|credentials.*|.*\.(pem|key|pfx|p12)|.*settings\.local\.json)$/i;
 
 export class PackageError extends Error {}
 const fail = (message) => { throw new PackageError(message); };
@@ -941,6 +942,22 @@ export function importProblems(info) {
 
 // ------------------------------------------------------------- map closure
 
+function surveyReader(read) {
+  return (rel) => {
+    const bytes=read(rel);
+    if(!bytes)return null;
+    if(!rel.endsWith('.passages.json.gz'))return JSON.parse(bytes.toString('utf8'));
+    if(bytes.length>4<<20)fail('passage header exceeds encoded budget '+rel);
+    const bank=JSON.parse(gunzipSync(bytes,{maxOutputLength:16<<20}));
+    if(bank.packed){
+      const name=rel.replace('.json.gz','.bin.gz'),payload=read(name);
+      if(!payload||payload.length>40<<20||payload.length!==bank.packed.bytes||sha256(payload)!==bank.packed.digest)
+        fail('missing or mismatched passage companion '+name);
+    }
+    return bank;
+  };
+}
+
 /** Every file the native readers request for each tile listed in index.json. */
 export function dataClosure(index, readTile) {
   if (!index || index.format !== 2 || !Array.isArray(index.tiles)) fail('map index.json is not format 2 with a tile list');
@@ -961,6 +978,13 @@ export function dataClosure(index, readTile) {
     required.push(`${key}.json`, `${key}.height.bin${suffix}`);
     const tile = readTile(`${key}.json`);
     if (tile?.ipr != null) required.push(`${key}.ipr.bin${suffix}`);
+    // Earlier preview maps can contain raw centre lines alone. Native
+    // surveys must include the complete derived geometry for each one.
+    if(tile?.nativePaint && tile.passages?.length){
+      const header=key+'.passages.json.gz';
+      required.push(header);
+      if(readTile(header)?.packed)required.push(key+'.passages.bin.gz');
+    }
     if (tin.has(id)) required.push(`${key}.tin.bin.gz`);
     if (levels.has(id)) required.push(`${key}.levels.bin${suffix}`);
   }
@@ -1266,10 +1290,7 @@ export function build(opts) {
   const launcherInputs=departures?{departures:`public/data/${departuresArea}`} : {};
   if(country)launcherInputs.country=country.identity;
   const dataSet = new Set(dataFiles.map((f) => f.rel));
-  const readTile = (rel) => {
-    if (!dataSet.has(rel)) return null;
-    return JSON.parse(readRegular(join(data, rel), 64 << 20).toString('utf8'));
-  };
+  const readTile = surveyReader(rel=>dataSet.has(rel)?readRegular(join(data,rel),64<<20):null);
   const missing = [];
   for (const rel of [...spec.dataRequired.files, ...dataClosure(index, readTile)]) {
     if (!dataSet.has(rel)) missing.push(`data/${rel}`);
@@ -1649,7 +1670,7 @@ export function verify(dir) {
       if (index.area!==manifest.data.area||index.format!==manifest.data.format||index.built!==manifest.data.built||index.tiles.length!==manifest.data.tiles) problems.push('map metadata differs from actual index');
       const dataFiles=[...listed.values()].filter(f=>f.role==='data');
       if (dataFiles.some(f=>!f.path.startsWith(`${dataDir}/`))||dataFiles.length!==manifest.data.files||dataFiles.reduce((n,f)=>n+f.bytes,0)!==manifest.data.bytes) problems.push('map file totals differ from manifest');
-      const tile = (rel) => (has(`${dataDir}/${rel}`) ? JSON.parse(read(`${dataDir}/${rel}`).toString('utf8')) : null);
+      const tile = surveyReader(rel=>has(dataDir+'/'+rel)?read(dataDir+'/'+rel):null);
       for (const rel of [...spec.dataRequired.files, ...dataClosure(index, tile)]) if (!has(`${dataDir}/${rel}`)) problems.push(`missing map file ${dataDir}/${rel}`);
     }
   }
