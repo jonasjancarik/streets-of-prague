@@ -107,8 +107,12 @@ impl PreparedNearTraffic {
         // Keep the installed base cache provenance intact. The replacement
         // inputs are separately pinned by the decompressed digest above.
         self.identity = forms.identity;
+        // The twelve-class city bank with six authenticated street replacements
+        // contains 19,270,708 bytes of vertices and indices before descriptors.
+        // Keep individual cache decoding and the four-class patrol bound unchanged.
+        let installed_limit = if patrol { MAX_RETAINED_BYTES } else { 20 * 1024 * 1024 };
         ensure!(
-            self.retained_bytes() <= MAX_RETAINED_BYTES,
+            self.retained_bytes() <= installed_limit,
             "street forms retained budget"
         );
         Ok(self)

@@ -30,7 +30,7 @@ export function audit(){const paths=['public/data/ujezd_now/index.json','public/
 export function auditCharles(){
  const paths=['public/data/praha_now/index.json','public/data/praha_now/tiles/53_64.json','public/data/praha_now/lamps.bin.gz','rust/assets/charles-lamp-boundaries-v1.json','rust/assets/street-lamps-v1.json','rust/assets/street-lamps-v1.bin.gz','src/statues.ts','src/bridgeStone.ts'];
  const files=paths.map(p=>read(join(root,p))),index=JSON.parse(files[0]),tile=JSON.parse(files[1]),raw=gunzipSync(files[2],{maxOutputLength:3*1024*1024}),topology=JSON.parse(files[3]),descriptor=JSON.parse(files[4]);
- assert.equal(index.area,'praha');assert.equal(raw.readUInt32LE(0),168136);assert.equal(hash(files[3]),'fba1d00ddaaa684e5c75aadc305c12b000a5ddf2da7ef53f2d00a5416a743b58');
+ assert.equal(index.area,'praha');assert.equal(raw.readUInt32LE(0),168136);assert.equal(hash(files[3]),'0c1b964fcee64380d29433452b92b899ba68f016f417a4ff9514d66990c408c9');
  const edge=tile.walk.find(e=>e.id==='315519301>1030967189>0');assert(edge&&!edge.bridge&&!edge.tunnel&&!edge.level&&edge.name==='Na Kampě');
  const id=79238,pole={id,point:[raw.readFloatLE(4+id*8),raw.readFloatLE(8+id*8)],kind:raw[4+168136*8+id]};assert.equal(pole.kind,0);
  const start=[-4051,3034.3],goal=[-4038,3030.5];assert(Math.hypot(goal[0]-pole.point[0],goal[1]-pole.point[1])<10);

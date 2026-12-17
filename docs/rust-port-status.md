@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1104 Admit the installed traffic roster and authenticate updated signal and bridge inputs (17 Dec 2026)
+
+R1103A 0ed19179 ordinary-1797544072065 and south-1797544188885 passed GPU Setup and land draping but waited with no frames for actual parking car models. Installed geometry alone measures 19,270,708 bytes after six street replacements. Use a 20 MiB retained bound just for that combined roster. Regenerated signal heads and checked the three staged Charles tiles against original ordered deck clips and metadata before adding separate hashes. Signal generator test and bridge replay passed. Three passage height mismatches and tram projection coverage remain on ordinary Start. Optimized retest pending. No qualification.
+
 ## R1103 Retain the loading HUD identity and repair ground and market preparation (17 Dec 2026)
 
 R1102A 60133e76 passed sign loading. In ordinary-1797543545812 Go reached illustrated Setup then lost HUD admission. Fifteen land pages failed and two optimized DX12 tram pipelines reported X8000. In south-1797543582773 the direct path hit a two versus six binding mismatch at market cards. Track the living HUD loan through Setup, constrain the child drape quote to its own maximum, extract exponent bits without an invalid FXC absolute modifier and bind cards with the same furniture resources as seating. Optimized retest pending. No qualification.

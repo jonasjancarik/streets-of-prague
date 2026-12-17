@@ -2,6 +2,7 @@
 //! sidecar changes no native render, support or collision producer.
 use super::bridge::Bridge;
 mod survey;
+mod staged;
 use crate::{
     asset_hash::sha256,
     bounded::{Polygon, World},
@@ -30,11 +31,7 @@ fn clipped_input(world:&World,metadata:&[u8],phase:usize)->Result<Option<(Bridge
         "Charles remaining cold phase"
     );
     ensure!(
-        sha256(RAW)
-            == [
-                251, 161, 208, 13, 218, 170, 104, 78, 92, 117, 170, 220, 48, 92, 18, 176, 0, 165,
-                221, 242, 218, 126, 245, 63, 45, 0, 165, 65, 106, 116, 59, 88
-            ],
+        sha256(RAW) == crate::asset_hash::digest(b"0c1b964fcee64380d29433452b92b899ba68f016f417a4ff9514d66990c408c9"),
         "Charles canonical topology checksum"
     );
     let c: Canonical = serde_json::from_slice(RAW)?;
@@ -45,15 +42,18 @@ fn clipped_input(world:&World,metadata:&[u8],phase:usize)->Result<Option<(Bridge
     let Some(input) = c.tiles.into_iter().find(|t| t.id == [tile.i, tile.j]) else {
         return Ok(None);
     };
-    // Both map editions have identical clipped boundaries. Each authenticates
+    // All three map editions have identical clipped boundaries. Each authenticates
     // the entire original metadata byte stream, including any utility rows.
+    let digest = sha256(metadata);
     let expected = if tile.utility.is_empty() {
         input.input_hash
+    } else if staged::input_hash(input.id) == Some(digest) {
+        digest
     } else {
         survey::input_hash(input.id).context("Charles surveyed tile identity")?
     };
     ensure!(
-        expected == sha256(metadata) && input.bounds == tile.r#box,
+        expected == digest && input.bounds == tile.r#box,
         "Charles exact tile input digest"
     );
     let source = c

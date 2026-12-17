@@ -1,15 +1,15 @@
 {
   "decoded_bytes": 266474,
-  "decoded_sha256": "836664c4539799700f343ff8ae9f9aa601ca6f0b3f69883338b5fc2e9e1344b5",
-  "encoded_bytes": 30231,
-  "encoded_sha256": "7d6b313869baff0404675027becf51462c90555159804821ab1de1722a0b5427",
+  "decoded_sha256": "3be851c4f360bf52d75ad8eef01a062ffd69bc3d0abc1d463d2b8a00ee57155f",
+  "encoded_bytes": 30228,
+  "encoded_sha256": "d4180f9f703a309347f3643b7ac526abbc54d9d535cb9d8edc5ad03f7896e074",
   "format": "sop-signal-heads-v1",
   "three_revision": "187",
   "source_hashes": {
     "src/signals.ts": "bf5f36e4a13f3add4ec1d42cc83ab7b82ca0ab693774af2444827c28af98409a",
     "src/signalOptics.ts": "fbce1a72ea20e49a18d222d41ccdc7fb5f39742404ea6e08edd74394dad16690",
-    "src/wear.ts": "2b8c46c8983cb94b38d49f1fcaf12e88fa4579c9afd9f3b3587a585ed206c1b3",
-    "src/lamps.ts": "f0780940a738b076ac9ac1ff902c824b5c9d01c74276ccbee167a2a940047ee0"
+    "src/wear.ts": "97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d",
+    "src/lamps.ts": "296f806064d59a4e608b489902a34fdd9fd16a4437890df2bf7996b9fce2e580"
   },
   "generator_sha256": "f60157e9137c2edaaa756a6d0d94a22a2018c9c081c0052c28f79d99777a3807",
   "three_utils_sha256": "7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7",
