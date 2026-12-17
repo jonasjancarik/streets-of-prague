@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R958 Connect Source developer picture controls to live lighting and post (17 Dec 2026)
+
+With --developer-controls, F4 cycles brightness, mood, saturation, contrast, vignette and blur. Bracket keys adjust in Source increments. Backslash resets one value and Shift plus Backslash resets all. The native profile reads dev-picture and legacy dev-motion-blur, reports storage failure and leaves ordinary launches on the shipping defaults. Lighting, sky, Metro and post consume the same settings through device recovery. Strict native and Wasm checks and native/render/world test compilation passed with existing warnings. Profile, input and rendering still require live checks.
+
 ## R957 Filter passenger taxi destinations to the active map (17 Dec 2026)
 
 The taxi list now uses the strict source WGS84 bounds and original destination order. All ten destinations fit the Prague index. Partial maps compact digits, cursor, screen reader and touch columns together. Empty maps have no routable choices and retain the ordinary exit. Actual route planning resolves each compact slot back to its geographic destination. Strict native and test compilation passed including clipped and empty lists. Ride outcomes remain unverified.

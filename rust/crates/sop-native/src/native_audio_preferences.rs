@@ -346,6 +346,19 @@ where
     pub fn touch_stick(&self) -> bool { self.touch_stick }
     // Only the explicit developer launch can read this switch. Ordinary
     // sessions, including restores, never arm the player from a save.
+    pub(super) fn picture_controls(&self) -> (Option<String>, Option<String>) {
+        (self.store.get_item("dev-picture").ok().flatten(),
+         self.store.get_item("dev-motion-blur").ok().flatten())
+    }
+    pub(super) fn save_picture_controls(&mut self, values: Option<&str>) -> Persistence {
+        // Preserve the legacy value if writing the replacement fails.
+        let result = match values {
+            Some(data) => self.store.set_item("dev-picture", data),
+            None => self.store.remove_item("dev-picture"),
+        };
+        let persisted = result.and_then(|()| self.store.remove_item("dev-motion-blur"));
+        self.persistence(if persisted.is_ok() { PersistenceOutcome::Stored } else { PersistenceOutcome::Failed })
+    }
     pub(super) fn developer_pistol(&self)->bool {
         self.store.get_item("pistol").ok().flatten().as_deref()!=Some("off")
     }

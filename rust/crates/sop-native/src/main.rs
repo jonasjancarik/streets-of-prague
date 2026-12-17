@@ -32,6 +32,7 @@ mod native_controls_help;
 mod native_statistics;
 mod native_pistol;
 mod native_developer;
+mod native_picture_tune;
 mod native_web_services;
 mod native_visibility;
 mod native_loading;
@@ -1364,6 +1365,7 @@ struct App {
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
     visibility_loss: f64,
     /// Typed Source post controls (settings/UI owner writes; render reads).
+    picture_tune: native_picture_tune::Picture,
     post: native_post_main::PostState,
     /// Typed Source wet-street reflections (settings/UI owner writes).
     reflections: native_mirror_main::ReflectionState,
@@ -6705,7 +6707,7 @@ impl App {
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
                             self.weather_view(camera).1,
-                            self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
+                            (self.graphics_settings.inputs().look, self.picture_tune.grade()), self.graphics_settings.inputs().view,
                         )
                     })
                     .and_then(|sky| {
@@ -6722,7 +6724,7 @@ impl App {
                     &self.progress,
                     self.render_life_size(),
                     self.weather.borrow().time,
-                    self.graphics_settings.inputs().look,
+                    self.graphics_settings.inputs().look, self.picture_tune.grade(),
                 )
             };
             match sampled {
@@ -10365,7 +10367,7 @@ impl App {
                     render_life_size, show_sky,
                     self.weather.borrow().time,
                     weather_height.expect("refreshed actual camera"),
-                    self.graphics_settings.inputs().look, self.graphics_settings.inputs().view,
+                    (self.graphics_settings.inputs().look, self.picture_tune.grade()), self.graphics_settings.inputs().view,
                 )
                 .expect("validated source atmosphere owners");
                 self.lighting_state = Some(sky.lighting);
@@ -10375,7 +10377,7 @@ impl App {
                     &self.progress,
                     render_life_size,
                     self.weather.borrow().time,
-                    self.graphics_settings.inputs().look,
+                    self.graphics_settings.inputs().look, self.picture_tune.grade(),
                 )
                 .expect("validated source lighting owners");
                 if !self.options.source_lighting {
@@ -14708,7 +14710,14 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "native civil clock ready"
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
-    let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
+    let mut post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
+    let picture_tune = if options.developer_controls {
+        let (saved, legacy) = audio_preferences.picture_controls();
+        native_picture_tune::Picture::load(saved.as_deref(), legacy.as_deref())
+    } else {
+        native_picture_tune::Picture::default()
+    };
+    picture_tune.apply_post(&mut post_state);
     let reflection_state = native_mirror_main::ReflectionState::from_option(&options.reflections)?;
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
@@ -14978,6 +14987,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         eye_error: None,
         lighting_state: None,
         visibility_loss: 0.,
+        picture_tune,
         post: post_state,
         reflections: reflection_state,
         river_mirror: Default::default(),

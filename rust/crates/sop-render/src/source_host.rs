@@ -38,10 +38,13 @@ impl Input {
     pub fn sample(self) -> Result<(SourceLightingSnapshot, LightingUniform)> {self.sample_with_look(true)}
     /// Actual Source graphics.ts sky.curve; existing hosts retain High defaults.
     pub fn sample_with_look(self,look:bool) -> Result<(SourceLightingSnapshot, LightingUniform)> {
+        self.sample_with_grade(look, GradeTune::SOURCE)
+    }
+    pub fn sample_with_grade(self, look: bool, grade: GradeTune) -> Result<(SourceLightingSnapshot, LightingUniform)> {
         let state = crate::lighting::source_lighting(
             self.lighting(look),
             LightTune::SOURCE,
-            GradeTune::SOURCE,
+            grade,
         )?;
         Ok((state, LightingUniform::from_snapshot(&state)?.with_look(look)))
     }
@@ -64,6 +67,9 @@ impl Input {
     }
     /// main.ts keeps the actor zoom spring independent of free-camera altitude.
     pub fn sky_at_height(self,height:f64,look:bool,eye_reach:f64)->Result<crate::atmosphere::SourceSkyFrame>{
+        self.sky_with_grade(height, look, eye_reach, GradeTune::SOURCE)
+    }
+    pub fn sky_with_grade(self, height: f64, look: bool, eye_reach: f64, grade: GradeTune) -> Result<crate::atmosphere::SourceSkyFrame> {
         anyhow::ensure!([250.,300.,400.,500.,700.,1000.].contains(&eye_reach),"Source street distance unsupported");
         crate::atmosphere::source_sky(
             crate::atmosphere::SourceAtmosphereInput {
@@ -81,7 +87,7 @@ impl Input {
                 show_dome: self.show_sky,
             },
             LightTune::SOURCE,
-            GradeTune::SOURCE,
+            grade,
         )
     }
 }

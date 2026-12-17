@@ -125,6 +125,7 @@ activities! {
     BeaconLights => "beacon: lights",
     BeaconSiren => "beacon: siren",
     BeaconOff => "beacon: off",
+    DeveloperPicture => "dev: tuned the picture",
     DeveloperHeal => "dev: healed",
     DeveloperUnhurt => "dev: toggled invincibility",
     DeveloperVehicle => "dev: spawned a vehicle",

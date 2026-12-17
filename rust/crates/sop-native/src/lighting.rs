@@ -14,9 +14,9 @@ pub fn sample_with_street(
     street: bool,
     real_seconds: f64,
 ) -> Result<(SourceLightingSnapshot, LightingUniform)> {
-    sample_with_street_look(progress,street,real_seconds,true)
+    sample_with_street_look(progress,street,real_seconds,true,sop_render::lighting::GradeTune::SOURCE)
 }
-pub fn sample_with_street_look(progress:&sop_app::progress::Progress,street:bool,real_seconds:f64,look:bool)->Result<(SourceLightingSnapshot,LightingUniform)>{
+pub fn sample_with_street_look(progress:&sop_app::progress::Progress,street:bool,real_seconds:f64,look:bool,grade:sop_render::lighting::GradeTune)->Result<(SourceLightingSnapshot,LightingUniform)>{
     sop_render::source_host::Input {
         clock: progress.clock.t,
         season: progress.season_day,
@@ -25,7 +25,7 @@ pub fn sample_with_street_look(progress:&sop_app::progress::Progress,street:bool
         street,
         show_sky: street,
     }
-    .sample_with_look(look)
+    .sample_with_grade(look,grade)
 }
 pub fn frame(
     state: &SourceLightingSnapshot,
@@ -66,8 +66,8 @@ pub fn sky_with_policy(
     sky_with_policy_look(progress,street,show_sky,real_seconds,camera,true)
 }
 #[allow(dead_code,reason="Default400m compatibility adapter retained for existing probes")]
-pub fn sky_with_policy_look(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,camera:sop_core::Camera,look:bool)->Result<sop_render::atmosphere::SourceSkyFrame>{sky_with_policy_view(progress,street,show_sky,real_seconds,camera.eye[1]-camera.target[1],look,400.)}
-pub fn sky_with_policy_view(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,height:f64,look:bool,distance:f64)->Result<sop_render::atmosphere::SourceSkyFrame>{
+pub fn sky_with_policy_look(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,camera:sop_core::Camera,look:bool)->Result<sop_render::atmosphere::SourceSkyFrame>{sky_with_policy_view(progress,street,show_sky,real_seconds,camera.eye[1]-camera.target[1],(look,sop_render::lighting::GradeTune::SOURCE),400.)}
+pub fn sky_with_policy_view(progress:&sop_app::progress::Progress,street:bool,show_sky:bool,real_seconds:f64,height:f64,(look,grade):(bool,sop_render::lighting::GradeTune),distance:f64)->Result<sop_render::atmosphere::SourceSkyFrame>{
     sop_render::source_host::Input {
         clock: progress.clock.t,
         season: progress.season_day,
@@ -76,7 +76,7 @@ pub fn sky_with_policy_view(progress:&sop_app::progress::Progress,street:bool,sh
         street,
         show_sky,
     }
-    .sky_at_height(height,look,distance)
+    .sky_with_grade(height,look,distance,grade)
 }
 pub fn sky_frame(
     state: &sop_render::atmosphere::SourceSkyFrame,
