@@ -1715,10 +1715,14 @@ export async function packageCli(argv) {
     let result;
     if (command === 'build') result = build(opts);
     else if (command === 'verify') result = verify(opts._[0] ?? fail('verify <package dir>'));
+    else if (command === 'source') {
+      const {sourceCompanion} = await import('./rust-native-source.mjs');
+      result = await sourceCompanion(opts, {verifyPackage:verify, safeRelative});
+    }
     else if (command === 'archive') result = await archive(opts._[0] ?? fail('archive <package dir>'));
     else if (command === 'extract') result = await extractArchive(opts._[0] ?? fail('extract <tar.gz> --out <fresh dir>'),opts.out ?? fail('extract requires --out'));
     else if (command === 'imports') result = (opts.target&&opts.target!==WINDOWS_TARGET?bytes=>unixBinaryInfo(bytes,opts.target):peInfo)(readRegular(realInput(opts._[0] ?? fail('imports <binary>'), 'binary')));
-    else fail('usage: rust-package-windows.mjs build|verify|archive|extract|imports (see docs/rust-windows-portable.md)');
+    else fail('usage: rust-package-windows.mjs build|verify|source|archive|extract|imports (see docs/rust-windows-portable.md)');
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {
     console.error(e instanceof PackageError ? `rust-package-windows: ${e.message}` : e);
@@ -1731,7 +1735,7 @@ if (isMain) await packageCli(process.argv.slice(2));
 function unixGaps(platform){return [
   'System shared libraries, GPU drivers, audio devices and optional dlopen dependencies are not redistributed or qualified by this byte inspector.',
   ...(platform.os==='darwin'?['Unsigned/unnotarized folder preview; Apple SDK, signing, notarization, quarantine and actual minimum-OS/device gates remain open.']:['ELF baseline/glibc symbol versions, display server, ALSA/libudev and clean-machine device gates remain open.']),
-  'Native non-Windows export-dialog, clipboard and accessibility adapters remain explicit platform gaps.'
+  'Export dialogs, clipboard and optional speech require desktop helpers and real-device verification. See docs/rust-native-unix-readiness.md in the project source.'
 ];}
 function unixReadme(platform,dependency){return ['Streets of Prague Native '+platform.target+' PREVIEW','',
   'Not a release or a tested platform/device package. Extract the whole folder somewhere writable.',

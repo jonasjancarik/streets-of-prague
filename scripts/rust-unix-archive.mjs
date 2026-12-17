@@ -322,3 +322,6 @@ export async function extractUnix(input, output, { verifyPackage, safeRelative, 
         await it.return?.();
     }
 }
+
+// The separate source companion uses the same bounded USTAR encoder.
+export {header as sourceHeader};

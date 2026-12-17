@@ -153,8 +153,16 @@ prove Unix filesystem permissions. Unix extraction sets and verifies actual
 executable modes. Real host archive/extraction and clean-machine gameplay remain
 required, as do target-specific notices and full data/asset closure.
 macOS signing/notarization/quarantine handling remains required; no security
-bypass command is supplied. Native non-Windows export-dialog, explicit clipboard
-and accessibility adapters are separate visible platform gaps.
+bypass command is supplied. Native desktop helpers still need real-device checks.
+
+- Linux uses Zenity or KDialog for file selection, wl-paste on Wayland or
+  xclip on X11 for explicit address paste, and espeak-ng for opt-in narration.
+- macOS uses osascript for file selection, pbpaste for explicit address paste
+  and say for opt-in narration.
+- Set `SOP_NARRATION=1` before launch to request speech. Check cancellation,
+  missing helpers, Unicode paths, focus and permission denial on each desktop.
+  No clipboard or speech permission is needed to generate the separate
+  [project source archive](rust-native-full-package.md#matching-project-source).
 
 ## CI and remaining acceptance
 

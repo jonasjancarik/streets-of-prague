@@ -65,7 +65,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config clang lld libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Bounded platform/package/notice fixtures (no game/device execution)
-        run: node --test scripts/rust-native-platforms.test.mjs scripts/rust-windows-notices.test.mjs
+        run: node --test scripts/rust-native-platforms.test.mjs scripts/rust-windows-notices.test.mjs scripts/rust-native-source.test.mjs
       - name: Format
         working-directory: rust
         run: cargo fmt --all -- --check

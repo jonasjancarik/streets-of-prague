@@ -112,6 +112,33 @@ mode-preserving archive adapters; see [Unix readiness](rust-native-unix-readines
 This Windows PE/launcher implementation makes no cross-build,
 clean-machine, device, performance or other-platform acceptance claim.
 
+## Matching project source
+
+Use the same native package CLI on any supported host. Supply an already
+verified package folder and a clean checkout at the embedded revision.
+
+```text
+node scripts/rust-package.mjs source <package-dir> --repo <checkout> --out <new-file.tar.gz> --dry-run
+```
+
+Omit `--dry-run` to write the separate source archive. Use a fresh name
+outside both inputs. The command checks the package again and refuses dirty,
+unknown or mismatched identities. A dry run checks the inventory and space,
+without streaming the files. A write checks each Git blob and records its
+SHA-256, Git identifier, length and executable mode in
+`streets-of-prague/native-source-manifest.json`. Keep the returned archive
+digest alongside the package digest. Discard incomplete outputs on failure.
+
+The companion includes the locked Rust project, vendored code, original
+TypeScript, build scripts, tracked assets, pipeline, notices and build guides.
+It omits Git history, local saves, working changes, generated maps and
+untracked inputs. Fetch external dependencies from the lockfiles and provide
+the matching map and bank inputs separately. The source tree can be built
+without Git, in which case the executable will have unknown source identity.
+For the release identity procedure see [Native build identity](rust-native-build-identity.md).
+The recorded commit is self-reported by the executable. Independent rebuild,
+third-party source obligations, archive testing and distribution review remain open.
+
 ## Checks in this source-only return
 
 The existing packager test target covers the full catalogue, distinct bus/map

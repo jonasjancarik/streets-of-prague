@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R973 Bind an optional project source companion to a verified native package (17 Dec 2026)
+
+Added the cross-platform source subcommand for clean matching revisions. It checks executable metadata, safe paths and disk headroom, streams pinned Git objects with mode and hash checks and emits a separate USTAR gzip and internal catalogue. Linked guides and CI metadata tests. Node syntax and two deterministic metadata tests passed, with a read-only HEAD inventory. No package or source archive created. Real writer, extraction, independent rebuild, external dependency provision, legal and device review remain open.
+
 ## R972 Protect continuous sound from partial city frames (17 Dec 2026)
 
 Pending city, contact and transit frames leave continuous listener and voice targets intact. Output recovery and radio media completions still run, including mute and visibility gates. Use zero Source dt for paused tyre, tram and radio timers and preserve the Photo entry clock. Strict native checks and native test compilation passed. Verify held bell, car load, radio linger and recovery under interruption.
