@@ -8,6 +8,7 @@ use crate::building_stone::{
 };
 use glam::DVec3;
 mod kit;
+mod balcony;
 mod displays;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
@@ -679,8 +680,16 @@ pub(crate) fn prepare_limited(
                         None
                     };
                     out.flight_tag = tri.flight.map(|i| ((j as u32) << 16) | i as u32);
-                    out.emit(src, &p, layer as i32, tri.ao, kind, paint, value, bay)?;
+                    out.emit(src, &p, if layer==113{41}else{layer as i32}, tri.ao, kind, paint, value, bay)?;
                     out.flight_tag = None;
+                }
+                if (1..=4).contains(&row)&&(cell::is_loggia(layer)||layer==113){
+                    // The local seed is a pure function of row and bay, so a
+                    // split facade reconstructs the same household on each side.
+                    for mut face in balcony::furniture(layer,j,row,bay,h,seed){
+                        for p in &mut face.points{*p=p.shifted(j as f64*bay,bottom);}
+                        out.emit(src,&face.points,if layer==113{41}else{layer as i32},face.ao,face.kind,face.paint,face.finish,bay)?;
+                    }
                 }
                 for face in kit::bay(
                     layer, j, row, bay, h, style, seed, shop, sign, mapped, trade, &finish,

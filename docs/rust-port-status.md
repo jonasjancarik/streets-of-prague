@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1055 Furnish upper balconies and loggias by household (17 Dec 2026)
+
+Use the surveyed opening and cast balcony guard dimensions for the first four upper floors. Generate saddle planters, drying racks, tables, herbs and woven cloth with the Source choices and planter-local random stream. Clip each item through the owning wall triangle, retain seasonal plant paint and use the correct cast balcony layer. Added winter planter regression code.
+
 ## R1054 Keep pedestrian, railway and deck crossings clear of conflicting guards (17 Dec 2026)
 
 Apply the surveyed crossing angle and path width before publishing zebra rails. Trim railway crossers at tunnel mouths and orient parapets with the high side on the left. Apply low deck clearance before parapet emission. Use Source separateWalls against portal axes and overlapping dry coping before collision rasterization and R1 collection. Added a path approach regression.

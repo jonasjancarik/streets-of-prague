@@ -13,7 +13,7 @@ pub(super) fn shape(layer: usize, bay: f64, storey: f64, mw: f64) -> Result<Shap
     ensure!(region.len() >= 4, "Source loggia opening");
     let (x0, y0, x1, y1) = (region[0], region[1], region[2], region[3]);
     let l = (bay - mw) / 2. + x0 / 256. * mw;
-    let r = l + (x1 - x0) / 256. * mw;
+    let r = (bay - mw) / 2. + x1 / 256. * mw;
     let b = (1. - y1 / 512.) * storey;
     let t = (1. - y0 / 512.) * storey;
     let rear = -0.92;
@@ -31,7 +31,7 @@ pub(super) fn shape(layer: usize, bay: f64, storey: f64, mw: f64) -> Result<Shap
     let span = r - l;
     let left = l + span * 0.09;
     let right = r - span * 0.09;
-    let mullion = left + span * 0.29;
+    let mullion = l + span * 0.38;
     let head = t - 0.27;
     let foot = b + 0.06;
     let sill = b + 0.79;
