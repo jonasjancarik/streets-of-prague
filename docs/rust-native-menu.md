@@ -96,6 +96,12 @@ processed entries, continues past individual read and size errors and marks the 
 failure returns no entries with an explicit issue. These are enumeration/input
 bounds, not a process-heap guarantee: lossless decoding scratch and a just-read
 value up to FileStorage's existing 16 MiB cap are separate transient costs.
+
+The catalog keeps an in-memory SHA-256 digest for each listed manual slot.
+Load checks the exact bytes it will decode. Delete rereads the slot and refuses
+a changed file before removing it. Refresh the list after an external edit.
+The host serializes its own writes. A separate process can still race the
+final filesystem removal after that check.
 Raw SaveData owners are released on the worker after summarization. No catalog
 read or formatting is scheduled per simulation/render frame.
 

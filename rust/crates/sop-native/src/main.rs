@@ -2432,8 +2432,8 @@ impl App {
             Action::Refresh => self.refresh_saved_catalog()?,
             Action::Export => self.transfer_export(None)?,
             Action::Import => self.choose_import_path()?,
-            Action::Load { slot } => self.begin_menu_load(slot)?,
-            Action::Delete { slot } => {
+            Action::Load { slot, revision } => self.begin_menu_load(slot, revision)?,
+            Action::Delete { slot, revision } => {
                 let root = self.options.save_dir.clone().context("saving is off")?;
                 self.saved_serial = self
                     .saved_serial
@@ -2443,7 +2443,7 @@ impl App {
                 self.saved_io = Some((serial, Operation::Deleting));
                 let proxy = self.proxy.clone();
                 self.runtime.spawn_blocking(move || {
-                    let result = std::panic::catch_unwind(|| saves::catalog::remove(&root, &slot))
+                    let result = std::panic::catch_unwind(|| saves::catalog::remove(&root, &slot, revision))
                         .map_err(|_| "saved game deletion worker failed".to_owned())
                         .and_then(|result| result.map_err(|e| e.to_string()));
                     let _ = proxy.send_event(Event::SaveDeleted(serial, result));
@@ -2453,7 +2453,7 @@ impl App {
         }
         Ok(())
     }
-    fn begin_menu_load(&mut self, slot: String) -> Result<()> {
+    fn begin_menu_load(&mut self, slot: String, revision: [u8; 32]) -> Result<()> {
         anyhow::ensure!(!self.profile_frame_pending(),"city Source phase is preparing");
         anyhow::ensure!(
             !self.transfer.busy() && !self.transfer.is_open(),
@@ -2484,7 +2484,7 @@ impl App {
         self.game.paused = true;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
-            let result = saves::load::read_with_police_backend(&root, &slot, &index, &paint,police,police_r2).map(Box::new);
+            let result = saves::load::read_listed(&root, &slot, &index, &paint, police, police_r2, revision).map(Box::new);
             let _ = proxy.send_event(Event::MenuLoadRead(serial, result));
         });
         Ok(())

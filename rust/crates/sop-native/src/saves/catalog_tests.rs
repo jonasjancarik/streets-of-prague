@@ -53,9 +53,13 @@ fn source_order_area_filter_unreadable_and_exact_slot_deletion() {
     );
     assert!(listing.entries[2].summary.is_none());
     assert_eq!(store.get_item("save:hand:1").unwrap().unwrap(), original);
-    remove(&root, "hand:broken").unwrap();
+    let revision = listing.entries[2].revision;
+    store.set_item("save:hand:broken", "{new").unwrap();
+    assert!(remove(&root, "hand:broken", revision).is_err());
+    assert_eq!(store.get_item("save:hand:broken").unwrap().unwrap(), "{new");
+    remove(&root, "hand:broken", read(&root, "praha").entries[2].revision).unwrap();
     assert_eq!(read(&root, "praha").entries.len(), 2);
-    assert!(remove(&root, "auto").is_err());
+    assert!(remove(&root, "auto", revision).is_err());
     assert!(store.get_item("save:auto").unwrap().is_some());
     assert_eq!(store.get_item("language").unwrap().as_deref(), Some("cs"));
     assert_eq!(store.get_item("lang").unwrap().as_deref(), Some("cs"));

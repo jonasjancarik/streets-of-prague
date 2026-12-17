@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R977 Bind manual load and delete confirmation to listed save contents (17 Dec 2026)
+
+Each manual slot carries an in-memory SHA-256 revision excluded from serialized catalog output. A changed revision resets panel confirmation. Load compares the same buffer used for decoding and Delete rechecks even malformed bytes before removal. Host serialization protects in-game operations. External writers can still race the final unlink. Regression cases cover unchanged display fields and damaged replacements. Strict native and test compilation passed. External replacement and refresh remain unverified in play.
+
 ## R976 Stream manual save summaries across large and partially unreadable profiles (17 Dec 2026)
 
 The native catalog processes one slot at a time through the 4096-key snapshot. FileStorage checks the remaining 32 MiB aggregate and per-value limits before allocation, including malformed text. A failed file no longer hides all following slots. Keep stable Source timestamp order and explicit partial results. Added regression coverage for late slots, damaged text and oversized entries. Strict native and Wasm checks and native/app test compilation passed. Verify large profiles and menu recovery during stabilization.

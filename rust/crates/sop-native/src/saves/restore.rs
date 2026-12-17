@@ -48,10 +48,16 @@ impl Resume {
         Self::read_optional_for_paint(root,slot,index,None)
     }
     pub fn read_optional_for_paint(root:&Path,slot:&str,index:&MapIndex,paint:Option<&str>)->Result<Option<Self>> {
+        Self::read_revision(root, slot, index, paint, None)
+    }
+    pub(super) fn read_revision(root: &Path, slot: &str, index: &MapIndex, paint: Option<&str>, revision: Option<[u8; 32]>) -> Result<Option<Self>> {
         let storage = FileStorage::open(root)?;
         let Some(raw) = storage.get_item(&persistence::key(slot))? else {
             return Ok(None);
         };
+        if let Some(expected) = revision {
+            super::catalog::verify(raw.as_bytes(), expected)?;
+        }
         let data = match persistence::check(&raw, &index.area) {
             persistence::Check::Ok(data) => Arc::new(data),
             persistence::Check::OtherArea => {

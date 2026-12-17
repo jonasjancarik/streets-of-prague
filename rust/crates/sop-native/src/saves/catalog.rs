@@ -21,6 +21,8 @@ pub enum Issue {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Entry {
     pub slot: String,
+    #[serde(skip)]
+    pub revision: [u8; 32],
     pub readable: bool,
     pub at: f64,
     pub clock: f64,
@@ -144,8 +146,10 @@ fn summarize_formatted(
         let checked = std::str::from_utf8(&bytes).map_or(persistence::Check::Unreadable, |s| {
             persistence::check(s, area)
         });
+        let revision = sop_world::asset_hash::sha256(&bytes);
         drop(bytes);
         let mut entry = Entry {
+            revision,
             slot: key["save:".len()..].to_owned(),
             readable: false,
             at: 0.,
@@ -185,14 +189,30 @@ fn summarize_formatted(
 }
 /// Worker-only deletion of an exact listed manual slot. No auto/preference key
 /// can be selected through this interface. No game or baseline changes.
-pub fn remove(root: &Path, slot: &str) -> io::Result<()> {
+pub fn remove(root: &Path, slot: &str, revision: [u8; 32]) -> io::Result<()> {
     if !slot.starts_with("hand:") || slot.len() > MAX_KEY_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a listed manual slot",
         ));
     }
-    FileStorage::open(root)?.remove_item(&persistence::key(slot))
+    let mut store = FileStorage::open(root)?;
+    let key = persistence::key(slot);
+    let mut remaining = MAX_RAW_BYTES;
+    let Some(bytes) = store.read_slot_bytes(&key, &mut remaining)? else {
+        return Ok(());
+    };
+    // The host serializes profile writes. Detect replacement since listing,
+    // including corrupt slots whose display fields are all identical.
+    verify(&bytes, revision)?;
+    store.remove_item(&key)
+}
+
+pub(super) fn verify(bytes: &[u8], revision: [u8; 32]) -> io::Result<()> {
+    if sop_world::asset_hash::sha256(bytes) != revision {
+        return Err(io::Error::other("manual save changed since listing, refresh the list"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

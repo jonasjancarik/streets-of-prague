@@ -36,8 +36,8 @@ pub enum Action {
     Refresh,
     Export,
     Import,
-    Load { slot: String },
-    Delete { slot: String },
+    Load { slot: String, revision: [u8; 32] },
+    Delete { slot: String, revision: [u8; 32] },
     Back,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -293,8 +293,8 @@ impl Panel {
             self.notice = Notice::None;
             self.dirty = true;
             return match intent {
-                Intent::Load => Action::Load { slot },
-                Intent::Delete => Action::Delete { slot },
+                Intent::Load => Action::Load { slot, revision: entry.revision },
+                Intent::Delete => Action::Delete { slot, revision: entry.revision },
             };
         }
         self.confirm = Some(Confirmation {

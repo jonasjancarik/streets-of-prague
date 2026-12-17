@@ -7,6 +7,7 @@ fn idle() -> Snapshot {
 }
 fn entry(n: usize, readable: bool) -> Entry {
     Entry {
+        revision: [n as u8; 32],
         slot: format!("hand:{n}"),
         at: n as f64,
         clock: 43200.,
@@ -144,7 +145,8 @@ fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
     assert_eq!(
         panel.controller_input(Key::Activate, idle(), now),
         Action::Delete {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
     panel.controller_input(Key::Right, idle(), now);
@@ -237,7 +239,8 @@ fn mouse_takeover_same_entry_restores_footer_without_disarming_confirmation() {
     assert_eq!(
         panel.input(Key::Delete, idle(), Duration::from_secs(1)),
         Action::Delete {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
 }
@@ -319,7 +322,8 @@ fn czech_catalog_and_failed_scan_keep_language_without_changing_slot_commands() 
     assert_eq!(
         p.input(Key::Activate, idle(), Duration::from_secs(1)),
         Action::Load {
-            slot: "hand:1".into()
+            slot: "hand:1".into(),
+            revision: [1; 32],
         }
     );
     for notice in [
@@ -350,7 +354,8 @@ fn czech_catalog_and_failed_scan_keep_language_without_changing_slot_commands() 
     assert_eq!(
         p.input(Key::Delete, idle(), Duration::from_secs(1)),
         Action::Delete {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
     p.set_language(Lang::En);
@@ -384,7 +389,8 @@ fn meaningful_unicode_rows_keep_selected_slot_actions_cached_and_bounded() {
     assert_eq!(
         p.input(Key::Activate, idle(), Duration::from_secs(61)),
         Action::Load {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
 }
@@ -409,7 +415,8 @@ fn source_three_second_load_delete_confirmation_is_slot_and_operation_specific()
             t + CONFIRM + Duration::from_millis(1)
         ),
         Action::Load {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
     assert!(!p.status().confirming);
@@ -419,7 +426,8 @@ fn source_three_second_load_delete_confirmation_is_slot_and_operation_specific()
     assert_eq!(
         p.input(Key::Activate, idle(), t),
         Action::Load {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
     p.input(Key::Delete, idle(), t);
@@ -429,7 +437,8 @@ fn source_three_second_load_delete_confirmation_is_slot_and_operation_specific()
     assert_eq!(
         p.input(Key::Delete, idle(), t),
         Action::Delete {
-            slot: "hand:1".into()
+            slot: "hand:1".into(),
+            revision: [1; 32],
         }
     );
 }
@@ -464,7 +473,8 @@ fn refresh_preserves_identity_and_source_unchanged_buttons_but_new_content_reset
     assert_eq!(
         p.input(Key::Delete, idle(), Duration::ZERO),
         Action::Delete {
-            slot: "hand:0".into()
+            slot: "hand:0".into(),
+            revision: [0; 32],
         }
     );
 }

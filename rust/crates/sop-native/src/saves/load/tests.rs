@@ -56,7 +56,15 @@ fn v1_migration_and_opaque_document_are_written_exactly_not_recaptured_from_clam
         ])
         .unwrap();
     store.set_item(&persistence::key(HAND), v1.get()).unwrap();
-    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
+    let revision = sop_world::asset_hash::sha256(v1.get().as_bytes());
+    let load = || read_listed(&root, HAND, &index(), "#a03f3f", false, false, revision);
+    // Even a syntactically valid replacement with identical display fields
+    // must not be used for a previously confirmed slot.
+    store.set_item(&persistence::key(HAND), &format!("{} ", v1.get())).unwrap();
+    assert!(matches!(load(), Err(Error::Read(_))));
+    assert_eq!(store.get_item(&persistence::key("auto")).unwrap().unwrap(), old_auto);
+    store.set_item(&persistence::key(HAND), v1.get()).unwrap();
+    let resume = load().unwrap();
     let target = resume.target;
     let expected = persistence::encode(&resume.data).unwrap();
     assert_eq!(resume.data.field_value(&["v"]).unwrap(), Some(json!(2)));
