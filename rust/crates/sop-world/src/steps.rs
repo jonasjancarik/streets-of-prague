@@ -424,7 +424,9 @@ pub(crate) fn garden_walls_with_source(
         ensure!(h.is_finite(), "invalid garden wall height");
         for pair in w.pts.windows(2) {
             let [a, b] = [pair[0], pair[1]];
-            if landmarks.is_some_and(|l|l.replaces_wall(&w.kind,a,b)) {continue;}
+            if landmarks.is_some_and(|l| l.replaces_wall(&w.kind, a, b)) {
+                continue;
+            }
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len = dx.hypot(dy);
@@ -529,19 +531,57 @@ pub struct Walls {
     pub faces: Mesh,
     pub door_fills: Mesh,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct Door {
+    pub floor: f64,
+    pub height: f64,
+    pub direction: [f64; 2],
+    pub rail: bool,
+}
+fn wall_quad(
+    mesh: &mut Mesh,
+    ps: [[f64; 3]; 4],
+    normal: [f64; 3],
+    color: [f32; 3],
+    uv: [[f64; 2]; 4],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
+    let start = mesh.vertices.len();
+    quad(mesh, ps, normal, color, emit)?;
+    for (v, i) in mesh.vertices[start..].iter_mut().zip([0, 1, 2, 0, 2, 3]) {
+        v.uv = uv[i].map(|x| x as f32);
+    }
+    Ok(())
+}
 pub fn walls(
     sides: &Sides<'_>,
     height: impl Fn(f64, f64, u8) -> f64,
     bounds: [f64; 4],
     door: impl Fn(f64, f64, f64, f64) -> f64,
 ) -> Result<Walls> {
-    walls_with_source(sides, height, bounds, door, &mut |_| Ok(()))
+    walls_with_source(
+        sides,
+        height,
+        bounds,
+        true,
+        |x, y, ux, uy| {
+            let floor = door(x, y, ux, uy);
+            floor.is_finite().then_some(Door {
+                floor,
+                height: 4.4,
+                direction: [0.; 2],
+                rail: false,
+            })
+        },
+        &mut |_| Ok(()),
+    )
 }
 pub(crate) fn walls_with_source(
     sides: &Sides<'_>,
     height: impl Fn(f64, f64, u8) -> f64,
     bounds: [f64; 4],
-    door: impl Fn(f64, f64, f64, f64) -> f64,
+    has_doors: bool,
+    door: impl Fn(f64, f64, f64, f64) -> Option<Door>,
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Walls> {
     let mut out = Walls {
@@ -552,6 +592,7 @@ pub(crate) fn walls_with_source(
     let dark = [crate::linear(30), crate::linear(31), crate::linear(33)];
     for (owner, rings) in sides.outlines() {
         for ring in rings {
+            let mut station = 0.;
             for i in 0..ring.len() {
                 let a = ring[i];
                 let b = ring[(i + 1) % ring.len()];
@@ -568,15 +609,39 @@ pub(crate) fn walls_with_source(
                 let nx = -dy / len;
                 let ny = dx / len;
                 let n = (len / 2.).ceil().max(1.) as usize;
-                for k in 0..n {
-                    let p = [
-                        a[0] + dx * (k as f64 / n as f64),
-                        a[1] + dy * (k as f64 / n as f64),
-                    ];
-                    let r = [
-                        a[0] + dx * ((k + 1) as f64 / n as f64),
-                        a[1] + dy * ((k + 1) as f64 / n as f64),
-                    ];
+                let start = station;
+                station += len;
+                let at = |t: f64| [a[0] + dx * t, a[1] + dy * t];
+                let open = |t: f64| {
+                    let [x, y] = at(t);
+                    door(x, y, dx / len, dy / len).is_some()
+                };
+                let mut stations = Vec::new();
+                stations.try_reserve_exact(if has_doors { 2 * n + 1 } else { n + 1 })?;
+                stations.push(0.);
+                for j in 0..n {
+                    let mut lo = j as f64 / n as f64;
+                    let end = (j + 1) as f64 / n as f64;
+                    if has_doors {
+                        let mut hi = end;
+                        let before = open(lo);
+                        if before != open(hi) {
+                            while (hi - lo) * len > 0.005 {
+                                let mid = (lo + hi) / 2.;
+                                if open(mid) == before {
+                                    lo = mid;
+                                } else {
+                                    hi = mid;
+                                }
+                            }
+                            stations.push((lo + hi) / 2.);
+                        }
+                    }
+                    stations.push(end);
+                }
+                for pair in stations.windows(2) {
+                    let (u, v) = (pair[0], pair[1]);
+                    let (p, r) = (at(u), at(v));
                     let Some((left, right)) =
                         sides.boundary(owner, (p[0] + r[0]) / 2., (p[1] + r[1]) / 2., nx, ny)
                     else {
@@ -599,15 +664,66 @@ pub(crate) fn walls_with_source(
                     }
                     let (mut p0, mut r0) = (pl.min(pr), rl.min(rr));
                     let (p1, r1) = (pl.max(pr), rl.max(rr));
-                    let floor = door((p[0] + r[0]) / 2., (p[1] + r[1]) / 2., dx / len, dy / len);
+                    let opening = door((p[0] + r[0]) / 2., (p[1] + r[1]) / 2., dx / len, dy / len);
                     let facing = if pl + rl < pr + rr { 1. } else { -1. };
                     let normal = [nx * facing, ny * facing, 0.];
                     let at = |p: [f64; 2], h| [p[0], p[1], h];
-                    if (floor - (p0 + r0) / 2.).abs() < 1.5 {
+                    let quay = left == 1 || right == 1;
+                    let concrete = [157, 152, 140].map(crate::linear);
+                    let panel = |mesh: &mut Mesh,
+                                 low: [f64; 2],
+                                 high: [f64; 2],
+                                 frame: bool,
+                                 emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>|
+                     -> Result<()> {
+                        let [pd, rd] = low;
+                        let [ph, rh] = high;
+                        let ps = if facing > 0. {
+                            [at(r, rd), at(p, pd), at(p, ph), at(r, rh)]
+                        } else {
+                            [at(p, pd), at(r, rd), at(r, rh), at(p, ph)]
+                        };
+                        let repeat = if quay { 5.8 } else { 6. };
+                        let from = (start + len * if facing > 0. { v } else { u }) / repeat;
+                        let to = (start + len * if facing > 0. { u } else { v }) / repeat;
+                        let foot = |h: f64| 0.035_f64.max(0.8805 - 0.691 / 2. * h.max(0.) / 2.2);
+                        let uv = if quay {
+                            [
+                                [from, foot(ps[3][2] - ps[0][2])],
+                                [to, foot(ps[2][2] - ps[1][2])],
+                                [to, 0.8805],
+                                [from, 0.8805],
+                            ]
+                        } else {
+                            [
+                                [from, ps[0][2] / 4.5],
+                                [to, ps[1][2] / 4.5],
+                                [to, ps[2][2] / 4.5],
+                                [from, ps[3][2] / 4.5],
+                            ]
+                        };
+                        wall_quad(
+                            mesh,
+                            ps,
+                            normal,
+                            if quay && !frame { color } else { concrete },
+                            uv,
+                            emit,
+                        )
+                    };
+                    if let Some(d) = opening.filter(|d| {
+                        d.rail && d.floor - (p0 + r0) / 2. >= 1.5 && d.floor < (p1 + r1) / 2. - 1.5
+                    }) {
+                        panel(&mut out.faces, [p0, r0], [d.floor; 2], true, emit)?;
+                        p0 = d.floor;
+                        r0 = d.floor;
+                    }
+                    let open = opening.filter(|d| (d.floor - (p0 + r0) / 2.).abs() < 1.5);
+                    if let Some(d) = open {
                         let pd = p0;
                         let rd = r0;
-                        p0 = p1.min(p0.max(floor + 4.4));
-                        r0 = r1.min(r0.max(floor + 4.4));
+                        p0 = p1.min(p0.max(d.floor + d.height));
+                        r0 = r1.min(r0.max(d.floor + d.height));
                         if p0 > pd || r0 > rd {
                             let ps = if facing > 0. {
                                 [at(r, rd), at(p, pd), at(p, p0), at(r, r0)]
@@ -615,17 +731,42 @@ pub(crate) fn walls_with_source(
                                 [at(p, pd), at(r, rd), at(r, r0), at(p, p0)]
                             };
                             quad(&mut out.door_fills, ps, normal, dark, &mut |_| Ok(()))?;
+                            let [wx, wy] = d.direction;
+                            let depth = if (nx * wx + ny * wy) * facing > 0. {
+                                -1.6
+                            } else {
+                                1.6
+                            };
+                            if wx != 0. || wy != 0. {
+                                for (a, b, sign) in
+                                    [(at(p, pd), at(p, p0), 1.), (at(r, rd), at(r, r0), -1.)]
+                                {
+                                    let ux = sign * dx / len;
+                                    let uy = sign * dy / len;
+                                    if door(a[0] - ux * 0.01, a[1] - uy * 0.01, ux, uy).is_some() {
+                                        continue;
+                                    }
+                                    let back =
+                                        |v: [f64; 3]| [v[0] + depth * wx, v[1] + depth * wy, v[2]];
+                                    let h = a[2] / 4.5;
+                                    let top = b[2] / 4.5;
+                                    let w = depth.abs() / 6.;
+                                    wall_quad(
+                                        &mut out.faces,
+                                        [a, back(a), back(b), b],
+                                        [ux, uy, 0.],
+                                        concrete,
+                                        [[0., h], [w, h], [w, top], [0., top]],
+                                        emit,
+                                    )?;
+                                }
+                            }
                         }
                         if p1 - p0 < 0.03 && r1 - r0 < 0.03 {
                             continue;
                         }
                     }
-                    let ps = if facing > 0. {
-                        [at(r, r0), at(p, p0), at(p, p1), at(r, r1)]
-                    } else {
-                        [at(p, p0), at(r, r0), at(r, r1), at(p, p1)]
-                    };
-                    quad(&mut out.faces, ps, normal, color, emit)?;
+                    panel(&mut out.faces, [p0, r0], [p1, r1], false, emit)?;
                 }
             }
         }

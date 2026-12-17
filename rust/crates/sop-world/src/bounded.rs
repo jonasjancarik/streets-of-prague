@@ -1832,6 +1832,7 @@ impl World {
                 &sides,
                 |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s)),
                 bounds,
+                doors.iter().any(|ways|!ways.is_empty()),
                 |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy),
                 &mut source,
             )?;
@@ -2163,18 +2164,20 @@ impl World {
                     .flat_map(crate::roads::by_level)
                     .filter(|span| span.level.is_none_or(|l| l == s.level))
                     .flat_map(|span| crate::roads::clip_line(&span.pts, m.r#box))
+                    .chain(m.walk.iter().filter(|e|e.tunnel&&e.pts.len()>1&&e.level.is_none_or(|v|v==s.level)).map(|e|e.pts.clone()))
+                    .chain(m.station.as_ref().and_then(|s|s.bridge_tracks.as_ref()).or(m.bridge_tracks.as_ref()).into_iter().flatten().filter(|r|r.level<0&&r.level==s.level).map(|r|r.pts.clone()))
                     .collect()
             })
             .collect()
     }
-    fn door_height(&self, ways: &[Vec<Vec<[f64; 2]>>], x: f64, y: f64, ux: f64, uy: f64) -> f64 {
+    fn door_height(&self, ways: &[Vec<Vec<[f64; 2]>>], x: f64, y: f64, ux: f64, uy: f64) -> Option<crate::steps::Door> {
         for (k, (l, s)) in self
             .levels
             .iter()
             .zip(&self.tiles[0].metadata.structures)
             .enumerate()
         {
-            if s.kind != crate::levels::Kind::Tunnel || !s.polys.iter().any(|p| in_polygon(p, x, y))
+            if s.kind != crate::levels::Kind::Tunnel || ways[k].is_empty() || !s.polys.iter().any(|p| in_polygon(p, x, y))
             {
                 continue;
             }
@@ -2203,10 +2206,28 @@ impl World {
                 }
             }
             if best.is_finite() && (ux * direction[0] + uy * direction[1]).abs() < 0.42 {
-                return floor;
+                let mut left=f64::INFINITY;
+                let mut right=f64::INFINITY;
+                for ring in s.polys.iter().flatten(){
+                    for (i,a) in ring.iter().enumerate(){
+                        let b=ring[(i+1)%ring.len()];
+                        let u=(a[0]-x)*uy-(a[1]-y)*ux;
+                        let v=(b[0]-x)*uy-(b[1]-y)*ux;
+                        if (u>0.)==(v>0.){continue;}
+                        let f=u/(u-v);
+                        let d=(a[0]-x+f*(b[0]-a[0]))*ux+(a[1]-y+f*(b[1]-a[1]))*uy;
+                        if d<0.{left=left.min(-d);}else{right=right.min(d);}
+                    }
+                }
+                if left.min(right)<0.12{continue;}
+                let width=(left+right)*(ux*direction[1]-uy*direction[0]).abs();
+                let m=&self.tiles[0].metadata;
+                let rail=m.station.as_ref().and_then(|s|s.bridge_tracks.as_ref()).or(m.bridge_tracks.as_ref()).into_iter().flatten().any(|r|r.level<0&&r.level==s.level);
+                let height=4.4_f64.min(crate::tunnel_interior::clearance(width,0.)-0.12);
+                return Some(crate::steps::Door{floor,direction,rail,height});
             }
         }
-        f64::NAN
+        None
     }
     pub fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {

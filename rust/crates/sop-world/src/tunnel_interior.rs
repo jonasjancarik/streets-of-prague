@@ -116,7 +116,10 @@ struct Slice {
     across: f64,
     inside: f64,
 }
-fn clip(points: &[Slice]) -> Vec<Slice> {
+pub(crate) fn clearance(width: f64, across: f64) -> f64 {
+    (3.3 + width * 0.105).min(4.95) - 0.14 * (2. * across - 1.).powi(2)
+}
+fn clip(points: &[Slice], ground: &impl Fn(f64, f64) -> f64, min_cover: f64) -> Result<Vec<Slice>> {
     let mut out = Vec::new();
     for i in 0..points.len() {
         let a = points[i];
@@ -129,17 +132,27 @@ fn clip(points: &[Slice]) -> Vec<Slice> {
         }
         let t = a.inside / (a.inside - b.inside);
         let lerp = |a, b| a + (b - a) * t;
+        let covered = if a.inside >= 0. { a } else { b };
+        let (x, y, floor) = (lerp(a.x, b.x), lerp(a.y, b.y), lerp(a.floor, b.floor));
+        let cover = ground(x, y) - floor;
+        ensure!(cover.is_finite(), "tunnel cut height");
+        let clearance = covered.ceiling - covered.floor;
         out.push(Slice {
-            x: lerp(a.x, b.x),
-            y: lerp(a.y, b.y),
-            floor: lerp(a.floor, b.floor),
-            ceiling: lerp(a.ceiling, b.ceiling),
+            x,
+            y,
+            floor,
+            ceiling: floor
+                + if cover >= min_cover - 0.001 {
+                    clearance.min(cover - 0.5)
+                } else {
+                    clearance
+                },
             along: lerp(a.along, b.along),
             across: lerp(a.across, b.across),
             inside: 0.,
         });
     }
-    out
+    Ok(out)
 }
 struct Guide<'a, G, F> {
     polys: &'a [Polygon],
@@ -222,10 +235,10 @@ impl<G: Fn(f64, f64) -> f64, F: Fn(f64, f64) -> f64> Guide<'_, G, F> {
             (a.before + along).min(a.after + a.length - along)
         };
         let clearance = if self.axes.is_empty() {
-            (depth - 0.52).clamp(2.65, 5.05)
+            (depth - 0.52).clamp(2.65, 5.05) - 0.14 * (2. * across - 1.).powi(2)
         } else {
-            (3.3 + width * 0.105).min(4.95)
-        } - 0.14 * (2. * across - 1.).powi(2);
+            clearance(width, across)
+        };
         let cover = depth.min((self.ground)(x, y) - h);
         let out = Slice {
             x,
@@ -279,6 +292,20 @@ pub fn interior(
     ground: impl Fn(f64, f64) -> f64,
     floor: impl Fn(f64, f64) -> f64,
 ) -> Result<Shell> {
+    interior_joined(polys, floor_mesh, lines, bounds, ground, floor, &|_, _| {
+        Ok(false)
+    })
+}
+pub(crate) type Shared<'a> = dyn Fn(f64, f64) -> Result<bool> + 'a;
+pub(crate) fn interior_joined(
+    polys: &[Polygon],
+    floor_mesh: &Mesh,
+    lines: &[Vec<[f64; 2]>],
+    bounds: [f64; 4],
+    ground: impl Fn(f64, f64) -> f64,
+    floor: impl Fn(f64, f64) -> f64,
+    shared: &Shared<'_>,
+) -> Result<Shell> {
     interior_inner(
         polys,
         Floor {
@@ -294,6 +321,7 @@ pub fn interior(
         bounds,
         ground,
         floor,
+        shared,
         None,
     )
 }
@@ -301,6 +329,7 @@ pub fn interior(
 /// Observe the actual producer geometry, not an uploaded/recovered World Mesh.
 /// Source tunnelInterior reads ground.finish Float32 floor XY. Keep that authored
 /// intermediate explicitly while the independent floor physics face stays f64.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn interior_with_source(
     polys: &[Polygon],
     geometry: &crate::drape::Geometry,
@@ -308,6 +337,7 @@ pub(crate) fn interior_with_source(
     bounds: [f64; 4],
     ground: impl Fn(f64, f64) -> f64,
     floor: impl Fn(f64, f64) -> f64,
+    shared: &Shared<'_>,
     source: &mut Source<'_>,
 ) -> Result<Shell> {
     ensure!(
@@ -340,12 +370,14 @@ pub(crate) fn interior_with_source(
         bounds,
         checked_ground,
         checked_floor,
+        shared,
         Some(source),
     );
     ensure!(!invalid.get(), "unready declared tunnel source height");
     shell
 }
 
+#[allow(clippy::too_many_arguments)]
 fn interior_inner(
     polys: &[Polygon],
     floor_input: Floor<impl Iterator<Item = [[f64; 2]; 3]>>,
@@ -353,6 +385,7 @@ fn interior_inner(
     bounds: [f64; 4],
     ground: impl Fn(f64, f64) -> f64,
     floor: impl Fn(f64, f64) -> f64,
+    shared: &Shared<'_>,
     mut source: Option<&mut Source<'_>>,
 ) -> Result<Shell> {
     ensure!(
@@ -395,6 +428,7 @@ fn interior_inner(
         "tunnel sections exceed preparation budget"
     );
     let mut work = Work { left: MAX_WORK };
+    let min_cover = if axes.is_empty() { 3.18 } else { 2.9 };
     let guide = Guide {
         polys,
         edges: count,
@@ -410,7 +444,7 @@ fn interior_inner(
             .iter()
             .map(|v| guide.slice(v[0], v[1], &mut work))
             .collect::<Result<Vec<_>>>()?;
-        let cut = clip(&samples);
+        let cut = clip(&samples, &guide.ground, min_cover)?;
         for j in 1..cut.len().saturating_sub(1) {
             work.charge(3)?;
             if let Some(emit) = source.as_deref_mut() {
@@ -454,7 +488,9 @@ fn interior_inner(
                 }
                 let dx = (b[0] - a[0]) / len;
                 let dy = (b[1] - a[1]) / len;
-                if (dx * near.dx + dy * near.dy).abs() < 0.42 {
+                let off = |p: [f64; 2]| (p[0] - near.x) * -near.dy + (p[1] - near.y) * near.dx;
+                let centre = off(a) * off(b) <= 0. || off(a).abs().min(off(b).abs()) < 1.;
+                if (dx * near.dx + dy * near.dy).abs() < 0.42 && centre {
                     continue;
                 }
                 let n = (len / 2.).ceil() as usize;
@@ -469,8 +505,10 @@ fn interior_inner(
                         a[1] + (b[1] - a[1]) * j as f64 / n as f64,
                         &mut work,
                     )?;
-                    let ends = clip(&[first, next]);
-                    if let Some(&l) = ends.first()
+                    let ends = clip(&[first, next], &guide.ground, min_cover)?;
+                    if ends.len() >= 2
+                        && !shared((first.x + next.x) / 2., (first.y + next.y) / 2.)?
+                        && let Some(&l) = ends.first()
                         && let Some(&r) = ends.iter().find(|q| (q.x - l.x).hypot(q.y - l.y) > 0.015)
                     {
                         let corners = [(l, false), (r, false), (r, true), (l, true)];
@@ -545,6 +583,33 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn cut_clearance_tracks_ramp_cover_but_keeps_vertical_exits_open() -> Result<()> {
+        let a = Slice {
+            x: 0.,
+            y: 0.,
+            floor: 0.,
+            ceiling: 4.,
+            along: 0.,
+            across: 0.5,
+            inside: 1.,
+        };
+        let b = Slice {
+            x: 2.,
+            floor: 2.,
+            ceiling: 2.,
+            inside: -1.,
+            ..a
+        };
+        for (ground, expected) in [(4., 3.5), (1., 5.)] {
+            let cut = clip(&[a, b], &|_, _| ground, 2.9)?;
+            assert_eq!(cut.len(), 3);
+            for p in &cut[1..] {
+                assert_eq!((p.x, p.floor, p.ceiling), (1., 1., expected));
+            }
+        }
+        Ok(())
+    }
+    #[test]
     fn producer_floor_observation_preserves_shell_and_refuses_failed_capture() {
         let polys = vec![vec![vec![
             [1000.123, 2000.456],
@@ -568,6 +633,7 @@ mod tests {
             bounds,
             ground,
             floor,
+            &|_, _| Ok(false),
             &mut |part, t| {
                 match part {
                     Part::Roof => roof.push(t),
@@ -599,6 +665,7 @@ mod tests {
                 bounds,
                 ground,
                 floor,
+                &|_, _| Ok(false),
                 &mut |_, _| anyhow::bail!("cancelled actual source owner")
             )
             .err()
@@ -614,6 +681,7 @@ mod tests {
                 bounds,
                 ground,
                 |_, _| f64::NAN,
+                &|_, _| Ok(false),
                 &mut |_, _| Ok(())
             )
             .err()

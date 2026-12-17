@@ -1,6 +1,7 @@
 //! One authored tunnel producer for normal rendering and opt-in f64 capture.
 //! Upper terrain is never deleted or filtered by the camera's bore prism here.
 use super::*;
+mod junction;
 use anyhow::Context;
 use crate::physics_source::{Collector, Kind, Provenance, Role};
 
@@ -20,11 +21,15 @@ impl World {
                 self.level_floor(l, s, x, y)
             };
             let terrain = |x, y| if self.source_ground {self.capture_height(x,y)}else{self.ground(x, y)};
-            let color = [crate::linear(70), crate::linear(72), crate::linear(76)];
+            let junction=junction::Junction::new(self,k,&lines)?;
+            let shared=|x,y|junction.shared(x,y);
+            let tracks=m.station.as_ref().and_then(|s|s.bridge_tracks.as_ref()).or(m.bridge_tracks.as_ref()).into_iter().flatten().filter(|r|r.level==s.level&&r.pts.len()>1);
+            let railway=tracks.clone().next().is_some()&&!lines.iter().any(|e|e.level==k&&e.pts.len()>1);
+            let color = if railway{[153,148,138]}else{[70,72,76]}.map(crate::linear);
             let ways = lines
                 .iter()
                 .filter(|e| e.level == k)
-                .map(|e| e.pts.clone())
+                .map(|e| e.pts.clone()).chain(tracks.map(|r|r.pts.clone()))
                 .collect::<Vec<_>>();
             let (mut floor, mut shell) = if let Some(c) = capture.as_deref_mut() {
                 let mut geometry = crate::drape::Geometry::polygons(&s.polys)?;
@@ -46,6 +51,7 @@ impl World {
                     m.r#box,
                     terrain,
                     height,
+                    &shared,
                     &mut |part, t| {
                         let (kind, provenance) = match part {
                             crate::tunnel_interior::Part::Roof => {
@@ -62,8 +68,8 @@ impl World {
                 (floor, shell)
             } else {
                 let floor = crate::drape::polygons(&s.polys, 2., height, color)?;
-                let shell = crate::tunnel_interior::interior(
-                    &s.polys, &floor, &ways, m.r#box, terrain, height,
+                let shell = crate::tunnel_interior::interior_joined(
+                    &s.polys, &floor, &ways, m.r#box, terrain, height,&shared,
                 )?;
                 (floor, shell)
             };
@@ -72,7 +78,7 @@ impl World {
             if !floor.vertices.is_empty() {
                 floor.materials.push(crate::MaterialRange {
                     vertices: 0..floor.vertices.len(),
-                    family: crate::MaterialFamily::ShelteredAsphalt,
+                    family: if railway{crate::MaterialFamily::TramBallast}else{crate::MaterialFamily::ShelteredAsphalt},
                 });
             }
             for (mesh, family) in [
@@ -98,6 +104,14 @@ impl World {
                     hb,
                     out: [ox, oy],
                 } = side;
+                let pieces=if junction.active(){((a[0]-b[0]).hypot(a[1]-b[1])/0.5).ceil().max(1.) as usize}else{1};
+                ensure!(pieces<=65536,"tunnel shared edge length");
+                let at=|j:usize|{let t=j as f64;let n=pieces as f64;
+                    ([a[0]+(b[0]-a[0])*t/n,a[1]+(b[1]-a[1])*t/n],ha+(hb-ha)*t/n)};
+                for j in 0..pieces{
+                let ((a,ha),(b,hb))=if junction.active(){(at(j),at(j+1))}else{((a,ha),(b,hb))};
+                if shared((a[0]+b[0])/2.,(a[1]+b[1])/2.)?{continue;}
+                ensure!(sides.vertices.len()+6<=physics::RENDER_APPEND_BYTES/std::mem::size_of::<crate::Vertex>(),"tunnel side output limit");
                 let top = |p: [f64; 2], h: f64| h.max((h + 5.5).min(terrain(p[0], p[1]) - 0.5));
                 if let Some(c) = capture.as_deref_mut() {
                     let source = [
@@ -131,6 +145,7 @@ impl World {
                     });
                 }
             }
+            }
             for p in [&mut floor, &mut sides] {
                 if !p.vertices.is_empty() {
                     p.double_sided.push(0..p.vertices.len());
@@ -142,7 +157,7 @@ impl World {
                 // into a second giant raw Mesh. The generators/capture order
                 // above and every material/sidedness word remain unchanged.
                 let ways_bytes=std::mem::size_of_val(&ways)+ways.capacity()*std::mem::size_of::<Vec<[f64;2]>>()+ways.iter().map(|p|p.capacity()*16).sum::<usize>();
-                let inputs=crate::streaming::checked_bytes([lines_bytes,ways_bytes])?;
+                let inputs=crate::streaming::checked_bytes([lines_bytes,ways_bytes,junction.bytes()])?;
                 let components=[floor,sides,shell.roof,shell.walls];
                 let mut siblings=crate::streaming::checked_bytes(components.iter().map(crate::pavement_laying::mesh_bytes))?;
                 ensure!(siblings.checked_add(inputs).is_some_and(|n|n<=physics::RENDER_APPEND_BYTES),"Native tunnel source families exceed existing raw owner budget");

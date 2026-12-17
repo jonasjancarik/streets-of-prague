@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1052 Open intersecting tunnel roads and fit portal walls to the bore (17 Dec 2026)
+
+Sample cover at lining cuts. Keep off-axis notches and through-bore walls, split overlapping gallery sides at half metres and distinguish actual road joins by surveyed endpoints. Include rail guides, rail floors, footpath mouths and raised abutments. Fit jambs and lintels by section and share the geometry with R1. Added ramp and vertical exit regression code.
+
 ## R1051 Lay stone and worn grass borders along surveyed paths (17 Dec 2026)
 
 Trace path rings against lawn and hard surfaces at 1.5 m intervals, omitting tile cuts. Drape both bands on resident ground, measure signed distance to the nearest edge and shade the joints, worn soil and grass transition. Added a reversed-ring and pavement-break regression.
