@@ -220,6 +220,7 @@ fn streamed_detail_matches_ordered_canvas() -> Result<()> {
         &mut cells,
         None,
         &[Barrier {
+            level: None,
             pts: pts.clone(),
             s: None, kind: String::new(),
             h: None,

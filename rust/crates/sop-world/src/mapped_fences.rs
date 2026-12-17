@@ -26,19 +26,15 @@ mod contact;
 pub(crate) mod places;
 pub use contact::HEDGE_FACES;
 /// Preserve section order and exact terrain heights at the panel boundaries.
-pub(crate) fn capture_sections(
+mod profile;
+pub(crate) use profile::Profile;
+pub(crate) fn capture_span(
     collector: &mut crate::physics_source::Collector<'_>, a:[f64;2], b:[f64;2],
-    height:f64, count:usize, kind:Kind, ground:impl Fn([f64;2])->f64,
+    height:f64, kind:Kind, [z,k]:[f64;2],
 )->Result<()> {
     use crate::physics_source::{Kind as Layer,Provenance,Role};
-    ensure!((1..=MAX_SECTIONS).contains(&count),"fence capture span");
-    let mut start=a;
-    let mut z=ground(a);
-    for j in 1..=count {
-        let end=boundary(a,b,j,count);
-        let k=ground(end);
-        let source=[[start[0],start[1],z],[end[0],end[1],k],
-            [end[0],end[1],k+height],[start[0],start[1],z+height]];
+    let source=[[a[0],a[1],z],[b[0],b[1],k],
+            [b[0],b[1],k+height],[a[0],a[1],z+height]];
         let mut emit=|points| -> Result<()> {
             collector.triangle(Layer::Barrier,Provenance::MappedFence,0,Role::Solid,points)?;
             Ok(())
@@ -50,9 +46,7 @@ pub(crate) fn capture_sections(
                 emit(ids.map(|i|source[i]))?;
             }
         }
-        start=end;
-        z=k;
-    }
+
     Ok(())
 }
 mod fallen;
@@ -267,16 +261,16 @@ pub fn prepare(
         .checked_sub(owner)
         .context("mapped fence remaining packet")?;
     let bytes = phase.min(retained);
-    let mut height = |x, y| {
-        let h = world.mapped_fence_height(x, y);
-        ensure!(h.is_finite(), "mapped fence actual Source ground");
-        Ok(h)
-    };
+    let scratch=rows.iter().map(|r|match r.kind.as_str(){
+        "hedge"=>r.pts.len()*16,
+        "guard_rail"=>(MAX_SECTIONS+1)*24,
+        _=>0,
+    }).max().unwrap_or_default();
     let g = geometry::build(
         rows,
-        &mut height,
+        world,
         geometry::Limits {
-            bytes,
+            bytes:bytes.checked_sub(scratch).context("fence survey scratch")?,
             vertices: MAX_VERTICES,
             sections: MAX_SECTIONS,
             work: WORK,

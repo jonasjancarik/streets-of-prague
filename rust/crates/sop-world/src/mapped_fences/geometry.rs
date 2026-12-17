@@ -261,7 +261,7 @@ struct HPoint {
 }
 pub(super) fn build(
     rows: &[Row],
-    height: &mut dyn FnMut(f64, f64) -> Result<f64>,
+    world:&crate::bounded::World,
     limit: Limits,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Geometry> {
@@ -305,7 +305,10 @@ pub(super) fn build(
         };
         ensure!(picked.is_finite(), "mapped fence look");
         let mut along = 0.;
-        for (i, pair) in row.pts.windows(2).enumerate() {
+        let profile=super::Profile::new(world,row)?;
+        let mut cursor=0;
+        let height=&mut |x,y|Ok(profile.height(world,[x,y]));
+        for (i, pair) in profile.points.windows(2).enumerate() {
             out.tick(1, cancel)?;
             let a = pair[0];
             let b = pair[1];
@@ -320,13 +323,15 @@ pub(super) fn build(
                 n <= limit.sections.saturating_sub(out.stats.sections),
                 "mapped fence sections limit"
             );
-            let start = mitre(&row.pts, i, dir);
-            let end = mitre(&row.pts, i + 1, dir);
+            let start = mitre(&profile.points, i, dir);
+            let end = mitre(&profile.points, i + 1, dir);
             for s in 0..n {
                 let a = super::boundary(pair[0], pair[1], s, n);
                 let b = super::boundary(pair[0], pair[1], s + 1, n);
-                let za = out.height(a, height, cancel)?;
-                let zb = out.height(b, height, cancel)?;
+                out.tick(2,cancel)?;
+                out.stats.height_queries+=2;
+                let Some([za,zb])=profile.span(world,a,b,&mut cursor) else{continue};
+                ensure!(za.is_finite()&&zb.is_finite(),"mapped fence Source survey height");
                 out.section(kind, a, b, za, zb, h)?;
                 if matches!(kind, Kind::Railing | Kind::Chain) {
                     railings::build(

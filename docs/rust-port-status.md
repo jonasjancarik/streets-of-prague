@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1024 Share surveyed barrier heights between the mesh and physical capture (17 Dec 2026)
+
+One line profile drives panel geometry, Rapier triangles, the grid and standing section ordinals. It samples authored levels, checks the top of retaining walls, follows nearby support from each end of a guard rail and shifts hedge incursions only where Source street polygons and verge rise agree. Unsupported spans follow Source exclusion before any geometry or body is built. Strict native and Wasm checks and native/world/physics test compilation passed. Recovered underpass upper surfaces and permanent stair landing rails depend on remaining terrain work. Revalidate contact, breakage and prior fence evidence.
+
 ## R1023 Grow exposed tree roots and soil against live street terrain (17 Dec 2026)
 
 High wood detail now takes the nearest eligible broadleaf trunks in Source order and samples live turf, paving and terrain in bounded slices. Ground interruptions bury the ends. Separate opaque roots and translucent soil share the standing bark and light bindings. Pending data retries preserve the generator state. Camera retargets, source changes and device recovery invalidate old geometry. Strict native and Wasm checks and native/world/render test compilation passed. Verify occlusion, slopes, alpha ordering and quality transitions on device.

@@ -60,6 +60,8 @@ pub struct Structure {
 #[derive(Debug, Deserialize)]
 pub struct Barrier {
     #[serde(default)]
+    pub level:Option<i32>,
+    #[serde(default)]
     pub s: Option<f64>,
     pub pts: Vec<[f64; 2]>,
     #[serde(default)]
@@ -925,22 +927,53 @@ impl World {
                 if stroke_walls && i < tile.metadata.walls.len() {
                     continue;
                 }
+                if surfaces.section_fences && i>=tile.metadata.walls.len(){
+                    let profile=crate::mapped_fences::Profile::new(&world,barrier)?;
+                    let kind=crate::mapped_fences::Kind::from_source(&barrier.kind);
+                    let mut cursor=0;
+                    for pair in profile.points.windows(2){
+                        let [a,b]=[pair[0],pair[1]];
+                        let len=crate::source_math::hypot2(b[0]-a[0],b[1]-a[1]);
+                        let n=kind.sections_for_length(len);
+                        ensure!(n<=crate::mapped_fences::MAX_SECTIONS,"survey fence panel budget");
+                        for j in 0..n {
+                            let p=crate::mapped_fences::boundary(a,b,j,n);
+                            let q=crate::mapped_fences::boundary(a,b,j+1,n);
+                            let Some([z,k])=profile.span(&world,p,q,&mut cursor) else{continue};
+                            ensure!(z.is_finite()&&k.is_finite(),"survey fence heights");
+                            let steps=(len/n as f64/0.2).ceil().max(1.) as usize;
+                            for step in 0..=steps {
+                                let [x,y]=crate::mapped_fences::boundary(p,q,step,steps);
+                                if let Some(cell)=world.base_index(x,y) {
+                                    if world.cells[cell]==0{world.fence_only[cell/64]|=1<<(cell%64);}
+                                    world.cells[cell]=1;
+                                }
+                            }
+                            if let Some(c)=capture.as_deref_mut(){
+                                crate::mapped_fences::capture_span(c,p,q,h,kind,[z,k])?;
+                            }
+                            let ps=[point(p,z),point(q,k),point(q,k+h),point(p,z+h)];
+                            for indices in [[0,1,2],[0,2,3],[2,1,0],[3,2,0]]{
+                                barriers.triangle(indices.map(|i|ps[i]),[0.23,0.24,0.21]);
+                            }
+                        }
+                    }
+                    if barriers.vertices.len()>first_panel{
+                        barriers.render_roles.push(crate::render_roles::Range{vertices:first_panel..barriers.vertices.len(),role:crate::render_roles::Role::MappedFence});
+                    }
+                    continue;
+                }
                 for pair in barrier.pts.windows(2) {
                     let a = pair[0];
                     let b = pair[1];
                     let len = crate::source_math::hypot2(b[0] - a[0], b[1] - a[1]);
-                    let sections=if surfaces.section_fences && i>=tile.metadata.walls.len(){
-                        crate::mapped_fences::Kind::from_source(&barrier.kind).sections_for_length(len)
-                    }else{0};
                     let steps = (len / 0.2).ceil().max(1.) as usize;
                     for n in 0..=steps {
                         let t = n as f64 / steps as f64;
                         let x = a[0] + (b[0] - a[0]) * t;
                         let y = a[1] + (b[1] - a[1]) * t;
                         if let Some(cell) = world.base_index(x,y) {
-                            if sections>0 && world.cells[cell]==0{
-                                world.fence_only[cell/64]|=1<<(cell%64);
-                            }else if sections==0 && !world.fence_only.is_empty(){
+                            if !world.fence_only.is_empty(){
                                 world.fence_only[cell/64]&=!(1<<(cell%64));
                             }
                             world.cells[cell] = 1;
@@ -958,9 +991,7 @@ impl World {
                     };
                     let z = at(a);
                     let k = at(b);
-                    if let Some(c) = capture.as_deref_mut() && sections>0 {
-                        crate::mapped_fences::capture_sections(c,a,b,h,sections,crate::mapped_fences::Kind::from_source(&barrier.kind),at)?;
-                    }else if let Some(c) = capture.as_deref_mut() {
+                    if let Some(c) = capture.as_deref_mut() {
                         let source = [
                             [a[0], a[1], z],
                             [b[0], b[1], k],

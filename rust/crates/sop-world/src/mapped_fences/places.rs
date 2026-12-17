@@ -302,6 +302,7 @@ pub(crate) fn crossings(
     );
     for rail in rails {
         rows.push(Barrier {
+            level: None,
             pts: Vec::from(rail.pts),
             kind: "railing".into(),
             look: Some(rail.look),
@@ -414,6 +415,7 @@ mod tests {
     #[test]
     fn joins_old_survey_and_propagates_only_across_eligible_gaps() -> Result<()> {
         let line = |x, y| Barrier {
+            level: None,
             kind: "fence".into(),
             pts: vec![[x, 0.], [y, 0.]],
             h: Some(1.),
