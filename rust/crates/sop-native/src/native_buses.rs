@@ -73,6 +73,10 @@ pub struct State {
     pilot: Option<pilot::Dispatch>,
     records: Vec<Record>,
     pending: Option<Pending>,
+    // While an indexed lane loads, retain its paid ordered sampler and
+    // remaining Source attempts. No route redraw on a cold wall.
+    #[cfg(not(target_arch="wasm32"))]
+    lane_retry: Option<(Starts,Origin,u8)>,
     pub initial_left: usize,
     rows: Vec<Instance>,
     nearby: NearbyTiles,
@@ -81,6 +85,18 @@ pub struct State {
     _rows: Option<sop_world::streaming::TemporaryCpu>,
     _memory: GraphMemory,
 }
+#[cfg(not(target_arch="wasm32"))]
+fn lane_admitted(assets:&Prepared,world:&impl Ground,line:&sop_core::buses::Line,[x,y]:[f64;2])->bool{
+    let spec=&assets.models.metadata.bodies[usize::from(line.small())].spec;
+    let r=(spec.length/2.+spec.width/2.+2.5).max(8.);
+    // The projected lane may belong to a different cell than the route
+    // sample. Only a known solid cell or absent survey is a refusal here.
+    // Unknown indexed support keeps the ordinary retained constructor.
+    if world.placement_cell(x,y)==Some(255){return false}
+    [8.,r].into_iter().all(|radius|[-radius,0.,radius].into_iter()
+        .all(|dx|[-radius,0.,radius].into_iter().all(|dy|!world.outside_coverage(x+dx,y+dy))))
+}
+
 impl State {
     #[cfg(target_arch="wasm32")]
     pub(crate) fn picture_cache_cpu_bytes(&self)->usize{self._rows.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)}
@@ -139,6 +155,8 @@ impl State {
             pilot,
             records: Vec::with_capacity(1024),
             pending: None,
+            #[cfg(not(target_arch="wasm32"))]
+            lane_retry: None,
             initial_left: 3,
             rows: Vec::with_capacity(sop_render::bus_service::MAX_INSTANCES),
             nearby: NearbyTiles::new(128)?,
@@ -276,7 +294,7 @@ impl State {
             if self.pending.is_none() {
                 if !self.can_select(renderer) { return Ok(false); }
                 let mut avoid = |x, y| sop_core::buses::life_spot(world, at, [x, y], 25.);
-                if !self.select_random(traffic.core_traffic(), &nav.drive, edges, random, &mut avoid, Origin::Initial)? {
+                if !self.select_random(traffic.core_traffic(), &nav.drive, edges, random, world, &mut avoid, Origin::Initial)? {
                     self.initial_left -= 1;
                     continue;
                 }
@@ -289,17 +307,21 @@ impl State {
             self.missing.clear();
             self.metadata_tiles.clear();
             if self.publish_pending(traffic, nav, coverage, world, renderer, random)?.is_none() {
+                // A newly resident solid lane has no more IO to wake startup.
+                if self.pending.is_none() { continue; }
                 return Ok(false);
             }
         }
         Ok(true)
     }
+    #[allow(clippy::too_many_arguments,reason="Physical lane support and the Source route predicate have distinct inputs")]
     pub fn select_random(
         &mut self,
         t: &sop_core::traffic::Traffic,
         g: &DriveGraph,
         edges: &[Arc<DriveEdge>],
         random: &mut dyn FnMut() -> f64,
+        #[cfg(not(target_arch="wasm32"))] world: &impl Ground,
         avoid: &mut dyn FnMut(f64, f64) -> bool,
         origin: Origin,
     ) -> Result<bool> {
@@ -310,6 +332,15 @@ impl State {
         let lines = &self.assets.service.lines;
         #[cfg(not(target_arch="wasm32"))]
         let lines = self.pilot.as_ref().map_or(lines, |p| &p.ambient);
+        #[cfg(not(target_arch="wasm32"))]
+        let (starts,mut remaining)=match self.lane_retry.take(){
+            Some((starts,prior,left))=>{
+                ensure!(prior==origin,"bus lane search changed origin");
+                (starts,left)
+            }
+            None=>(Starts::prepare(g,lines,edges)?,12),
+        };
+        #[cfg(target_arch="wasm32")]
         let starts = Starts::prepare(g, lines, edges)?;
         let mut ok = |x, y| {
             avoid(x, y)
@@ -328,12 +359,23 @@ impl State {
                     && (r.along - along).abs() < 400.
             })
         };
-        if let Some(start) = starts.random(g, random, &mut ok, &mut running)? {
+        #[cfg(not(target_arch="wasm32"))]
+        let start=starts.random_admitted(g,random,&mut ok,&mut running,&mut remaining,&mut |line,p|lane_admitted(&self.assets,world,line,p))?;
+        #[cfg(target_arch="wasm32")]
+        let start=starts.random(g,random,&mut ok,&mut running)?;
+        if let Some(start) = start {
+            #[cfg(not(target_arch="wasm32"))]
+            let point=start.edge.path().at(start.station);
             self.selected(start, origin)?;
+            #[cfg(not(target_arch="wasm32"))]
+            if world.placement_cell(point.x,point.y).is_none(){
+                self.lane_retry=Some((starts,origin,remaining));
+            }
             return Ok(true);
         }
         Ok(false)
     }
+    #[allow(clippy::too_many_arguments,reason="Waiting calls validate the snapped lane as well as the timetable location")]
     pub fn select_at(
         &mut self,
         t: &sop_core::traffic::Traffic,
@@ -341,6 +383,7 @@ impl State {
         line: usize,
         along: f64,
         edges: &[Arc<DriveEdge>],
+        #[cfg(not(target_arch="wasm32"))] world: &impl Ground,
         avoid: &mut dyn FnMut(f64, f64) -> bool,
     ) -> Result<bool> {
         let source = self
@@ -362,7 +405,11 @@ impl State {
                     .iter()
                     .any(|a| (a.vehicle().car.x - x).hypot(a.vehicle().car.y - y) < 20.)
         };
-        if let Some(start) = starts.at(g, source, along, f64::INFINITY, &mut ok)? {
+        #[cfg(not(target_arch="wasm32"))]
+        let start=starts.at_admitted(g,source,along,f64::INFINITY,&mut ok,&mut |line,p|lane_admitted(&self.assets,world,line,p))?;
+        #[cfg(target_arch="wasm32")]
+        let start=starts.at(g,source,along,f64::INFINITY,&mut ok)?;
+        if let Some(start) = start {
             self.selected(start, Origin::Waiting)?;
             Ok(true)
         } else {
@@ -400,12 +447,26 @@ impl State {
             pilot.cancel_pending();
         }
         self.pending = None;
+        #[cfg(not(target_arch="wasm32"))]
+        {self.lane_retry=None;}
         self.board.clear_arrival();
         self.hold = None;
     }
     pub fn reap(&mut self, t: &NativeTraffic, m: &NativeMotion, owned:Option<CityActorId>) {
         self.records
             .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some() || owned==Some(r.id));
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn resolve_projected_lane(&mut self,world:&impl Ground){
+        if self.lane_retry.is_none(){return}
+        let Some([x,y])=self.spawn_point()else{return};
+        match world.placement_cell(x,y){
+            // No bus has been constructed yet. Release only this pending
+            // caption and continue the original twelve-attempt cursor.
+            Some(255)=>{self.pending=None;self.hold=None;}
+            Some(_)=>self.lane_retry=None,
+            None=>{}
+        }
     }
     pub fn pending_region(&self)->Option<[[f64;2];2]>{
         let p=self.pending.as_ref()?;let at=p.start.edge.path().at(p.start.station);
@@ -586,6 +647,8 @@ impl State {
         {
             return Ok(None);
         }
+        #[cfg(not(target_arch="wasm32"))]
+        self.resolve_projected_lane(world);
         if !self.constructor_ready_core_native(t, nav, coverage, world, r)? {
             return Ok(None);
         }
@@ -664,6 +727,8 @@ impl State {
         avoid: &mut dyn FnMut(f64, f64) -> bool,
         protected: usize,
     ) -> Result<BusRefill> {
+        #[cfg(not(target_arch="wasm32"))]
+        if self.pending_origin()==Some(Origin::Refill){self.resolve_projected_lane(world);}
         if let Some(p) = &self.pending {
             if p.origin != Origin::Refill {
                 return Ok(BusRefill::Pending);
@@ -683,7 +748,7 @@ impl State {
             // materializes the same validated order only for a fresh draw.
             #[cfg(not(target_arch="wasm32"))]
             let edges = &nav.traffic_edges(coverage, at, &mut self.nearby)?;
-            if !self.select_random(t, &nav.drive, edges, random, avoid, Origin::Refill)? {
+            if !self.select_random(t, &nav.drive, edges, random, #[cfg(not(target_arch="wasm32"))] world, avoid, Origin::Refill)? {
                 return Ok(BusRefill::Complete(None));
             }
         }

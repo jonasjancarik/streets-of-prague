@@ -66,6 +66,24 @@ fn initial_bus_attempts_match_source_traffic_before_ordinary_cars() {
         traffic.prepare_buses(&graph).unwrap();
         let mut rng = sop_core::random::SessionRandom::default();
         for _ in 0..skip { rng.draw(); }
+        // Compare a permanently obstructed lane with the identical decision
+        // made after its support arrived. Both exhaust just twelve attempts.
+        let mut immediate=rng;
+        let mut held=rng;
+        let mut left=12;
+        let mut total=12;
+        let mut lanes=Vec::new();
+        assert!(starts.random_admitted(&graph,&mut ||immediate.draw(),&mut |_,_|true,
+            &mut |_,_|false,&mut total,&mut |_,p|{lanes.push(p);false}).unwrap().is_none());
+        let mut resumed=Vec::new();
+        while let Some(p)=starts.random_admitted(&graph,&mut ||held.draw(),&mut |_,_|true,
+            &mut |_,_|false,&mut left,&mut |_,_|true).unwrap(){
+            let at=p.edge.path().at(p.station);
+            resumed.push([at.x,at.y]);
+        }
+        assert!(!lanes.is_empty());
+        assert_eq!(lanes,resumed);
+        assert_eq!((total,left,immediate.draws()),(0,0,held.draws()));
         for (want, draws) in expected.into_iter().zip(cursor) {
             let start = starts.random(&graph, &mut || rng.draw(), &mut |x,y| {
                 let d = (x-point[0]).hypot(y-point[1]);

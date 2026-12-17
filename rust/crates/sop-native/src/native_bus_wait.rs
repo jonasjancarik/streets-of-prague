@@ -88,6 +88,7 @@ impl State {
                 call.line,
                 along,
                 &edges,
+                world,
                 &mut |x, y| search.clear(world, x, y),
             )? {
                 break;

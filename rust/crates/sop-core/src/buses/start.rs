@@ -165,6 +165,19 @@ impl Starts {
         max: f64,
         ok: &mut impl FnMut(f64, f64) -> bool,
     ) -> Result<Option<Start>, NetworkError> {
+        self.at_admitted(g,line,along,max,ok,&mut |_,_|true)
+    }
+    /// Run the host's physical admission on the projected lane, separate
+    /// from Source's visibility and spacing tests at the route position.
+    pub fn at_admitted(
+        &self,
+        g: &DriveGraph,
+        line: Arc<Line>,
+        along: f64,
+        max: f64,
+        ok: &mut impl FnMut(f64, f64) -> bool,
+        admit: &mut impl FnMut(&Line,[f64;2])->bool,
+    ) -> Result<Option<Start>, NetworkError> {
         if !g.owns_identity(&self.owner)
             || !line.budget.same_owner(g.budget())
             || !along.is_finite()
@@ -180,7 +193,7 @@ impl Starts {
                 && let Some((edge, station)) = self.lane_at(p)
             {
                 let lane = edge.path().at(station);
-                if ok(lane.x, lane.y) {
+                if ok(lane.x, lane.y) && admit(&line,[lane.x,lane.y]) {
                     return Ok(Some(Start {
                         line,
                         edge,
@@ -200,13 +213,28 @@ impl Starts {
         ok: &mut impl FnMut(f64, f64) -> bool,
         running: &mut impl FnMut(&Line, f64) -> bool,
     ) -> Result<Option<Start>, NetworkError> {
+        self.random_admitted(g,random,ok,running,&mut 12,&mut |_,_|true)
+    }
+    /// Run the host's physical admission on the projected lane, separate
+    /// from Source's visibility and spacing tests at the route position.
+    pub fn random_admitted(
+        &self,
+        g: &DriveGraph,
+        random: &mut dyn FnMut() -> f64,
+        ok: &mut impl FnMut(f64, f64) -> bool,
+        running: &mut impl FnMut(&Line, f64) -> bool,
+        remaining: &mut u8,
+        admit: &mut impl FnMut(&Line,[f64;2])->bool,
+    ) -> Result<Option<Start>, NetworkError> {
         if !g.owns_identity(&self.owner) {
             return Err(NetworkError::Invalid("busStart actual graph"));
         }
         if self.groups.is_empty() {
             return Ok(None);
         }
-        for _ in 0..12 {
+        if *remaining>12 {return Err(NetworkError::Invalid("busStart attempt budget"))}
+        while *remaining>0 {
+            *remaining-=1;
             let group = &self.groups[(sample(random)? * self.groups.len() as f64).floor() as usize];
             let mut pick = sample(random)? * group.total;
             // Repeat Source's ordered subtraction, including the first-span
@@ -232,6 +260,8 @@ impl Starts {
                 continue;
             }
             if let Some((edge, station)) = self.lane_at(p) {
+                let lane=edge.path().at(station);
+                if !admit(line,[lane.x,lane.y]){continue}
                 return Ok(Some(Start {
                     line: line.clone(),
                     edge,

@@ -202,7 +202,8 @@ impl State {
                         })
                 };
                 if let Some(start) =
-                    starts.at(&nav.drive, source, request.along, request.max, &mut clear)?
+                    starts.at_admitted(&nav.drive, source, request.along, request.max, &mut clear,
+                        &mut |line,p|lane_admitted(&self.assets,world,line,p))?
                 {
                     if !self.can_select(renderer) {
                         self.hold = Some("scheduled_caption_capacity");

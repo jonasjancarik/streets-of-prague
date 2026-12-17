@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R936 Check actual projected street support before bus admission (17 Dec 2026)
+
+Initial, refill, waiting and scheduled buses check the projected lane and actual model footprint before publication. A cold random proposal retains its sampler and remaining attempts. A newly confirmed solid lane releases the pending caption and resumes the same search immediately during startup. This physical adaptation rejects permanently unsupported births without moving a published bus. Strict native and WebAssembly checks and native/core test compilation passed. Cold startup, waiting and live refill still need integrated verification.
+
 ## R935 Retain app taxi searches until the sampled street is known (17 Dec 2026)
 
 Initial and refill Traffic reject permanent holes in the required eight-metre footprint inside the original forty-attempt selection. The app taxi path now uses the same opaque spawn cursor and retains its exact graph sampler, camera, station and kerb during support waits. An unloaded street is no longer counted as clear. Published vehicles and their contact authority are unchanged. Strict native and wasm passed. Native and world tests typechecked, including the cold corner regression. Recheck offscreen orders, RNG prefixes, cancelled calls and streamed edges. The outstanding Radlická progress failure remains independent.
