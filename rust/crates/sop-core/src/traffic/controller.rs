@@ -3,6 +3,7 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 #[path="controller/external_motion.rs"]
 mod external_motion;
+pub(super) mod narrow;
 pub use external_motion::MotionIntent;
 
 // Fresh route-driven heavy vehicles are published before their first update.
@@ -39,6 +40,7 @@ impl CarKey {
 pub enum CarMode {
     Traffic,
     Other,
+    Loose,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,6 +170,7 @@ enum PassKey {
 }
 #[derive(Debug, Default)]
 pub(super) struct AgentController {
+    turns:narrow::State,
     pub(super) taxi: Option<super::taxi::Order>,
     sides: HashMap<PassKey, bool>,
     heard: Option<f64>,
@@ -222,6 +225,7 @@ impl AgentController{
 }
 #[derive(Debug)]
 pub(super) struct Scratch {
+    tick:u64, run_obstacles:ObstacleBuffer,run_credit:Option<OwnedAllocation>,
     limits: ControllerLimits,
     obstacles: ObstacleBuffer,
     lane: Vec<f64>,
@@ -264,6 +268,7 @@ impl Scratch {
         if bytes.checked_add(limits.lane_pieces.checked_mul(LANE_PIECE_GROWTH_BYTES).ok_or(NetworkError::Limit("traffic lane bytes"))?).is_none_or(|n|n>limits.bytes){return Err(NetworkError::Limit("traffic controller bytes"));}
         let allocation = g.budget().reserve_owned(0, bytes)?;
         Ok(Self {
+            tick:0,run_obstacles:ObstacleBuffer{values:Vec::new(),cap:limits.obstacles},run_credit:None,
             limits,
             obstacles: ObstacleBuffer {
                 values: Vec::new(),
@@ -410,6 +415,7 @@ impl Traffic {
                 return Err(NetworkError::Limit("traffic frame inputs"));
             }
             work.events.clear();
+            work.tick=work.tick.checked_add(1).ok_or(NetworkError::Limit("traffic tick"))?;
             work.index.clear();
             work.out.clear();
             work.external.clear();
@@ -417,6 +423,7 @@ impl Traffic {
             work.migrated.clear();
             for (i, a) in self.agents.iter_mut().enumerate() {
                 let allowed = can_advance(a);
+                a.controller.turns.begin(&a.route,a.vehicle.car.dimensions().length,allowed);
                 let migrated=external(a);
                 if migrated != a.vehicle.car.external_motion.is_some(){return Err(NetworkError::Invalid("traffic external mover ownership"));}
                 work.migrated.push(migrated);
@@ -565,6 +572,10 @@ fn merge_progress(route: &Route) -> [Option<(&str, f64, f64)>; 2] {
 }
 fn merge_distance(a: &Agent, other: &Agent, other_index: usize, index: usize) -> f64 {
     if current_id(a).is_some() && current_id(a) == current_id(other) {
+        if !other.vehicle.car.working && (a.controller.turns.passing || other.controller.turns.passing){
+            let centre=|b:&Agent| b.route.station()+external_motion::heavy_reference(&b.vehicle.car).map_or(0.,|h|h.centre_offset);
+            return centre(other)-centre(a);
+        }
         return 0.;
     }
     let here = merge_progress(&a.route);
@@ -768,10 +779,15 @@ fn step(
     } else {
         f64::NEG_INFINITY
     };
-    let left = 3.2_f64.min(edge.map_or(3.2, |e| e.lane_offset() + e.raw().width / 2. - width / 2.));
-    let right = 3.2_f64.min(edge.map_or(0.5, |e| {
-        (e.raw().width / 2. - e.lane_offset() - width / 2.).max(0.)
-    }));
+    let cw=edge.map_or(0.,|e|e.stretch_at(a.route.station()).width);
+    let rel=edge.map_or(0.,|e|e.relative_at(a.route.station()));
+    let room_l=edge.map_or(3.2,|_|rel+cw/2.-width/2.);
+    let room_r=edge.map_or(0.5,|_|cw/2.-rel-width/2.);
+    let kerbs=edge.and_then(|e|e.raw().source_lane.as_ref()).and_then(|l|l.kerbs);
+    let left=3.2_f64.min(kerbs.map_or(room_l,|k|rel+k[1]-width/2.));
+    let right=3.2_f64.min(kerbs.map_or(room_r,|k|k[0]-rel-width/2.).max(0.));
+    let nominal=if room_r>=0.{0.}else if room_l+room_r>=0.{room_r}else{(room_r-room_l)/2.};
+    let mut meet_slow=false;
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
     let (mut lo, mut hi, mut still_gap, mut still) = (
@@ -1003,6 +1019,11 @@ fn step(
         {
             oncoming = true;
         }
+        if let Some(o)=oc && o.mode==CarMode::Traffic && (o.h-c.h).cos() < -0.5 {
+            if ahead<25. && side.abs()<4. && let Some(e)=edge && let Some(b)=other.agent(o.key)
+                && narrow::slow(e,a.route.station(),width,b.vehicle.car.dimensions().width){meet_slow=true;}
+            if a.controller.turns.claimed() && ov<0.3 && side.abs()>0.8{continue;}
+        }
         if work.out.contains(&key)
             && oc.is_some_and(|o| o.mode == CarMode::Traffic && (o.h - c.h).cos() < -0.5)
             && side.abs() > width / 2. + o.r
@@ -1065,8 +1086,8 @@ fn step(
         }
     }
     a.controller.sides.retain(|k, _| work.seen.contains(k));
-    let mut want = clamp(0., lo, hi);
-    let room = lo <= hi && want >= -left && want <= right;
+    let mut want = clamp(nominal, lo, hi);
+    let room = lo <= hi && want >= (-left).min(nominal) && want <= right.max(nominal);
     if !room || a.kerb.is_some() || (want < a.off - 0.05 && a.off > -0.3 && oncoming) {
         want = if a.kerb.is_some(){0.}else{a.off};
     }
@@ -1142,11 +1163,11 @@ fn step(
         if room && a.kerb.is_none() {
             want = clamp(if to_left { -left } else { right }, lo, hi);
         }
-        let by = edge.map_or(f64::INFINITY, |e| {
+        let by = edge.map_or(f64::INFINITY, |_| {
             if to_left {
-                e.raw().width / 2. - e.lane_offset() - want - width / 2.
+                cw / 2. - rel - want - width / 2.
             } else {
-                e.raw().width / 2. + e.lane_offset() + want - width / 2.
+                cw / 2. + rel + want - width / 2.
             }
         });
         if room && a.kerb.is_none() && by > 2.8 {
@@ -1206,7 +1227,7 @@ fn step(
         SignalProvider::Query(query) => Some(query(&a.route, length / 2., a.speed)?),
         SignalProvider::Driver(query) => Some(query(&a.route, length / 2., a.speed, app)?),
     };
-    let held = match light {
+    let mut held = match light {
         None => false,
         Some(light) => {
             if light.distance.is_nan() || light.distance == f64::NEG_INFINITY {
@@ -1218,6 +1239,11 @@ fn step(
             light.held
         }
     };
+    a.controller.turns.signal=held;
+    if let Some(max)=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?{
+        held=true;target=target.min(max);
+    }
+    if meet_slow {target=target.min(3.25);}
     if let Some(order) = &a.controller.taxi {
         target = target.min((6. * (order.stop.left(&a.route) - 0.3).max(0.)).sqrt());
     }
@@ -1236,13 +1262,14 @@ fn step(
         a.ignore = 1.5;
         a.stuck = 0.;
     }
-    a.jam = if target < 0.3 && blocker.is_some() && !held {
+    a.jam = if target < 0.3 && ((blocker.is_some() && !held)||(a.controller.turns.waiting()&&a.speed<0.3)) {
         a.jam + dt
     } else {
         0.
     };
     a.ignore = (a.ignore - dt).max(0.);
     let front = blocker.and_then(|o| o.car_key).and_then(|k| other.agent(k));
+    a.controller.turns.behind=front.map(|f|CarKey(f.vehicle.id().encoded()));
     let first = blocker.is_some_and(|o| o.kind == ObstacleKind::Player);
     if target < 0.3
         && a.speed < 0.3
@@ -1397,6 +1424,7 @@ fn step(
     let v = a.off_v.unwrap_or(0.) + clamp(wish - a.off_v.unwrap_or(0.), -2.5 * dt, 2.5 * dt);
     a.off_v = Some(v);
     a.off += v * dt;
+    if (a.off-nominal).abs()<0.1{a.controller.turns.passing=false;}else if room && (lo>nominal || hi<nominal){a.controller.turns.passing=true;}
     if a.off != 0. {
         x += p.ang.sin() * a.off;
         y -= p.ang.cos() * a.off;

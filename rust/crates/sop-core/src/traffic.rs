@@ -273,6 +273,7 @@ impl SpawnCursor {
 pub enum SpawnProgress {Ready(SpawnCandidate),Waiting(Point),Empty}
 #[derive(Debug)]
 pub struct SpawnCandidate {
+    route: Box<Route>,
     edge: Arc<DriveEdge>,
     station: f64,
     kind: &'static str,
@@ -786,6 +787,20 @@ impl Traffic {
             }) {
                 continue;
             }
+            if edge.meets() && station<edge.path().length(){continue;}
+            let route=if lorry {
+                lorry::new_route(g,edge.clone(),station,r)?
+            } else {
+                Route::new(g,edge.clone(),station,&mut RouteChoice{random:r,pick:None},
+                    RouteOptions{main:bus,lean:ordinary},SearchLimits::default())?
+            };
+            let length=match kind {
+                "bike"=>crate::two_wheel::profile(crate::two_wheel::Kind::Bike).spec().length,
+                "moto"=>crate::two_wheel::profile(crate::two_wheel::Kind::Moto).spec().length,
+                _=>crate::vehicle::saved_body_dimensions(kind).ok_or(NetworkError::Invalid("spawn dimensions"))?[0],
+            };
+            let speed=edge.speed()*0.6;
+            if controller::narrow::ahead(&route,length).first().is_some_and(|p|p.at-length/2.-1.<speed*speed/6.+4.){continue;}
             let box_on = ordinary
                 && !lorry
                 && if kind == "bike" {
@@ -798,9 +813,10 @@ impl Traffic {
             } else {
                 None
             };
-            let allocation = g.budget().reserve_owned(0, 512)?;
+            let allocation = g.budget().reserve_owned(0, 512+size_of::<Route>())?;
             cursor.finished = true;
             return Ok(SpawnProgress::Ready(SpawnCandidate {
+                route:Box::new(route),
                 edge,
                 station,
                 kind,
@@ -974,16 +990,7 @@ impl Traffic {
         }
         let mut support = Support::default();
         support.hint = Some(road_hint(&candidate.edge, candidate.station));
-        let mut choice = RouteChoice {
-            random: r,
-            pick: None,
-        };
-        let route = if matches!(candidate.kind, "truck" | "artic") {
-            lorry::new_route(g, candidate.edge.clone(), candidate.station, choice.random)?
-        } else {
-            Route::new(g, candidate.edge.clone(), candidate.station, &mut choice,
-                RouteOptions { main: false, lean: candidate.ordinary }, SearchLimits::default())?
-        };
+        let route=*candidate.route;
         // A junction can trim more than the four metres left by the spawn
         // sampler. The selected station then already lies on the connector.
         // Publish its real route point before any snapshot or first velocity

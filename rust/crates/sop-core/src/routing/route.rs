@@ -257,33 +257,53 @@ impl Route {
             if !g.owns_edge(&f) {
                 return Err(NetworkError::Invalid("foreign route plan edge"));
             }
-            let trim = junction_trim(&e, &f, self.options.main);
-            let last = self.legs.back().unwrap();
-            let to = last.s0.max(e.path().length() - trim);
-            let a = e.path().at(to);
-            let b = f.path().at(trim);
-            let turn = turn_of(a.ang, b.ang).abs();
-            let path = junction_curve(a, b)?;
-            self.legs.back_mut().unwrap().s1 = to;
-            self.legs.push_back(RouteLeg {
-                path: LegPath::Curve(path),
-                s0: 0.,
-                s1: 0.,
-                turn: Some(turn),
-                speed: Some(e.speed().min(f.speed())),
-            });
-            let last = self.legs.back_mut().unwrap();
-            last.s1 = last.path().length();
-            let length = f.path().length();
-            self.legs.push_back(RouteLeg {
-                path: LegPath::Lane(f),
-                s0: trim,
-                s1: length,
-                turn: None,
-                speed: None,
-            });
+            self.append_turn(e,f)?;
         }
         Ok(())
+    }
+    fn append_turn(&mut self,e:Arc<DriveEdge>,f:Arc<DriveEdge>)->Result<(),NetworkError>{
+        let trim = junction_trim(&e, &f, self.options.main);
+        let last = self.legs.back().unwrap();
+        let to = last.s0.max(e.path().length() - trim);
+        let a = e.path().at(to);
+        let b = f.path().at(trim);
+        let turn = turn_of(a.ang, b.ang).abs();
+        let path = junction_curve(a, b)?;
+        self.legs.back_mut().unwrap().s1 = to;
+        self.legs.push_back(RouteLeg {
+            path: LegPath::Curve(path),
+            s0: 0.,
+            s1: 0.,
+            turn: Some(turn),
+            speed: Some(e.speed().min(f.speed())),
+        });
+        let last = self.legs.back_mut().unwrap();
+        last.s1 = last.path().length();
+        let length = f.path().length();
+        self.legs.push_back(RouteLeg {
+            path: LegPath::Lane(f),
+            s0: trim,
+            s1: length,
+            turn: None,
+            speed: None,
+        });
+        Ok(())
+    }
+    pub(crate) fn take_path(&mut self,g:&DriveGraph,path:&[Arc<DriveEdge>],random:&mut dyn FnMut()->f64)->Result<(),NetworkError>{
+        self.owned_by(g)?;
+        if path.len()>self.limits.route_plan || path.iter().any(|e|!g.owns_edge(e)){return Err(NetworkError::Invalid("turn aside path"));}
+        self._allocation.ensure_owned((path.len()+1)*9,(path.len()+1)*2048)?;
+        let i=self.legs.iter().position(|l|l.edge().is_some()).unwrap();
+        self.legs.truncate(i+1);
+        self.legs[i].s1=self.head().path().length();
+        self.plan=None;
+        self.plan_allocation=None;
+        self.dead=false;
+        for f in path{
+            let e=self.legs.back().and_then(RouteLeg::edge).unwrap().clone();
+            self.append_turn(e,f.clone())?;
+        }
+        self.extend(g,&mut RouteChoice{random,pick:None})
     }
     pub fn follow(
         &mut self,

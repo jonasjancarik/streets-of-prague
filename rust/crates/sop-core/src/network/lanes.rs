@@ -17,6 +17,7 @@ pub struct SurveyLane {
     pub middle: f64,
     pub offset: f64,
     pub width: Option<f64>,
+    pub kerbs: Option<[f64; 2]>,
     pub center: Option<Vec<Point>>,
     pub stretches: Option<Vec<Stretch>>,
     pub speed: f64,
@@ -38,7 +39,8 @@ impl SurveyLane {
         self.path.len() + self.center.as_ref().map_or(0, Vec::len)
     }
     pub fn valid(&self, limit: usize) -> bool {
-        (2..=limit).contains(&self.path.len())
+        self.kerbs.is_none_or(|v| v.iter().all(|n| n.is_finite()))
+            && (2..=limit).contains(&self.path.len())
             && self.path.iter().flatten().all(|n| n.is_finite())
             && self.center.as_ref().is_none_or(|v| {
                 v.len() == self.path.len() && v.iter().flatten().all(|n| n.is_finite())

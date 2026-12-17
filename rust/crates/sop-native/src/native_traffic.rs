@@ -1994,7 +1994,7 @@ impl NativeTraffic {
         if hosts.is_none() {
             self.external.push(ExternalCar {
                 key: CarKey(2),
-                mode: CarMode::Other,
+                mode: if g.driving{CarMode::Other}else{CarMode::Loose},
                 h: g.car.h,
                 length: g.car.dimensions().length,
                 working: g.car.working,
@@ -2007,7 +2007,7 @@ impl NativeTraffic {
                     BodyKey::Foreground => 2,
                     BodyKey::City(id) => id.encoded(),
                 }),
-                mode: CarMode::Other,
+                mode: if body.player || body.emergency{CarMode::Other}else{CarMode::Loose},
                 h: body.h,
                 length: body.length,
                 working: body.working,

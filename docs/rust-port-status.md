@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1008 Take turns on narrow streets and hold connected runs through rear clearance (17 Dec 2026)
+
+Source e0af0444 route selection now precedes courier and vehicle draws. Traffic avoids spawning on or too close to narrow runs. Controllers use measured kerbs, shared claims, queue age, sirens, signals, stopped players and loose vehicles, lateral passing order, and graph turns to a reachable waiting street. Separate obstacle storage preserves reverse probes. R2 remains the movement authority. The compiler measured 44,808 bytes for the refuse wrapper. The survey sample produced 177 measured paths on 184 directed edges. Native and Wasm strict checks and six test targets compiled. Revalidate traffic RNG, throughput, queue release, restore, service interactions and full-content memory. Seated driver retention on crash remains separate.
+
 ## R1007 Route along surveyed carriageways and adapt to narrow stretches (17 Dec 2026)
 
 Added an assembly pass over finished 3x3 survey neighbourhoods with e0af0444 measureStreets, bedStreets, tramStreets and DriveGraph.add. Rust admits the resulting per-edge measured path, level spans, widths, lateral offsets and speeds through both navigation readers. Unmeasured streets derive shared twin middles from kerbs and parking and split directions from the available lane counts. Variable speed lookahead, measured parking clearance and narrow-route extension to 16 streets use the graph-owned result. Standalone projection of nine temporary central Prague tiles found 177 surveyed paths on 184 directed edges including 76 variable stretches. Existing geography lacks the new survey fields until reassembly. Check first-tile ordering at seams, changes to turn RNG, lane paint and tram spacing. No gameplay claims. Strict native, Wasm and six-crate test compilation passed.

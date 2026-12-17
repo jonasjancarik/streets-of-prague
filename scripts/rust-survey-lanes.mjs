@@ -48,7 +48,7 @@ function lanes(i,j,drive) {
     const c=e.carriageway;
     if(!c && !beds.get(e.id)) return {split:e.split,lanes:e.lanes};
     return {split:e.split,lanes:e.lanes,sourceLane:{path:e.path.pts,rel:e.rels,
-      middle:e.middle,offset:e.laneOffset,width:c?.width,stretches:e.stretches,
+      middle:e.middle,offset:e.laneOffset,width:c?.width,kerbs:c?.kerbs,stretches:e.stretches,
       center:c?.pts,speed:e.speed,levels:e.laneLevels}};
   });
 }
