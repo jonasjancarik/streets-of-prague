@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1074 Apply surveyed pole wear and galvanised zinc in the street renderer (17 Dec 2026)
+
+Bound the linear zinc photograph in world space with the Source repeat, filtering, local height and grime parameters. Applied both passes of detail to opaque close housings and ordinary posts including fallen bodies. Charged mip residency and queued bytes against the lamp envelope. Strict Windows and Wasm checks and native and render test compilation passed. No runtime qualification.
+
 ## R1073 Render close electric and sodium street fixtures (17 Dec 2026)
 
 Regenerated the seven overview and eight close e0af0444 meshes, including distinct sodium arms. Selected shape and masked emission from the same seeded colour as the halo. Preserved transparent gas panes, banner references and independent fallen bodies. Updated the smoke input fingerprint. Offline exporter reproduced the bank. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

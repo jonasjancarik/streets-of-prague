@@ -53,6 +53,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     source: Arc<Prepared>,
     parts: Vec<Part>,
+    zinc_bytes: u64,
     models: wgpu::Buffer,
     posts:posts::Posts,
     banners:banners::Banners,
@@ -372,10 +373,11 @@ impl Renderer {
             .shared_atmosphere
             .as_ref()
             .context("lamp actual atmosphere missing")?;
+        let zinc_quote = self.picture_quote([512,512], true)?;
         let bytes =
             (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + MAX_CABLE_VERTICES * 12) as u64;
         ensure!(
-            bytes + source.gpu_bytes() as u64 + 32 + POST_PEAK_BYTES <= 8 * 1024 * 1024,
+            bytes + zinc_quote.texture_bytes + zinc_quote.queue_bytes + source.gpu_bytes() as u64 + 32 + POST_PEAK_BYTES <= 8 * 1024 * 1024,
             "lamp shared geometry/buffer envelope"
         );
         let l = self.device.limits();
@@ -386,6 +388,12 @@ impl Renderer {
                 && l.max_vertex_buffer_array_stride >= 44,
             "lamp fixed retained hardware envelope"
         );
+        let mut pixels = image::load_from_memory_with_format(
+            include_bytes!("../../../../../public/galvanised.webp"), image::ImageFormat::WebP
+        )?.into_rgba8();
+        ensure!(pixels.dimensions() == (512,512), "Source zinc texture size");
+        image::imageops::flip_vertical_in_place(&mut pixels);
+        let zinc = self.picture(pixels.as_raw(), [512,512], true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let buffer = |label, size| {
@@ -405,6 +413,18 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let texture = zinc.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
+        let zinc_view = &texture.create_view(&Default::default());
+        let zinc_sampler = &self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Source weathered zinc"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: self.texture_filtering.authored(4),
+            ..Default::default()
+        });
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -412,6 +432,22 @@ impl Renderer {
                 entries: &[
                     entry(0, true, 64, wgpu::ShaderStages::VERTEX),
                     entry(1, true, 32, wgpu::ShaderStages::VERTEX),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
                 ],
             });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -426,9 +462,11 @@ impl Renderer {
                     binding: 1,
                     resource: glows.as_entire_binding(),
                 },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(zinc_view) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(zinc_sampler) },
             ],
         });
-        let posts=posts::Posts::new(&self.device,&layout,&glows);
+        let posts=posts::Posts::new(&self.device,&layout,&glows,zinc_view,zinc_sampler);
         let empty = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -598,6 +636,7 @@ impl Renderer {
             "Source lamp preparation {validation:?} {oom:?}"
         );
         self.street_lamps = Some(Ready {
+            zinc_bytes: zinc_quote.texture_bytes,
             owner: Arc::clone(&self.lighting_owner),
             shared: Arc::clone(&shared.token),
             source,
@@ -888,7 +927,7 @@ impl Renderer {
     }
     pub fn street_lamp_gpu_bytes(&self) -> u64 {
         self.street_lamps.as_ref().map_or(0, |s| {
-            POST_GPU_BYTES+s.source.gpu_bytes() as u64
+            s.zinc_bytes+POST_GPU_BYTES+s.source.gpu_bytes() as u64
                 + (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + MAX_CABLE_VERTICES * 12 + 32)
                     as u64
         })

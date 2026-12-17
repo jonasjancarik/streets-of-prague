@@ -30,6 +30,8 @@ impl Posts {
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         glows: &wgpu::Buffer,
+        zinc_view: &wgpu::TextureView,
+        zinc_sampler: &wgpu::Sampler,
     ) -> Self {
         Self {
             active: 0,
@@ -52,6 +54,8 @@ impl Posts {
                             binding: 1,
                             resource: glows.as_entire_binding(),
                         },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(zinc_view) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(zinc_sampler) },
                     ],
                 });
                 Frame {
