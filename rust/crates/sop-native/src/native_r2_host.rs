@@ -1141,3 +1141,43 @@ impl App {
         Ok(true)
     }
 }
+
+/// Source looseFurniture.update is after person and rail contacts and before
+/// Fires. Only consume the already solved step, including on a retained frame.
+#[allow(clippy::too_many_arguments, reason="single ordered pair of Source effect listeners")]
+pub(super) fn finish_loose(
+    physics: &mut State,
+    events: &mut crate::native_audio::Events,
+    mut sound: Option<&mut crate::audio::Sound>,
+    mut particles: Option<&mut crate::native_fire_particles::Particles>,
+    listener: crate::audio::PassingListener,
+    eye: Option<[f64;2]>,
+    world: &impl Ground,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<()> {
+    use crate::native_audio::ImpactSource;
+    if !events.loose_pending() { return Ok(()); }
+    let stamp = physics.r2_contacts_stamp()?;
+    events.finish_landings(stamp,listener,sound.as_deref_mut(),&mut |source,point,speed,metal| {
+        let (Some(p),Some(eye))=(particles.as_deref_mut(),eye) else { return };
+        match source {
+            ImpactSource::Spill(row,count,bottles) => {
+                if let Some((at,velocity,level))=physics.bin_spill_motion(row) {
+                    p.spill(at,velocity,(count,bottles,level),eye,world,random);
+                }
+            }
+            ImpactSource::Prop => {
+                let mut hit=crate::native_fire_particles::Hit::rail(point,speed);
+                hit.metal=metal;
+                p.hit(hit,eye,world,random);
+            }
+            _ => unreachable!("only detached landings in the loose phase"),
+        }
+    }).map_err(anyhow::Error::msg)?;
+    physics.take_loose_cues(stamp.0,false,|cue| {
+        events.loose_cue(cue,listener,sound.as_deref_mut());
+        if let (Some(p),Some(eye))=(particles.as_deref_mut(),eye) {
+            p.loose_hit(cue.hit,eye,world,random);
+        }
+    })
+}

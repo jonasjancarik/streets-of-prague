@@ -166,6 +166,9 @@ impl Effects {
         self.find_contacts(b, body, props)?;
         Ok(self.contacts.iter().map(|&rank| self.order[rank]))
     }
+    pub(super) fn release_order(&self) -> impl Iterator<Item = usize> + '_ {
+        self.order.iter().copied()
+    }
     pub(super) fn apart(
         &mut self,
         b: &Backend,

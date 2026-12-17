@@ -1219,7 +1219,16 @@ impl Scene {
             self.advance_tree_falls()?;
             r.npc_prop_effects.finish();
             r.loose.rails(&self.backend,&r.proxies,&mut self.props,&props)?;
-            for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i]).map_err(|e|e.at("furniture landing"))?{r.prop_effects.furniture_landing(prop,hit,self.steps)?;}}
+            // The spill listener consumes gameplay RNG, so even simultaneous
+            // landings must follow Source launch order, not the storage slots.
+            // Post-solve detachments first participate on the following step.
+            for i in r.loose.release_order() {
+                let prop = &mut self.props[i];
+                if let Some(hit) = super::benches::landing(&self.backend, prop, props[i])
+                    .map_err(|e| e.at("furniture landing"))? {
+                    r.prop_effects.furniture_landing(prop, hit, self.steps)?;
+                }
+            }
             for(i,prop)in self.props.iter_mut().enumerate(){super::wire_poles::landing(&self.backend,&mut self.pole_events,prop,props[i],self.steps)?;}
             for(i,prop)in self.props.iter_mut().enumerate(){super::lamp_posts::landing(&self.backend,&mut self.lamp_events,prop,props[i],self.steps)?;super::sign_posts::landing(&self.backend,&mut self.sign_events,prop,props[i],self.steps)?;}
             for (p,&motion) in self.props.iter_mut().zip(&props){

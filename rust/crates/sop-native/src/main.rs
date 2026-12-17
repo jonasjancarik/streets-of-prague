@@ -4298,7 +4298,7 @@ impl App {
                     other_velocity:None,point,speed,metal,level,
                 },eye,&world,&mut ||self.random.draw());
             };
-            self.audio_events.dispatch_impacts(impacts,key,batch,Some(npcs),native_player_air_main::listener(&self.player_air,&self.game,self.camera,key),self.sound.as_mut(),&mut effects).map_err(anyhow::Error::msg)?;
+            self.audio_events.stage_impacts(impacts,key,batch,Some(npcs),native_player_air_main::listener(&self.player_air,&self.game,self.camera,key),self.sound.as_mut(),&mut effects).map_err(anyhow::Error::msg)?;
         }else{
             self.audio_events.crashes(impacts,key,native_player_air_main::listener(&self.player_air,&self.game,self.camera,key),self.sound.as_mut()).map_err(anyhow::Error::msg)?;
         }
@@ -4423,12 +4423,13 @@ impl App {
         if self.options.rapier_r2{
             let listener=native_player_air_main::listener(&self.player_air,&self.game,self.camera,self.car_key());
             let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
-            self.physics.take_loose_cues(u64::from(self.scene_epoch),false,|cue|{
-                self.audio_events.loose_cue(cue,listener,self.sound.as_mut());
-                if let (Some(p),Some(eye),Some(mvp))=(self.fire.particles.as_deref_mut(),eye,self.mvp.as_ref()){
-                    p.loose_hit(cue.hit,eye,&GroundView::new(&mvp.world,self.streaming.as_ref()),&mut ||self.random.draw());
-                }
-            })?;
+            // Profiles without an initialized city prefix still own this step.
+            if self.audio_events.loose_pending() {
+                let mvp=self.mvp.as_ref().context("R2 loose effects world")?;
+                native_r2_host::finish_loose(&mut self.physics,&mut self.audio_events,self.sound.as_mut(),
+                    self.fire.particles.as_deref_mut(),listener,eye,
+                    &GroundView::new(&mvp.world,self.streaming.as_ref()),&mut ||self.random.draw())?;
+            }
         }
         self.finish_r1_after_contacts()?;
         #[cfg(feature="rapier-physics")]
@@ -5846,6 +5847,12 @@ impl App {
                 }
             }
             crowd.refresh(&world)?;
+        }
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 && initialized && receipt.updated && self.audio_events.loose_pending() {
+            let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
+            native_r2_host::finish_loose(&mut self.physics,&mut self.audio_events,self.sound.as_mut(),
+                self.fire.particles.as_deref_mut(),listener,eye,&world,&mut random)?;
         }
         let subphase = crate::native_cpu_phase("city_fires");
         // Source Fires follows the actual contacts and precedes Scene's final

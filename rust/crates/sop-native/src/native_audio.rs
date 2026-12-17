@@ -105,6 +105,8 @@ pub struct Events {
     board_total:u64,
     #[cfg(feature="rapier-physics")]
     prop_sequence: Option<u64>,
+    #[cfg(feature="rapier-physics")]
+    loose_step: Option<crate::native_physics::prop_impacts::Batch>,
     pub foreground: Option<audio::ForegroundSubmission>,
     /// Source surfaceT latch, shared with the browser host.
     tyre: sop_world::sound_surface::TyreLatch,
@@ -135,6 +137,8 @@ impl Default for Events {
             boards:VecDeque::with_capacity(16),board_total:0,
             #[cfg(feature="rapier-physics")]
             prop_sequence: None,
+            #[cfg(feature="rapier-physics")]
+            loose_step: None,
             foreground: None,
             tyre: Default::default(),
             gait: WalkingGait::default(),
@@ -172,7 +176,7 @@ impl Events {
         self.crashes.clear();
         self.boards.clear();self.board_total=0;
         #[cfg(feature="rapier-physics")]
-        {self.prop_sequence=None;}
+        {self.prop_sequence=None;self.loose_step=None;}
         self.foreground = None;
         self.tyre = Default::default();
         self.gait.reset();
@@ -501,6 +505,7 @@ impl Events {
     }
     #[cfg(feature="rapier-physics")]
     pub fn r2_prop_preflight(&self,epoch:u64)->Result<(),&'static str>{
+        if self.loose_step.is_some() { return Err("unconsumed R2 loose effects"); }
         if epoch!=self.epoch()||self.sequence.checked_add(2+crate::native_physics::prop_impacts::CAPACITY as u64+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none()||self.crash_total.checked_add(2+crate::native_physics::prop_impacts::CAPACITY as u64+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64+3*crate::native_physics::NATIVE_R2_PROP_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
     }
     /// Actual dynamic owner's landing -> its furniture -> wall, then the other
@@ -517,6 +522,13 @@ impl Events {
     #[cfg(feature="rapier-physics")]
     #[allow(clippy::too_many_arguments,reason="one validated ordered batch for both Source listeners")]
     pub fn dispatch_impacts(&mut self,impacts:sop_core::play::native_car::Impacts,occupied_key:u64,batch:crate::native_physics::prop_impacts::Batch,npcs:Option<crate::native_physics::npc_prop_impacts::Batch>,listener:audio::PassingListener,mut sound:Option<&mut audio::Sound>,emit:&mut dyn FnMut(ImpactSource,[f64;2],f64,bool))->Result<(),&'static str>{
+        let stamp=(batch.epoch(),batch.sequence());
+        self.stage_impacts(impacts,occupied_key,batch,npcs,listener,sound.as_deref_mut(),emit)?;
+        self.finish_landings(stamp,listener,sound,emit)
+    }
+    #[cfg(feature="rapier-physics")]
+    #[allow(clippy::too_many_arguments,reason="one validated ordered batch for both Source listeners")]
+    pub fn stage_impacts(&mut self,impacts:sop_core::play::native_car::Impacts,occupied_key:u64,batch:crate::native_physics::prop_impacts::Batch,npcs:Option<crate::native_physics::npc_prop_impacts::Batch>,listener:audio::PassingListener,mut sound:Option<&mut audio::Sound>,emit:&mut dyn FnMut(ImpactSource,[f64;2],f64,bool))->Result<(),&'static str>{
         self.r2_prop_preflight(batch.epoch())?;
         if self.prop_sequence.is_some_and(|s|batch.sequence()<=s){return Err("stale R2 prop audio step");}
         if npcs.as_ref().is_some_and(|n|n.epoch()!=batch.epoch()||n.sequence()!=batch.sequence()||n.events().any(|e|e.contact.body.is_none())){return Err("foreign R2 NPC prop batch");}
@@ -557,6 +569,22 @@ impl Events {
         }
         for event in npcs.intrinsic(){if let Some(r)=event.records[1]{send(emit,ImpactSource::Body(Some(event.body)),&r);}self.crashes(sop_core::play::native_car::Impacts::from_records([event.records[1],None]).map_err(|_|"R2 NPC wall event")?,event.body.encoded(),listener,sound.as_deref_mut())?;}
         }
+        // Keep the paid, linear step receipt across any held city prefix.
+        // No detached landing is audible before the walker and tram sweeps.
+        self.prop_sequence=Some(batch.sequence());
+        self.loose_step=Some(batch);
+        Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn loose_pending(&self)->bool { self.loose_step.is_some() }
+    #[cfg(feature="rapier-physics")]
+    pub fn finish_landings(&mut self,stamp:(u64,u64),listener:audio::PassingListener,mut sound:Option<&mut audio::Sound>,
+        emit:&mut dyn FnMut(ImpactSource,[f64;2],f64,bool))->Result<(),&'static str>{
+        if self.loose_step.as_ref().map(|b|(b.epoch(),b.sequence()))!=Some(stamp) || stamp.0!=self.epoch() {
+            return Err("stale R2 furniture landing step");
+        }
+        let batch=self.loose_step.take().unwrap();
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
         // Source looseFurniture.step spills on a hard landing before the
         // crash listener, also when the sound is below CRASH_MIN.
         for r in batch.records().filter(|r|r.rule.landing()) {
@@ -573,7 +601,7 @@ impl Events {
                 self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
             }
         }
-        self.prop_sequence=Some(batch.sequence());Ok(())
+        Ok(())
     }
     #[cfg(feature="rapier-physics")]
     pub fn lamp_post_knock(&mut self,key:audio::crash::LampKey,speed:f64,point:[f64;3],listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
@@ -767,7 +795,15 @@ mod tests {
     #[test]
     fn bench_ground_timber_has_real_prop_key_and_no_invented_car_target(){
         let mut events=Events::default();let game=Game::default();let car=events.car_key();
-        events.crashes_with_r2_props(Default::default(),car,crate::native_physics::prop_impacts::bench_landing_audio_fixture(1,1),crash_listener(car,&game),None).unwrap();
+        let listener=crash_listener(car,&game);
+        events.stage_impacts(Default::default(),car,crate::native_physics::prop_impacts::bench_landing_audio_fixture(1,1),None,listener,None,&mut |_,_,_,_|panic!("early landing")).unwrap();
+        assert!(events.crashes.is_empty() && events.loose_pending());
+        assert!(events.r2_prop_preflight(1).is_err());
+        assert!(events.finish_landings((1,2),listener,None,&mut |_,_,_,_|unreachable!()).is_err());
+        let mut visuals=0;
+        events.finish_landings((1,1),listener,None,&mut |_,_,_,_|visuals+=1).unwrap();
+        assert_eq!(visuals,1);
+        assert!(events.finish_landings((1,1),listener,None,&mut |_,_,_,_|unreachable!()).is_err());
         let r=events.crashes.back().unwrap();assert_eq!(r.input.kind,audio::CrashKind::Timber);assert_eq!(r.input.a,(1u64<<32)|0x8000_0000|899);assert_eq!(r.input.b,None);assert_eq!(r.input.mass,90.);
     }
     #[cfg(feature="rapier-physics")]
