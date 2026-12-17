@@ -39,7 +39,9 @@ fn sill_runs(c:vec3<f32>,f:vec4<f32>,world:vec3<f32>,marks:f32,bay:f32,width:f32
   let marks=facade_mask(data.x,(fract(q.x)-.5)*bay/data.y+.5,1.-fract(q.y)).b;
   wall=sill_runs(wall,f,input.world,marks,bay,width);
  }
- if((u32(frame.parameters.z)&2u)==0u){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
+ if((u32(frame.parameters.z)&2u)==0u){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));
+  wall=wall_tags(wall,f,input.world,dx.xy,dy.xy,0.);
+ }
  let sample=scan(f,info);wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
  let n=normalize(input.geometry_normal);let slope=(sample.gb-vec2(.5))*.41;let tangent=vec3(n.z,0.,-n.x);
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);

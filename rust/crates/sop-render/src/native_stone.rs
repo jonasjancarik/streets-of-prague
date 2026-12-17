@@ -11,8 +11,17 @@ use super::{
 use anyhow::{Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
+pub(crate) mod tags;
+pub const TAG_BYTES:u64=tags::BYTES;
 pub const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
-pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
+pub fn sun_shader()->String{
+    let (a,b)=WGSL.split_once("// NATIVE_STREET_TAGS").expect("stone finish seam");
+    let paint="let tx=dpdxCoarse(f.xy);let ty=-dpdyCoarse(f.xy);
+        if frame.parameters.y>.5 && (kind==3. || kind==4.) {
+            wall=wall_tags(wall,f,input.world,tx,ty,0.);
+        }";
+    crate::sun_shadows::material_shader(&format!("{a}{paint}{b}\n{}",tags::SHADER))
+}
 pub const UNIFORM_BYTES: u64 = 352;
 pub const FRAME_UPLOAD_BYTES: u64 = 192;
 /// One actual native camera/light snapshot, not captured TS solar anchors.
@@ -135,12 +144,13 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     super::shared_atmosphere::validate_limits(l)?;
     ensure!(
         l.max_uniform_buffer_binding_size >= 320
+            && l.max_bindings_per_bind_group >= 16 && l.max_texture_dimension_2d >= 2048
             && l.max_vertex_buffers >= 2
             && l.max_vertex_attributes >= 6
             && l.max_vertex_buffer_array_stride >= 44
             && l.max_bind_groups_plus_vertex_buffers >= 6
-            && l.max_samplers_per_shader_stage >= 4
-            && l.max_sampled_textures_per_shader_stage >= 5,
+            && l.max_samplers_per_shader_stage >= 5
+            && l.max_sampled_textures_per_shader_stage >= 6,
         "native source stone aggregate limits"
     );
     Ok(())
@@ -158,6 +168,7 @@ pub struct ReadyNativeStone {
     material: wgpu::BindGroup,
     transform: wgpu::BindGroup,
     pipeline: crate::antialiasing::Pipeline,
+    pub(crate) tags: tags::Tags,
     _plaster: ReadyPlaster,
     _samplers: [wgpu::Sampler; 2],
 }
@@ -263,8 +274,10 @@ impl ReadyNativeStone {
             );
         }
         initial.check(initial.camera(), &initial.lighting)?;
+        let pixels=tags::Tags::decode(adapter)?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let tags=tags::Tags::upload(device,queue,pixels);
         let buffer = |label, contents| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -279,7 +292,7 @@ impl ReadyNativeStone {
         );
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("native stone material"),
-            entries: &material_layout_entries(),
+            entries: &tags::layout(material_layout_entries().to_vec()),
         });
         let transform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("native stone transform"),
@@ -294,6 +307,7 @@ impl ReadyNativeStone {
             label: Some("retained native stone material"),
             layout: &material_layout,
             entries: &[
+                tags.image(), tags::binding(&tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame.as_entire_binding(),
@@ -441,13 +455,14 @@ impl ReadyNativeStone {
             material,
             transform,
             pipeline,
+            tags,
             _plaster: plaster,
             _samplers: samplers,
         })
     }
-    pub(crate) fn texture_bytes(&self)->u64{crate::texture_resolution::rgba_texture_bytes(self._plaster.texture())}
+    pub(crate) fn texture_bytes(&self)->u64{crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + crate::texture_resolution::rgba_texture_bytes(&self.tags.texture)}
     pub fn retained_bytes(&self) -> u64 {
-        crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + UNIFORM_BYTES
+        crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + crate::texture_resolution::rgba_texture_bytes(&self.tags.texture) + UNIFORM_BYTES
     }
     pub const fn sample_count(&self) -> u32 {
         self.samples
@@ -485,9 +500,6 @@ impl ReadyNativeStone {
     pub(crate) fn filtering_noise(&self)->&wgpu::Sampler{&self._samplers[1]}
     pub(crate) fn plaster_view(&self) -> wgpu::TextureView {
         self._plaster.texture().create_view(&Default::default())
-    }
-    pub(crate) fn material_frame_binding(&self) -> wgpu::BindingResource<'_> {
-        self.frame.as_entire_binding()
     }
     pub(crate) fn bind_transform<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         pass.set_bind_group(2, &self.transform, &[]);

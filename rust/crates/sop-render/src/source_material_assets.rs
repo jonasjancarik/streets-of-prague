@@ -127,6 +127,7 @@ impl Prepared {
             + crate::shared_atmosphere::AtmosphereBytes::SOURCE.total()
             + crate::building_plaster_base::MIP_BYTES
             + crate::native_stone::UNIFORM_BYTES
+            + crate::native_stone::TAG_BYTES
             + crate::shop_signs::GPU_BYTES
             + crate::native_display::FRONT_BYTES
             + crate::display_textures::GPU_TEXTURE_BYTES

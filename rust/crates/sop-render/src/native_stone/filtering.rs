@@ -13,6 +13,8 @@ impl ReadyNativeStone {
             label: Some("staged stone filtering"),
             layout: &layout,
             entries: &[
+                self.tags.image(),
+                crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(d, q)),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: self.frame.as_entire_binding(),

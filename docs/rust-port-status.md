@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1057 Share street tag artwork across close facades (17 Dec 2026)
+
+One retained linear 2048 by 1536 atlas and mip chain now feed upstream painted-over patches, bubble lettering and tags on masonry, plinths, dressed stone, infill and closed shop shutters. Preparation, recovery, filtering and GPU accounting share the owner. Masonry now reads window quality flags at both binding sites. Strict native and Wasm checks and native/world/render test compilation passed. Shader validation, visual evidence and preset transitions remain outstanding.
+
 ## R1056 Port repaired party walls and sill runoff (17 Dec 2026)
 
 Integrated e0af0444 bare wall plaster, brick joints and normal relief on the shell, new paired rain noises across stone and facade paths, and mask-driven runoff for both picture and built bays. Native and Wasm strict checks and native/world/render test compilation passed. Masonry still binds the stone frame so its window dirt bit needs wiring with street tags. GPU shader validation and visual comparisons remain open.

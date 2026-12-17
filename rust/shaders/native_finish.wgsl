@@ -5,7 +5,9 @@
  var diffuse=vec3(.022,.032,.040);
  if(kind==10.){
   diffuse=input.color.rgb*.79;
-  if((u32(frame.parameters.z)&2u)==0u){diffuse=mix(diffuse,grime(diffuse,f,length(abs(dx.xy)+abs(dy.xy))),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
+  if((u32(frame.parameters.z)&2u)==0u){diffuse=mix(diffuse,grime(diffuse,f,length(abs(dx.xy)+abs(dy.xy))),mix(.90,.40,smoothstep(.2,1.6,f.y)));
+   diffuse=wall_tags(diffuse,f,input.world,dx.xy,dy.xy,0.);
+  }
  }else if(kind==14.){diffuse=mix(vec3(luma(input.color.rgb)),vec3(.66,.65,.60),.55);}
  else if(kind==16.){diffuse=select(vec3(.046,.070,.083),vec3(.16,.21,.24),floor(input.detail.x+.5)==125.);}
  diffuse=diffuse*(input.detail.y*mix(1.,.84,frame.parameters.x));

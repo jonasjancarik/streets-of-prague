@@ -35,10 +35,18 @@ impl ReadyNativeWindow {
                 },
             ]
         };
+        let tag_sampler = crate::native_stone::tags::sampler(d, q);
         let material = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("staged window filtering"),
             layout: &self.material_layout,
-            entries: &entries(),
+            entries: &{
+                let mut all = entries().to_vec();
+                all.extend([
+                    stone.tags.image(),
+                    crate::native_stone::tags::binding(&tag_sampler),
+                ]);
+                all
+            },
         });
         let [a, b, c, e, f, g, h, i, j, k, l] = entries();
         let layout = self.roof_pipeline.get_bind_group_layout(1);

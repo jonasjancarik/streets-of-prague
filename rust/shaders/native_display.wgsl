@@ -201,7 +201,12 @@ fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->ve
 @fragment fn fs_display(input:Output)->@location(0) vec4<f32>{
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let closed=closed_shop(f,b,floor(input.detail.w/64.));
  let film=window_film(f,f.z/b,input.detail.w);
- let diffuse=display_color(f.y,input.detail.y,frame.parameters.x,closed)+(film.colour-vec3(.010,.014,.016))*film.cover*(1.-closed)*input.detail.y*mix(1.,.84,frame.parameters.x);
+ let dx=dpdxCoarse(f.xy);let dy=-dpdyCoarse(f.xy);
+ var surface=display_color(f.y,1.,0.,closed)+(film.colour-vec3(.010,.014,.016))*film.cover*(1.-closed);
+ if closed>.5 && (u32(frame.parameters.z)&2u)==0u {
+  surface=wall_tags(surface,f,input.world,dx,dy,.8);
+ }
+ let diffuse=surface*input.detail.y*mix(1.,.84,frame.parameters.x);
  let n=normalize(input.geometry_normal);let slope=(scan(f,input.detail).gb-vec2(.5))*(frame.parameters.y*.16);
  let tangent=vec3(n.z,0.,-n.x);let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);
  let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);

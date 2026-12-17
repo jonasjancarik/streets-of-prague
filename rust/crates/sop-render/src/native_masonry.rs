@@ -21,8 +21,9 @@ pub fn shader() -> String {
         .find("@fragment fn fs_windows")
         .expect("source native windows fragment seam");
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         &source[..at],
+        crate::native_stone::tags::SHADER,
         // streetWallNormal uses a constant plaster slope for masonry,
         // like reveals and plinths. Close relief scales non-stone only.
         include_str!("../../../shaders/native_masonry.wgsl")
@@ -32,10 +33,10 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_windows::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= 3072
-            && l.max_bindings_per_bind_group >= 13
-            && l.max_sampled_textures_per_shader_stage >= 11
-            && l.max_samplers_per_shader_stage >= 8
-            && l.max_non_sampler_bindings >= 15,
+            && l.max_bindings_per_bind_group >= 16
+            && l.max_sampled_textures_per_shader_stage >= 12
+            && l.max_samplers_per_shader_stage >= 9
+            && l.max_non_sampler_bindings >= 16,
         "masonry aggregate resource caps"
     );
     Ok(())
@@ -103,7 +104,7 @@ impl ReadyNativeMasonry {
         let mask = picture.prepare_mips(MASK_FORMAT);
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("retained source masonry material"),
-            entries: &entries(),
+            entries: &crate::native_stone::tags::layout(entries()),
         });
         let plaster = stone.plaster_view();
         let [shop_view, strip_view] = display.views();
@@ -121,9 +122,10 @@ impl ReadyNativeMasonry {
             label: Some("source masonry shared textures and raw mask"),
             layout: &material_layout,
             entries: &[
+                stone.tags.image(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: stone.material_frame_binding(),
+                    resource: windows.material_frame_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

@@ -13,7 +13,7 @@ use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = concat!(include_str!("../../../shaders/native_display.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"));
-pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
+pub fn sun_shader()->String{crate::sun_shadows::material_shader(&format!("{WGSL}\n{}",crate::native_stone::tags::SHADER))}
 pub const FRAME_UPLOAD_BYTES: u64 = 32;
 #[derive(Clone, Copy, Debug)]
 pub struct NativeDisplayFrame {
@@ -66,9 +66,9 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_stone::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= 5120
-            && l.max_bindings_per_bind_group >= 14
-            && l.max_samplers_per_shader_stage >= 6
-            && l.max_sampled_textures_per_shader_stage >= 11,
+            && l.max_bindings_per_bind_group >= 16
+            && l.max_samplers_per_shader_stage >= 7
+            && l.max_sampled_textures_per_shader_stage >= 12,
         "source display aggregate limits"
     );
     Ok(())
@@ -165,7 +165,7 @@ impl ReadyNativeDisplay {
         let mut art=layout_entries[1];art.binding=13;layout_entries.push(art);art.binding=11;layout_entries.push(art);
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("retained source display material"),
-            entries: &layout_entries,
+            entries: &crate::native_stone::tags::layout(layout_entries),
         });
         let plaster = stone.plaster_view();
         let shop_view = shops.create_view(&Default::default());
@@ -180,6 +180,7 @@ impl ReadyNativeDisplay {
             label: Some("source display prepared textures"),
             layout: &material_layout,
             entries: &[
+                stone.tags.image(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding:11,resource:wgpu::BindingResource::TextureView(&vinyl_view)},
                 wgpu::BindGroupEntry{binding: 13,resource:wgpu::BindingResource::TextureView(&front_view)},
