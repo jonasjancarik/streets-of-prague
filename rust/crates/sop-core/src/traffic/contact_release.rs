@@ -3,17 +3,13 @@
 use super::*;
 
 fn eligible(car: &Car) -> bool {
-    (CityVehicle::supported_player_four_wheel(car)||CityVehicle::supported_heavy_road_body(car))
-        && car.rider.is_none()
-        && car.rider_seed.is_none()
-        && car.courier.is_none()
-        && car.door.is_none()
+    car.four_wheel().is_some()
 }
 impl Traffic {
     /// Called only by the actual source high-closing active/standing body pass,
     /// after its resource/support checks, in place of its ordinary release.
     /// Removal alone is NOT empty-cabin proof: the owned pair must complete.
-    /// Unsupported classes and two-wheelers keep their existing unknown state.
+    /// Two-wheelers keep their existing unknown state.
     pub fn detach_after_body_contact(&mut self, id: CityActorId) -> Option<CityVehicle> {
         let mut vehicle = self.detach(id)?;
         if eligible(&vehicle.car) {
@@ -23,13 +19,27 @@ impl Traffic {
     }
 }
 impl CityVehicle {
+    /// Traffic.release(agent, true) leaves the driver seated, independently
+    /// of loose body ownership. Never infer occupancy from the vehicle class.
+    pub fn crashed_driver(&self) -> bool {
+        matches!(self.cabin, CabinProvenance::CrashedDriver)
+    }
+    pub fn fire_driver_departed(&mut self) {
+        if self.crashed_driver() {
+            self.cabin = if Self::supported_bus_body(&self.car) {
+                CabinProvenance::SourceBusDriverReleased
+            } else {
+                CabinProvenance::SourceOrdinaryDriverReleased
+            };
+        }
+    }
     /// Seal only the private pending release, AFTER successful pair resolution,
     /// source smash and actual pose publication. It cannot certify an arbitrary
     /// loose/manual/retired body. Repeated calls and two-wheelers do nothing.
     /// This adds no person, eviction, crime handling or mutation of the Car.
     pub fn complete_source_contact_release(&mut self) -> bool {
         if matches!(self.cabin, CabinProvenance::ContactReleasePending) && eligible(&self.car) {
-            self.cabin = CabinProvenance::SourceContactReleased;
+            self.cabin = CabinProvenance::CrashedDriver;
             true
         } else {
             false
@@ -75,24 +85,27 @@ mod tests {
         run(&mut traffic, id, &ids);
     }
     #[test]
-    fn only_completed_supported_source_contact_release_seals_linear_vacancy() {
-        for kind in ["van","hatch"] {with_agent(kind, |traffic, id, ids| {
-            assert!(!traffic.agents()[0].vehicle().has_empty_cabin());
-            let mut v = traffic.detach_after_body_contact(id).unwrap();
-            assert!(!v.has_empty_cabin(), "detach is pending, not completed");
-            let before = serde_json::to_value(&v.car).unwrap();
-            assert!(v.complete_source_contact_release());
-            assert_eq!(serde_json::to_value(&v.car).unwrap(), before);
-            assert!(v.has_empty_cabin());
-            assert!(!v.complete_source_contact_release(), "no replay");
-            let (car, support, owner) = v.into_parts();
-            let v = owner.join(car, support);
-            assert_eq!(v.id(), id);
-            assert!(v.has_empty_cabin());
-            assert_eq!(ids.available(), 0);
-            drop(v);
-            assert_eq!(ids.available(), 1);
-        });
+    fn completed_contact_retains_driver_until_actual_departure() {
+        for kind in ["van", "hatch"] {
+            with_agent(kind, |traffic, id, ids| {
+                assert!(!traffic.agents()[0].vehicle().has_empty_cabin());
+                let mut v = traffic.detach_after_body_contact(id).unwrap();
+                assert!(!v.has_empty_cabin(), "detach is pending, not completed");
+                let before = serde_json::to_value(&v.car).unwrap();
+                assert!(v.complete_source_contact_release());
+                assert_eq!(serde_json::to_value(&v.car).unwrap(), before);
+                assert!(!v.has_empty_cabin() && v.crashed_driver());
+                assert!(!v.complete_source_contact_release(), "no replay");
+                let (car, support, owner) = v.into_parts();
+                let mut v = owner.join(car, support);
+                assert!(v.crashed_driver());
+                v.fire_driver_departed();
+                assert_eq!(v.id(), id);
+                assert!(v.has_empty_cabin());
+                assert_eq!(ids.available(), 0);
+                drop(v);
+                assert_eq!(ids.available(), 1);
+            });
         }
     }
     #[test]

@@ -81,7 +81,7 @@ impl NativePlayerVehicle {
         })();
         let (support,pose)=match prepared {Ok(p)=>p,Err(error)=>return Err(RejectedControl{error,transfer})};
         self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
-        self.return_motion.source_index=Some(motion.loose().len());
+        self.return_motion.source_index.get_or_insert(motion.loose().len());
         self.return_motion.transform=Some(pose);self.self_look=Some(look);game.car_support=support;
         let started = if quick {game.take_over_bus(world)} else {game.interact_with_driver(world)};
         assert!(started,"preflighted occupied approach changed");
@@ -193,7 +193,7 @@ impl NativePlayerVehicle {
     }
     pub fn preflight_ordinary_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
         self.validate_adoption_state(game,look)?;
-        if !CityVehicle::supported_player_four_wheel(&vehicle.car)||!vehicle.car.four_wheel().is_some_and(|p|p.class.ordinary()){return Err(Error::InvalidGame);}
+        if !(CityVehicle::supported_player_four_wheel(&vehicle.car)||CityVehicle::supported_heavy_road_body(&vehicle.car)){return Err(Error::InvalidGame);}
         if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
         native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
         let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;

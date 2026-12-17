@@ -41,6 +41,11 @@ impl CityVehicle {
             })
             && crate::vehicle::matches_car(car)
     }
+    pub fn take_crashed_bus_driver(&mut self)->Option<BusDriver>{
+        if !self.crashed_driver() || !Self::supported_bus_body(&self.car){return None;}
+        self.cabin=CabinProvenance::BusDriverPending;
+        Some(BusDriver{id:self.id()})
+    }
     pub fn pending_bus_driver(&self) -> bool {
         matches!(self.cabin, CabinProvenance::BusDriverPending)
             && Self::supported_bus_body(&self.car)

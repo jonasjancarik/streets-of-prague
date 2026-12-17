@@ -236,7 +236,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         }
         if first_ignition
             && let Key::City(id) = b.key
-            && self.traffic.vehicle(id).is_some()
+            && (self.traffic.vehicle(id).is_some() || self.motion.vehicle(id).is_some_and(|v|v.crashed_driver()))
             && native_fire_sources::car_key(b.key) != self.bodies.controlled_key()
         {
             let key = SourceBirthKey {
@@ -245,7 +245,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 source: id,
             };
             if self.birth.cursor.is_none() {
-                self.motion.fire_release_ready(id).map_err(invalid)?;
+                if self.traffic.vehicle(id).is_some(){self.motion.fire_release_ready(id).map_err(invalid)?;}
                 let protected = self.traffic.mounted_riders()
                     + self.motion.mounted_riders()
                     + self.crowd.future_actor_obligations();
@@ -343,6 +343,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 [left[0] * 5., left[1] * 5.],
                 3.,
             )?;
+            if let Some(v)=self.motion.vehicle_mut(birth_key.source){v.fire_driver_departed();}
             self.birth.cursor = None;
             self.birth.key = None;
         }

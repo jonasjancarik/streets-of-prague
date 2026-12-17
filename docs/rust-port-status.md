@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1010 Retain crashed traffic drivers through boarding and ignition (17 Dec 2026)
+
+The e0af0444 crash rule now keeps a seated driver on the original loose lease through active, standing and tram releases. Ordinary, heavy and bus entry consume that driver via the actual crowd reservation and boarding paths. Fire releases a fleeing driver without repeating the original traffic transfer. Updated body views, shared occupancy, owner and contact regression cases. Strict native, Wasm and six test-code checks passed. Verify crash to boarding, cancellation, flames during entry, police and service-specific paths. Browser entry integration deferred.
+
 ## R1009 Draw Source motorbike registrations from the vehicle atlas (17 Dec 2026)
 
 Preserved all seven glyph indices and their corners in the cycle bank. Source passes borrow the installed car registration atlas and use the same position hash as cars. Full actor identity retains plates over detail changes while continuously published. Regeneration twice yielded SHA256 5e194117a3cd1612073ed14c9d4c0d454372bffb16343522742013ca5d3b4fbe. Updated Wasm population quote and added identity test. Verify atlas lifetime, visibility gaps, shadow and crank bindings, and device restoration in stabilization.

@@ -1797,7 +1797,7 @@ impl App {
         };
         if let Some(native_motion::Key::City(id))=selected {
             let v=self.street_vehicle(id).context("selected street vehicle lost its owner")?;
-            if self.city_traffic.as_ref().is_some_and(|t|t.core_traffic().bus_agent(id).is_some()) {
+            if self.city_traffic.as_ref().is_some_and(|t|t.core_traffic().bus_agent(id).is_some()) || (v.crashed_driver() && sop_core::traffic::CityVehicle::supported_bus_body(&v.car)) {
                 return self.street_bus_entry(id);
             }
             if self.options.police && sop_core::traffic::CityVehicle::supported_police_body(&v.car) {
@@ -7780,7 +7780,7 @@ impl App {
                     heading: p.h,
                     forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
                     angular_velocity: p.angular_velocity,
-                    occupied: !p.loose,
+                    occupied: !p.loose || p.seated_after_crash,
                     wheel_picture: p.wheel_picture.map(Into::into),
                 });
             }

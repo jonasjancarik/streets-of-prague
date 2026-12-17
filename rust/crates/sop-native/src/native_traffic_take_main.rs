@@ -1,9 +1,9 @@
 //! Ordinary Source E: one actual Traffic lease through the existing GetIn owner.
+pub(crate) use crate::native_traffic_take::{Pending, State};
 use crate::*;
 use anyhow::ensure;
 #[cfg(test)]
 use sop_core::network::GraphBudget;
-pub(crate) use crate::native_traffic_take::{Pending,State};
 
 impl App {
     /// Receives the SAME unfiltered nearest-car result that the generic E path
@@ -15,10 +15,16 @@ impl App {
         let Some(native_motion::Key::City(id)) = selected else {
             return Ok(false);
         };
-        if !self
-            .city_traffic
+        let crashed = self
+            .city_motion
             .as_ref()
-            .is_some_and(|t| t.ordinary_driver_candidate(id))
+            .and_then(|(m, _)| m.vehicle(id))
+            .is_some_and(|v| v.crashed_road_driver());
+        if !crashed
+            && !self
+                .city_traffic
+                .as_ref()
+                .is_some_and(|t| t.ordinary_driver_candidate(id))
         {
             return Ok(false);
         }
@@ -75,11 +81,11 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("ordinary Original: {e:?}"))?;
         }
         let vehicle = self
-            .city_traffic
+            .city_motion
             .as_ref()
-            .unwrap()
-            .vehicle(id)
-            .context("actual selected Traffic car")?;
+            .and_then(|(m, _)| m.vehicle(id))
+            .or_else(|| self.city_traffic.as_ref()?.vehicle(id))
+            .context("actual selected road vehicle")?;
         ensure!(
             vehicle.car.physical.is_none()
                 && vehicle
@@ -106,32 +112,51 @@ impl App {
                 sop_core::crowd::Look::SOURCE_SELF,
             )
             .map_err(|e| anyhow::anyhow!("ordinary door: {e:?}"))?;
-        self.controlled_view.can_adopt(self.scene_epoch)?;
-        let source = self
-            .near_traffic_source
-            .as_ref()
-            .context("actual ordinary body bank preparing")?;
-        let seats = mvp
-            .driver_seats
-            .as_ref()
-            .context("actual ordinary SELF bounds preparing")?;
-        sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate()?;
-        let class = vehicle
-            .car
-            .four_wheel()
-            .context("actual ordinary profile")?
-            .class;
-        ensure!(
-            class != sop_core::vehicle::FourWheelClass::Taxi || self.mission_ready(),
-            "Taxi jobs are preparing"
-        );
-        let matrix = sop_core::presentation::car_transform(&vehicle.car, &vehicle.support, &world)
-            .map_err(|e| anyhow::anyhow!("ordinary body support: {e:?}"))?
-            .render_matrix_f64();
-        sop_render::near_city_cars::player::preflight_seat(source, seats, class, matrix)?;
-        let picture = match gpu.renderer.near_city_motion(source, id)? {
-            Some(p) => p,
-            None => sop_render::near_city_cars::player::ControlledMotion::new(source, id, class)?,
+        let picture = if sop_core::traffic::CityVehicle::supported_heavy_road_body(&vehicle.car) {
+            ensure!(
+                self.heavy_roads.ready(&gpu.renderer, &stream.cache)
+                    && self.heavy_roads.source.as_ref().is_some_and(|s| gpu
+                        .renderer
+                        .heavy_roads_ready(s)
+                        && s.body(vehicle.car.four_wheel().unwrap().class)
+                            .and_then(|b| b.pages[1].driver_seat)
+                            .is_some())
+                    && mvp.driver_seats.is_some(),
+                "Heavy vehicle seat preparing"
+            );
+            None
+        } else {
+            self.controlled_view.can_adopt(self.scene_epoch)?;
+            let source = self
+                .near_traffic_source
+                .as_ref()
+                .context("actual ordinary body bank preparing")?;
+            let seats = mvp
+                .driver_seats
+                .as_ref()
+                .context("actual ordinary SELF bounds preparing")?;
+            sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate()?;
+            let class = vehicle
+                .car
+                .four_wheel()
+                .context("actual ordinary profile")?
+                .class;
+            ensure!(
+                class != sop_core::vehicle::FourWheelClass::Taxi || self.mission_ready(),
+                "Taxi jobs are preparing"
+            );
+            let matrix =
+                sop_core::presentation::car_transform(&vehicle.car, &vehicle.support, &world)
+                    .map_err(|e| anyhow::anyhow!("ordinary body support: {e:?}"))?
+                    .render_matrix_f64();
+            sop_render::near_city_cars::player::preflight_seat(source, seats, class, matrix)?;
+            let picture = match gpu.renderer.near_city_motion(source, id)? {
+                Some(p) => p,
+                None => {
+                    sop_render::near_city_cars::player::ControlledMotion::new(source, id, class)?
+                }
+            };
+            Some(picture)
         };
         let memory = State::reserve(stream.navigation.drive.budget())?;
         let motion = &self
@@ -139,9 +164,15 @@ impl App {
             .as_ref()
             .context("actual ordinary return owner")?
             .0;
-        let reservation = motion
-            .reserve_city_control_slot(id)
-            .map_err(|e| anyhow::anyhow!("ordinary return: {e:?}"))?;
+        let reservation = if crashed {
+            None
+        } else {
+            Some(
+                motion
+                    .reserve_city_control_slot(id)
+                    .map_err(|e| anyhow::anyhow!("ordinary return: {e:?}"))?,
+            )
+        };
         let mounted =
             self.city_traffic.as_ref().unwrap().mounted_riders() + motion.mounted_riders();
         let crowd = self
@@ -154,15 +185,30 @@ impl App {
             self.options.stop_waiting,
             self.options.buses,
         )?;
-        let (vehicle, authority) =
-            match self.city_traffic.as_mut().unwrap().take_ordinary_driver(id) {
-                Ok(v) => v,
+        let (transfer, authority) = if let Some(reservation) = reservation {
+            let (vehicle, authority) =
+                match self.city_traffic.as_mut().unwrap().take_ordinary_driver(id) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        crowd.cancel_bus_driver_reservation(driver);
+                        return Err(e.into());
+                    }
+                };
+            (reservation.attach(vehicle), authority)
+        } else {
+            let mut transfer = match self.city_motion.as_mut().unwrap().0.take_for_control(id) {
+                Ok(t) => t,
                 Err(e) => {
                     crowd.cancel_bus_driver_reservation(driver);
-                    return Err(e.into());
+                    anyhow::bail!("crashed car transfer: {e:?}");
                 }
             };
-        let transfer = reservation.attach(vehicle);
+            let authority = transfer
+                .vehicle_mut()
+                .take_crashed_road_driver()
+                .expect("preflighted crashed driver");
+            (transfer, authority)
+        };
         self.traffic_take.pending = Some(Box::new(Pending {
             epoch: self.scene_epoch,
             id,
@@ -186,9 +232,11 @@ impl App {
             let error = self.player_vehicle.retain_bus_refusal(rejected);
             anyhow::bail!("preflighted ordinary entry changed; actual owner retained: {error:?}");
         }
-        self.controlled_view
-            .adopt(self.scene_epoch, picture)
-            .expect("ordinary picture owner was preflighted");
+        if let Some(picture) = picture {
+            self.controlled_view
+                .adopt(self.scene_epoch, picture)
+                .expect("ordinary picture owner was preflighted");
+        }
         self.controlled_appearance = Some(presentation::ControlledAppearance::from_owner(
             &self.game,
             &self.player_vehicle,
@@ -199,18 +247,59 @@ impl App {
         Ok(true)
     }
     pub(crate) fn prepare_ordinary_eviction(&mut self, dt: f64, cancel: bool) -> Result<bool> {
-        let world = GroundView::new(&self.mvp.as_ref().context("actual ordinary driver World")?.world,self.streaming.as_ref());
-        let stream=self.streaming.as_ref().context("actual ordinary walk owner")?;
-        let season=sop_core::season::Season::at(self.progress.season_day).context("actual ordinary driver season")?;
-        let wardrobe=sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]};
-        let figure_ready=self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready());
-        let model=self.mvp.as_ref().map(|m|&m.avatar);
-        let people=&self.people_visuals;let cycles=&self.cycle_visuals;
-        self.traffic_take.prepare(self.scene_epoch,&self.player_vehicle,&self.game,&world,&stream.navigation.walk,wardrobe,&mut||self.random.draw(),&mut|person|figure_ready&&model.is_some_and(|m|people.as_ref().is_some_and(|v|v.assets.supports(m,person.appearance.look))||cycles.as_ref().is_some_and(|v|v.assets.supports(m,person.appearance.look))),dt,cancel,self.city_crowd.as_mut().context("actual ordinary Crowd")?)
+        let world = GroundView::new(
+            &self
+                .mvp
+                .as_ref()
+                .context("actual ordinary driver World")?
+                .world,
+            self.streaming.as_ref(),
+        );
+        let stream = self
+            .streaming
+            .as_ref()
+            .context("actual ordinary walk owner")?;
+        let season = sop_core::season::Season::at(self.progress.season_day)
+            .context("actual ordinary driver season")?;
+        let wardrobe = sop_core::crowd::Wardrobe {
+            cold: season.cold,
+            warm: season.shares()[1],
+        };
+        let figure_ready = self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.renderer.simple_people_ready());
+        let model = self.mvp.as_ref().map(|m| &m.avatar);
+        let people = &self.people_visuals;
+        let cycles = &self.cycle_visuals;
+        self.traffic_take.prepare(
+            self.scene_epoch,
+            &self.player_vehicle,
+            &self.game,
+            &world,
+            &stream.navigation.walk,
+            wardrobe,
+            &mut || self.random.draw(),
+            &mut |person| {
+                figure_ready
+                    && model.is_some_and(|m| {
+                        people
+                            .as_ref()
+                            .is_some_and(|v| v.assets.supports(m, person.appearance.look))
+                            || cycles
+                                .as_ref()
+                                .is_some_and(|v| v.assets.supports(m, person.appearance.look))
+                    })
+            },
+            dt,
+            cancel,
+            self.city_crowd.as_mut().context("actual ordinary Crowd")?,
+        )
     }
 
     pub(crate) fn finish_ordinary_eviction(&mut self) -> Result<()> {
-        self.traffic_take.finish(self.scene_epoch,&mut self.player_vehicle)
+        self.traffic_take
+            .finish(self.scene_epoch, &mut self.player_vehicle)
     }
 }
 

@@ -365,7 +365,7 @@ fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render
     ordinary_contact("hatch", 16., 0.3);
 }
 #[test]
-fn actual_ordinary_van_contact_release_allows_same_lease_source_approach_only_after_completion() {
+fn actual_ordinary_van_contact_requires_same_driver_eviction() {
     ordinary_contact("van", 10., 1.4);
 }
 fn ordinary_contact(kind: &str, speed: f64, offset: f64) {
@@ -422,7 +422,7 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64) {
         serde_json::to_value(&v.car.four_wheel().unwrap().variant).unwrap()
     );
     // Both ordinary fixtures are supported. Neither active Traffic
-    // cabin admits entry until its actual high-closing release completes.
+    // cabin admits vacant entry, even after a high-closing release.
     assert_eq!(row["supported_player_four_wheel"], true);
     {
         use native_player_vehicle::{Error, NativePlayerVehicle};
@@ -491,7 +491,8 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64) {
     assert_eq!(pose.paint, paint);
     assert_eq!(bridge.merged_poses(&traffic).count(), 1);
     assert!(motion.events().iter().any(|e| e.detached == Some(id)));
-    assert!(motion.loose()[0].vehicle().has_empty_cabin());
+    assert!(pose.seated_after_crash && motion.loose()[0].vehicle().crashed_driver());
+    assert!(!motion.loose()[0].vehicle().has_empty_cabin());
     assert_eq!(ids.available(), 1023);
     let status = bridge.status(&motion);
     assert!(status["fault"].is_null());
@@ -680,24 +681,17 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64) {
                     &mut |_| false
                 )
                 .unwrap_err(),
-            Error::Unready
+            Error::Occupied
         );
         assert_eq!(motion.loose()[0].vehicle().id(), id);
         assert_eq!(motion.reserved_returns(), 0);
-        // Owner-only CPU admission; actual GPU/cabin readiness remains the
-        // existing application callback, not a new Ready capability here.
-        let action = player
-            .try_interact_loose_with_cabins(
-                &mut game,
-                &mut motion,
-                &traffic,
-                &Flat,
-                &[],
-                Look::SOURCE_SELF,
-                &mut |_| true,
-            )
-            .unwrap();
-        assert!(matches!(action, CabinAction::Progress(CabinProgress::Entering(x)) if x == id));
+        player.preflight_ordinary_entry(&game,motion.vehicle(id).unwrap(),&Flat,Look::SOURCE_SELF).unwrap();
+        let mut transfer=motion.take_for_control(id).unwrap();
+        let driver=transfer.vehicle_mut().take_crashed_road_driver().unwrap();
+        assert!(transfer.vehicle_mut().take_crashed_road_driver().is_none());
+        player.enter_ordinary_traffic(&mut game,transfer,&motion,&Flat,Look::SOURCE_SELF).unwrap();
+        assert!(game.boarding.entry_driver);
+        player.ordinary_driver_released(driver).unwrap();
         assert_eq!(player.controlled_key(), native_motion::Key::City(id));
         assert!(game.boarding.active());
         assert_eq!(motion.reserved_returns(), 1);
@@ -822,7 +816,7 @@ fn standing_contact(kind: &str) {
     assert!(!game.car.damage_state().unwrap().undamaged());
     assert_eq!(motion.counters().standing_resolved, 1);
     assert_eq!(motion.loose().len(), 1);
-    assert!(motion.loose()[0].vehicle().has_empty_cabin());
+    assert!(motion.loose()[0].vehicle().crashed_driver());
     assert_eq!(motion.loose()[0].vehicle().id(), p.id);
     assert!(traffic.poses().is_empty());
     assert_eq!(bridge.loose_poses()[0].id, p.id);

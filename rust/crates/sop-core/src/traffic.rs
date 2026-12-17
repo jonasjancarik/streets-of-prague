@@ -311,7 +311,7 @@ enum CabinProvenance {
     SourcePavementDriverReturned{epoch:u64,sequence:u64},
     SourcePavementDriver,
     ContactReleasePending,
-    SourceContactReleased,
+    CrashedDriver,
     SourceSharedBike,
     SourceStartupBike,
     SourceStreetCycle,

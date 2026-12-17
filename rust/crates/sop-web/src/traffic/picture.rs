@@ -166,7 +166,7 @@ impl City {
                 heading: p.h,
                 forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
                 angular_velocity: p.angular_velocity,
-                occupied: !p.loose,
+                occupied: !p.loose || p.seated_after_crash,
                 wheel_picture: p.wheel_picture.map(|p| near_city_cars::WheelPicture {
                     dents: p.dents,
                     external: p.external,

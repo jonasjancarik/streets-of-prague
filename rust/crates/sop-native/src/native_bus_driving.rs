@@ -28,20 +28,22 @@ impl App {
             g.renderer.simple_people_ready() && g.renderer.detailed_avatar_active()),
             "actual bus body and occupant pictures preparing");
         let traffic=self.city_traffic.as_ref().context("actual bus Traffic")?.core_traffic();
-        let permit=if let Some(id)=street {
+        let crashed=street.filter(|&id| self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(id))
+            .is_some_and(|v|v.crashed_driver() && sop_core::traffic::CityVehicle::supported_bus_body(&v.car)));
+        let permit=if crashed.is_some(){None}else if let Some(id)=street {
             let world=GroundView::new(&self.mvp.as_ref().context("bus world")?.world,self.streaming.as_ref());
-            owner.ride.street_driver_permit(traffic,id,&self.game,&world)?
+            Some(owner.ride.street_driver_permit(traffic,id,&self.game,&world)?)
         } else {
-            owner.ride.takeover_permit(traffic)?
+            Some(owner.ride.takeover_permit(traffic)?)
         };
-        let id = permit.id();
-        let reservation = self
+        let id=crashed.unwrap_or_else(||permit.as_ref().unwrap().id());
+        let reservation = if crashed.is_some(){None}else{Some(self
             .city_motion
             .as_ref()
             .context("actual bus return owner preparing")?
             .0
             .reserve_city_control_slot(id)
-            .map_err(|e| anyhow::anyhow!("bus return: {e:?}"))?;
+            .map_err(|e| anyhow::anyhow!("bus return: {e:?}"))?)};
         // F deliberately leaves even between stops, exactly before ordinary
         // enterOrExit restricted to this same car. No alternative is selected.
         if street.is_none() && !self.bus_alight(native_surface_exit::BusExit::Takeover)? { return Ok(true); }
@@ -49,12 +51,7 @@ impl App {
             &self.mvp.as_ref().context("actual bus World")?.world,
             self.streaming.as_ref(),
         );
-        let v = self
-            .city_traffic
-            .as_ref()
-            .unwrap()
-            .vehicle(id)
-            .context("actual bus after Source leave")?;
+        let v=self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(id)).or_else(||self.city_traffic.as_ref()?.vehicle(id)).context("actual bus after Source leave")?;
         if street.is_none() && !self.game.quick_entry_available(&v.car, &v.support, &world)
         {
             return Ok(true);
@@ -81,6 +78,7 @@ impl App {
             .as_mut()
             .context("actual driver shared Crowd preparing")?
             .reserve_bus_driver(graph,self.city_traffic.as_ref().unwrap().mounted_riders()+self.city_motion.as_ref().unwrap().0.mounted_riders(),self.options.stop_waiting)?;
+        let (transfer,authority)=if let Some(permit)=permit{
         let (vehicle, authority) = match self
             .city_traffic
             .as_mut()
@@ -96,8 +94,16 @@ impl App {
                 return Err(e.into());
             }
         };
+        (reservation.unwrap().attach(vehicle),authority)
+        }else{
+            let mut transfer=match self.city_motion.as_mut().unwrap().0.take_for_control(id){
+                Ok(t)=>t,
+                Err(e)=>{self.city_crowd.as_mut().unwrap().cancel_bus_driver_reservation(driver);anyhow::bail!("crashed bus transfer: {e:?}");}
+            };
+            let authority=transfer.vehicle_mut().take_crashed_bus_driver().expect("preflighted crashed bus driver");
+            (transfer,authority)
+        };
         let motion = &mut self.city_motion.as_mut().unwrap().0;
-        let transfer = reservation.attach(vehicle);
         self.bus_service.driver = Some((authority, driver));
         let entry = if street.is_some() {
             self.player_vehicle.enter_street_bus(&mut self.game,transfer,motion,&world)

@@ -875,7 +875,7 @@ impl State {
             }else if let Some(v)=m.vehicle(rec.id){
                 if !visible(v) { rec.close = false; continue; }
                 let pose=m.loose().iter().find(|p|p.vehicle().id()==rec.id).and_then(|p|p.retained_transform()).context("bus actual loose picture")?;
-                (&v.car,Mode::Loose,pose,false)
+                (&v.car,Mode::Loose,pose,v.crashed_driver())
             }else{continue};
             let kind=match c.body_key(){"bus"=>0,"minibus"=>1,_=>anyhow::bail!("bus record changed actual body class")};
             let model = transform.render_matrix_f64().to_cols_array_2d();

@@ -1,5 +1,5 @@
 //! Cold player-owned cabin admission. Generic detach never proves vacancy;
-//! the separate completed source contact-release path is the only traffic proof.
+//! only actual driver departure certifies a crashed cabin as vacant.
 use super::*;
 use crate::vehicle::{self, BodyStyle};
 
@@ -7,12 +7,12 @@ impl CityVehicle {
     /// First Taxi fixture; Source TYPES.taxi forces this paint for every variant.
     pub const PLAYER_TAXI_NAME: &'static str = "Schade|Avanta|1.5 T";
     pub const PLAYER_TAXI_PAINT: &'static str = "#e9c62f";
-    /// Source-restored player or completed ordinary contact-release cabin. Proof
+    /// Source-restored player or explicitly vacated cabin. Proof
     /// stays private in the linear owner through entry/exit; no setter exists.
     pub fn has_empty_cabin(&self) -> bool {
         matches!(
             self.cabin,
-            CabinProvenance::RestoredPlayer | CabinProvenance::SourcePlaced | CabinProvenance::SourceParkedReturned{..} | CabinProvenance::SourceContactReleased | CabinProvenance::SourcePoliceTaken | CabinProvenance::SourceRefuseDriverReleased | CabinProvenance::SourceOrdinaryDriverReleased
+            CabinProvenance::RestoredPlayer | CabinProvenance::SourcePlaced | CabinProvenance::SourceParkedReturned{..} | CabinProvenance::SourcePoliceTaken | CabinProvenance::SourceRefuseDriverReleased | CabinProvenance::SourceOrdinaryDriverReleased
         ) && self.car.four_wheel().is_some()
     }
     /// Every canonical named ordinary Source profile; base Hatch/Sedan/Van keep

@@ -191,7 +191,7 @@ impl NativeMotionBridge {
     #[cfg(feature="rapier-physics")]
     pub fn publish_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId,transform:presentation::Transform)->Result<(),Error>{
         let v=motion.vehicle(id).ok_or(Error::Ownership)?;if !v.source_parked_origin()||self.poses.iter().any(|p|p.id==id)||self.cycle_poses.iter().any(|p|p.id==id){return Err(Error::Ownership);}let c=&v.car;let mut paint=native_traffic::paint(v.paint()).map_err(Error::Traffic)?;if c.burnt==Some(true){paint[3]=2.;}let height=v.support.height.ok_or(Error::Pose)?;
-        match c.kind(){VehicleKind::FourWheel(_)=>{if !self.parked_picture_room(1,0)?{return Err(Error::Limit);}self.poses.push(Pose{id,class:c.four_wheel().ok_or(Error::Pose)?.class,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,braking:c.braking,angular_velocity:c.w,loose:true,broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:native_traffic::WheelPicture::from_car(c),transform});},VehicleKind::TwoWheel(kind)=>{if !self.parked_picture_room(0,1)?{return Err(Error::Limit);}self.cycle_poses.push(CyclePose{stand:c.parked_stand(),share_system:c.share.as_ref().map(|s|s.system),id,kind,courier:c.courier,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:true,braking:c.braking,transform,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()});}}Ok(())
+        match c.kind(){VehicleKind::FourWheel(_)=>{if !self.parked_picture_room(1,0)?{return Err(Error::Limit);}self.poses.push(Pose{id,class:c.four_wheel().ok_or(Error::Pose)?.class,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,braking:c.braking,angular_velocity:c.w,loose:true,seated_after_crash:v.crashed_driver(),broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:native_traffic::WheelPicture::from_car(c),transform});},VehicleKind::TwoWheel(kind)=>{if !self.parked_picture_room(0,1)?{return Err(Error::Limit);}self.cycle_poses.push(CyclePose{stand:c.parked_stand(),share_system:c.share.as_ref().map(|s|s.system),id,kind,courier:c.courier,paint,x:c.x,y:c.y,h:c.h,height,level:v.support.level,vx:c.vx,vy:c.vy,angular_velocity:c.w,loose:true,braking:c.braking,transform,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()});}}Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn take_pavement_vehicle(
@@ -1307,6 +1307,7 @@ impl NativeMotionBridge {
                     let pose = self.next.get_mut(cursor)
                         .filter(|p| p.id == id && p.class == class && p.loose)
                         .ok_or(Error::Ownership)?;
+                    pose.seated_after_crash=vehicle.crashed_driver();
                     // Door animation advances between admission and publication.
                     if let Some(wheels) = &mut pose.wheel_picture {
                         wheels.doors = native_traffic::WheelPicture::door_angles(c);

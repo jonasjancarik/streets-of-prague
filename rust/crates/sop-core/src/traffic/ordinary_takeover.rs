@@ -50,10 +50,17 @@ impl Traffic {
     }
 }
 impl CityVehicle {
+    pub fn crashed_road_driver(&self)->bool{
+        self.crashed_driver() && (Self::supported_player_four_wheel(&self.car)||Self::supported_heavy_road_body(&self.car))
+    }
+    pub fn take_crashed_road_driver(&mut self)->Option<OrdinaryDriver>{
+        if !self.crashed_road_driver(){return None;}
+        self.cabin=CabinProvenance::OrdinaryDriverPending;
+        Some(OrdinaryDriver{id:self.id(),ids:self.identity.owner().clone()})
+    }
     pub fn pending_ordinary_driver(&self) -> bool {
         matches!(self.cabin, CabinProvenance::OrdinaryDriverPending)
-            && Self::supported_player_four_wheel(&self.car)
-            && self.car.four_wheel().is_some_and(|p| p.class.ordinary())
+            && (Self::supported_player_four_wheel(&self.car)||Self::supported_heavy_road_body(&self.car))
     }
 }
 impl CityVehicleOwner {
