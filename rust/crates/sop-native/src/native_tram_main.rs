@@ -585,9 +585,9 @@ impl App {
             let dt = if self.game.paused { 0. } else { real_dt };
             let mut ahead=crate::streaming::PassengerAhead::default();
             let taxi_scale=self.taxi_frame(dt,input.run,&mut ahead)?;
-            if self.taxi.preparing(){
+            if self.taxi.preparing() || self.taxi.landing_pending(){
                 self.tram_service.sampled = Some(sample);
-                self.tram_service.hold=Some("taxi_spawn_support");
+                self.tram_service.hold=Some(if self.taxi.landing_pending() { "taxi_landing_support" } else { "taxi_spawn_support" });
                 return Ok(false);
             }
             if self.taxi.riding() { input.jump = false; }

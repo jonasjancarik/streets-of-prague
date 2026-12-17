@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R966 Hold taxi landing before advancing the sampled frame (17 Dec 2026)
+
+Cold passenger exits request the full Source search area. Retain the exact exit reason and retry only the unpaid exit ahead of timers, fares and city steps. Accept seated E through a retained prefix. Strict native checks and native test compilation passed. Recheck manual, crash, broke and arrival exits under streaming and pause.
+
 ## R965 Retain surface passenger actions through streamed landing waits (17 Dec 2026)
 
 Bus and tram exits retain the original vehicle and manual, automatic or takeover decision while walking support streams. Ferry and funicular exits also wait for inspector probes. Restored deferred shore input and manual tram horn reporting. Strict Windows and Wasm checks and native/app/core/world test compilation passed. Recheck manual tram and passenger stops, cabin and ferry decision escape, lost bus and F takeover, tram horn events and restore.

@@ -202,7 +202,7 @@ pub(super) struct State {
     metres: f64,
     scale: f64,
     loading: bool,
-    landing_needed: Option<[f64; 2]>,
+    landing_needed: Option<([[f64; 2]; 2], Notice)>,
     note: Notice,
     paid: Option<(Firm, f64)>,
     note_t: f64,
@@ -300,6 +300,9 @@ impl State {
         self.landing_needed.is_some() || self.preparing()
             || matches!(self.pending, Some(Action::Board | Action::Call(_)))
     }
+    pub(super) fn landing_pending(&self) -> bool {
+        self.landing_needed.is_some()
+    }
     pub(super) fn preparing(&self) -> bool {
         self.spawn.is_some()
     }
@@ -357,7 +360,7 @@ impl State {
         traffic: Option<&NativeTraffic>,
     ) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
         let agent = traffic.and_then(|t| self.agent(t));
-        let landing = self.landing_needed.map(|p| (p, p));
+        let landing = self.landing_needed.map(|([min, max], _)| (min, max));
         let birth = self.spawn.as_ref().map(|search| (search.point,search.point));
         landing
             .into_iter()
@@ -659,25 +662,17 @@ impl App {
                 .vehicle(id)
                 .or_else(|| self.city_motion.as_ref().and_then(|(m, _)| m.vehicle(id)))
                 .map_or((w.x, w.y, w.h), |v| (v.car.x, v.car.y, v.car.h));
-            let mut missing = None;
-            let point = sop_world::placement::nearest_walkable(
-                |x, y| {
-                    let cell = sop_core::support::untracked_cell(&world, x, y);
-                    if cell.is_none() {
-                        missing = Some([x, y]);
-                    }
-                    cell.context("taxi landing preparing")
-                },
-                x + 2.2 * h.sin(),
-                y - 2.2 * h.cos(),
-                60.,
-            );
-            if let Some(p) = missing {
-                state.landing_needed = Some(p);
-                state.pending = Some(Action::Leave(reason));
-                return Ok(());
+            let search = sop_world::placement::Landing::Surface;
+            let at = [x + 2.2 * h.sin(), y - 2.2 * h.cos()];
+            let point = search.search(at, |x, y| world.placement_cell(x, y));
+            if let Some([x, y]) = point {
+                anyhow::ensure!(!world.outside_coverage(x, y), "taxi exit outside indexed map");
             }
-            Some((point?, h))
+            let Some(point) = point.filter(|p| world.ready(p[0], p[1])) else {
+                state.landing_needed = Some((search.bounds(at), reason));
+                return Ok(());
+            };
+            Some((point, h))
         } else {
             None
         };
@@ -735,6 +730,12 @@ impl App {
     // Exactly once before a new transit frame, never on a retained physics step.
     pub(super) fn taxi_frame(&mut self, dt: f64, fast: bool, ahead:&mut crate::streaming::PassengerAhead) -> Result<Option<f64>> {
         if dt <= 0. {
+            return Ok(None);
+        }
+        // Resume only the unpaid exit. The held frame already advanced the
+        // notice timer and may have metered its last segment or replanned.
+        if let Some((_, reason)) = self.taxi.landing_needed {
+            self.end_taxi(reason)?;
             return Ok(None);
         }
         self.taxi.marker = None;
@@ -1199,6 +1200,13 @@ mod tests {
         assert!(s.interaction_held());
         s.pending = None;
         assert!(!s.interaction_held());
+        s.phase = Phase::Riding;
+        let bounds = sop_world::placement::Landing::Surface.bounds([17., 43.]);
+        s.landing_needed = Some((bounds, Notice::Broke));
+        assert!(s.interaction_held() && s.landing_pending());
+        assert_eq!(s.interests(None).collect::<Vec<_>>(), [(bounds[0], bounds[1])]);
+        s.close(Notice::Broke);
+        assert!(!s.landing_pending() && s.interests(None).next().is_none());
     }
     #[test]
     fn list_navigation_wraps_without_booking_or_walking() {
