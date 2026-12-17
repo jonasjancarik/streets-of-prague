@@ -90,6 +90,9 @@ struct HostVelocities<'a> {
     external_count: usize,
     external: &'a ExternalVelocity<'a>,
 }
+fn bicycle(car:&sop_core::driving::Car)->bool{
+    matches!(car.kind(),sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike))
+}
 type ExternalVelocity<'a> =
     dyn Fn(usize) -> Result<(CityActorId, Threat), NetworkError> + 'a;
 struct NativeEnvironment<'a, G> {
@@ -720,7 +723,7 @@ impl NativeCrowd {
         };
         let original_threat = original
             .filter(|car| {
-                !host.controls(crate::native_motion::Key::Foreground)
+                !bicycle(car) && !host.controls(crate::native_motion::Key::Foreground)
                     && distance(car.vx, car.vy) > 5.
             })
             .map(|car| Threat {
@@ -764,7 +767,7 @@ impl NativeCrowd {
                     let key=crate::native_motion::Key::City(id);
                     let index=host.borrowed_loose_index(key)?;
                     let c=host.body(key)?.car;
-                    Some((index,Threat{x:c.x,y:c.y,vx,vy}))
+                    (!bicycle(c)).then_some((index,Threat{x:c.x,y:c.y,vx,vy}))
                 }),
                 external_count: host.external_count(),
                 external: &external,
@@ -807,7 +810,7 @@ impl NativeCrowd {
             self.prepared = false;
             self.velocities.clear();
             self.threats.clear();
-            if game.driving {
+            if game.driving && !bicycle(&game.car) {
                 self.threats.push(Threat {
                     x: game.car.x,
                     y: game.car.y,
@@ -829,7 +832,7 @@ impl NativeCrowd {
                 }
                 let v = a.vehicle();
                 self.velocity(v.id(), v.car.vx, v.car.vy)?;
-                self.moving_threat(Threat{x:v.car.x,y:v.car.y,vx:v.car.vx,vy:v.car.vy})?;
+                if !bicycle(&v.car) {self.moving_threat(Threat{x:v.car.x,y:v.car.y,vx:v.car.vx,vy:v.car.vy})?;}
             }
             if let Some((_,t))=returning { self.moving_threat(t)?; }
             if let Some(h) = host {

@@ -2493,6 +2493,10 @@ fn actor_demands_with_current_support(
 /// absent/unprepared Source cells stay solid. It supplies no playable support.
 pub(crate) struct ConstructorGrid<'a>(pub(crate) &'a Streaming);
 impl Ground for ConstructorGrid<'_> {
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
+        self.0.walker_fence(x,y,up,ground)
+    }
+    fn doorstep_at(&self,x:f64,y:f64)->bool{self.0.doorstep_at(x,y)}
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.0.standing_fence(x,y,radius,up,include)
     }
@@ -2534,6 +2538,10 @@ impl Ground for PreparedGround<'_> {
     fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
         self.world(x,y).map_or(255,|w|w.walker_cell_at(x,y,level,z))
     }
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
+        self.stream.map_or_else(||self.bounded.walker_fence(x,y,up,ground),|s|s.walker_fence(x,y,up,ground))
+    }
+    fn doorstep_at(&self,x:f64,y:f64)->bool{self.stream.is_some_and(|s|s.doorstep_at(x,y))}
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.stream.map_or_else(||self.bounded.crowd_fence(x,y,radius,up,include), |s| s.standing_fence(x,y,radius,up,include))
     }
@@ -2632,6 +2640,10 @@ impl Ground for GroundView<'_> {
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
         match self { Self::Stream(w)=>w.placement_cell(x,y), Self::Bounded(w)=>w.placement_cell(x,y) }
     }
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
+        match self { Self::Stream(w)=>w.walker_fence(x,y,up,ground), Self::Bounded(w)=>w.walker_fence(x,y,up,ground) }
+    }
+    fn doorstep_at(&self,x:f64,y:f64)->bool{matches!(self, Self::Stream(w) if w.doorstep_at(x,y))}
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         match self { Self::Stream(w)=>w.standing_fence(x,y,radius,up,include), Self::Bounded(w)=>w.crowd_fence(x,y,radius,up,include) }
     }
@@ -2773,6 +2785,10 @@ impl Ground for Streaming {
         let furniture = self.benches.crowd_cell(&self.cache, id, x, y);
         Some(world.crowd_grid_at(x,y,furniture))
     }
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
+        self.standing_fence_at(x,y,0.15,up,&|_,_|true,ground)
+    }
+    fn doorstep_at(&self,x:f64,y:f64)->bool{self.close.overlay_cell(0,x,y,0)!=0}
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
         self.standing_fence(x,y,radius,up,include)
     }

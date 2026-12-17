@@ -2308,6 +2308,9 @@ impl sop_core::play::Ground for World {
     fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8 {
         self.walker_cell_with_base(x,y,level,z,None)
     }
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
+        Ok(self.fence_sections.get().is_some_and(|s|s.blocks_at(x,y,0.15,up,ground)))
+    }
     fn crowd_fence(&self,x:f64,y:f64,r:f64,up:f64,include:&dyn Fn(i32,i32)->bool)->Result<bool,sop_core::network::NetworkError>{
         Ok(self.fence_sections.get().is_some_and(|s|{
             let tile=&self.tiles[0].metadata;

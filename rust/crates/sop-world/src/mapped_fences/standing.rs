@@ -67,14 +67,21 @@ impl Standing {
         Ok(true)
     }
     pub fn blocks(&self, x: f64, y: f64, r: f64, up: f64) -> bool {
+        self.blocks_at(x,y,r,up,None)
+    }
+    pub fn blocks_at(&self,x:f64,y:f64,r:f64,up:f64,ground:Option<f64>)->bool {
         self.sections
             .iter()
             .enumerate()
-            .any(|(i, s)| s.blocks(x, y, r, up) && self.fall(i).is_none())
+            .any(|(i, s)| s.blocks_at(x, y, r, up, ground) && self.fall(i).is_none())
     }
 }
 impl Section {
     pub fn blocks(&self, x: f64, y: f64, r: f64, up: f64) -> bool {
+        self.blocks_at(x,y,r,up,None)
+    }
+    pub fn blocks_at(&self,x:f64,y:f64,r:f64,up:f64,ground:Option<f64>)->bool {
+        if ground.is_some_and(|g|(g-f64::from(self.ground)).abs()>2.5) {return false;}
         let hedge = self.kind == Kind::Hedge as u32;
         if !hedge && up + 0.6 >= f64::from(self.height) {
             return false;

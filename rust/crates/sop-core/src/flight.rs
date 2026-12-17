@@ -79,12 +79,37 @@ impl Walker {
     /// Source Player.blocked uses current feet height and allows escape from
     /// inside a rail. The second axis observes any accepted first-axis move.
     pub fn fence_blocked(&self,world:&impl Ground,roof:bool,x:f64,y:f64)->Result<bool,crate::network::NetworkError>{
-        self.fence_from(world,roof,[self.x,self.y],[x,y])
+        self.fence_blocked_at(world,roof,x,y,None)
     }
-    pub fn fence_from(&self,world:&impl Ground,roof:bool,from:[f64;2],[x,y]:[f64;2])->Result<bool,crate::network::NetworkError>{
+    pub fn fence_blocked_at(&self,world:&impl Ground,roof:bool,x:f64,y:f64,ground:Option<f64>)->Result<bool,crate::network::NetworkError>{
+        self.fence_from(world,roof,[self.x,self.y],[x,y],ground)
+    }
+    pub fn fence_from(&self,world:&impl Ground,roof:bool,from:[f64;2],[x,y]:[f64;2],ground:Option<f64>)->Result<bool,crate::network::NetworkError>{
         if roof || self.perch>=0.3{return Ok(false);}
-        let standing=|a,b|world.crowd_fence(a,b,0.15,self.z,&|_,_|true);
+        let standing=|a,b|world.walker_fence(a,b,self.z,ground);
         Ok(standing(x,y)? && !standing(from[0],from[1])?)
+    }
+
+    // walkOverlap.ts. A newly streamed doorstep can overlap the stationary
+    // walker. Never step through a raw grid obstacle or onto another flight.
+    fn leave_step_overlap(&self,world:&impl Ground,blocked:&impl Fn(f64,f64)->bool)->Result<Option<[f64;2]>,Waiting>{
+        let speed=self.vx.hypot(self.vy);
+        if speed<0.1 || !world.doorstep_at(self.x,self.y){return Ok(None);}
+        let mut left=false;
+        for i in 1..=16 {
+            let x=self.x+self.vx/speed*f64::from(i)*0.05;
+            let y=self.y+self.vy/speed*f64::from(i)*0.05;
+            for [dx,dy] in [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]] {
+                ready(world,x+dx,y+dy)?;
+                if world.placement_cell(x+dx,y+dy).ok_or([x+dx,y+dy])?!=0{return Ok(None);}
+            }
+            if world.crowd_fence(x,y,0.15,self.z,&|_,_|true).map_err(|_|[x,y])?{return Ok(None);}
+            let step=world.doorstep_at(x,y);
+            if left && step{return Ok(None);}
+            left |= !step;
+            if !blocked(x,y){return Ok(Some([x,y]));}
+        }
+        Ok(None)
     }
 
     /// Host supplies an actual static upward contact close to this canonical
@@ -209,6 +234,8 @@ impl Walker {
             } else {
                 let waiting = std::cell::Cell::new(None);
                 let roof=support.level==Some(crate::support::ROOFTOP);
+                let height=support.height;
+                let street=support.level.unwrap_or(0)==0;
                 self.update_with_ledge(
                     dt,
                     ctl,
@@ -221,7 +248,7 @@ impl Walker {
                             waiting.set(Some([x, y]));
                             true
                         } else {
-                            blocked(x,y) || walker.fence_blocked(world,roof,x,y).unwrap_or_else(|_|{
+                            blocked(x,y) || walker.fence_blocked_at(world,roof,x,y,height).unwrap_or_else(|_|{
                                 waiting.set(Some([x,y]));
                                 true
                             })
@@ -238,6 +265,13 @@ impl Walker {
                                 true
                             }
                         }
+                    },
+                    |w| {
+                        if !street || waiting.get().is_some(){return None;}
+                        w.leave_step_overlap(world,&blocked).unwrap_or_else(|point|{
+                            waiting.set(Some(point));
+                            None
+                        })
                     },
                 );
                 if let Some(point) = waiting.get() {

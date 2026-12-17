@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1004 Resolve streamed doorway overlaps and level-aware walker fences (17 Dec 2026)
+
+Applied the upstream 2.5 m ground separation to the indexed and scalar standing fence queries used by walking, seat exits, support and contact consumers. Ground-level walkers obstructed by a newly loaded doorway search along velocity for up to 16 five-centimetre samples. Walls, other steps, standing barriers and unresolved ground prevent passage. Bicycles retain physical contacts and crowd obstruction velocities without triggering vehicle panic. First-person fallback hides the simple body in colour while retaining shadows. Added regression cases for fence levels and blocked exits. Strict Windows and Wasm checks and six-crate test compilation passed. Recheck stacked streets, late facades, crowd avoidance, seat transfers and eye views at stabilization.
+
 ## R1003 Render upstream two-wheelers, rental frames, pedals and stands (17 Dec 2026)
 
 Generated 22 body layouts from e0af0444 Three factories. Shared stationary frame, front and rear wheel index intervals retain the existing physical wheel readback. The renderer uses the new bank for both lit and shadow passes, including padded frame boxes and bare frames for riders wearing their bags. Connected rental identity to Slapeto and Pedalek at rest and in use, added paired kickstand parts on settled parked cycles and pitch plus foot-down bracing to moving pedals. Updated CPU and GPU totals, preserving the 16 MiB overlap guard. The original cycle contact fixture remains intact alongside separate new pedal samples. Checks passed on Windows and Wasm, six test targets compiled and offline generation matched. Verify clamping, control transfers, parking, plates, motion and rider contact during stabilization. No gameplay qualification.

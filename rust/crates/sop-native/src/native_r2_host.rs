@@ -23,7 +23,7 @@ pub fn foot_recoil(game:&mut Game,world:&impl Ground,before:[f64;2],delta:[f64;2
     let distance=(w.x-before[0]).hypot(w.y-before[1]);
     let view=game.walker_support.view(world);
     let point=unblocked_step([w.x,w.y],delta,world,|from,[x,y]|{
-        view.walker_stencil(x,y)||w.fence_from(world,view.level==sop_core::support::ROOFTOP,from,[x,y]).unwrap_or(true)
+        view.walker_stencil(x,y)||w.fence_from(world,view.level==sop_core::support::ROOFTOP,from,[x,y],Some(view.height)).unwrap_or(true)
     });
     w.x=point[0];
     w.y=point[1];

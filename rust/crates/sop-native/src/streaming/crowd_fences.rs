@@ -37,6 +37,7 @@ struct Query {
     high: [i32; 2],
     radius: f64,
     up: f64,
+    ground: Option<f64>,
 }
 
 impl Query {
@@ -53,13 +54,14 @@ impl Query {
             point,
             radius,
             up,
+            ground: None,
             low: point.map(|v| ((v - radius - 1.6) / 8.).floor() as i32),
             high: point.map(|v| ((v + radius + 1.6) / 8.).floor() as i32),
         })
     }
 
     fn hits(&self, section: &Section) -> bool {
-        section.blocks(self.point[0], self.point[1], self.radius, self.up)
+        section.blocks_at(self.point[0], self.point[1], self.radius, self.up, self.ground)
     }
 
     #[cfg(test)]
@@ -170,7 +172,11 @@ impl super::Streaming {
         up: f64,
         include: &dyn Fn(i32, i32) -> bool,
     ) -> Result<bool, NetworkError> {
-        let q = Query::new(x, y, r, up)?;
+        self.standing_fence_at(x,y,r,up,include,None)
+    }
+    pub(super) fn standing_fence_at(&self,x:f64,y:f64,r:f64,up:f64,include:&dyn Fn(i32,i32)->bool,ground:Option<f64>) -> Result<bool, NetworkError> {
+        let mut q = Query::new(x, y, r, up)?;
+        q.ground = ground;
         let live = |id, ordinal| {
             self.cache
                 .resident(id)
@@ -225,6 +231,12 @@ mod tests {
                 .indexed(&[s], &|_, _| true)
         };
         let gate = row(home, [-1., 0., 1., 0.], 1., Kind::Chain);
+        let mut query = Query::new(0.,0.,0.125,0.).unwrap();
+        for (dz,hit) in [(2.5,true),(-2.51,false),(2.51,false)] {
+            query.ground=Some(f64::from(gate.section.ground)+dz);
+            assert_eq!(query.scalar(&gate.section),hit);
+            assert_eq!(query.indexed(&[gate],&|_,_|true),hit);
+        }
         assert!(hit(gate, 0., 0.124, 0.39));
         assert!(!hit(gate, 0., 0.125, 0.));
         assert!(!hit(gate, 0., 0., 0.4));

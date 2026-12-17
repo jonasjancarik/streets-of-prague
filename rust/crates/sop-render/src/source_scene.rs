@@ -2640,7 +2640,7 @@ impl Renderer {
                 }
                 stats.triangles += 28;
             }
-            if self.avatar_visible && !self.detailed_avatar_visible {
+            if self.avatar_visible && !self.detailed_avatar_visible && !self.first_person_avatar {
                 let actor = &self.actors[0];
                 pass.set_pipeline(&source.actor);
                 pass.set_bind_group(1, &actor.bind, &[]);
@@ -2655,7 +2655,7 @@ impl Renderer {
                     &mut pass,
                     &mut stats,
                     {let p=source.avatar.as_ref().context("Source detailed avatar pipeline absent")?;[&p[0],&p[1]]},
-                    self.detailed_avatar.as_ref().unwrap().first_person,
+                    self.first_person_avatar,
                 );
             }
             pass.set_bind_group(2, &source.empty, &[]);

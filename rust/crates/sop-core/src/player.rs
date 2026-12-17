@@ -320,7 +320,7 @@ impl Walker {
         if self.flight.is_some() {
             return;
         }
-        self.update_with_ledge(dt, ctl, figure_size, |_,x,y|blocked(x,y), |_| false);
+        self.update_with_ledge(dt, ctl, figure_size, |_,x,y|blocked(x,y), |_| false, |_| None);
     }
     pub(crate) fn update_with_ledge(
         &mut self,
@@ -329,6 +329,7 @@ impl Walker {
         figure_size: f64,
         blocked: impl Fn(&Self,f64, f64) -> bool,
         mut leave_ledge: impl FnMut(&mut Self) -> bool,
+        escape: impl Fn(&Self)->Option<[f64;2]>,
     ) {
         if self.down > 0. {
             self.down -= dt;
@@ -406,11 +407,15 @@ impl Walker {
         if self.jumping() && self.z > 0.45 && leave_ledge(self) {
             return;
         }
+        let before=[self.x,self.y];
         if !blocked(self,self.x + self.vx * dt, self.y) {
             self.x += self.vx * dt;
         }
         if !blocked(self,self.x, self.y + self.vy * dt) {
             self.y += self.vy * dt;
+        }
+        if before==[self.x,self.y] && !self.jumping() && let Some(point)=escape(self) {
+            [self.x,self.y]=point;
         }
         let pace = if self.side.abs() > self.speed.abs() {
             self.side.abs()

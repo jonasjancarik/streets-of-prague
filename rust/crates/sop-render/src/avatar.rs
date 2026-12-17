@@ -344,7 +344,6 @@ pub struct ReadyAvatar {
     _sampler: wgpu::Sampler,
     texture_bytes: u64,
     phone_visible: bool,
-    pub(super) first_person: bool,
     #[cfg(not(target_arch="wasm32"))]
     staged_pose:std::sync::Mutex<Option<sop_world::models::avatar::AvatarUniform>>,
     /// CPU RGBA upload payload (authored chains plus four-byte neutral normal).
@@ -379,8 +378,8 @@ impl ReadyAvatar {
     pub fn retained_bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes()
     }
-    pub(super) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        self.draw_with_refs(pass,stats,[&self.pipelines[0],&self.pipelines[1]], self.first_person);
+    pub(super) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats,first_person:bool) {
+        self.draw_with_refs(pass,stats,[&self.pipelines[0],&self.pipelines[1]], first_person);
     }
     pub(super) fn draw_with<'a>(
         &'a self,
@@ -771,7 +770,6 @@ impl Renderer {
             _sampler: sampler,
             texture_bytes,
             phone_visible: false,
-            first_person: false,
             #[cfg(not(target_arch="wasm32"))]
             staged_pose:std::sync::Mutex::new(None),
             preparation_chain_bytes: texture_bytes,
@@ -830,7 +828,7 @@ impl Renderer {
         Ok(())
     }
     pub fn first_person_avatar(&mut self, active:bool) {
-        if let Some(actor)=self.detailed_avatar.as_mut(){ actor.first_person=active; }
+        self.first_person_avatar=active;
     }
     pub fn detailed_avatar_visible(&mut self, visible: bool) -> Result<()> {
         ensure!(

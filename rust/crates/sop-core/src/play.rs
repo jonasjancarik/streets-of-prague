@@ -24,6 +24,10 @@ pub trait Ground {
         self.placement_cell(x, y).unwrap_or(255)
     }
     /// A frozen constructor may use only its original cohort across tile boundaries.
+    fn walker_fence(&self,x:f64,y:f64,up:f64,_ground:Option<f64>)->Result<bool,crate::network::NetworkError>{
+        self.crowd_fence(x,y,0.15,up,&|_,_|true)
+    }
+    fn doorstep_at(&self,_x:f64,_y:f64)->bool{false}
     fn crowd_fence(&self, _x:f64, _y:f64, _radius:f64, _up:f64, _include:&dyn Fn(i32,i32)->bool) -> Result<bool,crate::network::NetworkError> {
         Ok(false)
     }
@@ -87,6 +91,10 @@ pub trait Ground {
 }
 impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> { (**self).placement_cell(x,y) }
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,crate::network::NetworkError>{
+        (**self).walker_fence(x,y,up,ground)
+    }
+    fn doorstep_at(&self,x:f64,y:f64)->bool{(**self).doorstep_at(x,y)}
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, crate::network::NetworkError> {
         (**self).crowd_fence(x,y,radius,up,include)
     }
@@ -485,7 +493,7 @@ impl Game {
         };
         if self.driving {
             let view = car_support.view(ground);
-            let door = vehicle.exit_door(|[x, y]| !ready(x, y) || view.walker_stencil(x,y) || self.walker.fence_blocked(ground,view.level==crate::support::ROOFTOP,x,y).unwrap_or(true))?;
+            let door = vehicle.exit_door(|[x, y]| !ready(x, y) || view.walker_stencil(x,y) || self.walker.fence_blocked_at(ground,view.level==crate::support::ROOFTOP,x,y,Some(view.height)).unwrap_or(true))?;
             let mut approach = vehicle.approach(door, [car.x, car.y]);
             approach.goal = approach.beside;
             Some(Plan::Exit {
@@ -521,7 +529,7 @@ impl Game {
             let approach = vehicle
                 .entry_door([self.walker.x, self.walker.y], |[x, y]| {
                     if !ready(x,y) { incomplete.set(true); return true; }
-                    view.walker_stencil(x,y) || self.walker.fence_blocked(ground,view.level==crate::support::ROOFTOP,x,y)
+                    view.walker_stencil(x,y) || self.walker.fence_blocked_at(ground,view.level==crate::support::ROOFTOP,x,y,Some(view.height))
                         .unwrap_or_else(|_| { incomplete.set(true); true })
                 })
                 .map(|door| vehicle.approach(door, [self.walker.x, self.walker.y]));

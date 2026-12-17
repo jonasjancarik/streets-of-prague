@@ -130,3 +130,18 @@ fn exact_perch_roof_and_jump_clearance() {
         .unwrap()
     );
 }
+
+#[test]
+fn streamed_step_only_allows_a_clear_forward_exit() {
+    struct Steps { wall:bool, next:bool }
+    impl Ground for Steps {
+        fn solid(&self,x:f64,_:f64)->bool{self.wall && x>=0.39}
+        fn height(&self,_:f64,_:f64)->f64{0.}
+        fn doorstep_at(&self,x:f64,_:f64)->bool{x<0.15 || (self.next && (0.25..0.35).contains(&x))}
+    }
+    let walker=Walker{vx:1.,..Default::default()};
+    let exit=|wall,next|walker.leave_step_overlap(&Steps{wall,next},&|x,_|x<0.45).unwrap();
+    assert_eq!(exit(false,false),Some([0.45,0.]));
+    assert_eq!(exit(true,false),None);
+    assert_eq!(exit(false,true),None);
+}

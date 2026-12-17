@@ -243,6 +243,7 @@ pub struct Renderer {
     original_hatch_visible: bool,
     hatch_owner: std::sync::Arc<()>,
     detailed_avatar: Option<avatar::ReadyAvatar>,
+    first_person_avatar: bool,
     detailed_avatar_visible: bool,
     original_hatch_cockpit: bool,
     furniture_bins: Option<furniture_bins::ReadyBins>,
@@ -567,6 +568,7 @@ impl Renderer {
             hatch: None,
             original_hatch_visible: true,
             detailed_avatar: None,
+            first_person_avatar: false,
             detailed_avatar_visible: false,
             original_hatch_cockpit: false,
             furniture_bins: None,
@@ -1765,7 +1767,7 @@ impl Renderer {
             if let Some(pipeline) = &self.actor_pipeline {
                 pass.set_pipeline(pipeline);
                 for (index, actor) in self.actors.iter().enumerate() {
-                    if (index == 0 && (!self.avatar_visible || self.detailed_avatar_visible)) || (index == 1 && !self.original_hatch_visible) {
+                    if (index == 0 && (!self.avatar_visible || self.detailed_avatar_visible || self.first_person_avatar)) || (index == 1 && !self.original_hatch_visible) {
                         continue;
                     }
                     pass.set_bind_group(1, &actor.bind, &[]);
@@ -1781,7 +1783,7 @@ impl Renderer {
                 .as_ref()
                 .filter(|_| self.detailed_avatar_visible && !self.cockpit_self_hidden())
             {
-                avatar.draw(&mut pass, &mut stats);
+                avatar.draw(&mut pass, &mut stats,self.first_person_avatar);
             }
             if let Some(hatch)=&self.hatch{hatch.draw_secondary(&mut pass,false,&mut stats);}
             if let Some(hatch) = &self.hatch && self.original_hatch_visible {

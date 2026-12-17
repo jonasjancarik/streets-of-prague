@@ -86,7 +86,7 @@ impl DriverExit {
             if !world.ready(at[0],at[1]) { return Ok(DriverPlacement::Support(at)); }
         }
         if view.walker_stencil(point[0],point[1]) ||
-            walker.fence_blocked(world,view.level==sop_core::support::ROOFTOP,point[0],point[1])? {
+            walker.fence_blocked_at(world,view.level==sop_core::support::ROOFTOP,point[0],point[1],Some(view.height))? {
             side = [-side[0], -side[1]];
             if door.is_some() {
                 back -= 1.1;

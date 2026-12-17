@@ -514,7 +514,7 @@ impl NativePersonContacts {
                 return Ok(false);
             }
         }
-        Ok(!game.walker.fence_blocked(ground,level==ROOFTOP,point[0],point[1])?)
+        Ok(!game.walker.fence_blocked_at(ground,level==ROOFTOP,point[0],point[1],Some(z))?)
     }
     /// Once per successful actual Traffic/body frame. Call before final crowd,
     /// avatar/camera extraction and consume ordered effects in this same step.
