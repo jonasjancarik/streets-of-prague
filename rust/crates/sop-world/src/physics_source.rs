@@ -742,14 +742,15 @@ impl<'a> Collector<'a> {
         self.reject(result)
     }
     fn passage_lining(&mut self,passages:Option<&crate::passages::Prepared>)->Result<()> {
-        if let Some(l)=passages.and_then(|p|p.lining.as_ref()){
-            for (i,t)in l.position.as_chunks::<9>().0.iter().enumerate(){
-                // Source's .045m drawn floor is an overlay on the SAME terrain
-                // support, not another competing ground/collider authority.
-                if l.finish[i*3]==2.{continue;}
-                self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;
-            }
-            for t in l.portal_position.as_chunks::<9>().0{self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;}
+        if let Some(p)=passages {
+            p.visit_lining(|face|{
+                // The raised visual floor is already supported by terrain.
+                if face.finish!=2 {
+                    let t=face.position;
+                    self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;
+                }
+                Ok(())
+            }).map_err(|e|e.downcast_ref::<Error>().copied().unwrap_or(Error::Invalid("passage lining stream")))?;
         }
         Ok(())
     }

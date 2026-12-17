@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1088 Stream dense surveyed passage banks in native tile workers (17 Dec 2026)
+
+All 684 mapped pages now generated locally alongside the e0af0444 survey. The 13 largest use a digest-bound gzip companion with ordered f64 support and contacts and original Float32 presentation. Reader streams records into indexed capture and the unpublished mesh, coalesces finish runs and releases compressed data. Native dense captures charge a larger exact lookup against the worker. Static scan checked 10084 input hashes and all companions across 3944317 lining and 125118 portal triangles. Original banks remain supported. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1087 Cut mapped passage openings through native OSM walls (17 Dec 2026)
 
 Source section subtraction now carries parent weights through flat and vaulted OSM cuts into f64 contacts, roof queries and attributed presentation. The v4 producer observes neighboring wall crossings, deck support and repaired home terrain even on IPR-free pages. The isolated survey generated 671 of 684 banks including all 42 OSM-only pages. All 9,915 dependencies matched. Thirteen large linings exceed byte or sample bounds and merged drives can exceed the old width check. These need a streaming representation. Original delivered banks remain in place. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.

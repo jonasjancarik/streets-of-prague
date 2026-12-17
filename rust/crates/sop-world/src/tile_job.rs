@@ -576,7 +576,10 @@ impl TileBytes {
         let sign_neighbor_bytes=self.signs.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes()));
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
         let relief_input_bytes=self.relief_input_bytes();
-        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes,relief_input_bytes,sign_neighbor_bytes])?;
+        // Bill immutable geometry separately from decoded metadata. Ownership
+        // moves into World before ground, capture and presentation phases.
+        let stream=self.passages.prepared.as_ref().map_or(0,|p|p.packed_bytes());
+        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes()-stream,shell_input_bytes,relief_input_bytes,sign_neighbor_bytes])?;
         let mut tile = TileMetadata::decode_original(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let fits = if let Some(p) = &index.bridge_preview {
             let mut left = physics_budget::INPUT_BYTES.checked_sub(metadata_budget)
@@ -630,6 +633,16 @@ impl TileBytes {
         })().map_err(|e|format!("{e:#}"));
         if let Err(e)=&source_ground_inputs{self.passages.prepared=None;self.passages.error=Some(format!("actual Source ground inputs: {e}"));}
         if self.source_ground_requested{source_ground_inputs.as_ref().map_err(|e|anyhow::anyhow!("requested actual Source ground: {e}"))?;}
+        let mut capture_limits=crate::physics_source::Limits::tile_capture(self.ground_work);
+        let ordinary_vertices=capture_limits.vertices;
+        if capture_limits.triangles>ordinary_vertices
+            && self.passages.prepared.as_ref().is_some_and(|p|p.solid_faces()>capture_limits.vertices) {
+            // Dense vaults need more than the ordinary exact-position table.
+            // Retain the native triangle and probe limits. The worker charges
+            // the actual table and growth overlap on every admission.
+            capture_limits.vertices=capture_limits.triangles;
+            capture_limits.bytes=2*crate::physics_source::TILE_CAPTURE_BYTES;
+        }
         let mut capture = (|| -> Result<_> {
             if !capture_physics{return Ok(None);}
             source_ground_inputs.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
@@ -639,7 +652,7 @@ impl TileBytes {
                     self.id,
                     source_digest,
                     tile.r#box,
-                    crate::physics_source::Limits::tile_capture(self.ground_work),
+                    capture_limits,
                 )?
                 .with_capture_profile(self.ground_work)?
                 .with_cancellation(&cancelled)
@@ -722,7 +735,7 @@ impl TileBytes {
         let source_render=source_capture||self.source_ground_requested||self.passages.prepared.is_some();
         let captured_input = if source_render {
             checked_bytes([
-                metadata_budget,decoded_metadata.capacity(),navigation_bytes,parking_bytes,sound_bytes,
+                stream,metadata_budget,decoded_metadata.capacity(),navigation_bytes,parking_bytes,sound_bytes,
                 index.retained_bytes()?,
                 carriageway.as_ref().map_or_else(|e|e.capacity(),crate::carriageway::Mask::retained_bytes),
                 self.metadata.capacity(),self.heights.capacity(),
@@ -816,7 +829,11 @@ impl TileBytes {
             let model_pins=self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::retained_model_bytes);
             let input=checked_bytes([captured_input.checked_sub(model_pins).context("landmark decoded model input ownership")?,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),
                 levels.iter().map(crate::levels::Level::retained_bytes).sum()])?;
-            ensure!(input<=physics_budget::INPUT_BYTES,
+            let table_extra=if matches!(capture,Ok(Some(_))) {
+                crate::physics_source::vertex_index::Index::bytes(capture_limits.vertices)?
+                    -crate::physics_source::vertex_index::Index::bytes(ordinary_vertices)?
+            }else{0};
+            ensure!(input<=checked_bytes([physics_budget::INPUT_BYTES,stream,table_extra])?,
                 "R1 retained terrain/level input category {:?}: {input}/{} (coverage {coverage_bytes}, passages {})",
                 self.id,physics_budget::INPUT_BYTES,self.passages.retained_bytes());
             ensure!(input.checked_add(model_pins).is_some_and(|n|n<=worker_bytes),"R1 actual terrain/decoded model worker overlap");
@@ -1171,6 +1188,7 @@ impl TileBytes {
             ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=worker_bytes,"passage same actual worker envelope");
             p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?,shell.as_ref().ok().and_then(|s|s.as_deref())).context("Source passage coherent visual publication")?;
         }
+        if let Some(p)=world.passages.prepared.as_mut().and_then(Arc::get_mut){p.release_stream();}
         let sign_walls=if self.signs.is_some(){
             let live=phase_bytes(&world,metadata_budget,&facade_chunks,shell_context_bytes)?;
             Some(crate::traffic_signs::walls::Input::prepare(&world,captured_ipr.as_ref().map(|b|b.as_slice()),worker_bytes.checked_sub(live).context("sign same paid wall phase")?,&cancelled).map_err(|e|format!("{e:#}")))
@@ -1316,7 +1334,7 @@ impl TileBytes {
             match &bins {
                 Ok(Some(receipt)) => {
                     ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES, cpu_budget_bytes,
-                        crate::physics_source::TILE_CAPTURE_BYTES])? <= worker_bytes,
+                        c.construction_limit_bytes()])? <= worker_bytes,
                         "fixed furniture collision phase exceeds admitted worker");
                     if let Err(error) = c.fixed_furniture(receipt) {
                         capture = Err(format!("fixed furniture collision: {error}"));

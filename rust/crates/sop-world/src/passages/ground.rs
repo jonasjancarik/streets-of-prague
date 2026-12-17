@@ -2,12 +2,13 @@ use super::*;
 impl Prepared{
     pub(super) fn ground_check(&self,world:&World,coverage:&[crate::native_wires::Coverage])->Result<(Vec<TileId>,Vec<TileId>)>{
         ensure!(world.tiles.len()==1&&[world.tiles[0].metadata.i,world.tiles[0].metadata.j]==self.tile&&coverage.len()<=8,"passage support world/coverage owner");
+        if let Some(p)=&self.packed{p.support(world)?;}
         let mut missing=Vec::new();
         let mut required=Vec::new();
         for &[x,y,h]in &self.ground_samples{
             // The upstream worker receives only tile.source.ground, including
             // for extended strips. Keep the prior banks' neighbor contract.
-            if self.format=="source_passages_v4" {
+            if matches!(self.format.as_str(),"source_passages_v4"|"source_passages_v5") {
                 let actual=world.capture_height(x,y);
                 ensure!((actual-h).abs()<0.001,"passage worker ground differs at [{x},{y}]: actual={actual} prepared={h}");
                 continue;

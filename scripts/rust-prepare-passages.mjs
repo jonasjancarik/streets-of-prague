@@ -152,6 +152,45 @@ function deckSupport(k,m,g){
   g.tramTips=tramTips(groundAt(g),levels,splitTrams(tracks,decks,levels));
  }
 }
+// Preserve the worker's f64 contact coordinates. Colour and UV become
+// Float32Array in passageLining.ts. Only one finish is legal per triangle.
+// Keep large pages out of the JSON parser and stream them in source order.
+function pack(doc,key){
+ const l=doc.lining,samples=doc.ground_samples.length;
+ const faces=(l?.position.length??0)/9,portals=(l?.portalPosition.length??0)/9;
+ if(faces+portals<=30000&&samples<=65536)return;
+ if(!Number.isInteger(faces+portals)||faces+portals>1048576||samples>524288)throw Error('passage stream domain');
+ const bytes=Buffer.allocUnsafe(samples*24+(faces+portals)*133);
+ let offset=0,runs=0,last=-1,solid=0;
+ function number(v,wide){
+  if(!Number.isFinite(v)||Math.abs(v)>=1e6)throw Error('invalid passage coordinate');
+  offset=wide?bytes.writeDoubleLE(v,offset):bytes.writeFloatLE(v,offset);
+ }
+ for(const p of doc.ground_samples)for(const v of p)number(v,true);
+ function emit(n,pos,color,uv,finish){
+  for(let i=0;i<n;i++){
+   const k=i*3,code=finish?finish[k]:25;
+   if(finish&&(!Number.isInteger(code)||code<0||code>24||code!==finish[k+1]||code!==finish[k+2]))throw Error('passage face finish');
+   if(last!==code){runs++;last=code;}
+   if(code!==2)solid++;
+   bytes[offset++]=code;
+   for(let j=0;j<9;j++)number(pos[i*9+j],true);
+   for(let j=0;j<9;j++)number(color[i*9+j],false);
+   for(let j=0;j<6;j++)number(uv?uv[i*6+j]:0,false);
+  }
+ }
+ if(l){
+  emit(faces,l.position,l.color,l.uv,l.finish);
+  emit(portals,l.portalPosition,l.portalColor);
+ }
+ if(offset!==bytes.length)throw Error('passage stream length');
+ const encoded=gzipSync(bytes,{level:6});
+ if(encoded.length>40*1024*1024)throw Error('passage stream encoded credit '+encoded.length);
+ doc.lining=null;doc.ground_samples=[];
+ doc.packed={samples,faces,portals,runs,solid,digest:hash(encoded),bytes:encoded.length};
+ mkdirSync(resolve(out,'tiles'),{recursive:true});
+ writeFileSync(resolve(out,'tiles/'+key+'.passages.bin.gz'),encoded);
+}
 const hits=new Map();
 async function prepare(key,crossingsOnly){
 
@@ -173,7 +212,7 @@ async function prepare(key,crossingsOnly){
    if(!g.roadSurfaces.length)delete g.roadSurfaces;
    deckSupport(k,m,g);at=groundAt(g);
   }
-  const h=at(x,y);if(!Number.isFinite(h))throw Error('actual passage support unavailable');samples.set(`${x}/${y}`,[x,y,h]);if(samples.size>65536)throw Error('passage support work bound');return h;
+  const h=at(x,y);if(!Number.isFinite(h))throw Error('actual passage support unavailable');samples.set(`${x}/${y}`,[x,y,h]);if(samples.size>524288)throw Error('passage support work bound');return h;
  }
  input('landmarks.json');
  const marks=marksFor(key,meta);
@@ -213,11 +252,12 @@ async function prepare(key,crossingsOnly){
    liner.passageLining(paths,houses,meta.box,height,liningMasks,Float32Array.from(near));
  const changes=[...(edits??[])].map(([slot,vertices])=>({parent:parents[slot],vertices}));
  const source_digest=hash(Buffer.from(JSON.stringify(Object.entries(sources).sort(([a],[b])=>a.localeCompare(b)))));
- if(args.includes('--write-descriptor')){mkdirSync(resolve(root,'rust/crates/sop-world/src/passages'),{recursive:true});writeFileSync(resolve(root,'rust/crates/sop-world/src/passages/surveyed.rs'),'// Actual Source passage preparation functions/dependencies.\npub const UPSTREAM_DIGEST: &str = '+JSON.stringify(source_digest)+';\n');}
- const doc={source_digest,format:'source_passages_v4',tile:[meta.i,meta.j],box:meta.box,index_sha256:hash(indexBytes),source_hashes:sources,input_hashes:inputs,ipr_triangles:n,raw_passages:meta.passages,open_passages:paths,sections,edits:changes,ground_samples:[...samples.values()],lining:lining??null,profile:{ground:'actual Source TIN/labelled heights and exact Source kerb caller/CPU Canvas on the tile worker home grid; optional road-profile/road-surface absent and runtime verifies same support',parent_identity:'original IPR triangle; f64 point and barycentric weights before display conversion',geometry:'actual Source reachPassages/openPassages/passageLining',render_and_physics_atomic:true}};
+ if(args.includes('--write-descriptor')){mkdirSync(resolve(root,'rust/crates/sop-world/src/passages'),{recursive:true});writeFileSync(resolve(root,'rust/crates/sop-world/src/passages/streamed.rs'),'// Actual Source passage preparation functions/dependencies.\npub const UPSTREAM_DIGEST: &str = '+JSON.stringify(source_digest)+';\n');}
+ const doc={source_digest,format:'source_passages_v5',tile:[meta.i,meta.j],box:meta.box,index_sha256:hash(indexBytes),source_hashes:sources,input_hashes:inputs,ipr_triangles:n,raw_passages:meta.passages,open_passages:paths,sections,edits:changes,ground_samples:[...samples.values()],lining:lining??null,profile:{ground:'actual Source TIN/labelled heights and exact Source kerb caller/CPU Canvas on the tile worker home grid; optional road-profile/road-surface absent and runtime verifies same support',parent_identity:'original IPR triangle; f64 point and barycentric weights before display conversion',geometry:'actual Source reachPassages/openPassages/passageLining',render_and_physics_atomic:true}};
+ pack(doc,key);
  const encoded=Buffer.from(JSON.stringify(doc)),compressed=gzipSync(encoded,{level:9});if(encoded.length>16*1024*1024||compressed.length>4*1024*1024)throw Error('prepared passage bank byte bound: '+encoded.length+' bytes, '+compressed.length+' compressed, '+(lining?.position.length??0)/9+' triangles');
  mkdirSync(resolve(out,'tiles'),{recursive:true});const path=resolve(out,`tiles/${key}.passages.json.gz`);writeFileSync(path,compressed);
- console.log(JSON.stringify({tile:key,paths:paths.length,sections:sections.length,parents:changes.length,cut_triangles:changes.reduce((n,e)=>n+e.vertices.length/3,0),lining_triangles:(lining?.position.length??0)/9,portal_triangles:(lining?.portalPosition.length??0)/9,support_samples:samples.size,worker_ground_tiles:at?1:0,encoded:compressed.length,decoded:encoded.length,sha256:hash(compressed),path}));
+ console.log(JSON.stringify({tile:key,packed:doc.packed,paths:paths.length,sections:sections.length,parents:changes.length,cut_triangles:changes.reduce((n,e)=>n+e.vertices.length/3,0),lining_triangles:(lining?.position.length??0)/9,portal_triangles:(lining?.portalPosition.length??0)/9,support_samples:samples.size,worker_ground_tiles:at?1:0,encoded:compressed.length,decoded:encoded.length,sha256:hash(compressed),path}));
 }
 
 try{for(const key of tiles){

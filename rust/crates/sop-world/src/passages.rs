@@ -7,6 +7,8 @@ use std::{collections::BTreeMap,io::Read,mem::size_of,sync::Arc};
 mod descriptor;
 mod upstream;
 mod surveyed;
+mod packed;
+mod streamed;
 // Previously qualified banks still authenticate against their exact producer.
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
@@ -26,6 +28,7 @@ pub struct Lining {
 }
 #[derive(Deserialize)]
 pub struct Prepared {
+    #[serde(default)] packed:Option<packed::Packed>,
     #[serde(skip)]artifact:[u8;32],
     format:String,source_digest:String,pub tile:[i32;2],pub r#box:[f64;4],
     index_sha256:String,pub input_hashes:BTreeMap<String,String>,
@@ -40,10 +43,10 @@ impl State {
     pub fn pending_ground_neighbors(&self)->&[TileId]{&self.needed_ground}
     pub fn required_ground_neighbors(&self)->&[TileId]{&self.required_ground}
     pub fn retained_bytes(&self)->usize{self.prepared.as_ref().or(self.pending_ground.as_ref()).map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+(self.needed_ground.capacity()+self.required_ground.capacity())*size_of::<TileId>()+self.error.as_ref().map_or(0,String::capacity)}
-    pub fn status(&self)->serde_json::Value{serde_json::json!({"declared":self.declared,"ready":self.declared==0||self.prepared.is_some(),"scope":if self.prepared.is_some(){"actual_source_passages"}else{"coarse_blocked"},"error":self.error,"needed_ground_tiles":self.needed_ground,"required_ground_tiles":self.required_ground,"parents":self.prepared.as_ref().map_or(0,|p|p.edits.len()),"lining_triangles":self.prepared.as_ref().and_then(|p|p.lining.as_ref()).map_or(0,|l|l.position.len()/9),"bytes":self.retained_bytes()})}
+    pub fn status(&self)->serde_json::Value{serde_json::json!({"declared":self.declared,"ready":self.declared==0||self.prepared.is_some(),"scope":if self.prepared.is_some(){"actual_source_passages"}else{"coarse_blocked"},"error":self.error,"needed_ground_tiles":self.needed_ground,"required_ground_tiles":self.required_ground,"parents":self.prepared.as_ref().map_or(0,|p|p.edits.len()),"lining_triangles":self.prepared.as_ref().map_or(0,|p|p.lining_counts().0),"bytes":self.retained_bytes()})}
     pub(crate) fn verify(&mut self,world:&World,raw:Option<&[u8]>,coverage:&[crate::native_wires::Coverage]){
         if let Some(p)=self.prepared.take(){
-            let result=(||->Result<(Vec<TileId>,Vec<TileId>)>{let neighbors=p.ground_check(world,coverage)?;if raw.is_none()&&p.ipr_triangles==0&&p.edits.is_empty()&&world.tiles[0].metadata.ipr.is_none()&&p.format=="source_passages_v4"{return Ok(neighbors);}let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
+            let result=(||->Result<(Vec<TileId>,Vec<TileId>)>{let neighbors=p.ground_check(world,coverage)?;if raw.is_none()&&p.ipr_triangles==0&&p.edits.is_empty()&&world.tiles[0].metadata.ipr.is_none()&&matches!(p.format.as_str(),"source_passages_v4"|"source_passages_v5"){return Ok(neighbors);}let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
                 for e in &p.edits{let t=e.parent as usize;let points=std::array::from_fn(|v|{let at=8+t*18+v*6;let word=|i|f64::from(i16::from_le_bytes([raw[at+i],raw[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});p.cut(e.parent,points,|_|Ok(()))?;}Ok(neighbors)})();
             match result{Ok((required,missing))=>{self.required_ground=required;if missing.is_empty(){self.prepared=Some(p);}else{self.needed_ground=missing;self.pending_ground=Some(p);self.error=Some("actual compatible neighboring ground coverage pending".into());}},Err(e)=>self.error=Some(format!("{e:#}"))}
         }
@@ -59,6 +62,8 @@ impl Prepared {
         let producer = match result.format.as_str() {
             "source_passages_v1" => result.source_digest == V1_DIGEST
                 && !result.input_hashes.contains_key("landmarks.json"),
+            "source_passages_v5" => result.source_digest == streamed::UPSTREAM_DIGEST
+                && result.input_hashes.contains_key("landmarks.json"),
             "source_passages_v4" => result.source_digest == surveyed::UPSTREAM_DIGEST
                 && result.input_hashes.contains_key("landmarks.json"),
             "source_passages_v3" => result.source_digest == upstream::UPSTREAM_DIGEST
@@ -82,6 +87,7 @@ impl Prepared {
             for v in &e.vertices{ensure!(v[3]>=-1e-6&&v[4]>=-1e-6&&v[3]+v[4]<=1.+1e-6,"passage original triangle weights");}
         }
         ensure!(result.ground_samples.len()<=65536&&result.ground_samples.iter().flatten().all(|n|n.is_finite()&&n.abs()<1e6),"passage actual support samples");
+        if let Some(p)=&result.packed{ensure!(result.format=="source_passages_v5"&&result.lining.is_none()&&result.ground_samples.is_empty(),"mixed passage representations");p.validate()?;}
         if let Some(l)=&result.lining{
             let n=l.position.len()/3;ensure!(l.position.len().is_multiple_of(9)&&n<=262144*3&&l.color.len()==n*3&&l.uv.len()==n*2&&l.finish.len()==n&&l.portal_position.len().is_multiple_of(9)&&l.portal_position.len()<=262144*9&&l.portal_color.len()==l.portal_position.len(),"actual lining attributes");
             ensure!(l.position.iter().chain(&l.color).chain(&l.uv).chain(&l.finish).chain(&l.portal_position).chain(&l.portal_color).all(|n|n.is_finite()&&n.abs()<1e6),"finite passage lining");
@@ -91,7 +97,7 @@ impl Prepared {
         ensure!(result.retained_bytes()<=RETAINED_LIMIT,"passage retained credit");Ok(Arc::new(result))
     }
     pub fn retained_bytes(&self)->usize{
-        size_of::<Self>()+self.format.capacity()+self.source_digest.capacity()+self.index_sha256.capacity()+self.input_hashes.iter().map(|(k,v)|k.capacity()+v.capacity()+128).sum::<usize>()+
+        size_of::<Self>()+self.packed_bytes()+self.packed.as_ref().map_or(0,|p|p.digest.capacity()+packed::SCRATCH)+self.format.capacity()+self.source_digest.capacity()+self.index_sha256.capacity()+self.input_hashes.iter().map(|(k,v)|k.capacity()+v.capacity()+128).sum::<usize>()+
         self.sections.capacity()*size_of::<crate::osm_buildings::passages::Section>()+self.raw_passages.capacity()*size_of::<Path>()+self.raw_passages.iter().map(|p|p.pts.capacity()*16).sum::<usize>()+self.edits.capacity()*size_of::<Edit>()+self.edits.iter().map(|e|e.vertices.capacity()*40).sum::<usize>()+self.ground_samples.capacity()*24+
         self.lining.as_ref().map_or(0,|l|(l.position.capacity()+l.color.capacity()+l.uv.capacity()+l.finish.capacity()+l.portal_position.capacity()+l.portal_color.capacity())*8)
     }
@@ -128,12 +134,18 @@ pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&
         (TileId(64,52),"8e83b4dc85fb6ffff572e5e0e0185f5cdda344b997227e89462ffcbbe45a0c34")=>include_bytes!("../../../assets/passages-e0af0444/tiles/64_52.passages.json.gz"),
         _=>&encoded,
     };
-    let prepared=Prepared::decode(bytes,index,id)?;let mut total=0usize;
+    let mut prepared=Prepared::decode(bytes,index,id)?;let mut total=0usize;
     for(path,expected)in &prepared.input_hashes{
         ensure!(path=="index.json"||path=="landmarks.json"||(path.starts_with("tiles/")&&!path.contains("..")&&path.bytes().all(|b|b.is_ascii_alphanumeric()||b"/_-.".contains(&b))),"passage source path scope");
         let bytes=if path==&format!("tiles/{}_{}.json",id.0,id.1){metadata.to_vec()}else{source.read(path).await.with_context(||format!("passage dependency {path}"))?};
         total=total.checked_add(bytes.len()).context("passage dependency byte overflow")?;ensure!(total<=64*1024*1024,"passage dependency read credit");
         ensure!(hex(&bytes)==*expected,"actual passage dependency hash mismatch: {path}");
         if path=="index.json"{let a=MapIndex::decode(&bytes)?;ensure!(a.format==index.format&&a.area==index.area&&a.built==index.built&&a.size==index.size&&a.origin==index.origin&&a.bbox_wgs84==index.bbox_wgs84&&a.tile==index.tile&&a.cols==index.cols&&a.rows==index.rows&&a.tiles==index.tiles&&a.ipr_ref==index.ipr_ref&&a.gzip==index.gzip&&a.terrain.n==index.terrain.n&&a.terrain.step==index.terrain.step&&a.terrain.unit==index.terrain.unit&&a.terrain.structures==index.terrain.structures&&match(&a.tin,&index.tin){(None,None)=>true,(Some(a),Some(b))=>a.format==b.format&&a.tiles==b.tiles,_=>false},"passage source index differs from actual map owner");}
-    }Ok(Some(prepared))
+    }
+    if let Some(p)=Arc::get_mut(&mut prepared).context("passage fetch ownership")?.packed.as_mut(){
+        let bytes=source.read(&format!("tiles/{}_{}.passages.bin.gz",id.0,id.1)).await?;
+        ensure!(bytes.len()==p.bytes&&bytes.capacity()<=crate::MAX_ASSET_BYTES&&hex(&bytes)==p.digest,"passage stream identity");
+        p.data=bytes;
+    }
+    Ok(Some(prepared))
 }

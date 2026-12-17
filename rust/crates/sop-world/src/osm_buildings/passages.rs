@@ -57,7 +57,7 @@ impl Section {
             && min_x < max_x
             && min_y < max_y
             && half > 0.
-            && half <= 8.08
+            && half <= 1024. // reachPassages unions overlapping roads before cutting
             && rise >= 0.
             && spring > 0.
             && (top - spring - rise).abs() < 1e-6
