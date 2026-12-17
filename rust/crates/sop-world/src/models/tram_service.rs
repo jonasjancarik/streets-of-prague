@@ -7,8 +7,8 @@ use std::{mem::size_of, sync::Arc};
 pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_TEXTURES: usize = 184;
 pub const PREPARATION_PEAK_BYTES: usize = 192 * 1024 * 1024;
-pub const VERTICES: usize = 526773;
-const PAYLOAD: &str = "9bcead3b4ff9d9c72b4d22990d1dc7ef8deee6eed41e7be2dc7803da400b300a";
+pub const VERTICES: usize = 484365;
+const PAYLOAD: &str = "e7a4ae0125edaf5b9bd31d8aad5675b3d819fe6f31db09d0c6c7dccc16784e95";
 const TRAM: &str = "46048350f51527255febb7a2dd8d2a49d79e29226b156cb998be93f2567acbef";
 const DRIVERS: &str = "0b238f643c782bd9bc177718e4cdbd1ca3bd46185b086c277b697654045d1fdb";
 #[repr(C)]
@@ -40,6 +40,7 @@ pub struct Section {
     pub glass: usize,
     pub displays: Vec<usize>,
     pub numbers: Option<usize>,
+    pub fleet_series:Option<[u64;2]>,
     pub driver: Option<[f64; 3]>,
     pub headlamp: Option<[f64; 3]>,
 }
@@ -176,18 +177,13 @@ impl PreparedTrams {
         let actual_payload = hex(sha256(payload));
         let legacy = metadata.format == "sop-tram-service-v1"
             && actual_payload == PAYLOAD
-            && canonical_hash == "5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064";
+            && canonical_hash == "4d5c90130c0ffa7f0aa8bf1d81aeb66fa04d84817cd40514d3d7c7977cb3b327";
         let all = metadata.format == "sop-tram-service-v2"
             && [
                 (
-                    "6f7466459e1136640f45372364dd151500c67d7bbfbf5bbd348d5805c81b291e",
-                    "ddc2ae8aeee6dae87bacde9b18a3a8dcc6b534fd2e1f3be4ad1b0d0493bca8dd",
+                    "74ac41ce06c6fd09ac30ac0aa9739ceb33a4cd9cbc675c5a2dd5947030a0ba69",
+                    "ef7e6f13f80d9c17cb90da970102c624b854369257649949b05480fd17b3fd43",
                     "278bf1b6d80d2d0e9b7a8c8497cfc8c0148f9d37909505f74bfecf5363bac742",
-                ),
-                (
-                    "59298921b63f8d269ed25823cea91193d14bad6914182ae7dce3355f624615df",
-                    "64dc1529106dbf69b6c58a77d7bc06af44cefe03bee06eef65802eaca7ccd97c",
-                    "33d02366ddeb09dec1a56fdd221d555736262169071221fced6ff80f945342f4",
                 ),
             ]
             .iter()
@@ -212,10 +208,10 @@ impl PreparedTrams {
             "canonical actual Source tram geometry/labels"
         );
         ensure!(
-            metadata.draws.len() == 79
+            metadata.draws.len() == 80
                 && metadata.kinds.len() == 5
-                && metadata.driver_draws == [76, 77]
-                && metadata.roof_draw == 78
+                && metadata.driver_draws == [77, 78]
+                && metadata.roof_draw == 79
                 && metadata.textures.len() <= MAX_TEXTURES,
             "tram complete kinds/driver/draws"
         );
@@ -289,6 +285,9 @@ impl PreparedTrams {
                 "tram actual section layout"
             );
             for s in &k.sections {
+                ensure!(matches!((s.numbers,s.fleet_series),(None,None)) ||
+                    (s.numbers.is_some() && s.fleet_series.is_some_and(|[first,last]| first>=1000 && first<=last && last<=9999)),
+                    "tram body fleet number range");
                 ensure!(
                     [s.front, s.length, s.pivot].into_iter().all(f64::is_finite)
                         && s.length > 0.
@@ -305,7 +304,7 @@ impl PreparedTrams {
                     .chain(s.displays.iter().copied())
                     .chain(s.numbers)
                 {
-                    ensure!(d < 76, "tram canonical section draw ownership");
+                    ensure!(d < 77, "tram canonical section draw ownership");
                 }
             }
         }

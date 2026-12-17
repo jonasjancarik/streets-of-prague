@@ -704,23 +704,23 @@ export function facadeTileIdentity(rel, bytes, index, readData) {
 /** Complete canonical native packet, never an arbitrary rendered proxy bank. */
 export function tramServiceIdentity(b,lines,tram,drivers){
   if(!Buffer.isBuffer(b)||b.length<64||b.length>64*1024*1024||b.subarray(0,8).toString()!=='SOPTRAM1'||b.readUInt32LE(8)!==1)fail('tram complete bank header');
-  const n=b.readUInt32LE(12),p=b.readUInt32LE(24);if(n>256*1024||b.readUInt32LE(16)!==526773||b.readUInt32LE(20)!==60||p<526773*60||b.length!==64+n+p)fail('tram complete bank dimensions');
+  const n=b.readUInt32LE(12),p=b.readUInt32LE(24);if(n>256*1024||b.readUInt32LE(16)!==484365||b.readUInt32LE(20)!==60||p<484365*60||b.length!==64+n+p)fail('tram complete bank dimensions');
   if(sha256(b.subarray(64))!==b.subarray(32,64).toString('hex'))fail('tram whole bank fingerprint');
   const m=JSON.parse(b.subarray(64,64+n)),payload=sha256(b.subarray(64+n));
   if(m.payload_sha256!==payload||!tram||sha256(tram)!==m.tram_sha256||!drivers||sha256(drivers)!==m.drivers_sha256||!lines||sha256(lines)!==m.label_source.lines_sha256)fail('tram actual geometry/assets/line identity');
   const canonical=['kinds','draws','driver_draws','materials','roof_draw','textures'].map(k=>JSON.stringify(m[k])).join('\n');
-  const legacy=m.format==='sop-tram-service-v1'&&payload==='9bcead3b4ff9d9c72b4d22990d1dc7ef8deee6eed41e7be2dc7803da400b300a'&&sha256(Buffer.from(canonical))==='5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064';
-  const known=[['6f7466459e1136640f45372364dd151500c67d7bbfbf5bbd348d5805c81b291e','ddc2ae8aeee6dae87bacde9b18a3a8dcc6b534fd2e1f3be4ad1b0d0493bca8dd','278bf1b6d80d2d0e9b7a8c8497cfc8c0148f9d37909505f74bfecf5363bac742'],['59298921b63f8d269ed25823cea91193d14bad6914182ae7dce3355f624615df','64dc1529106dbf69b6c58a77d7bc06af44cefe03bee06eef65802eaca7ccd97c','33d02366ddeb09dec1a56fdd221d555736262169071221fced6ff80f945342f4']];
+  const legacy=m.format==='sop-tram-service-v1'&&payload==='e7a4ae0125edaf5b9bd31d8aad5675b3d819fe6f31db09d0c6c7dccc16784e95'&&sha256(Buffer.from(canonical))==='4d5c90130c0ffa7f0aa8bf1d81aeb66fa04d84817cd40514d3d7c7977cb3b327';
+  const known=[['74ac41ce06c6fd09ac30ac0aa9739ceb33a4cd9cbc675c5a2dd5947030a0ba69','ef7e6f13f80d9c17cb90da970102c624b854369257649949b05480fd17b3fd43','278bf1b6d80d2d0e9b7a8c8497cfc8c0148f9d37909505f74bfecf5363bac742']];
   const all=m.format==='sop-tram-service-v2'&&known.some(([p,c,l])=>p===payload&&c===sha256(Buffer.from(canonical))&&l===sha256(Buffer.from(JSON.stringify({labels:m.labels,fleet:m.fleet}))));
   if(!legacy&&!all)fail('tram actual Source layout/materials');
-  return{bytes:b.length,sha256:sha256(b),format:m.format,vertices:526773,draws:m.draws.length,kinds:m.kinds.map(k=>({name:k.name,parts:k.sections.length})),routes:all?m.labels.length:1,label_layers:m.textures.length,line_sha256:sha256(lines),required_gaps:[...(all?[]:['other_36_lines']),'F_driving','ambient_stop_queues','rapier_tram_proxies']};
+  return{bytes:b.length,sha256:sha256(b),format:m.format,vertices:484365,draws:m.draws.length,kinds:m.kinds.map(k=>({name:k.name,parts:k.sections.length})),routes:all?m.labels.length:1,label_layers:m.textures.length,line_sha256:sha256(lines),required_gaps:[...(all?[]:['other_36_lines']),'F_driving','ambient_stop_queues','rapier_tram_proxies']};
 }
 
 /** Same complete Source model/caption bank and raw timetable closure as Native.
  * Whole-file authentication establishes bank identity; Native still decodes the
  * schedule semantics. No caption re-render, timetable rewrite or map filtering. */
 export function busServiceIdentity(bytes,index,raw,drivers,readShard) {
-  const canonical='69177968213e95b6c71a7bbf2cc0378904f59fea0c56c5e9ae4cbc3202eeddbd';
+  const canonical='84b7ef0730b6d057e590f09a733bb0276fd336f11499762e2a6ad8101c0fac41';
   const source='9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9';
   if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>16*1024*1024||sha256(bytes)!==canonical)fail('bus canonical complete bank identity');
   const ml=bytes.readUInt32LE(12),pl=bytes.readUInt32LE(16);
@@ -728,11 +728,11 @@ export function busServiceIdentity(bytes,index,raw,drivers,readShard) {
   const m=JSON.parse(bytes.subarray(64,64+ml));
   if(index?.area!=='praha'||!Buffer.isBuffer(raw)||raw.length>2*1024*1024||sha256(raw)!==source||m.captions.lines_sha256!==source)fail('bus actual Praha catalogue identity');
   if(!Buffer.isBuffer(drivers)||drivers.length>1024*1024||sha256(drivers)!==m.drivers_sha256)fail('bus actual commercial driver identity');
-  if(m.format!=='sop-bus-service-v1'||sha256(bytes.subarray(64+ml))!==m.payload_sha256||m.captions.routes.length!==602||m.captions.records.length!==1523||m.captions.raw_bytes!==199622656)fail('bus complete Source model/caption layout');
+  if(m.format!=='sop-bus-service-v1'||sha256(bytes.subarray(64+ml))!==m.payload_sha256||m.captions.routes.length!==602||m.captions.records.length!==1844||m.captions.raw_bytes!==214085632)fail('bus complete Source model/caption layout');
   const catalog=JSON.parse(raw),ids=[...new Set(Array.isArray(catalog.timetables)?catalog.timetables:[])];
   if(ids.length>64||ids.some(i=>!Number.isInteger(i)||i<0||i>=64))fail('bus declared timetable shard list');
   const shards=ids.map(id=>{const file='bus-timetable-'+id+'.json',b=readShard(file);if(!Buffer.isBuffer(b)||b.length>4*1024*1024)fail('bus required timetable shard '+file);try{JSON.parse(b);}catch{fail('bus invalid timetable JSON '+file);}return{file,bytes:b.length,sha256:sha256(b)};});
-  return{bytes:bytes.length,sha256:canonical,format:m.format,models:2,routes:602,caption_records:1523,source_sha256:source,drivers_sha256:m.drivers_sha256,shards,timetable_semantics:'Native decode and ordinary runtime acceptance remain separate'};
+  return{bytes:bytes.length,sha256:canonical,format:m.format,models:2,routes:602,caption_records:1844,source_sha256:source,drivers_sha256:m.drivers_sha256,shards,timetable_semantics:'Native decode and ordinary runtime acceptance remain separate'};
 }
 
 /** Exact canonical banks consumed by the native standing-transit readers. */

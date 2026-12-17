@@ -5,6 +5,7 @@ impl ReadyBuses {
         d: &wgpu::Device,
         q: crate::texture_filtering::Filtering,
     ) -> wgpu::BindGroup {
+        let rear=self.rears.create_view(&wgpu::TextureViewDescriptor{dimension:Some(wgpu::TextureViewDimension::D2Array),..Default::default()});
         let lv = self.labels.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -29,6 +30,7 @@ impl ReadyBuses {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&rv),
+                },wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::TextureView(&rear),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,

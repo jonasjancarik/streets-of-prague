@@ -335,7 +335,7 @@ mod tests {
             .unwrap();
         assert!(pool.complete(work.run()).unwrap());
         assert!(pool.cpu_ready(&next));
-        assert_eq!(pool.status()["decoded_bytes"], 393216);
+        assert_eq!(pool.status()["decoded_bytes"], 438272);
         let escaped=pool.inner.lock().unwrap().slots[next.slot()].ready.as_ref().unwrap().clone();
         let paid=cache.counts().cpu_bytes;
         assert_eq!(paid,escaped.cpu.bytes());

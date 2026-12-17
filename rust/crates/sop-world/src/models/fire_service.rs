@@ -8,7 +8,7 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
-const CANONICAL: &str = "659686064a54425bab8fa4de70c89de1982fb81b54377fdf6118ed5ff0949541";
+const CANONICAL: &str = "52118b066b4884b13f5a7fb1a652d22f112d0537c580fe5cec46e53b2dc8f39f";
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GearVertex {
@@ -153,7 +153,7 @@ impl PreparedFire {
             "actual fire body/doors/cabin"
         );
         ensure!(
-            metadata.source_hashes.len() == 9
+            metadata.source_hashes.len() == 11
                 && metadata.source_hashes.values().all(|h| h.len() == 64),
             "actual Source fire producers"
         );
@@ -183,13 +183,13 @@ impl PreparedFire {
         for (i, p) in metadata.pages.iter().enumerate() {
             ensure!(
                 p.street == (i == 1)
-                    && p.part.vertices == [9216, 56829][i]
-                    && p.part.indices == [9216, 82638][i],
+                    && p.part.vertices == [9216, 26216][i]
+                    && p.part.indices == [9216, 51126][i],
                 "complete fire page"
             );
             validate_part(&p.part, bytes, &mut offset, true)?;
             ensure!(
-                p.part.wheel_vertices == [[288; 4], [1131; 4]][i],
+                p.part.wheel_vertices == [[288; 4], [827; 4]][i],
                 "actual complete fire wheel parts"
             );
         }

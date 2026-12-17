@@ -25,6 +25,8 @@ registerHooks({
     let source=readFileSync(new URL(url),'utf8').replaceAll('\r\n','\n').replaceAll('import.meta.env','({})');
     if(url.endsWith('/car.ts')){
       source+='\nexport {ambulanceGeometry,TYPES,VR_CAB,doorsOf};';
+    }
+    if(url.endsWith('/commercialGeometry.ts')){
       // Tag parts at their actual Source emission, before merging. Positions,
       // topology, normals, paint, UVs and glass classification remain unchanged.
       source=replaceOnce(source,'    g.translate(x, y, z);\n    c.set(colour === paintColour',
@@ -56,8 +58,14 @@ assert.equal(spec.mass,3200);assert.equal(spec.drive,'rwd');assert.equal(spec.ca
 const chunks=[],pages=[];let offset=0;
 for(const street of [false,true]){
   globalThis.__sopAmbulanceWheel=-1;
-  const geometry=ambulanceGeometry(TYPES.ambulance,street);
-  assert.equal(geometry.index,null,'Source merged ambulance remains unindexed');
+  const source=ambulanceGeometry(TYPES.ambulance,street);
+  // Preserve the Source index order for the native triangle-list draw.
+  const geometry=source.index?source.toNonIndexed():source;
+  if(source.index){
+    assert.equal(geometry.attributes.position.count,source.index.count);
+    geometry.userData=source.userData;
+    source.dispose();
+  }
   const names=['position','normal','color','hinge','painted','uv','sourceWheel'];
   const count=geometry.attributes.position.count,vertices=Buffer.alloc(count*64),wheelVertices=[0,0,0,0];
   assert(count>0&&count<=200000);
@@ -80,7 +88,7 @@ for(const street of [false,true]){
 const livery=readFileSync(resolve(root,'public/ambulance-livery.webp'));assert(livery.length<=2*1024*1024);
 const texture={path:'ambulance-livery.webp',offset,bytes:livery.length,sha256:hash(livery)};
 chunks.push(livery);const payload=Buffer.concat(chunks);assert(payload.length<=16*1024*1024);
-const sourceFiles=['src/car.ts','src/ambulanceStreet.ts','src/driveTune.ts','src/vehicleLettering.ts','src/ambulance.ts'];
+const sourceFiles=['src/car.ts','src/commercialBodies.ts','src/commercialGeometry.ts','src/ambulanceStreet.ts','src/driveTune.ts','src/vehicleLettering.ts','src/ambulance.ts'];
 const metadata=Buffer.from(JSON.stringify({format:'sop-ambulance-service-v1',vertex_stride:64,spec,axles,doors,vr_cab:VR_CAB.ambulance,
   visual_wheels:{overhead:{centres:[[1.82,.5,-(2.1/2-.22)],[1.82,.5,2.1/2-.22],[-1.78,.5,-(2.1/2-.22)],[-1.78,.5,2.1/2-.22]],radius:.5},street:{centres:[[1.82,.42,-.871],[1.82,.42,.871],[-1.78,.42,-.871],[-1.78,.42,.871]],radius:.42}},
   pages,texture,payload_sha256:hash(payload),source_hashes:Object.fromEntries(sourceFiles.map(p=>[p,hash(Buffer.from(readFileSync(resolve(root,p),'utf8').replaceAll('\r\n','\n')))]))}));

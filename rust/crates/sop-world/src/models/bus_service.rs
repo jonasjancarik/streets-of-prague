@@ -10,8 +10,8 @@ pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
 pub const CAPTION_PEAK_BYTES: usize = 1024 * 1024;
 pub const RESIDENT_SETS: usize = 64;
 pub const PORTABLE_BYTES:&[u8]=include_bytes!("../../../../assets/bus-service-v1.bin.gz");
-const PID_BANK: &str = "6cf91d591b49db78c7c4d233ac1fdb1aa2c6ec4766c2189130fa2054b9a58490";
-const CANONICAL: &str = "69177968213e95b6c71a7bbf2cc0378904f59fea0c56c5e9ae4cbc3202eeddbd";
+const PID_BANK: &str = "b65beee6423893ce7ccc18864376317a82eb5e3733fb98475a61cc2b8ef13abf";
+const CANONICAL: &str = "84b7ef0730b6d057e590f09a733bb0276fd336f11499762e2a6ad8101c0fac41";
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -67,6 +67,9 @@ pub struct Body {
     pub pages: [Page; 2],
     pub boards: [[f64; 16]; 2],
     pub roof: [f64; 16],
+    pub rear:[f64;16],
+    pub street_boards:[[f64;16];2],
+    pub street_roof:[f64;16],
 }
 #[derive(Deserialize)]
 pub struct Driver {
@@ -99,6 +102,7 @@ pub struct Route {
     pub front: usize,
     pub side: usize,
     pub roof: usize,
+    pub rear:usize,
 }
 #[derive(Deserialize)]
 pub struct Captions {
@@ -137,7 +141,7 @@ pub struct Image {
 }
 pub struct CaptionSet {
     pub route: usize,
-    pub images: [Image; 3],
+    pub images: [Image; 4],
     owner: ModelIdentity,
 }
 fn hex(b: [u8; 32]) -> String {
@@ -151,9 +155,10 @@ impl PreparedBuses {
     /// caption. Call only under the same PREPARATION_PEAK_BYTES cold loan.
     pub fn from_portable(drivers:&[u8])->Result<Self>{
         ensure!(PORTABLE_BYTES.len()<=MAX_CACHE_BYTES,"bus portable encoded bound");
-        let mut raw=Vec::new();raw.try_reserve_exact(13_383_677)?;
-        flate2::read::GzDecoder::new(PORTABLE_BYTES).take(13_383_677).read_to_end(&mut raw)?;
-        ensure!(raw.len()==13_383_676&&hex(sha256(&raw))==CANONICAL,"complete bus portable bank authentication");
+        const SIZE:usize=14_216_182;
+        let mut raw=Vec::new();raw.try_reserve_exact(SIZE+1)?;
+        flate2::read::GzDecoder::new(PORTABLE_BYTES).take((SIZE+1)as u64).read_to_end(&mut raw)?;
+        ensure!(raw.len()==SIZE&&hex(sha256(&raw))==CANONICAL,"complete bus portable bank authentication");
         Self::decode(Arc::from(raw),drivers)
     }
     /// The existing scene cache must hold PREPARATION_PEAK_BYTES through decode;
@@ -172,9 +177,9 @@ impl PreparedBuses {
                 && 64 + ml + pl == cache.len(),
             "bus bank actual format/bounds"
         );
-        let (feed, records, routes) = match hex(sha256(&cache)).as_str() {
-            CANONICAL => (crate::bus_service::SOURCE_SHA, 1523, 602),
-            PID_BANK => (crate::bus_service::PID_SHA, 1517, 699),
+        let (feed, records, routes, raw_bytes) = match hex(sha256(&cache)).as_str() {
+            CANONICAL => (crate::bus_service::SOURCE_SHA, 1844, 602, 214_085_632),
+            PID_BANK => (crate::bus_service::PID_SHA, 1836, 699, 213_209_088),
             _ => anyhow::bail!("unrecognized bus/caption bank"),
         };
         ensure!(
@@ -199,7 +204,7 @@ impl PreparedBuses {
             metadata.captions.records.len() == records
                 && metadata.captions.routes.len() == routes
                 && metadata.captions.lines_sha256 == feed
-                && metadata.captions.raw_bytes == records * 131072,
+                && metadata.captions.raw_bytes == raw_bytes,
             "complete actual Source caption catalogue"
         );
         let bytes = &cache[payload..];
@@ -212,7 +217,7 @@ impl PreparedBuses {
                         .boards
                         .iter()
                         .flatten()
-                        .chain(&body.roof)
+                        .chain(&body.roof).chain(&body.rear).chain(body.street_boards.iter().flatten()).chain(&body.street_roof)
                         .all(|v| v.is_finite()),
                 "actual bus kind/board placement"
             );
@@ -243,8 +248,8 @@ impl PreparedBuses {
         let driver = mesh(d.vertex_offset, d.vertices, d.index_offset, d.indices)?;
         for r in &metadata.captions.records {
             ensure!(
-                r.width * r.height * 4 == 131072
-                    && r.decoded_bytes == 131072
+                (r.width,r.height)==match r.role.as_str(){"front"|"side"=>(512,64),"roof"=>(256,128),"rear"=>(176,64),_=>anyhow::bail!("unknown bus board")}
+                    && r.decoded_bytes == (r.width*r.height*4) as usize
                     && r.offset >= metadata.model_bytes
                     && r.offset.checked_add(r.bytes).is_some_and(|end| end <= pl)
                     && r.bytes <= 256 * 1024,
@@ -252,7 +257,7 @@ impl PreparedBuses {
             );
         }
         for r in &metadata.captions.routes {
-            for (i, role) in [(r.front, "front"), (r.side, "side"), (r.roof, "roof")] {
+            for (i, role) in [(r.front, "front"), (r.side, "side"), (r.roof, "roof"),(r.rear,"rear")] {
                 let c = metadata
                     .captions
                     .records
@@ -261,7 +266,7 @@ impl PreparedBuses {
                 ensure!(
                     c.role == role
                         && c.reference == r.reference
-                        && (role == "roof" || c.to == r.to),
+                        && (if matches!(role,"roof"|"rear"){c.to.is_empty()}else{c.to==r.to}),
                     "actual route/ref/destination caption association"
                 );
             }
@@ -314,8 +319,8 @@ impl PreparedBuses {
             .routes
             .get(route)
             .context("actual bus caption route")?;
-        let mut images = Vec::with_capacity(3);
-        for i in [r.front, r.side, r.roof] {
+        let mut images = Vec::with_capacity(4);
+        for i in [r.front, r.side, r.roof,r.rear] {
             ensure!(!cancel(), "bus caption decode canceled");
             let c = &self.metadata.captions.records[i];
             let bytes = &self.cache[self.payload + c.offset..self.payload + c.offset + c.bytes];
@@ -341,7 +346,7 @@ impl PreparedBuses {
             route,
             images: images
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("three actual caption pictures"))?,
+                .map_err(|_| anyhow::anyhow!("four actual caption pictures"))?,
             owner: self.identity(),
         })
     }
@@ -407,14 +412,14 @@ mod tests {
         let bytes = std::fs::read(path).unwrap();
         let drivers = std::fs::read(root.join("car-drivers.glb")).unwrap();
         let p = PreparedBuses::decode(Arc::from(bytes.clone()), &drivers).unwrap();
-        assert_eq!(p.metadata.captions.records.len(), 1523);
+        assert_eq!(p.metadata.captions.records.len(), 1844);
         assert_eq!(p.metadata.captions.routes.len(), 602);
         assert!(p.retained_bytes() < 96 * 1024 * 1024);
         let set = p.decode_caption_set(152, &|| false).unwrap();
         assert!(p.owns_set(&set));
         assert_eq!(
             set.images.iter().map(|i| i.pixels.len()).sum::<usize>(),
-            393216
+            438272
         );
         assert_eq!(p.metadata.captions.routes[152].reference, "176");
         assert!(p.decode_caption_set(152, &|| true).is_err());

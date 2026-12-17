@@ -68,7 +68,7 @@ pub fn source_gpu_bytes(source:&PreparedBuses)->u64{
 /// The retained caption arrays (labels + roofs, full mips) inside that
 /// recipe. They are created without contents; `upload_bus_caption` is their
 /// only writer and counts every filled slot in `Status::resident_caption_sets`.
-pub fn caption_gpu_bytes()->u64{texture_bytes(512,64,RESIDENT_SETS*2)+texture_bytes(256,128,RESIDENT_SETS)}
+pub fn caption_gpu_bytes()->u64{texture_bytes(512,64,RESIDENT_SETS*2)+texture_bytes(256,128,RESIDENT_SETS)+texture_bytes(176,64,RESIDENT_SETS)}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
@@ -83,7 +83,7 @@ const _:()=assert!(std::mem::offset_of!(Packed,doors)==64&&std::mem::offset_of!(
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Fittings {
-    boards: [[[f32; 4]; 4]; 6],
+    boards: [[[f32; 4]; 4]; 10],
     drivers: [[[f32; 4]; 4]; 2],
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -128,7 +128,7 @@ impl Frame {
                 i.id >> 32 > 0
                     && i.kind < 2
                     && i.lamps < crate::car_environment::frame::PACKED_LIMIT
-                    && i.surface <= 6
+                    && i.surface <= 7 && (i.surface!=7 || i.kind==0)
                     && i.route < source.metadata.captions.routes.len()
                     && i.slot
                         .is_none_or(|slot| slot < RESIDENT_SETS as u32
@@ -173,7 +173,7 @@ impl Frame {
                 let donor=if i.surface==3{let at=source.metadata.bodies[i.kind as usize].pages[1].driver_seat.expect("validated actual donor seat");i.dents.seat(at[0],at[1],at[2],at[3]).expect("validated actual donor dent")}else{[0.,1.]};
                 self.rows.push(Packed {
                     blows:i.dents,
-                    driver_dent:[donor[0] as f32,donor[1] as f32,0.,0.],
+                    driver_dent:[donor[0] as f32,donor[1] as f32,f32::from(i.surface>=4 && input.iter().any(|b|b.id==i.id && b.surface==1)),0.],
                     model: i.model.map(|c| c.map(|v| v as f32)),
                     doors: i.doors,
                     control: [
@@ -222,6 +222,7 @@ pub struct ReadyBuses {
     bind: wgpu::BindGroup,
     labels: wgpu::Texture,
     roofs: wgpu::Texture,
+    rears: wgpu::Texture,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
     ranges: [Range<u32>; DRAWS],
@@ -419,7 +420,7 @@ impl Renderer {
             limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
                 && limits.max_texture_dimension_2d >= 512
                 && limits.max_inter_stage_shader_variables>=12
-                && limits.max_sampled_textures_per_shader_stage>=14
+                && limits.max_sampled_textures_per_shader_stage>=15
                 && limits.max_samplers_per_shader_stage>=6
                 && (mode==crate::road_pose::Mode::UintTexture||limits.max_storage_buffers_per_shader_stage>=1
                 && limits.max_storage_buffer_binding_size>=(MAX_INSTANCES*POSE_BYTES)as u64)
@@ -472,8 +473,11 @@ impl Renderer {
         ranges[7] = first..indices.len() as u32;
         let fittings = Fittings {
             boards: std::array::from_fn(|n| {
-                let b = &source.metadata.bodies[n / 3];
-                let a = if n % 3 == 2 { b.roof } else { b.boards[n % 3] };
+                let b = &source.metadata.bodies[usize::from((3..9).contains(&n))];
+                let a = match n{
+                    9=>b.rear,8=>b.street_roof,6|7=>b.street_boards[n-6],
+                    2|5=>b.roof,_=>b.boards[n%3]
+                };
                 glam::Mat4::from_cols_array(&a.map(|v| v as f32)).to_cols_array_2d()
             }),
             drivers: std::array::from_fn(|n| {
@@ -492,7 +496,7 @@ impl Renderer {
             + MAX_INSTANCES * size_of::<Packed>()
             + size_of::<Fittings>()) as u64;
         let texture_bytes =
-            texture_bytes(512, 64, RESIDENT_SETS * 2) + texture_bytes(256, 128, RESIDENT_SETS);
+            caption_gpu_bytes();
         let retained = self.bus_service.as_ref().map_or(0, |b| b.frame.status.buffer_bytes + b.frame.status.texture_bytes);
         let upload = (vertices.len() * 52).max(indices.len() * 4).max(512 * 64 * 4) as u64;
         ensure!(
@@ -523,6 +527,8 @@ impl Renderer {
         )?;
         let labels = texture(self, 512, 64, RESIDENT_SETS * 2);
         let roofs = texture(self, 256, 128, RESIDENT_SETS);
+        let rears=texture(self,176,64,RESIDENT_SETS);
+        let rear=rears.create_view(&wgpu::TextureViewDescriptor{dimension:Some(wgpu::TextureViewDimension::D2Array),..Default::default()});
         let lv = labels.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -566,6 +572,11 @@ impl Renderer {
                         count: None,
                     },
                     wgpu::BindGroupLayoutEntry {
+                        binding: 5, visibility:wgpu::ShaderStages::FRAGMENT,
+                        ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2Array,multisampled:false},
+                        count:None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
                         binding: 3,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
@@ -598,6 +609,7 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&rv),
+                },wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::TextureView(&rear),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -666,6 +678,7 @@ impl Renderer {
             bind,
             labels,
             roofs,
+            rears,
             opaque,
             glass,
             ranges,
@@ -731,12 +744,12 @@ impl Renderer {
             for mip in 0..mips {
                 self.queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
-                        texture: if n == 2 { &b.roofs } else { &b.labels },
+                        texture: match n {2=>&b.roofs,3=>&b.rears,_=>&b.labels},
                         mip_level: mip,
                         origin: wgpu::Origin3d {
                             x: 0,
                             y: 0,
-                            z: if n == 2 {
+                            z: if n >= 2 {
                                 slot as u32
                             } else {
                                 slot as u32 * 2 + n as u32
@@ -899,8 +912,8 @@ mod tests {
         .validate(&m)
         .unwrap();
         assert_eq!(
-            super::texture_bytes(512, 64, 128) + super::texture_bytes(256, 128, 64),
-            33556736
+            super::caption_gpu_bytes(),
+            37401088
         );
     }
 }

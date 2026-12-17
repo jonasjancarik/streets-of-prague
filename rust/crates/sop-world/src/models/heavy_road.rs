@@ -9,7 +9,7 @@ use sop_core::vehicle::{Axles, FourWheelClass};
 use std::{collections::BTreeMap, io::Read, mem::size_of, sync::Arc};
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const PREPARATION_CPU_BYTES: usize = 64 * 1024 * 1024;
-const CANONICAL: &str = "55460f6ade78857ea32d11b7c14c5a559bf15ffda385ba40e8f1c9bfb2a390f2";
+const CANONICAL: &str = "99613949ddadf3fa0bbecb0107d09e26cd77b317b6d2a72c4594d83e2609436c";
 #[derive(Deserialize)]
 pub struct Group {
     pub start: usize,
@@ -106,7 +106,7 @@ impl PreparedHeavyRoad {
             "actual heavy road payload"
         );
         ensure!(
-            metadata.source_hashes.len() == 6
+            metadata.source_hashes.len() == 11
                 && metadata
                     .source_hashes
                     .values()
@@ -317,7 +317,7 @@ mod tests {
                 .iter()
                 .map(|b| b.pages.iter().map(|p| p.vertices).sum::<usize>())
                 .sum::<usize>(),
-            121638
+            109698
         );
         assert!(p.retained_bytes() < MAX_CACHE_BYTES);
         for b in &p.metadata.bodies {

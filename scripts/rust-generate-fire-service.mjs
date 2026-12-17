@@ -22,7 +22,10 @@ registerHooks({
   if(!url.endsWith('.ts'))return next(url,context);
   let s=readFileSync(new URL(url),'utf8').replaceAll('\r\n','\n').replaceAll('import.meta.env','({})');
   if(url.endsWith('/car.ts')){
-   s+='\nexport {fireGeometry,boxBuilder,TYPES,VR_CAB,doorsOf};';
+   s+='\nexport {fireGeometry,TYPES,VR_CAB,doorsOf};';
+   s+="\nexport {boxBuilder} from './commercialGeometry.ts';";
+  }
+  if(url.endsWith('/commercialGeometry.ts')){
    // Identity tags at genuine Source emissions; no position/normal/index edit.
    s=once(s,'    g.translate(x, y, z);\n    c.set(colour === paintColour',
     "    g.setAttribute('sourceWheel',new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(globalThis.__sopFireWheel??-1),1));\n    g.translate(x, y, z);\n    c.set(colour === paintColour");
@@ -90,7 +93,7 @@ for(const name of ['helmet','nozzle']){
 const image=readFileSync(resolve(root,'public/fire-appliance.webp'));assert(image.length<=2*1024*1024);
 const texture={path:'fire-appliance.webp',offset,bytes:image.length,sha256:hash(image)};
 chunks.push(image);const payload=Buffer.concat(chunks);assert(payload.length<=16*1024*1024);
-const sourceFiles=['src/car.ts','src/fireEngineStreet.ts','src/responderGear.ts','src/driveTune.ts','src/vehicleLettering.ts','src/brigade.ts','src/fire.ts','src/cannon.ts','src/rocketbox.ts'];
+const sourceFiles=['src/car.ts','src/commercialBodies.ts','src/commercialGeometry.ts','src/fireEngineStreet.ts','src/responderGear.ts','src/driveTune.ts','src/vehicleLettering.ts','src/brigade.ts','src/fire.ts','src/cannon.ts','src/rocketbox.ts'];
 const metadata=Buffer.from(JSON.stringify({format:'sop-fire-service-v1',spec,axles,doors,vr_cab:VR_CAB.fire,pages,gear,texture,
  visual_wheels:{overhead:{centres:[[2.8,.5,-1.03],[2.8,.5,1.03],[-1.7,.5,-1.03],[-1.7,.5,1.03]],radius:.5},
   street:{centres:[[2.76,.515,-1.075],[2.76,.515,1.075],[-1.72,.515,-1.075],[-1.72,.515,1.075]],radius:.515}},

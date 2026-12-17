@@ -903,7 +903,7 @@ impl State {
                 }
             }
             if ready && c.burnt != Some(true) {
-                for surface in 4..=6 {
+                for surface in 4..=if close && kind==0{7}else{6} {
                     self.rows.push(Instance { surface, ..base });
                 }
             }

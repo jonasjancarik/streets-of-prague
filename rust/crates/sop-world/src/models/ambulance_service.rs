@@ -8,7 +8,7 @@ use std::{io::Read, mem::size_of, sync::Arc};
 
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
-const CANONICAL: &str = "c365e87c68ca77c6499ed65cd54c295edcf3a20bc7defe8f767b182b113eb794";
+const CANONICAL: &str = "8941d3a98c721110d609ac877da7ae1906e5530f4c39e791c7fa15cc6277f9a7";
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -156,7 +156,7 @@ impl PreparedAmbulance {
             "actual ambulance body/door/cabin profile"
         );
         ensure!(
-            metadata.source_hashes.len() == 5
+            metadata.source_hashes.len() == 7
                 && metadata.source_hashes.values().all(|h| h.len() == 64),
             "actual ambulance Source owners"
         );
@@ -186,7 +186,7 @@ impl PreparedAmbulance {
             ensure!(
                 page.street == (i == 1)
                     && page.vertex_offset == offset
-                    && page.vertices == [9855, 143583][i]
+                    && page.vertices == [9855, 68163][i]
                     && page.driver_seat.is_none(),
                 "complete Source ambulance page/absence of invented driver"
             );
@@ -226,7 +226,7 @@ impl PreparedAmbulance {
                 );
             }
             ensure!(
-                wheels == page.wheel_vertices && wheels == [[780; 4], [5922; 4]][i],
+                wheels == page.wheel_vertices && wheels == [[780; 4], [3666; 4]][i],
                 "complete actual wheel parts"
             );
             ensure!(
@@ -235,10 +235,10 @@ impl PreparedAmbulance {
                 } else {
                     page.groups.len() == 2
                         && page.groups[0].start == 0
-                        && page.groups[0].count == 140703
+                        && page.groups[0].count == 65619
                         && page.groups[0].material == 0
-                        && page.groups[1].start == 140703
-                        && page.groups[1].count == 2880
+                        && page.groups[1].start == 65619
+                        && page.groups[1].count == 2544
                         && page.groups[1].material == 1
                 },
                 "actual ambulance opaque/glass groups"

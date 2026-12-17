@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 mod lights;
 pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
-const DRAWS: usize = 79;
+const DRAWS: usize = 80;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;
 const MIPS: u32 = 9;
 fn texture_bytes(layers: usize) -> u64 {
@@ -215,7 +215,7 @@ impl Frame {
                     0.,
                 ],
                 text: [
-                    ((if i.kind == 1 { 7100 } else { 9100 }) + i.id % 800) as f32,
+                    source.metadata.kinds[i.kind].sections[i.part].fleet_series.map_or(0.,|[first,last]|(first+i.id%(last-first+1)) as f32),
                     0.,
                     0.,
                     0.,

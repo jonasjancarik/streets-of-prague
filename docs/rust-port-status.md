@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1011 Refresh commercial vehicles and render rear bus signs and tram fleet numbers (17 Dec 2026)
+
+Source e0af0444 regenerated ambulance, fire, heavy road, bus and tram geometry. Preserved triangle order and wheel tags. All four bus caption roles decode and upload with actual fitted minibus placement, rear on close full buses only. Verified all compressed captions and both catalogue bindings. All five tram types use their actual fleet series and vertex colours, including the rear KT8. New local cache-e0af0444 banks include bus-service-v1.bin (602), bus-pid-v1.bin (699) and tram-services-v2.bin (37 lines, 184 textures). Repoint only future candidates. Original banks, player and receipts remain separate. The old alternate tram payload 59298921 has no matching updated feed here. Use the current complete 7a03cd48 lines catalogue. Recheck service admission, labels, texture filtering, glass, door and wheel motion and budget on device.
+
 ## R1010 Retain crashed traffic drivers through boarding and ignition (17 Dec 2026)
 
 The e0af0444 crash rule now keeps a seated driver on the original loose lease through active, standing and tram releases. Ordinary, heavy and bus entry consume that driver via the actual crowd reservation and boarding paths. Fire releases a fleeing driver without repeating the original traffic transfer. Updated body views, shared occupancy, owner and contact regression cases. Strict native, Wasm and six test-code checks passed. Verify crash to boarding, cancellation, flames during entry, police and service-specific paths. Browser entry integration deferred.
