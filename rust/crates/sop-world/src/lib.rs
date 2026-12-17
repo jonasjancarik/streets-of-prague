@@ -444,6 +444,15 @@ impl TileMetadata {
         }
         let extras=serde_json::from_slice::<Extras>(&decoded)?;
         t.source_solid_present=extras.solid.is_some();
+        // tiles.ts resolves one-way turn counts before lane measurement,
+        // parking and the ground workers, not just during graph admission.
+        for edge in &mut t.drive {
+            if let Some(n) = edge.source_lanes {
+                ensure!(edge.oneway && edge.lanes.is_none_or(|k| k == 0.)
+                    && n.is_finite() && n >= 1. && n.fract() == 0., "invalid inferred one-way lane count");
+                edge.lanes = Some(n);
+            }
+        }
         path_bridges::validate(&t.path_bridges)?;
         path_bridges::canopies(&mut t);
         if let Some(p)=&t.native_paint {

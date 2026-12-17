@@ -46,11 +46,14 @@ def steps(area, quick):
                 ["--group", "cover", "tree_sizes.py", "build", area, "--no-assemble"]]
     out.append(["layers.py", area, "--strict"])
     # Those marked read the OSM extract with pyosmium where the osmium command isn't installed.
-    for step, osmium in (("build_signals", 0), ("build_river", 0), ("build_lines", 0), ("build_metro", 0),
+    for step, osmium in (("build_river", 0), ("build_lines", 0), ("build_metro", 0),
                          ("build_trains", 1), ("build_buses", 0), ("build_footfall", 0), ("build_lamps", 0),
                          ("build_bikes", 0), ("build_terraces", 0), ("build_shops", 1), ("build_addresses", 1),
-                         ("build_street_furniture", 1), ("build_traffic_signs", 1), ("build_districts", 0)):
-        out.append([*(["--with", "osmium"] if osmium else []), f"{step}.py", area])
+                         ("build_street_furniture", 1), ("build_districts", 0), ("build_traffic_signs", 1), ("build_signals", 0)):
+        # The box depths depend on the OSM sign survey. Only draw final
+        # paint once those depths and the moved stop lines are both available.
+        extra = ["--defer-survey"] if step == "build_traffic_signs" else []
+        out.append([*(["--with", "osmium"] if osmium else []), f"{step}.py", area, *extra])
     if (HERE / ".cache" / "osm" / f"{area}.osm.pbf").exists():
         out.append(["build_power.py", area])
     if not quick:

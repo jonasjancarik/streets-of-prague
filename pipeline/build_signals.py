@@ -501,3 +501,4 @@ def build(area: str):
 if __name__ == "__main__":
     for a in sys.argv[1:] or ["centrum"]:
         build(a)
+        layers.survey_directory(OUT / f"{a}_now")

@@ -917,6 +917,6 @@ if __name__ == "__main__":
     path = OUT / f"{area}_now" / "traffic-signs.json"
     path.write_text(json.dumps(build(area), separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     print("wrote", path, path.stat().st_size, "bytes")
-    # Signal stops, tram halts and sign tags are produced after the first tile assembly.
-    from layers import survey_lanes
-    survey_lanes(path.parent, (p.stem for p in (path.parent / "tiles").glob("*_*.json") if re.fullmatch(r"-?\d+_-?\d+", p.stem)))
+    if "--defer-survey" not in sys.argv:
+        from layers import survey_directory
+        survey_directory(path.parent)

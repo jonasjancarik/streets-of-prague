@@ -598,6 +598,10 @@ def assemble_treesize(area: str) -> dict:
     print(f"{area}: tree sizes and canopy put into {written} tiles; other layers preserved", flush=True)
 
 
+def survey_directory(out):
+    survey_lanes(out, (p.stem for p in (out / "tiles").glob("*_*.json") if re.fullmatch(r"-?\d+_-?\d+", p.stem)))
+
+
 def survey_lanes(out, keys):
     """Measure finished streets only after every neighbour has its final survey."""
     script = Path(__file__).resolve().parents[1] / "scripts" / "rust-survey-lanes.mjs"

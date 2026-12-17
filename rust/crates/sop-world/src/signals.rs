@@ -24,6 +24,30 @@ struct Raw {
     edges: Vec<(String, Numbers)>,
     #[serde(default, deserialize_with = "entries")]
     walk: Vec<(String, Numbers)>,
+    // Source uses these depths only when drawing road paint. The car
+    // stop in edges already includes each box, including mapped shifts.
+    #[serde(default, rename = "boxes", deserialize_with = "box_depths")]
+    _boxes: (),
+}
+fn box_depths<'de, D: Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    struct Depths;
+    impl<'de> Visitor<'de> for Depths {
+        type Value = ();
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("cycle box depth by street edge")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<(), A::Error> {
+            let mut count = 0;
+            while let Some((id, depth)) = a.next_entry::<String, f64>()? {
+                count += 1;
+                if count > MAX_ENTRIES || id.is_empty() || id.len() > 256 || !depth.is_finite() || depth <= 0. {
+                    return Err(serde::de::Error::custom("invalid signal cycle box"));
+                }
+            }
+            Ok(())
+        }
+    }
+    d.deserialize_map(Depths)
 }
 struct Numbers(Vec<f64>);
 impl<'de> Deserialize<'de> for Numbers {
@@ -215,5 +239,18 @@ impl Source {
     /// Conservative logical raw/parse/typed-output overlap, not process RSS.
     pub fn preparation_bytes(&self) -> usize {
         self.preparation
+    }
+}
+
+#[cfg(test)]
+mod cycle_boxes {
+    use super::Raw;
+    #[test]
+    fn stop_is_already_shifted_in_the_survey() {
+        let map = r#"{"junctions":[[17,20,3]],"edges":{"a":[9,0,1]},"boxes":{"a":4}}"#;
+        let raw: Raw = serde_json::from_str(map).unwrap();
+        assert_eq!(raw.edges[0].1.0, [9.,0.,1.]);
+        assert!(serde_json::from_str::<Raw>(&map.replace(":4}",":-4}")).is_err());
+        assert!(serde_json::from_str::<Raw>(&map.replace("boxes","unknown")).is_err());
     }
 }
