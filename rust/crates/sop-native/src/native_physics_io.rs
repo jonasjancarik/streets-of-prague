@@ -78,16 +78,7 @@ impl AssetSource for Capped<'_> {
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.read(path).await {
             Ok(v) => Ok(Some(v)),
-            Err(e)
-                if e.chain().any(|c| {
-                    c.downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                        || c.downcast_ref::<reqwest::Error>()
-                            .is_some_and(|e| e.status() == Some(reqwest::StatusCode::NOT_FOUND))
-                }) =>
-            {
-                Ok(None)
-            }
+            Err(e) if crate::assets::missing(&e, false) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -189,7 +180,7 @@ impl AssetSource for CountryCapped<'_>{
   let begin=Instant::now();let json=path.starts_with("tiles/")&&path.ends_with(".json");let result=self.scope.read_bounded(path,if json{sop_world::tile_job::physics_budget::METADATA}else{sop_world::tile_job::physics_budget::READ_BYTES}).await;
   self.trace.span(format!("country-source:{path}"),begin,result.as_ref().ok().map(Vec::len));let b=result?;anyhow::ensure!(!json||!b.starts_with(&[31,139,8]),"country Source metadata plain JSON");Ok(b)
  }
- async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{match self.read(path).await{Ok(b)=>Ok(Some(b)),Err(e)if e.chain().any(|e|e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||e.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND)))=>Ok(None),Err(e)=>Err(e)}}
+ async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{match self.read(path).await{Ok(b)=>Ok(Some(b)),Err(e) if crate::assets::missing(&e, false)=>Ok(None),Err(e)=>Err(e)}}
 }
 
 #[cfg(test)]

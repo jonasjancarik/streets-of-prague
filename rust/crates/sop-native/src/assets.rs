@@ -9,7 +9,7 @@ pub(crate) mod dynamic_country;
 
 // An HTTP failure can contain a nested NotFound from the resolver.
 // Only a response from the server establishes a missing remote asset.
-fn missing(error: &anyhow::Error, forbidden_is_absent: bool) -> bool {
+pub(crate) fn missing(error: &anyhow::Error, forbidden_is_absent: bool) -> bool {
     if let Some(http) = error.chain().find_map(|e| e.downcast_ref::<reqwest::Error>()) {
         return http.status() == Some(reqwest::StatusCode::NOT_FOUND)
             || (forbidden_is_absent && http.status() == Some(reqwest::StatusCode::FORBIDDEN));

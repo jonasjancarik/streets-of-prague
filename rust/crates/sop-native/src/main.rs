@@ -819,9 +819,10 @@ enum Event {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCookFailed(native_physics_main::Key,String),
     ColdDonor(Box<streaming::ColdDonor>),
-    StreamPhysicsTile(Box<native_physics_io::TileFinished>),
+    StreamPhysicsTile(bool, Box<native_physics_io::TileFinished>),
     PhysicsUpgrade(Box<streaming::UpgradeFinished>),
     StreamTile(
+        bool,
         sop_world::streaming::Ticket,
         Result<sop_world::tile_job::PreparedTile, String>,
         Option<Arc<native_physics_main::MapScope>>,
@@ -12971,11 +12972,12 @@ impl ApplicationHandler<Event> for App {
                 let pending=self.startup_pending()&&!self.exit_requested&&!self.suspended&&!self.occluded;
                 if let Some(stream)=&mut self.streaming {stream.complete_donor(done,pending);}
             }
-            Event::StreamPhysicsTile(done) => {
+            Event::StreamPhysicsTile(retry_download, done) => {
                 if let Some(stream)=&mut self.streaming {
                     let (ticket,accepted)=(*done).publish(&mut stream.cache);
                     stream.physics_tile_complete(ticket);
                     if accepted {
+                        stream.track_tile_result(ticket, retry_download, &mut self.statistics);
                         if stream.cache.resident(ticket.tile).is_some_and(|r|r.payload.is_some()){stream.geometry_changed();}
                         stream.navigation.queue(ticket);
                     }
@@ -12995,7 +12997,7 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
             }
-            Event::StreamTile(ticket, result, _map_scope) => {
+            Event::StreamTile(retry_download, ticket, result, _map_scope) => {
                 if let Some(stream) = &mut self.streaming {
                     if _map_scope.as_ref().is_some_and(|scope|!scope.uses_cache(&stream.cache)) {drop(result);return;}
                     let accepted = stream.cache.finish(
@@ -13008,6 +13010,7 @@ impl ApplicationHandler<Event> for App {
                             .map_err(anyhow::Error::msg),
                     );
                     if accepted {
+                        stream.track_tile_result(ticket, retry_download, &mut self.statistics);
                         if stream
                             .cache
                             .resident(ticket.tile)

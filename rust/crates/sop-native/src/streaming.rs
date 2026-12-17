@@ -1,4 +1,5 @@
 //! Native workers and bounded installation; shared cache owns readiness.
+mod download_retry;
 mod passenger_ahead;
 mod photo;
 pub(crate) use passenger_ahead::PassengerAhead;
@@ -87,6 +88,7 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<crate::native_touch_timetabl
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +2*std::mem::size_of::<sop_world::tile_job::physics_budget::WorkerBudget>()+2*std::mem::size_of::<sop_world::streaming::TemporaryCpu>() /* bounded retry recipe slots and dual completion headers */
     +4*2*std::mem::size_of::<usize>() /* at most two worker/retained Arc allocation headers */
+    +download_retry::CPU_BYTES
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>()
@@ -216,6 +218,7 @@ pub struct Streaming {
     _tram_coordinators_charge:Option<sop_world::streaming::TemporaryCpu>,
     pub(super) tram_bed:crate::native_static_tram_jobs::State,
     shade_revision:u64,
+    downloads: download_retry::Pending,
     wire_backpressure: Option<&'static str>,
     parking_wire_home:Option<Ticket>,
     parking_recipe_blocked:bool,
@@ -881,6 +884,7 @@ impl Streaming {
             overlay_ground:Default::default(),
             tram_bed:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Trambed)?,
             shade_revision:u64::MAX,
+            downloads: Default::default(),
             wire_backpressure: None,
             parking_wire_home:None,parking_recipe_blocked:false,parking_source_homes:[None;49],
             donors:Default::default(),
@@ -1032,7 +1036,8 @@ impl Streaming {
     fn dispatch_world_tiles(&mut self,player:[f64;2],
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>,external:usize,cold:bool)->Result<()> {
-        // Only typed retained-capacity failures are automatically requeued.
+        self.downloads.poll(&mut self.cache, Instant::now());
+        // Retained-capacity failures have their own requeue policy.
         // Their measured-size permit must exist before requests marks Loading.
         self.check_live_donors(Instant::now());
         self.cache.requeue_cpu_capacity();
@@ -1222,6 +1227,7 @@ impl Streaming {
                     }
                     result=>result,
                 }};
+                let retry_download=result.as_ref().is_err_and(download_retry::transport);
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
                 drop(scratch);
                 let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
@@ -1233,15 +1239,15 @@ impl Streaming {
                     return;
                 }
                 let event=match (permit,retry_permit){
-                    (Some(worker),Some(retained))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
+                    (Some(worker),Some(retained))=>Event::StreamPhysicsTile(retry_download,Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
                     (Some(permit),None)=>{
                         let done=Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope));
                         // Keep both the payload and its loan through ordered enqueue,
                         // even when a later fetch fails or finishes first.
-                        Event::StreamPhysicsTile(worker_pool::in_ticket_order(done,prior).await)
+                        Event::StreamPhysicsTile(retry_download,worker_pool::in_ticket_order(done,prior).await)
                     },
-                    (None,Some(permit))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope")))),
-                    (None,None)=>Event::StreamTile(ticket,result,map_scope),
+                    (None,Some(permit))=>Event::StreamPhysicsTile(retry_download,Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope")))),
+                    (None,None)=>Event::StreamTile(retry_download,ticket,result,map_scope),
                 };
                 let _=proxy.send_event(event);
             });
@@ -1967,6 +1973,7 @@ impl Streaming {
         self.current_view_ready() && self.built_up.ready(self.navigation.revision()) && actors_playable_with(&self.coverage, g, options,|id|self.cache.resident(id).is_some_and(|r|self.coarse_image_ready(r.ticket)))
     }
     pub fn retry(&mut self) {
+        self.downloads = Default::default();
         self.navigation.retry();
         self.wires.retry_failures(&self.cache);
         self.wire_backpressure = None;

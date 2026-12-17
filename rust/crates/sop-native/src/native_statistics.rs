@@ -150,6 +150,7 @@ impl Default for Totals {
             graphics: "",
             tier: "",
             changes: 0,
+            tile_failures: 0,
             seq: 0,
             stars: 0,
             money: 0.,
@@ -171,6 +172,7 @@ struct Totals {
     graphics: &'static str,
     tier: &'static str,
     changes: u64,
+    tile_failures: u64,
     seq: u64,
     stars: u64,
     money: f64,
@@ -271,6 +273,7 @@ impl Totals {
         self.seq += 1;
         let mut frames = self.all.fields(self);
         frames["tierChanges"] = self.changes.into();
+        frames["tileFailures"] = self.tile_failures.into();
         let mut play = json!({"seq":self.seq,"seconds":self.all.seconds.round(),"metres":self.metres.round(),
             "viewOverhead":self.views[0].seconds.round(),"viewFirst":self.views[1].seconds.round(),
             "viewThird":self.views[2].seconds.round(),"money":self.money,"maxStars":self.stars,
@@ -406,6 +409,11 @@ impl Statistics {
             && let Some(s) = self.session.as_mut()
         {
             s.totals.spending(rows);
+        }
+    }
+    pub fn tile_failure(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            s.totals.tile_failures = s.totals.tile_failures.saturating_add(1);
         }
     }
     pub fn ticket(&mut self) {

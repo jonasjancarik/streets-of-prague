@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R946 Retry interrupted tile reads through ordinary admission (17 Dec 2026)
+
+Source two-second retry deadlines now follow accepted tile transport failures through ordinary and physics publication. Current tickets only, with bounded metadata and no retained workers. Capacity refusals and invalid geometry retain separate handling. Physical and country optional readers distinguish resolver errors from missing responses. Opt-in frame totals include failed tiles. Strict Windows native and test compilation passed including deadline and retirement cases. Verify interrupted transfers, warm and cold recovery and retries during travel. Initial seed and auxiliary providers still need separate review.
+
 ## R945 Bound and coalesce native data service DNS (17 Dec 2026)
 
 Production data, country, search, poster, version and opt-in statistics clients share at most two active host lookups separate from live audio and weather. Concurrent callers share the current lookup only. A cancelled leader releases its permit and a waiter can retry. Remote optional assets require actual missing responses, including the existing elevation exception. Reject unsolicited partial or empty-status responses to whole-file requests. Strict native and test compilation passed including new deterministic concurrency and cancellation cases. Real network loss, Unix helpers and interrupted reads outstanding.
