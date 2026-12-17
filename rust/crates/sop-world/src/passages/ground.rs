@@ -10,7 +10,7 @@ impl Prepared{
             // for extended strips. Keep the prior banks' neighbor contract.
             if matches!(self.format.as_str(),"source_passages_v4"|"source_passages_v5") {
                 let actual=world.capture_height(x,y);
-                ensure!((actual-h).abs()<0.001,"passage worker ground differs at [{x},{y}]: actual={actual} prepared={h}");
+                ensure!((actual-h).abs()<0.001,"passage worker ground differs at [{x},{y}]: actual={actual} prepared={h} kerb_drop={}", world.tram_depth(x, y, false));
                 continue;
             }
             // Same floor-selected home tile as Source groundAt, including exact

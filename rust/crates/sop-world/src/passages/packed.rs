@@ -61,7 +61,7 @@ impl Packed {
             let actual = world.capture_height(x, y);
             ensure!(
                 (actual - h).abs() < 0.001,
-                "passage worker ground differs at [{x},{y}]: actual={actual} prepared={h}"
+                "passage worker ground differs at [{x},{y}]: actual={actual} prepared={h} kerb_drop={}", world.tram_depth(x, y, false)
             );
         }
         Ok(())

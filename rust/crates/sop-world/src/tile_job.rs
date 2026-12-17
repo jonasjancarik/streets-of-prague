@@ -329,15 +329,16 @@ impl TileBytes {
         ])?;
         let declared_passages:serde_json::Value=serde_json::from_slice(&crate::unpack(&metadata)?)?;
         let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
-        let passage_input = if let Some(home) = wire {
+        let passages = if let Some(home) = wire {
             // The five-file reader cannot open a sixth file. The resident
             // bank already authenticated its dependencies. Its artifact hash
             // remains part of the full digest checked before preparing wires.
-            Ok(home.world().passages.prepared.clone())
+            let mut state = crate::passages::State::from_fetch(Ok(None), declared);
+            state.fetched_artifact = home.world().passages.fetched_artifact;
+            state
         } else {
-            crate::passages::fetch(source,index,id,&metadata).await
+            crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared)
         };
-        let passages=crate::passages::State::from_fetch(passage_input,declared);
         Ok(Self {
             signs:None,signs_flags:Default::default(),
             ground_spacing:Default::default(),roof_clutter:true,
@@ -439,7 +440,7 @@ impl TileBytes {
             effective[33..].copy_from_slice(&preview);
             crate::asset_hash::sha256(&effective)
         } else { base };
-        if let Some(p)=&self.passages.prepared{let mut full=[0u8;65];full[0]=1;full[1..33].copy_from_slice(&base);full[33..].copy_from_slice(&p.artifact());crate::asset_hash::sha256(&full)}else{base}
+        if let Some(artifact)=self.passages.fetched_artifact{let mut full=[0u8;65];full[0]=1;full[1..33].copy_from_slice(&base);full[33..].copy_from_slice(&artifact);crate::asset_hash::sha256(&full)}else{base}
     }
     /// A bounded optional fine job over the EXISTING immutable native World.
     /// Home/neighbor snapshots pin only source owners, never copy coarse chunks.

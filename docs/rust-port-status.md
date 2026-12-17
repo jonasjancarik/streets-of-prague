@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1108 Preserve wire identity after passage refusal and authenticate staged Hus lawn (17 Dec 2026)
+
+R1107A ac556732 busride-1797546415362 rendered Svandovo divadlo but stopped at tick 82, parking waiting on 51_57. Passage verification dropped the artifact after a ground mismatch, invalidating a wire digest even though the five files matched. Keep the authenticated fetch hash separately without granting access to failed geometry. Tram-1797546551847 reached 2964 ticks, six rail uploads and normal exit but no boarding at Ujezd. Metro-1797546647656 purchased fare (10000 to 9954), rode Malostranska to Staromestska, arrival blocked by 56_64 memorial identity. Both stalled runs needed forced shutdown after 10s grace. Verified staged Hus ordered polygon sets against actual Source with rust-prepare-memorial-lawn --check --staged before pinning this exact raw tile. Optimized retest pending. No qualification.
+
 ## R1107 Accept Source slip-road fork paint during DX12 deck upload (17 Dec 2026)
 
 R1106A 57f5c02c ordinary-1797545852313 reached Zborovska TPV, 226 ticks, accepted job, hand:1, exit 0. Real-time API throttle did not move the walker. South-1797545921935 passed map art, interaction blocked with no original present. Seam-1797546091445 walked 44.09m, demand 25 to 30, stopped at an obstacle. Inland-1797545964940 entered and exited, only 0.09m driving, 8.25m walked, GPU generation 0 to 1, save and exit 0. Updated bed_gravel uses the ordered road surface, no legacy bed projection. Restored-1797546139867 recovered position and eye view, job idle, then rejected rail projection 54_62. Busride-1797546049853 exited 1 before boarding. The upload guard only recognized 13cm paint despite ground.ts:2249 and native deckLayers emitting 38cm fork bars. Admit both exact widths. Optimized retest pending. No qualification.

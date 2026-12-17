@@ -10,6 +10,7 @@ const BANK: &[u8] = include_bytes!("../../../../assets/memorial-lawn-v1.json");
 // exact inputs produce the same ordered polygons, including every hole.
 const PRAHA_ORIGINAL: &str = "8092a97a5b87d8303014a4b56ff764db844dd10e4fd51e1c54bfe4548b05947e";
 const PRAHA_SURVEY: &str = "da87667e514b6757bb09d9a7a26cae92c8face2bd4010013f59cc34192c40f02";
+const PRAHA_STAGED: &str = "9b728119cc69f05c306b09380a1fa25eb25cac30b494743f6d7e20cf9e31d855";
 const DECODE_BYTES: usize = BANK.len() * 16;
 const AREA_KEYS: [&str; 4] = ["park", "no_trees", "ipr_lawn", "ipr_bed"];
 pub(super) fn source_bytes(required:bool)->usize{if required{BANK.len()}else{0}}
@@ -75,7 +76,7 @@ pub(crate) fn apply(center:Option<[f64;2]>, manifest_digest:[u8;32], sound: &mut
     let key = format!("{}_{}", tile.i, tile.j);
     let raw_hash = hex(crate::asset_hash::sha256(raw));
     let manifest_hash = hex(manifest_digest);
-    let surveyed = key == "56_64" && !tile.utility.is_empty() && raw_hash == PRAHA_SURVEY;
+    let surveyed = key == "56_64" && !tile.utility.is_empty() && matches!(raw_hash.as_str(), PRAHA_SURVEY | PRAHA_STAGED);
     let mut matching = bank.records.into_iter().filter(|r| r.tile == key
         && r.index.matches(index)
         && (r.raw_sha256 == raw_hash || (surveyed && r.raw_sha256 == PRAHA_ORIGINAL))

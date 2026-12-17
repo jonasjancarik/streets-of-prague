@@ -47,6 +47,30 @@ for(const record of records){
   }else unique.push(record);
 }
 const output=Buffer.from(JSON.stringify({version:1,sources,records:unique})+'\n');
+const staged=option('--staged');
+if(staged){
+  assert(args.includes('--check'),'use --staged only with --check');
+  const map=resolve(staged),key='56_64';
+  const pins=readFileSync(resolve(root,'rust/crates/sop-world/src/tile_sources/memorial.rs'),'utf8');
+  const raw=readFileSync(resolve(map,'tiles',key+'.json'));
+  assert(pins.includes('const PRAHA_STAGED: &str = "'+sha(raw)+'";'));
+  const r=unique.find(r=>r.map.split('|').includes('praha_now')&&r.tile===key);
+  assert(pins.includes('const PRAHA_ORIGINAL: &str = "'+r.raw_sha256+'";'));
+  const marks=readFileSync(resolve(map,'landmarks.json'));
+  assert.equal(sha(marks),r.landmarks_sha256);
+  const index=JSON.parse(readFileSync(resolve(map,'index.json')));
+  for(const [k,v] of Object.entries(r.index))assert.deepEqual(index[k],v);
+  const tile=JSON.parse(raw);
+  assert(tile.utility.length>0);
+  assert.deepEqual(tile.box,r.box);
+  const hus=JSON.parse(marks).filter(m=>m.name==='hus'&&m.tiles.includes(key));
+  assert.equal(hus.length,1);
+  const actual=memorial(tile,hus[0]);
+  assert.notEqual(actual,tile);
+  for(const [group,keys] of [['areas',['park','no_trees','ipr_lawn','ipr_bed']],['roads',['pavement']]]){
+    for(const k of keys)assert.deepEqual(actual[group][k],r[group][k]);
+  }
+}
 const survey=option('--survey');
 if(survey){
   assert(args.includes('--check'),'use --survey only with --check');

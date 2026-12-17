@@ -38,9 +38,13 @@ pub struct Prepared {
     pub ground_samples:Vec<[f64;3]>,pub lining:Option<Lining>,
 }
 #[derive(Default)]
-pub struct State {pub prepared:Option<Arc<Prepared>>,pending_ground:Option<Arc<Prepared>>,needed_ground:Vec<TileId>,required_ground:Vec<TileId>,pub error:Option<String>,pub declared:usize}
+pub struct State {
+    // Capture identity at fetch, before support verification can quarantine
+    // or drop a bank. Identity alone never grants passage access.
+    pub(crate) fetched_artifact: Option<[u8;32]>,
+    pub prepared:Option<Arc<Prepared>>,pending_ground:Option<Arc<Prepared>>,needed_ground:Vec<TileId>,required_ground:Vec<TileId>,pub error:Option<String>,pub declared:usize}
 impl State {
-    pub fn from_fetch(result:Result<Option<Arc<Prepared>>>,declared:usize)->Self{match result{Ok(prepared)=>Self{prepared,error:None,declared,..Default::default()},Err(e)=>Self{error:Some(format!("{e:#}")),declared,..Default::default()}}}
+    pub fn from_fetch(result:Result<Option<Arc<Prepared>>>,declared:usize)->Self{match result{Ok(prepared)=>Self{fetched_artifact:prepared.as_ref().map(|p|p.artifact()),prepared,error:None,declared,..Default::default()},Err(e)=>Self{error:Some(format!("{e:#}")),declared,..Default::default()}}}
     pub fn pending_ground_neighbors(&self)->&[TileId]{&self.needed_ground}
     pub fn required_ground_neighbors(&self)->&[TileId]{&self.required_ground}
     pub fn retained_bytes(&self)->usize{self.prepared.as_ref().or(self.pending_ground.as_ref()).map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+(self.needed_ground.capacity()+self.required_ground.capacity())*size_of::<TileId>()+self.error.as_ref().map_or(0,String::capacity)}
