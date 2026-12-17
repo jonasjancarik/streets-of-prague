@@ -1717,6 +1717,7 @@ impl App {
         if self.retained_r2_frame() && self.tram_service.takeover.is_none()
             && !self.game.paused && self.recovery.pending.is_none() && self.recovery.state.frozen<=0.
             && !self.police.active() && !self.controls_help.is_open() && !self.first_person_settings.is_open() {
+            if self.player_air.active(){return self.player_air_interact();}
             if self.boats.active(){return self.boat_interact();}
             if self.taxi.riding(){return Ok(self.taxi.interaction_held() || self.taxi_interact());}
             if self.bus_service.active(){return self.bus_interact();}

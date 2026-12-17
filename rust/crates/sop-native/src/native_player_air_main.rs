@@ -55,6 +55,12 @@ pub(crate) struct Completed {
     // Drop the real asset before its escaping worker/retained credit.
     result: Result<(Arc<air_assets::Assets>, TemporaryCpu), String>,
 }
+#[derive(Clone, Copy)]
+enum SeatAction {
+    Board,
+    Leave(Key),
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub owner: Option<Box<native_player_air::State>>,
@@ -67,7 +73,11 @@ pub(crate) struct State {
     wait: Option<&'static str>,
     pub(super) parking_due: bool,
     pub hull_ready: bool,
+    // Flight and combat own interaction_needed during a retained step.
+    // The voluntary seat action must not replace their streaming request.
     interaction_needed: Option<[f64; 2]>,
+    seat_action: Option<SeatAction>,
+    seat_support: Option<[f64; 2]>,
     contact_keys: Vec<native_motion::Key>,
     #[cfg(feature = "rapier-physics")]
     contacts_finished: Option<(u64, u64)>,
@@ -198,7 +208,7 @@ impl State {
         }
     }
     pub fn demand(&self) -> Option<[f64; 2]> {
-        self.interaction_needed.or_else(|| {
+        self.interaction_needed.or(self.seat_support).or_else(|| {
             self.owner
                 .as_ref()
                 .and_then(|o| o.demand())
@@ -396,10 +406,24 @@ pub(crate) fn landed_exit(
             state.point[0] + left[0] * side * 3.,
             state.point[1] + left[1] * side * 3.,
         ];
-        if !world.ready(p[0], p[1]) {
-            return Err(air::Error::Waiting(p));
+        // Match foot_blocked in order. A missing published cell is not
+        // evidence that the first door was blocked. A map gap is solid.
+        let mut blocked = false;
+        for [dx, dy] in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
+            let [x, y] = [p[0] + dx, p[1] + dy];
+            if world.outside_coverage(x, y) {
+                blocked = true;
+                break;
+            }
+            if !world.ready(x, y) {
+                return Err(air::Error::Waiting([x, y]));
+            }
+            if sop_core::play::Ground::solid(&support.view(world), x, y) {
+                blocked = true;
+                break;
+            }
         }
-        if !sop_core::play::foot_blocked(&support.view(world), p[0], p[1]) {
+        if !blocked {
             exit = Some(p);
             break;
         }
@@ -427,6 +451,9 @@ pub(crate) fn landed_exit(
             Err(_) => return Err(waiting.map_or(air::Error::Invalid, air::Error::Waiting)),
         }
     };
+    if world.outside_coverage(point[0], point[1]) {
+        return Err(air::Error::Invalid);
+    }
     if !world.ready(point[0], point[1]) {
         return Err(air::Error::Waiting(point));
     }
@@ -455,10 +482,23 @@ fn landed_fallback_waits_for_deck_without_lifting_the_walker() {
         }
     }
 
+    // Even when the centre is ready, a cold sample beside the left
+    // door must suspend before evaluating the otherwise free right door.
+    struct ColdSide;
+    impl Ground for ColdSide {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn water_at(&self, _: f64, _: f64) -> Option<bool> { Some(false) }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn ready(&self, x: f64, y: f64) -> bool { x != 0.3 || y != 3. }
+    }
     let bank = Bank(7.);
     let aircraft = Chopper::new(&bank, [0., 0.], 0., 0.).unwrap();
     let state = aircraft.snapshot();
     let walker = Game::default().walker;
+    assert!(matches!(
+        landed_exit(&ColdSide, state, walker.clone()),
+        Err(Error::Waiting([0.3, 3.]))
+    ));
     assert!(matches!(
         landed_exit(&Bank(f64::NAN), state, walker.clone()),
         Err(Error::Waiting([x, y])) if x > 1.7 && y > 3.7
@@ -476,6 +516,24 @@ impl App {
     pub(super) fn player_air_anchor(&self) -> Option<[[f64; 4]; 4]> {
         self.player_air.anchor()
     }
+    pub(super) fn resume_air_seat(&mut self) -> Result<bool> {
+        let Some(request) = self.player_air.seat_action else { return Ok(true) };
+        if self.game.paused || self.retained_r2_frame() || self.player_air.pending() {
+            return Ok(true);
+        }
+        self.player_air.seat_action = None;
+        self.player_air.seat_support = None;
+        let current = self.player_air.current().map(|(key, _)| key);
+        let same = match request {
+            SeatAction::Leave(key) => current == Some(key),
+            SeatAction::Board => current.is_none() && !self.taxi.riding() && !self.metro_trip.active(),
+        };
+        if same && self.recovery.pending.is_none() {
+            self.player_air_interact()?;
+        }
+        Ok(self.player_air.seat_action.is_none())
+    }
+
     pub(super) fn player_air_interact(&mut self) -> Result<bool> {
         use sop_core::helicopter as air;
         if !self.options.player_helicopters
@@ -493,12 +551,16 @@ impl App {
         {
             return Ok(false);
         }
-        if self.player_air.pending() {
+        let request = self.player_air.current().map_or(SeatAction::Board, |(key, _)| SeatAction::Leave(key));
+        if self.player_air.seat_action.is_some() {
             return Ok(true);
         }
-        #[cfg(feature = "rapier-physics")]
-        if self.r2_prefix.is_some() {
-            return Ok(self.player_air.active());
+        if self.player_air.pending() || self.retained_r2_frame() {
+            if matches!(request, SeatAction::Leave(_)) {
+                self.player_air.seat_action = Some(request);
+                return Ok(true);
+            }
+            return Ok(self.player_air.pending());
         }
         let Some(owner) = self.player_air.owner.as_deref_mut() else {
             return Ok(false);
@@ -532,6 +594,7 @@ impl App {
                         .police_air_ready(source.bank(), owner.entries().len().max(1))
                         || !g.renderer.source_particles_ready()
                 }) {
+                    self.player_air.seat_action = Some(request);
                     return Ok(true);
                 }
                 owner.set_occupied(occupied)?;
@@ -548,7 +611,8 @@ impl App {
             }
             Ok(None) => Ok(owner.occupied().is_some()),
             Err(air::Error::Waiting(point)) => {
-                self.player_air.interaction_needed = Some(point);
+                self.player_air.seat_action = Some(request);
+                self.player_air.seat_support = Some(point);
                 Ok(true)
             }
             Err(error) => anyhow::bail!("actual Source aircraft E: {error:?}"),
@@ -880,6 +944,6 @@ impl App {
     }
     pub(super) fn player_air_status(&self) -> serde_json::Value {
         let q=self.graphics_settings.inputs().street;
-        serde_json::json!({"source_detail_policy":{"few_reach":q.few_reach,"enter_m":60.*q.few_reach,"keep_m":60.*q.few_reach*1.15},"requested":self.options.player_helicopters,"initialized":self.player_air.owner.is_some(),"assets_ready":self.player_air.source.is_some(),"loading":self.player_air.pending.is_some(),"hull_ready":self.player_air.hull_ready,"error":self.player_air.error,"wait":self.player_air.wait,"active":self.player_air.current().map(|(key,state)|serde_json::json!({"key":key,"state":state})),"demand":self.player_air.demand(),"entries":self.player_air.owner.as_ref().map(|o|o.entries().iter().map(|e|serde_json::json!({"key":e.key,"state":e.aircraft.snapshot(),"detailed":e.detailed})).collect::<Vec<_>>())})
+        serde_json::json!({"source_detail_policy":{"few_reach":q.few_reach,"enter_m":60.*q.few_reach,"keep_m":60.*q.few_reach*1.15},"requested":self.options.player_helicopters,"initialized":self.player_air.owner.is_some(),"assets_ready":self.player_air.source.is_some(),"loading":self.player_air.pending.is_some(),"hull_ready":self.player_air.hull_ready,"error":self.player_air.error,"wait":self.player_air.wait,"seat_waiting":self.player_air.seat_action.is_some(),"active":self.player_air.current().map(|(key,state)|serde_json::json!({"key":key,"state":state})),"demand":self.player_air.demand(),"entries":self.player_air.owner.as_ref().map(|o|o.entries().iter().map(|e|serde_json::json!({"key":e.key,"state":e.aircraft.snapshot(),"detailed":e.detailed})).collect::<Vec<_>>())})
     }
 }

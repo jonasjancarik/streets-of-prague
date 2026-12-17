@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R968 Resume helicopter actions after flight and deck support waits (17 Dec 2026)
+
+Retain the occupied aircraft key until the active prefix completes. Retry voluntary boarding or exit on missing support or renderer recovery without replacing flight and combat demands. Landed voluntary and arrest exits evaluate all five foot samples in order per door, including indexed boundaries. Strict Windows and native test compilation passed including a cold side regression. Check bridge, roof, street fallback, airborne jump, interruption and arrest.
+
 ## R967 Resume boat exits on the occupied hull after retained steps (17 Dec 2026)
 
 Remember seated E across accepted frames, re-evaluate the real bank at the completed hull position and consume the request even if there is no bank. Active boat support retains required GPU demand across all indexed cells while excluding permanent map gaps. Strict native checks and native test compilation passed. Verify mooring, edge, interrupted E and camera return on the integrated candidate.
