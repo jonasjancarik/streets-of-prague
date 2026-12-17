@@ -26,7 +26,7 @@ static HOST_POOL: OnceLock<Arc<Pool>> = OnceLock::new();
 pub(super) struct Capacity;
 impl std::fmt::Display for Capacity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("host radio DNS pending limit")
+        f.write_str("host service DNS pending limit")
     }
 }
 impl std::error::Error for Capacity {}
@@ -67,6 +67,10 @@ impl Resolver {
                 .clone(),
         }
     }
+    pub fn data() -> Self {
+        static DATA: OnceLock<Resolver> = OnceLock::new();
+        DATA.get_or_init(|| Self::with_api(Arc::new(Windows))).clone()
+    }
     fn with_api(api: Arc<dyn Api>) -> Self {
         Self {
             pool: Arc::new(Pool {
@@ -96,7 +100,7 @@ impl Resolver {
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "radio DNS hostname",
+                "service DNS hostname",
             ));
         }
         if self
@@ -134,7 +138,7 @@ impl Resolve for Resolver {
             if addresses.is_empty() {
                 return Err(last_error
                     .unwrap_or_else(|| {
-                        io::Error::new(io::ErrorKind::NotFound, "radio DNS has no addresses")
+                        io::Error::new(io::ErrorKind::NotFound, "service DNS has no addresses")
                     })
                     .into());
             }
@@ -338,7 +342,7 @@ unsafe fn addresses(mut record: *mut DNS_RECORDA) -> io::Result<Addresses> {
             if out.len == MAX_ADDRESSES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "radio DNS address limit",
+                    "service DNS address limit",
                 ));
             }
             out.values[out.len] = SocketAddr::new(address, 0);
@@ -348,7 +352,7 @@ unsafe fn addresses(mut record: *mut DNS_RECORDA) -> io::Result<Addresses> {
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
-        "radio DNS record limit",
+        "service DNS record limit",
     ))
 }
 struct Pending {
@@ -360,7 +364,7 @@ impl Future for Pending {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         Pin::new(&mut self.receiver)
             .poll(cx)
-            .map(|v| v.unwrap_or_else(|_| Err(io::Error::other("radio DNS completion closed"))))
+            .map(|v| v.unwrap_or_else(|_| Err(io::Error::other("service DNS completion closed"))))
     }
 }
 impl Drop for Pending {

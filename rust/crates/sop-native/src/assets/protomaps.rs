@@ -11,7 +11,7 @@ pub(super) const SELECTOR: &str = "protomaps:live";
 fn origin(url: &str) -> Result<Assets> {
     Ok(Assets::Http {
         base: Url::parse(url)?,
-        client: reqwest::Client::builder()
+        client: sop_native::http_client()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(30))
             .build()?,

@@ -158,7 +158,7 @@ impl Store {
         cancelled: &AtomicBool,
         mut credit: TemporaryCpu,
     ) -> Result<Published> {
-        let client = reqwest::Client::builder()
+        let client = sop_native::http_client()
             .user_agent(concat!(
                 "StreetsOfPrague-Native/",
                 env!("CARGO_PKG_VERSION")

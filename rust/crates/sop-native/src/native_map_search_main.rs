@@ -312,7 +312,7 @@ impl App {
     }
 }
 async fn read_address(work: &native_map_search::AddressWork) -> Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
+    let client = sop_native::http_client()
         .user_agent(concat!(
             "StreetsOfPrague-Native/",
             env!("CARGO_PKG_VERSION"),

@@ -450,7 +450,7 @@ impl Statistics {
         let url = url.clone();
         let session = s.id.clone();
         s.worker=Some(runtime.spawn(async move{
-            let Ok(client)=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
+            let Ok(client)=sop_native::http_client().https_only(true).redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(3)).build() else{return;};
             for (event,fields) in packets {
                 let mut body=json!({"e":event,"s":session,"v":native_build_identity::game().unwrap_or(native_build_identity::VERSION),

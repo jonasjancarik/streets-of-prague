@@ -385,7 +385,7 @@ impl Work {
         if self.cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
-        let client = reqwest::Client::builder()
+        let client = sop_native::http_client()
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))

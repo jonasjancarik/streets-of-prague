@@ -7,6 +7,17 @@ mod countryside;
 #[path="assets/dynamic_country.rs"]
 pub(crate) mod dynamic_country;
 
+// An HTTP failure can contain a nested NotFound from the resolver.
+// Only a response from the server establishes a missing remote asset.
+fn missing(error: &anyhow::Error, forbidden_is_absent: bool) -> bool {
+    if let Some(http) = error.chain().find_map(|e| e.downcast_ref::<reqwest::Error>()) {
+        return http.status() == Some(reqwest::StatusCode::NOT_FOUND)
+            || (forbidden_is_absent && http.status() == Some(reqwest::StatusCode::FORBIDDEN));
+    }
+    error.chain().any(|e| e.downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound))
+}
+
 #[derive(Clone)]
 pub enum Assets {
     Local(PathBuf),
@@ -27,7 +38,7 @@ impl Assets {
             );
             Ok(Self::Http {
                 base,
-                client: reqwest::Client::builder()
+                client: sop_native::http_client()
                     .timeout(std::time::Duration::from_secs(30))
                     .build()?,
             })
@@ -41,18 +52,7 @@ impl AssetSource for Assets {
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.read(path).await {
             Ok(bytes) => Ok(Some(bytes)),
-            Err(error)
-                if error.chain().any(|cause| {
-                    cause
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                        || cause
-                            .downcast_ref::<reqwest::Error>()
-                            .is_some_and(|e| e.status() == Some(reqwest::StatusCode::NOT_FOUND))
-                }) =>
-            {
-                Ok(None)
-            }
+            Err(error) if missing(&error, false) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -90,7 +90,7 @@ impl Assets {
                     .with_context(|| format!("GET {url}"))?;
                 // Retain reqwest's typed 404 above for read_optional. A final
                 // redirect or cache validation reply has no usable asset here.
-                ensure!(response.status().is_success(), "GET {url}: {}", response.status());
+                ensure!(response.status() == reqwest::StatusCode::OK, "GET {url}: {}", response.status());
                 if let Some(length) = response.content_length() {
                     ensure!(
                         length <= limit as u64,
@@ -131,6 +131,8 @@ mod tests {
                 "503 Service Unavailable",
                 "304 Not Modified",
                 "300 Multiple Choices",
+                "206 Partial Content",
+                "204 No Content",
                 "200 OK",
             ] {
                 let (mut stream, _) = listener.accept().await.unwrap();
@@ -157,6 +159,8 @@ mod tests {
         assert!(source.read_optional("index.json").await.is_err());
         assert!(source.read_optional("index.json").await.is_err());
         assert!(source.read("index.json").await.is_err());
+        assert!(source.read_optional("index.json").await.is_err());
+        assert!(source.read_optional("index.json").await.is_err());
         assert!(source.read_bounded("index.json", 1).await.is_err());
         let local = Assets::Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         assert!(local.read_bounded("Cargo.toml", 1).await.is_err());

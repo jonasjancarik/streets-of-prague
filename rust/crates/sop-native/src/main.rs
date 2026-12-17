@@ -15019,6 +15019,7 @@ fn main() -> Result<()> {
     }
     if std::env::args_os().skip(1).any(|s|s=="--version"){println!("Streets of Prague Native {}",native_build_identity::VERSION);return Ok(());}
     if std::env::args_os().skip(1).any(|s|s=="--build-identity"){println!("{}",native_build_identity::json());return Ok(());}
+    audio::install_data_dns();
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };
     event_loop.run_app(app.as_mut())?;
     if let Some(path) = &app.options.metrics_out {

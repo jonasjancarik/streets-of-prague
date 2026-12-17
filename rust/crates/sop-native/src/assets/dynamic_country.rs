@@ -704,17 +704,7 @@ impl AssetSource for Scoped<'_> {
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.read(path).await {
             Ok(b) => Ok(Some(b)),
-            Err(e)
-                if e.chain().any(|e| {
-                    e.downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                        || e.downcast_ref::<reqwest::Error>().is_some_and(|e| {
-                            matches!(e.status(), Some(reqwest::StatusCode::NOT_FOUND))
-                        })
-                }) =>
-            {
-                Ok(None)
-            }
+            Err(e) if super::missing(&e, false) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -728,19 +718,7 @@ async fn optional(
 ) -> Result<Option<Vec<u8>>> {
     match source.read_bounded(path, limit).await {
         Ok(b) => Ok(Some(b)),
-        Err(e)
-            if e.chain().any(|e| {
-                e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                    || e.downcast_ref::<reqwest::Error>().is_some_and(|e| {
-                        e.status() == Some(reqwest::StatusCode::NOT_FOUND)
-                            || (forbidden_is_absent
-                                && e.status() == Some(reqwest::StatusCode::FORBIDDEN))
-                    })
-            }) =>
-        {
-            Ok(None)
-        }
+        Err(e) if super::missing(&e, forbidden_is_absent) => Ok(None),
         Err(e) => Err(e),
     }
 }

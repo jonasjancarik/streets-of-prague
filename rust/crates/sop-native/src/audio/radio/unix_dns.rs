@@ -18,8 +18,13 @@ const PER_FAMILY: usize = 16;
 // directions fit even the POSIX minimum pipe capacity before waiting.
 const REPLY: usize = PER_FAMILY * (5 + 21);
 const _: () = assert!(REPLY <= 512 && NAME <= 512);
-static PENDING: AtomicUsize = AtomicUsize::new(0);
-static REFUSED: AtomicUsize = AtomicUsize::new(0);
+#[derive(Default)]
+struct Pool {
+    pending: AtomicUsize,
+    refused: AtomicUsize,
+}
+static LIVE: std::sync::LazyLock<Pool> = std::sync::LazyLock::new(Pool::default);
+static DATA: std::sync::LazyLock<Pool> = std::sync::LazyLock::new(Pool::default);
 
 #[derive(Debug)]
 pub(super) struct Capacity;
@@ -131,21 +136,22 @@ pub(crate) fn helper() -> Option<io::Result<()>> {
     })())
 }
 
-struct Query(Option<Child>);
+struct Query(Option<Child>, &'static Pool);
 impl Query {
-    fn reserve() -> io::Result<Self> {
+    fn reserve(pool: &'static Pool) -> io::Result<Self> {
         // One system lookup covers both address families. Match the two
         // simultaneous A/AAAA pairs admitted by the Windows owner.
-        if PENDING
+        if pool
+            .pending
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 2).then_some(n + 1)
             })
             .is_err()
         {
-            REFUSED.fetch_add(1, Ordering::Relaxed);
+            pool.refused.fetch_add(1, Ordering::Relaxed);
             return Err(io::Error::new(io::ErrorKind::WouldBlock, Capacity));
         }
-        Ok(Self(None))
+        Ok(Self(None, pool))
     }
     async fn lookup(mut self, name: &str) -> io::Result<Addrs> {
         let child = self.0.insert(
@@ -194,28 +200,37 @@ impl Drop for Query {
                 return;
             }
         }
-        PENDING.fetch_sub(1, Ordering::Release);
+        self.1.pending.fetch_sub(1, Ordering::Release);
     }
 }
 
-#[derive(Clone, Default)]
-pub struct Resolver;
+#[derive(Clone)]
+pub struct Resolver(&'static Pool);
+impl Default for Resolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Resolver {
     pub fn new() -> Self {
-        Self
+        Self(&LIVE)
+    }
+    pub fn data() -> Self {
+        Self(&DATA)
     }
     pub fn stats(&self) -> Stats {
         Stats {
-            pending: PENDING.load(Ordering::Acquire),
-            refused: REFUSED.load(Ordering::Relaxed),
+            pending: self.0.pending.load(Ordering::Acquire),
+            refused: self.0.refused.load(Ordering::Relaxed),
         }
     }
 }
 impl Resolve for Resolver {
     fn resolve(&self, name: Name) -> Resolving {
+        let pool = self.0;
         Box::pin(async move {
             let name = hostname(name.as_str().as_bytes())?;
-            Ok(Query::reserve()?.lookup(name).await?)
+            Ok(Query::reserve(pool)?.lookup(name).await?)
         })
     }
 }

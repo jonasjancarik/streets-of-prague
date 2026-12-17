@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R945 Bound and coalesce native data service DNS (17 Dec 2026)
+
+Production data, country, search, poster, version and opt-in statistics clients share at most two active host lookups separate from live audio and weather. Concurrent callers share the current lookup only. A cancelled leader releases its permit and a waiter can retry. Remote optional assets require actual missing responses, including the existing elevation exception. Reject unsolicited partial or empty-status responses to whole-file requests. Strict native and test compilation passed including new deterministic concurrency and cancellation cases. Real network loss, Unix helpers and interrupted reads outstanding.
+
 ## R944 Restore passenger and developer shot ordering (17 Dec 2026)
 
 Taxi and bus rider state now follows tram seating before cable, ferry and boat updates. Developer fire consumes the ordinary after-bags callback following crowd and mission work, rechecking the current dialogue before the first contact. Held contact continuations skip that callback. Strict native and test compilation passed. Recheck crowd reaction, held contacts, mission changes and rider save poses in integrated play.
