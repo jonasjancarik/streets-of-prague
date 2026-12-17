@@ -139,9 +139,9 @@ pub const SPECS: &[Spec] = &[
     #[cfg(not(target_arch="wasm32"))]
     spec!("station_bed", 11, [93,87,80], 0),
     #[cfg(not(target_arch="wasm32"))]
-    spec!("station_sleepers", 0, [139,129,117], 0),
+    spec!("station_sleepers", 9, [129,121,111], 0),
     #[cfg(not(target_arch="wasm32"))]
-    spec!("station_steel", 0, [196,190,177], 0),
+    spec!("station_steel", 0, [170,169,164], 0),
     #[cfg(not(target_arch="wasm32"))]
     spec!("station_platform", 9, [182,175,160], 0),
     #[cfg(not(target_arch="wasm32"))]

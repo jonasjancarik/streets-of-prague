@@ -158,6 +158,7 @@ pub(super) fn off_others(
 pub(super) fn prepare(
     out: &mut Prepared,
     world: &Arc<World>,
+    railway:&[DeckRail],
     m: &mut Meter<'_>,
 ) -> Result<()> {
     let t = &world.tiles[0].metadata;
@@ -170,24 +171,6 @@ pub(super) fn prepare(
         .any(|s| s.kind == crate::levels::Kind::Bridge)
     {
         return Ok(());
-    }
-    let railway = t
-        .station
-        .as_ref()
-        .and_then(|s| s.bridge_tracks.as_ref())
-        .or(t.bridge_tracks.as_ref());
-    if let Some(rs) = railway {
-        ensure!(
-            rs.len() <= 4096
-                && rs.iter().all(|r| r.level > 0 && r.pts.len() >= 2)
-                && rs.iter().map(|r| r.pts.len()).sum::<usize>() <= 32768
-                && rs
-                    .iter()
-                    .flat_map(|r| r.pts.iter().flatten())
-                    .all(|v| v.is_finite()),
-            "general deck railway classification bound"
-        );
-        m.work(rs.iter().map(|r| r.pts.len() as u64).sum())?;
     }
     let (level_lines, work) = world.tram_level_lines((m.work_limit() - m.stats.work) as usize)?;
     m.work(work as u64)?;
@@ -217,7 +200,7 @@ pub(super) fn prepare(
             if ordinary.is_empty(){continue}
             &ordinary
         }else{&structure.polys};
-        let trains=railway.into_iter().flatten()
+        let trains=railway.iter()
             .filter(|r|r.level==t.structures[i].level)
             .map(|r|r.pts.as_slice()).collect::<Vec<_>>();
         m.stats.decks += 1;
@@ -310,7 +293,7 @@ pub(super) fn prepare(
         finish::append(out, world, g, rail, Some(i), order, m)?;
         order += 1;
         if !trains.is_empty() {
-            super::railway::layers(&trains,t.station.is_some(),m,|g,kind,m|{
+            super::railway::layers(&trains,true,m,|g,kind,m|{
                 finish::append(out,world,g,kind,Some(i),order,m)?;
                 order+=1;
                 Ok(())

@@ -41,12 +41,15 @@ fn instance(kind:Kind,level:i32)->u32 {
         Kind::SurveyBallast=>8,
         Kind::Tie=>9,Kind::RailFoot=>10,Kind::CrossingPanel=>11,Kind::RailHead=>12,
         Kind::SurveyRail=>13,
+        Kind::LiftDeck=>14,Kind::LiftBed=>15,Kind::LiftTies=>16,Kind::LiftHead=>17,
+        Kind::GroundBed=>18,Kind::GroundTies=>19,Kind::GroundHead=>20,
+        Kind::ServiceBed=>21,Kind::FormationBed=>22,Kind::MouthFloor=>23,
         _=>u32::from(level==0),
     }
 }
 fn slot(kind:Kind,top_only:bool)->usize {
     if kind==Kind::SurveyRail{return slot(Kind::Rail,false)}
-    if matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast|Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead){return slot(Kind::Trambed,false)}
+    if instance(kind,0)>=14||matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast|Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead){return slot(Kind::Trambed,false)}
     if kind==Kind::SurveyBase{return slot(Kind::SurveyPavement,false)}
     if kind.railway() {
         debug_assert!(top_only);
@@ -694,7 +697,7 @@ impl crate::Renderer {
             "tram upload order/source"
         );
         let part = bank.upload_part(at)?;
-        ensure!(if part.kind.railway() {part.top_only && part.level>0} else {SIDES.contains(&part.top_only)}, "invalid Source deck sidedness or level");
+        ensure!(if part.kind.railway() {part.top_only && part.level!=0} else {SIDES.contains(&part.top_only)}, "invalid Source deck sidedness or level");
         ensure!(part.charles_setts<=part.indices.len()&&part.charles_setts.is_multiple_of(3)&&(part.charles_setts==0||part.kind==Kind::DeckAsphalt),"Charles genuine deck index prefix");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;

@@ -371,6 +371,8 @@ pub struct TileMetadata {
     pub native_paint:Option<Box<road_markings::StreetPaint>>,
     #[serde(default)]
     pub rails: Option<Vec<static_tram::Rail>>,
+    #[serde(default, rename="railReach")]
+    pub rail_reach:Vec<static_tram::Reach>,
     #[serde(default, rename="deckRails")]
     pub deck_rails: Option<Vec<static_tram::DeckRail>>,
     #[serde(default,rename="bridgeTracks")]

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1041 Carry railway grades through switches and tunnel approaches (17 Dec 2026)
+
+Ported the e0af0444 rail profile, two-end joins, switch heights, cross-tile reach, grade envelopes, raised spans, mouth cuts, bed formation, road panels and rail continuations into production ground, level and page preparation. The step between ties is now 0.6 m and running heads use the surveyed gauge. Refreshed geometry fixtures from the pinned Source before draping, including 55,448 station sleeper triangles across the 14 preview tiles. Strict Windows and Wasm checks plus native, renderer and world test compilation passed. The fixture calculations did not run Rust tests. Recheck old station, bridge and tram evidence and observe actual portal clipping, weather, shadow and contact alignment on rebuilt geography.
+
 ## R1040 Separate inset trams from surveyed spans and raised rails (17 Dec 2026)
 
 R1039–40. Split tram lines on aligned mapped tracks or legacy bridge masks. Snap shared endpoints to ballast boundaries and apply weighted approach heights after kerbs and landings to ground and physical sampling. The real tile page now uploads three-dimensional sleepers, feet, vertical webs and snow-free heads independently from projected inset rails and gravel. Surveyed rail ribbons retain the tunnel cut without coarse cell clipping. Split upload batches retain u16 indices and debit actual worker and cache room. Strict Windows and Wasm checks and native, world and renderer test compilation passed. Existing tram projection and surface receipts need revalidation. Initial R995 shader and Uncovered findings remain open.

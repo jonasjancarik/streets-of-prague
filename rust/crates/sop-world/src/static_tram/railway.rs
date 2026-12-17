@@ -34,7 +34,7 @@ fn sleepers(
                     [cx - uy * 1.2, cy + ux * 1.2],
                     [cx + uy * 1.2, cy - ux * 1.2],
                 ]);
-                next += 0.85;
+                next += 0.6;
             }
             next -= len;
         }
@@ -49,7 +49,7 @@ pub(super) fn layers(
     mut append: impl FnMut(Geometry, Kind, &mut Meter<'_>) -> Result<()>,
 ) -> Result<()> {
     let base = m.external_bytes;
-    if station {
+    {
         append(strips(lines, 1.6, false, m)?, Kind::StationBed, m)?;
         let n = sleepers(lines, m, |_| {})?;
         m.phase(n * size_of::<[Point; 2]>())?;
@@ -68,7 +68,7 @@ pub(super) fn layers(
     let mut rails = Vec::new();
     rails.try_reserve_exact(2 * lines.len())?;
     for line in lines {
-        for d in [0.72, -0.72] {
+        for d in [0.7535, -0.7535] {
             rails.push(sop_core::network::offset_line(line, d));
         }
     }
@@ -77,12 +77,8 @@ pub(super) fn layers(
             .iter()
             .map(|r| r.capacity() * size_of::<Point>())
             .sum::<usize>();
-    let (half, kind) = if station {
-        (0.08, Kind::StationSteel)
-    } else {
-        (0.06, Kind::DeckSteel)
-    };
-    let g = strips(&rails, half, false, m)?;
+    let kind=if station{Kind::StationSteel}else{Kind::DeckSteel};
+    let g = strips(&rails, 0.036, false, m)?;
     drop(rails);
     m.external_bytes = base;
     append(g, kind, m)
@@ -113,7 +109,7 @@ mod tests {
             4
         );
         assert_eq!(ties[0], ties[2]);
-        assert!((ties[1][0][1] - 1.05).abs() < 1e-10);
+        assert!((ties[1][0][1] - 0.8).abs() < 1e-10);
         assert!(sleepers(&[&[[0., 0.], [1e10, 0.]]], &mut meter(), |_| {}).is_err());
         let mut m = meter();
         m.cancel = &|| true;
@@ -125,8 +121,8 @@ mod tests {
         // Compare geometry in isolation. The preview build stamps differ
         // from the live index, so these are never applied to that map.
         for (station, file, expected) in [
-            (false, "bridge-surfaces.json", (784, 2191519067u32)),
-            (true, "station-tracks.json", (9510, 1490503206u32)),
+            (false, "bridge-surfaces.json", (9204, 476261437u32)),
+            (true, "station-tracks.json", (12730, 1599694944u32)),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../public/data/praha_now")
@@ -182,7 +178,7 @@ mod tests {
                             [Kind::StationBed, Kind::StationSleeper, Kind::StationSteel]
                         );
                     } else {
-                        assert_eq!(order, [Kind::DeckSteel]);
+                        assert_eq!(order, [Kind::StationBed, Kind::StationSleeper, Kind::DeckSteel]);
                     }
                 }
             }

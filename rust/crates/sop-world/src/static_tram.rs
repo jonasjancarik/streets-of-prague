@@ -8,6 +8,9 @@ mod finish;
 mod geometry;
 mod paint;
 mod railway;
+mod rail_profile;
+mod rail_runs;
+pub use rail_profile::Reach;
 #[cfg(not(target_arch="wasm32"))]
 mod station;
 #[cfg(not(target_arch="wasm32"))]
@@ -77,6 +80,8 @@ pub enum Kind {
     CrossingPanel,
     RailHead,
     SurveyRail,
+    LiftDeck, LiftBed, LiftTies, LiftHead,
+    GroundBed, GroundTies, GroundHead, ServiceBed, FormationBed, MouthFloor,
 }
 impl Kind {
     pub fn railway(self) -> bool {
@@ -377,7 +382,11 @@ pub(crate) fn prepare_with_profile(
         let g = geometry::polygons(polys, &mut m)?;
         finish::append(&mut out, world, g, Kind::Trambed, None, -927, &mut m)?;
     }
-    decks::prepare(&mut out, world, &mut m)?;
+    let runs=rail_runs::runs(world,&mut m)?;
+    m.external_bytes=runs.bytes();
+    m.phase(out.retained_bytes())?;
+    rail_runs::prepare(world,&runs,&mut out,&mut m)?;
+    decks::prepare(&mut out, world, &runs.spans,&mut m)?;
     out.parts.sort_by_key(|p| p.order);
     let mut mask_levels = Vec::new();
     for p in &out.parts {

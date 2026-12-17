@@ -118,49 +118,7 @@ pub(super) fn append(
                 [x + dx * s - dy * t, h + grade * s + z, -y - dy * s - dx * t]
             };
             let strip = |a, b, l, r, z| [at(a, l, z), at(a, r, z), at(b, r, z), at(b, l, z)];
-            let mut quad = |i: usize, ps: [[f64; 3]; 4], normal: [f64; 3]| -> Result<()> {
-                m.work(1)?;
-                if parts[i].vertices.len() >= 65536 {
-                    flush(out, &mut parts[i], m)?
-                }
-                let part = &mut parts[i];
-                if part.vertices.len() == part.vertices.capacity()
-                    || part.indices.len() == part.indices.capacity()
-                {
-                    part.vertices.try_reserve_exact(1024)?;
-                    part.indices.try_reserve_exact(1536)?;
-                    m.phase(
-                        out.retained_bytes()
-                            + parts.iter().map(Part::retained_bytes).sum::<usize>(),
-                    )?;
-                }
-                let part = &mut parts[i];
-                let start = part.vertices.len() as u16;
-                let sub = |p: [f64; 3]| [p[0] - ps[0][0], p[1] - ps[0][1], p[2] - ps[0][2]];
-                let [a, b, c] = sub(ps[1]);
-                let [d, e, f] = sub(ps[2]);
-                let facing = (b * f - c * e) * normal[0]
-                    + (c * d - a * f) * normal[1]
-                    + (a * e - b * d) * normal[2];
-                for p in ps {
-                    let position = p.map(|v| v as f32);
-                    for (j, &z) in position.iter().enumerate() {
-                        part.bounds[0][j] = part.bounds[0][j].min(z);
-                        part.bounds[1][j] = part.bounds[1][j].max(z)
-                    }
-                    part.vertices.push(Vertex {
-                        position,
-                        coordinate: 0.,
-                    });
-                }
-                let idx = if facing < 0. {
-                    [0, 2, 1, 0, 3, 2]
-                } else {
-                    [0, 1, 2, 0, 2, 3]
-                };
-                part.indices.extend(idx.map(|i| start + i));
-                Ok(())
-            };
+            let mut quad = |i, ps, normal| write(&mut parts, i, ps, normal, out, m);
             let up = [0., 1., 0.];
             for t in [-HALF_GAUGE, HALF_GAUGE] {
                 quad(1, strip(-0.01, len + 0.01, t - 0.08, t + 0.08, 0.047), up)?;
@@ -229,6 +187,124 @@ pub(super) fn append(
                         )?;
                     }
                 }
+                next += SPACING;
+            }
+            next -= len;
+        }
+    }
+    for p in &mut parts {
+        flush(out, p, m)?
+    }
+    Ok(())
+}
+
+fn write(
+    parts: &mut [Part; 4],
+    i: usize,
+    ps: [[f64; 3]; 4],
+    normal: [f64; 3],
+    out: &mut Prepared,
+    m: &mut Meter<'_>,
+) -> Result<()> {
+    m.work(1)?;
+    if parts[i].vertices.len() >= 65536 {
+        flush(out, &mut parts[i], m)?
+    }
+    let part = &mut parts[i];
+    if part.vertices.len() == part.vertices.capacity()
+        || part.indices.len() == part.indices.capacity()
+    {
+        part.vertices.try_reserve_exact(1024)?;
+        part.indices.try_reserve_exact(1536)?;
+        m.phase(out.retained_bytes() + parts.iter().map(Part::retained_bytes).sum::<usize>())?;
+    }
+    let part = &mut parts[i];
+    let start = part.vertices.len() as u16;
+    let sub = |p: [f64; 3]| [p[0] - ps[0][0], p[1] - ps[0][1], p[2] - ps[0][2]];
+    let [a, b, c] = sub(ps[1]);
+    let [d, e, f] = sub(ps[2]);
+    let facing =
+        (b * f - c * e) * normal[0] + (c * d - a * f) * normal[1] + (a * e - b * d) * normal[2];
+    for p in ps {
+        let position = p.map(|v| v as f32);
+        for (j, &z) in position.iter().enumerate() {
+            part.bounds[0][j] = part.bounds[0][j].min(z);
+            part.bounds[1][j] = part.bounds[1][j].max(z)
+        }
+        part.vertices.push(Vertex {
+            position,
+            coordinate: 0.,
+        });
+    }
+    let idx = if facing < 0. {
+        [0, 2, 1, 0, 3, 2]
+    } else {
+        [0, 1, 2, 0, 2, 3]
+    };
+    part.indices.extend(idx.map(|i| start + i));
+    Ok(())
+}
+
+pub(super) fn lifted(
+    up: &[super::rail_profile::Carried],
+    out: &mut Prepared,
+    m: &mut Meter<'_>,
+) -> Result<()> {
+    let mut parts = [
+        Kind::LiftDeck,
+        Kind::LiftBed,
+        Kind::LiftTies,
+        Kind::LiftHead,
+    ]
+    .map(|kind| begin(kind, -924 + kind as i32 - Kind::LiftDeck as i32));
+    for run in up {
+        let mut next = 0.4;
+        for (i, p) in run.pts.windows(2).enumerate() {
+            let [x, y] = p[0];
+            let [u, v] = p[1];
+            let len = hypot2(u - x, v - y);
+            if len < 1e-6 {
+                continue;
+            }
+            let (dx, dy) = ((u - x) / len, (v - y) / len);
+            let (h, k) = (run.h[i], run.h[i + 1]);
+            let at = |s: f64, t: f64, z: f64| [x + dx * s - dy * t, z, -y - dy * s - dx * t];
+            let ribbon = |w: f64, o: f64, z: f64| {
+                [
+                    at(0., o - w / 2., h + z),
+                    at(0., o + w / 2., h + z),
+                    at(len, o + w / 2., k + z),
+                    at(len, o - w / 2., k + z),
+                ]
+            };
+            let up = [0., 1., 0.];
+            let mut quad = |i, ps, n| write(&mut parts, i, ps, n, out, m);
+            quad(0, ribbon(4.4, 0., -0.35), up)?;
+            for side in [-1., 1.] {
+                let t = side * 2.2;
+                quad(
+                    0,
+                    [
+                        at(0., t, h - 0.35),
+                        at(len, t, k - 0.35),
+                        at(len, t, k - 1.4),
+                        at(0., t, h - 1.4),
+                    ],
+                    [-dy * side, 0., -dx * side],
+                )?;
+            }
+            quad(1, ribbon(3.2, 0., 0.), up)?;
+            for t in [-HALF_GAUGE, HALF_GAUGE] {
+                quad(3, ribbon(0.072, t, 0.16), up)?
+            }
+            while next < len {
+                let z = h + (k - h) * next / len + 0.06;
+                let (a, b) = (next - 0.13, next + 0.13);
+                quad(
+                    2,
+                    [at(a, -1.2, z), at(a, 1.2, z), at(b, 1.2, z), at(b, -1.2, z)],
+                    up,
+                )?;
                 next += SPACING;
             }
             next -= len;

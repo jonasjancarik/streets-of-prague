@@ -24,7 +24,7 @@ impl Source<'_> {
             } else {
                 h
             };
-            self.world.deck_finish(d,x,y,h)-self.drop
+            if self.world.tiles[0].metadata.structures[d].level<0{h+0.05}else{self.world.deck_finish(d,x,y,h)-self.drop}
         } else {
             let side = match side {
                 Side::Label(n) => Some(n),

@@ -37,22 +37,26 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
     // and one retain the original deck and projected street semantics.
     let tag=i.source_ground;
     var material=i;
-    if(tag>=2u){material.source_ground=select(0u,1u,tag>=9u);}
+    if(tag>=2u){material.source_ground=select(0u,1u,(tag>=9u&&tag<=12u)||tag>=18u);}
     let p=vec2(i.world.x,-i.world.z);
     let d=1.-smoothstep(.01,.035,length(fwidth(p)));
-    let c=tram_linear(select(select(vec3(153.,148.,138.),vec3(108.,98.,88.),tag==1u),vec3(93.,87.,80.),tag==4u)/255.);
+    var c=tram_linear(select(select(vec3(153.,148.,138.),vec3(108.,98.,88.),tag==1u),vec3(93.,87.,80.),tag==4u||tag==15u||tag==18u)/255.);
+    if(tag==21u){c=tram_linear(vec3(102.,94.,85.)/255.);}
+    if(tag==22u){c=tram_linear(vec3(86.,83.,79.)/255.);}
     var g=c;
     if(d>0.){let s=tram_stones(p*22.);g=c*(s.y*.3+.84)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}
     g=mix(c*(road_noise(p*4.)*.1+.93),g,d)*(road_fbm(p*.35)*.16+.9)*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));
-    if(tag==3u){g=tram_linear(vec3(58.,59.,61.)/255.);}
-    if(tag==5u){g=tram_linear(vec3(139.,129.,117.)/255.);}
-    if(tag==6u){g=tram_linear(vec3(196.,190.,177.)/255.);}
     if(tag==7u){g=tram_linear(vec3(110.,138.,78.)/255.)*(.82+.32*road_fbm(p*.18));g=mix(g,g*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);g*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*tram_detail(p,.45);}
     var id=select(11u,select(12u,13u,tag==8u),tag==7u||tag==8u);
     if(tag==9u){g=tram_linear(vec3(131.,125.,118.)/255.);}
     if(tag==10u){g=tram_linear(vec3(73.,62.,56.)/255.);}
     if(tag==11u){g=tram_linear(vec3(73.,71.,70.)/255.);id=23u;}
     if(tag==12u){g=tram_linear(vec3(170.,169.,164.)/255.);id=17u;}
+    if(tag==14u){g=tram_linear(vec3(143.,138.,130.)/255.);}
+    if(tag==16u){g=tram_linear(vec3(139.,129.,117.)/255.);}
+    if(tag==17u){g=tram_linear(vec3(196.,190.,177.)/255.);id=17u;}
+    if(tag==5u||tag==19u){g=tram_linear(vec3(129.,121.,111.)/255.);}
+    if(tag==3u||tag==6u||tag==20u){g=tram_linear(vec3(170.,169.,164.)/255.);id=17u;}
     let lit=tram_lit(material,g,id,front);
     // Keep derivative evaluation uniform. The native two-sided variant
     // must not show railway paint through the underside of a bridge.
