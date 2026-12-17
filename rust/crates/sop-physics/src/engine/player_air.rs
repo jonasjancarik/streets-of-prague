@@ -410,14 +410,9 @@ impl Scene {
                     continue;
                 }
                 let tile = sop_world::streaming::TileId(i as i32, j as i32);
-                if !self.map.contains_tile(tile){continue;}
-                // Known absent/outside Source tiles contain no static body. Indexed
-                // missing geometry is a demand/hold, never evidence of clear sky.
-                let centre = [
-                    (i as f64 + 0.5) * self.map.tile - self.map.origin[0],
-                    (j as f64 + 0.5) * self.map.tile - self.map.origin[1],
-                ];
-                if self.pins.at(centre) == Some(tile)
+                // Indexed missing geometry must hold even when the centre
+                // of a nominal full tile would be outside the survey.
+                if self.map.tile_interior(tile).and_then(|p| self.pins.at(p)) == Some(tile)
                     && !self
                         .chunks
                         .iter()

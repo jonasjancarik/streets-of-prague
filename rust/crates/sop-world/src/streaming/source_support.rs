@@ -22,6 +22,17 @@ impl Coverage {
         &self,
         bounds: [[f64; 2]; 2],
     ) -> Result<impl Iterator<Item = TileId> + '_> {
+        self.indexed_support(bounds, 16)
+    }
+
+    /// The responder sight corridor can cross more cells than a local
+    /// placement. Charge even absent cells against the caller's work limit.
+    pub fn indexed_support(
+        &self,
+        bounds: [[f64; 2]; 2],
+        limit: i64,
+    ) -> Result<impl Iterator<Item = TileId> + '_> {
+        ensure!((1..=128).contains(&limit), "invalid indexed support limit");
         ensure!(
             bounds.iter().flatten().all(|v| v.is_finite())
                 && (0..2).all(|a| bounds[0][a] <= bounds[1][a]),
@@ -43,7 +54,7 @@ impl Coverage {
             width
                 .zip(height)
                 .and_then(|(w, h)| w.checked_mul(h))
-                .is_some_and(|n| (1..=16).contains(&n)),
+                .is_some_and(|n| (1..=limit).contains(&n)),
             "Source chosen support envelope"
         );
         let coverage=self.country.as_ref().map_or([-self.origin[0],-self.origin[1],self.size[0]-self.origin[0],self.size[1]-self.origin[1]],|c|c.bounds());

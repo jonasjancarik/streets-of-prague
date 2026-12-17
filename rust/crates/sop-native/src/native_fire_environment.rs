@@ -30,6 +30,7 @@ pub(super) struct Feet<'a, E> {
 }
 impl<E: Environment> FootEnvironment for Feet<'_, E> {
     fn cell_blocked(&mut self, p: Point) -> Result<bool, NetworkError> {
+        if self.environment.world().outside_coverage(p[0], p[1]) { return Ok(true); }
         if !self.environment.world().ready(p[0], p[1]) {
             return Err(NetworkError::Invalid("fire certified grid unavailable"));
         }
@@ -98,6 +99,7 @@ fn sight(
         .ok_or(NetworkError::Invalid("fire actual sight support"))?;
     for i in 1..n {
         let p = [0, 1].map(|a| from[a] + (to[a] - from[a]) * i as f64 / n as f64);
+        if world.outside_coverage(p[0], p[1]) { return Ok(false); }
         if !world.ready(p[0], p[1]) {
             return Err(NetworkError::Invalid("fire certified sight unavailable"));
         }

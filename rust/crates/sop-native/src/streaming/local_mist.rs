@@ -247,11 +247,7 @@ impl Streaming {
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 let tile = TileId(x, y);
-                let p = [
-                    (f64::from(x) + 0.5) * i.tile - i.origin[0],
-                    (f64::from(y) + 0.5) * i.tile - i.origin[1],
-                ];
-                if self.coverage.at(p) == Some(tile) {
+                if i.tile_interior(tile).and_then(|p| self.coverage.at(p)) == Some(tile) {
                     if let Some(row)=demand.iter_mut().find(|d|d.tile==tile){row.gpu_requested=true;continue;}
                     demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                         tile,

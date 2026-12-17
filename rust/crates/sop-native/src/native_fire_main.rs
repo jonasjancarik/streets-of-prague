@@ -277,17 +277,7 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         }
         let lo = [a[0].min(b[0]) - padding, a[1].min(b[1]) - padding];
         let hi = [a[0].max(b[0]) + padding, a[1].max(b[1]) + padding];
-        let Some(first) = self.stream.coverage.at(lo) else {
-            return Err(NetworkError::Invalid("fire source region outside map"));
-        };
-        let Some(last) = self.stream.coverage.at(hi) else {
-            return Err(NetworkError::Invalid("fire source region outside map"));
-        };
-        let count = first.cells_through(last).unwrap_or(u64::MAX);
-        if count > 128 {
-            return Err(NetworkError::Limit("fire whole source region"));
-        }
-        Ok(self.stream.service_scope(first, last, &mut self.waits.borrow_mut().target))
+        self.stream.service_scope([lo, hi], 128, &mut self.waits.borrow_mut().target)
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         let mut waits = self.waits.borrow_mut();

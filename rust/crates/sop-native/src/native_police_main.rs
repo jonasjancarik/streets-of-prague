@@ -463,7 +463,7 @@ impl Environment<'_,'_>{
             Err(NetworkError::Invalid("police foot collision coverage unavailable"))=>{
                 let nearby=self.nearby.ok_or(NetworkError::Invalid("police callback scope owner"))?.borrow();
                 let id=nearby.entries().iter().map(|(_,id)|*id).find(|id|!self.stream.cache.playable(*id)).ok_or(NetworkError::Invalid("police callback missing tile witness"))?;
-                let index=self.stream.index();Ok(Some([(f64::from(id.0)+0.5)*index.tile-index.origin[0],(f64::from(id.1)+0.5)*index.tile-index.origin[1]]))
+                self.stream.index().tile_interior(id).map(Some).ok_or(NetworkError::Invalid("police tile bounds"))
             }
             Err(error)=>Err(error),
         }

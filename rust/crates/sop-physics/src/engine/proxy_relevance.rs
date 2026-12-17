@@ -239,7 +239,7 @@ impl Scene {
         for i in lo[0]..=hi[0] {
             for j in lo[1]..=hi[1] {
                 let tile = sop_world::streaming::TileId(i as i32, j as i32);
-                if self.pins.tile_interior(tile).and_then(|p| self.pins.at(p)) != Some(tile) {
+                if self.map.tile_interior(tile).and_then(|p| self.pins.at(p)) != Some(tile) {
                     if search { continue; }
                     return Err(Error::Outside(bounds[0]));
                 }

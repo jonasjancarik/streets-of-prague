@@ -218,6 +218,12 @@ impl State {
                 )?);
             }
             if choice.support.is_none() {
+                if crate::native_traffic::birth_outside_map(
+                    f.environment.world(), choice.constructor.as_ref().unwrap().car(),
+                )? {
+                    p.choice = None;
+                    continue;
+                }
                 if !f.environment.scope([q.x, q.y], [q.x, q.y], 8.)? {
                     return Ok(false);
                 }

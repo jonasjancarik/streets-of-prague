@@ -26,6 +26,7 @@ pub(super) struct Feet<'a, E> {
 }
 impl<E: Environment> FootEnvironment for Feet<'_, E> {
     fn cell_blocked(&mut self, [x, y]: Point) -> Result<bool, NetworkError> {
+        if self.environment.world().outside_coverage(x, y) { return Ok(true); }
         if !self.environment.world().ready(x, y) {
             return Err(NetworkError::Invalid("medical certified grid unavailable"));
         }
@@ -90,6 +91,7 @@ impl<E: Environment, R: FnMut() -> f64> ambulance::Roads for Roads<'_, E, R> {
         let n = (distance(from, to) / 0.8).ceil() as usize;
         for i in 1..n {
             let p = [0, 1].map(|a| from[a] + (to[a] - from[a]) * i as f64 / n as f64);
+            if self.environment.world().outside_coverage(p[0], p[1]) { return Ok(false); }
             if !self.environment.world().ready(p[0], p[1]) {
                 return Err(NetworkError::Invalid("medical certified sight unavailable"));
             }

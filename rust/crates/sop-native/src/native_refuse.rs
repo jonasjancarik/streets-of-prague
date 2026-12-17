@@ -257,6 +257,11 @@ impl State {
         }
         let car = &birth.actual.vehicle().car;
         let bounds = [[car.x - 8., car.y - 8.], [car.x + 8., car.y + 8.]];
+        if crate::native_traffic::birth_outside_map(world, car)? {
+            self.birth = None;
+            self.sent()?;
+            return Ok(BirthOutcome::Occupied);
+        }
         if !crate::native_traffic::traffic_footprint_ready(world, car) {
             self.hold = Some("actual_refuse_birth_ground");
             return Ok(BirthOutcome::WaitingGround(bounds));

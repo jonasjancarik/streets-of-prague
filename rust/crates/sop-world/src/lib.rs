@@ -238,6 +238,12 @@ impl MapIndex {
         if let Some(bounds)=self.countryside.as_ref().and_then(|c|c.grid_limits()){for a in 0..2{lo[a]=lo[a].min(bounds[0][a]);hi[a]=hi[a].max(bounds[1][a]);}}
         [lo,hi]
     }
+    /// A position for requesting a known tile, including the last surveyed
+    /// strip. This is geometry only. Coverage still owns membership and holes.
+    pub fn tile_interior(&self, id: streaming::TileId) -> Option<[f64; 2]> {
+        let [x, y, u, v] = self.tile_bounds(id)?;
+        (x < u && y < v).then_some([(x + u) * 0.5, (y + v) * 0.5])
+    }
     pub fn tile_bounds(&self,id:streaming::TileId)->Option<[f64;4]>{
         if let Some(b)=self.countryside.as_ref().and_then(|c|c.tile_bounds(id)){return Some(b);}
         if id.0<0||id.1<0||i64::from(id.0)>=i64::from(self.cols)||i64::from(id.1)>=i64::from(self.rows){return None;}

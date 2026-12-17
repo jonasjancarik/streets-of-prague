@@ -41,9 +41,10 @@ pub(super) enum BaseCell {
 }
 impl Streaming {
     pub(super) fn landmark_tile_ready(&self, id: TileId) -> bool {
-        let x = (f64::from(id.0) + 0.5) * self.index.tile - self.index.origin[0];
-        let y = (f64::from(id.1) + 0.5) * self.index.tile - self.index.origin[1];
-        !matches!(self.landmark_base_cell(x, y), BaseCell::Unready)
+        self.index.tile_interior(id).is_some_and(|[x, y]| {
+            self.coverage.at([x, y]) == Some(id)
+                && !matches!(self.landmark_base_cell_in(id, x, y), BaseCell::Unready)
+        })
     }
     pub(super) fn landmark_neighbor_status(
         &self,
@@ -80,12 +81,6 @@ impl Streaming {
                     .and_then(|r| r.payload.as_ref().map(|p| (r, p)))
                     .is_some_and(|(r, p)| n.current_source(r.ticket, p.source_digest, &p.world))
             })
-    }
-    pub(super) fn landmark_base_cell(&self, x: f64, y: f64) -> BaseCell {
-        let Some(id) = self.coverage.at([x, y]) else {
-            return BaseCell::Unchanged;
-        };
-        self.landmark_base_cell_in(id, x, y)
     }
     pub(super) fn landmark_base_cell_in(&self, id: TileId, x: f64, y: f64) -> BaseCell {
         let Some(sources) = self.sources.as_ref() else {

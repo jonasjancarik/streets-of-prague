@@ -202,18 +202,8 @@ impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
         if !p.into_iter().chain([padding]).all(f64::is_finite) || !(0. ..=36.).contains(&padding) {
             return Err(NetworkError::Invalid("actual Refuse Source region"));
         }
-        let Some(lo) = self.stream.coverage.at([p[0] - padding, p[1] - padding]) else {
-            return Err(NetworkError::Invalid("Refuse indexed Source region absent"));
-        };
-        let Some(hi) = self.stream.coverage.at([p[0] + padding, p[1] + padding]) else {
-            return Err(NetworkError::Invalid("Refuse indexed Source region absent"));
-        };
-        if lo.cells_through(hi).unwrap_or(u64::MAX) > 16 {
-            return Err(NetworkError::Limit(
-                "actual Refuse chosen Source tile envelope",
-            ));
-        }
-        Ok(self.stream.service_scope(lo, hi, &mut self.waits.borrow_mut().target))
+        let bounds = [p.map(|v| v - padding), p.map(|v| v + padding)];
+        self.stream.service_scope(bounds, 16, &mut self.waits.borrow_mut().target)
     }
     fn tram_near(&self, p: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         match self

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R929 Keep aircraft and service requests on surveyed cells (17 Dec 2026)
+
+Clipped tile interiors now drive aircraft and flight-person collision waits, police callback demand, physics pins, landmark readiness, service dispatch and local mist residency. The existing bounded coverage iterator now serves ambulance, fire and refuse probes across sparse maps. Missing indexed owners still hold. Permanent gaps block feet and sight. New service chassis that could never retain their complete physical footprint are rejected before publication. No existing vehicle is removed. Native and wasm strict checks passed. Native, physics and world test code compiled with inherited warnings. Repeat edge journeys, emergency dispatch, helicopter casts and device recovery.
+
 ## R928 Keep mission fallback searches live at surveyed boundaries (17 Dec 2026)
 
 Fetch, Wreck and Fire now wait for the full indexed search area, including post owners, without requiring absent map cells to become resident. Unknown providers retain strict readiness. Every concrete candidate still needs the entire R2 support envelope and actual collider query. Physical pinning and admission use the clipped tile interior for narrow final strips. Added gap and strip regressions. Native and wasm strict checks passed, native/core/physics test code compiled. Recheck map edges and missing-tile holds, constructor draws, failed search retries, support pinning and false alarms.

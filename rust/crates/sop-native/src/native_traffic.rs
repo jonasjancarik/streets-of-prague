@@ -2478,6 +2478,16 @@ fn held(mask: &[Option<CityActorId>], id: CityActorId) -> bool {
 fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
     mask.binary_search_by_key(&key.0,|id|id.map_or(0,CityActorId::encoded)).is_ok()
 }
+/// A service operator can wait for an indexed owner, but not a permanent
+/// map gap. Use the same nine positions as native_car::readiness before
+/// publishing a new chassis. Never retire an existing vehicle here.
+pub(crate) fn birth_outside_map(world: &impl Ground, car: &Car) -> Result<bool, NetworkError> {
+    let [[x0,y0],[x1,y1]]=sop_core::play::native_car::readiness_region(car, 1. / 60.)
+        .map_err(|_| NetworkError::Invalid("service chassis envelope"))?;
+    Ok([x0, car.x, x1].into_iter().any(|x| [y0, car.y, y1].into_iter()
+        .any(|y| world.outside_coverage(x, y))))
+}
+
 /// The native chassis envelope always includes Traffic's eight-metre square.
 /// A successful region query certifies both against the same immutable owner.
 /// No memo survives this call. On providers without full region proof keep

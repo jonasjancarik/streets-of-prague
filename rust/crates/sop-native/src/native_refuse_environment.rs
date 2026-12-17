@@ -16,6 +16,7 @@ pub(super) struct Feet<'a, E> {
 }
 impl<E: Environment> refuse::Environment for Feet<'_, E> {
     fn cell(&mut self, [x, y]: Point) -> Result<bool, NetworkError> {
+        if self.environment.world().outside_coverage(x, y) { return Ok(true); }
         if !self.environment.world().ready(x, y) {
             return Err(NetworkError::Invalid(
                 "Refuse certified Source grid unavailable",

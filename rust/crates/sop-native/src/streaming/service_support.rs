@@ -4,31 +4,14 @@
 use super::Streaming;
 use sop_world::streaming::TileId;
 
-fn missing(
-    first: TileId,
-    last: TileId,
-    mut playable: impl FnMut(TileId) -> bool,
-) -> Option<TileId> {
-    for x in first.0..=last.0 {
-        for y in first.1..=last.1 {
-            let tile = TileId(x, y);
-            if !playable(tile) {
-                return Some(tile);
-            }
-        }
-    }
-    None
-}
+use sop_core::network::NetworkError;
 
-fn advance(
+fn choose(
     prior: Option<TileId>,
-    first: TileId,
-    last: TileId,
+    mut tiles: impl Iterator<Item = TileId>,
     playable: impl Fn(TileId) -> bool,
 ) -> (bool, Option<TileId>) {
-    let needed = missing(first, last, &playable);
-    // Preserve the first outstanding request when several scope checks
-    // share one preflight. A completed request must no longer mask another.
+    let needed = tiles.find(|&tile| !playable(tile));
     let pending = prior.filter(|&tile| !playable(tile));
     (needed.is_none(), pending.or(needed))
 }
@@ -36,28 +19,48 @@ fn advance(
 impl Streaming {
     pub(crate) fn service_scope(
         &self,
-        first: TileId,
-        last: TileId,
+        bounds: [[f64; 2]; 2],
+        limit: i64,
         target: &mut Option<[f64; 2]>,
-    ) -> bool {
+    ) -> Result<bool, NetworkError> {
+        let tiles = self.coverage.indexed_support(bounds, limit)
+            .map_err(|_| NetworkError::Limit("service source envelope"))?;
         let prior = target.and_then(|p| self.coverage.at(p));
-        let (ready, pending) = advance(prior, first, last, |tile| self.cache.playable(tile));
+        let (ready, pending) = choose(prior, tiles, |tile| self.cache.playable(tile));
         if prior != pending {
-            let index = self.index();
-            *target = pending.map(|TileId(x, y)| {
-                [
-                    (f64::from(x) + 0.5) * index.tile - index.origin[0],
-                    (f64::from(y) + 0.5) * index.tile - index.origin[1],
-                ]
-            });
+            *target = pending.map(|tile| {
+                self.index().tile_interior(tile)
+                    .filter(|&p| self.coverage.at(p) == Some(tile))
+                    .ok_or(NetworkError::Invalid("service support tile interior"))
+            }).transpose()?;
         }
-        ready
+        Ok(ready)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn advance(
+        prior: Option<TileId>, first: TileId, last: TileId,
+        playable: impl Fn(TileId) -> bool,
+    ) -> (bool, Option<TileId>) {
+        let tiles=(first.0..=last.0).flat_map(|x| (first.1..=last.1).map(move |y|TileId(x,y)));
+        choose(prior, tiles, playable)
+    }
+
+    #[test]
+    fn missing_map_cell_never_masks_a_real_service_wait() {
+        let map = sop_world::MapIndex::decode(br#"{"format":2,"area":"service","built":"test","size":[540,250],"origin":[0,0],"tile":250,"cols":3,"rows":1,"tiles":[[0,0,0],[2,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap();
+        let coverage = sop_world::streaming::Coverage::new(&map);
+        let bounds = [[-1., 20.], [550., 21.]];
+        let tiles = coverage.indexed_support(bounds, 128).unwrap();
+        let wait = choose(None, tiles, |tile| tile == TileId(0,0));
+        assert_eq!(wait, (false, Some(TileId(2,0))));
+        let p = map.tile_interior(wait.1.unwrap()).unwrap();
+        assert_eq!(coverage.at(p), wait.1);
+        assert!(coverage.indexed_support(bounds, 4).is_err());
+    }
     #[test]
     fn held_dispatch_rechecks_the_chosen_footprint_and_the_winning_site() {
         let first = TileId(54, 63);

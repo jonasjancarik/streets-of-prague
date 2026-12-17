@@ -130,6 +130,12 @@ impl State {
                     random,
                 )?);
             }
+            if crate::native_traffic::birth_outside_map(
+                f.environment.world(), choice.constructor.as_ref().unwrap().car(),
+            )? {
+                pending.choice = None;
+                continue;
+            }
             if !f.environment.scope([q.x, q.y], [q.x, q.y], 8.)? {
                 return Ok(false);
             }

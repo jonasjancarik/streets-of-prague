@@ -337,7 +337,7 @@ impl State {
         scene.cast_player_air(self.epoch,key,from,to).map_err(|error|match error{
             PhysicsError::Support(tile)=>{
                 let map=self.map.as_ref().expect("Scene owns its map");
-                AirError::Waiting([(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]])
+                map.tile_interior(tile).map_or(AirError::Invalid, AirError::Waiting)
             }
             _=>AirError::Invalid,
         })
@@ -346,7 +346,7 @@ impl State {
         use sop_core::helicopter::Error as AirError;
         let Some(scene)=self.scene.as_deref()else{return Err(AirError::Waiting([from.matrix[3][0],-from.matrix[3][2]]));};
         scene.cast_flight_person(self.epoch,from,to,support).map_err(|error|match error{
-            crate::native_physics::Error::Support(tile)=>{let map=self.map.as_ref().expect("Scene owns its map");AirError::Waiting([(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]])},
+            crate::native_physics::Error::Support(tile)=>{let map=self.map.as_ref().expect("Scene owns its map");map.tile_interior(tile).map_or(AirError::Invalid, AirError::Waiting)},
             _=>AirError::Invalid,
         })
     }
@@ -796,7 +796,7 @@ impl State {
         let mut wanted=[None;sop_world::landmarks::COUPLED_HOMES];
         for (i,&tile) in tiles.iter().enumerate() {
             ensure!(!tiles[..i].contains(&tile),"duplicate authored home source");
-            let p=[(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]];
+            let p=map.tile_interior(tile).context("invalid landmark home bounds")?;
             ensure!(self.coverage.as_ref().and_then(|c|c.at(p))==Some(tile),"landmark actual home Source tile");
             wanted[i]=Some(tile);
         }
