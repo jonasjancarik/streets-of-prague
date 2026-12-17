@@ -2,6 +2,8 @@
 //! another streamed object's cell or a replacement tile's grid.
 use crate::streaming::Streaming;
 use anyhow::Result;
+use sop_world::festive::{Obstacle, Shape};
+const WINTER: usize = 37 * 13 * 10 + 4 * 33 * 33;
 use sop_core::play::Ground;
 use sop_render::umbrellas::terraces::Stall;
 use sop_world::{MapIndex, streaming::Ticket};
@@ -19,19 +21,24 @@ struct Tent {
 }
 #[derive(Default)]
 pub struct Markets {
-    pub festive:Vec<sop_world::festive::Site>,
+    pub festive: Vec<sop_world::festive::Site>,
     tents: Vec<Tent>,
     next: f64,
     mask: u8,
     pub rows: Vec<Stall>,
-    pub bodies: Vec<(Ticket, [f64; 4])>,
+    pub bodies: Vec<Obstacle>,
+    pub locations: sop_render::umbrellas::festive::Locations,
     cells: Vec<(Ticket, usize)>,
 }
-pub const CPU: usize = size_of::<Markets>() + 4*size_of::<sop_world::festive::Site>() + 37*size_of::<[f64;3]>()
+pub const CPU: usize = size_of::<Markets>()
+    + 4 * size_of::<sop_world::festive::Site>()
+    + 37 * size_of::<[f64; 3]>()
+    + WINTER * size_of::<(Ticket, usize)>()
+    + 41 * (size_of::<Obstacle>() + 1024)
     + MAX
         * (size_of::<Tent>()
             + size_of::<Stall>()
-            + size_of::<(Ticket, [f64; 4])>()
+            + size_of::<Obstacle>()
             + SAMPLES * (size_of::<usize>() + size_of::<(Ticket, usize)>())
             + 2048);
 fn open(first: f64, day: f64, hour: f64, date: f64) -> bool {
@@ -40,12 +47,13 @@ fn open(first: f64, day: f64, hour: f64, date: f64) -> bool {
 impl Markets {
     pub fn new(map: &MapIndex) -> Result<Self> {
         let mut m = Self {
-            festive:sop_world::festive::sites(map)?,
+            festive: sop_world::festive::sites(map)?,
             tents: Vec::new(),
             mask: 0,
             next: 0.,
             rows: Vec::new(),
             bodies: Vec::new(),
+            locations: Default::default(),
             cells: Vec::new(),
         };
         if map.is_source_anywhere() || map.bbox_wgs84.is_none() {
@@ -54,8 +62,8 @@ impl Markets {
         let projection = map.projection()?;
         m.tents.try_reserve_exact(MAX)?;
         m.rows.try_reserve_exact(MAX)?;
-        m.bodies.try_reserve_exact(MAX)?;
-        m.cells.try_reserve_exact(MAX * SAMPLES)?;
+        m.bodies.try_reserve_exact(MAX + 41)?;
+        m.cells.try_reserve_exact(MAX * SAMPLES + WINTER)?;
         let mut id = 0;
         for (first, a, b, count, reverse) in [
             (
@@ -126,6 +134,77 @@ impl Markets {
         }
         Ok(m)
     }
+    pub fn active(&self) -> bool {
+        !self.cells.is_empty()
+    }
+    fn winter(&mut self, stream: &Streaming, date: f64) {
+        self.locations = Default::default();
+        if !sop_core::season::Season::at(date).is_some_and(|s| s.festive > 0.5) {
+            return;
+        }
+        for site in &self.festive {
+            let [x, y] = site.centre;
+            let Some(r) = stream
+                .coverage
+                .at([x, y])
+                .and_then(|id| stream.cache.resident(id))
+            else {
+                continue;
+            };
+            let Some(tile) = r.payload.as_ref() else {
+                continue;
+            };
+            let world = &tile.world;
+            let ticket = r.ticket;
+            let mut stamp = |x, y| {
+                if let Some(i) = world.base_index(x, y) {
+                    self.cells.push((ticket, i));
+                }
+            };
+            let z = world.ground(x, y);
+            let fence = 0.19 * site.height - 0.3;
+            let mut dy = -fence;
+            while dy <= fence {
+                let mut dx = -fence;
+                while dx <= fence {
+                    if dx.hypot(dy) <= fence {
+                        stamp(x + dx, y + dy);
+                    }
+                    dx += 0.25;
+                }
+                dy += 0.25;
+            }
+            self.locations[site.index][0] = Some([x as f32, y as f32, z as f32]);
+            self.bodies.push(Obstacle {
+                ticket,
+                pose: [x, y, z, 0.],
+                shape: Shape::Fence(fence + 0.1),
+            });
+            for (j, &[east, north, facing]) in site.stalls.iter().enumerate() {
+                let a = facing * std::f64::consts::PI / 180.;
+                let (nx, ny) = a.sin_cos();
+                let (cx, cy) = (x + east, y + north);
+                let up = world.ground(cx, cy);
+                let mut u = -1.6;
+                while u <= 1.6 {
+                    let mut v = -1.2;
+                    while v <= 1.2 {
+                        stamp(cx + ny * u + nx * v, cy - nx * u + ny * v);
+                        v += 0.25;
+                    }
+                    u += 0.25;
+                }
+                self.bodies.push(Obstacle {
+                    ticket,
+                    pose: [cx, cy, up, std::f64::consts::PI - a],
+                    shape: Shape::Hut,
+                });
+                self.locations[site.index][j + 1] = Some([x as f32, y as f32, up as f32]);
+            }
+        }
+        self.cells.sort_unstable();
+        self.cells.dedup();
+    }
     pub fn occupied(&self, ticket: Ticket, index: Option<usize>) -> bool {
         !self.cells.is_empty()
             && index.is_some_and(|i| self.cells.binary_search(&(ticket, i)).is_ok())
@@ -149,6 +228,7 @@ impl Markets {
         self.rows.clear();
         self.bodies.clear();
         self.cells.clear();
+        self.winter(stream, date);
         if !refresh && mask == 0 {
             return;
         }
@@ -171,7 +251,11 @@ impl Markets {
             if let (Some(ticket), Some(z)) = (tent.ticket, tent.height) {
                 self.cells.extend(tent.cells.iter().map(|&i| (ticket, i)));
                 let pose = [tent.x, tent.y, z, tent.angle];
-                self.bodies.push((ticket, pose));
+                self.bodies.push(Obstacle {
+                    ticket,
+                    pose,
+                    shape: Shape::Tent,
+                });
                 self.rows.push(Stall {
                     pose: pose.map(|v| v as f32),
                     kind: tent.kind + 4 * usize::from(street),

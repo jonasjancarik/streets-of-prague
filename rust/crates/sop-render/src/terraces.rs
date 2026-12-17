@@ -108,7 +108,7 @@ impl Upload {
         Ok(())
     }
 }
-fn timber_shader(vertex_instances: bool) -> Result<String> {
+pub(super) fn timber_shader(vertex_instances: bool) -> Result<String> {
     let s = super::shader(vertex_instances)?;
     let mut s = s.replace(
         "struct Instance{matrix:",
@@ -217,8 +217,8 @@ impl Renderer {
             self.shadow_quality(),
         );
         let (wood, shadow, workers) =
-            self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, Some(true));
-        let (market,market_shadow,market_workers)=self.canopy_pipelines(&pl,&module,samples,kit.vertex_instances,Some(false));
+            self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, super::Surface::Wood);
+        let (market,market_shadow,market_workers)=self.canopy_pipelines(&pl,&module,samples,kit.vertex_instances,super::Surface::Tent);
         let validation = validation.pop();
         let oom = oom.pop();
         let (validation, oom) = (validation.await, oom.await);
@@ -270,7 +270,10 @@ impl Renderer {
         u.dirty=true;
         Ok(())
     }
-    pub(crate) fn flush_terraces(&self) -> (u64, u64) {
+    pub(crate) fn flush_terraces(&self) -> (u64,u64) {
+        let (b,n)=self.flush_cafe();let (x,y)=self.flush_festive();(b+x,n+y)
+    }
+    fn flush_cafe(&self) -> (u64, u64) {
         let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.terraces.as_ref()) else {
             return (0, 0);
         };
@@ -294,6 +297,7 @@ impl Ready {
         stats: &mut DrawStats,
         shadow: bool,
     ) {
+        self.draw_festive(pass,stats,shadow);
         let Some(bank) = &self.terraces else { return };
         let u = bank.upload.lock().unwrap();
         if u.dirty || u.rows.is_empty() {

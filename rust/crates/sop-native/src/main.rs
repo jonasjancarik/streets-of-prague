@@ -6832,6 +6832,7 @@ impl App {
         };
         let formed_sedan_source = self.formed_sedan_source.clone();
         let formed_coupe_source = self.formed_coupe_source.clone();
+        let prepare_festive=self.streaming.as_ref().is_some_and(|s|!s.markets.festive.is_empty());
         let prepare_terraces=self.terraces.places()>0 || (source_atmosphere && self.bin_source.is_some() && self.streaming.as_ref().is_some_and(|s|!s.index().is_source_anywhere()));
         let bin_source = self.bin_source.clone();
         let signal_head_source = self.signal_head_source.clone();
@@ -7579,6 +7580,10 @@ impl App {
                         Ok((sop_world::terraces::geometry()?,sop_world::terraces::market_geometry()?))
                     }).await??;
                     renderer.prepare_terraces(&geometry,&markets,render_samples).await.context("Source terraces")?;
+                    if prepare_festive{
+                        let models=tokio::task::spawn_blocking(sop_render::umbrellas::festive::load).await??;
+                        renderer.prepare_festive(models,render_samples).await.context("Source Christmas markets")?;
+                    }
                 }
                 if let Some(source) = signal_head_source {
                     match renderer.prepare_signal_heads(&source).await

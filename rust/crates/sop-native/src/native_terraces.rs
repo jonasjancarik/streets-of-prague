@@ -50,6 +50,7 @@ impl App {
         {
             let mut markets=std::mem::take(&mut stream.markets);
             markets.update(stream,dt,self.progress.clock.day(),self.progress.clock.hour(),self.progress.season_day,street);
+            gpu.renderer.stage_festive(markets.locations,self.lighting_state.map_or(0.,|s|s.windows as f32),self.progress.weather.conditions().cover as f32)?;
             stream.markets=markets;
             #[cfg(feature="rapier-physics")]
             self.physics.sync_markets(u64::from(self.scene_epoch),&mut stream.markets.bodies)?;

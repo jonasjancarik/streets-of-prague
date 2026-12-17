@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1015 Integrate festive market geometry, seasonal collision and stove smoke (17 Dec 2026)
+
+Four sites and 37 counters now reach the streamed grid, shared Rapier static scene and lit wgpu colour and shadow passes. Offline Source constructors reproduce 752046 vertices across 279 ranges with separate ground anchors, snow cover, mapped timber, shingles, goods and needles, bulbs, glow and nine stove pipes. Generated bank comparison passed. The geometry uses Prague seeds. Remaining work includes the extra street tree strings on Wenceslas Square, terrain-following light pools, seed variation on other maps, and verifying upstream material fidelity, clock and physical contacts. No visual or gameplay approval.
+
 ## R1014 Recruit Christmas market sellers and customers from the city crowd (17 Dec 2026)
 
 Ported the four projected sites and 37 counters from christmasTree.ts. MarketCustomers runs between stop queues and Tours, including interrupted step ownership, actual walk and tour eligibility, route-clear visible approaches, hidden staffing, turnover, rain, season, crowd factor, threat release and rejoin. Graph reservation bounds the coordinator and selection order. The Christmas stall grid and rendered geometry remain a separate required integration. Prior crowd RNG and seasonal journeys require revalidation.

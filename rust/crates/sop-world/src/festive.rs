@@ -59,3 +59,61 @@ pub fn sites(map: &MapIndex) -> anyhow::Result<Vec<Site>> {
     }
     Ok(sites)
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub const GEOMETRY_BYTES: usize = 33_090_024;
+#[derive(serde::Deserialize)]
+pub struct Catalogue {
+    pub ranges: Vec<[u32; 5]>,
+    pub flues: Vec<[f64; 5]>,
+    pub count: usize,
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn geometry() -> anyhow::Result<(Catalogue, Vec<u8>)> {
+    use std::io::Read;
+    let meta: Catalogue =
+        serde_json::from_slice(include_bytes!("../../../assets/festive-v1.json"))?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(GEOMETRY_BYTES + 1)?;
+    flate2::read::GzDecoder::new(&include_bytes!("../../../assets/festive-v1.bin.gz")[..])
+        .take((GEOMETRY_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() == GEOMETRY_BYTES
+            && crate::asset_hash::sha256(&bytes)
+                == [
+                    0x3d, 0x91, 0x95, 0x01, 0xca, 0x65, 0x1c, 0x92, 0x2b, 0x68, 0xa4, 0x89, 0xe1,
+                    0x82, 0x15, 0x38, 0x68, 0xcc, 0xc5, 0x9a, 0x16, 0xfa, 0x87, 0x80, 0x7b, 0x4a,
+                    0x58, 0x65, 0x42, 0xb7, 0x15, 0xc7
+                ],
+        "Source festive mesh"
+    );
+    let mut cursor = 0;
+    for &[site, anchor, kind, start, count] in &meta.ranges {
+        anyhow::ensure!(
+            site < 4 && anchor <= 12 && kind <= 6 && start == cursor && count > 0 && count % 3 == 0,
+            "Source festive range"
+        );
+        cursor = cursor
+            .checked_add(count)
+            .ok_or_else(|| anyhow::anyhow!("Source festive vertex overflow"))?;
+    }
+    anyhow::ensure!(
+        cursor as usize == meta.count && meta.count * 44 == bytes.len() && meta.flues.len() == 9,
+        "Source festive vertex and flue count"
+    );
+    Ok((meta, bytes))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Tent,
+    Hut,
+    Fence(f64),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Obstacle {
+    pub ticket: crate::streaming::Ticket,
+    pub pose: [f64; 4],
+    pub shape: Shape,
+}

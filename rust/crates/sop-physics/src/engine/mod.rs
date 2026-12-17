@@ -736,7 +736,7 @@ impl Scene {
             .iter()
             .map(|c| c.colliders.len())
             .sum::<usize>()
-            .checked_add(3*self.markets.len()+self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count()))
+            .checked_add(self.market_count()+self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count()))
             .and_then(|n| n.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.count())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len());
@@ -1075,7 +1075,7 @@ impl Scene {
                 self.backend.remove_static(h);
             }
         }
-        self.markets.retain(|p|{if p.ticket!=ticket{return true} for h in p.handles{self.backend.remove_static(h);}false});
+        self.markets.retain(|p|{if p.ticket!=ticket{return true} for h in p.handles.into_iter().flatten(){self.backend.remove_static(h);}false});
         if let Some(b)=self.benches.as_mut(){b.retire(ticket,&mut self.backend);}
         if let Some(t)=self.trunks.as_mut(){t.retire_prepared(ticket);}
         self.expected.retain(|t| *t != ticket);
@@ -1119,7 +1119,7 @@ impl Scene {
     /// Diagnostic only; ordinary play and every new Scene start with timing off.
     pub fn set_solve_timing(&mut self,enabled:bool){self.backend.set_solve_timing(enabled);}
     fn static_colliders(&self) -> usize {
-        3*self.markets.len()+self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
+        self.market_count()+self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
             + self.trunks.as_ref().map_or(0, |t| t.count())
             + self.doorsteps.as_ref().map_or(0, |s| s.count())
             + self.benches.as_ref().map_or(0, |b| b.count())

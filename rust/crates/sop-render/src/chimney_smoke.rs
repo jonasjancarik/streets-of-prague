@@ -7,7 +7,7 @@ use std::{
     mem::size_of,
     sync::{Arc, Mutex, Weak},
 };
-pub const GPU_ALLOWANCE_BYTES: u64 = 112 * 3;
+pub const GPU_ALLOWANCE_BYTES: u64 = 112 * 3 + 90*20;
 pub const CPU_ALLOWANCE_BYTES: usize =
     size_of::<Option<Ready>>() + 128 * 1024 + size_of::<MapIndex>() + 16;
 #[repr(C)]
@@ -26,11 +26,13 @@ struct Upload {
     token: u64,
     flushed: u64,
     slot: usize,
+    flues:usize,
 }
 pub struct Ready {
     owner: Arc<()>,
     scene: Arc<()>,
     generation: u64,
+    flues:wgpu::Buffer,
     frames: [wgpu::Buffer; 2],
     binds: [wgpu::BindGroup; 2],
     pipeline: crate::antialiasing::Pipeline,
@@ -225,6 +227,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         self.chimney_smoke = Some(Ready {
+            flues:self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Christmas market stove pipes"),size:90*20,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}),
             owner: self.lighting_owner.clone(),
             scene: scene.city_token().clone(),
             generation: self.source_generation,
@@ -238,7 +241,7 @@ impl Renderer {
                 epoch: 0,
                 token: 0,
                 flushed: 0,
-                slot: 0,
+                slot: 0,flues:0,
             }),
         });
         Ok(())
@@ -410,6 +413,26 @@ impl Renderer {
         u.flushed = u.token;
         Ok((112, 1))
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn stage_stove_pipes(&self,at:&crate::umbrellas::festive::Locations,flues:&[[f64;5]]) {
+        let Some(bank)=&self.chimney_smoke else{return};
+        let mut u=bank.upload.lock().unwrap();
+        let mut puffs=[sop_world::chimney_smoke::Puff{from:[0.;3],seed:[0.;2]};90];
+        let mut count=0;
+        for &[site,anchor,dx,dy,dz] in flues{
+            let Some([x,y,z])=at[site as usize][anchor as usize] else{continue};
+            let from=[x+dx as f32,z+dy as f32,-y+dz as f32];
+            let mut r=from[0].to_bits()^from[2].to_bits().rotate_left(11);
+            let mut draw=||{r^=r<<13;r^=r>>17;r^=r<<5;f64::from(r)/4294967296.};
+            let own=2.+draw();let phase=draw();
+            for j in 0..10{
+                puffs[count]=sop_world::chimney_smoke::Puff{from,seed:[own as f32,(phase+f64::from(j)/10.)as f32]};
+                count+=1;
+            }
+        }
+        if count>0{self.queue.write_buffer(&bank.flues,0,bytemuck::cast_slice(&puffs[..count]));}
+        u.flues=count;
+    }
     pub fn clear_chimney_smoke(&self) {
         if let Some(b) = &self.chimney_smoke {
             b.upload.lock().unwrap().map = Weak::new();
@@ -494,6 +517,11 @@ impl Ready {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &self.binds[u.slot], &[]);
+        if u.flues>0{
+            pass.set_vertex_buffer(0,self.flues.slice(..));
+            pass.draw(0..6,0..u.flues as u32);
+            stats.chimney_draws+=1;stats.chimney_puffs+=u.flues as u64;
+        }
         for page in pages.values().filter(|p| p.renderable()) {
             let Some(chimney) = &page.chimney else {
                 continue;

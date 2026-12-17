@@ -2,7 +2,10 @@
 #[cfg(target_arch="wasm32")]
 crate::antialiasing::visit::fields!(Ready; pipeline);
 #[cfg(not(target_arch="wasm32"))]
-crate::antialiasing::visit::fields!(Ready; pipeline, terraces);
+crate::antialiasing::visit::fields!(Ready; pipeline, terraces, festive);
+#[cfg(not(target_arch="wasm32"))]
+#[path="festive.rs"]
+pub mod festive;
 #[cfg(not(target_arch="wasm32"))]
 #[path="terraces.rs"]
 pub mod terraces;
@@ -62,6 +65,8 @@ pub(crate) struct Ready {
     birds: Option<Box<birds::Bank>>,
     #[cfg(not(target_arch="wasm32"))]
     terraces: Option<terraces::Bank>,
+    #[cfg(not(target_arch="wasm32"))]
+    festive: Option<festive::Bank>,
     owner: Arc<()>,
     capacity: usize,
     vertex_instances:bool,
@@ -124,11 +129,23 @@ pub struct Status {
     pub gpu_allowance: u64,
     pub cpu_allowance: usize,
 }
+#[derive(Clone,Copy,PartialEq)]
+enum Surface {
+    Cloth,
+    #[cfg(not(target_arch="wasm32"))] Wood,
+    #[cfg(not(target_arch="wasm32"))] Tent,
+    #[cfg(not(target_arch="wasm32"))] Festive,
+    #[cfg(not(target_arch="wasm32"))] Glow,
+}
 impl Renderer {
-    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,wood_cull:Option<bool>)
+    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,surface:Surface)
         -> (crate::antialiasing::Pipeline, wgpu::RenderPipeline, Vec<impl Future<Output = Result<()>> + use<>>)
     {
-        let timber = wood_cull.is_some();
+        let timber = surface!=Surface::Cloth;
+        #[cfg(not(target_arch="wasm32"))]
+        let (cull,mask,glow)=(matches!(surface,Surface::Wood|Surface::Festive),surface==Surface::Festive,surface==Surface::Glow);
+        #[cfg(target_arch="wasm32")]
+        let (cull,mask,glow)=(false,false,false);
         const WOOD:[wgpu::VertexAttribute;4]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,8=>Float32x2];
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
@@ -136,6 +153,11 @@ impl Renderer {
         let vertex=Some(wgpu::VertexBufferLayout{array_stride:if timber{44}else{36},step_mode:wgpu::VertexStepMode::Vertex,attributes:if timber{&WOOD}else{&ATTR}});
         let pose=Some(wgpu::VertexBufferLayout{array_stride:80,step_mode:wgpu::VertexStepMode::Instance,attributes:&INSTANCE_ATTR});
         let storage_layouts=[vertex.clone()];let vertex_layouts=[vertex,pose];
+        let targets = [Some(wgpu::ColorTargetState {
+                                format: crate::source_scene::SCENE_FORMAT,
+                                blend: glow.then_some(wgpu::BlendState{color:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::One,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add},alpha:wgpu::BlendComponent::OVER}),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })];
         let pipeline = |shadow| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some(if timber {"Source folding chairs and parasol frame"} else if shadow {
@@ -150,30 +172,28 @@ impl Renderer {
                         compilation_options: Default::default(),
                         buffers: if vertex_instances{&vertex_layouts}else{&storage_layouts},
                     },
-                    fragment: if shadow {
+                    fragment: if shadow && mask {
+                        Some(wgpu::FragmentState{module,entry_point:Some("fs_festive_shadow"),compilation_options:Default::default(),targets:&[]})
+                    } else if shadow {
                         None
                     } else {
                         Some(wgpu::FragmentState {
                             module,
                             entry_point: Some("fs_umbrella"),
                             compilation_options: Default::default(),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format: crate::source_scene::SCENE_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
+                            targets: &targets,
                         })
                     },
                     primitive: wgpu::PrimitiveState {
-                        cull_mode: (wood_cull == Some(true)).then_some(if shadow{wgpu::Face::Front}else{wgpu::Face::Back}),
+                        cull_mode: cull.then_some(if shadow{wgpu::Face::Front}else{wgpu::Face::Back}),
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
+                        depth_write_enabled: Some(!glow),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
-                        bias: Default::default(),
+                        bias: if glow{wgpu::DepthBiasState{constant:-2,slope_scale:-2.,clamp:0.}}else{Default::default()},
                     }),
                     multisample: wgpu::MultisampleState {
                         count: if shadow { 1 } else { samples },
@@ -279,7 +299,7 @@ impl Renderer {
                 label: Some("Source double-sided umbrella"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let (pipeline,shadow,workers)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,None);
+        let (pipeline,shadow,workers)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,Surface::Cloth);
         let ready = Ready {
             #[cfg(not(target_arch="wasm32"))]
             birds: None,
@@ -291,6 +311,8 @@ impl Renderer {
             pipeline,shadow,
             #[cfg(not(target_arch="wasm32"))]
             terraces: None,
+            #[cfg(not(target_arch="wasm32"))]
+            festive: None,
             upload: Mutex::new(Upload {
                 data,
                 ids,
