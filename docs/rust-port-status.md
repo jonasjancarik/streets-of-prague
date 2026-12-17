@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R972 Protect continuous sound from partial city frames (17 Dec 2026)
+
+Pending city, contact and transit frames leave continuous listener and voice targets intact. Output recovery and radio media completions still run, including mute and visibility gates. Use zero Source dt for paused tyre, tram and radio timers and preserve the Photo entry clock. Strict native checks and native test compilation passed. Verify held bell, car load, radio linger and recovery under interruption.
+
 ## R971 Add offline artwork and recording credits with reliable localized taps (17 Dec 2026)
 
 Credits L or LB opens bilingual landmark and recording details with separate fixed artwork and sound links. Help taps use authored group starts so Czech conjunctions cannot launch another action. The Alt Enter footer now toggles fullscreen on tap. Added missing contact and attribution glyphs. Strict Windows and Wasm checks and native/app/render test compilation passed. Check narration, external link handoff and press cancellation.

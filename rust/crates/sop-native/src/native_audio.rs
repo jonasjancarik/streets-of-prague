@@ -9,6 +9,31 @@ use sop_core::{Camera, play::Game};
 use std::collections::VecDeque;
 const HISTORY: usize = 64;
 
+/// Source main.ts samples continuous voices on the render clock. A paused
+/// frame still observes changes at dt=0. A partially solved street has no
+/// new listener or vehicle sample at all. Photo keeps its entry clock.
+pub(super) fn frame_dt(dt: f64, paused: bool, photo_entry: Option<bool>, retained: bool) -> Option<f64> {
+    if retained {
+        None
+    } else if photo_entry.unwrap_or(paused) {
+        Some(0.)
+    } else {
+        Some(dt.min(0.05))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn continuous_audio_only_sees_whole_street_pictures() {
+    assert_eq!(frame_dt(1. / 60., true, None, false), Some(0.));
+    assert_eq!(frame_dt(1. / 60., false, None, false), Some(1. / 60.));
+    assert_eq!(frame_dt(0.25, true, Some(false), false), Some(0.05));
+    assert_eq!(frame_dt(0.05, true, Some(true), false), Some(0.));
+    for paused in [true, false] {
+        assert_eq!(frame_dt(0.05, paused, None, true), None);
+    }
+}
+
 // Source px/py and Sound.right. Camera rotation controls stereo only in
 // street views. The listener remains at the actor even with a chase camera.
 pub fn listener(game: &Game, camera: Option<Camera>, key: u64, aircraft: Option<[f64;2]>) -> audio::PassingListener {

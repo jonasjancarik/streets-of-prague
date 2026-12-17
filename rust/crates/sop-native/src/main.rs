@@ -3804,8 +3804,25 @@ impl App {
         let camera = self.camera.filter(|_| !self.photo.active() && !self.metro_trip.active());
         native_player_air_main::listener(&self.player_air, &self.game, camera, self.car_key())
     }
+    fn poll_radio_media(&mut self) {
+        if let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut()) {
+            if let Err(error) = live.poll(sound, self.audio_preferences.radio_store()) {
+                self.radio_error = Some(format!("radio media observation: {error:?}"));
+            }
+            if let Some(name)=live.take_failure_notice(){self.ticket_notice.radio_failed(name,self.pause_menu.status().language);}
+            self.audio_preferences.observe_radio(live);
+        }
+    }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
+        let Some(dt) = native_audio::frame_dt(
+            dt, self.game.paused, self.photo.original_paused(), self.retained_r2_frame(),
+        ) else {
+            // Device recovery, decoder completion and user mute/hold still
+            // run while a tram, collision or city continuation owns a step.
+            self.poll_radio_media();
+            return;
+        };
         let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
         let aircraft_audio=self.player_air.current().map(|(_,air)|{
             let mvp=self.mvp.as_ref()?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
@@ -3866,13 +3883,7 @@ impl App {
                     .map(|(_, station, _)| *station),
             }),
         });
-        if let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut()) {
-            if let Err(error) = live.poll(sound, self.audio_preferences.radio_store()) {
-                self.radio_error = Some(format!("radio media observation: {error:?}"));
-            }
-            if let Some(name)=live.take_failure_notice(){self.ticket_notice.radio_failed(name,self.pause_menu.status().language);}
-            self.audio_preferences.observe_radio(live);
-        }
+        self.poll_radio_media();
         if self.radio.is_some() {
             let foot = [self.game.walker.x, self.game.walker.y];
             let linger = self.radio.as_ref().and_then(|r| r.lingering()).map(|l| l.key);
@@ -3928,7 +3939,7 @@ impl App {
             };
             match observed {
                 Some(Ok(())) => self.radio_frame_command(audio::RadioCommand::Warm {
-                    near, dt: native_audio::radio_warm::elapsed(dt, self.game.paused, self.photo.original_paused()), near_linger,
+                    near, dt, near_linger,
                 }),
                 Some(Err(error)) => self.radio_error = Some(format!("radio actual Source car query: {error:?}")),
                 None => {},

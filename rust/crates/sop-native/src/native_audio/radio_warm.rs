@@ -33,10 +33,6 @@ pub fn resolve<'a>(
         .map_err(|_| sop_core::network::NetworkError::Invalid("radio parked owner"))
 }
 
-pub fn elapsed(dt: f64, paused: bool, photo_entry: Option<bool>) -> f64 {
-    if photo_entry.unwrap_or(paused) { 0. } else { dt }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,10 +98,6 @@ mod tests {
         let replacement = ids.allocate().unwrap();
         assert_eq!(replacement.id().slot(), old.slot());
         assert!(!lingering(old.encoded(), replacement.id().encoded(), &car, [0., 0.]));
-        assert_eq!(elapsed(1. / 60., true, None), 0.);
-        assert_eq!(elapsed(1. / 60., false, None), 1. / 60.);
-        assert_eq!(elapsed(0.05, true, Some(false)), 0.05);
-        assert_eq!(elapsed(0.05, true, Some(true)), 0.);
         drop((first, second, replacement));
     }
 }
