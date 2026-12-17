@@ -41,6 +41,31 @@ pub struct Shape {
     pub stairwell: bool,
     #[serde(skip)]
     bounds: [f64; 4],
+    #[serde(skip)]
+    neighbor: bool,
+}
+impl Shape {
+    /// Source tiles.shadowersFor. The full sets are still needed by the
+    /// facade placement queries, so restrict only the sky field traversal.
+    pub(crate) fn casts_into(&self, [x0,y0,x1,y1]: [f64;4]) -> bool {
+        let margin=crate::sky_view::MARGIN as f64;
+        !self.neighbor || (self.bounds[2] > x0-margin && self.bounds[0] < x1+margin
+            && self.bounds[3] > y0-margin && self.bounds[1] < y1+margin)
+    }
+}
+#[test]
+fn sky_margin_has_strict_edges_and_never_excludes_the_home_tile() {
+    let mut shape:Shape=serde_json::from_str(r#"{"h":4,"rings":[]}"#).unwrap();
+    let tile=[0.,0.,250.,250.];
+    shape.bounds=[310.,40.,315.,50.];
+    assert!(shape.casts_into(tile));
+    shape.neighbor=true;
+    for outside in [[310.,40.,315.,50.],[-65.,40.,-60.,50.],[0.,310.,5.,315.],[0.,-65.,5.,-60.]] {
+        shape.bounds=outside;
+        assert!(!shape.casts_into(tile));
+        shape.bounds=[outside[0]-0.01,outside[1]-0.01,outside[2]+0.01,outside[3]+0.01];
+        assert!(shape.casts_into(tile));
+    }
 }
 fn station_stairwell<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
     struct Id;
@@ -106,7 +131,19 @@ async fn fetch_shapes_reusing(
         }
         hashes.extend(digest);
         let envelope: Shapes = serde_json::from_slice(decoded)?;
+        // Reserve once for this neighbour. Account for the old and new
+        // directory overlapping during growth, and every live ring.
+        let count=envelope.buildings.iter().filter(|s|s.minh < 3. && !s.stairwell).count();
+        drop(raw);
+        let directory=if shapes.capacity()-shapes.len()<count {
+            (shapes.len()+count)*size_of::<Shape>()
+        }else{0};
+        ensure!(crate::streaming::checked_bytes([directory,shape_bytes(&shapes),
+            shape_bytes(&envelope.buildings),hashes.capacity()])? <= crate::tile_job::physics_budget::INPUT_BYTES,
+            "shell neighbor footprint staging");
+        shapes.try_reserve_exact(count)?;
         for mut s in envelope.buildings {
+            s.neighbor=tile!=id;
             s.bounds = [
                 f64::INFINITY,
                 f64::INFINITY,
@@ -129,13 +166,6 @@ async fn fetch_shapes_reusing(
                 shapes.push(s);
             }
         }
-        // Same48MiB worker input category: at most8MiB retained context
-        // plus one bounded JSON (<=2MiB, conservative16x serde scratch).
-        // Refuse growth before reading/decoding another source object.
-        ensure!(
-            shape_bytes(&shapes) <= 8 * 1024 * 1024,
-            "shell growing neighbor context bound"
-        );
     }
     Ok((shapes, hashes))
 }
@@ -193,23 +223,34 @@ impl Inputs {
             #[serde(default)]
             plaques: Vec<Vec<f64>>,
         }
-        let mut rays = Vec::new();
+        let footprint_bytes=shape_bytes(&shapes);
+        let mut rays = Vec::<[f64;7]>::new();
         for (slot,path) in ["shops.json", "street-furniture.json"].into_iter().enumerate() {
             if let Some(raw) = source.read_optional(path).await? {
-                ensure!(raw.len() <= 2 * 1024 * 1024, "shell mapped encoded bound");
+                ensure!(raw.len() <= crate::tile_job::physics_budget::METADATA
+                    && crate::streaming::checked_bytes([footprint_bytes, raw.capacity(),raw.len()*17,
+                        rays.capacity()*2*size_of::<[f64;7]>(),hashes.capacity()])?
+                        <= crate::tile_job::physics_budget::INPUT_BYTES, "shell mapped input overlap");
                 let digest=crate::asset_hash::sha256(&raw);
                 hashes.extend(digest);
                 if reuse.is_some_and(|c|c.copy(slot,digest,&mut rays)){continue;}
                 let start=rays.len();
                 if path == "shops.json" {
                     let data=serde_json::from_slice::<Shops>(&raw)?;
+                    let valid = |trade:f64| trade>=0. && trade.fract()==0. && trade < data.trades.len() as f64;
+                    rays.try_reserve_exact(data.shops.iter().filter(|r|valid(r[4])).count())?;
                     for r in data.shops {
-                        let name=data.trades.get(r[4]as usize).context("actual shop trade ordinal")?;
+                        // Source mappedFrontages.read only emits a ray for
+                        // an actual entry of the trade array.
+                        if !valid(r[4]) { continue; }
+                        let name=&data.trades[r[4] as usize];
                         let [stock,word]=crate::building_close::tables().trades.get(name).copied().unwrap_or([-1,-1]);
                         rays.push([r[0], r[1], r[2], r[3], 10.,f64::from(stock),f64::from(word)]);
                     }
                 } else {
-                    for r in serde_json::from_slice::<Furniture>(&raw)?.plaques {
+                    let plaques=serde_json::from_slice::<Furniture>(&raw)?.plaques;
+                    rays.try_reserve_exact(plaques.len())?;
+                    for r in plaques {
                         ensure!(r.len() >= 4, "shell actual plaque ray");
                         rays.push([r[0], r[1], r[2], r[3], 12.,-1.,-1.]);
                     }
@@ -223,16 +264,9 @@ impl Inputs {
         );
         let bytes = size_of::<Self>()
             + rays.capacity() * size_of::<[f64; 7]>()
-            + shapes.capacity() * size_of::<Shape>()
-            + shapes
-                .iter()
-                .map(|s| {
-                    s.rings.capacity() * size_of::<Vec<[f64; 2]>>()
-                        + s.rings.iter().map(|r| r.capacity() * 16).sum::<usize>()
-                })
-                .sum::<usize>();
+            + footprint_bytes;
         ensure!(
-            bytes <= 8 * 1024 * 1024,
+            bytes <= crate::tile_job::physics_budget::INPUT_BYTES,
             "shell neighbor inputs within existing worker input category"
         );
         Ok(Self {

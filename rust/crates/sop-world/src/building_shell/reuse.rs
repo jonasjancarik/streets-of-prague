@@ -74,9 +74,8 @@ impl Reuse {
             && set.digest == Some(digest)
         {
             // Match the exact per-worker growth and retained capacity invoice.
-            for ray in &set.rays {
-                out.push(*ray);
-            }
+            if out.try_reserve_exact(set.rays.len()).is_err() { return false; }
+            out.extend_from_slice(&set.rays);
             return true;
         }
         false

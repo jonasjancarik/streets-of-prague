@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R911 Apply the Source sky margin and size frontage inputs by actual overlap (17 Dec 2026)
+
+Sky work and crossing storage follow the strict 60 m neighbor window. All home shapes and the full wall context remain available. Record raster count separately from original inventory. Shape directories and frontage rays use measured overlap in the shared input budget instead of the flat 8 MiB category. Invalid trade ordinals no longer acquire an unrelated shop. Recheck dense boundaries, reuse identity, sky digests and worker peak.
+
 ## R910 Share tile sky across shelters and roofs and fund overlapping geometry (17 Dec 2026)
 
 Ground, shell, roof fixtures and shelter panels now use one tile sky field when relief is present. Standalone shelters bake once per tile. The worker prepays reusable polygon crossings, shelter staging and index storage, charges sky work by row, and keeps actual facade, shell and IPR overlaps through sign extraction. The ordinary relief and sky targets can borrow from paid capacity. The native-only Metro statistics reader is excluded from wasm. Recheck dense shelter tiles, passage and sign memory, roof and shelter shading, cancellation and renderer recovery. Static checks do not qualify previous scene evidence.

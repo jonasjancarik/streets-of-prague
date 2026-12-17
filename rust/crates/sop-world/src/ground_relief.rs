@@ -67,6 +67,7 @@ pub struct Stats {
     pub preparation_peak: usize,
     pub retained_bytes: usize,
     pub shadowers: usize,
+    pub raster_shadowers: usize,
     /// Lattice edges read from a loaded neighbour (Source `edges()`).
     pub neighbor_edges: u8,
     /// Relief texels with no finite slope (Source's flat `lit = 1`).
@@ -380,6 +381,7 @@ pub(crate) fn prepare(
         work: work.used,
         preparation_peak: peak,
         shadowers: shapes.len(),
+        raster_shadowers: shapes.iter().filter(|s|s.casts_into(b)).count(),
         neighbor_edges,
         unlit_texels: flat,
         relief_min: f32::INFINITY,

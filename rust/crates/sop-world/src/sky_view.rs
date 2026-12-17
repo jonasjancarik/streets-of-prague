@@ -66,9 +66,9 @@ pub fn scratch_bytes(r#box: [f64; 4]) -> Result<usize> {
 // At most one crossing per edge. A single reusable scanline is
 // released before allocating texels. Unstable sorting needs no heap
 // scratch and ties in a list of scalar crossings are interchangeable.
-fn crossing_capacity(shapes: &[Shape]) -> Result<usize> {
+fn crossing_capacity(bounds: [f64; 4], shapes: &[Shape]) -> Result<usize> {
     let mut peak = 0;
-    for shape in shapes {
+    for shape in shapes.iter().filter(|s| s.casts_into(bounds)) {
         let edges = shape
             .rings
             .iter()
@@ -80,7 +80,7 @@ fn crossing_capacity(shapes: &[Shape]) -> Result<usize> {
 }
 pub(crate) fn scratch_for(bounds: [f64; 4], shapes: &[Shape]) -> Result<usize> {
     let n = extent(bounds)?;
-    let scan = crossing_capacity(shapes)?
+    let scan = crossing_capacity(bounds, shapes)?
         .checked_mul(size_of::<f64>())
         .ok_or_else(|| anyhow::anyhow!("sky scanline overflow"))?;
     scratch_bytes(bounds)?
@@ -113,8 +113,8 @@ pub(crate) fn field(
     field.try_reserve_exact(w * w)?;
     field.extend_from_slice(&land);
     let mut xs = Vec::new();
-    xs.try_reserve_exact(crossing_capacity(shapes)?)?;
-    for s in shapes {
+    xs.try_reserve_exact(crossing_capacity(b, shapes)?)?;
+    for s in shapes.iter().filter(|s| s.casts_into(b)) {
         let Some(r) = s.rings.first().filter(|r| !r.is_empty()) else {
             continue;
         };
