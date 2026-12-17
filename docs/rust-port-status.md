@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R937 Place all 13 Source developer vehicles through live street owners (17 Dec 2026)
+
+With --developer-controls, F2 cycles the Source menu and F3 places a new vehicle on foot. --car accepts one menu type at launch. All 190 possible attempts preserve the Source order, constructor and paint draws, grid and actual post tests. Publishing uses prepaid capacity, active model resources, a single city lease and ordinary loose motion. Cold or unavailable support refuses the command without committing speculative draws. Enter at the door using normal controls, including first police theft. Direct walker relocation and testkit speed injection are excluded by physical authority. Launch from a controlled vehicle and a speed request are not implemented. Strict native and WebAssembly checks, affected test compilation and a focused constructor/ownership test passed. Physical playback remains outstanding.
+
 ## R936 Check actual projected street support before bus admission (17 Dec 2026)
 
 Initial, refill, waiting and scheduled buses check the projected lane and actual model footprint before publication. A cold random proposal retains its sampler and remaining attempts. A newly confirmed solid lane releases the pending caption and resumes the same search immediately during startup. This physical adaptation rejects permanently unsupported births without moving a published bus. Strict native and WebAssembly checks and native/core test compilation passed. Cold startup, waiting and live refill still need integrated verification.

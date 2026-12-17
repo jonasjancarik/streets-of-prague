@@ -353,6 +353,7 @@ mod contact_release;
 mod player_factory;
 #[path = "traffic/source_loose.rs"]
 mod source_loose;
+pub mod developer;
 pub mod street_cycles;
 mod pavement;
 pub use pavement::{PavementRun,PavementAdoption,PavementReturn};

@@ -33,7 +33,7 @@ impl CityVehicle {
 }
 impl SourceLooseReservation {
     pub fn finish(
-        mut self,
+        self,
         car: Car,
         support: Support,
         paint: &str,
@@ -42,6 +42,9 @@ impl SourceLooseReservation {
             return Err(NetworkError::Invalid("placed ordinary Source car"));
         }
         CityVehicle::validate_restored_four_wheel(&car, &support, paint)?;
+        self.issue(car, support, paint, CabinProvenance::SourcePlaced)
+    }
+    pub(super) fn issue(mut self, car: Car, support: Support, paint: &str, cabin: CabinProvenance) -> Result<CityVehicle, NetworkError> {
         self.paint.push_str(paint);
         let identity = self.ids.allocate_reserved(&mut self.capacity)?;
         Ok(CityVehicle {
@@ -49,7 +52,7 @@ impl SourceLooseReservation {
             car,
             support,
             paint: Cow::Owned(self.paint),
-            cabin: CabinProvenance::SourcePlaced,
+            cabin,
             _allocation: self.allocation,
         })
     }

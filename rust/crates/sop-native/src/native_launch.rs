@@ -39,6 +39,10 @@ pub(super) struct Launch {
 /// launch arguments only. A later in-game load owns all of its own state.
 #[derive(clap::Args, Debug, Default)]
 pub(super) struct Situation {
+    /// Place the selected vehicle ahead on clear ground. Walk to it to board.
+    #[cfg(feature="rapier-physics")]
+    #[arg(long, requires="stream", value_parser=clap::builder::PossibleValuesParser::new(sop_core::traffic::developer::MENU))]
+    car: Option<String>,
     /// Initial player health after the chosen game has loaded.
     #[arg(long, requires="stream", allow_negative_numbers=true)]
     health: Option<String>,
@@ -67,13 +71,25 @@ fn numbers(value: Option<&str>) -> Option<[f64; 2]> {
 impl crate::App {
     pub(super) fn apply_launch_situation(&mut self) -> Result<()> {
         let s = &self.options.situation;
-        if (s.health.is_none() && s.stars.is_none() && s.look.is_none() && s.zoom.is_none())
+        #[cfg(feature="rapier-physics")]
+        let vehicle=s.car.is_some();
+        #[cfg(not(feature="rapier-physics"))]
+        let vehicle=false;
+        if (!vehicle && s.health.is_none() && s.stars.is_none() && s.look.is_none() && s.zoom.is_none())
             || self.start.holds() || self.startup_pending() || self.game.paused || self.menu_loading
             || self.suspended || self.occluded || self.exit_requested
             || self.city_continuation.is_some() || self.fixed_frame_held() {
             return Ok(());
         }
         let s = std::mem::take(&mut self.options.situation);
+        #[cfg(feature="rapier-physics")]
+        if let Some(name)=s.car.as_deref() {
+            match self.place_vehicle(name) {
+                Ok(true)=>{},
+                Ok(false)=>tracing::warn!(name,"no clear ground for launch vehicle"),
+                Err(error)=>tracing::warn!(name,%error,"launch vehicle unavailable"),
+            }
+        }
         if let Some([stars, _]) = numbers(s.stars.as_deref()) {
             let heat = stars.clamp(0., 5.).powi(2);
             if let Some(police) = self.police.owner.as_mut() {

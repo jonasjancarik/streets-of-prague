@@ -1174,6 +1174,8 @@ struct App {
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     /// Pause-menu Settings (shared sop_app view-model), nested under the menu.
     pistol: native_pistol::Trigger,
+    #[cfg(feature="rapier-physics")]
+    developer_vehicle: usize,
     statistics: native_statistics::Statistics,
     settings_panel: sop_app::settings::Panel,
     start: native_start_screen::Flow,
@@ -14729,6 +14731,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         first_person_settings: Default::default(),
         first_person_receipt: None,
         pistol: native_pistol::Trigger::new(armed),
+        #[cfg(feature="rapier-physics")]
+        developer_vehicle: 0,
         statistics: Default::default(),
         settings_panel: Default::default(),
         start: Default::default(),

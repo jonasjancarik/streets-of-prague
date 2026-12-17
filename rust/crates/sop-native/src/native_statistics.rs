@@ -122,6 +122,7 @@ activities! {
     BeaconOff => "beacon: off",
     DeveloperHeal => "dev: healed",
     DeveloperUnhurt => "dev: toggled invincibility",
+    DeveloperVehicle => "dev: spawned a vehicle",
     DeveloperHeading => "dev: toggled the heading-up camera",
     DeveloperPistol => "dev: toggled the pistol",
     Fired => "fired a gun",
