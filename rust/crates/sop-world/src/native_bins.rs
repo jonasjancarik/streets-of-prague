@@ -13,6 +13,7 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 mod rigid;
 mod inference;
+pub mod sites;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 131072;
@@ -258,6 +259,7 @@ pub struct Instance {
 pub struct MappedInstance {
     pub row:u32,
     pub kind:furniture::Kind,
+    pub size:[f64;2],
     pub matrix:[f32;16],
     pub spot:[f64;4],
 }
@@ -401,7 +403,9 @@ pub(crate) fn prepare(
     let east=catalogue.rows.partition_point(|r| f64::from(r.x)<x1);
     let candidates=||catalogue.rows[west..east].iter().filter(|r| r.kind!=furniture::Kind::Newsstand && f64::from(r.y)>=y0 && f64::from(r.y)<y1);
     let count=candidates().count();
-    let reserve=json.len()*16+solid_bytes+count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
+    let plans=&world.planned_furniture;
+    let plan_reserve=plans.len()*(size_of::<MappedInstance>()+size_of::<furniture::Spot>()+64)+crate::native_benches::standing_reservation(plans.len())+crate::native_benches::extra_bytes(plans.iter().map(|p|crate::native_benches::standing_extra(p.kind,p.size)).sum());
+    let reserve=json.len()*16+solid_bytes+plan_reserve+count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
         +crate::native_benches::standing_reservation(count)
         +crate::native_benches::extra_bytes(candidates().map(|r|crate::native_benches::standing_extra(r.kind,r.size)).sum());
     ensure!(reserve<MAX_PREP,"mapped furniture preparation overlap");
@@ -448,7 +452,7 @@ pub(crate) fn prepare(
     let mut height=Survey{rows:&selected,ground:&ground,obstructed:&blocked};
     ensure!(raw.trees.len()<=crate::standing_trees::MAX_TREES,"tree grate survey bound");
     let complete=world.standing_request==crate::standing_trees::Request::Requested && !world.index.is_source_anywhere();
-    let (out,ordinals,grates,staging_bytes)=if complete{
+    let (mut out,ordinals,grates,staging_bytes)=if complete{
         let mut ordinals=Vec::new();
         let mut output=inference::Inputs{
             world:&world,json,context,catalogue:&catalogue,tile,rows:&rows,buildings:&buildings,
@@ -482,6 +486,18 @@ pub(crate) fn prepare(
         output.work+=grate_work;
         (output,ordinals,grates,staging)
     };
+    let unplanned=out.spots.len();
+    if !plans.is_empty(){
+        let matrices=furniture::furniture_matrices(plans,Default::default())?;
+        out.spots.try_reserve_exact(plans.len())?;
+        out.spots.extend_from_slice(plans);
+        for (dst,src) in out.matrices.iter_mut().zip(matrices){
+            if !src.is_empty(){
+                ensure!(dst.is_empty(),"planned furniture kind overlap");
+                *dst=src;
+            }
+        }
+    }
     out.validate_native_data()?;
     use furniture::Kind;
     let bins=out.matrices[Kind::Bin as usize].len();
@@ -495,9 +511,9 @@ pub(crate) fn prepare(
     let mut mapped=Vec::new();
     mapped.try_reserve_exact(out.spots.len()-bins-out.matrices[Kind::Bench as usize].len())?;
     let mut cursors=[0;furniture::KINDS];
-    let inferred=out.spots.len().checked_sub(ordinals.len()).context("mapped furniture suffix")?;
+    let inferred=unplanned.checked_sub(ordinals.len()).context("mapped furniture suffix")?;
     for (i,p) in out.spots.iter().enumerate() {
-        let row=if i<inferred{inference::row(p)?}else{selected[ordinals[i-inferred] as usize].index};
+        let row=if i>=unplanned{(1<<29)|(i-unplanned) as u32}else if i<inferred{inference::row(p)?}else{selected[ordinals[i-inferred] as usize].index};
         let k=p.kind as usize;
         let matrix=out.matrices[k][cursors[k]];
         cursors[k]+=1;
@@ -508,7 +524,7 @@ pub(crate) fn prepare(
         match p.kind {
             Kind::Bin=>instances.push(Instance{row,matrix}),
             Kind::Bench|Kind::Planter=>{},
-            kind=>mapped.push(MappedInstance{row,kind,matrix,spot}),
+            kind=>mapped.push(MappedInstance{row,kind,matrix,spot,size:p.size.unwrap_or_else(||kind.size())}),
         }
     }
     ensure!(!cancelled(), "mapped furniture preparation cancelled");

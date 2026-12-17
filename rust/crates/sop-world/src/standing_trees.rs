@@ -549,6 +549,8 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
     if let Some(solid) = solid {
         buildings.extend(solid.into_iter().map(|rings| tree_land::Building { rings }));
     }
+    buildings.extend(world.planned_furniture.iter().filter(|p|p.kind==crate::furniture_placement::Kind::Newsstand)
+        .map(|p|tree_land::Building{rings:crate::native_bins::sites::footprint(p)}));
     let input = tree_land::Input {
         size: geo.size,
         origin: geo.origin,

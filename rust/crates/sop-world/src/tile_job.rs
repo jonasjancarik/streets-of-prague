@@ -589,7 +589,10 @@ impl TileBytes {
         if shelter_inputs.has_glass(){ensure!(sources.as_ref().is_some_and(|s|s.known()),"Source shelter requires actual effective landmark context");}
         let shelter_rows=shelter_inputs.glass_rows().collect::<Vec<_>>();
         let osm_excluded_rows=shelter_inputs.osm_excluded_rows().collect::<Vec<_>>();
-        let shelter_input_bytes=checked_bytes([shelter_inputs.bytes,shelter_rows.capacity()*4,osm_excluded_rows.capacity()*4,hides.capacity()*std::mem::size_of::<&crate::bounded::Polygon>()])?;
+        let furniture_sites=catalogue.as_ref().filter(|_|sources.is_some()&&(capture_physics||self.source_ground_requested||self.passages.prepared.is_some()))
+            .map(|c|crate::native_bins::sites::Sites::request(c,&tile,&decoded_metadata)).transpose()?.flatten();
+        let site_bytes=furniture_sites.as_ref().map_or(0,|p|p.bytes());
+        let shelter_input_bytes=checked_bytes([site_bytes,shelter_inputs.bytes,shelter_rows.capacity()*4,osm_excluded_rows.capacity()*4,hides.capacity()*std::mem::size_of::<&crate::bounded::Polygon>()])?;
         metadata_budget=checked_bytes([metadata_budget,shelter_input_bytes])?;
         drop(hides);
         let source_ground_inputs=(||->Result<()>{
@@ -932,7 +935,7 @@ impl TileBytes {
             marking_sources:sources.clone(),
             land_use_request:self.land_use_request,
             landmarks,
-            shelter_rows,osm_excluded_rows,
+            shelter_rows,osm_excluded_rows,furniture_sites,
             pavement_budget:Some(pavement_budget),
             ipr_source:captured_ipr.clone(),
             passages:std::mem::take(&mut self.passages),

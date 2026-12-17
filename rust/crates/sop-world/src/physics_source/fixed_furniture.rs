@@ -24,7 +24,7 @@ const FACES: [[usize; 3]; 12] = [
 fn corners(p: &MappedInstance) -> Option<[[f64; 3]; 8]> {
     let span = p.fixed_span()?;
     let [x, y, z, angle] = p.spot;
-    let [hx, hy] = p.kind.size();
+    let [hx, hy] = p.size;
     let (s, c) = angle.sin_cos();
     Some(std::array::from_fn(|i| {
         let u = if matches!(i % 4, 1 | 2) { hx } else { -hx };
@@ -88,6 +88,7 @@ mod tests {
         ] {
             let item = MappedInstance {
                 row: 7,
+                size:kind.size(),
                 kind,
                 matrix: [0.; 16],
                 spot: [14., -3., 5., std::f64::consts::FRAC_PI_2],

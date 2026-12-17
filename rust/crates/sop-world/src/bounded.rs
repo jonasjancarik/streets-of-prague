@@ -91,6 +91,7 @@ pub struct TileSurfaces {
     pub land_use_request:crate::land_use::Request,
     pub landmarks:crate::landmarks::Outcome,
     pub shelter_rows:Vec<u32>,
+    pub furniture_sites:Option<crate::native_bins::sites::Sites>,
     pub osm_excluded_rows:Vec<u32>,
     pub passages:crate::passages::State,
     pub ipr_source:Option<Arc<Vec<u8>>>,
@@ -102,6 +103,7 @@ pub struct TileSurfaces {
 pub struct World {
     pub osm_buildings:Option<Arc<crate::osm_buildings::Prepared>>,
     source_landmarks_expected:Option<usize>,
+    pub(crate) planned_furniture:Vec<crate::furniture_placement::Spot>,
     source_osm_expected:bool,
     source_shelters_expected:bool,
     pub traffic_signs:std::sync::OnceLock<Arc<crate::traffic_signs::Prepared>>,
@@ -463,6 +465,7 @@ impl World {
         let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
         let mut world = Self {
             osm_buildings:None,
+            planned_furniture:Vec::new(),
             source_osm_expected,source_landmarks_expected,source_shelters_expected:surfaces.source_shelters_expected,
             traffic_signs:Default::default(),traffic_signs_requested:false,traffic_signs_error:Default::default(),
             source_metadata_digest:surfaces.source_metadata_digest,
@@ -533,12 +536,16 @@ impl World {
             let raw=surfaces.ipr_source.as_deref().context("passage roof original IPR")?;world.roofs=if world.landmarks.replacements.is_empty(){crate::roof_surface::RoofSurface::ipr_passages(raw,p)?}else{crate::roof_surface::RoofSurface::ipr_passages_filtered(raw,p,&world.landmarks.parents())?};
         }
         if source_ground {
+            let mut excluded=surfaces.osm_excluded_rows;
+            if let Some(sites)=surfaces.furniture_sites{
+                world.planned_furniture=sites.plan(&world,marking_sources.as_deref().context("kiosk landmark exclusions")?,&mut excluded)?;
+            }
             let budget=pavement_budget.as_ref().map(|b|b.as_ref().map_err(|e|anyhow::anyhow!("OSM actual worker recipe: {e:?}"))).transpose()?;
             let limit=budget.map_or(crate::tile_job::physics_budget::WORKER_BYTES,|b|b.phase_limit);
             let external=budget.map_or(crate::tile_job::physics_budget::INPUT_BYTES,|b|b.external_bytes);
             let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
             let available=limit.checked_sub(held).context("OSM same paid worker remaining")?;
-            let mut prepared=crate::osm_buildings::prepare(&world,&surfaces.osm_excluded_rows,available,&||source_cancel.is_some_and(|c|c()))?;
+            let mut prepared=crate::osm_buildings::prepare(&world,&excluded,available,&||source_cancel.is_some_and(|c|c()))?;
             prepared.stats.phase_bytes=prepared.stats.phase_bytes.checked_add(held).context("OSM complete worker phase")?;
             let n=prepared.vertices.len();
             let picture=n.checked_mul(std::mem::size_of::<crate::Vertex>()).and_then(|n|n.checked_add(std::mem::size_of::<Mesh>()+std::mem::size_of::<crate::render_roles::Range>())).context("OSM actual picture allocation")?;
@@ -2193,6 +2200,7 @@ impl World {
             #[cfg(not(target_arch="wasm32"))]
             self.gutter_edges.capacity(),
             self.osm_buildings.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()),
+            self.planned_furniture.capacity()*std::mem::size_of::<crate::furniture_placement::Spot>(),
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),
             self.traffic_signs.get().map_or(0,|s|s.retained_bytes()),

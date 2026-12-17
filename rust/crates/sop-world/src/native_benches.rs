@@ -174,7 +174,7 @@ pub(crate) fn stamp(
     cells.try_reserve_exact(capacity)?;
     let benches = instances.iter().map(|p| (p.row, p.spot, p.family.kind().size()));
     for (owner, [px, py, _, a], [hx, hy]) in benches.chain(
-        fixed.map(|p| (u32::MAX, p.spot, p.kind.size()))
+        fixed.map(|p| (u32::MAX, p.spot, p.size))
     ).chain(bins.zip(source.instances()).map(|(p,bin)| (bin.row,[p.x,p.y,p.z,p.angle],p.kind.size()))) {
         let radius = ((hx.hypot(hy) + 0.35) * 2.).ceil() as isize;
         ensure!(radius <= 9, "standing cell reservation");

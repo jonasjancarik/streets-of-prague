@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1026 Integrate newsstand replacements and authored Prague public seating (17 Dec 2026)
+
+Tile planning now projects ten authored sites and fits newsstands to eligible small shops or open ground. Road, wall, route, parking, vegetation, lamp and neighboring furniture clearance plus height samples precede OSM extrusion. One plan supplies scaled models, standing cells, Rapier footprint dimensions and kiosk exclusions for generated trees. Rectangle intersections use local edge clipping and interior tests. Verify grazing boundaries against Source polygon clipping, shop replacements, generated parking and all three seating locations on the fresh map. Strict Windows and Wasm checks and native/world/physics test compilation passed. The bench material guard now accepts the shared darkness channel, to be rechecked with the print integration.
+
 ## R1025 Place and draw surveyed street furniture, clocks, lockers and playgrounds (17 Dec 2026)
 
 Imported all 23 additional e0af0444 model kinds and their overhead forms, with 65,076 authenticated vertices including the six billboard campaigns. Integrated survey sizes, two-pass cabinet clearance, play area sampling, scaled sloping sandpits, permanent occupancy and Rapier shapes, culling, shadows, day and night print materials, spring rider paint and minute-driven hands. The existing map still needs a fresh survey. Dedicated kiosk and public seating site selection, existing poster and column print changes and shelter panels remain separate. Generator check, Windows and Wasm strict checks and native/world/render test compilation passed. Shader, contact and visual verification remain open.
