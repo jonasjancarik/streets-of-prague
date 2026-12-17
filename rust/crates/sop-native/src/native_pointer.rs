@@ -371,6 +371,22 @@ impl State {
 // Match only actual key tokens on panel-owned footer rows, in glyph columns,
 // never labels elsewhere. Localized words and key descriptions share the
 // preceding token's visible span. No text is converted into arbitrary commands.
+fn help_shortcut(line: &str, column: usize) -> Option<KeyCode> {
+    // Only the leading token of each authored group is a command.
+    // In Czech "A" in the middle of a label is a conjunction.
+    let mut at = 0;
+    for group in line.split("    ") {
+        let end = at + group.chars().count();
+        if column < end {
+            if column < at { return None; }
+            if group.starts_with("ALT ENTER ") { return Some(KeyCode::NumpadEnter); }
+            return shortcut(group, 0);
+        }
+        at = end + 4;
+    }
+    None
+}
+
 fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
     let key = |s: &str| {
         Some(match s {
@@ -446,6 +462,9 @@ impl App {
         line: &str,
         column: usize,
     ) -> Option<KeyCode> {
+        if panel == Panel::Help {
+            return help_shortcut(line, column);
+        }
         if panel == Panel::Taxi {
             return self.taxi.pointer_choice(
                 usize::from(self.pointer.layout()?.rows),
@@ -1106,6 +1125,8 @@ impl App {
                             code=>self.radio_command(audio::RadioCommand::Pick(code as i32-5)),
                         };
                         if let Err(error)=outcome {tracing::warn!(%error,"radio button refused");}
+                    } else if panel == Panel::Help && target.key == KeyCode::NumpadEnter {
+                        self.toggle_fullscreen();
                     } else if panel==Panel::Start && target.key==KeyCode::Enter
                         && let Some(item)=target.item && self.pointer_start_choice(item)? {
                         if let Some(window)=&self.window {window.request_redraw();}
@@ -1373,6 +1394,18 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn help_taps_ignore_czech_conjunctions_and_empty_margins() {
+        let rows = sop_app::credits::rows(sop_app::persistence::preferences::Lang::Cs);
+        assert_eq!(help_shortcut("ALT ENTER FULLSCREEN    F1 CLOSE", 9), Some(KeyCode::NumpadEnter));
+        let width = rows[12].chars().count();
+        assert_eq!(help_shortcut(rows[12], width - 1), Some(KeyCode::KeyL));
+        assert_eq!(help_shortcut(rows[12], width), None);
+        assert_eq!(help_shortcut(rows[11], 16), Some(KeyCode::Enter));
+        assert_eq!(help_shortcut(rows[11], rows[11].chars().count()-1), Some(KeyCode::KeyD));
+        let authors = sop_app::credits::authors(sop_app::persistence::preferences::Lang::Cs);
+        assert_eq!(help_shortcut(authors[11], authors[11].chars().count()-1), Some(KeyCode::Enter));
+    }
     #[test]
     fn corner_commits_only_the_same_icon_owner_and_layout() {
         let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,attribution:Default::default(),fit:Default::default()};

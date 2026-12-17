@@ -20,12 +20,13 @@ impl Panel {
     pub(crate) fn pad_shortcut(&self, button: u32) -> Option<KeyCode> {
         if !self.open { return None; }
         Some(match (self.page, button) {
-            (Page::Controls, 2) | (Page::Credits | Page::Services, 8) => KeyCode::KeyC,
+            (Page::Controls, 2) | (Page::Credits | Page::Authors | Page::Services, 8) => KeyCode::KeyC,
             (Page::Controls, 3) | (Page::Updates, 8) => KeyCode::KeyW,
             (Page::Credits | Page::Services, 10)
             | (Page::CreditsPrivacy | Page::ServicesPrivacy, 8) => KeyCode::KeyD,
             (Page::Credits, 2) => KeyCode::KeyS,
-            (Page::Credits, 3) => KeyCode::KeyA,
+            (Page::Credits | Page::Authors, 3) => KeyCode::KeyA,
+            (Page::Credits, 4) => KeyCode::KeyL,
             (Page::Services, 2) => KeyCode::KeyN,
             (Page::Services, 3) => KeyCode::KeyU,
             (Page::Services, 4) => KeyCode::KeyF,
@@ -46,9 +47,14 @@ impl Panel {
             Page::CreditsPrivacy | Page::ServicesPrivacy => {
                 lines[14] = t("VIEW BACK    B CLOSE", "VIEW ZPĚT    B ZAVŘÍT");
             }
+            Page::Authors => {
+                lines[11] = t("A PHOTOGRAPHS, MODELS AND LICENCES", "A FOTOGRAFIE, MODELY A LICENCE");
+                lines[12] = t("Y RECORDINGS AND LICENCES", "Y NAHRÁVKY A LICENCE");
+                lines[14] = t("VIEW BACK    B CLOSE", "VIEW ZPĚT    B ZAVŘÍT");
+            }
             Page::Credits => {
                 lines[11] = t("A FULL CREDITS AND LICENCES    L3 PRIVACY", "A ZDROJE A LICENCE    L3 SOUKROMÍ");
-                lines[12] = t("X SOURCE CODE    Y AUDIO CREDITS", "X ZDROJOVÝ KÓD    Y AUTOŘI NAHRÁVEK");
+                lines[12] = t("X SOURCE CODE    Y AUDIO    LB LANDMARKS AND RECORDINGS", "X ZDROJOVÝ KÓD    Y ZVUKY    LB PAMÁTKY A NAHRÁVKY");
             }
             Page::Services => {
                 lines[1] = t("L3 PRIVACY", "L3 SOUKROMÍ");
@@ -214,6 +220,16 @@ mod tests {
                 assert_eq!(panel.services_open(), services);
                 if services { panel.toggle_credits(); }
             }
+            assert_eq!(panel.pad_shortcut(4), Some(KeyCode::KeyL));
+            panel.show_authors();
+            assert!(panel.authors_open() && panel.pointer_footer(11).is_some());
+            assert!(panel.accepts_link(Some(sop_app::credits::Destination::Artwork)));
+            assert!(!panel.accepts_link(Some(sop_app::credits::Destination::Source)));
+            assert_eq!(panel.pad_shortcut(3), Some(KeyCode::KeyA));
+            assert_eq!(panel.pad_shortcut(8), Some(KeyCode::KeyC));
+            assert!(panel.rows().iter().all(|l| l.len() <= 96 && l.chars().count() <= 64));
+            panel.toggle_credits();
+            assert!(!panel.accepts_link(Some(sop_app::credits::Destination::Artwork)));
             assert_eq!(panel.pad_shortcut(2), Some(KeyCode::KeyS));
             assert_eq!(panel.pad_shortcut(3), Some(KeyCode::KeyA));
             assert!(panel.pad_lines()[11].starts_with("A "));

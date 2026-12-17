@@ -8,7 +8,7 @@ mod emergency;
 mod controller;
 pub(crate) use controller::pause_shortcut;
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page { Controls, Credits, Services, Updates, CreditsPrivacy, ServicesPrivacy }
+enum Page { Controls, Credits, Authors, Services, Updates, CreditsPrivacy, ServicesPrivacy }
 const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());
 pub struct Panel {
     open: bool,
@@ -267,6 +267,17 @@ impl Panel {
             line.push_str(text);
         }
     }
+    pub fn authors_open(&self) -> bool {
+        self.open && self.page == Page::Authors
+    }
+    fn show_authors(&mut self) {
+        let Some(context) = self.context else { return };
+        self.page = Page::Authors;
+        for (line, text) in self.lines.iter_mut().zip(sop_app::credits::authors(context.lang)) {
+            line.clear();
+            line.push_str(text);
+        }
+    }
     pub fn privacy_open(&self) -> bool {
         self.open && matches!(self.page, Page::CreditsPrivacy | Page::ServicesPrivacy)
     }
@@ -298,7 +309,7 @@ impl Panel {
     pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context,self.beacon,self.bus_doors);}}
     pub fn accepts_link(&self,destination:Option<sop_app::credits::Destination>)->bool {
         use sop_app::credits::Destination;
-        match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::PublishedGame)=>self.updates_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
+        match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::PublishedGame)=>self.updates_open(),Some(Destination::Credits|Destination::Source)=>self.credits_open(),Some(Destination::Artwork)=>self.authors_open(),Some(Destination::Audio)=>self.credits_open()||self.authors_open(),None=>false}
     }
     pub fn report_service_link(&mut self,destination:sop_app::credits::Destination,opened:bool){self.lines[13].clear();self.lines[13].push_str(destination.url());self.report_link(opened);}
     pub fn report_link(&mut self, opened: bool) {
@@ -323,13 +334,13 @@ impl Panel {
         self.open = false;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::CreditsPrivacy|Page::ServicesPrivacy=>row==14,Page::Services=>matches!(row,1|2|5|6|8|14),Page::Updates=>matches!(row,11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
+        (self.open&&match self.page{Page::Credits|Page::Authors=>matches!(row,11|12|14),Page::CreditsPrivacy|Page::ServicesPrivacy=>row==14,Page::Services=>matches!(row,1|2|5|6|8|14),Page::Updates=>matches!(row,11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
     }
     pub fn rows(&self) -> &[String] {
         &self.lines
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"open":self.open,"credits":self.credits_open(),"privacy":self.privacy_open(),"services":self.services_open(),"updates":self.updates_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
+        serde_json::json!({"open":self.open,"credits":self.credits_open(),"authors":self.authors_open(),"privacy":self.privacy_open(),"services":self.services_open(),"updates":self.updates_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
     }
 }
 
@@ -342,6 +353,12 @@ impl crate::App {
         use sop_app::mvp::ControlsHelpAction;
         match action {
             ControlsHelpAction::Updates|ControlsHelpAction::CheckUpdates|ControlsHelpAction::OpenPublishedGame=>return self.version_notice_action(action),
+            ControlsHelpAction::Authors => {
+                anyhow::ensure!(self.controls_help.credits_open(), "open credits first");
+                self.controls_help.show_authors();
+                self.clear_play_input();
+                return Ok(());
+            }
             ControlsHelpAction::Privacy => {
                 anyhow::ensure!(self.controls_help.credits_open() || self.controls_help.services_open()
                     || self.controls_help.privacy_open(), "open credits or web services first");
@@ -381,13 +398,15 @@ impl crate::App {
             }
             ControlsHelpAction::OpenCredits
             | ControlsHelpAction::OpenSource
+            | ControlsHelpAction::OpenArtwork
             | ControlsHelpAction::OpenAudio => {
-                anyhow::ensure!(self.controls_help.credits_open(), "open credits first");
                 let destination = match action {
+                    ControlsHelpAction::OpenArtwork => sop_app::credits::Destination::Artwork,
                     ControlsHelpAction::OpenSource => sop_app::credits::Destination::Source,
                     ControlsHelpAction::OpenAudio => sop_app::credits::Destination::Audio,
                     _ => sop_app::credits::Destination::Credits,
                 };
+                anyhow::ensure!(self.controls_help.accepts_link(Some(destination)), "open the matching credits page first");
                 let result = self.source_links.open(destination);
                 self.controls_help.report_link(result.is_ok());
                 return result;

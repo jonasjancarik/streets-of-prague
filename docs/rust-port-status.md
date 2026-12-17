@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R971 Add offline artwork and recording credits with reliable localized taps (17 Dec 2026)
+
+Credits L or LB opens bilingual landmark and recording details with separate fixed artwork and sound links. Help taps use authored group starts so Czech conjunctions cannot launch another action. The Alt Enter footer now toggles fullscreen on tap. Added missing contact and attribution glyphs. Strict Windows and Wasm checks and native/app/render test compilation passed. Check narration, external link handoff and press cancellation.
+
 ## R970 Publish clickable map credits with street HUD geometry (17 Dec 2026)
 
 Publish the localized map attribution at bottom left and compact touch credits near the corner controls. Use the submitted fitting decision for pointer and touch hits, stale press cancellation and accessibility labels. Fall back to short text or F1 credits when controls leave no room. Strict Windows and Wasm checks and native/render/world test compilation passed with existing test warnings. Check layout and readability at pedestrian, TPV and overhead scales, narrow touch, and restore.
