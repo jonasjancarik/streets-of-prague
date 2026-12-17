@@ -89,8 +89,8 @@ impl GpuModel {
         }
         self.minute.store(minute,Ordering::Relaxed);
     }
-    pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
- if !self.visible(matrix){return;}let Some(source)=self.source.upgrade()else{return;};pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);for part in &source.model.primitives{if part.opacity()<100{continue;}pass.set_pipeline(kit.landmark(part.double_sided()));pass.draw_indexed(part.first_triangle*3..(part.first_triangle+part.triangles)*3,0,0..1);stats.sun_shadow_landmark_draws+=1;stats.sun_shadow_triangles+=u64::from(part.triangles);}
+    pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],view:(bool,bool),stats:&mut crate::diagnostics::DrawStats){
+ if !self.visible(matrix){return;}let Some(source)=self.source.upgrade()else{return;};pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);for part in &source.model.primitives{if part.opacity()<100{continue;}let Some(double)=part.visible_side(view.0,view.1)else{continue;};pass.set_pipeline(kit.landmark(double));pass.draw_indexed(part.first_triangle*3..(part.first_triangle+part.triangles)*3,0,0..1);stats.sun_shadow_landmark_draws+=1;stats.sun_shadow_triangles+=u64::from(part.triangles);}
  }
  pub(crate) fn bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes
@@ -177,28 +177,32 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'a>,
         models: impl Iterator<Item = &'a GpuModel> + Clone,
         main:crate::source_scene::MainView<'_>,
+        (street,inside,front):(bool,bool,bool),
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         for transparent in [false,true] {
+        if front && transparent {continue;}
         for model in models.clone() {
             if !model.visible(*main.matrix) {
-                if transparent {continue;} stats.landmark_culled += 1;
+                if transparent || front {continue;} stats.landmark_culled += 1;
                 continue;
             }
             let Some(source) = model.source.upgrade() else {
                 continue;
             };
+            if front && !source.model.primitives.iter().any(|p|p.portal_front()){continue;}
             if main.hidden(model.bounds) {
-                if transparent {continue;} stats.landmark_culled += 1;
+                if transparent || front {continue;} stats.landmark_culled += 1;
                 stats.omitted_street_part(source.model.primitives.iter().map(|p|u64::from(p.triangles)).sum());
                 continue;
             }
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
             for part in &source.model.primitives {
-                if (part.opacity()<100)!=transparent {continue;}
-                let first = 100-part.opacity() + 128*u32::from(part.double_sided());
-                pass.set_pipeline(match (transparent,part.double_sided()) {
+                if (part.opacity()<100)!=transparent || part.portal_front()!=front {continue;}
+                let Some(double)=part.visible_side(street,inside) else{continue;};
+                let first = 100-part.opacity() + 128*u32::from(double);
+                pass.set_pipeline(match (transparent,double) {
                     (false,false)=> &self.pipeline, (false,true)=> &self.double_pipeline,
                     (true,false)=> &self.glass, (true,true)=> &self.double_glass,
                 });

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1062 Separate the Zizkov tunnel portal from its buried lining (17 Dec 2026)
+
+Partitioned the supplied portal index by scaled triangle depth. Front geometry precedes coarse ground, the arch becomes two-sided inside, the tube disappears inside and the black end is overhead only. Shadows share visibility. Static inspection counted 1910 front, 1080 tube and 25 cap faces and supplied a regression test. Strict native and Wasm checks and native/world/render test compilation passed. Approach, bore exit and shadow views still need visual checks.
+
 ## R1061 Restore Invalidovna gardens and landmark canopy clearances (17 Dec 2026)
 
 Applied the upstream garden polygon difference to three authenticated original road surveys and integrated nativeCourt production into fresh assemblies. Successful landmark replacement refreshes effective footing, carriageway and rendering. Terminal 1 excludes the two original shells by immutable row identity. Municipal House omits the independent canopy extrusion. Strict Windows and Wasm checks and native/world test compilation passed. The original court masks regenerated identically. Check walking, parking demand, IPR coverage, surveyed paving and seasonal planting on future full-map journeys.

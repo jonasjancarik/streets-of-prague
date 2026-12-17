@@ -2157,6 +2157,15 @@ impl Renderer {
             let mut station_panes=Vec::new();
             for _ in 0..self.diagnostic_repeat {
                 station_panes.clear();
+                // customLandmark.FRONT_FIRST precedes the coarse ground cover.
+                // The tube and its overhead-only cap stay in the normal pass.
+                if let Some(kit)=landmark_kit {
+                    pass.set_bind_group(2,&self.car_environment()?.bind,&[]);
+                    kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),
+                        main_view,(self.ground_picture_street,self.world_view.1,true),&mut stats);
+                    pass.set_bind_group(1,&source.empty,&[]);
+                    pass.set_bind_group(2,&source.empty,&[]);
+                }
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw_ground_depth(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 pass.set_pipeline(&source.world[0]);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2499,7 +2508,7 @@ impl Renderer {
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
                     kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Finish));
                 }
-                if let Some(kit)=landmark_kit{pass.set_bind_group(2,&self.car_environment()?.bind,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,&mut stats);pass.set_bind_group(2,&source.empty,&[]);}
+                if let Some(kit)=landmark_kit{pass.set_bind_group(2,&self.car_environment()?.bind,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,(self.ground_picture_street,self.world_view.1,false),&mut stats);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,main_view,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -3233,7 +3242,7 @@ impl Renderer {
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
-  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,&mut d);}
+  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,(self.ground_picture_street,self.world_view.1),&mut d);}
   if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statues sun owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,packet.charles_statues.0,packet.charles_statues.1,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&maps.camera_bind,&shared.shadow_bind,1,true,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}

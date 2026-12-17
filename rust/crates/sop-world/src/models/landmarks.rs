@@ -22,7 +22,7 @@ pub const ATLAS_4K_BYTES: usize = 288 * 1024 * 1024;
 pub const UPLOAD_SCRATCH_BYTES: usize = 256 * 1024;
 pub const MAX_TEXTURES: usize = 8;
 pub const DOUBLE_SIDED: u32 = 1 << 31;
-/// Original primitive order; indices address the one authoritative geometry bank.
+/// Original primitive order within each independently visible section.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Primitive {
@@ -31,6 +31,67 @@ pub struct Primitive {
     pub texture: u32,
     pub material: u32,
 }
+
+// customLandmark.splitTube partitions only the indexed picture. Authored
+// roof, collision and walking geometry have already been decoded separately.
+const FRONT: u32 = 1 << 16;
+const TUBE: u32 = 2 << 16;
+const END: u32 = 3 << 16;
+impl Primitive {
+    pub fn portal_front(&self) -> bool {
+        self.material & END == FRONT
+    }
+    pub fn visible_side(&self, street: bool, inside: bool) -> Option<bool> {
+        match self.material & END {
+            FRONT => Some(inside),
+            TUBE => (!inside).then_some(false),
+            END => (!street).then_some(inside),
+            _ => Some(self.double_sided()),
+        }
+    }
+}
+fn split_tube(
+    triangles: &mut [[u32; 3]],
+    parts: &mut Vec<Primitive>,
+    depth: impl Fn([u32; 3]) -> f64,
+) -> Result<()> {
+    let original = parts.pop().context("portal mesh")?;
+    ensure!(
+        parts.is_empty() && original.first_triangle == 0,
+        "portal indexed primitive"
+    );
+    let deepest = triangles
+        .iter()
+        .copied()
+        .map(&depth)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mut sorted = Vec::new();
+    sorted.try_reserve_exact(triangles.len())?;
+    for group in [FRONT, TUBE, END] {
+        let start = sorted.len();
+        for &face in triangles.iter() {
+            let z = depth(face);
+            let section = if -z < -0.6 {
+                if z > deepest - 0.1 { END } else { TUBE }
+            } else {
+                FRONT
+            };
+            if section == group {
+                sorted.push(face);
+            }
+        }
+        ensure!(sorted.len() > start, "missing portal section");
+        parts.push(Primitive {
+            first_triangle: start as u32,
+            triangles: (sorted.len() - start) as u32,
+            texture: original.texture,
+            material: original.material | group,
+        });
+    }
+    triangles.copy_from_slice(&sorted);
+    Ok(())
+}
+
 impl Primitive {
     pub fn double_sided(&self) -> bool {
         self.material & DOUBLE_SIDED != 0
@@ -290,11 +351,14 @@ impl Prepared {
             total_v <= MAX_VERTICES && total_t <= MAX_TRIANGLES,
             "whole landmark geometry bounds"
         );
+        let portal = name == "zizkov-portal";
+        let ranges = if portal { 3 } else { pieces.len() };
         let envelope = crate::roof_surface::RoofSurface::landmark_preparation_bound(total_t)?
             .checked_add(
                 total_v * (size_of::<Attributes>() + 24)
                     + total_t * 12
-                    + pieces.len() * size_of::<Primitive>()
+                    + ranges * size_of::<Primitive>()
+                    + usize::from(portal) * total_t * 12
                     + MAX_TEXTURES * size_of::<Texture>()
                     + bytes.len() * 2
                     + glb.json.len() * 16,
@@ -314,7 +378,7 @@ impl Prepared {
         positions.try_reserve_exact(total_v)?;
         vertices.try_reserve_exact(total_v)?;
         triangles.try_reserve_exact(total_t)?;
-        primitives.try_reserve_exact(pieces.len())?;
+        primitives.try_reserve_exact(ranges)?;
         textures.try_reserve_exact(json["images"].as_array().unwrap().len())?;
         let mut image_ids = Vec::new();
         image_ids.try_reserve_exact(MAX_TEXTURES)?;
@@ -513,6 +577,17 @@ impl Prepared {
                 texture: texture as u32,
                 material,
             });
+        }
+        if portal {
+            let pos = doc.accessor(number(&pieces[0]["attributes"]["POSITION"])?)?;
+            let scale = vector(node, "scale", [1.; 3])?[2];
+            split_tube(&mut triangles, &mut primitives, |face| {
+                face.into_iter()
+                    .map(|i| pos.component(i as usize, 2))
+                    .sum::<f64>()
+                    / 3.
+                    * scale
+            })?;
         }
         let out = Self {
             name: name.into(),
@@ -805,5 +880,40 @@ impl Dial {
             vert
         });
         (first, result)
+    }
+}
+
+#[cfg(test)]
+mod portal_tests {
+    use super::*;
+    #[test]
+    fn actual_zizkov_portal_keeps_the_lining_open_from_street_level() -> Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let index = Arc::new(MapIndex::decode(&std::fs::read(
+            root.join("data/praha_now/index.json"),
+        )?)?);
+        let mesh = Prepared::custom(
+            &index,
+            "zizkov-portal",
+            &std::fs::read(root.join("zizkov-portal.glb"))?,
+        )?;
+        // splitTube on the authored 5,101 vertex mesh at scale 104.
+        assert_eq!(
+            mesh.primitives
+                .iter()
+                .map(|p| p.triangles)
+                .collect::<Vec<_>>(),
+            [1910, 1080, 25]
+        );
+        let visible = |street, inside| {
+            mesh.primitives
+                .iter()
+                .map(|p| p.visible_side(street, inside))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(visible(false, false), [Some(false); 3]);
+        assert_eq!(visible(true, false), [Some(false), Some(false), None]);
+        assert_eq!(visible(true, true), [Some(true), None, None]);
+        Ok(())
     }
 }
