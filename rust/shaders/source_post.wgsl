@@ -346,8 +346,15 @@ struct Grade { control: vec4<f32>, shadow: vec4<f32>, light: vec4<f32> };
     let lit = source_render_output(c, grade.control.x, grade.shadow.xyz, grade.light.xyz,
         grade.shadow.w, grade.light.w, grade.control.y > .5);
     let q = (at - 0.5) * vec2(1., 0.85);
-    let shade = select(1., 1. - smoothstep(0.38, 0.82, length(q)) * post.view.w, post.bloom.w > 0.5);
-    return vec4(lit.rgb * shade, 1.);
+    let shade = select(1., max(0., 1. - smoothstep(0.38, 0.82, length(q)) * post.view.w), post.bloom.w > 0.5);
+    var graded = lit.rgb * shade;
+    let grad = post.factors[1].yz;
+    if (post.bloom.z > 0.5 && grad.x + grad.y > 0.) {
+        let hard = (1. - smoothstep(0.38, 0.46, at.y)) * grad.x;
+        let soft = (1. - smoothstep(0., 0.85, at.y)) * grad.y;
+        graded *= (1. - hard * 0.9) * (1. - soft * 0.9);
+    }
+    return vec4(graded, 1.);
 }
 #endif
 

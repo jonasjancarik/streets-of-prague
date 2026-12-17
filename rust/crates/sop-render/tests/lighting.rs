@@ -70,7 +70,7 @@ fn check(s: SourceLightingSnapshot, w: &Value, case: usize) {
 #[test]
 fn source_sky_colors_hemisphere_refs_exposure_and_cloud_clocks_match() {
     let fixture: Value = serde_json::from_slice(
-        &sop_world::unpack(include_bytes!("../../../tests/fixtures/lighting.json.gz")).unwrap(),
+        &sop_world::unpack(include_bytes!("../../../tests/fixtures/lighting-e0af0444.json.gz")).unwrap(),
     )
     .unwrap();
     assert_eq!(fixture["three"], "187");

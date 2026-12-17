@@ -46,7 +46,7 @@ fn vector<const N: usize>(a: [f64; N], b: &Value) {
 }
 fn fixture() -> Value {
     serde_json::from_slice(
-        &sop_world::unpack(include_bytes!("../../../tests/fixtures/atmosphere.json.gz")).unwrap(),
+        &sop_world::unpack(include_bytes!("../../../tests/fixtures/atmosphere-e0af0444.json.gz")).unwrap(),
     )
     .unwrap()
 }

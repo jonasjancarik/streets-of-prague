@@ -30,6 +30,7 @@ pub struct PostState {
     /// Developer-panel tunes (ship at 1).
     pub blur_strength: f64,
     pub vignette_strength: f64,
+    pub graduated:[f64;2],
     /// Graphics Custom "ambient shading" 0..3 (Source graphics.ts POST.aoValue,
     /// persisted by the UI owner; Source default 0).
     pub ao_level: u8,
@@ -57,7 +58,8 @@ impl PostState {
             blur_asked_off,
             blur_full,
             blur_strength: 1.,
-            vignette_strength: 1.,
+            vignette_strength: 4.,
+            graduated:[0.;2],
             ao_level: 0,
             ao_asked: ao_option(ao)?,
         })
@@ -70,6 +72,7 @@ impl PostState {
             blur_full: self.blur_full,
             blur_strength: self.blur_strength,
             vignette_strength: self.vignette_strength,
+            graduated:self.graduated,
             ao_level: self.ao_asked.unwrap_or(self.ao_level),
         }
     }

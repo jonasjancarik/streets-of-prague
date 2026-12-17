@@ -78,13 +78,14 @@ pub struct PostSettings {
     pub blur_strength: f64,
     /// Developer panel VIGNETTE_TUNE.strength, 0..6, ships 1.
     pub vignette_strength: f64,
+    pub graduated:[f64;2],
     /// Custom ambient shading 0 off, 1 light, 2 medium, 3 strong (`?ao`).
     pub ao_level: u8,
 }
 impl Default for PostSettings {
     /// Source High (the native atmosphere profile's tier): glow on, blur on, no AO.
     fn default() -> Self {
-        Self { glow: true, motion_blur: true, blur_full: false, blur_strength: 1., vignette_strength: 1., ao_level: 0 }
+        Self { glow: true, motion_blur: true, blur_full: false, blur_strength: 1., vignette_strength: 4., graduated:[0.;2], ao_level: 0 }
     }
 }
 impl PostSettings {
@@ -94,9 +95,10 @@ impl PostSettings {
             "motion blur strength outside Source dev range 0..4"
         );
         ensure!(
-            self.vignette_strength.is_finite() && (0. ..=6.).contains(&self.vignette_strength),
-            "vignette strength outside Source dev range 0..6"
+            self.vignette_strength.is_finite() && (0. ..=12.).contains(&self.vignette_strength),
+            "vignette strength outside Source dev range 0..12"
         );
+        ensure!(self.graduated.iter().all(|v|(0. ..=1.).contains(v)), "graduated filter outside Source 0..1");
         ensure!(self.ao_level <= 3, "ambient shading level outside Source 0..3");
         Ok(())
     }
@@ -552,7 +554,7 @@ impl PostFrame {
                 aspect as f32,
                 0.,
                 REACH as f32,
-                (VIGNETTE * settings.vignette_strength).min(1.) as f32,
+                (VIGNETTE * settings.vignette_strength) as f32,
             ],
             bloom: [
                 bloom.threshold as f32,
@@ -567,6 +569,9 @@ impl PostFrame {
         for (i, f) in BLOOM_FACTORS.iter().enumerate() {
             u.factors[i / 4][i % 4] = (bloom_factor(*f, bloom.radius) * bloom.strength) as f32;
         }
+        // The five bloom gains occupy lanes 0..5 of the two vec4s.
+        u.factors[1][1]=settings.graduated[0] as f32;
+        u.factors[1][2]=settings.graduated[1] as f32;
         let blurring = scene.blur > 0.001;
         if blurring {
             let turn = DMat3::from_mat4(view);

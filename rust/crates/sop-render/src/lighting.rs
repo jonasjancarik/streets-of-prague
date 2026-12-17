@@ -351,14 +351,15 @@ pub(crate) fn source_light_parts(
     let mut sky_i = lerp(ac.3, bc.3, t);
     let mut exposure = lerp(a.exposure, b.exposure, t);
     let night = ((2. - deg) / 8.).clamp(0., 1.);
-    sun_i *= 1. - 0.65 * w.cloud;
+    let closed = step(w.cloud, 0.6, 1.);
+    sun_i *= 1. - 0.65 * w.cloud - 0.23 * closed;
     let patchy = 0.6 * (1. - step(w.cloud, 0.15, 0.6)) * (1. - w.mist) * step(deg, 4., 16.);
     sky = mix(
         sky,
         mix(color(0xb3b8bf), color(0x5a4d48), night),
         w.cloud * 0.35,
     );
-    sky_i *= 1. + 0.15 * w.cloud * (1. - night);
+    sky_i *= 1. + (0.15 * w.cloud + 0.5 * closed) * (1. - night);
     ground = mix(ground, color(0xb9bec6), w.cover * 0.5 * (1. - night * 0.6));
     exposure *= 1. + 0.12 * w.cloud;
     if w.flash > 0. {

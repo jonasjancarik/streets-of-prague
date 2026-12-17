@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1068 Match overcast lighting, street fog and graduated picture filters (17 Dec 2026)
+
+Ported e0af0444 direct and hemisphere closed-cloud terms and eye-level mist bounds. Added shared default vignette 4, clamp after shading, independent top hard and soft graduated filters in the existing output pass with native F4 controls and persisted settings. Original fixtures preserved. Refreshed CPU-only TypeScript lighting (2920) and atmosphere (1718) fixtures. Node and GPU-disabled Chrome atmosphere outputs had zero float32 differences. Rust test code compiled only. Revalidate photo, ambient lighting, grade, shadow, street weather and all post evidence.
+
 ## R1067 Load the updated Prague furniture survey (17 Dec 2026)
 
 Ran e0af0444 build_street_furniture.furniture on cached Praha PBF 2615772b. Embedded bounded gzip of exact JSON 1c6d68f4 with 67,673 records across 37 kinds including 99 button and 102 touch machines before placement. Only the matching Prague projection and original 6144ea9d sidecar use this upgrade in the streamed host. All 1,198 shell plaques match. Fresh maps use their own survey. Previous furniture row ordinals, fixed bodies, clearance, navigation and appearance evidence require renewed checks. No change to the delivered map.

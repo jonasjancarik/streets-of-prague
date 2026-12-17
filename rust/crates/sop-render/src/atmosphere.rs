@@ -238,8 +238,9 @@ pub fn source_sky(
             .max(input.storm * 0.76)
             .max(input.snow * 0.85)
             .max(w.mist * 0.92);
-        near = near.min(120. - 105. * haze).min(input.eye_reach * 0.3);
-        far = far.min(input.eye_reach - (input.eye_reach - 35.).min(305.) * haze);
+        near = near.min(120. - 105. * haze).min(input.eye_reach * 0.3).min(120. - 116. * w.mist);
+        far = far.min(input.eye_reach - (input.eye_reach - 35.).min(305.) * haze)
+            .min(input.eye_reach - (input.eye_reach - 150.).max(0.) * w.mist);
     }
     let atmosphere = AtmosphereSnapshot {
         fog: FogState {

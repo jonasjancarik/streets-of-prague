@@ -15,8 +15,8 @@ function module(path,imports,append=''){
  return exports;
 }
 const grade=module('src/grade.ts',{}),clouds=module('src/clouds.ts',{}),CLEAR=constant('src/weather.ts','CLEAR'),MIST=constant('src/weather.ts','MIST');
-const uniforms={SKY_REF:{value:new THREE.Color()},STREET_REF:{value:new THREE.Color()},SUN_DIR:{value:new THREE.Vector3()},SUN_LIGHT:{value:new THREE.Color()},WINDOWS:{value:0}};
-const skyModule=module('src/sky.ts',{'./shading.ts':uniforms,'./weather.ts':{CLEAR,MIST},'./clouds.ts':clouds,'./grade.ts':grade},'\nexport {sunAt};\n');
+const uniforms={SKY_REF:{value:new THREE.Color()},STREET_REF:{value:new THREE.Color()},SUN_DIR:{value:new THREE.Vector3()},SUN_LIGHT:{value:new THREE.Color()},WINDOWS:{value:0},SHOP_LIGHTS:{value:new THREE.Vector4()}};
+const skyModule=module('src/sky.ts',{'./shading.ts':uniforms,'./streetClockHands.ts':{setStreetClockTime:t=>{uniforms.clock=t;}},'./streetPrints.ts':{lightPrints:d=>{uniforms.prints=d;}},'./weather.ts':{CLEAR,MIST},'./clouds.ts':clouds,'./grade.ts':grade},'\nexport {sunAt};\n');
 const renderer={isWebGPURenderer:true},sky=new skyModule.Sky(new THREE.Scene(),renderer),cases=[];
 const weather=[{...CLEAR},{...CLEAR,cloud:.137},{...CLEAR,cloud:.55,mist:.13},{...CLEAR,cloud:1,mist:.2},{...CLEAR,cloud:.95,snow:1,cover:.8},{...CLEAR,cloud:.8,mist:.4,cover:.3,flash:1.7}];
 function capture(input,light={fill:.3,bounce:1,sun:1,sky:1},tune={exposure:1,look:1,sat:1,contrast:0}){
@@ -36,5 +36,5 @@ for(const degree of[-10,-9,-4,-3,-2,1,2,3,4,8,10,14,16,20,24,40]){
 for(const day of[88.999999,89,172.5,298.999999,299])for(const sec of[0,12.04*3600,13.04*3600,86399.999])for(const curve of[true,false])capture({sec_of_day:sec,day_of_year:day,weather:weather[2],street:true,curve,real_seconds:1e7+.125},{fill:.62,bounce:.4,sun:1.13,sky:.78},{exposure:1.12,look:.63,sat:.87,contrast:-.07});
 const threeRoot=new URL('../',import.meta.resolve('three'));
 for(const path of['math/Color.js','math/ColorManagement.js','math/MathUtils.js'])sourceHashes['three/src/'+path]=hash(readFileSync(new URL('src/'+path,threeRoot)));
-writeFileSync(new URL('rust/tests/fixtures/lighting.json.gz',root),gzipSync(JSON.stringify({three:THREE.REVISION,node:process.versions.node,v8:process.versions.v8,source_hashes:sourceHashes,cases,qualification:'Actual source Sky.update, sunAt, grade.lookAt and clouds.updateClouds; actual Three colors/light objects. Inert exposure-holder renderer and shading uniform holders only, injected performance.now; no game, browser, GPU, shader, material closure or scene-output qualification.'})));
+writeFileSync(new URL('rust/tests/fixtures/lighting-e0af0444.json.gz',root),gzipSync(JSON.stringify({three:THREE.REVISION,node:process.versions.node,v8:process.versions.v8,source_hashes:sourceHashes,cases,qualification:'Actual source Sky.update, sunAt, grade.lookAt and clouds.updateClouds; actual Three colors/light objects. Exposure, print, clock and shading output holders, injected performance.now; no game, browser, GPU, shader, material closure or scene-output qualification.'})));
 console.log(`Exported ${cases.length} actual source lighting states (Three ${THREE.REVISION})`);

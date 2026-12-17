@@ -5,35 +5,41 @@ use sop_app::persistence::preferences::Lang;
 use sop_render::lighting::GradeTune;
 use winit::keyboard::KeyCode;
 
-const BASE: [f64; 6] = [1., 1., 1., 0., 1., 1.];
-const KEYS: [&str; 6] = ["exposure", "look", "sat", "contrast", "vignette", "blur"];
-const LIMITS: [(f64, f64, f64); 6] = [
+const BASE: [f64; 8] = [1., 1., 1., 0., 4., 1., 0., 0.];
+const KEYS: [&str; 8] = ["exposure", "look", "sat", "contrast", "vignette", "blur", "gradHard", "gradSoft"];
+const LIMITS: [(f64, f64, f64); 8] = [
     (0.25, 2.5, 0.01),
     (0., 4., 0.05),
     (0., 2., 0.01),
     (-0.4, 0.6, 0.01),
-    (0., 6., 0.05),
+    (0., 12., 0.05),
     (0., 4., 0.05),
+    (0., 1., 0.01),
+    (0., 1., 0.01),
 ];
-const EN: [&str; 6] = [
+const EN: [&str; 8] = [
     "Brightness",
     "Mood of the hour",
     "Colour",
     "Contrast",
     "Dark corners",
     "Motion blur",
+    "Top grad - hard edge",
+    "Top grad - soft edge",
 ];
-const CS: [&str; 6] = [
+const CS: [&str; 8] = [
     "Jas",
     "N\u{e1}lada dne",
     "Barvy",
     "Kontrast",
     "Tmav\u{e9} rohy",
     "Rozmaz\u{e1}n\u{ed} pohybu",
+    "Horn\u{ed} filtr - ostr\u{fd}",
+    "Horn\u{ed} filtr - jemn\u{fd}",
 ];
 
 pub(super) struct Picture {
-    values: [f64; 6],
+    values: [f64; 8],
     selected: Option<usize>,
     logged: bool,
 }
@@ -87,7 +93,7 @@ impl Picture {
         })
     }
     pub(super) fn grade(&self) -> GradeTune {
-        let [exposure, look, sat, contrast, _, _] = self.values;
+        let [exposure, look, sat, contrast, ..] = self.values;
         GradeTune {
             exposure,
             look,
@@ -98,6 +104,7 @@ impl Picture {
     pub(super) fn apply_post(&self, post: &mut PostState) {
         post.vignette_strength = self.values[4];
         post.blur_strength = self.values[5];
+        post.graduated = [self.values[6],self.values[7]];
     }
     fn edit(&mut self, key: KeyCode, shift: bool) -> Option<usize> {
         if key == KeyCode::F4 {
@@ -184,4 +191,9 @@ fn legacy_blur_compact_storage_and_individual_reset() {
     assert!(picture.saved().is_some());
     picture.edit(KeyCode::Backslash, true);
     assert!(picture.saved().is_none());
+    assert_eq!(picture.values[4],4.);
+    let tuned=Picture::load(Some(r#"{"gradHard":0.55,"gradSoft":2,"vignette":11}"#),None);
+    tuned.apply_post(&mut post);
+    assert_eq!(post.settings().graduated,[0.55,1.]);
+    assert_eq!(post.settings().vignette_strength,11.);
 }
