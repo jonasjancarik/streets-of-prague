@@ -14,7 +14,7 @@ mod complete;
 mod flight;
 mod board;
 pub use board::{BOARD_TRIANGLES, BOARD_VERTICES, Board};
-pub use complete::{Complete, prepare_complete, prepare_complete_bounded};
+pub use complete::{Complete, prepare_complete, prepare_complete_bounded, prepare_complete_reserved};
 mod mask;
 pub use mask::{Mask, masked_indices};
 mod geometry;

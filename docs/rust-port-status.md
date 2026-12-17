@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R983 Borrow shared worker capacity for dense facade inputs (17 Dec 2026)
+
+The native wall worker prices both immutable terrain and facade inputs on top of the existing geometry phase, with country scratch separate. A real cache permit funds all bytes and stays with the worker through cancellation. When shared capacity is tight the prior all-inclusive reservation can still admit smaller jobs. Keep geometry, work and worker ceilings, actual peak checks and resident transfers. Added overflow and dense quote cases. Strict native and Wasm checks and native/world test compilation passed. Dense district pressure and visual coverage remain unverified.
+
 ## R982 Retry failed close facade workers while the street stays in view (17 Dec 2026)
 
 Restore streetFacades.ts five-second retry after failed wall preparation. Cancellation releases the matching current row for rescheduling. Keep real errors visible until successful publication or a certified empty result, preserve the scripted fault latch and publish summaries only with charged output. A refused wall yields to other selected walls. Native strict and test compilation passed including a clock-boundary regression. Verify device recovery, a failed then restored address input and stationary close streets.

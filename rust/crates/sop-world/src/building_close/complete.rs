@@ -34,7 +34,22 @@ pub async fn prepare_complete_bounded(
     cancelled: &impl Fn() -> bool,
     input_pin_bytes: usize,
 ) -> Result<Complete> {
-    let limit = PREPARATION_BYTES
+    prepare_complete_reserved(source, key, world, assets, cancelled, input_pin_bytes, PREPARATION_BYTES).await
+}
+/// The worker may pay for the exact two immutable inputs in addition to
+/// the usual geometry phase. Extra credit cannot increase geometry limits.
+/// Country synthesis has its own reservation outside this allowance.
+pub async fn prepare_complete_reserved(
+    source: Arc<Source>,
+    key: Key,
+    world: &Arc<World>,
+    assets: &impl AssetSource,
+    cancelled: &impl Fn() -> bool,
+    input_pin_bytes: usize,
+    reserved: usize,
+) -> Result<Complete> {
+    ensure!(reserved <= crate::tile_job::physics_budget::WORKER_BYTES, "close worker ceiling");
+    let limit = reserved
         .checked_sub(input_pin_bytes)
         .context("close actual input-pin phase")?;
     ensure!(
@@ -231,7 +246,7 @@ pub async fn prepare_complete_bounded(
     );
     ensure!(
         peak <= limit && !cancelled(),
-        "close same-cache64MiB complete phase"
+        "close complete phase exceeds reserved credit or cancelled"
     );
     let work = primary.work + label_work + primary.board_vertex_count() * 4;
     ensure!(work <= WORK, "close complete work");

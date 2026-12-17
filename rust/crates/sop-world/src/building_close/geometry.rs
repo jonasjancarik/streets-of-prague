@@ -363,7 +363,8 @@ pub(crate) fn prepare_limited(
     cancelled: &impl Fn() -> bool,
 ) -> Result<Prepared> {
     ensure!(
-        limit <= PREPARATION_BYTES && !cancelled(),
+        limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
+            && limit <= crate::tile_job::physics_budget::WORKER_BYTES && !cancelled(),
         "close bounded producer phase/cancellation"
     );
     ensure!(

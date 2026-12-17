@@ -55,6 +55,17 @@ const METADATA_BYTES:usize=plates::BYTES+40*std::mem::size_of::<Group<'static>>(
     +std::mem::size_of::<Option<(Ticket, usize)>>()
     +24*std::mem::size_of::<Attempt>();
 const _:()=assert!(METADATA_BYTES<JOB_BYTES);
+/// Prefer a full geometry phase plus both immutable inputs. Under
+/// pressure, keep the original all-inclusive phase available when the
+/// inputs fit. Both quotes include dynamic country scratch exactly once.
+fn worker_prices(world: usize, source: usize, country: usize) -> Result<[Option<usize>; 2]> {
+    let pins = world.checked_add(source).context("close input pin overflow")?;
+    let basic = JOB_BYTES.checked_add(country).context("close country phase overflow")?;
+    let full = basic.checked_add(pins).context("close worker quote overflow")?;
+    let ceiling = sop_world::tile_job::physics_budget::WORKER_BYTES;
+    Ok([(full <= ceiling).then_some(full),
+        (pins != 0 && pins < JOB_BYTES && basic <= ceiling).then_some(basic)])
+}
 struct Capped<'a>(
     &'a TrackedAssets,
     &'a AtomicBool,
@@ -967,10 +978,28 @@ impl State {
             let home = row.key.ticket.tile;
             let dynamic = assets.inner.dynamic_country().is_some()
                 && assets.inner.needs_country_worker(home);
-            let required = JOB_BYTES + if dynamic {
+            let country_bytes = if dynamic {
                 sop_world::countryside::memory::WORKING_BYTES
             } else { 0 };
-            let Some(permit) = reserve_job(cache, required) else {
+            let p = cache.resident(home).unwrap().payload.as_ref().unwrap();
+            let pin = p.ground_world_pin_bytes();
+            let source = row.source.upgrade().context("close worker source retired")?;
+            // These owners can outlive the resident tile. Quote both even
+            // though the worker uses Arc pins and never clones their data.
+            let prices = worker_prices(pin, source.bytes, country_bytes)?;
+            if prices == [None, None] {
+                row.attempt = Attempt::Retry(now);
+                row.error = Some("close immutable inputs exceed worker ceiling".into());
+                return Ok(());
+            }
+            let Some((required, permit)) = prices.into_iter().flatten()
+                .find_map(|bytes| reserve_job(cache, bytes).map(|p| (bytes, p))) else {
+                if let [Some(full), None] = prices
+                    && full > JOB_BYTES + country_bytes && cache.cpu_headroom() < full {
+                    // A dense tile must not starve ordinary walls when only
+                    // a smaller job can fit the current shared allowance.
+                    row.attempt = Attempt::Retry(now);
+                }
                 self.backpressure = Some("shared source worker / facade and junction budget");
                 return Ok(());
             };
@@ -978,21 +1007,8 @@ impl State {
                 cache.owns_temporary_cpu(&permit) && permit.bytes() >= required,
                 "close actual shared worker credit"
             );
-            let p = cache
-                .resident(row.key.ticket.tile)
-                .unwrap()
-                .payload
-                .as_ref()
-                .unwrap();
-            let pin = p.ground_world_pin_bytes();
-            if pin + row.source.upgrade().map_or(JOB_BYTES, |s| s.bytes) > JOB_BYTES / 2 {
-                row.attempt = Attempt::Retry(now);
-                row.error = Some("actual close input pins exceed optional phase".into());
-                self.backpressure = Some("actual close input pins exceed optional phase");
-                return Ok(());
-            }
+            let reserved = required - country_bytes;
             let scratch = assets.inner.country_scratch(cache, home);
-            let source = row.source.upgrade().unwrap();
             let world = p.world.clone();
             let key = row.key.clone();
             row.attempt = Attempt::Started;
@@ -1017,17 +1033,18 @@ impl State {
                                 crate::assets::dynamic_country::Credit::Worker(worker_guard.as_ref()),
                             )?.with_scratch(scratch.as_ref())?)
                         } else { None };
-                        let prepared = building_close::prepare_complete_bounded(
+                        let prepared = building_close::prepare_complete_reserved(
                             source,
                             worker_key,
                             &world,
                             &Capped(&assets, &cancel, country),
                             &|| cancel.load(Ordering::Acquire),
                             pin,
+                            reserved,
                         ).await?;
                         ensure!(
-                            prepared.peak_bytes <= JOB_BYTES,
-                            "actual close input+decode+output same64MiB"
+                            prepared.peak_bytes <= reserved,
+                            "actual close input+decode+output exceeds shared reservation"
                         );
                         Ok(prepared)
                     }.await).map_err(bounded);
@@ -1069,6 +1086,14 @@ impl Drop for State {
 #[cfg(test)]
 mod quality_tests{
     use super::*;
+    #[test]
+    fn exact_world_and_source_pins_can_borrow_without_growing_geometry() {
+        let mib = 1024 * 1024;
+        assert_eq!(worker_prices(50*mib, 20*mib, 32*mib).unwrap(), [Some(166*mib), None]);
+        assert_eq!(worker_prices(25*mib, 12*mib, 0).unwrap(), [Some(101*mib), Some(64*mib)]);
+        assert_eq!(worker_prices(320*mib, mib, 0).unwrap(), [None, None]);
+        assert!(worker_prices(usize::MAX, 1, 0).is_err());
+    }
     #[test]
     fn only_failed_or_cancelled_rows_become_schedulable_again() {
         let start = Instant::now();
