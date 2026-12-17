@@ -1,4 +1,5 @@
 //! Literal existing Three Canvas mips, bounded retained arrays.
+use crate::pipeline_builds::PipelineBuild as _;
 use crate::building_plaster_mips;
 use anyhow::Result;
 use sop_world::models::metro_markers::{PreparedMetroMarkers, Print, Texture};
@@ -39,7 +40,7 @@ pub fn prepare(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = device.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("source Canvas sRGB mip pass"),
         layout: Some(&pl),
         vertex: wgpu::VertexState {

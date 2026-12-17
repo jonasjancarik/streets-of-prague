@@ -287,9 +287,11 @@ impl App {
         let mut state=std::mem::take(&mut self.graphics_settings.automatic);
         if let(Some(metrics),Some(policy))=(self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()),state.policy.as_mut()){
             let ratio=self.gpu.as_ref().map_or(1.,|g|g.device_ratio);let fixed=self.options.dpr;let origin=state.origin;
+            let capped=policy.capped();
             metrics.drain(|epoch,at,event|{let now=at.saturating_duration_since(origin).as_secs_f64()*1000.;if state.timing_epoch!=epoch{state.timing_epoch=epoch;policy.hold(now,auto::WARMUP_MS);}
                 match event{crate::native_auto_metrics::Event::Work(ms)=>policy.work(ms,now),crate::native_auto_metrics::Event::Frame{interval_ms,busy}=>{if !busy&&let Some(tier)=policy.record(interval_ms,now,|a,b|auto::same_settings(a,b,true,false,ratio,fixed)){state.desired=Some(tier);}}}
             });
+            self.statistics.capped_windows(policy.capped().saturating_sub(capped));
             if policy.hint_due()&&!state.hint_claimed{state.hint_claimed=true;state.hint=self.audio_preferences.claim_auto_slow_hint();}
         }
         let wanted=state.desired;self.graphics_settings.automatic=state;

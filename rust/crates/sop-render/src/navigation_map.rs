@@ -1,4 +1,5 @@
 //! Retained native street-map view. Coordinates are map metres, never terrain.
+use crate::pipeline_builds::PipelineBuild as _;
 mod poster;
 use crate::minimap::{Layer, Segment};
 use anyhow::{Result, ensure};
@@ -300,7 +301,7 @@ impl Gpu {
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0=>Float32x2],
                 })];
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                device.build_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("navigation map"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

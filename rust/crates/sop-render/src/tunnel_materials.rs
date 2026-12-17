@@ -1,4 +1,5 @@
 //! Shared source tunnel textures. Decode/mips are readiness work, never draw work.
+use crate::pipeline_builds::PipelineBuild as _;
 mod filtering;
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageDecoder, codecs::webp::WebPDecoder};
@@ -275,7 +276,7 @@ fn pipeline(
         label: Some("unlit sRGB tunnel finish"),
         source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/tunnel.wgsl").into()),
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if double_sided {
             "unlit tunnel double sided"
         } else {

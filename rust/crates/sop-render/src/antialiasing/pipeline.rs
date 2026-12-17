@@ -2,6 +2,7 @@
 //! the SAME modules/layouts; no shader source, image, geometry or registry copy.
 //! Fullscreen output, HUD, shadow and post pipelines keep their own contracts.
 #![cfg_attr(target_arch="wasm32",allow(clippy::arc_with_non_send_sync,reason="Immutable GPU recipe sharing on the single-thread browser owner; no Send/Sync assertion"))]
+use crate::pipeline_builds::PipelineBuild as _;
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 
@@ -154,7 +155,7 @@ impl Recipe {
         let mut multisample = self.multisample;
         multisample.count = samples;
         multisample.alpha_to_coverage_enabled = self.alpha_to_coverage && samples > 1;
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.build_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Source compatible AA colour candidate"),
             layout: Some(&self.layout),
             vertex: wgpu::VertexState {
@@ -253,7 +254,7 @@ fn create_kind(
     {
         let world=world_targets(d.fragment.as_ref().map(|f|f.targets),world_override);
         Pipeline {
-            raw: device.create_render_pipeline(d),
+            raw: device.build_pipeline(d),
             world,
             #[cfg(not(target_arch="wasm32"))]
             depth_reader: false,

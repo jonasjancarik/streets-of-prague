@@ -1,5 +1,6 @@
 //! Retained shared ordinary source traffic bodies. Gameplay/identity/pose/paint
 //! selection belongs to the host. No per-car GPU bindings or geometry rewrites.
+use crate::pipeline_builds::PipelineBuild as _;
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_core::{Camera, vehicle::FourWheelClass};
@@ -436,7 +437,7 @@ impl Renderer {
             });
         let legacy = self
             .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            .build_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("legacy shared city cars"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

@@ -1,5 +1,6 @@
 //! Source Figures stand-in shares the exact accepted instance stream. It is
 //! only a directional-map caster; visible people and lamp casters stay intact.
+use crate::pipeline_builds::PipelineBuild as _;
 use super::*;
 pub(crate) const WGSL: &str = r#"
 struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>}
@@ -50,7 +51,7 @@ impl Proxy {
         const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0=>Float32x3];
         let pipeline = r
             .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            .build_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Source FigureKit simple sun shadow"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {

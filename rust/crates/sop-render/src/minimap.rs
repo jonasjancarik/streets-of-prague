@@ -1,4 +1,5 @@
 //! Retained north-up source minimap. No gameplay, file or graph ownership.
+use crate::pipeline_builds::PipelineBuild as _;
 use anyhow::{Result, ensure};
 use std::mem::size_of;
 pub const RADIUS: f64 = 560.;
@@ -657,7 +658,7 @@ fn pipeline_inner(
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2],
     })];
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("minimap"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {
@@ -770,7 +771,7 @@ fn route_resources(
     const ATTR: [wgpu::VertexAttribute; 3] =
         wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x2];
     let pipelines = formats.map(|format| {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.build_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("minimap route segments"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {

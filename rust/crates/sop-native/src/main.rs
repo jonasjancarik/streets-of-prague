@@ -13354,6 +13354,8 @@ impl ApplicationHandler<Event> for App {
                     else if self.started.is_none()||self.menu_loading||self.startup_pending(){native_auto_metrics::Blocked::Loading}
                     else{native_auto_metrics::Blocked::Ready};
                 if timing_block==native_auto_metrics::Blocked::Ready && self.input_focused{self.sample_statistics(dt);}
+                let mut measure=self.statistics.begin_measure(timing_block==native_auto_metrics::Blocked::Ready && self.input_focused,
+                    now, dt, self.generation, self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()));
                 let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
                     native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0),
                     self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Auto)));
@@ -13431,6 +13433,7 @@ impl ApplicationHandler<Event> for App {
                 self.sync_view_distance();
                 self.sync_car_probe_interest();
                 self.sync_stored_ground_spacing();
+                if let Some(m)=&mut measure {m.tiles();}
                 let stream_clock = self.profiler.clock();
                 // Cold restore can redraw without presenting thousands of times.
                 // Keep timing scope on actual interactive play.
@@ -13656,6 +13659,7 @@ impl ApplicationHandler<Event> for App {
                 self.poll_car_probe();
                 drop(graphics_phase);
                 sample.stream_install_ms = elapsed(stream_clock);
+                if let Some(m)=&mut measure {m.installed();}
                 self.maybe_prepare_restore();
                 self.start_screen_frame();
                 if let Err(e) = self.apply_launch_situation() {
@@ -13759,6 +13763,7 @@ impl ApplicationHandler<Event> for App {
                     },Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
                 }
                 sample.pose_poll_ms = elapsed(paint_clock);
+                if let Some(m)=&mut measure {m.render();}
                 let mut picture_phase = self.profiler.clock();
                 let photo_life_size=self.render_life_size();
                 if !self.manual_quality_pending(){
@@ -13929,11 +13934,13 @@ impl ApplicationHandler<Event> for App {
                         if source_packet.is_some()&&retained_display.is_none()
                             &&let Some(timing)=timing_frame.take()
                             &&let Some(completion)=timing.submitted(Instant::now()){
+                            if let Some(m)=&mut measure {m.submitted(self.generation,completion.identity());}
                             gpu.renderer.queue.on_submitted_work_done(move||completion.complete(Instant::now()));
                         }
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);
+                        if let Some(m)=measure.take(){m.finish(&mut self.statistics,self.scene_epoch,self.streaming.as_ref().map_or(0,|s|s.joined()));}
                         if let Err(error) = gpu.surface.presented() {
                             self.fail(event_loop, format!("surface successor: {error:#}"));
                             return;

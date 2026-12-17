@@ -1,4 +1,5 @@
 //! Fixed formed hatch: source compact motion/appearance and readiness-owned GPU data.
+use crate::pipeline_builds::PipelineBuild as _;
 mod filtering;
 use anyhow::{Result, ensure};
 use sop_world::models::HatchFittings;
@@ -693,7 +694,7 @@ impl Renderer {
         let (pipelines, workers) = street_variants::prepare(self, |slot| {
             let glazing = slot == 1;
             self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                .build_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(if glazing {
                         "source hatch glazing single pass"
                     } else {

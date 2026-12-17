@@ -1,5 +1,6 @@
 //! Source High directional sun/moon map. The current atmosphere owns the
 //! resources, including a cleared disabled map for coherent fallback bindings.
+use crate::pipeline_builds::PipelineBuild as _;
 use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3};
 use wgpu::util::DeviceExt;
@@ -145,7 +146,7 @@ pub(crate) fn pipeline(device:&wgpu::Device,source:&wgpu::RenderPipelineDescript
     descriptor.multisample=Default::default();
     // Three's default shadowSide reverses a one-sided surface; DoubleSide stays.
     descriptor.primitive.cull_mode=source.primitive.cull_mode.map(|s|match s{wgpu::Face::Front=>wgpu::Face::Back,wgpu::Face::Back=>wgpu::Face::Front});
-    device.create_render_pipeline(&descriptor)
+    device.build_pipeline(&descriptor)
 }
 
 #[allow(clippy::too_many_arguments,reason="Cold exact Source vertex shader contract")]

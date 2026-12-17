@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R948 Attribute slow frames to measured work and report capped windows (17 Dec 2026)
+
+Opt-in statistics now follow Source parts, tie order, 40 percent threshold and one-second decision delay. Native measures presented frame work, tile integration and drawing, counts actual render pipeline creations on this thread, and matches GPU acknowledgements by device, epoch and frame. Browser script and waiting attribution stay absent on native, with unresolved intervals counted as unknown. Auto policy reports actual capped window deltas. Strict native and shared Wasm checks and native, render and world test compilation passed with existing test warnings. Runtime timings, causes, consent transitions and service receipt unverified.
+
 ## R947 Retry urgent launch and navigation inputs without replaying gameplay (17 Dec 2026)
 
 Source loadAround waits 300 then 600 ms. Apply that schedule to failed transport reads for launch surveys, home seed inputs, assets and navigation metadata. Reuse the same graph reservation and cancellation flag, dropping per-attempt country scope before delay. Genuine optional absence returns immediately. The physical home must still be ready before play, so persistent required seed errors propagate. Strict native and test compilation passed. Packet loss, cancellation and repeated terminal failures remain untested.

@@ -1,6 +1,8 @@
 //! Anonymous statistics for configured native distributions. The player
 //! explicitly enables this profile key. Never send a coordinate, save,
 //! free-text field, user name, device identifier or local file name.
+#[path="native_hitches.rs"]
+mod hitches;
 use crate::{App, native_build_identity};
 use serde_json::{Value, json};
 use std::{hash::BuildHasher, time::Duration};
@@ -151,6 +153,8 @@ impl Default for Totals {
             tier: "",
             changes: 0,
             tile_failures: 0,
+            capped: 0,
+            hitches: Default::default(),
             seq: 0,
             stars: 0,
             money: 0.,
@@ -173,6 +177,8 @@ struct Totals {
     tier: &'static str,
     changes: u64,
     tile_failures: u64,
+    capped: u64,
+    hitches: hitches::Hitches,
     seq: u64,
     stars: u64,
     money: f64,
@@ -273,6 +279,8 @@ impl Totals {
         self.seq += 1;
         let mut frames = self.all.fields(self);
         frames["tierChanges"] = self.changes.into();
+        self.hitches.write(&mut frames);
+        frames["cappedWindows"] = self.capped.into();
         frames["tileFailures"] = self.tile_failures.into();
         let mut play = json!({"seq":self.seq,"seconds":self.all.seconds.round(),"metres":self.metres.round(),
             "viewOverhead":self.views[0].seconds.round(),"viewFirst":self.views[1].seconds.round(),
@@ -321,6 +329,7 @@ impl Totals {
 }
 
 struct Session {
+    nonce: u64,
     id: String,
     totals: Totals,
     worker: Option<JoinHandle<()>>,
@@ -359,6 +368,7 @@ impl Statistics {
             // Ephemeral correlation, independent of all gameplay RNG streams.
             let nonce = std::collections::hash_map::RandomState::new().hash_one(0u64);
             self.session = Some(Box::new(Session {
+                nonce,
                 id: format!("{nonce:016x}"),
                 totals: Totals::default(),
                 worker: None,
@@ -409,6 +419,11 @@ impl Statistics {
             && let Some(s) = self.session.as_mut()
         {
             s.totals.spending(rows);
+        }
+    }
+    pub fn capped_windows(&mut self, n: u64) {
+        if let Some(s) = self.session.as_mut() {
+            s.totals.capped = s.totals.capped.saturating_add(n);
         }
     }
     pub fn tile_failure(&mut self) {

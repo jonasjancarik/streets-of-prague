@@ -1,5 +1,6 @@
 //! Inactive complete Rocketbox GPU resources; explicit view dispatch retains the
 //! simple overhead kit. No file IO, animation transitions or first-use resources.
+use crate::pipeline_builds::PipelineBuild as _;
 use crate::{Renderer, actors::Actor, diagnostics::DrawStats};
 use anyhow::{Result, ensure};
 #[cfg(not(target_arch="wasm32"))]
@@ -697,7 +698,7 @@ impl Renderer {
         let (pipelines, worker) = street_variants::prepare(self, |slot| {
             let phone = slot == 1;
             self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                .build_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(if phone {
                         "source FrontSide Lambert phone"
                     } else {

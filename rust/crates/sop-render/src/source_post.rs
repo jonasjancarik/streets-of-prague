@@ -5,6 +5,7 @@
 //! Pipelines are prepared once for the scene's sample count; bloom (and, when
 //! the ambient capability is prepared, GTAO) targets are owned by the scene
 //! target, so resize/recovery/capture re-prepare them atomically.
+use crate::pipeline_builds::PipelineBuild as _;
 mod frame;
 pub use frame::*;
 
@@ -216,7 +217,7 @@ fn fullscreen(
         bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {

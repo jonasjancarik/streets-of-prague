@@ -89,6 +89,11 @@ impl Metrics {
     pub(crate) fn block(&self,blocked:Blocked){let mut s=self.owner.state.lock().unwrap();s.invalidate(Instant::now());s.blocked=blocked;}
     // The profile can observe a real ACK that arrived during a deferred
     // redraw. Include its own capture index to distinguish repeated reads.
+    pub(crate) fn ack(&self, epoch:u64, frame:u64)->Option<f64> {
+        let s=self.owner.state.lock().unwrap();
+        if s.epoch!=epoch { return None; }
+        s.samples[..s.count].iter().find(|m|m.frame==frame).map(|m|m.queue_ms)
+    }
     pub(crate) fn latest_ack(&self) -> Option<(u64, f64)> {
         self.owner.state.lock().unwrap().latest.map(|m| (m.frame, m.queue_ms))
     }
@@ -141,6 +146,7 @@ impl Drop for Frame {
     }
 }
 impl Completion {
+    pub(crate) fn identity(&self)->(u64,u64){(self.epoch,self.sample.frame)}
     pub(crate) fn complete(mut self,now:Instant){
         let mut s=self.owner.state.lock().unwrap();self.done=true;s.pending-=1;
         if s.epoch!=self.epoch||s.blocked!=Blocked::Ready||now<s.hold_until{s.stale=s.stale.saturating_add(1);return;}

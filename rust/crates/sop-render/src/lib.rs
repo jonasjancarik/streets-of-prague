@@ -11,6 +11,8 @@ pub(crate) fn camera_layout_entries()->[wgpu::BindGroupLayoutEntry;1]{
                 count: None,
             }]
 }
+pub mod pipeline_builds;
+use crate::pipeline_builds::PipelineBuild as _;
 pub mod render_resolution;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod source_capture;
@@ -396,7 +398,7 @@ fn world_pipeline(
         label: Some("mesh.wgsl"),
         source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/mesh.wgsl").into()),
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    device.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if double_sided { "double-sided coloured mesh" } else { "coloured mesh" }), layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
@@ -994,7 +996,7 @@ impl Renderer {
                     include_str!("../../../shaders/actor.wgsl").into(),
                 ),
             },self.shadow_quality());
-        self.actor_pipeline = Some(self.device.create_render_pipeline(
+        self.actor_pipeline = Some(self.device.build_pipeline(
             &wgpu::RenderPipelineDescriptor {
                 label: Some("foreground"),
                 layout: Some(&pipeline_layout),
@@ -1077,7 +1079,7 @@ impl Renderer {
                 label: Some("HUD"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
             },self.shadow_quality());
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None})
+        self.device.build_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None})
     }
     pub fn pose(&mut self, index: usize, pose: &Pose) {
         if let Some(actor) = self.actors.get(index) {

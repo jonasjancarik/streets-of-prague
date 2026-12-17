@@ -1,5 +1,6 @@
 //! Standalone pre-Ready resource preparation; no family installation/coarse hiding.
 //! Identical GPU mip passes on Native and opt-in portable Source materials.
+use crate::pipeline_builds::PipelineBuild as _;
 use super::building_plaster_base::{
     BASE_BYTES, LEVELS, MIP_BYTES, SOURCE_VERSION, WIDTH,
 };
@@ -225,7 +226,7 @@ async fn prepare_ordered(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = device.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("source array-layer0 RGBA8 mip pipeline"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {

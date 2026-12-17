@@ -1,4 +1,5 @@
 //! Same raw linear-filter mip construction for authenticated RG/RGBA and opaque RGB8.
+use crate::pipeline_builds::PipelineBuild as _;
 #[cfg(all(test, windows))]
 #[path = "mip_tests.rs"]
 mod tests;
@@ -229,7 +230,7 @@ impl Program {
             label: Some("literal Three187 mip shader"),
             source: wgpu::ShaderSource::Wgsl(crate::building_plaster_mips::WGSL.into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.build_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Source raw mask linear-filter mip output"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {

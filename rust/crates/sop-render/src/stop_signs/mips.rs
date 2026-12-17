@@ -1,4 +1,5 @@
 //! Shared Source Canvas mip updater; fixed retained arrays for v2 residency.
+use crate::pipeline_builds::PipelineBuild as _;
 use crate::{Renderer, building_plaster_mips};
 use anyhow::{Result, ensure};
 use sop_world::models::stop_signs::{PreparedStopSigns, Texture, TextureRole};
@@ -31,7 +32,7 @@ impl Updater {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.build_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("source Canvas sRGB mip pass"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {

@@ -1,4 +1,5 @@
 //! Cold raw NoColorSpace signal optics. Existing literal Three array mip path.
+use crate::pipeline_builds::PipelineBuild as _;
 use super::*;
 use crate::building_plaster_mips as mip;
 use sop_world::models::signal_heads::Atlas;
@@ -23,7 +24,7 @@ pub fn prepare(r: &Renderer, s: &PreparedSignalHeads, e: &mut wgpu::CommandEncod
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = d.build_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("linear raw optics mip pass"),
         layout: Some(&pl),
         vertex: wgpu::VertexState {

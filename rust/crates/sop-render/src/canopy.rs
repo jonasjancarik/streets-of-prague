@@ -1,4 +1,5 @@
 //! One fixed foreground canopy, prepared even while hidden. No deployment assets.
+use crate::pipeline_builds::PipelineBuild as _;
 use crate::Renderer;
 use anyhow::{Result, ensure};
 use wgpu::util::DeviceExt;
@@ -121,7 +122,7 @@ impl Renderer {
                     include_str!("../../../shaders/canopy.wgsl").into(),
                 ),
             },self.shadow_quality());
-        let pipelines=[false,true].map(|cords|self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipelines=[false,true].map(|cords|self.device.build_pipeline(&wgpu::RenderPipelineDescriptor {
             label:Some(if cords {"source canopy unlit cords"}else{"source canopy double-sided wing"}),layout:Some(&pipeline_layout),
             vertex:wgpu::VertexState {module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),
                 buffers:&[Some(wgpu::VertexBufferLayout {array_stride:std::mem::size_of::<sop_world::Vertex>() as u64,

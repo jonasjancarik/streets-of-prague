@@ -6,6 +6,7 @@
 //! whichever pass presents the frame: a pipeline per target format
 //! (`portraits::pipeline_formats`), all made at preparation. Draw counters
 //! advance only once the frame holding the draw is submitted.
+use crate::pipeline_builds::PipelineBuild as _;
 use crate::portraits::{
     ATLAS, ATLAS_LEVELS, GPU_BYTES, HEAD, INSTANCE_BYTES, Instance, Kind, LARGE_HEIGHT,
     LARGE_WIDTH, Output, Quad, Rgba, SLOTS, Status, format_name, pack, pipeline_formats,
@@ -200,7 +201,7 @@ impl Gpu {
         let pipelines = pipeline_formats(format)
             .into_iter()
             .map(|format| {
-                let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let pipeline = device.build_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("Source picker portraits"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
