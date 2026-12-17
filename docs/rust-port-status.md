@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R935 Retain app taxi searches until the sampled street is known (17 Dec 2026)
+
+Initial and refill Traffic reject permanent holes in the required eight-metre footprint inside the original forty-attempt selection. The app taxi path now uses the same opaque spawn cursor and retains its exact graph sampler, camera, station and kerb during support waits. An unloaded street is no longer counted as clear. Published vehicles and their contact authority are unchanged. Strict native and wasm passed. Native and world tests typechecked, including the cold corner regression. Recheck offscreen orders, RNG prefixes, cancelled calls and streamed edges. The outstanding Radlická progress failure remains independent.
+
 ## R934 Show optional shooting controls in localized keyboard and gamepad help (17 Dec 2026)
 
 The on-foot F1 page reflects the actual developer switch, including the Source no-person-hit explanation, hold input and mouse or RB binding. Restoring controls from Services retains the selection. Vehicle help preserves its station command. Strict native passed, including type checking the bilingual page-return regression. Compact layouts and controller devices pending.

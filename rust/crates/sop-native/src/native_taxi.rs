@@ -9,7 +9,7 @@ use sop_core::{
         SearchLimits,
         taxi::{Pickup, Stop},
     },
-    traffic::{Agent, SpawnCandidate, SpawnKind, SpawnOutcome, SpawnSampler, taxi::Firm},
+    traffic::{Agent, SpawnCursor, SpawnKind, SpawnOutcome, SpawnProgress, SpawnSampler, taxi::Firm},
 };
 
 const PLACES: [(&str, f64, f64); 10] = [
@@ -154,6 +154,14 @@ enum Action {
     Leave(Notice),
     Go(usize),
 }
+struct CabSearch {
+    sampler: SpawnSampler,
+    cursor: SpawnCursor,
+    stop: Stop,
+    point: [f64;2],
+    centre: [f64;2],
+    radius: f64,
+}
 #[derive(Default)]
 pub(super) struct State {
     phase: Phase,
@@ -161,7 +169,7 @@ pub(super) struct State {
     pending: Option<Action>,
     // Preserve the actual sampled lane and station across a cold support wait.
     // No identity, constructor draw or physical body until the footprint is ready.
-    spawn: Option<(SpawnCandidate, Stop)>,
+    spawn: Option<Box<CabSearch>>,
     selected: usize,
     cursor_visible: bool,
     dest: Option<usize>,
@@ -316,10 +324,7 @@ impl State {
     ) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
         let agent = traffic.and_then(|t| self.agent(t));
         let landing = self.landing_needed.map(|p| (p, p));
-        let birth = self.spawn.as_ref().map(|(candidate, _)| {
-            let p = candidate.edge().path().at(candidate.station());
-            ([p.x, p.y], [p.x, p.y])
-        });
+        let birth = self.spawn.as_ref().map(|search| (search.point,search.point));
         landing
             .into_iter()
             .chain(birth)
@@ -496,19 +501,16 @@ impl App {
         );
         let w = &self.game.walker;
         let at = [w.x, w.y];
-        // A staged app cab already passed the spawn predicate and owns its
-        // exact candidate. Do not rebuild city reachability on every terrain
-        // wait. Revalidate against the current graph once admission is possible.
-        if let Some((candidate, _)) = &self.taxi.spawn {
-            let p = candidate.edge().path().at(candidate.station());
-            if !native_traffic::traffic_footprint_ready_at(&world, [p.x, p.y]) {
-                self.taxi.pending = Some(Action::Call(firm));
-                return Ok(());
-            }
+        // Hold the original lane, station and camera across a cold probe.
+        // An unavailable cell is not evidence that the street is clear.
+        if let Some(search)=&self.taxi.spawn
+            && native_traffic::birth_allowed(&world,search.point).is_none(){
+            self.taxi.pending=Some(Action::Call(firm));
+            return Ok(());
         }
         let staged = self.taxi.spawn.take();
         let Some(kerb) = (match &staged {
-            Some((_, stop)) => Some(stop.clone()),
+            Some(search) => Some(search.stop.clone()),
             None => stop(stream, at, false)?,
         }) else {
             self.taxi.close(Notice::NoStreet);
@@ -528,8 +530,8 @@ impl App {
         };
         let mut draw = || self.random.draw();
         if booking.is_none() && firm.app() {
-            let candidate = if let Some((candidate, _)) = staged {
-                Some(candidate)
+            let mut search = if let Some(search) = staged {
+                search
             } else {
                 let camera = self.camera.context("taxi camera")?;
                 let radius = self.overhead_zoom.offscreen_radius(
@@ -545,30 +547,39 @@ impl App {
                     edges(stream, at, 350.)?,
                     SpawnKind::Explicit("taxi".into()),
                 )?;
-                let mut allowed = |[x, y]: [f64; 2], edge: &DriveEdge, s: f64| {
-                    (x - centre[0]).hypot(y - centre[1]) > radius
-                        && (!world.ready(x, y) || world.grid_at(x, y) != 255)
-                        && (x - w.x).hypot(y - w.y) > 120.
-                        && pickup.accepts_spawn(edge, s)
-                };
-                t.prepare_candidate(g, &sampler, &mut draw, &mut allowed)?
+                let cursor=SpawnCursor::new(g,&sampler);
+                Box::new(CabSearch{sampler,cursor,stop:kerb,point:at,centre,radius})
             };
-            if let Some(candidate) = candidate {
-                let p = candidate.edge().path().at(candidate.station());
-                if !native_traffic::traffic_footprint_ready_at(&world, [p.x, p.y]) {
-                    self.taxi.spawn = Some((candidate, kerb));
-                    self.taxi.pending = Some(Action::Call(firm));
+            let centre=search.centre;
+            let radius=search.radius;
+            let mut allowed = |[x, y]: [f64; 2], edge: &DriveEdge, s: f64| {
+                if (x-centre[0]).hypot(y-centre[1])<=radius
+                    || (x-w.x).hypot(y-w.y)<=120. || !pickup.accepts_spawn(edge,s){
+                    return Ok(Some(false));
+                }
+                Ok(native_traffic::birth_allowed(&world,[x,y]))
+            };
+            let candidate=match t.advance_candidate(g,&search.sampler,&mut search.cursor,&mut draw,&mut allowed)?{
+                SpawnProgress::Waiting(point)=>{
+                    search.point=point;
+                    self.taxi.spawn=Some(search);
+                    self.taxi.pending=Some(Action::Call(firm));
                     return Ok(());
                 }
-                if let SpawnOutcome::Spawned(id) = t.admit(
+                SpawnProgress::Empty=>None,
+                SpawnProgress::Ready(candidate)=>Some(candidate),
+            };
+            drop(search);
+            if let Some(candidate)=candidate
+                && let SpawnOutcome::Spawned(id) = t.admit(
                     g,
                     candidate,
                     &mut |class| class == sop_core::vehicle::FourWheelClass::Taxi,
                     &mut draw,
-                )? {
-                    t.track_support_guarded(&world, &mut |a| a.vehicle().id() == id)?;
-                    booking = pickup.spawned(t, firm, id, at, height)?;
-                }
+                )?
+            {
+                t.track_support_guarded(&world, &mut |a| a.vehicle().id() == id)?;
+                booking = pickup.spawned(t, firm, id, at, height)?;
             }
         }
         let Some(booking) = booking else {

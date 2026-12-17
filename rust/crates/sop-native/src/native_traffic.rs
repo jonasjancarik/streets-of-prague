@@ -2188,11 +2188,7 @@ impl NativeTraffic {
                     } else {
                         40.
                     } || d >= LIFE_RADIUS {return Ok(Some(false));}
-                    if !world.ready(p[0],p[1]) {return Ok(None);}
-                    // This is a genuine Source avoid=false, within this same
-                    // forty-attempt cursor. It is not perpetual IO readiness.
-                    if world.grid_at(p[0],p[1])==255{return Ok(Some(false));}
-                    Ok(traffic_footprint_ready_at(world,p).then_some(true))
+                    Ok(birth_allowed(world,p))
                 };
                 let selection=batch.selection.as_mut().unwrap();
                 match self.traffic.advance_candidate(graph,&selection.sampler,&mut selection.cursor,random,&mut avoid)? {
@@ -2498,6 +2494,17 @@ pub(crate) fn traffic_chassis_ready(world: &impl Ground, car: &Car) -> bool {
     let Ok(bounds) = native_car::readiness_region(car, DT) else { return false };
     world.ready_region(bounds)
         || traffic_footprint_ready(world, car) && native_car::ready(car, world, DT)
+}
+
+/// Before construction only. A missing indexed tile retains the exact random
+/// probe. A wall or a permanent gap in required support rejects this attempt
+/// within the original Source 40 attempts, without creating an identity.
+pub(crate) fn birth_allowed(world:&impl Ground, [x,y]:[f64;2])->Option<bool>{
+    if world.ready(x,y) && world.grid_at(x,y)==255{return Some(false)}
+    if traffic_footprint_ready_at(world,[x,y]){return Some(true)}
+    let absent=[-8.,0.,8.].into_iter().any(|dx|[-8.,0.,8.].into_iter()
+        .any(|dy|world.outside_coverage(x+dx,y+dy)));
+    absent.then_some(false)
 }
 
 pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
@@ -2819,6 +2826,27 @@ mod presentation_tests {
         assert_eq!(frame.actor(),foot);
     }
 
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn constructor_never_holds_on_a_permanent_corner_or_accepts_a_cold_cell(){
+        struct Map{edge:bool,wall:bool}
+        impl Ground for Map{
+            fn outside_coverage(&self,x:f64,y:f64)->bool{self.edge&&x==8.&&y==8.}
+            fn ready(&self,x:f64,y:f64)->bool{x!=8.||y!=8.}
+            fn height(&self,_:f64,_:f64)->f64{0.}
+            fn solid(&self,_:f64,_:f64)->bool{self.wall}
+            fn grid_at(&self,x:f64,y:f64)->u8{assert!(self.ready(x,y));if self.wall{255}else{0}}
+        }
+        let mut map=Map{edge:false,wall:false};
+        assert_eq!(birth_allowed(&map,[0.;2]),None);
+        assert_eq!(birth_allowed(&map,[8.;2]),None);
+        map.edge=true;
+        assert_eq!(birth_allowed(&map,[0.;2]),Some(false));
+        assert_eq!(birth_allowed(&map,[8.;2]),Some(false));
+        assert_eq!(birth_allowed(&map,[1.;2]),Some(true));
+        map.wall=true;
+        assert_eq!(birth_allowed(&map,[1.;2]),Some(false));
+    }
     #[test]
     #[cfg(not(target_arch="wasm32"))]
     fn street_share_waits_before_life_and_stays_fixed_between_rounds() {
