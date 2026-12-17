@@ -247,7 +247,7 @@ fn typed_board_identity_keeps_actor_cooldowns_and_transactional_gates_separate()
     assert_eq!(c.state.recent.iter().flatten().count(),1);
     assert_eq!(c.state.boards.iter().flatten().count(),2);
     assert!(std::mem::size_of::<Control>()<=32*1024);
-    eprintln!("Board audio control={} candidate={} typed history={}",std::mem::size_of::<Control>(),std::mem::size_of::<State>(),std::mem::size_of::<[Option<BoardRecent>;16]>());
+    eprintln!("Board audio control={} candidate={} typed history={}",std::mem::size_of::<Control>(),std::mem::size_of::<State>(),std::mem::size_of_val(&c.state.boards));
 }
 #[test]
 fn explicit_native_bounds_and_transactional_errors_distinct_from_source_suppression() {

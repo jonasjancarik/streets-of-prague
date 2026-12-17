@@ -497,7 +497,7 @@ impl Scene {
         let bins=self.poses.len();let boards=self.props.iter().filter_map(boards::of).count();
         let benches=self.props.iter().filter_map(benches::of).count();let poles=self.props.iter().filter_map(wire_poles::of).count();
         let lamps=self.props.iter().filter_map(lamp_posts::of).count();let signs=self.props.iter().filter_map(sign_posts::of).count();
-        le!("props.bins",bins,32);le!("props.boards",boards,16);le!("props.benches",benches,self.bench_capacity());
+        le!("props.bins",bins,32);le!("props.boards",boards,super::boards::CAPACITY);le!("props.benches",benches,self.bench_capacity());
         le!("props.wire_poles",poles,32);le!("props.lamp_posts",lamps,32);le!("props.sign_posts",signs,sign_posts::CAPACITY);
         le!("props.base_pool",self.base_prop_count(),BASE_PROP_CAPACITY);le!("props.total",s.props,NATIVE_R2_PROP_CAPACITY);
         eq!("props.authenticated_rosters",s.props,bins+boards+benches+poles+lamps+signs);
@@ -1561,7 +1561,9 @@ mod tests {
         let aggregate=records+139*105+size_of::<Scene>().max(64*1024)+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(Limits::default());
         eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::R2_OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::HOST_CAR_PAIRS);
         assert!(aggregate<=super::super::R2_OWNER_RECORD_BYTES);
-        assert!(size_of::<Inputs>()<=64);
+        // The driver supplies eight f64 tuning controls alongside the boxed snapshot bank.
+        assert_eq!(size_of::<sop_core::vehicle::DriverTune>(), 8 * size_of::<f64>());
+        assert!(size_of::<Inputs>() <= 64 + size_of::<sop_core::vehicle::DriverTune>());
         const {
             assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 64 * 1024 * 1024);
         }

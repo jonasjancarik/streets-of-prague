@@ -33,7 +33,9 @@ const fn historical_metadata_bytes(walls:usize)->usize{ 2 * walls * std::mem::si
         + walls * std::mem::size_of::<Key>())
     + sop_world::streaming::NATIVE_CPU_WORLDS * std::mem::size_of::<Weak<Vec<Key>>>()
     + 1024 // bounded Source/kept/planned Arc and borrowed draw-list envelopes
-    + boards::CAPACITY*std::mem::size_of::<boards::Kept>()
+    + boards::CAPACITY*(std::mem::size_of::<boards::Kept>()
+        + 2*std::mem::size_of::<sop_render::frontage_boards::Draw<'static>>()
+        + 16*std::mem::size_of::<Arc<building_close::Board>>())
     + sop_render::frontage_boards::METADATA_BYTES // retained/prepared actor-buffer metadata
     + 128 * 1024
     + building_close::captions::BOROUGH_BYTES
@@ -519,7 +521,7 @@ impl State {
             self.last_eye = None;
             self.epoch = epoch;
         }
-        self.update_boards(epoch,physics,renderer)?;
+        self.update_boards(epoch,physics,renderer,cache)?;
         let changed = self.rows.iter().any(|r| !r.current(cache));
         let moved = self
             .last_eye
@@ -864,7 +866,11 @@ impl State {
             }}
             if board_additions.len()!=board_sources.iter().filter(|b|!self.boards.iter().any(|o|boards::same(&o.source,b))).count(){continue;}
             let board_draws=board_sources.iter().map(|b|{let kept=self.boards.iter().chain(&board_additions).find(|o|boards::same(&o.source,b)).unwrap();sop_render::frontage_boards::Draw{source:&kept.source,chunks:&kept.chunks}}).collect::<Vec<_>>();
-            let board_gpu=renderer.prepare_frontage_boards(&board_draws)?;
+            let sop_render::frontage_boards::Admission::Ready(board_gpu) =
+                renderer.prepare_frontage_boards(cache, &board_draws)? else {
+                self.backpressure = Some("shared board replacement budget");
+                continue;
+            };
             let prepared = match renderer.prepare_close_page(
                 ticket,
                 &source,
@@ -968,7 +974,11 @@ impl State {
         let retained=self.boards.iter().filter(|b|planned_boards.iter().any(|o|boards::same(o,&b.source))).map(|b|b.source.clone()).collect::<Vec<_>>();
         if retained.len()!=self.boards.len(){
             let draws=self.boards.iter().filter(|b|retained.iter().any(|o|boards::same(o,&b.source))).map(|b|sop_render::frontage_boards::Draw{source:&b.source,chunks:&b.chunks}).collect::<Vec<_>>();
-            let gpu=renderer.prepare_frontage_boards(&draws)?;
+            let sop_render::frontage_boards::Admission::Ready(gpu) =
+                renderer.prepare_frontage_boards(cache, &draws)? else {
+                self.backpressure = Some("shared board withdrawal budget");
+                return Ok(());
+            };
             if physics.retain_boards(epoch,&retained,walker)?{if let Some(gpu)=gpu{renderer.publish_frontage_boards(gpu);}self.boards.retain(|b|retained.iter().any(|o|boards::same(o,&b.source)));}
         }
         let now = Instant::now();

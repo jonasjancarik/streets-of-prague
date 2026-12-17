@@ -7,16 +7,15 @@ use anyhow::{Result, ensure};
 pub(super) const SCENE_RESERVATION:usize=96*1024*1024;
 // R156's actual seventh-owner+eighth-candidate shape overlap is135,732,092B.
 // Native Cache49 prepays the combined Scene and host, including the full
-// 160-prop furniture bank. The engine's own 19 MiB cap stays in force.
-// shared/browser125+19 and all explicit low-budget Scene constructors stay fixed.
-pub(super) const NATIVE_R2_RECORD_BYTES:usize=20*1024*1024;
+// 160-prop furniture bank and expanded contact records (21 MiB engine limit).
+pub(super) const NATIVE_R2_RECORD_BYTES:usize=22*1024*1024;
 pub(super) const R2_SCENE_RESERVATION:usize=192*1024*1024+NATIVE_R2_RECORD_BYTES;
 /// Same finite Native render/CPU page-owner capacity; no additional byte credit.
 pub(super) const SOURCE_CHUNKS:usize=49;
 #[cfg(feature="rapier-physics")]
 const _:()=assert!(SOURCE_CHUNKS==crate::native_physics::NATIVE_R2_SOURCE_CHUNKS);
 #[cfg(feature="rapier-physics")]
-pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_20_adaptive_v1_tiles49";
+pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_22_adaptive_v1_tiles49";
 pub(super) fn scene_reservation(r2:bool)->usize{if r2{R2_SCENE_RESERVATION}else{SCENE_RESERVATION}}
 /// Same validated cold constructor choice as the Native Cache49 Scene.
 pub(crate) fn source_work_for_mode(requested:bool,r2:bool)->sop_world::ground_work::Profile{

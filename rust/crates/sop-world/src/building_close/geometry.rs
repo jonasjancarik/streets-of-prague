@@ -841,7 +841,7 @@ impl Prepared {
                 ordinals.push(f.ordinal);
             }
         }
-        ensure!(ordinals.len() <= 16, "complete Source board count");
+        ensure!(ordinals.len() <= super::MAX_FRONTAGE_BOARDS, "complete Source board count");
         for ordinal in ordinals {
             let mut vertices = Vec::new();
             let mut draw = Vec::new();

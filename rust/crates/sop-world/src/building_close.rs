@@ -13,6 +13,9 @@ pub const MAX_SOURCE_WALLS:usize=54;
 /// per full-detail wall on average plus the former bank for held support.
 /// Every actual collider and retained draw still needs its own credit.
 pub const MAX_DOORSTEP_FLIGHTS: usize = 4 * MAX_SOURCE_WALLS + 16;
+/// Budget for close shop signs and retained, detached boards together.
+/// Admission is still limited by the actual shared physical prop pool.
+pub const MAX_FRONTAGE_BOARDS: usize = 64;
 mod cell;
 mod complete;
 mod flight;

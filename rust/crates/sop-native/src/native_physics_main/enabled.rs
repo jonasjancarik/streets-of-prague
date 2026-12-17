@@ -744,7 +744,7 @@ impl State {
         if !self.requested{return Ok(boards.is_empty());}
         if self.scene.is_none(){self.step_wait=Some("scene_preparing");return Ok(false);}
         if !self.scene.as_deref().unwrap().actor_bank_ready(){self.step_wait=Some("sealed_contacts_pending");return Ok(false);}
-        ensure!(epoch==self.epoch&&flights.len()<=STEP_FLIGHTS&&boards.len()<=16,"complete close Scene epoch/sidecar capacity");
+        ensure!(epoch==self.epoch&&flights.len()<=STEP_FLIGHTS&&boards.len()<=sop_world::building_close::MAX_FRONTAGE_BOARDS,"complete close Scene epoch/sidecar capacity");
         let map=self.map.as_ref().context("doorstep actual map absent")?;
         let mut wanted=[None;STEP_SOURCES];let mut n=0;
         for(i,f)in flights.iter().enumerate(){
@@ -812,7 +812,7 @@ impl State {
     }
     pub fn plan_board_sources(&mut self,epoch:u64,boards:&[Arc<sop_world::building_close::Board>])->Result<()>{
         if !self.requested||self.scene.is_none(){return Ok(());}
-        ensure!(epoch==self.epoch&&boards.len()<=16,"board Source plan epoch/capacity");
+        ensure!(epoch==self.epoch&&boards.len()<=sop_world::building_close::MAX_FRONTAGE_BOARDS,"board Source plan epoch/capacity");
         let map=self.map.as_ref().context("board Source map absent")?;let mut wanted=self.step_required;
         for b in boards {ensure!(b.owns_map(map)&&b.key().ticket.generation>0,"board Source plan owner");if self.scene.as_deref().unwrap().retains_board(b){continue;}
             let c=b.centre();let radius=glam::DVec3::from_array(b.half()).length()+1.;
@@ -849,7 +849,7 @@ impl State {
         let work=crate::native_physics::benches::Work::prepare(cache,scope,scratch).map_err(|e|anyhow::anyhow!("bench same-cache work: {e:?}"))?;
         let p=match s.prepare_benches(epoch,sources,wanted,model,work){Ok(p)=>p,Err(crate::native_physics::Error::Funding)=>return Ok(false),Err(e)=>anyhow::bail!("complete bench transaction refused: {e:?}")};p.publish();publish();Ok(true)
     }
-    pub fn board_capacity(&self)->usize {if !self.requested{0}else{self.scene.as_deref().map_or(0,|s|s.remaining_board_capacity()).min(16)}}
+    pub fn board_capacity(&self)->usize {if !self.requested{0}else{self.scene.as_deref().map_or(0,|s|s.remaining_board_capacity()).min(sop_world::building_close::MAX_FRONTAGE_BOARDS)}}
     pub fn can_retire_board(&self,epoch:u64,board:&sop_world::building_close::Board,walker:Option<[f64;2]>)->Result<bool>{
         let Some(scene)=&self.scene else{return Ok(true);};scene.can_retire_board(epoch,board,walker).map_err(|e|anyhow::anyhow!("actual board support: {e:?}"))
     }

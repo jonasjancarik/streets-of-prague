@@ -1,6 +1,6 @@
 //! Linear browser save candidate; the old public scene remains the sole scene.
 //! CPU-only constructors/support jobs finish before new Scene allocation, so
-//! its144MiB rigid owner never overlaps another368MiB ground-worker demand.
+//! its 146 MiB rigid owner never overlaps another 368 MiB ground-worker demand.
 use super::*;
 use std::mem::size_of;
 pub(crate) struct Request{pub raw:String,pub loan:TemporaryCpu}

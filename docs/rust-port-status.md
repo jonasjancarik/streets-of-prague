@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R985-R987 Fund R2 contacts and admit frontage boards through physical and GPU retirement (17 Dec 2026)
+
+R985 supports up to 64 authored boards within the same 160 native props across wall admission, standing posts, crash cooldowns and Rapier. R986 prepays replacement CPU and GPU board banks and retains old credits until submitted draws retire. R987 corrected a real reservation failure after contact growth. Shared engine records measure 19,944,145 bytes and native 20,261,585 on x64. Reserve 21 MiB engine and 22 MiB native aggregate, 146 and 214 MiB total respectively. R1 and shape budgets unchanged. Historical receipt ceilings remain distinct. Recheck full native and shared memory, mixed furniture contacts, cold recovery and device replacement. Strict native and Wasm checks, native/world/physics/render test compilation, two focused CPU accounting tests and profile validator passed. No gameplay qualification.
+
 ## R984 Keep authored entrance stairs with the full close wall selection (17 Dec 2026)
 
 Replace the shared 16-flight bottleneck with a bounded 232-flight pool across the 54-wall interest plus retained support. This sizing allows four entrances per wall on average and a 16-flight margin without imposing a per-wall quota. Allocate Scene slots on the heap before changing colliders, account for candidate and installed records, price host draw and tile sets and use all 49 physical source slots. Existing shape, mesh, physics and cache gates remain. Strict Windows and Wasm checks and native/world/render/physics test compilation passed with existing harness warnings. Recheck owner credit and dense support transfer.

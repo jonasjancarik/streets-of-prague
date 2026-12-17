@@ -56,10 +56,9 @@ use std::sync::Arc;
 pub const DT: f64 = backend::DT;
 /// Borrowed existing Cache/baseline owner for an actual private shape phase.
 pub type ShapeFunding<'a>=Option<(&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,&'a sop_world::streaming::TemporaryCpu)>;
-/// Shared/browser R2 keeps its125MiB shapes+19MiB records partition.
-/// A Native full-city host explicitly prepays its separate192+19MiB profile.
+// R2 reserves expanded solver contacts separately from shape storage.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
-pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
+pub const R2_OWNER_RECORD_BYTES:usize=21*1024*1024;
 pub const R2_SHAPE_BYTES:usize=125*1024*1024;
 pub const NATIVE_R2_SHAPE_BYTES:usize=192*1024*1024;
 /// Exact supplementary Native ownership may repartition the existing single
@@ -853,7 +852,7 @@ impl Scene {
     fn base_prop_count(&self) -> usize {
         self.props.iter().filter(|p| match p.source {
             PropSource::Pole(..) | PropSource::Lamp(..) | PropSource::Sign(..) => false,
-            PropSource::Bench(..) => self.limits.props <= BASE_PROP_CAPACITY,
+            PropSource::Bench(..) | PropSource::Board(..) => self.limits.props <= BASE_PROP_CAPACITY,
             _ => true,
         }).count()
     }

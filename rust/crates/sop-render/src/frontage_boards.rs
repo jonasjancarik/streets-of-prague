@@ -5,11 +5,12 @@ use anyhow::{Context as _, Result, ensure};
 use sop_world::{
     building_close::Board,
     facade_route::{FacadeChunk, FacadeFamily},
+    streaming::{Cache, TemporaryCpu, TemporaryGpu},
 };
 use std::sync::{Arc, Weak};
-pub const CAPACITY: usize = 16;
+pub const CAPACITY: usize = sop_world::building_close::MAX_FRONTAGE_BOARDS;
 pub const PARTS: usize = 2 * CAPACITY;
-/// Fixed family bound, analogous to bin actors; not an extra tile-cache lease.
+/// Per-family guard in addition to the actual shared-cache charge.
 pub const OWNED_GPU_BYTES: usize = CAPACITY * sop_world::building_close::BOARD_VERTICES * 84;
 pub struct Draw<'a> {
     pub source: &'a Arc<Board>,
@@ -19,13 +20,35 @@ pub(crate) struct Part {
     pub chunk: GpuStoneChunk,
     source: Weak<Board>,
 }
+/// A bank may outlive its source tile and even the cache that admitted
+/// it. Its replacement must fit alongside any draws awaiting the queue.
+struct Credit {
+    _gpu: TemporaryGpu,
+    _callback: TemporaryCpu,
+}
+impl Credit {
+    fn reserve<T>(cache: &Cache<T>, bytes: usize) -> Option<Self> {
+        let callback =
+            std::mem::size_of::<Self>() + 6 * std::mem::size_of::<Box<dyn FnOnce() + Send>>();
+        Some(Self {
+            _gpu: cache.reserve_temporary_gpu(bytes)?,
+            _callback: cache.reserve_temporary_cpu(callback)?,
+        })
+    }
+}
+pub enum Admission {
+    Ready(Option<Prepared>),
+    Wait,
+}
 pub(crate) struct Bank {
+    credit: Credit,
     pub parts: Vec<Part>,
     owner: RendererOwner,
 }
 pub const METADATA_BYTES: usize =
     2 * (std::mem::size_of::<Bank>() + PARTS * std::mem::size_of::<Part>());
 pub struct Prepared {
+    credit: Option<Credit>,
     parts: Vec<Part>,
     owner: RendererOwner,
 }
@@ -35,7 +58,9 @@ impl Prepared {
             self.owner.current(renderer),
             "exclusive prepared board owner"
         );
-        renderer.frontage_boards = Some(Bank {
+        renderer.clear_frontage_boards();
+        renderer.frontage_boards = self.credit.map(|credit| Bank {
+            credit,
             parts: self.parts,
             owner: self.owner,
         });
@@ -43,7 +68,12 @@ impl Prepared {
 }
 impl Renderer {
     pub fn clear_frontage_boards(&mut self) {
-        self.frontage_boards = None;
+        if let Some(bank) = self.frontage_boards.take() {
+            let credit = bank.credit;
+            drop(bank.parts);
+            self.queue.submit([]);
+            self.queue.on_submitted_work_done(move || drop(credit));
+        }
     }
     pub fn frontage_board_buffer_bytes(&self) -> usize {
         self.frontage_boards
@@ -73,9 +103,13 @@ impl Renderer {
                     == d.chunks.len()
             })
     }
-    pub fn prepare_frontage_boards(&mut self, draws: &[Draw<'_>]) -> Result<Option<Prepared>> {
+    pub fn prepare_frontage_boards<T>(
+        &mut self,
+        cache: &Cache<T>,
+        draws: &[Draw<'_>],
+    ) -> Result<Admission> {
         if self.frontage_boards_match(draws) {
-            return Ok(None);
+            return Ok(Admission::Ready(None));
         }
         ensure!(
             draws.len() <= CAPACITY && draws.iter().map(|d| d.chunks.len()).sum::<usize>() <= PARTS,
@@ -117,6 +151,15 @@ impl Renderer {
             );
         }
         self.poll_device_loss()?;
+        let credit = if bytes == 0 {
+            ensure!(draws.is_empty(), "empty board geometry");
+            None
+        } else {
+            let Some(claim) = Credit::reserve(cache, bytes) else {
+                return Ok(Admission::Wait);
+            };
+            Some(claim)
+        };
         let mut parts = Vec::new();
         parts.try_reserve_exact(draws.iter().map(|d| d.chunks.len()).sum())?;
         for d in draws {
@@ -138,10 +181,15 @@ impl Renderer {
             }
         }
         self.poll_device_loss()?;
-        Ok(Some(Prepared {
+        ensure!(
+            parts.iter().map(|p| p.chunk.bytes()).sum::<u64>() == bytes as u64,
+            "board GPU buffer reservation differs from upload"
+        );
+        Ok(Admission::Ready(Some(Prepared {
+            credit,
             parts,
             owner: self.owner_stamp(),
-        }))
+        })))
     }
     pub fn publish_frontage_boards(&mut self, prepared: Prepared) {
         prepared.publish(self);
@@ -195,4 +243,32 @@ impl Renderer {
         }
         Ok(uploaded)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn board_credit_prices_old_candidate_and_callback_and_rolls_back_refusal() {
+    use sop_world::streaming::Budget;
+    let cache = |cpu_bytes| {
+        Cache::<()>::new(Budget {
+            tiles: 1,
+            jobs: 1,
+            cpu_bytes,
+            gpu_bytes: 128,
+        })
+        .unwrap()
+    };
+    let starved = cache(1);
+    assert!(Credit::reserve(&starved, 64).is_none());
+    assert_eq!(starved.counts().external_gpu_bytes, 0);
+    let funded = cache(4096);
+    let old = Credit::reserve(&funded, 64).unwrap();
+    let candidate = Credit::reserve(&funded, 64).unwrap();
+    assert!(Credit::reserve(&funded, 1).is_none());
+    assert_eq!(funded.counts().external_gpu_bytes, 128);
+    drop(old);
+    assert_eq!(funded.counts().external_gpu_bytes, 64);
+    drop(candidate);
+    assert_eq!(funded.counts().cpu_bytes, 0);
+    assert_eq!(funded.counts().external_gpu_bytes, 0);
 }

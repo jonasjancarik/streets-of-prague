@@ -140,38 +140,21 @@ fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
     assert!(shared<R2_OWNER_RECORD_BYTES&&native<R2_OWNER_RECORD_BYTES);
     #[cfg(target_pointer_width="64")]
     {
-        // 257 u16 car chain heads consume 512 extra bytes after alignment.
-        // The prepaid rider Vec retains the same payload. R2's inline
-        // header additionally owns the used length and physical capacity.
-        let header = 2 * std::mem::size_of::<usize>();
-        assert_eq!(header, 16);
-        // 32 additional event slots and 32 native query plus pin entries.
-        let events = 32 * 104;
-        let native_extra = events + 32 * 112;
-        // Post-R479 measured R2 layouts. Keep the prior ledger and 19 MiB cap.
-        let crowd_revisions=22_576-384;
-        let foot_sweep=5_120;
-        let loose_cues=11_520;
-        let inline_and_contact_growth=8_712;
+        assert_eq!(size_of::<Option<super::super::actors::Contact>>(), 200);
         // R639 added a world-space fixing bound to each dynamic pair row.
         let fixing_bounds = (super::super::actors::CAPACITY + 2)
             * size_of::<super::super::backend::FixingBounds>();
         assert_eq!(fixing_bounds, 35_968);
-        let added=crowd_revisions+foot_sweep+loose_cues+inline_and_contact_growth+fixing_bounds;
-        // Exact boxed drains replace the growing wall/intrinsic vectors.
-        // On 64-bit, shared saves 350144 bytes. Every additional paid prop
-        // has live + drained space for three chassis/landing and two NPC rows.
-        let exact_drains = 350_144;
-        let per_prop = 2 * (3 * size_of::<Option<super::super::prop_impacts::Receipt>>()
-            + 2 * size_of::<Option<super::super::npc_prop_impacts::Event>>());
-        assert_eq!(per_prop, 2144);
-        let native_rows = (NATIVE_R2_PROP_CAPACITY - super::super::BASE_PROP_CAPACITY) * per_prop;
-        assert_eq!(shared, 19_216_401 + roster::SCRATCH + header + events + added - exact_drains);
-        assert_eq!(native, 19_227_153 + roster::SCRATCH + header + native_extra + added - exact_drains + native_rows);
-        // Keep the entire previously measured auxiliary owner allocation.
-        let aggregate = 19_738_124 - 19_231_625 + native;
-        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH + header + native_extra + added - exact_drains + native_rows);
-        assert!(aggregate < R2_OWNER_RECORD_BYTES);
+        // Exact full charge per additional native prop, including chassis,
+        // NPC, loose landing, person query and collider handle storage.
+        let per_prop = |n| super::super::prop_impacts::records_bytes(n)
+            + super::super::npc_prop_impacts::drained_capacity_bytes(n)
+            + super::super::person_queries::Queries::capacity_bytes(n)
+            + n * 4 * size_of::<rapier3d_f64::prelude::ColliderHandle>();
+        let delta = per_prop(NATIVE_R2_PROP_CAPACITY) - per_prop(super::super::BASE_PROP_CAPACITY);
+        assert_eq!(delta, 317_440);
+        assert_eq!(shared, 19_944_145);
+        assert_eq!(native, shared + delta);
     }
     let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();
     let blocker=cache.reserve_temporary_cpu(1).unwrap();assert!(cache.reserve_temporary_cpu(CONTACT_MEMBERSHIP_SCRATCH_BYTES).is_none());drop(blocker);

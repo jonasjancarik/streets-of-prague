@@ -159,7 +159,7 @@ pub(super) struct Recent {
 #[derive(Clone, Copy)]
 pub(super) struct State {
     pub(super) recent: [Option<Recent>; 512],
-    pub(super) boards:[Option<BoardRecent>;16],
+    pub(super) boards:[Option<BoardRecent>;sop_world::building_close::MAX_FRONTAGE_BOARDS],
     pub(super) ends: [Option<f64>; 16],
     last_time: f64,
 }
@@ -167,7 +167,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             recent: [None; 512],
-            boards:[None;16],
+            boards:[None;sop_world::building_close::MAX_FRONTAGE_BOARDS],
             ends: [None; 16],
             last_time: 0.0,
         }

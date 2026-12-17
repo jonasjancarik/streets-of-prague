@@ -121,7 +121,7 @@ fn actual_coarse_vit_home_bootstraps_required_capture_without_solving() {
 #[test]
 fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
-    assert_eq!((record_budget(true),shape_budget(true)),(20*1024*1024,192*1024*1024));
+    assert_eq!((record_budget(true),shape_budget(true)),(22*1024*1024,192*1024*1024));
     assert_eq!(crate::native_physics::R2_SHAPE_BYTES,125*1024*1024,"shared/browser partition is unchanged");
     assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),super::super::R2_SCENE_RESERVATION);
     assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 export const adaptiveProfile='native_full_city_192_19_adaptive_v1_tiles49';
 export const furnitureProfile='native_full_city_192_20_adaptive_v1_tiles49';
-export const isAdaptive=p=>p===adaptiveProfile||p===furnitureProfile;
+export const contactProfile='native_full_city_192_22_adaptive_v1_tiles49';
+export const hasFurniture=p=>p===furnitureProfile||p===contactProfile;
+export const isAdaptive=p=>p===adaptiveProfile||hasFurniture(p);
 export const cache49Profile=p=>isAdaptive(p)||p==='native_full_city_192_19_cache2048_tiles49';
 
 // Recompute from the adapter snapshot. Never trust a larger declared ceiling
@@ -50,11 +52,16 @@ export function scenePropCounts(p,{partial=false}={}){
   // rigid furniture. Historical receipts keep their original joint bound.
   const elastic=p.scene.furniture_pool!==undefined;
   if(elastic)assert.equal(p.scene.furniture_pool,limit,'unfunded furniture capacity');
-  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',limit===160?64:32),boards=count('boards',16,32),benches=count('benches',elastic?limit:32);
+  const expanded=p.memory_profile===contactProfile;
+  if(expanded)assert(elastic&&limit===160,'expanded boards require paid native prop bank');
+  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',limit===160?64:32),boards=count('boards',expanded?64:16,expanded?limit:32),benches=count('benches',elastic?limit:32);
   // Compact transport omits rosters; absence is unknown, never an empty family.
   const posts=[poles,lamps,signs].every(n=>n!==null)?poles+lamps+signs:null,base=posts===null?null:p.scene.props-posts;
   if(base!==null)assert(base>=0&&base<=(elastic?limit:32),'joint physical prop bank exceeded');
-  if(elastic&&base!==null&&benches!==null)assert(base>=benches&&base-benches<=32,'bin/board bank exceeded');
+  if(elastic&&base!==null&&benches!==null){
+    const fixed=benches+(expanded?(boards??0):0);
+    assert(base>=fixed&&base-fixed<=32+(expanded&&boards===null?64:0),'bin/board bank exceeded');
+  }
   if(p.poses!==undefined)assert(Array.isArray(p.poses)&&p.poses.length<=32,'actual bin subset exceeded');
   const complete=posts!==null&&boards!==null&&benches!==null&&Array.isArray(p.poses);
   if(!partial&&p.r2?.active&&(p.poses!==undefined||[poles,lamps,signs,boards,benches].some(n=>n!==null)))assert(complete,'full Scene prop ownership rosters absent');
@@ -65,14 +72,16 @@ export function scenePropCounts(p,{partial=false}={}){
 export function checkLocalR2(s,{ready=false}={}){
   const p=s.physics;assert(p?.compiled&&p.requested&&p.r2_requested,'actual R2 backend required');
   assert(!p.error&&!p.scene?.fault&&!p.io?.upgrade?.error,'actual R2 fault');
-  const records=p.memory_profile===furnitureProfile?20:19;
+  const contacts=p.memory_profile===contactProfile;
+  const records=contacts?22:p.memory_profile===furnitureProfile?20:19;
   const full=p.owner_record_reservation_bytes===records*1024*1024,recordLimit=(full?records:2)*1024*1024;
-  const engineLimit=(full?19:2)*1024*1024;
+  const engineLimit=(full?(contacts?21:19):2)*1024*1024;
   const cache49=cache49Profile(p.memory_profile);
   const native=cache49||p.memory_profile==='native_full_city_192_19_cache2048';
   const supplementary=p.supplementary_shape_credit_bytes??0;assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual Native supplementary shape credit');
-  if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.static_collider_limit,p.memory_profile===furnitureProfile?457:128);
-    if(p.memory_profile===furnitureProfile){
+  if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.static_collider_limit,hasFurniture(p.memory_profile)?457:128);
+    if(hasFurniture(p.memory_profile)){
+      assert(Number.isSafeInteger(p.scene.owned_bytes)&&p.scene.owned_bytes>=0&&p.scene.owned_bytes<=engineLimit,'engine record ceiling');
       const live=p.scene.static_colliders;
       assert(Number.isSafeInteger(live)&&live>=0&&live<=p.scene.static_collider_limit,'live static Scene colliders');
       assert.equal(p.scene.static_collider_limit+3476+160+3,4096,'prepaid Rapier collider arena');

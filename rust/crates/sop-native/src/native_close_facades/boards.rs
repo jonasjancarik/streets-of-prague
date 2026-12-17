@@ -2,7 +2,7 @@
 use super::*;
 use glam::{DMat4, DVec3};
 use sop_world::{building_close::Board, facade_route::FacadeFamily};
-pub(super) const CAPACITY: usize = 16;
+pub(super) const CAPACITY: usize = sop_world::building_close::MAX_FRONTAGE_BOARDS;
 pub(super) struct Kept {
     pub source: Arc<Board>,
     pub chunks: Vec<FacadeChunk>,
@@ -136,6 +136,7 @@ impl State {
         epoch: u64,
         physics: &native_physics_main::State,
         renderer: &mut Renderer,
+        cache: &Cache<PreparedTile>,
     ) -> Result<()> {
         if self.epoch != epoch {
             return Ok(());
@@ -165,8 +166,11 @@ impl State {
             })
             .collect::<Vec<_>>();
         // Recovery of an already admitted bank changes only GPU resources.
-        if let Some(prepared) = renderer.prepare_frontage_boards(&draws)? {
-            renderer.publish_frontage_boards(prepared);
+        use sop_render::frontage_boards::Admission;
+        match renderer.prepare_frontage_boards(cache, &draws)? {
+            Admission::Ready(Some(prepared)) => renderer.publish_frontage_boards(prepared),
+            Admission::Ready(None) => {}
+            Admission::Wait => self.backpressure = Some("shared board recovery budget"),
         }
         Ok(())
     }

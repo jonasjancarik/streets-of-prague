@@ -86,7 +86,7 @@ pub(crate) struct State {
     pub last_driver: Option<sop_core::city_identity::CityActorId>,
 }
 // This actual fixed physics-consumer record allowance is separately paid in
-// the existing19MiB R2 category; all growable logical jobs remain Graph-owned.
+// the R2 host record reservation; all growable logical jobs remain Graph-owned.
 pub(crate) const REFUSE_WRAPPER_ACTUAL:usize = {
     let bytes = std::mem::size_of::<State>()
         + std::mem::size_of::<native_refuse::State>()

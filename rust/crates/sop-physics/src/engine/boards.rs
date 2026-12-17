@@ -1,8 +1,8 @@
-//! Typed authored pavement boards in the same32-prop Rapier arena.
+//! Typed authored pavement boards in the shared Rapier prop arena.
 use super::*;
 use sop_world::building_close::Board;
 use std::sync::Weak;
-pub const CAPACITY: usize = 16;
+pub const CAPACITY: usize = sop_world::building_close::MAX_FRONTAGE_BOARDS;
 pub const MASS: f64 = 8.;
 pub const TOUGH: f64 = 1.2;
 pub const GIVE: f64 = 0.02;
@@ -129,14 +129,19 @@ impl Scene {
         !self.fault && self.r2.as_ref().is_none_or(|r| !r.pending)
     }
     /// Two sealed receipt tables, cold plan and the conservative typed-Prop
-    /// layout delta fit inside the existing2MiB aggregate owner allowance.
+    /// layout delta are included in the aggregate Scene record check.
     pub fn board_record_capacity_bytes() -> usize {
         2 * std::mem::size_of::<Batch>() + std::mem::size_of::<Prepared>() + 32 * 16
     }
     pub fn board_status(&self) -> serde_json::Value {
-        serde_json::json!({"capacity":CAPACITY,"same_prop_pool":32,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
+        serde_json::json!({"capacity":CAPACITY,"same_prop_pool":self.limits.props,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
-    pub fn remaining_board_capacity(&self)->usize{CAPACITY.min(self.base_prop_capacity()-(self.base_prop_count()-self.board_count())).min(self.limits.props-self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count())}
+    pub fn remaining_board_capacity(&self) -> usize {
+        // Like benches, boards can reuse their own slots plus free capacity.
+        // Count every other incumbent, including detached dynamic props.
+        let other = self.props.len() - self.board_count();
+        CAPACITY.min(self.limits.props - other)
+    }
     pub fn board_count(&self) -> usize {
         self.props.iter().filter(|p|matches!(p.source,PropSource::Board(_))).count()
     }
