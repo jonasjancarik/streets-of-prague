@@ -6,7 +6,7 @@ impl App {
   #[cfg(feature="rapier-physics")]
   if self.r2_prefix.is_some(){return true}
   if self.city_continuation.is_some()||self.game.paused||self.game.boarding.active(){return true}
-  self.ticket_notice.switch_beacon(&mut self.game.car.beacon,self.pause_menu.status().language);true
+  self.switch_vehicle_beacon();true
  }
  pub(crate) fn prepare_police_take(&mut self)->Result<bool>{
   let Some(pending)=self.police.pending_take.as_ref()else{return Ok(true)};let q=&pending.choice;

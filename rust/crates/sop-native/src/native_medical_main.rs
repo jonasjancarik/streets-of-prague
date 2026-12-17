@@ -261,7 +261,7 @@ impl App {
         if self.medical.pending() || self.game.paused || self.game.boarding.active() {
             return true;
         }
-        self.ticket_notice.switch_beacon(&mut self.game.car.beacon,self.pause_menu.status().language);
+        self.switch_vehicle_beacon();
         true
     }
     pub(crate) fn refresh_medical_view(&mut self) -> Result<()> {

@@ -77,7 +77,9 @@ enum Placement {
     Ready(Layout),
 }
 fn clear_point(world: &impl Ground, point: Point) -> Result<bool, Point> {
-    if world.ready(point[0], point[1]) {
+    if world.outside_coverage(point[0], point[1]) {
+        Ok(false)
+    } else if world.ready(point[0], point[1]) {
         Ok(world.grid_at(point[0], point[1]) == 0)
     } else {
         Err(point)
@@ -184,6 +186,9 @@ fn placement(
                 p[1] + spot.heading.sin() * 1.2,
             ];
             for p in [p, post] {
+                if world.outside_coverage(p[0], p[1]) {
+                    return Ok(Placement::Blocked);
+                }
                 if !world.ready(p[0], p[1]) {
                     return Ok(Placement::Waiting(p));
                 }

@@ -15,6 +15,11 @@ pub(crate) fn clear<H:crate::native_motion::HostBodies>(world:&impl Ground,index
         if expected_scope!=Some(scope)||scope.0==0||scope.1==0||!peers.traffic.police_ids().same_pool(ids)||id.is_some_and(|id|!ids.contains(id)||!ids.is_live(id)){
             return Err(NetworkError::Invalid("Police actual sealed birth namespace/scope"));
         }
+        // The entire new chassis must be supportable on the next solve.
+        // A missing indexed tile is still retained below through Missing.
+        if crate::native_traffic::birth_outside_map(world,car)? {
+            return Ok(BirthReady::Blocked);
+        }
         for point in car.world_samples(){
             if coverage.at(point).is_none(){return Ok(BirthReady::Blocked);}
             if !world.ready(point[0],point[1]){return Ok(BirthReady::Missing(point));}
@@ -29,7 +34,10 @@ pub(crate) fn clear<H:crate::native_motion::HostBodies>(world:&impl Ground,index
         let query=scene.sealed_placement(physical.scope()).map_err(|_|NetworkError::Invalid("Police physical birth solve stamp"))?;
         match query.clear(car,matrix){
             Ok(true)=>{},Ok(false)=>return Ok(BirthReady::Blocked),
-            Err(crate::native_physics::Error::Support(tile))=>{let b=index.tile_bounds(tile).ok_or(NetworkError::Invalid("Police actual missing Scene page"))?;return Ok(BirthReady::Missing([(b[0]+b[2])/2.,(b[1]+b[3])/2.]));},
+            Err(crate::native_physics::Error::Support(tile))=>{
+                let at=index.tile_interior(tile).ok_or(NetworkError::Invalid("Police actual missing Scene page"))?;
+                return Ok(BirthReady::Missing(at));
+            },
             Err(crate::native_physics::Error::Outside(_))=>return Ok(BirthReady::Blocked),
             Err(_)=>return Err(NetworkError::Invalid("Police actual sealed Scene geometry")),
         }

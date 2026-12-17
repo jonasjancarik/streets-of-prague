@@ -4990,6 +4990,7 @@ impl App {
                             if let Some(sound)=&mut self.sound{let dx=shot.from[0]-listener.x;let dy=shot.from[1]-listener.y;sound.shot(dx.hypot(dy),dx,dy,listener.right);}
                             crowd.fire_scare([shot.from[0],shot.from[1]],35.,random)?;
                             if shot.hit {
+                                self.statistics.did(native_statistics::Event::PoliceHit);
                                 if let Some((key,_))=self.player_air.current(){self.player_air.owner.as_deref_mut().ok_or(NetworkError::Invalid("police shot actual aircraft"))?.hit(key,6.).map_err(|_|NetworkError::Invalid("police shot aircraft health"))?;}
                                 else if host.game().driving {let key=host.controlled_key();host.car_mut(key).ok_or(NetworkError::Invalid("police shot controlled body"))?.damage+=6.;}
                                 let helicopter=self.player_air.current().map(|(_,a)|{let surface=sop_core::helicopter::surface(&world,a.point,a.z).map_err(|_|NetworkError::Invalid("shot actual aircraft recovery support"))?;Ok::<_,NetworkError>(sop_app::recovery::HelicopterTransfer{east:a.point[0],north:a.point[1],level:Some(surface.level),height:a.z})}).transpose()?;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R930 Keep police queries on surveyed streets and publish shot effects once (17 Dec 2026)
+
+Police sight, pursuit, patrol and birth probes treat permanent survey gaps as blocked while retaining waits for indexed support. Removed the early car tracer so the accepted shot callback owns publication. Manual emergency beacon choices and confirmed police hits now feed opt-in counters. Strict native and wasm checks and native/world test compilation passed. Three CPU tests passed for mission constructor draws, surveyed strips and mass-dependent landing sounds. Recheck pursuit near survey edges and retained shots during stabilization.
+
 ## R929 Keep aircraft and service requests on surveyed cells (17 Dec 2026)
 
 Clipped tile interiors now drive aircraft and flight-person collision waits, police callback demand, physics pins, landmark readiness, service dispatch and local mist residency. The existing bounded coverage iterator now serves ambulance, fire and refuse probes across sparse maps. Missing indexed owners still hold. Permanent gaps block feet and sight. New service chassis that could never retain their complete physical footprint are rejected before publication. No existing vehicle is removed. Native and wasm strict checks passed. Native, physics and world test code compiled with inherited warnings. Repeat edge journeys, emergency dispatch, helicopter casts and device recovery.

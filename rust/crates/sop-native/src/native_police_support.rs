@@ -62,6 +62,7 @@ pub(crate) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, Net
     for i in 1..n {
         let t = i as f64 / n as f64;
         let [x, y] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        if world.outside_coverage(x, y) { return Ok(false); }
         if !world.ready(x, y) {
             return Err(NetworkError::Invalid("police sight support unavailable"));
         }
@@ -75,6 +76,19 @@ pub(crate) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, Net
 #[cfg(test)]
 mod sight_tests {
     use super::*;
+    #[test]
+    fn sight_stops_at_permanent_gaps_but_defers_unloaded_streets() {
+        struct Border(bool);
+        impl Ground for Border {
+            fn ready(&self, x: f64, _: f64) -> bool { x != 2. }
+            fn outside_coverage(&self, x: f64, _: f64) -> bool { self.0 && x == 2. }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        }
+        let ray = |gap| clear(&Border(gap), [0., 0.], [4., 0.]);
+        assert!(!ray(true).unwrap());
+        assert!(ray(false).is_err());
+    }
     struct Playable<'a> {
         coverage: &'a Coverage,
         missing: Option<sop_world::streaming::TileId>,

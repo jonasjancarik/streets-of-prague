@@ -117,6 +117,10 @@ activities! {
     Driver => "took over a tram",
     Rider => "rode in a taxi",
     Call => "called a taxi",
+    BeaconLights => "beacon: lights",
+    BeaconSiren => "beacon: siren",
+    BeaconOff => "beacon: off",
+    PoliceHit => "shot by the police",
     Dodge => "rode without a ticket",
     Fast => "sped up a ride or a wait",
     One => "wanted: 1 star",
@@ -471,6 +475,16 @@ impl Statistics {
     }
 }
 impl App {
+    pub(super) fn switch_vehicle_beacon(&mut self) {
+        use sop_core::driving::Beacon::*;
+        self.ticket_notice.switch_beacon(&mut self.game.car.beacon,self.pause_menu.status().language);
+        self.statistics.did(match self.game.car.beacon.expect("manual beacon selection") {
+            Lights => Event::BeaconLights,
+            Siren => Event::BeaconSiren,
+            Off => Event::BeaconOff,
+        });
+    }
+
     pub(super) fn sample_statistics(&mut self, dt: f64) {
         self.statistics.collect(&mut self.progress.wallet);
         let inspections = self

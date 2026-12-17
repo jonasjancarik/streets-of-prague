@@ -303,6 +303,7 @@ fn distance(a: Point, b: Point) -> f64 {
 }
 fn blocked(world: &impl Ground, point: Point) -> Result<bool, NetworkError> {
     for [x, y] in sop_core::police::foot_samples(point) {
+        if world.outside_coverage(x, y) { return Ok(true); }
         if !world.ready(x, y) {
             return Err(NetworkError::Invalid(
                 "officer collision support unavailable",
@@ -1086,6 +1087,11 @@ impl State {
             return Ok(());
         };
         let p = candidate.edge().path().at(candidate.station());
+        if frame.environment.world().outside_coverage(p.x, p.y) {
+            self.hold = None;
+            self.response_demand = None;
+            return Ok(());
+        }
         let mut verified=[None;32];
         if let Some(point)=sight_support(frame.environment.world(),frame.coverage,[p.x,p.y],frame.target.point,&mut verified)?{
             // Retain the exact already selected constructor, never re-roll a
@@ -1604,7 +1610,7 @@ impl State {
                         }
                         Err(error)=>return Err(error),
                         Ok(Some(shot))=>{
-                            let car=c.vehicle.id();self.tracers.fire(shot)?;self.emit(Event::CarShot{car,shot})?;
+                            let car=c.vehicle.id();self.emit(Event::CarShot{car,shot})?;
                             credit.shot=Some((car,shot));continue;
                         }
                         Ok(None)=>{},
@@ -1707,6 +1713,10 @@ impl State {
             // draw, rather than consuming another selection on the next step.
             let mut blocked = false;
             for [x, y] in candidate.car().world_samples() {
+                if frame.environment.world().outside_coverage(x, y) {
+                    blocked = true;
+                    break;
+                }
                 if !frame.environment.world().ready(x, y) {
                     self.pending_chaser = Some((candidate, remaining));
                     self.hold = Some(NetworkError::Invalid(
@@ -2332,6 +2342,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
         chase.pit.update(
             stars, c, target, goal.speed, other_pit, frame.dt,
             &mut |p| {
+                if frame.environment.world().outside_coverage(p[0], p[1]) { return Ok(true); }
                 if !frame.environment.world().ready(p[0], p[1]) {
                     return Err(NetworkError::Invalid("PIT collision support unavailable"));
                 }
