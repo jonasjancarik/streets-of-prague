@@ -98,7 +98,7 @@ impl State {
                         .terrain(row.point)
                         .context("lamp post actual Source terrain pending")?;
                     let mut deck = self.generated.lamp(row.id).and_then(|l| l.deck);
-                    if deck.is_none() {
+                    if deck.is_none() && !self.generated.on_bridge_road(row.point,&mut work)? {
                         'rings: for r in [0., 2.] {
                             for j in 0..if r == 0. { 1 } else { 8 } {
                                 charge(&mut work)?;

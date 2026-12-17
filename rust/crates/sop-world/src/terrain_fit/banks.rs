@@ -33,6 +33,27 @@ pub(super) struct Banks {
 }
 const REACH: f64 = 1.6;
 impl Banks {
+    pub(super) fn mount(&self, x:f64, y:f64, reference:f64) -> Option<[f64;4]> {
+        let mut best = 1.25 * 1.25;
+        let mut mount = None;
+        for run in &self.runs {
+            for (i,pair) in run.windows(2).enumerate() {
+                let (a,b) = (&pair[0],&pair[1]);
+                if (a.hi-a.lo).min(b.hi-b.lo) < 4.5 || (i==0 && !a.joined)
+                    || (i+2==run.len() && !b.joined) {continue;}
+                let (dx,dy) = (b.x-a.x,b.y-a.y);
+                let t = ((x-a.x)*dx + (y-a.y)*dy)/(dx*dx+dy*dy);
+                if !(0. ..=1.).contains(&t) {continue;}
+                let (u,v) = (a.x+dx*t,a.y+dy*t);
+                let d2 = (u-x).powi(2)+(v-y).powi(2);
+                if d2 < best {
+                    best=d2;
+                    mount=Some([u,v,a.lo+(b.lo-a.lo)*t-reference,(-dx).atan2(dy)]);
+                }
+            }
+        }
+        mount
+    }
     pub(super) fn bytes(&self) -> usize {
         heap(&self.runs)
             + self.runs.iter().map(heap).sum::<usize>()

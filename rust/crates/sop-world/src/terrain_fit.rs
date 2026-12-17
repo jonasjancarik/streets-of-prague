@@ -131,6 +131,9 @@ pub(crate) struct Fit {
     pub(crate) footprint: Vec<Polygon>,
 }
 impl Fit {
+    pub(crate) fn lamp_mount(&self,x:f64,y:f64,reference:f64)->Option<[f64;4]> {
+        self.banks.as_ref()?.mount(x,y,reference)
+    }
     pub(crate) fn portal_axes(&self)->impl ExactSizeIterator<Item=[f64;6]>+'_{self.approaches.portal_axes()}
     pub(crate) fn formation(&self)->bool{!self.rail_bed.is_empty()||self.approaches.formation()}
     pub(crate) fn approach_lift(&self,level:i32,x:f64,y:f64)->f64{self.approaches.lift(level,x,y)}

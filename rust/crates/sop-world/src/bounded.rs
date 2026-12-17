@@ -1663,6 +1663,9 @@ impl World {
         }
         false
     }
+    pub fn lamp_mount(&self,x:f64,y:f64)->Option<[f64;4]> {
+        self.deck_fit()?.lamp_mount(x,y,self.index.reference())
+    }
     /// Source Lamps.height uses terrainAt BEFORE the kerb drop. Absence is
     /// explicit: the raw sampler's outside-zero is never a placement proof.
     pub fn lamp_terrain(&self, x: f64, y: f64) -> Option<f64> {
@@ -1697,7 +1700,8 @@ impl World {
     }
     /// Source Tiles.statueFixtures nearest declared positive deck, in source order.
     /// A missing tile/grid is not a substitute floor for visual fixtures.
-    pub fn charles_statue_grids_ready(&self)->bool{self.tiles.len()==1&&self.levels.len()==self.tiles[0].metadata.structures.len()}
+    pub fn charles_statue_grids_ready(&self)->bool{self.level_grids_ready()}
+    pub fn level_grids_ready(&self)->bool{self.tiles.len()==1&&self.levels.len()==self.tiles[0].metadata.structures.len()}
     pub fn charles_statue_deck(&self, point:[f64;2])->Result<Option<f64>> {
         ensure!(self.tiles.len()==1 && self.levels.len()==self.tiles[0].metadata.structures.len(),"Charles declared deck preparation pending");
         let b=self.bounds;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1065 Place lamps on surveyed banks and bridge spans (17 Dec 2026)
+
+Ported e0af0444 span selection, edge setback and post height, carriageway exclusion, bank mounting and soffit scale. Connected resident road ownership to post and light placement, pole matrices, banners, glows, pools and light effects. Knocked pole dimensions keep Source nominal height. Recheck placement and pole contacts across reloads. New bank mounts require regenerated terrain data. Lantern finishes remain separate.
+
 ## R1064 Reacquire tram decks and exclude rail bridges from lamp supports (17 Dec 2026)
 
 Applied e0af0444 rail survey lookup in tile order with strict two metre capture and a distinct missing survey result. Physics, pictures and service use the retained support and retry after missing data or jumps beyond 12 metres. The lowest bridge lamp query excludes railway tracks within five metres on that level. Regression code covers retry and jump boundary. Revalidate bridge transitions, streamed reacquisition, tram contact and lamps.

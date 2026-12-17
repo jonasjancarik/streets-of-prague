@@ -66,6 +66,15 @@ impl Environment for Env<'_> {
             self.world.lamp_terrain(p[0], p[1])
         }
     }
+    fn wall_mount(&self,p:[f64;2])->Option<[f64;4]> {
+        self.world(p)?.lamp_mount(p[0],p[1])
+    }
+    fn support(&self,p:[f64;2],level:i32)->Result<Option<f64>> {
+        let w=self.world(p).context("lamp level owner pending")?;
+        anyhow::ensure!(w.level_grids_ready(),"lamp level grids pending");
+        let h=w.raw_level_height(p[0],p[1],level);
+        Ok(h.is_finite().then_some(h))
+    }
     fn deck(&self, p: [f64; 2]) -> Result<Option<f64>> {
         self.world(p)
             .context("lamp real neighbour/bridge pending")?

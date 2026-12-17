@@ -103,6 +103,7 @@ struct Placed {
     angle: f64,
     known: bool,
     high: bool,
+    scale: f64,
 }
 /// Same-gather identity; pool/light height deliberately stays separate from
 /// Source's model/deck ground. Matrices are materialized only in the final bank.
@@ -118,6 +119,10 @@ pub trait Environment {
     }
     fn terrain(&self, p: [f64; 2]) -> Option<f64>;
     fn deck(&self, p: [f64; 2]) -> Result<Option<f64>>;
+    fn support(&self, _p:[f64;2], _level:i32)->Result<Option<f64>> {
+        anyhow::bail!("lamp support survey unavailable")
+    }
+    fn wall_mount(&self,_p:[f64;2])->Option<[f64;4]> { None }
     fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>>;
 }
 #[derive(Clone, Copy, Default, serde::Serialize)]
@@ -235,7 +240,7 @@ fn matrix(p: Placed) -> Model {
     Model {
         matrix: [
             [c as f32, 0., -s as f32, 0.],
-            [0., 1., 0., 0.],
+            [0., p.scale as f32, 0., 0.],
             [s as f32, 0., c as f32, 0.],
             [
                 p.row.point[0] as f32,
@@ -684,6 +689,8 @@ impl State {
             let mut close = 0;
             for row in &self.near {
                 charge(&mut work)?;
+                let mount = if row.kind==1 {env.wall_mount(row.point)} else {None};
+                let row = &Row {point:mount.map_or(row.point,|[x,y,_,_]|[x,y]),..*row};
                 let Some(below) = env.terrain(row.point) else {
                     pending += 1;
                     continue;
@@ -709,7 +716,7 @@ impl State {
                 let mut missing = false;
                 let reach = if k.raise != 0. {
                     8
-                } else if k.head >= 3. {
+                } else if k.head >= 3. && deck.is_none() && !self.generated.on_bridge_road(row.point,&mut work)? {
                     2
                 } else {
                     0
@@ -741,7 +748,9 @@ impl State {
                     pending += 1;
                     continue;
                 }
-                let ground = if k.raise != 0. {
+                let ground = if let Some([_,_,z,_])=mount {
+                    z
+                } else if k.raise != 0. {
                     below
                 } else {
                     deck.unwrap_or(below)
@@ -763,13 +772,24 @@ impl State {
                     env,
                     &mut self.cables,
                 )?;
-                let known = env.facing(row.point, &mut work)?;
+                let known = match mount {
+                    Some([_,_,_,angle]) => Some(angle),
+                    None => env.facing(row.point,&mut work)?,
+                };
+                let scale = if k.pole && deck.is_none() && reach==0 && k.head>=3. && k.raise==0. {
+                    match env.deck(row.point) {
+                        Ok(Some(roof)) if roof-ground>2. => ((roof-ground-1.2)/k.head).min(1.),
+                        Ok(_) => 1.,
+                        Err(_) => {pending+=1; continue;}
+                    }
+                } else {1.};
                 let placed = Placed {
                     row: *row,
                     z: ground,
                     angle: known.unwrap_or_else(|| hash_seed(seed(*row)) * std::f64::consts::TAU),
                     known: known.is_some(),
                     high: ground - below > 4.,
+                    scale,
                 };
                 self.placed.push(Placed {
                     z: below + rise,
@@ -795,7 +815,7 @@ impl State {
                     let local=self.parts[part].len()as u32;
                     #[cfg(test)] reference[part].push(matrix(placed));
                     self.parts[part].push(PartRow{placed:u16::try_from(self.placed.len()-1).context("lamp same-gather placed ordinal")?,ground:placed.z});
-                    if m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
+                    if scale==1.&&m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
                     close += usize::from(detailed);
                     let c = colour(&source.models, *row);
                     let (si, co) = placed.angle.sin_cos();
@@ -805,7 +825,7 @@ impl State {
                         self.glows.push(Glow {
                             at: [
                                 (row.point[0] + g[0] * co + g[2] * si) as f32,
-                                (placed.z + g[1]) as f32,
+                                (placed.z + g[1]*scale) as f32,
                                 (-row.point[1] - g[0] * si + g[2] * co) as f32,
                                 if detailed { 4. * 0.56 } else { 4. },
                             ],
@@ -903,10 +923,10 @@ impl State {
                     c[0] * strength,
                     c[1] * strength,
                     c[2] * strength,
-                    if k.raise != 0. || k.head < 3. {
+                    if k.raise != 0. || k.head*p.scale < 3. {
                         0.
                     } else {
-                        k.head as f32
+                        (k.head*p.scale) as f32
                     },
                 ],
             });
@@ -948,7 +968,7 @@ impl State{
  }
  pub(crate) fn light_fx_lamps<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::light_fx::Lamp>+'a>{
   ensure!(self.pool_placed(source).count()==self.pools.len(),"Source LightFx placed/pool exact order");
-  Ok(self.pool_placed(source).zip(&self.pools).filter_map(move |(p,pool)|{let k=source.metadata().kinds[p.row.kind as usize];(k.head>=3.).then_some(sop_render::light_fx::Lamp{at:[p.row.point[0],p.row.point[1],p.z],head:k.head,colour:pool.colour[..3].try_into().unwrap(),row:p.row.id})}))
+  Ok(self.pool_placed(source).zip(&self.pools).filter_map(move |(p,pool)|{let k=source.metadata().kinds[p.row.kind as usize];(k.head*p.scale>=3.).then_some(sop_render::light_fx::Lamp{at:[p.row.point[0],p.row.point[1],p.z],head:k.head*p.scale,colour:pool.colour[..3].try_into().unwrap(),row:p.row.id})}))
  }
  pub(crate) fn close_candidates<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::lamp_shadows::close::Candidate>+'a>{
   Ok(self.pool_sources(source)?.enumerate().filter_map(move |(ordinal,(row,high,pool))|{

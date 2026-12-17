@@ -17,6 +17,7 @@ pub const FIRST: u32 = sop_world::street_lamps::MAX_ROWS as u32;
 pub struct Lamp {
     pub row: Row,
     pub deck: Option<f64>,
+    level: Option<i32>,
     pub anchors: [[f64; 2]; 2],
     owners: u64,
     serial: u64,
@@ -108,6 +109,36 @@ impl State {
             if lamp.owners!=0&&[0,2,3].contains(&row.kind)&&row.point[0]>=bounds[0]&&row.point[0]<=bounds[2]&&row.point[1]>=bounds[1]&&row.point[1]<=bounds[3] {visit(row);}
         }
     }
+    // Same tile ownership as the generated lamps. Only split roads which
+    // actually carry a bridge, and only for nearby posts.
+    pub(crate) fn on_bridge_road(&self, [x,y]:[f64;2], work:&mut u64)->Result<bool> {
+        for world in self.owners.iter().filter_map(Weak::upgrade) {
+            for tile in &world.tiles {
+                for edge in &tile.metadata.drive {
+                    if !edge.bridge && edge.level.is_none_or(|l|l<=0)
+                        && edge.levels.as_ref().is_none_or(|v|v.iter().all(|&(_,l)|l<=0)) {continue;}
+                    let reach = edge.width.unwrap_or(7.)/2.-0.5;
+                    if reach<=0. {continue;}
+                    let close = |pair:&[[f64;2]]| {
+                        let [a,b]=pair[0];
+                        let dx=pair[1][0]-a;
+                        let dy=pair[1][1]-b;
+                        let d=dx*dx+dy*dy;
+                        let t=if d==0. {0.}else{(((x-a)*dx+(y-b)*dy)/d).clamp(0.,1.)};
+                        (x-a-dx*t).hypot(y-b-dy*t)<reach
+                    };
+                    charge(work)?;
+                    if !edge.pts.windows(2).any(close) {continue;}
+                    for span in sop_world::roads::by_level(edge) {
+                        if span.level.map_or(edge.bridge,|l|l>0) && span.pts.windows(2).any(close) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
     pub fn samples(&self, point: [f64; 2]) -> Vec<serde_json::Value> {
         let mut nearest: [Option<(f64, &Lamp)>; 8] = [None; 8];
         for l in self
@@ -163,6 +194,9 @@ impl State {
         Ok(found.is_some())
     }
     fn add(&mut self, p: [f64; 2], kind: u8, owner: u64, anchors: [[f64; 2]; 2]) -> Result<()> {
+        self.add_at_level(p,kind,owner,anchors,None)
+    }
+    fn add_at_level(&mut self,p:[f64;2],kind:u8,owner:u64,anchors:[[f64;2];2],level:Option<i32>)->Result<()> {
         let i = self
             .lamps
             .iter()
@@ -180,6 +214,7 @@ impl State {
                 kind,
             },
             deck: None,
+            level,
             anchors,
             owners: owner,
             serial: self.serial,
@@ -265,7 +300,11 @@ impl State {
                 continue;
             }
             let p = l.row.point;
-            let Ok(Some(h)) = env.deck(p) else { continue };
+            let at = |point| match l.level {
+                None => env.deck(point),
+                Some(level) => env.support(point,level),
+            };
+            let Ok(Some(h)) = at(p) else { continue };
             if self.within(survey, p, 20., false, l.owners, &mut work)? {
                 self.lamps[i].owners = 0;
                 continue;
@@ -275,7 +314,7 @@ impl State {
             let mut pending = false;
             while out < 16. {
                 charge(&mut work)?;
-                match env.deck([p[0] + nx * (out + 0.5), p[1] + ny * (out + 0.5)]) {
+                match at([p[0] + nx * (out + 0.5), p[1] + ny * (out + 0.5)]) {
                     Ok(Some(_)) => out += 0.5,
                     Ok(None) => break,
                     Err(_) => {
@@ -288,9 +327,11 @@ impl State {
                 continue;
             }
             out = (out - 0.6_f64).max(0.);
-            self.lamps[i].row.point = [p[0] + nx * out, p[1] + ny * out];
+            let post = [p[0] + nx * out, p[1] + ny * out];
+            let Ok(height) = at(post) else { continue };
+            self.lamps[i].row.point = post;
             self.lamps[i].row.kind = 3;
-            self.lamps[i].deck = Some(h);
+            self.lamps[i].deck = height.or(Some(h));
         }
         self.status.lamps = self
             .lamps
@@ -343,7 +384,7 @@ impl State {
                     continue;
                 }
                 for e in edges {
-                    if e.tunnel
+                    if (path && e.tunnel)
                         || (!path
                             && ["motorway", "motorway_link", "track", "service"]
                                 .contains(&e.hw.as_str()))
@@ -370,7 +411,10 @@ impl State {
                         while next <= s + len {
                             charge(work)?;
                             let t = (next - s) / len;
+                            let level = e.levels.as_deref().unwrap_or_default().iter()
+                                .rev().find(|&&(at,_)| at<=next).map(|&(_,l)|l).or(e.level);
                             next += 30.;
+                            if !path && level.map_or(e.tunnel, |l| l<0) { continue; }
                             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
                             let n = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
                             if self.within(survey, p, 20., false, owner, work)? {
@@ -381,11 +425,11 @@ impl State {
                             } else {
                                 -1
                             };
-                            if e.bridge {
+                            if !path && level.map_or(e.bridge, |l| l>0) {
                                 if light == 0 {
                                     continue;
                                 }
-                                self.add(p, 254, owner, [[n[0] * side, n[1] * side], [0.; 2]])?;
+                                self.add_at_level(p, 254, owner, [[n[0] * side, n[1] * side], [0.; 2]], level)?;
                                 side = -side;
                                 continue;
                             }
