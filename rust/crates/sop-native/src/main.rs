@@ -4822,8 +4822,7 @@ impl App {
         );
         let pistol_blocked=self.pistol.armed&&(self.police.active()||self.recovery.state.wasted_t>0.||self.recovery.state.frozen>0.
             ||self.player_air.active()||self.tram_service.active()||self.boats.active()||self.funicular.active()
-            ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active()
-            ||self.missions.as_ref().is_some_and(|m|m.dialog_active()));
+            ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active());
         let mut base_bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut random = || self.random.draw();
         let mut body_ready = |class| {
@@ -5403,24 +5402,14 @@ impl App {
             }
         }
         if !contacts_resume&&!tours_resume{
+        if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
+        self.taxi.seat(traffic,bodies.game_mut(),&world);
+        if let Some(bus)=&self.bus_service.owner{crate::native_bus_passenger::follow_seat(bus,traffic,bodies.game_mut(),&world)?;}
         self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t)?;
         let first_ferry_seat=self.ferries.active()&&self.ferries.standing.is_none();
         self.ferries.update(bodies.game_mut(),&world,self.progress.clock.t,self.progress.season_day,dt)?;
         if first_ferry_seat&&let Some(floor)=self.ferries.standing{anyhow::ensure!(self.eye_camera.reset_height(floor.height+bodies.game().walker.z+1.75),"actual ferry eye attachment");self.native_follow.reset().map_err(|e|anyhow::anyhow!("actual ferry camera attachment: {e:?}"))?;}
         if self.boats.update(bodies.game_mut(),&world,dt,self.input)?{let game=bodies.game();let w=&game.walker;anyhow::ensure!(self.eye_camera.reset_height(game.active_ground(&world).height(w.x,w.y)+w.z+w.perch+1.75),"actual boat eye attachment");self.native_follow.reset().map_err(|e|anyhow::anyhow!("actual boat camera: {e:?}"))?;}
-        if self.pistol.armed && initialized && receipt.updated {
-            let game=bodies.game();
-            let allowed=!pistol_blocked&&!game.boarding.active()&&game.walker.down<=0.&&bodies.police.is_some();
-            if self.pistol.step(dt,self.keys.contains(&KeyCode::KeyF)||self.street_touch.shoot(),game.driving,allowed) {
-                native_pistol::shoot(&mut self.pistol,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),self.scene_epoch,
-                    &police_environment,self.tram_service.owner.as_ref(),self.player_air.owner.as_deref_mut(),
-                    self.fire.fires.as_deref_mut().context("developer shot fire owner")?,self.city_crowd.as_mut().context("developer shot crowd owner")?,
-                    self.visibility_loss,&mut random,||{if let Some(sound)=&mut self.sound{sound.shot(0.,0.,0.,None);}},&mut self.statistics)?;
-            }
-        }
-        if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
-        self.taxi.seat(traffic,bodies.game_mut(),&world);
-        if let Some(bus)=&self.bus_service.owner{crate::native_bus_passenger::follow_seat(bus,traffic,bodies.game_mut(),&world)?;}
         }
         drop(subphase);
         let subphase = crate::native_cpu_phase("city_stops");
@@ -5608,6 +5597,29 @@ impl App {
                                 })?;
                                 self.ticket_notice.job(runtime.take_banner(), self.pause_menu.status().language);
                                 self.mission_updated=true;
+                            }
+                            // Source shootStep follows bags and mission updates. The bridge
+                            // skips this callback on continuation of a held contact.
+                            if self.pistol.armed {
+                                let game = host.game();
+                                let allowed = !pistol_blocked && !game.boarding.active()
+                                    && game.walker.down <= 0. && host.police.is_some()
+                                    && !self.missions.as_ref().is_some_and(|m|m.dialog_active());
+                                let held = self.keys.contains(&KeyCode::KeyF) || self.street_touch.shoot();
+                                if self.pistol.step(dt, held, game.driving, allowed) {
+                                    let fires = self.fire.fires.as_deref_mut()
+                                        .ok_or(native_motion_bridge::Error::BeforeContacts)?;
+                                    native_pistol::shoot(&mut self.pistol, host, traffic, motion,
+                                        parked.as_deref_mut(), self.scene_epoch, &police_environment,
+                                        self.tram_service.owner.as_ref(), self.player_air.owner.as_deref_mut(),
+                                        fires, input.crowd, self.visibility_loss, &mut || (input.random)(),
+                                        || { if let Some(sound) = &mut self.sound { sound.shot(0.,0.,0.,None); } },
+                                        &mut self.statistics,
+                                    ).map_err(|error| {
+                                        tracing::error!(%error,"developer shot before body contacts failed");
+                                        native_motion_bridge::Error::BeforeContacts
+                                    })?;
+                                }
                             }
                             #[cfg(feature="rapier-physics")]
                             if self.options.player_helicopters {native_player_air_main::contacts(&mut self.player_air,&mut contact_physics.borrow_mut(),host,traffic,motion,&world,(self.scene_epoch,at)).map_err(|error|{tracing::error!(%error,"actual aircraft contact phase");native_motion_bridge::Error::BeforeContacts})?;}

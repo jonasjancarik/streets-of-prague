@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R944 Restore passenger and developer shot ordering (17 Dec 2026)
+
+Taxi and bus rider state now follows tram seating before cable, ferry and boat updates. Developer fire consumes the ordinary after-bags callback following crowd and mission work, rechecking the current dialogue before the first contact. Held contact continuations skip that callback. Strict native and test compilation passed. Recheck crowd reaction, held contacts, mission changes and rider save poses in integrated play.
+
 ## R943 Protect the auto slot during direct go launches (17 Dec 2026)
 
 Source leaves automatic capture inactive on direct go launches even with a profile. Guard both interval clocks, visibility, retained-frame exit and ordinary exit. Menu return preserves the old slot through the existing KeepAuto transition. Explicit saves, load and confirmed New remain available. Strict native and test compilation passed including the return intent matrix. Exercise all transitions with isolated profiles before qualification.
