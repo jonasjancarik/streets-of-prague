@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R996 Record fixed R995 integrated discovery and launch blockers (17 Dec 2026)
+
+At c3aaf2cd6 the isolated full native candidate 1977a482 failed first Start during the illustrated Setup HUD loan. Land preparation raised water Source finish Limit on 25/25 Bachova tiles and invalidated paired water elsewhere. Default DX12 reported FXC tram validation failures. The 176 bus held tick 6876 with ForeignSource post errors. Inland tram contact shade and radio queue errors also need stabilization. Direct journeys exercised driving, collision and dent restore, a streaming seam, Metro, jobs, HUD, GPU recovery, Czech Photo and exact save transfer. No promotion or qualification. See local docs/evidence/r995-discovery-1797498062264/report.md for reproduction, limitations and the fixed baseline before upstream reconciliation.
+
 ## R995 Restore transit destination contrast and taxi focus outlines (17 Dec 2026)
 
 Passenger stop and cab turn choices use the Source paper and ink selection. Taxi cursor and destination use separate ranges in the actual one or two column choice grid. Metro past rows fade, the current marker takes the line colour and the displayed terminus uses the accent. Marks stay aligned through mission and heading changes. Added a split-column regression. Strict Windows and Wasm checks plus native, app and render test compilation passed. Device contrast and gesture journeys remain open.
