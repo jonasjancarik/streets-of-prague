@@ -26,7 +26,15 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
     let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
     let fine=water_detail(p,.6);
     let ripple=water_detail(p,.12);
-    if(kind==3u){
+    var n=select(vec3(0.,-1.,0.),vec3(0.,1.,0.),front);
+    if(asphalt_frame.control.y*asphalt_frame.control.w>.5){
+        // Keep derivatives uniform across the foam and both solid strips.
+        let base=water_linear(select(vec3(154.,151.,141.),vec3(124.,119.,108.),kind==3u)/255.);
+        let finish=land_pours(base,q,kind==3u);
+        let tilted=land_tilt(i.world,n,finish.a);
+        c=select(c,finish.rgb,grit_surface);
+        n=select(n,tilted,grit_surface);
+    }else if(kind==3u){
         c=water_linear(vec3(124.,119.,108.)/255.);
         var stone=c*.95;
         if(slab>0.){
@@ -64,7 +72,6 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
         shine*=1.-cover;
     }
     c=source_dig_colour(c,i.world,true);
-    let n=select(vec3(0.,-1.,0.),vec3(0.,1.,0.),front);
     let s=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);
     let s2=s*s;
     let lit=source_ground_lit(c,n,i.world,shine)+source_wet_mirror(i.world,shine)*shine

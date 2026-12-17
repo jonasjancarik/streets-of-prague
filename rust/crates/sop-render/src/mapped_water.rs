@@ -20,6 +20,7 @@ fn ground_prefix(extra: &str) -> Result<String> {
 }
 fn bank_shader() -> Result<String> {
     let mut s = crate::source_mirror::ground_shader(&ground_prefix("@location(6) bank:vec2<f32>,")?)?;
+    s.push_str(include_str!("../../../shaders/paving_finish.wgsl"));
     s.push_str(include_str!("../../../shaders/mapped_bank.wgsl"));
     Ok(s)
 }

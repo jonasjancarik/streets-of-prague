@@ -1,0 +1,72 @@
+fn land_detail(p:vec2<f32>,period:f32)->f32{return 1.-smoothstep(period*.2,period*.7,length(fwidth(p)));}
+fn land_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.,q.y-floor(q.y/2.)*2.)*.5;let c=floor(q);let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),road_hash(c));}
+// webgpu.ts slabAt, slabTilt, stoneSlabs and castConcrete. The colour
+// sees chipped edges while normals use the intact joint at the same station.
+fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
+ let size=select(vec2(3.,2.4),vec2(.6,.4),stone);
+ let row=floor(q.y/size.y);
+ let g=q/size+vec2(step(1.,row-2.*floor(row*.5))*.5,0.);
+ let id=road_hash(floor(g));
+ let f=fract(g);
+ let e=min(f,vec2(1.)-f)*size;
+ let edge=min(e.x,e.y);
+ let chip=edge+(road_noise(q*23.+vec2(id*57.))-.5)*select(.008,.004,stone);
+ let aa=max(.0015,length(fwidth(q))*.62);
+ let near=land_detail(q,.05);
+ let mid=land_detail(q,.3);
+ let fade=1.-smoothstep(.006,.03,aa);
+ let narrow=1.-smoothstep(.0022,.0045,aa);
+ let slope=vec2(road_hash(vec2(id,1.3)),road_hash(vec2(id,2.9)))-vec2(.5);
+ let tilt=dot(slope*select(.012,.024,stone),(f-vec2(.5))*size);
+ let grain=(textureSample(asphalt_scan,asphalt_sampler,q*(select(1.4,3.1,stone)/4.)).r-.5)*mid;
+ var k=c;
+ var h=tilt;
+ if(stone){
+   let joint=1.-smoothstep(.004-aa,.004+aa,chip);
+   let arris=1.-smoothstep(.006,.02,chip)-joint;
+   let verge=1.-smoothstep(.006,.06,chip);
+   let tint=mix(vec3(1.04,1.,.95),vec3(.96,.99,1.04),road_hash(vec2(id,8.9)));
+   k*=(id*.2+.89)*tint;
+   k*=vec3(1.)+vec3(1.5,1.4,1.25)*grain;
+   let fine=road_noise(q*70.);
+   k*=1.-smoothstep(.7,.86,fine)*.24*near+(1.-smoothstep(.1,.26,fine))*.14*near;
+   k*=road_noise(q*1.7+vec2(id*41.,id*13.))*.14+.93;
+   k*=1.-verge*.1+arris*.08*fade;
+   k*=mix(1.-(1.-smoothstep(.004,.015,chip))*.28,1.-joint*.55,fade);
+   k=mix(c*.95,k,land_detail(q,.4))*(.93+.14*road_fbm(q*.15));
+   h-=(1.-smoothstep(.003,max(.012,aa*5.),edge))*narrow*.004;
+ }else{
+   let joint=1.-smoothstep(.005-aa,.005+aa,chip);
+   let verge=1.-smoothstep(.01,.09,chip);
+   let tint=mix(vec3(1.03,1.01,.96),vec3(.97,1.,1.03),road_hash(vec2(id,3.7)));
+   k*=((id-.5)*.12+1.)*tint;
+   k*=road_noise(q*.45+vec2(id*9.,4.))*.16+.92;
+   k*=grain*.6+1.;
+   k*=(road_noise(q*vec2(.7,48.)+vec2(id*31.))-.5)*.07*near+1.;
+   let fine=road_noise(q*63.);
+   k*=1.-smoothstep(.76,.9,fine)*.22*near+(1.-smoothstep(.08,.22,fine))*.12*near;
+   let damp=road_noise(q*.3+vec2(id*5.,1.));
+   k*=1.-smoothstep(.62,.84,damp)*.13;
+   let seam=abs(road_noise(q*.8+vec2(id*17.))-.5);
+   let broken=step(.6,id)*smoothstep(.48,.6,damp);
+   k*=1.-(1.-smoothstep(0.,max(.01,aa*1.4),seam))*broken*mid*.3;
+   k=mix(k,k*vec3(.8,.88,.68),(1.-smoothstep(.25,.5,damp))*verge*.55);
+   k*=1.-verge*.1;
+   k*=mix(1.-(1.-smoothstep(.01,.04,chip))*.2,1.-joint*.6,fade);
+   let d=land_detail(q,1.);
+   let b=land_blocks(q,size);
+   let old=c*(.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*d+1.-d);
+   k=mix(old,k,d);
+   h-=((1.-smoothstep(.004,max(.016,aa*5.),edge))*.007+(1.-smoothstep(0.,.012,seam))*broken*.002)*narrow;
+ }
+ return vec4(k,h*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y*asphalt_frame.control.w);
+}
+fn land_tilt(position:vec3<f32>,n:vec3<f32>,h:f32)->vec3<f32>{
+ let a=dpdx(position);
+ let b=dpdy(position);
+ let r1=cross(b,n);
+ let r2=cross(n,a);
+ let det=dot(a,r1);
+ let grad=(r1*dpdx(h)+r2*dpdy(h))*sign(det);
+ return normalize(n*abs(det)-grad);
+}

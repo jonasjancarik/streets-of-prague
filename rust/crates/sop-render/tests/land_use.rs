@@ -11,9 +11,11 @@ fn actual_land_shader_and_season_inputs() -> Result<()> {
     .validate(&module)
     .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     for name in ["vs_land_road","fs_land_cut","vs_street_depth","fs_ground_depth","vs_step_wall","fs_wall_back","fs_step_wall"] { assert!(module.entry_points.iter().any(|e|e.name==name)); }
+    assert!(code.contains("normal=land_tilt(i.world,normalize(normal),finish.a)"));
     for (offset, spec) in sop_world::land_use::ROAD_FINISHES.iter().enumerate() {
         let (family, colour) = sop_world::land_use::road_finish(spec.name).unwrap();
-        assert_eq!(family.index(), 30 + offset);
+        // Slot 33 belongs to the legacy bridge. The lawn uses the next free slot.
+        assert_eq!(family.index(), [30,31,32,53][offset]);
         assert_eq!(colour, spec.colour());
         assert_eq!(spec.laid(), spec.name == "path");
     }

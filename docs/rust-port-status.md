@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1089 Share Source granite and poured concrete finishes across yards and riverbanks (17 Dec 2026)
+
+Land surfaces, quay edging and weirs use Source slab tilt, worn joints, aggregate, damp marks, cracks and close normal derivatives with the existing high detail controls and scan. Corrected the stale test expecting grass bed slot 33, which is held by LegacyBridge. BedLawn maps to 53 and road finish 3. Both focused Naga assembly and validation tests passed after the slot correction. No gameplay or visual qualification.
+
 ## R1088 Stream dense surveyed passage banks in native tile workers (17 Dec 2026)
 
 All 684 mapped pages now generated locally alongside the e0af0444 survey. The 13 largest use a digest-bound gzip companion with ordered f64 support and contacts and original Float32 presentation. Reader streams records into indexed capture and the unpublished mesh, coalesces finish runs and releases compressed data. Native dense captures charge a larger exact lookup against the worker. Static scan checked 10084 input hashes and all companions across 3944317 lining and 125118 portal triangles. Original banks remain supported. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.

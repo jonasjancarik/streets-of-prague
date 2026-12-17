@@ -126,6 +126,7 @@ pub fn shader() -> Result<String> {
     // Shared World reserves4/5 for the genuine far-car wear attributes.
     // Land laying is its own scalar; keep all existing field meanings intact.
     s.insert_str(end, "@location(6) lay:f32,");
+    s.push_str(include_str!("../../../shaders/paving_finish.wgsl"));
     s.push_str(&include_str!("../../../shaders/native_land_use.wgsl").replace("if(id==3u||id==4u||id==9u)","if((id==3u||id==4u||id==9u)&&asphalt_frame.control.z>.5)"));
     Ok(s)
 }
