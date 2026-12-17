@@ -10,6 +10,20 @@ use sop_world::{
 use std::{sync::Arc, time::Instant};
 use winit::event_loop::EventLoopProxy;
 
+// The per-file R1 limit is for tile metadata and geometry. The map-wide
+// sign catalogue and the authenticated passage banks have their own
+// bounded decoders and separate owner accounting.
+fn input_limit(path: &str) -> usize {
+    use sop_world::{passages, tile_job::physics_budget};
+    match path {
+        "traffic-signs.json" => sop_world::sign_placement::raw::ReaderLimits::default().raw_bytes,
+        p if p.starts_with("tiles/") && p.ends_with(".passages.bin.gz") => passages::PACKED_LIMIT,
+        p if p.starts_with("tiles/") && p.ends_with(".passages.json.gz") => passages::ENCODED_LIMIT,
+        p if p.starts_with("tiles/") && p.ends_with(".json") => physics_budget::METADATA,
+        _ => physics_budget::READ_BYTES,
+    }
+}
+
 pub struct Capped<'a>(pub &'a TrackedAssets);
 #[allow(clippy::too_many_arguments,reason="same Native seed with an owned validated work descriptor")]
 pub async fn load_seed(
@@ -58,14 +72,7 @@ impl AssetSource for Capped<'_> {
         let result = self
             .0
             .inner
-            .read_bounded(
-                path,
-                if tile_json {
-                    sop_world::tile_job::physics_budget::METADATA
-                } else {
-                    sop_world::tile_job::physics_budget::READ_BYTES
-                },
-            )
+            .read_bounded(path, input_limit(path))
             .await;
         self.0.trace.span(
             format!("r1:{path}"),
@@ -181,7 +188,7 @@ pub struct CountryCapped<'a>{pub scope:&'a crate::assets::dynamic_country::Scope
 impl AssetSource for CountryCapped<'_>{
  fn countryside(&self)->Option<Arc<sop_world::countryside::Extent>>{self.scope.countryside()}
  async fn read(&self,path:&str)->Result<Vec<u8>>{
-  let begin=Instant::now();let json=path.starts_with("tiles/")&&path.ends_with(".json");let result=self.scope.read_bounded(path,if json{sop_world::tile_job::physics_budget::METADATA}else{sop_world::tile_job::physics_budget::READ_BYTES}).await;
+  let begin=Instant::now();let json=path.starts_with("tiles/")&&path.ends_with(".json");let result=self.scope.read_bounded(path,input_limit(path)).await;
   self.trace.span(format!("country-source:{path}"),begin,result.as_ref().ok().map(Vec::len));let b=result?;anyhow::ensure!(!json||!b.starts_with(&[31,139,8]),"country Source metadata plain JSON");Ok(b)
  }
  async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{match self.read(path).await{Ok(b)=>Ok(Some(b)),Err(e) if crate::assets::missing(&e, false)=>Ok(None),Err(e)=>Err(e)}}
@@ -191,6 +198,14 @@ impl AssetSource for CountryCapped<'_>{
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Cache, Demand, TileId};
+    #[test]
+    fn survey_files_have_their_own_read_limits() {
+        assert!(input_limit("traffic-signs.json") >= 2_632_292);
+        assert!(input_limit("tiles/76_39.passages.bin.gz") >= 38_833_600);
+        for path in ["tiles/76_39.json", "tiles/76_39.ipr.bin.gz", "other.passages.bin.gz"] {
+            assert_eq!(input_limit(path), sop_world::tile_job::physics_budget::READ_BYTES);
+        }
+    }
     #[test]
     fn dual_publication_preserves_actual_output_credit_stale_cancel_and_foreign_guards() {
         use std::sync::atomic::{AtomicUsize,Ordering};

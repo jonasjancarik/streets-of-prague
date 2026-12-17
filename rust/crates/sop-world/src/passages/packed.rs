@@ -31,7 +31,7 @@ impl Packed {
                 && self.solid <= self.faces + self.portals
                 && self.runs <= self.faces + self.portals
                 && self.digest.len() == 64
-                && self.bytes <= 40 * 1024 * 1024,
+                && self.bytes <= PACKED_LIMIT,
             "passage stream domain"
         );
         Ok(())

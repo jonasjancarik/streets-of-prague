@@ -13,6 +13,7 @@ mod streamed;
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
 mod ground;
+pub const PACKED_LIMIT:usize=40*1024*1024;
 pub const ENCODED_LIMIT:usize=4*1024*1024;
 pub const DECODED_LIMIT:usize=16*1024*1024;
 pub const RETAINED_LIMIT:usize=16*1024*1024;

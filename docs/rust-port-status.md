@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1102 Use map and passage transport budgets during native seed loading (17 Dec 2026)
+
+R1101A 172a3448 ordinary-1797542982796 and sign-1797543050503 exited before the menu. The 2,632,292 byte sign catalogue exceeded the 2 MiB tile cap. The same reader rejected dense passage payloads. Select each bounded decoder allowance independently and propagate the original required-source error. Initial runs used the full staged map and profile. Rebuild and retest pending.
+
 ## R1101 Integrate classified tram surfaces into the isolated Prague map (17 Dec 2026)
 
 Staged .codex-attachments/cache-e0af0444/praha_now against the retained city grid. All 671 tram pages matched classifier inputs and have both IPR RGB and infrared photos. The pinned classifier and 5,385 kerb lines produced 704 gravel, 188 grass, 21 sett, 12 raised gravel and four raised grass polygons. Refreshed 384 track pages and remeasured 1,212 pages including neighbours. Across 14,595 tiles the stage has 14,586 fitted pages, 124,028 measured lanes, 313,483 utility marks, 20,409 bay polygons and 25,568 projected lots. All 684 passage banks regenerated, including 15 dense companions. All 10,084 input references matched. The largest lining has 861,341 triangles at 76_39. No delivered map replacement. All-page static checks and four focused Rust tests including 14 staged pages passed. No gameplay, package or release qualification.

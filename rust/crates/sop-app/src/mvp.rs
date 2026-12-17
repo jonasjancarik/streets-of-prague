@@ -163,6 +163,9 @@ pub async fn load_streamed_from_index<D:AssetSource,A:AssetSource,C:AssetSource>
         .context("initial position outside available map tiles")?;
     let sources = match sop_world::tile_sources::TileSources::fetch(data).await {
         Ok(sources) => sources,
+        Err(error) if standing == sop_world::standing_trees::Request::Requested => {
+            return Err(error.context("initial map sources required for traffic signs"));
+        }
         Err(error) => {
             tracing::warn!(%error,"effective source evidence unavailable; footing stays unready");
             Default::default()
