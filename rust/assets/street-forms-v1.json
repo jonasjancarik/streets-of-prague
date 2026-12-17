@@ -1,0 +1,43 @@
+{
+  "road": {
+    "bytes": 12285729,
+    "sha256": "8b2945398bf3135e011b14dfe9c5ea304c4acca8c5f38e3019810aa491adc125",
+    "sources": {
+      "src/car.ts": "d761945f1e23da18f822a4e595ce00b27420a0fd30ef6ade3609cfc7b82a71b6",
+      "src/streetWheels.ts": "2be37709720e9c081a84028bac8d654da1e68d312dcb42a6fdfc9479228f7b63",
+      "src/passengerCabin.ts": "14a5fca8a09f269015f57caed475f1b290b276403c49cde5a02608ba318b23aa",
+      "src/registrationPlates.ts": "77c9964491940bb02f9b4b3230ba205c82f68ed87e77fab302df2adcd12232b7",
+      "src/sedanFinish.ts": "fa749706b5ae078a765f493ca9447da2b3d97a26c48be50062a65887814d9f1d",
+      "public/hatch-street.glb": "21cff404cd864429c9c68e8b58283d5ad30945d1935fa086d5fdd1aa6dcc3966",
+      "public/suv-street.glb": "5ca07546e31b81548679de2fc4f91305b5ddf7f7a80412d981099c877bf33011",
+      "public/van-street.glb": "dacb94f8a8898a9ba052659a8a7338b98d923c9a8a5b448da89e380b7d0d5fff",
+      "public/estate-street.glb": "760ab793dd8c444e798255a13285c296d9d8e5f92127759dbadf5663bb6c75b0",
+      "public/taxi-street.glb": "ceb860bc9d9342a47b1fe583a46c79ad16c4bc4451a8f8fef38289c2897565a9",
+      "public/pickup-street.glb": "7fc9adca18a8222e0796648992f1c6f16e0c57a623f0a0ace11c516dca1d7b3a"
+    }
+  },
+  "patrol": {
+    "bytes": 9778087,
+    "sha256": "596d32b449e8835cb4be33d08f251944f28b1d99a3472b2a33da16336320bb69",
+    "sources": {
+      "src/car.ts": "d761945f1e23da18f822a4e595ce00b27420a0fd30ef6ade3609cfc7b82a71b6",
+      "src/streetWheels.ts": "2be37709720e9c081a84028bac8d654da1e68d312dcb42a6fdfc9479228f7b63",
+      "src/passengerCabin.ts": "14a5fca8a09f269015f57caed475f1b290b276403c49cde5a02608ba318b23aa",
+      "src/registrationPlates.ts": "77c9964491940bb02f9b4b3230ba205c82f68ed87e77fab302df2adcd12232b7",
+      "src/sedanFinish.ts": "fa749706b5ae078a765f493ca9447da2b3d97a26c48be50062a65887814d9f1d",
+      "public/police-street.glb": "c129e89f9deb6209e597612fc1d526a9389debc9a469dd6562812ceab6d1cfa1",
+      "public/police_city-street.glb": "3329bae31cc8ade1072c4b4b3f25f784576c49dd4c30eae9acf6809b8ef26ea4"
+    }
+  },
+  "distant": {
+    "bytes": 1069833,
+    "sha256": "9675d1cd85dd20ffe1a859767a08b01462535a94a6a80c9dc26fd710f37723a1",
+    "sources": {
+      "src/car.ts": "d761945f1e23da18f822a4e595ce00b27420a0fd30ef6ade3609cfc7b82a71b6",
+      "src/streetWheels.ts": "2be37709720e9c081a84028bac8d654da1e68d312dcb42a6fdfc9479228f7b63",
+      "src/passengerCabin.ts": "14a5fca8a09f269015f57caed475f1b290b276403c49cde5a02608ba318b23aa",
+      "src/registrationPlates.ts": "77c9964491940bb02f9b4b3230ba205c82f68ed87e77fab302df2adcd12232b7",
+      "src/sedanFinish.ts": "fa749706b5ae078a765f493ca9447da2b3d97a26c48be50062a65887814d9f1d"
+    }
+  }
+}

@@ -29,6 +29,8 @@ impl Assets {
             "police encoded car allocation"
         );
         let bodies = PreparedPolice::prepare(&cars)?;
+        #[cfg(not(target_arch="wasm32"))]
+        let bodies=bodies.with_street_forms(&cars)?;
         drop(cars);
         encoded = 16 * 1024 * 1024;
         let glb = input(read, "rocketbox/male-adult-10.glb", &mut encoded).await?;

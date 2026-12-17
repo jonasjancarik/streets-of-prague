@@ -700,6 +700,7 @@ pub(crate) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)-
     Ok(())
 }
 struct Body {
+    fitted:Option<sop_world::models::headlights::Mount>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     opaque: Range<u32>,
@@ -1185,7 +1186,9 @@ impl Renderer {
         let bodies = s
             .bodies()
             .iter()
-            .map(|b| Body {
+            .enumerate()
+            .map(|(slot,b)| Body {
+                fitted:s.fitted(slot),
                 vertices: self
                     .device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1333,6 +1336,9 @@ impl Renderer {
                     f.source.provenance.headlamp,
                 )?),
             )));
+        }
+        if h.near && let Some(mount)=n.bodies[super::class_index(class)?].fitted {
+            return Ok(Some((true,Some(mount))));
         }
         Ok(Some((false, None)))
     }

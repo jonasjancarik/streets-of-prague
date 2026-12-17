@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R914 Use original street shells and camera-selected patrol bodies (17 Dec 2026)
+
+The original requestStreetForm and bodyGeometry producers supply six ordinary close shells, four patrol close variants and four distant patrol pages. Native loads bounded, authenticated geometry over the original banks, preserving chassis anchors, cabin layouts, full identity and physical pose ownership. Distance, street view and previous-frame KEEP select patrol pages including on replay. The accepted pages drive glass, driver selection, shadow and headlamp mounts. Native eagerly prepares forms during cold load instead of browser network timing. Strict native and wasm checks passed and test sources typechecked. Focused CPU test passed on all shipped pages. Refresh prior vehicle appearance, driver, headlamp, shadow, memory, cost and recovery evidence.
+
 ## R913 Include all loading poster choices and street birds in full Native inputs (17 Dec 2026)
 
 The full presentation group now covers all 26 loading screen images and the street pigeon GLB. Matched their exact identities to the native decoders. Added a catalogue regression assertion including the middle crowd pair. The static union of 165 input paths matches its identity keys. Existing player and launcher arguments are unchanged. Recheck installed startup, bird and crowd assets in later package qualification.

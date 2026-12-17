@@ -27,6 +27,7 @@ pub struct Instance {
     pub key: BodyKey,
     pub pose: HatchPose,
     pub occupied: bool,
+    pub distant: bool,
     pub external:Option<crate::hatch::ExternalWheels>,
     pub dents:dents::Dents,
     pub self_owned:bool,
@@ -48,7 +49,7 @@ struct PoliceFrame {
     dents:Vec<dents::Dents>,
     cockpit:Option<u32>,
     beacons:Vec<beacons::Beacon>,
-    ranges: [Range<u32>; 4],
+    ranges: [Range<u32>; 8],
     status: Status,
     camera: Option<CameraUniform>,
     sequence: u64,
@@ -139,17 +140,20 @@ impl PoliceFrame {
         self.status.plates.extend(input.iter().map(|i|Plate{id:i.id,registration:i.pose.roll[3].abs()as u32,external:i.external.is_some()}));
         self.status.visible=input.len();self.status.bodies=[0;4];
         self.pose_indices.clear();self.pose_indices.resize(input.len(),0);
+        for distant in [false,true] {
         for key in BodyKey::ALL {
             let start = self.packed.len() as u32;
-            for (n,i) in input.iter().enumerate().filter(|(_,i)| i.key == key) {
+            for (n,i) in input.iter().enumerate().filter(|(_,i)| i.key == key && i.distant==distant) {
                 self.pose_indices[n]=self.packed.len()as u32;
                 if i.cockpit{ensure!(self.cockpit.is_none(),"only one actual Police cockpit");self.cockpit=Some(self.packed.len()as u32);}
                 self.packed.push(i.pose);
                 self.dents.push(i.dents);
                 self.external.push(i.external.unwrap_or_default());
             }
-            self.ranges[key.slot()] = start..self.packed.len() as u32;
-            self.status.bodies[key.slot()] = self.ranges[key.slot()].len();
+            let slot=key.slot()+usize::from(distant)*4;
+            self.ranges[slot] = start..self.packed.len() as u32;
+            self.status.bodies[key.slot()] += self.ranges[slot].len();
+        }
         }
         self.beacons.clear();
         'lamps:for (n,i) in input.iter().enumerate(){for bar in 0..4{let side=usize::from(bar<2);if i.flash[side]>0.{if self.beacons.len()==beacons::LAMPS{break 'lamps;}self.beacons.push(beacons::Beacon{pose:self.pose_indices[n],bar,pad:[0;2]});}}}
@@ -191,7 +195,7 @@ impl ReadyPoliceCars {
         self.frame
             .inputs
             .iter()
-            .filter(|i| i.occupied&&!i.self_owned)
+            .filter(|i| !i.distant&&i.occupied&&!i.self_owned)
             .map(|i| (i.id, i.pose, self.cabins[i.key.slot()].as_slice()))
     }
     pub(super) fn driver_proof(&self) -> (Arc<()>, u64) {
@@ -285,7 +289,7 @@ impl ReadyPoliceCars {
         pass.set_bind_group(1, &self.bind, &[]);
         pass.set_bind_group(2, &self.material, &[]);
         for (body, instances) in self.bodies.iter().zip(&self.frame.ranges) {
-            if instances.is_empty() {
+            if instances.is_empty() || glass && body.glazing.is_empty() {
                 continue;
             }
             let range = if glass {
@@ -332,7 +336,7 @@ impl ReadyPoliceCars {
         pass.set_bind_group(1, &self.bind, &[]);
         pass.set_bind_group(2, &self.material, &[]);
         for (body, instances) in self.bodies.iter().zip(&self.frame.ranges) {
-            if instances.is_empty() {
+            if instances.is_empty() || glass && body.glazing.is_empty() {
                 continue;
             }
             let range = if glass {
@@ -401,7 +405,7 @@ impl Renderer {
             gpu_bytes(s,mode)? <= MAX_GPU_BYTES,
             "police car GPU byte budget"
         );
-        for b in s.bodies() {
+        for b in s.bodies().iter().chain(s.distant()) {
             ensure!(
                 b.vertices.len() * size_of::<NearTrafficVertex>()
                     <= self.device.limits().max_buffer_size as usize
@@ -497,7 +501,10 @@ impl Renderer {
         let bodies = s
             .bodies()
             .iter()
-            .map(|b| Body {
+            .chain(s.distant())
+            .enumerate()
+            .map(|(slot,b)| Body {
+                fitted:if slot<4{s.fitted(slot)}else{None},
                 vertices: self
                     .device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -523,9 +530,7 @@ impl Renderer {
                     .draws
                     .iter()
                     .find(|d| d.surface == Surface::Glazing)
-                    .unwrap()
-                    .indices
-                    .clone(),
+                    .map_or(0..0,|d|d.indices.clone()),
             })
             .collect();
         let lamps = beacon_layout.as_ref().unwrap_or(&pose_layout);
@@ -615,6 +620,7 @@ impl Renderer {
         ready.check(self)?;
         ensure!(ready.owns(s), "police picture asset mismatch");
         let ready = self.police_cars.as_mut().unwrap();
+        ensure!(ready.bodies.len()==8 || !input.iter().any(|i|i.distant),"missing distant Police geometry");
         ready.frame.prepare(camera, aspect, input)?;
         if !self.stage_service_poses() {
             self.flush_source_police_bodies();
@@ -665,11 +671,17 @@ impl Renderer {
         Ok(p.frame.inputs.iter().any(|i| i.id == id && i.pose.model == model))
     }
     pub fn police_light_picture(&self, id: CityActorId) -> Result<bool> {
+        Ok(self.police_optics(id)?.is_some())
+    }
+    pub fn police_optics(&self,id:CityActorId)->Result<Option<(bool,Option<sop_world::models::headlights::Mount>)>> {
         let Some(p) = &self.police_cars else {
-            return Ok(false);
+            return Ok(None);
         };
         p.check(self)?;
-        Ok(p.frame.inputs.iter().any(|i| i.id == id))
+        Ok(p.frame.inputs.iter().find(|i|i.id==id).map(|i|{
+            let mount=p.bodies[i.key.slot()+usize::from(i.distant)*4].fitted;
+            (mount.is_some(),mount)
+        }))
     }
     pub fn police_car_status(&self) -> Option<&Status> {
         self.police_cars.as_ref().map(|r| &r.frame.status)
@@ -720,7 +732,7 @@ impl Renderer {
 /// Complete old/new coordinator plus maximum one-write upload overlap. Shared
 /// immutable models/registration/atmosphere remain charged by their real owners.
 pub fn cpu_preparation_bytes(source:&PreparedPolice)->usize{
- let frame=size_of::<ReadyPoliceCars>()+4*size_of::<Body>()+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>()+size_of::<Instance>()+size_of::<Plate>()+size_of::<CityActorId>()+size_of::<u32>())+4*18*8+beacons::LAMPS*size_of::<beacons::Beacon>();
+ let frame=size_of::<ReadyPoliceCars>()+(source.bodies().len()+source.distant().len())*size_of::<Body>()+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>()+size_of::<Instance>()+size_of::<Plate>()+size_of::<CityActorId>()+size_of::<u32>())+4*18*8+beacons::LAMPS*size_of::<beacons::Beacon>();
  source.bytes()+2*frame+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())+beacons::LAMPS*size_of::<beacons::Beacon>()
 }
 

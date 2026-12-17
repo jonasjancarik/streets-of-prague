@@ -1,5 +1,7 @@
 //! Bounded offline actual-source ordinary near pages. No renderer or JS runtime.
-//! These are source prepareStreetCar's pre-formed pages, never another class's mesh.
+//! Base prepareStreetCar pages and authenticated requestStreetForm replacements.
+#[cfg(not(target_arch="wasm32"))]
+mod street;
 use super::traffic::CLASSES;
 use crate::asset_hash::sha256;
 use anyhow::{Context, Result, ensure};
@@ -68,6 +70,8 @@ struct BodyInfo {
     class: FourWheelClass,
     #[serde(default)]
     key: Option<String>,
+    #[serde(default)]
+    headlamp: Option<[f64;3]>,
     vertex_offset: usize,
     vertex_count: usize,
     index_offset: usize,
@@ -89,6 +93,7 @@ pub struct PreparedNearTraffic {
     pub provenance: Provenance,
     pub encoded_bytes: usize,
     identity: super::ModelIdentity,
+    fitted: [Option<super::headlights::Mount>;8],
 }
 fn hash_text(text: &str) -> Result<[u8; 32]> {
     ensure!(
@@ -117,6 +122,7 @@ impl PreparedNearTraffic {
     pub fn owns(&self, identity: &super::ModelIdentity) -> bool {
         Arc::ptr_eq(&self.identity.0, &identity.0)
     }
+    pub fn fitted(&self, slot:usize)->Option<super::headlights::Mount>{self.fitted[slot]}
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }
@@ -255,11 +261,16 @@ impl PreparedNearTraffic {
             "src/registrationPlates.ts",
             "src/sedanFinish.ts",
         ];
+        let extras: &[&str] = match stage {
+            "requestStreetForm-road"=> &["public/hatch-street.glb","public/suv-street.glb","public/van-street.glb","public/estate-street.glb","public/taxi-street.glb","public/pickup-street.glb"],
+            "requestStreetForm-patrol"=> &["public/police-street.glb","public/police_city-street.glb"],
+            _=> &[],
+        };
         ensure!(
-            provenance.source_hashes.len() == sources.len(),
+            provenance.source_hashes.len() == sources.len()+extras.len(),
             "near traffic source provenance incomplete"
         );
-        for name in sources {
+        for name in sources.into_iter().chain(extras.iter().copied()) {
             hash_text(
                 provenance
                     .source_hashes
@@ -267,6 +278,7 @@ impl PreparedNearTraffic {
                     .context("near traffic source pin missing")?,
             )?;
         }
+        let mut fitted=[None;8];
         let mut cursor = 0usize;
         let mut predicted = size_of::<Self>() + json * 4;
         for (i, (info, class)) in provenance
@@ -275,6 +287,8 @@ impl PreparedNearTraffic {
             .zip(classes.iter().copied())
             .enumerate()
         {
+            ensure!(info.headlamp.is_none()==extras.is_empty(),"Source fitted lamp stage");
+            fitted[i]=info.headlamp.map(super::headlights::Mount::fitted).transpose()?;
             ensure!(
                 info.key.as_deref() == keys.as_ref().map(|k| k[i]),
                 "source body catalogue key mismatch"
@@ -313,7 +327,7 @@ impl PreparedNearTraffic {
                 "near traffic expanded storage budget"
             );
             ensure!(
-                info.groups.len() == 2,
+                info.groups.len() == if stage=="carGeometry-distant"{1}else{2},
                 "near traffic complete solid/glazing groups required"
             );
             let mut end = 0;
@@ -445,6 +459,7 @@ impl PreparedNearTraffic {
             bodies,
             provenance,
             encoded_bytes: cache.len(),
+            fitted,
             identity: super::ModelIdentity(Arc::new(())),
         };
         ensure!(

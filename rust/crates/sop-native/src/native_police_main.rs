@@ -642,6 +642,7 @@ impl App {
             self.launched.elapsed().as_secs_f64(),
         );
         let life_size = self.render_life_size();
+        let street_reach=self.render_models().then(||self.model_quality().car_reach);
         let (
             Some(owner),
             Some(view),
@@ -693,6 +694,7 @@ impl App {
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
             dt,
             life_size,
+            street_reach,
             night,
             self.weather.borrow().time,
             &mvp.avatar,

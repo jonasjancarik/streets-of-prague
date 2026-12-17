@@ -42,8 +42,9 @@ pub async fn prepare(path: &Path, assets: &impl AssetSource) -> Result<Box<Prepa
     const LIMIT: usize = 16 * 1024 * 1024;
     let cache = cache_bytes(path, LIMIT).await?;
     let cars = assets.read("cars.glb").await?;
-    let bodies = Arc::new(PreparedNearTraffic::decode(&cache, &cars)?);
+    let base = PreparedNearTraffic::decode(&cache, &cars)?;
     drop(cache);
+    let bodies = Arc::new(base.with_street_forms(&cars)?);
     let formed_sedan_cpu = async {
         let cache = cache_bytes(&path.with_file_name("formed-sedan-v1.bin"), LIMIT).await?;
         let formed = assets.read("sedan-street.glb").await?;

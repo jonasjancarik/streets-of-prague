@@ -444,7 +444,7 @@ impl App {
                     else { return Ok(None); };
                     Some((false, Some(crate::native_vehicle_lights::bus_mount(&owner.assets.models, class)?)))
                 }
-                Class::Police => r.police_light_picture(id)?.then_some((false, None)),
+                Class::Police => r.police_optics(id)?,
                 Class::Ambulance if crate::native_medical::source_body(id,c) =>
                     r.ambulance_light_picture(id)?.then(|| self.medical.assets.as_ref()
                         .map(|a| (false, Some(a.body.headlamp())))).flatten(),
@@ -613,10 +613,10 @@ impl App {
                 if !near(c) || !peers.vehicle(v) {
                     continue;
                 }
-                if !gpu.renderer.police_light_picture(v.id())? {
+                let Some((fitted,mount))=gpu.renderer.police_optics(v.id())? else {
                     lights.pending();
                     continue;
-                }
+                };
                 light_body(
                     &env,
                     lights,
@@ -625,8 +625,8 @@ impl App {
                     &v.support,
                     if chase.driven() { Mode::Driven } else { Mode::Loose },
                     chase.transform,
-                    models.headlamp_body(c.body_key()),
-                    false,
+                    mount.or_else(||models.headlamp_body(c.body_key())),
+                    fitted,
                 )?;
             }
         }

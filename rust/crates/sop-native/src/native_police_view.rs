@@ -94,9 +94,12 @@ impl SourceReady<'_,'_>{
 struct Wheel {
     id: CityActorId,
     motion: HatchMotion,
+    close:bool,
+    previous_close:bool,
 }
 pub struct View {
     wheels: Vec<Wheel>,
+    detail:Option<([f64;2],f64)>,
     input: Vec<police_cars::Instance>,
     #[cfg(target_arch="wasm32")]
     people: Vec<(usize, CityActorId, AvatarDrawPacket)>,
@@ -129,6 +132,7 @@ impl View {
         let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;
         let room=budget.reserve_memory(Self::room_bytes(cars,people))?;
         Ok(Self {
+            detail:None,
             wheels: Vec::with_capacity(cars),
             input: Vec::with_capacity(cars),
             #[cfg(target_arch="wasm32")]
@@ -203,6 +207,7 @@ impl View {
             );
             self.wheels.push(Wheel {
                 id,
+                close:false,previous_close:false,
                 motion: HatchMotion::from_mounts(
                     &assets.bodies.get(key).wheel_mounts,
                     [car.x, car.y],
@@ -249,7 +254,14 @@ impl View {
             + if car.burnt == Some(true) { 128 } else { 0 };
         // Source CarPool.areaOf: the police body's kind of area rides in paint.w.
         let lamps = areas.pack(id.encoded(), [car.x, car.y], lamps, ground)?;
+        let distant=!assets.bodies.distant().is_empty() && !self.detail.is_some_and(|(eye,reach)|{
+            let reach=if self_owned && driven{reach.max(24.)}else{reach};
+            let reach=if self.wheels[index].previous_close{reach*1.15}else{reach};
+            (car.x-eye[0]).powi(2)+(car.y-eye[1]).powi(2)<reach*reach
+        });
+        self.wheels[index].close = !distant;
         self.input.push(police_cars::Instance {
+            distant,
             id,
             key,
             flash:[0.;2],
@@ -308,6 +320,7 @@ impl View {
         aspect: f32,
         dt: f64,
         life_size: bool,
+        #[cfg(not(target_arch="wasm32"))] street_reach:Option<f64>,
         night: bool,
         time:f64,
         #[cfg(not(target_arch="wasm32"))]model:&sop_world::models::Model,
@@ -322,6 +335,12 @@ impl View {
         ensure!(dt.is_finite() && dt >= 0., "police picture dt");
         let assets = police.assets().clone();
         ensure!(police.contact_officers().len()<=self.picture_capacity(),"actual prepaid Police packet room");
+        #[cfg(not(target_arch="wasm32"))]
+        {self.detail=street_reach.map(|reach|([camera.eye[0],-camera.eye[2]],reach));}
+        // KEEP applies only to the same full identity in the preceding picture.
+        for wheel in &mut self.wheels{
+            wheel.previous_close=std::mem::take(&mut wheel.close);
+        }
         self.input.clear();
         // Prune genuinely retired wheel owners, keeping history across each
         // Traffic -> chase -> loose handoff of the SAME full City key.
@@ -499,7 +518,7 @@ mod retained_room_tests{
         let mut mounts=[0.;16];mounts[0]=1.;mounts[1]=0.3;mounts[2]=0.8;mounts[8]=-1.;
         let mut motion=HatchMotion::from_mounts(&mounts,[2.,3.]).unwrap();
         motion.external([3.,4.],0.1,0.2).unwrap();let plate=motion.registration();let offset=motion.external_offset();
-        view.wheels.push(Wheel{id,motion});
+        view.wheels.push(Wheel{id,motion,close:false,previous_close:false});
         let paid=budget.usage().bytes;
         let hold=budget.reserve_memory(budget.limits().bytes-paid-View::room_bytes(16,16)+1).unwrap();
         assert_eq!(view.reserve_source_room(&budget,16,16),Err(NetworkError::Limit("retained graph budget")));
