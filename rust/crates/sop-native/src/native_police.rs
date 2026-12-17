@@ -1188,8 +1188,7 @@ impl State {
         // future crime, not only Wanted's current player-target sight query.
         for (_, p, _) in crowd.contact_people() {
             let at = [p.x, p.y];
-            if p.state != sop_core::crowd::State::Down
-                && distance(at, target) < 75.
+            if distance(at, target) < 75.
                 && let Some(point) = check(at, target)?
             {
                 return Ok(Some(point));
@@ -2616,9 +2615,10 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
         let hear = crime.heard();
         let radius = if hear { 120. } else { 35. };
         let mut count = 0;
+        // main.ts onlookers includes knocked-down victims and evicted
+        // drivers. The existing report delay gives them time to recover.
         for (_, p, _) in self.crowd.contact_people() {
-            if p.state != sop_core::crowd::State::Down
-                && distance([p.x, p.y], at) < radius
+            if distance([p.x, p.y], at) < radius
                 && (hear || clear(self.environment.world(), [p.x, p.y], at)?)
             {
                 count += 1;

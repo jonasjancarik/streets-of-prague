@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1090 Allow injured civilian witnesses to report crimes (17 Dec 2026)
+
+Police now includes knocked-down victims and evicted drivers in civilian observation and sight preflight as main.ts does. Both sight paths multiply before division at grid edges. Retains the nine-witness cap, civilian then traffic ordering, police sight priority, hearing rules and existing phone delay draw. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1089 Share Source granite and poured concrete finishes across yards and riverbanks (17 Dec 2026)
 
 Land surfaces, quay edging and weirs use Source slab tilt, worn joints, aggregate, damp marks, cracks and close normal derivatives with the existing high detail controls and scan. Corrected the stale test expecting grass bed slot 33, which is held by LegacyBridge. BedLawn maps to 53 and road finish 3. Both focused Naga assembly and validation tests passed after the slot correction. No gameplay or visual qualification.

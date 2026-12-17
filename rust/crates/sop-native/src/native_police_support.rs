@@ -7,6 +7,10 @@ use sop_world::streaming::Coverage;
 fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
+// police.ts clear multiplies before division. Preserve that order at grid edges.
+fn sight_point(a:Point,b:Point,i:usize,n:usize)->Point{
+    std::array::from_fn(|j|a[j]+(b[j]-a[j])*i as f64/n as f64)
+}
 /// Source sees() reaches110m.32m additionally covers actual next mover sweeps,
 /// the other chassis/person centre of a controlled-player contact (<=16m),
 /// and witness movement. A Source tile is uniformly collision-ready, so each
@@ -28,8 +32,7 @@ pub(super) fn sight_support(
     }
     let n = (distance / 2.).ceil().max(1.) as usize;
     for i in 0..=n {
-        let t = i as f64 / n as f64;
-        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let p = sight_point(a,b,i,n);
         for dx in [-32., 0., 32.] {
             for dy in [-32., 0., 32.] {
                 let q = [p[0] + dx, p[1] + dy];
@@ -60,8 +63,7 @@ pub(crate) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, Net
         return Err(NetworkError::Limit("police sight samples"));
     }
     for i in 1..n {
-        let t = i as f64 / n as f64;
-        let [x, y] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let [x, y] = sight_point(a,b,i,n);
         if world.outside_coverage(x, y) { return Ok(false); }
         if !world.ready(x, y) {
             return Err(NetworkError::Invalid("police sight support unavailable"));
