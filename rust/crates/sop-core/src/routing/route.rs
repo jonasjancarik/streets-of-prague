@@ -208,10 +208,15 @@ impl Route {
     }
     fn extend_checked(&mut self,g:&DriveGraph,choice:&mut RouteChoice<'_>,checked:&mut Option<&mut CheckedPick<'_>>)->Result<(),NetworkError>{
         self.owned_by(g)?;
-        while !self.dead && self.legs.iter().filter(|l| l.edge().is_some()).count() < 4 {
+        while !self.dead {
+            let mut edges=self.legs.iter().rev().filter_map(|l|l.edge());
+            let n=edges.clone().count();
+            if n>=16 || (n>=4 && !edges.next().is_some_and(|e|e.meets() ||
+                (e.path().length()<12. && edges.next().is_some_and(|prev|prev.meets())))) {break;}
             let Some(e) = self.legs.back().and_then(RouteLeg::edge).cloned() else {
                 return Ok(());
             };
+            if n>=4 {self._allocation.ensure_owned((n+1)*9,(n+1)*2048)?;}
             let next = if let Some(plan) = &mut self.plan {
                 plan.pop_front()
             } else {
@@ -365,7 +370,7 @@ impl Route {
             limit = limit
                 .min(
                     l.edge()
-                        .map_or(l.speed.unwrap_or(f64::INFINITY), |e| e.speed()),
+                        .map_or(l.speed.unwrap_or(f64::INFINITY), |e| e.speed_along(s,s+d)),
                 )
                 .min(if l.edge().is_none() && l.turn.unwrap_or(0.) > 1.1 {
                     4.5

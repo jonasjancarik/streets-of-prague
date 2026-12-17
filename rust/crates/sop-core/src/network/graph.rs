@@ -202,6 +202,7 @@ pub struct DriveEdge {
     raw: RawStreetEdge,
     path: Polyline,
     lane_offset: f64,
+    middle: f64,
     lane_levels: Option<Vec<(f64, i32)>>,
     speed: f64,
     n: EdgeSerial,
@@ -223,6 +224,11 @@ impl DriveEdge {
     pub fn path(&self) -> &Polyline {
         &self.path
     }
+    pub fn middle(&self)->f64{self.middle}
+    pub fn twin_edge(&self)->Option<Arc<Self>>{
+        self.twin_ref.lock().expect("graph twin query").upgrade()
+    }
+    pub fn two_way(&self)->bool{!self.raw.oneway && self.twin_edge().is_some_and(|t|!t.raw.oneway)}
     pub fn lane_offset(&self) -> f64 {
         self.lane_offset
     }
@@ -342,7 +348,8 @@ fn edge_bytes(e: &RawStreetEdge) -> Result<usize, NetworkError> {
         )
         // Path points plus both geometrically growing scalar arrays; 64 bytes
         // per input point bounds their capacity, not just their current lengths.
-        .and_then(|v| v.checked_add(e.pts.len().checked_mul(64)?))
+        .and_then(|v| v.checked_add(e.source_lane.as_ref().map_or(e.pts.len(),|l|l.path.len()).checked_mul(64)?))
+        .and_then(|v|v.checked_add(e.source_lane.as_ref().map_or(0,|l|l.bytes())))
         .and_then(|v| {
             v.checked_add(
                 e.levels
@@ -382,6 +389,10 @@ fn validate(list: &[RawStreetEdge], l: GraphLimits, walking:bool) -> Result<(), 
             || e.width <= 0.
         {
             return Err(NetworkError::Invalid("edge identity/width"));
+        }
+        if e.split.is_some_and(|p|p.iter().any(|v|!v.is_finite() || *v<0. || v.fract()!=0.))
+            || e.source_lane.as_ref().is_some_and(|p|walking || !p.valid(l.edge_points)) {
+            return Err(NetworkError::Invalid("survey lane"));
         }
         if e.pts.len() < 2 {
             return Err(NetworkError::Invalid("edge points"));
@@ -425,7 +436,7 @@ fn validate(list: &[RawStreetEdge], l: GraphLimits, walking:bool) -> Result<(), 
             }
         }
         points = points
-            .checked_add(e.pts.len())
+            .checked_add(e.pts.len()+e.source_lane.as_ref().map_or(0,|p|p.points()))
             .ok_or(NetworkError::Limit("batch points"))?;
         bytes = bytes
             .checked_add(if walking {walk_edge_bytes(e)?}else{edge_bytes(e)?})
@@ -512,13 +523,28 @@ impl DriveGraph {
         let mut fresh = Vec::new();
         let mut edges = Vec::with_capacity(list.len());
         let mut increments = HashMap::<EdgeSerial, u32>::new();
-        for raw in list {
+        // Source pairs a fresh direction with the first reverse edge. Compute
+        // offsets before creating arcs so published paths never need mutation.
+        let _scratch=self.budget.reserve_memory(list.len()*128)?;
+        let middles={
+            let mut first=HashMap::with_capacity(list.len());
+            for e in &list {first.entry((e.u.as_str(),e.v.as_str())).or_insert(e);}
+            list.iter().map(|e|{
+                let own=kerb_middle(e);
+                if e.oneway || e.source_lane.is_some(){return own;}
+                if let Some(t)=self.outgoing(&e.v).iter().find(|f|f.raw.v==e.u) {
+                    return if t.raw.oneway{own}else{-t.middle};
+                }
+                first.get(&(e.v.as_str(),e.u.as_str())).filter(|t|!t.oneway).map_or(own,|t|(own-kerb_middle(t))/2.)
+            }).collect::<Vec<_>>()
+        };
+        for (raw,middle) in list.into_iter().zip(middles) {
             let e = if let Some(e) = self.by_id.get(&raw.id).or_else(|| pending.get(&raw.id)) {
                 e.clone()
             } else {
                 let n = EdgeSerial(serial(self.count, fresh.len() + 1)?);
-                let off = lane_offset(&raw);
-                let path = Polyline::new(offset_line(&raw.pts, off))?;
+                let off = offset_with_middle(&raw,middle);
+                let path = Polyline::new(raw.source_lane.as_ref().map_or_else(||offset_line(&raw.pts,off),|l|l.path.clone()))?;
                 let levels = raw
                     .levels
                     .as_ref()
@@ -527,9 +553,7 @@ impl DriveGraph {
                 let speed = drive_speed(&raw);
                 let lease = self.budget.acquire(
                     1,
-                    raw.pts
-                        .len()
-                        .checked_mul(2)
+                    raw.pts.len().checked_add(path.pts().len()+raw.source_lane.as_ref().map_or(0,|l|l.points()))
                         .ok_or(NetworkError::Limit("edge points"))?,
                     edge_bytes(&raw)?,
                     0,
@@ -538,6 +562,7 @@ impl DriveGraph {
                     raw,
                     path,
                     lane_offset: off,
+                    middle,
                     lane_levels: levels,
                     speed,
                     n,

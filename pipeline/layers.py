@@ -598,6 +598,36 @@ def assemble_treesize(area: str) -> dict:
     print(f"{area}: tree sizes and canopy put into {written} tiles; other layers preserved", flush=True)
 
 
+def survey_lanes(out, keys):
+    """Measure finished streets only after every neighbour has its final survey."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "rust-survey-lanes.mjs"
+    with subprocess.Popen(["node", str(script), str(out)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as worker:
+        for key in sorted(keys):
+            path = out / "tiles" / f"{key}.json"
+            tile = json.loads(path.read_text(encoding="utf-8"))
+            drive = tile.get("drive")
+            if not drive:
+                continue
+            for edge in drive:
+                edge.pop("sourceLane", None)
+                edge.pop("sourceSplit", None)
+                edge.pop("sourceLanes", None)
+            worker.stdin.write(dumps({"i": tile["i"], "j": tile["j"], "drive": drive}) + "\n")
+            worker.stdin.flush()
+            rows = json.loads(worker.stdout.readline())
+            if len(rows) != len(drive):
+                raise ValueError(f"{key}: incomplete lane survey")
+            for edge, row in zip(drive, rows):
+                if "sourceLane" in row:
+                    edge["sourceLane"] = row["sourceLane"]
+                if row.get("split") and "split" not in edge:
+                    edge["sourceSplit"] = row["split"]
+                if row.get("lanes") and not edge.get("lanes"):
+                    edge["sourceLanes"] = row["lanes"]
+            write(path, dumps(tile))
+
+
 def technical_parking(stack):
     """Project the final Source parking shapes once, retaining the raw lots for future updates."""
     worker = None
@@ -656,6 +686,7 @@ def _assemble_parking(area, project_parking):
             tile["sections"] = sections
             project_parking(tile)
             written += write(path, dumps(tile))
+    survey_lanes(out, (p.stem for p in (out / "tiles").glob("*_*.json") if re.fullmatch(r"-?\d+_-?\d+", p.stem)))
     index["parkingInTiles"] = bool(meta.get("parking"))
     index["parkingBuilt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     write(out / "index.json", dumps(index))
@@ -979,6 +1010,7 @@ def _put_together(area, strict, project_parking):
     write(out_dir / "leaving.json", dumps({graph: list(edges.values()) for graph, edges in outward.items()}))
     print(f"{area}: {len(listed)} tiles, {written} changed → {out_dir.name}/")
     remove_stale(out_dir / "tiles", keys)
+    survey_lanes(out_dir, keys)
     build_cache.report_times(f"{area} assemble", {"total": time.perf_counter() - started})
     return index
 

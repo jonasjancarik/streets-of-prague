@@ -31,6 +31,12 @@ pub struct Street {
     pub park: Option<[Option<sop_core::network::ParkingOrientation>; 2]>,
     pub kerb: Option<[Option<f64>; 2]>,
     pub deck: Option<Vec<[f64; 4]>>,
+    #[serde(alias="sourceSplit")]
+    pub split:Option<[f64;2]>,
+    #[serde(rename="sourceLanes")]
+    pub source_lanes:Option<f64>,
+    #[serde(rename="sourceLane")]
+    pub source_lane:Option<Box<sop_core::network::SurveyLane>>,
 }
 impl Street {
     pub fn graph_edge(&self) -> anyhow::Result<sop_core::network::RawStreetEdge> {
@@ -50,7 +56,7 @@ impl Street {
             name: self.name.clone(),
             pts: self.pts.clone(),
             width: self.width.context("street graph width is absent")?,
-            lanes: self.lanes,
+            lanes: self.source_lanes.or(self.lanes),
             oneway: self.oneway,
             maxspeed: self.maxspeed,
             bridge: self.bridge,
@@ -61,6 +67,8 @@ impl Street {
             park: self.park,
             kerb: self.kerb,
             deck: self.deck.clone(),
+            split:self.split,
+            source_lane:self.source_lane.clone(),
         })
     }
 }

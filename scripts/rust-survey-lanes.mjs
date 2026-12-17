@@ -1,0 +1,58 @@
+// Bake Source street measurements from each tile's survey halo. This is map
+// assembly only. Runtime ownership, topology, claims and traffic remain in Rust.
+import './offline-city.mjs';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+const { DriveGraph } = await import('../src/network.ts');
+const { measureStreets, bedStreets } = await import('../src/laneMiddle.ts');
+const { tramStreets } = await import('../src/tramLanes.ts');
+const { paintIndex } = await import('../src/map/signs.ts');
+const dir = process.argv[2];
+const signs = join(dir, 'traffic-signs.json');
+const paint = paintIndex(existsSync(signs) ? JSON.parse(readFileSync(signs, 'utf8')).paint : []);
+const cache = new Map();
+function read(i,j) {
+  const key = i + '_' + j;
+  const path = join(dir, 'tiles',key + '.json');
+  if (cache.has(key)) return cache.get(key);
+  if (!existsSync(path)) return;
+  const {roads, sections, rails, box} = JSON.parse(readFileSync(path,'utf8'));
+  const part = {box, roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
+    beds:roads?.trambed ?? [], bays:(sections ?? []).flatMap(s=>s.bays??[]),
+    trams:(rails??[]).filter(r=>r.kind==='tram').map(r=>r.pts)};
+  if (cache.size >= 24) cache.delete(cache.keys().next().value);
+  cache.set(key,part);
+  return part;
+}
+function lanes(i,j,drive) {
+  const tiles=[];
+  for(let di=-1;di<=1;di++) for(let dj=-1;dj<=1;dj++){
+    const t=read(i+di,j+dj);
+    if(t) tiles.push(t);
+  }
+  if(!tiles.length) throw Error('missing survey tile');
+  const survey={roads:tiles.flatMap(t=>t.roads), beds:tiles.flatMap(t=>t.beds),
+    bays:tiles.flatMap(t=>t.bays), trams:tiles.flatMap(t=>t.trams),
+    box:[0,1,2,3].map(k=>(k<2?Math.min:Math.max)(...tiles.map(t=>t.box[k])))};
+  for(const e of drive){
+    const split=paint(e.u,e.v)?.split;
+    if(!e.oneway && e.split===undefined) e.split=split??null;
+    else if(e.oneway && !e.lanes && split?.[0]) e.lanes=split[0];
+  }
+  const measured=new Map(), beds=new Map(), trams=new Map();
+  measureStreets(drive,survey,measured);
+  bedStreets(drive,survey,measured,beds);
+  tramStreets(drive,survey.trams,measured,trams);
+  return new DriveGraph().add(drive,measured,beds,trams).map(e=>{
+    const c=e.carriageway;
+    if(!c && !beds.get(e.id)) return {split:e.split,lanes:e.lanes};
+    return {split:e.split,lanes:e.lanes,sourceLane:{path:e.path.pts,rel:e.rels,
+      middle:e.middle,offset:e.laneOffset,width:c?.width,stretches:e.stretches,
+      center:c?.pts,speed:e.speed,levels:e.laneLevels}};
+  });
+}
+for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
+  const {i,j,drive}=JSON.parse(line);
+  process.stdout.write(JSON.stringify(lanes(i,j,drive))+'\n');
+}

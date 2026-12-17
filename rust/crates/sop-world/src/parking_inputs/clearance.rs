@@ -125,11 +125,12 @@ fn visit(
         .filter(|e| !e.raw().bridge && !e.raw().tunnel)
     {
         let points = e.path().pts();
+        let lane = e.raw().source_lane.as_ref().and_then(|l|l.width).map_or(1.25,|w|(w/2.-(e.lane_offset()-e.middle()).abs()-0.1).clamp(0.95,1.25));
         for p in points.windows(2) {
             emit(Segment {
                 a: p[0],
                 b: p[1],
-                clearance: 1.25,
+                clearance: lane,
             })?;
         }
         let radius = pickup.geometry.width / 2. + 0.02;

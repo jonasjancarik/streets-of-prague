@@ -65,7 +65,7 @@ impl Input {
                 );
             }
             ensure!(
-                e.pts.len() <= limits.edge_points
+                e.pts.len() <= limits.edge_points && e.source_lane.as_ref().is_none_or(|l|l.valid(limits.edge_points))
                     && e.levels
                         .as_ref()
                         .is_none_or(|p| p.len() <= limits.edge_points)
@@ -74,7 +74,7 @@ impl Input {
                         .is_none_or(|p| p.len() <= limits.edge_points),
                 "navigation edge exceeds point budget"
             );
-            points = points.saturating_add(e.pts.len());
+            points = points.saturating_add(e.pts.len()+e.source_lane.as_ref().map_or(0,|l|l.points()));
             ensure!(
                 points <= limits.points,
                 "navigation inputs exceed point budget"
@@ -206,7 +206,7 @@ impl Input {
                 .iter()
                 .chain(&self.walk)
                 .map(|e| {
-                    e.id.capacity()
+                    e.source_lane.as_ref().map_or(0,|l|l.bytes()) + e.id.capacity()
                         + e.u.capacity()
                         + e.v.capacity()
                         + e.hw.capacity()

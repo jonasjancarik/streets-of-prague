@@ -2,6 +2,8 @@
 use crate::interaction::distance;
 use serde::{Deserialize, Serialize};
 mod graph;
+mod lanes;
+pub use lanes::{SurveyLane,Stretch,kerb_middle,each_way};
 pub(crate) use graph::Lease as OwnedAllocation;
 pub use graph::no_strolling;
 pub use graph::{
@@ -50,6 +52,11 @@ pub struct RawStreetEdge {
     pub kerb: Option<[Option<f64>; 2]>,
     #[serde(default)]
     pub deck: Option<Vec<[f64; 4]>>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(alias="sourceSplit")]
+    pub split:Option<[f64;2]>,
+    #[serde(default,rename="sourceLane",skip_serializing_if="Option::is_none")]
+    pub source_lane:Option<Box<SurveyLane>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkError {
@@ -171,6 +178,10 @@ pub fn offset_point(pts: &[Point], i: usize, d: f64) -> Point {
     ]
 }
 pub fn lane_offset(e: &RawStreetEdge) -> f64 {
+    offset_with_middle(e,kerb_middle(e))
+}
+fn offset_with_middle(e:&RawStreetEdge,middle:f64)->f64{
+    if let Some(l)=&e.source_lane{return l.offset;}
     let n = e.lanes.unwrap_or(0.);
     let w = carriageway(e);
     let off = if narrow(e) {
@@ -180,17 +191,17 @@ pub fn lane_offset(e: &RawStreetEdge) -> f64 {
         let lw = w / lanes;
         w / 2. - lw * (((lanes - 1.) / 2.).floor() + 0.5)
     } else {
-        let per = ((if n == 0. { 2. } else { n }).max(2.) / 2.)
-            .floor()
-            .max(1.);
-        let lw = w / (2. * per);
-        clamp(lw * (per - 0.5), 1.6, w / 2. - 1.)
+        let [mine,other]=each_way(e.lanes,e.split);
+        let lw = w / (mine+other);
+        clamp(w/2.-lw/2., 1.6, w / 2. - 1.)
     };
+    let off=off+middle;
     e.kerb
         .and_then(|k| k[0])
         .map_or(off, |right| off.min((right - 1.).max(0.5)))
 }
 fn carriageway(e: &RawStreetEdge) -> f64 {
+    if let Some(w)=e.source_lane.as_ref().and_then(|l|l.width){return w;}
     e.kerb
         .and_then(|k| k[0].zip(k[1]))
         .map_or(e.width, |(a, b)| e.width.min(a + b))
@@ -215,11 +226,13 @@ pub fn drive_speed(e: &RawStreetEdge) -> f64 {
         .maxspeed
         .filter(|v| *v != 0.)
         .map_or(class, |v| (v / 3.6).min(class));
-    if narrow(e) { speed.min(5.) } else { speed }
+    if let Some(l)=&e.source_lane{return l.speed;}
+    if narrow(e) { speed.min((5.+(carriageway(e)-3.)*2.1).clamp(5.,8.33)) } else { speed }
 }
 pub fn lane_levels(e: &RawStreetEdge, lane: &Polyline) -> Option<Vec<(f64, i32)>> {
+    if let Some(l)=&e.source_lane{return l.levels.clone();}
     let spans = e.levels.as_ref()?;
-    if spans.is_empty() || lane_offset(e) == 0. {
+    if spans.is_empty() || lane.pts==e.pts {
         return Some(spans.clone());
     }
     let mut i = 1;
