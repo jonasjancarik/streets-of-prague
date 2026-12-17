@@ -17,7 +17,7 @@ impl App {
             || self.game.view != View::Overhead
             || !self.platform_eligible()
             || self.metro_trip.active()
-            || self.photo.active()
+            || self.photo.free()
             || self.game.paused
             || self.missions.as_ref().is_some_and(|m| m.dialog_active())
             || !crate::native_transit_input::wait_held(

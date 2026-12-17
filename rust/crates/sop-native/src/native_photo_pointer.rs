@@ -119,7 +119,8 @@ fn event(
 }
 impl App {
     pub(super) fn photo_contact(&mut self, owner: Owner, phase: Phase, pos: [f64; 2]) {
-        if !self.photo.active()
+        if !self.photo.free()
+            || (!self.photo.active() && matches!(owner, Owner::Finger(_)))
             || self.pointer_panel() != Panel::None
             || self.occluded
             || self.suspended
@@ -135,7 +136,7 @@ impl App {
         let size = window.inner_size();
         let dpr = window.scale_factor();
         let renderer = self.gpu.as_ref().map(|g| &g.renderer);
-        let layout = if self.photo.hidden() {
+        let layout = if !self.photo.active() || self.photo.hidden() {
             None
         } else {
             let Some(l) = renderer.and_then(|r| r.hud_layout()).filter(|l| {

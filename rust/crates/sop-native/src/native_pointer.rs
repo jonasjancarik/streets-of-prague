@@ -1211,6 +1211,38 @@ impl App {
                 _=>{}
             }
         }
+        // A live geographic link leaves the ordinary HUD in charge of
+        // clicks. Only unclaimed mouse presses may start a canvas drag.
+        let linked = self.photo.free() && !self.photo.active()
+            && panel == Panel::None && self.overhead_input_available()
+            && !self.navigation_map.active() && !self.metro_trip.active()
+            && !self.game.paused && !self.phone_visible(panel);
+        if !linked && !self.photo.active() {
+            self.photo_drag = None;
+        }
+        if linked {
+            match event {
+                WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
+                    if self.pointer.pressed.is_some() { return true; }
+                    self.mouse_position = self.pointer.position.map(|[x, y]| (x, y));
+                    self.photo_pointer(if *state == ElementState::Pressed { P::Press } else { P::Release }, true);
+                    return true;
+                }
+                WindowEvent::CursorMoved { position, .. } if self.photo_drag.is_some() => {
+                    self.pointer.position = Some([position.x, position.y]);
+                    self.photo_pointer(P::Move { x: position.x, y: position.y }, false);
+                    return true;
+                }
+                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. }
+                    if self.photo_drag.is_some() => return true,
+                WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. }
+                    if self.photo_drag.is_some() => {
+                    self.photo_pointer(P::Release, false);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let input = match event {
             WindowEvent::CursorMoved { position, .. } => Some(P::Move {
                 x: position.x,
@@ -1259,6 +1291,11 @@ impl App {
         if let Some(input) = input {
             match self.pointer_input(input, event_loop) {
                 Ok(true) if !modal => return true,
+                Ok(false) if linked && matches!(input, P::Press) => {
+                    self.mouse_position = self.pointer.position.map(|[x, y]| (x, y));
+                    self.photo_pointer(input, false);
+                    return true;
+                }
                 Err(error) => tracing::debug!(%error,"pointer input refused"),
                 _ => {}
             }

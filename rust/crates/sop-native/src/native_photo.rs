@@ -123,6 +123,7 @@ struct Linked {
     epoch:u32,
     wanted:Free,
     altitude:Option<f64>,
+    level:bool,
     shown:Option<Free>,
 }
 pub struct State {
@@ -244,7 +245,7 @@ impl State {
         if self.active() || epoch==0 || altitude.is_some_and(|v|!v.is_finite()) {return Err(Error::Invalid);}
         wanted.eye_xy()?;
         self.returning=None;
-        self.linked=Some(Linked{epoch,wanted,altitude,shown:None});
+        self.linked=Some(Linked{epoch,wanted,altitude,level:altitude.is_some(),shown:None});
         Ok(())
     }
     pub(super) fn free(&self)->bool { self.active() || self.linked.is_some() }
@@ -388,18 +389,28 @@ impl State {
         s.selected = (s.selected as i32 + delta).rem_euclid(5) as usize;
         Ok(())
     }
+    fn drag_target(&mut self, epoch: u32, orbit: bool) -> Result<&mut Free, Error> {
+        if let Some(link) = self.linked.as_mut() {
+            if link.epoch != epoch { return Err(Error::Stale); }
+            link.level |= orbit;
+            return Ok(&mut link.wanted);
+        }
+        let session = self.session.as_mut().ok_or(Error::Inactive)?;
+        if session.epoch != epoch { return Err(Error::Stale); }
+        Ok(&mut session.wanted)
+    }
     pub fn orbit(&mut self, epoch: u32, heading: f64, tilt: f64) -> Result<(), Error> {
         if !heading.is_finite() || !tilt.is_finite() {
             return Err(Error::Invalid);
         }
-        let s = self.session(epoch)?;
+        let camera = self.drag_target(epoch, true)?;
         let next = tilt.clamp(0., 75.);
-        if next != s.wanted.tilt {
-            let distance = s.wanted.height / s.wanted.tilt.to_radians().cos();
-            s.wanted.height = (distance * next.to_radians().cos()).clamp(5., 1500.);
+        if next != camera.tilt {
+            let distance = camera.height / camera.tilt.to_radians().cos();
+            camera.height = (distance * next.to_radians().cos()).clamp(5., 1500.);
         }
-        s.wanted.tilt = next;
-        s.wanted.heading = heading.rem_euclid(360.);
+        camera.tilt = next;
+        camera.heading = heading.rem_euclid(360.);
         Ok(())
     }
     pub fn wheel(&mut self, epoch: u32, delta_y: f64) -> Result<(), Error> {
@@ -432,7 +443,8 @@ impl State {
         {
             return Err(Error::Invalid);
         }
-        let c = self.session(epoch)?.wanted;
+        let north_up = self.linked.is_some_and(|link| !link.level);
+        let c = *self.drag_target(epoch, false)?;
         if turn {
             return self.orbit(epoch, c.heading + dx * 0.25, c.tilt - dy * 0.2);
         }
@@ -440,6 +452,16 @@ impl State {
         let metres = 2. * c.height * (FOV.to_radians() / 2.).tan() / (viewport_height * cos);
         // testkit.ts uses rad(compass), the same axis as the free eye.
         let h = (90. - c.heading).to_radians();
+        // testkit.ts projects north into the orbit camera's screen axes
+        // until the first turn. A terrain-relative link stays terrain-relative.
+        let (dx, dy) = if north_up {
+            let x = -h.cos();
+            let y = h.sin() * cos;
+            let len = x.hypot(y);
+            ((y * dx - x * dy) / len, (x * dx + y * dy) / len)
+        } else {
+            (dx, dy)
+        };
         let across = -dx * metres;
         let forward = dy * metres / cos;
         let x = c.x + across * h.sin() + forward * h.cos();
@@ -450,9 +472,9 @@ impl State {
         {
             return Err(Error::Invalid);
         }
-        let s = self.session(epoch)?;
-        s.wanted.x = x;
-        s.wanted.y = y;
+        let camera = self.drag_target(epoch, false)?;
+        camera.x = x;
+        camera.y = y;
         Ok(())
     }
     /// Returns Source slider's actual time edit; App owns Clock::set_time and
@@ -476,7 +498,7 @@ impl State {
             let c=link.wanted;
             let Some(ground)=terrain(c.x,c.y) else{return Ok(None)};
             let mut view=c.frame(link.altitude.unwrap_or(ground))?;
-            if link.altitude.is_none(){view.up=[0.,0.,-1.];}
+            if !link.level{view.up=[0.,0.,-1.];}
             link.shown=Some(c);
             return Ok(Some(view));
         }
@@ -515,4 +537,26 @@ fn live_link_keeps_eye_and_target_while_the_town_runs() {
     state.release_link();
     assert!(!state.free() && state.returning(4));
     assert!(state.streaming(4).unwrap().is_none());
+}
+
+#[test]
+fn live_north_up_pan_then_orbit_tracks_terrain_without_pausing() {
+    let mut state = State::default();
+    let camera = Free { x: 0., y: 0., height: 100., tilt: 0., heading: 90. };
+    state.link(4, camera, None).unwrap();
+    assert_eq!(state.drag(5, 1., 1., true, 600.), Err(Error::Stale));
+    state.drag(4, 60., 0., false, 600.).unwrap();
+    let demand = state.streaming(4).unwrap().unwrap();
+    let metres = 20. * (FOV.to_radians() / 2.).tan();
+    assert!((demand.terrain[0] + metres).abs() < 1e-10);
+    assert!(demand.terrain[1].abs() < 1e-10);
+    state.drag(4, 0., -150., true, 600.).unwrap();
+    let turned = state.frame(4, |_, _| Some(11.)).unwrap().unwrap();
+    assert_eq!(turned.up, [1., 0., 0.]);
+    assert_eq!(turned.target[1], 11.);
+    assert!((turned.eye[1] - 11. - 100. * 30f64.to_radians().cos()).abs() < 1e-10);
+    state.drag(4, 60., 0., false, 600.).unwrap();
+    let next = state.streaming(4).unwrap().unwrap();
+    assert!((next.terrain[1] - metres).abs() < 1e-10);
+    assert_eq!(state.original_paused(), None);
 }

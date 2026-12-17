@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R955 Connect live geographic camera panning and orbit controls (17 Dec 2026)
+
+Geographic camera links now accept unclaimed mouse drags while simulation continues. North-up pan uses the projected screen axes until right or Shift drag levels the orbit. Terrain-relative links retain terrain targeting through rotation. Fixed altitude stays fixed. HUD and finger input remain separate and the waiting camera yields. Strict native and test compilation passed. Earlier Photo, streaming and audio evidence predates the affected changes and their rows are reopened for verification.
+
 ## R954 Recover when the first audio gesture finds no device (17 Dec 2026)
 
 A successful software graph with unavailable output now retains one unadvanced voice in the city-owned return slot. The native context starts nonrunning in this case. Existing visible-device polling can attach that voice after hot-plug without another gesture, retaining pause, preference and radio gates. Constructor errors still use gesture retry. Strict native and test compilation passed. Device behavior remains unverified.

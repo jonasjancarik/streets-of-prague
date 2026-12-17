@@ -3647,6 +3647,7 @@ impl App {
     // Only explicit player choices write playerView. Scripted captures and
     // temporary Photo/ride cameras must leave the startup preference alone.
     fn select_player_view(&mut self, view: View) {
+        self.photo_drag = None;
         self.photo.release_link();
         self.native_follow.select_view(&mut self.game, view);
         self.statistics.camera(self.game.view,false);
