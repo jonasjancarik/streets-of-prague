@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R923 Resolve walking and tram furniture effects in release order (17 Dec 2026)
+
+The R2 walker, tram sweeps and loose pairs now visit actual Rapier contact counterparts in release order through a reusable paid rank list. No second solve or waking. Strict native and wasm passed, native and physics tests typechecked. Six focused CPU tests passed for roster order, identity, mass response, deck gates and cooldowns. Recheck dense piles and spill order in the game.
+
 ## R922 Expose hosted news and source links on the native start screen (17 Dec 2026)
 
 Source newsletter and repository links are available from the standard bilingual start footer after the beta note. The published web link appears on a detected version difference. Keyboard, pointer, touch and controller use the fixed launcher with modal ownership, cooldown, localized guidance and a fallback address. The settings reader includes the version notice. Strict native and wasm passed, native and app tests typechecked. No external actions or runtime validation.

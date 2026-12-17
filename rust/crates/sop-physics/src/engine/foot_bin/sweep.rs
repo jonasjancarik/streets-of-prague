@@ -61,6 +61,7 @@ impl Sweep {
         start: Option<(Body, Motion, Vector)>,
         props: &mut [Prop],
         motions: &[Motion],
+        loose: &mut super::super::loose_effects::Effects,
         sequence: u64,
     ) -> Result<(), Error> {
         self.recoil = [0.; 2];
@@ -73,7 +74,9 @@ impl Sweep {
             return Err(Error::Limit);
         }
         let mut impulse = Vector::ZERO;
-        for (p, &pm) in props.iter_mut().zip(motions) {
+        for i in loose.receivers(b, walker, props, sequence)? {
+            let p = &mut props[i];
+            let pm = motions[i];
             if !p.detached || b.sleeping(p.body) && b.sleeping(walker) {
                 continue;
             }
@@ -219,10 +222,12 @@ mod tests {
             )
         });
         let motions = [Motion::sample(&b, pb).unwrap()];
+        let mut loose = super::super::super::loose_effects::Effects::default();
+        loose.begin(&b, std::slice::from_ref(&p), 60).unwrap();
         b.step();
         let mut sweep = Sweep::default();
         sweep
-            .read(&b, start, std::slice::from_mut(&mut p), &motions, 60)
+            .read(&b, start, std::slice::from_mut(&mut p), &motions, &mut loose, 60)
             .unwrap();
         let velocity = b.velocity(pb);
         proxies.restore_frozen_sources(&mut b).unwrap();

@@ -15,6 +15,7 @@ pub struct Cue {
 }
 pub(super) struct Effects {
     order: Vec<usize>,
+    contacts: Vec<usize>,
     awake: [bool; CAP],
     events: Vec<Cue>,
     sequence: Option<u64>,
@@ -23,6 +24,7 @@ impl Default for Effects {
     fn default() -> Self {
         Self {
             order: Vec::with_capacity(CAP),
+            contacts: Vec::with_capacity(CAP),
             awake: [false; CAP],
             events: Vec::with_capacity(CAP),
             sequence: None,
@@ -34,7 +36,7 @@ fn serial(b: &Backend, p: &Prop) -> u64 {
 }
 impl Effects {
     pub(super) const fn heap_bytes() -> usize {
-        CAP * (size_of::<Cue>() + size_of::<usize>())
+        CAP * (size_of::<Cue>() + 2 * size_of::<usize>())
     }
     pub(super) fn begin(&mut self, b: &Backend, props: &[Prop], step: u64) -> Result<(), Error> {
         if props.len() > CAP || !self.events.is_empty() {
@@ -101,32 +103,68 @@ impl Effects {
         let step = self.sequence.ok_or(Error::ForeignSource)?;
         for (s, body) in actors.budget_slots() {
             let Key::Tram(key) = s.key else { continue };
-            if !self.touching_piece(b, body) {
+            self.find_contacts(b, body, props)?;
+            if self.contacts.is_empty() {
                 continue;
             }
             // Frozen Source rail velocity is restored before effects dispatch.
             let by = (key.id().0, body, Motion::sample(b, body)?, 30000.);
-            for k in 0..self.order.len() {
-                let i = self.order[k];
+            for slot in 0..self.contacts.len() {
+                let i = self.order[self.contacts[slot]];
                 self.pair(b, by, &mut props[i], pm[i], true, step)?;
             }
         }
         Ok(())
     }
-    fn touching_piece(&self, b: &Backend, body: Body) -> bool {
-        b.world
-            .narrow_phase
-            .contact_pairs_with(body.collider)
-            .any(|p| {
-                let h = if p.collider1 == body.collider {
-                    p.collider2
-                } else {
-                    p.collider1
-                };
-                b.world.colliders[h]
-                    .parent()
-                    .is_some_and(|rb| super::bridge_opening::released(&b.world.bodies[rb]))
-            })
+    // The solver can enumerate a sparse pile in any order. Map each actual
+    // counterpart back to its release rank, then restore looseFurniture.each
+    // order before consuming cooldowns or accumulating walking impulses.
+    fn find_contacts(&mut self, b: &Backend, body: Body, props: &[Prop]) -> Result<(), Error> {
+        self.contacts.clear();
+        for pair in b.world.narrow_phase.contact_pairs_with(body.collider) {
+            let other = if pair.collider1 == body.collider {
+                pair.collider2
+            } else {
+                pair.collider1
+            };
+            let Some(parent) = b.world.colliders[other].parent() else {
+                continue;
+            };
+            let rb = &b.world.bodies[parent];
+            if !super::bridge_opening::released(rb) {
+                continue;
+            }
+            let Ok(rank) = self
+                .order
+                .binary_search_by_key(&(rb.user_data as u64), |&i| serial(b, &props[i]))
+            else {
+                continue;
+            };
+            // Only the exact collider queried by solved() is authoritative.
+            if props[self.order[rank]].body.collider != other {
+                continue;
+            }
+            if self.contacts.len() == CAP {
+                return Err(Error::Limit);
+            }
+            self.contacts.push(rank);
+        }
+        self.contacts.sort_unstable();
+        self.contacts.dedup();
+        Ok(())
+    }
+    pub(super) fn receivers<'a>(
+        &'a mut self,
+        b: &Backend,
+        body: Body,
+        props: &[Prop],
+        step: u64,
+    ) -> Result<impl Iterator<Item = usize> + use<'a>, Error> {
+        if self.sequence != Some(step) {
+            return Err(Error::ForeignSource);
+        }
+        self.find_contacts(b, body, props)?;
+        Ok(self.contacts.iter().map(|&rank| self.order[rank]))
     }
     pub(super) fn apart(
         &mut self,
@@ -141,11 +179,13 @@ impl Effects {
         for n in 0..self.order.len() {
             let i = self.order[n];
             let a = &props[i];
-            if !self.awake[i] || !self.touching_piece(b, a.body) {
+            if !self.awake[i] {
                 continue;
             }
             let by = (serial(b, a), a.body, pm[i], a.mass());
-            for k in 0..self.order.len() {
+            self.find_contacts(b, a.body, props)?;
+            for slot in 0..self.contacts.len() {
+                let k = self.contacts[slot];
                 let j = self.order[k];
                 if j == i || (k < n && self.awake[j]) {
                     continue;
@@ -207,11 +247,37 @@ mod tests {
             body,
             detached: true,
             heard_step: None,
-            spills: 0, spill_level: None,
+            spills: 0,
+            spill_level: None,
             pending_fixing: None,
             pending_fixing_by: None,
             source: PropSource::Bench(std::sync::Weak::new(), f),
         }
+    }
+    #[test]
+    fn receivers_follow_detachment_across_roster_reordering_and_ignore_distant_bodies() {
+        let mut b = Backend::new();
+        b.world.gravity = Vector::ZERO;
+        let first = piece(&mut b, 0.59, Family::Paper);
+        let remote = piece(&mut b, 30., Family::Glass);
+        let second = piece(&mut b, -0.59, Family::Cabinet);
+        let centre = piece(&mut b, 0., Family::Bench);
+        let roster = [second, centre, remote, first];
+        let mut cues = Effects::default();
+        cues.begin(&b, &roster, 1).unwrap();
+        b.step();
+        assert!(cues.receivers(&b, roster[1].body, &roster, 2).is_err());
+        let contacts = cues
+            .receivers(&b, roster[1].body, &roster, 1)
+            .unwrap()
+            .collect::<Vec<_>>();
+        assert_eq!(contacts, [3, 0]);
+        assert_eq!(
+            cues.receivers(&b, roster[2].body, &roster, 1)
+                .unwrap()
+                .count(),
+            0
+        );
     }
     #[test]
     fn apart_keeps_release_order_and_receiver_cooldown_without_reapplying_impulse() {

@@ -1137,7 +1137,7 @@ impl Scene {
                     .map(|motion|(body,motion,self.backend.world.bodies[body.body].translation()))
             }).transpose()?;
             self.backend.step_with_sources(&self.chunks);
-            r.sweep.read(&self.backend,foot,&mut self.props,&props,self.steps+1)?;
+            r.sweep.read(&self.backend,foot,&mut self.props,&props,&mut r.loose,self.steps+1)?;
             r.proxies.restore_frozen_sources(&mut self.backend)?;
             self.steps += 1;
             if !self.backend.finite() {
