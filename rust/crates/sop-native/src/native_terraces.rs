@@ -51,7 +51,13 @@ impl App {
         {
             let mut markets=std::mem::take(&mut stream.markets);
             markets.update(stream,dt,self.progress.clock.day(),self.progress.clock.hour(),self.progress.season_day,street);
-            gpu.renderer.stage_festive(markets.locations,self.lighting_state.map_or(0.,|s|s.windows as f32),self.progress.weather.conditions().cover as f32)?;
+            let anchors = std::array::from_fn(|i| {
+                let site=markets.festive.iter().find(|site|site.index==i)?;
+                markets.locations[i][0]?;
+                let r=stream.cache.resident(stream.coverage.at(site.centre)?)?;
+                Some((r.ticket,site.centre,&*r.payload.as_ref()?.world))
+            });
+            gpu.renderer.stage_festive(markets.locations,anchors,self.lighting_state.map_or(0.,|s|s.windows as f32),self.progress.weather.conditions().cover as f32)?;
             stream.markets=markets;
             #[cfg(feature="rapier-physics")]
             self.physics.sync_markets(u64::from(self.scene_epoch),&mut stream.markets.bodies)?;

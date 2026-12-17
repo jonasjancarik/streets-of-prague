@@ -64,6 +64,8 @@ pub fn sites(map: &MapIndex) -> anyhow::Result<Vec<Site>> {
 pub const GEOMETRY_BYTES: usize = 33_090_024;
 #[derive(serde::Deserialize)]
 pub struct Catalogue {
+    #[serde(rename="crownSeed")]
+    pub crown_seed:u32,
     pub ranges: Vec<[u32; 5]>,
     pub flues: Vec<[f64; 5]>,
     pub count: usize,

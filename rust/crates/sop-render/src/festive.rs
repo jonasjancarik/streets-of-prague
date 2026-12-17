@@ -5,9 +5,13 @@ use anyhow::{Context, Result, ensure};
 use sop_world::festive::{Catalogue, GEOMETRY_BYTES};
 use std::sync::Mutex;
 use wgpu::BufferUsages as Usage;
+#[path="festive_lights.rs"]
+mod lights;
+pub use lights::Anchor;
 const MAX: usize = 279;
-pub const CPU: usize = GEOMETRY_BYTES + 40 * 1024 * 1024;
-pub const GPU: usize = GEOMETRY_BYTES + 26 * 1024 * 1024 + MAX * 80;
+const POSES:usize=MAX+lights::BULBS;
+pub const CPU: usize = lights::CPU + GEOMETRY_BYTES + 40 * 1024 * 1024;
+pub const GPU: usize = GEOMETRY_BYTES + 26 * 1024 * 1024 + POSES * 80 + 12 * 44;
 pub type Locations = [[Option<[f32; 3]>; 13]; 4];
 pub struct Assets {
     catalogue: Catalogue,
@@ -60,6 +64,7 @@ pub(super) struct Bank {
     lit: crate::antialiasing::Pipeline,
     glow: crate::antialiasing::Pipeline,
     shadow: wgpu::RenderPipeline,
+    bulb: wgpu::Buffer,
     mesh: wgpu::Buffer,
     buffer: wgpu::Buffer,
     poses: wgpu::BindGroup,
@@ -68,6 +73,7 @@ pub(super) struct Bank {
     upload: Mutex<Upload>,
 }
 struct Upload {
+    lights:lights::Lights,
     instances: Vec<Instance>,
     draws: Vec<[u32; 3]>,
     last: Option<(Locations, f32, f32)>,
@@ -99,7 +105,8 @@ impl Renderer {
         let light = self.shared_atmosphere.as_ref().context("Christmas light")?;
         let code = shader(kit.vertex_instances)?;
         let mut instances = Vec::new();
-        instances.try_reserve_exact(MAX)?;
+        instances.try_reserve_exact(POSES)?;
+        let lights=lights::Lights::new(&assets.catalogue,&assets.data)?;
         let mut draws = Vec::new();
         draws.try_reserve_exact(MAX)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -108,12 +115,13 @@ impl Renderer {
             &self.device,
             "Christmas trees and market huts",
             &assets.data,
-            Usage::VERTEX,
+            Usage::VERTEX|Usage::COPY_DST,
         );
+        let bulb=crate::buffer_upload::create(&self.device,"Christmas crown bulb",bytemuck::cast_slice(&lights::tetrahedron()),Usage::VERTEX);
         let layout = kit.pipeline.get_bind_group_layout(1);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Christmas locations"),
-            size: (MAX * 80) as u64,
+            size: (POSES * 80) as u64,
             usage: Usage::COPY_DST
                 | if kit.vertex_instances {
                     Usage::VERTEX
@@ -253,11 +261,13 @@ impl Renderer {
             shadow,
             glow,
             mesh: mesh?,
+            bulb: bulb?,
             buffer,
             poses,
             materials,
             catalogue: assets.catalogue,
             upload: Mutex::new(Upload {
+                lights,
                 instances,
                 draws,
                 last: None,
@@ -266,7 +276,7 @@ impl Renderer {
         });
         Ok(())
     }
-    pub fn stage_festive(&self, at: Locations, night: f32, snow: f32) -> Result<()> {
+    pub fn stage_festive(&self, at: Locations, anchors:[Option<Anchor<'_>>;4], night: f32, snow: f32) -> Result<()> {
         let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.festive.as_ref()) else {
             ensure!(
                 at.iter().flatten().all(Option::is_none),
@@ -276,7 +286,7 @@ impl Renderer {
         };
         let dark = (night * 3.).min(1.);
         let mut u = bank.upload.lock().unwrap();
-        if u.last == Some((at, dark, snow)) {
+        if !u.lights.stage(anchors)? && u.last == Some((at, dark, snow)) {
             return Ok(());
         }
         if u.last.as_ref().is_none_or(|(old,_,_)|old!=&at){self.stage_stove_pipes(&at,&bank.catalogue.flues);}
@@ -305,6 +315,8 @@ impl Renderer {
                 u.draws.push([kind, first, n]);
             }
         }
+        let Upload{lights,instances,..}=&mut *u;
+        lights.append(instances,&at,dark);
         u.dirty = true;
         u.last = Some((at, dark, snow));
         Ok(())
@@ -321,9 +333,10 @@ impl Renderer {
         if u.instances.is_empty() {
             return (0, 0);
         }
+        let (bytes,writes)=u.lights.flush(&self.queue,&b.mesh);
         let data = bytemuck::cast_slice(&u.instances);
         self.queue.write_buffer(&b.buffer, 0, data);
-        (data.len() as u64, 1)
+        (bytes+data.len() as u64, writes+1)
     }
 }
 impl Ready {
@@ -369,6 +382,14 @@ impl Ready {
             pass.draw(start..start + n, i as u32..i as u32 + 1);
             stats.actor_draws += 1;
             stats.triangles += u64::from(n / 3);
+        }
+        if !shadow && u.instances.len()>u.draws.len() {
+            pass.set_pipeline(&b.lit);
+            pass.set_bind_group(2,&b.materials[0],&[]);
+            pass.set_vertex_buffer(0,b.bulb.slice(..));
+            pass.draw(0..12,u.draws.len() as u32..u.instances.len() as u32);
+            stats.actor_draws+=1;
+            stats.triangles+=4*(u.instances.len()-u.draws.len()) as u64;
         }
     }
 }

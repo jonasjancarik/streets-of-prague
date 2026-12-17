@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1019 Light resident Wenceslas crowns and project Christmas pools (17 Dec 2026)
+
+The authenticated Prague tree bank retains the RNG position after Source bulbs. Each Wenceslas tile generation selects broadleaf crowns from actual standing matrices, scatters instanced tetrahedra, and continues the same random stream for fence boards. Tree pools at all four markets follow resident ground. GPU writes and memory are charged. Generator check reproduced the mesh. Strict Windows native and Wasm checks and native/world/render test compilation passed. Other map projections still use the Prague decorative seed. Recheck refinement, removal, recovery, sloped streets and night views in stabilization.
+
 ## R1018 Offer Auto when a manual graphics level stays slow (17 Dec 2026)
 
 Fixed presets consume real frame intervals and work acknowledgements in five consecutive Source windows. Pause, stall, waiting, busy, warmup and settling rules keep manual timing separate from Auto. Separate seen keys distinguish lowest and chosen-level warnings. The localized HUD points to Pause > Settings where Keep or Switch to Auto use normal keyboard, controller and touch actions and the existing transactional selection path. Software rendering retains the driver notice. Shared status now handles the extra page. Strict native and Wasm checks and app/native test compilation passed. Verify presentation, controls, admission and persistence on device.

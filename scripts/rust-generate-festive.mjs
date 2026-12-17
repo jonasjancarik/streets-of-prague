@@ -16,6 +16,7 @@ const {rng}=await import('../src/map/geo.ts');
 const box=JSON.parse(readFileSync('public/data/praha_now/index.json')).bbox_wgs84;
 const trees=placeChristmasTrees(box);
 const ranges=[],buffers=[],flues=[];
+let crownSeed;
 let count=0;
 function add(site,anchor,kind,gs){
  const start=count;
@@ -32,7 +33,9 @@ function add(site,anchor,kind,gs){
  if(start!==count)ranges.push([site,anchor,kind,start,count-start]);
 }
 for(const [site,tree] of trees.entries()){
- const r=rng(Math.round(tree.x*7+tree.y*13)>>>0||1),h=tree.height;
+ let seed=Math.round(tree.x*7+tree.y*13)>>>0||1;
+ const next=rng(seed),h=tree.height;
+ const r=()=>{seed=(seed+0x6d2b79f5)>>>0;return next();};
  for(const [j,stall] of tree.stalls.entries()){
    const m=marketStalls([stall],r,()=>0);
    add(site,j+1,0,m.solid);add(site,j+1,1,m.garland);add(site,j+1,2,m.wood);add(site,j+1,3,m.roofing);add(site,j+1,4,m.goods);
@@ -46,11 +49,12 @@ for(const [site,tree] of trees.entries()){
  add(site,0,1,[boughs(h,r)]);
  add(site,0,0,[solids(h,r)]);
  add(site,0,5,[lights(h,r,[])]);
+ if(tree.lit)crownSeed=seed;
  add(site,0,2,fence(h,r));
  add(site,0,6,[pool({...tree,x:0,y:0},()=>0,[]).geometry]);
 }
 const data=Buffer.concat(buffers);
-const meta={box,trees,ranges,flues,count,sha:createHash('sha256').update(data).digest('hex')};
+const meta={box,trees,crownSeed,ranges,flues,count,sha:createHash('sha256').update(data).digest('hex')};
 const store=(path,buf)=>{
  if(process.argv.includes('--check')){
    if(!readFileSync(path).equals(buf))throw Error(path+' changed');
