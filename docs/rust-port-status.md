@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R956 Sample the passenger taxi beacon before city movement (17 Dec 2026)
+
+The live beacon now snapshots the actual cab position, support and proximity after pending actions and before the arrival check and city steps. Closing an order clears the snapshot while retaining animation phase. Touch and keyboard boarding still consult the live waiting cab. Strict native and test compilation passed. The approach frame and physical holds remain unverified.
+
 ## R955 Connect live geographic camera panning and orbit controls (17 Dec 2026)
 
 Geographic camera links now accept unclaimed mouse drags while simulation continues. North-up pan uses the projected screen axes until right or Shift drag levels the orbit. Terrain-relative links retain terrain targeting through rotation. Fixed altitude stays fixed. HUD and finger input remain separate and the waiting camera yields. Strict native and test compilation passed. Earlier Photo, streaming and audio evidence predates the affected changes and their rows are reopened for verification.

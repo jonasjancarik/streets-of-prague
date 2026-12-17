@@ -183,6 +183,7 @@ pub(super) struct State {
     paid: Option<(Firm, f64)>,
     note_t: f64,
     marker_clock: f64,
+    marker: Option<sop_render::navigation_indicators::TaxiMarker>,
     rows: [String; 12],
 }
 fn edges(stream: &Streaming, at: [f64; 2], radius: f64) -> Result<Vec<Arc<DriveEdge>>> {
@@ -296,7 +297,16 @@ impl State {
             .iter()
             .find(|a| a.vehicle().id() == id && a.taxi_order().is_some())
     }
-    pub(super) fn marker(
+    pub(super) fn near(&self, traffic: &NativeTraffic, game: &Game) -> bool {
+        self.phase == Phase::Waiting && self.agent(traffic).is_some_and(|agent| {
+            let c = &agent.vehicle().car;
+            (c.x - game.walker.x).hypot(c.y - game.walker.y) < 7.
+        })
+    }
+    pub(super) fn marker(&self) -> Option<sop_render::navigation_indicators::TaxiMarker> {
+        self.marker
+    }
+    fn sample_marker(
         &self,
         traffic: &NativeTraffic,
         game: &Game,
@@ -472,16 +482,8 @@ impl App {
             && !self.ferries.active()
             && !self.funicular.active()
             && !self.player_air.active()
-            && self.taxi.phase == Phase::Waiting
             && crate::native_interaction::street_level(&self.game)
-            && self
-                .city_traffic
-                .as_ref()
-                .and_then(|t| self.taxi.agent(t))
-                .is_some_and(|a| {
-                    let c = &a.vehicle().car;
-                    (c.x - self.game.walker.x).hypot(c.y - self.game.walker.y) < 7.
-                })
+            && self.city_traffic.as_ref().is_some_and(|t| self.taxi.near(t, &self.game))
         {
             self.taxi.pending = Some(Action::Board);
             return true;
@@ -705,11 +707,9 @@ impl App {
         if dt <= 0. {
             return Ok(None);
         }
+        self.taxi.marker = None;
         if !self.taxi.preparing() {
             self.taxi.note_t -= dt;
-            if matches!(self.taxi.phase, Phase::Coming | Phase::Waiting) {
-                self.taxi.marker_clock += dt;
-            }
         }
         if !self.taxi.busy() {
             return Ok(None);
@@ -742,13 +742,7 @@ impl App {
                 Action::Call(firm) => self.call_taxi(firm)?,
                 Action::Cancel => self.end_taxi(Notice::Cancelled)?,
                 Action::Board => {
-                    if self
-                        .taxi
-                        .agent(self.city_traffic.as_ref().unwrap())
-                        .is_some_and(|a| {
-                            let c = &a.vehicle().car;
-                            (c.x - self.game.walker.x).hypot(c.y - self.game.walker.y) < 7.
-                        })
+                    if self.taxi.near(self.city_traffic.as_ref().unwrap(), &self.game)
                     {
                         self.taxi.phase = Phase::Riding;
                         self.taxi.selected = 0;
@@ -773,6 +767,13 @@ impl App {
                 }
             }
         }
+        // Taxi.update marks after the input action, before its arrival check
+        // and before the world steps. HUD and boarding still read live distance.
+        if matches!(self.taxi.phase, Phase::Coming | Phase::Waiting) {
+            self.taxi.marker_clock += dt;
+        }
+        self.taxi.marker = self.city_traffic.as_ref()
+            .and_then(|traffic| self.taxi.sample_marker(traffic, &self.game));
         if self.taxi.landing_needed.is_some() {
             return Ok(None);
         }
@@ -1183,7 +1184,11 @@ mod tests {
     fn closing_a_booking_keeps_the_beacon_phase_and_separates_notes_from_fares() {
         let mut state=State { phase:Phase::Riding,marker_clock:4.25,scale:6.,metres:250.,..Default::default() };
         for note in [Notice::Arrived,Notice::None,Notice::Crash,Notice::Broke,Notice::Cancelled] {
+            state.marker = Some(sop_render::navigation_indicators::TaxiMarker {
+                position: [1., 2., 3.], clock: state.marker_clock, near: true,
+            });
             state.close(note);
+            assert!(state.marker().is_none());
             assert!(!state.busy());
             assert_eq!(state.scale,1.);
             assert_eq!(state.metres,0.);

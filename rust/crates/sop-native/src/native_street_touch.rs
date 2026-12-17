@@ -587,8 +587,7 @@ impl App {
                     && self
                         .city_traffic
                         .as_ref()
-                        .and_then(|a| self.taxi.marker(a, &self.game))
-                        .is_some_and(|m| m.near)
+                        .is_some_and(|a| self.taxi.near(a, &self.game))
                 {
                     t.primary = Some(Action::Enter);
                 } else if self.platform_eligible() {

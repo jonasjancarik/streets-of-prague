@@ -11119,7 +11119,7 @@ impl App {
             self.publish_steer_guide(funded,dt);
             let marker = self.city_traffic.as_ref()
                 .filter(|_| funded && !self.menu_loading && !self.held_start_preview())
-                .and_then(|t| self.taxi.marker(t, &self.game));
+                .and_then(|_| self.taxi.marker());
             if let Some(gpu) = &mut self.gpu {
                 gpu.renderer.update_road_markers(marker,if funded{ready_goals}else{[None;2]});
             }
