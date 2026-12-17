@@ -3,13 +3,30 @@ use sop_world::furniture_placement::models::{BOUNDS, BYTES, RANGES};
 use wgpu::util::DeviceExt;
 
 pub(super) const BUFFER: u64 = BYTES as u64 + 6 * 44;
-pub(super) const TEXTURES: u64 = 11_184_812 + 5_592_404 + 2 * 1_398_100;
+pub(super) const TEXTURES: u64 = 5_592_404 + 2 * 1_398_100 + 11_184_812 + 5_592_404 + 2 * 1_398_100;
 pub(super) struct Bank {
     vertices: wgpu::Buffer,
     materials: Vec<(wgpu::Texture, wgpu::BindGroup)>,
+    detail: [wgpu::Texture;3],
     minute: Option<u32>,
 }
 impl Bank {
+    pub(super) fn bind(&self,renderer:&Renderer,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,tex:&wgpu::Texture)->wgpu::BindGroup {
+        let repeat=renderer.device.create_sampler(&crate::formed_sedan::textures::sampler(false));
+        let views=[tex,&self.detail[0],&self.detail[1],&self.detail[2]].map(|t|t.create_view(&Default::default()));
+        let [atlas,normal,steel,plastic]=[(0,0),(2,1),(3,2),(4,3)].map(|(binding,index)|wgpu::BindGroupEntry{
+            binding,resource:wgpu::BindingResource::TextureView(&views[index]),
+        });
+        renderer.device.create_bind_group(&wgpu::BindGroupDescriptor{
+            label:Some("Source furniture atlas, relief and local finishes"),
+            layout,
+            entries:&[
+                atlas,normal,steel,plastic,
+                wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(sampler)},
+                wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::Sampler(&repeat)},
+            ],
+        })
+    }
     pub(super) fn prints(&self) -> &wgpu::BindGroup {
         &self.materials[0].1
     }
@@ -45,7 +62,18 @@ impl Bank {
                 contents: &bytes,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
-        let mut materials = Vec::with_capacity(4);
+        let upload=|src:&[u8],size:u32| -> Result<wgpu::Texture> {
+            let mut pixels=image::load_from_memory_with_format(src,image::ImageFormat::WebP)?.into_rgba8();
+            ensure!(pixels.dimensions()==(size,size),"furniture finish dimensions");
+            image::imageops::flip_vertical_in_place(&mut pixels);
+            Ok(renderer.picture(pixels.as_raw(),[size,size],true)?.prepare_mips(wgpu::TextureFormat::Rgba8Unorm))
+        };
+        let detail=[
+            upload(include_bytes!("../../../../../public/furniture-normal.webp"),1024)?,
+            upload(include_bytes!("../../../../../public/painted-steel.webp"),512)?,
+            upload(include_bytes!("../../../../../public/plastic-scuffs.webp"),512)?,
+        ];
+        let mut bank=Self{vertices,materials:Vec::with_capacity(4),minute:None,detail};
         for (size, source, light) in [
             (
                 1024,
@@ -81,36 +109,16 @@ impl Bank {
             let tex = renderer
                 .picture(&pixels, [size, height], true)?
                 .prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
-            let bind = renderer
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Source street print"),
-                    layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(
-                                &tex.create_view(&Default::default()),
-                            ),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(sampler),
-                        },
-                    ],
-                });
-            materials.push((tex, bind));
+            let bind=bank.bind(renderer,layout,sampler,&tex);
+            bank.materials.push((tex,bind));
         }
-        Ok(Self {
-            vertices,
-            materials,
-            minute: None,
-        })
+        Ok(bank)
     }
     pub(super) fn texture_bytes(&self) -> u64 {
         self.materials
             .iter()
-            .map(|(tex, _)| crate::texture_resolution::rgba_texture_bytes(tex))
+            .map(|(tex,_)|tex).chain(&self.detail)
+            .map(crate::texture_resolution::rgba_texture_bytes)
             .sum()
     }
     // streetClockHands.ts rewrites just the two final quads on each dial.

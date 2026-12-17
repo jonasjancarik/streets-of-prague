@@ -11,8 +11,8 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
             && l.max_bind_groups >= 4
             && l.max_bindings_per_bind_group >= 8
             && l.max_texture_dimension_2d >= 2048
-            && l.max_sampled_textures_per_shader_stage >= 5
-            && l.max_samplers_per_shader_stage >= 3,
+            && l.max_sampled_textures_per_shader_stage >= 8
+            && l.max_samplers_per_shader_stage >= 4,
         "bin geometry/material/binding limits"
     );
     Ok(())
@@ -84,6 +84,10 @@ impl Renderer {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
             self.adapter.get_downlevel_capabilities().flags,
         )?;
+        crate::building_plaster_mips::validate_format(
+            self.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm),
+            self.adapter.get_downlevel_capabilities().flags,
+        )?;
         let picture=self.picture(&a.upload,[1024,1024],true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -136,6 +140,42 @@ impl Renderer {
                             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                             count: None,
                         },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 4,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 5,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
                     ],
                 });
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -164,25 +204,11 @@ impl Renderer {
                 },
             ],
         });
-        let view = texture.create_view(&Default::default());
         let sampler = self
             .device
             .create_sampler(&crate::formed_sedan::textures::sampler(true));
-        let material_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("retained bin atlas bind"),
-            layout: &material_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
         let street_bank=street::Bank::upload(self,&material_layout,&sampler)?;
+        let material_bind=street_bank.bind(self,&material_layout,&sampler,&texture);
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

@@ -419,8 +419,9 @@ impl Renderer {
                     clip,
                     &mut status,
                 )?;
-                if street && i.family==Family::PosterCase && let Some(m)=frame.next.get_mut(before){
-                    m[0][3]=17.;m[1][3]=edition as f32;
+                if street && let Some(m)=frame.next.get_mut(before){
+                    m[0][3]=i.family.kind() as u8 as f32;
+                    if i.family==Family::PosterCase {m[1][3]=edition as f32;}
                 }
             }
             frame.next_pins.push(Pin {
@@ -440,8 +441,10 @@ impl Renderer {
                 clip,
                 &mut status,
             )?;
-            if street && p.source().family()==Family::PosterCase && let Some(m)=frame.next.get_mut(before){
-                m[0][3]=17.;m[1][3]=p.source().poster_edition as f32;
+            if street && let Some(m)=frame.next.get_mut(before){
+                let family=p.source().family();
+                m[0][3]=family.kind() as u8 as f32;
+                if family==Family::PosterCase {m[1][3]=p.source().poster_edition as f32;}
             }
             status.rigid += 1;
         }

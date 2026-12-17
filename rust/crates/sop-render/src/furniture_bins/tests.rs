@@ -57,13 +57,13 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
         );
         assert_eq!(module.entry_points.len(), 3);
         assert!(code.contains("o.depth=o.clip.w"));
-        assert!(code.contains("bins_fog(vec4(color,1.),i.depth)"));
-        assert!(code.contains("select(.92,.86,options.y>.5)"));
+        assert!(code.contains("bins_fog(vec4(color+glow,1.),i.depth)"));
+        assert!(code.contains("select(.86,.58,plastic)"));
         assert!(!code.contains("srgb_oetf")); // One encoding remains in SourceScene's output pass.
     }
     assert_eq!(size_of::<CameraUniform>(), 80);
     assert_eq!(size_of::<[[f32; 4]; 4]>(), 64);
-    assert_eq!(OWNED_GPU_BYTES, 2_155_636);
+    assert_eq!(OWNED_GPU_BYTES, 37_178_208);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,

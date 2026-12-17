@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1069 Apply relief and local material finishes to street furniture (17 Dec 2026)
+
+Installed furniture-normal, painted-steel and plastic-scuffs in the shared street and loose object materials. Triplanar detail follows local coordinates and plain atlas swatch. Retained model kind selects container roughness and grime. Added linear mip chains and updated resource accounting and binding checks. Recheck WGSL validation, texture filtering, impacts and street and overhead presentation. Previous furniture rendering evidence is historical.
+
 ## R1068 Match overcast lighting, street fog and graduated picture filters (17 Dec 2026)
 
 Ported e0af0444 direct and hemisphere closed-cloud terms and eye-level mist bounds. Added shared default vignette 4, clamp after shading, independent top hard and soft graduated filters in the existing output pass with native F4 controls and persisted settings. Original fixtures preserved. Refreshed CPU-only TypeScript lighting (2920) and atmosphere (1718) fixtures. Node and GPU-disabled Chrome atmosphere outputs had zero float32 differences. Rust test code compiled only. Revalidate photo, ambient lighting, grade, shadow, street weather and all post evidence.

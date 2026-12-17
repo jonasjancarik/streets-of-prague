@@ -196,5 +196,5 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         world.upgrade().is_none(),
         "detached draw must not keep retired home World/IR alive"
     );
-    assert_eq!(OWNED_GPU_BYTES, 2_155_636);
+    assert_eq!(OWNED_GPU_BYTES, 37_178_208);
 }
