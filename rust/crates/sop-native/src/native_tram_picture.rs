@@ -212,7 +212,7 @@ impl Pictures {
                     break;
                 }
                 let s = &mut row.support[support_index];
-                let level = s.track(world, xy[0], xy[1]);
+                let level = s.track_tram(world, xy[0], xy[1]);
                 let hf = support::surface(world, a.x, a.y, level);
                 let hb = support::surface(world, b.x, b.y, level);
                 ensure!(

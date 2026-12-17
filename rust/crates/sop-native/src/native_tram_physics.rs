@@ -74,7 +74,7 @@ impl Physics{
                 for at in [[p.x,p.y],[a.x,a.y],[b.x,b.y]]{
                     if !world.ready(at[0],at[1]){self.hold=Some("actual_tram_bogie_support");return Ok(self.hold);}
                 }
-                let level=supports[part].track(world,p.x,p.y);
+                let level=supports[part].track_tram(world,p.x,p.y);
                 let hf=support::surface(world,a.x,a.y,level);let hb=support::surface(world,b.x,b.y,level);
                 if ![hf,hb].into_iter().all(f64::is_finite){self.hold=Some("actual_tram_bogie_height");return Ok(self.hold);}
                 let pitch=(hf-hb).atan2(2.*pivot);

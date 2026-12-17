@@ -2537,6 +2537,7 @@ impl<'a> PreparedGround<'a> {
     }
 }
 impl Ground for PreparedGround<'_> {
+    fn tram_level(&self,x:f64,y:f64)->Option<i32>{self.world(x,y).and_then(|w|w.tram_level(x,y))}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{self.world(x,y).map_or(&[],|w|w.tram_stop_lanes(x,y))}
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
         match self.stream {
@@ -2636,6 +2637,7 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn tram_level(&self,x:f64,y:f64)->Option<i32>{match self{Self::Stream(w)=>w.tram_level(x,y),Self::Bounded(w)=>w.tram_level(x,y)}}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{match self{Self::Stream(w)=>w.tram_stop_lanes(x,y),Self::Bounded(w)=>w.tram_stop_lanes(x,y)}}
     fn placement_region_ready(&self, bounds:[[f64;2];2])->bool { self.source_crowd_region_ready(bounds) }
     fn outside_coverage(&self, x:f64, y:f64) -> bool {
@@ -2767,6 +2769,7 @@ impl Streaming {
     }
 }
 impl Ground for Streaming {
+    fn tram_level(&self,x:f64,y:f64)->Option<i32>{self.world(x,y).and_then(|w|w.tram_level(x,y))}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{self.world(x,y).map_or(&[],|w|w.tram_stop_lanes(x,y))}
     fn placement_region_ready(&self, bounds:[[f64;2];2])->bool { self.source_crowd_region_ready(bounds) }
     fn outside_coverage(&self, x: f64, y: f64) -> bool {

@@ -10,6 +10,7 @@ pub struct TramStopLane{
     pub x:f64,pub y:f64,pub ang:f64,pub near:f64,pub far:f64,pub from:f64,pub to:f64,
 }
 pub trait Ground {
+    fn tram_level(&self,_x:f64,_y:f64)->Option<i32>{None}
     fn tram_stop_lanes(&self,_x:f64,_y:f64)->&[TramStopLane]{&[]}
     /// Full prepared owner coverage for a suspended Source query box. Unknown
     /// providers fail closed; sparse point probes are not whole-region proof.
@@ -96,6 +97,7 @@ pub trait Ground {
     }
 }
 impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
+    fn tram_level(&self,x:f64,y:f64)->Option<i32>{(**self).tram_level(x,y)}
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[TramStopLane]{(**self).tram_stop_lanes(x,y)}
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> { (**self).placement_cell(x,y) }
     fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,crate::network::NetworkError>{

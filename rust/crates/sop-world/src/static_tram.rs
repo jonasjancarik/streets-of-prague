@@ -33,6 +33,20 @@ pub struct DeckRail {
     pub level: i32,
     pub pts: Vec<[f64; 2]>,
 }
+impl DeckRail {
+    pub(crate) fn distance(&self, x: f64, y: f64) -> f64 {
+        self.pts.windows(2).map(|pair| {
+            let [ax,ay] = pair[0];
+            let dx = pair[1][0] - ax;
+            let dy = pair[1][1] - ay;
+            let len2 = dx*dx + dy*dy;
+            let k = if len2 == 0. { 0. } else {
+                (((x-ax)*dx + (y-ay)*dy) / len2).clamp(0.,1.)
+            };
+            (x-ax-dx*k).hypot(y-ay-dy*k)
+        }).fold(f64::INFINITY, f64::min)
+    }
+}
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct StationDeckTracks {
     #[serde(default)]

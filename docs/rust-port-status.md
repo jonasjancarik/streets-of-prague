@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1064 Reacquire tram decks and exclude rail bridges from lamp supports (17 Dec 2026)
+
+Applied e0af0444 rail survey lookup in tile order with strict two metre capture and a distinct missing survey result. Physics, pictures and service use the retained support and retry after missing data or jumps beyond 12 metres. The lowest bridge lamp query excludes railway tracks within five metres on that level. Regression code covers retry and jump boundary. Revalidate bridge transitions, streamed reacquisition, tram contact and lamps.
+
 ## R1063 Separate car and tram overhead camera lift (17 Dec 2026)
 
 Applied e0af0444 walking height 90m and car height 94m with capped 42m speed lift. Manual trams retain their independent spring target. Updated linked views, heading-up, cold lamp reach, shared core and photo/Metro regression cases. Strict Windows and Wasm checks and native/app/core test compilation passed before a test-only rounding tolerance adjustment. Original camera evidence remains historical. Recheck view radii, streaming, photo and handoffs.

@@ -23,6 +23,28 @@ pub(crate) fn project_cell(world:&(impl Ground + ?Sized),x:f64,y:f64)->Option<u8
 #[cfg(test)]
 mod cold_cell_tests{
     use super::*;
+    #[test]
+    fn tram_retries_until_surveyed_then_reacquires_after_jump() {
+        struct Deck(std::cell::Cell<u32>);
+        impl Ground for Deck {
+            fn ready(&self,_:f64,_:f64)->bool {true}
+            fn height(&self,_:f64,_:f64)->f64 {0.}
+            fn solid(&self,_:f64,_:f64)->bool {false}
+            fn tram_level(&self,x:f64,_:f64)->Option<i32> {
+                self.0.set(self.0.get()+1);
+                (self.0.get()>1).then_some(if x==0. {2} else {0})
+            }
+            fn level_height(&self,_:f64,_:f64,l:i32)->f64 {if l==2 {10.}else{0.}}
+        }
+        let world=Deck(std::cell::Cell::new(0));
+        let mut s=Support::default();
+        assert_eq!(s.track_tram(&world,0.,0.),0);
+        assert_eq!(s.track_tram(&world,0.,0.),2);
+        s.track_tram(&world,7.,5.);
+        assert_eq!(world.0.get(),2);
+        assert_eq!(s.track_tram(&world,14.,10.1),0);
+        assert_eq!(world.0.get(),3);
+    }
     struct World{ready:bool,level:Option<i32>,height:f64}
     impl Ground for World{
         fn ready(&self,_:f64,_:f64)->bool{self.ready}
@@ -109,6 +131,8 @@ pub struct Support {
     #[serde(rename = "roadLevel")]
     pub road_level: Option<i32>,
     pub grounded: bool,
+    #[serde(skip)]
+    on_rails: bool,
     pub overboard: Option<Overboard>,
     #[serde(rename = "e")]
     pub edge: Option<EdgeHint>,
@@ -198,6 +222,18 @@ impl Support {
         self.level = Some(level);
         self.height = Some(world.level_height(x, y, level));
         self.previous = Some([x, y]);
+    }
+    /// A missing deck survey is retried even when the tram has not moved.
+    pub fn track_tram(&mut self, world: &impl Ground, x: f64, y: f64) -> i32 {
+        let jumped = self.previous.is_some_and(|p| (x-p[0]).abs() + (y-p[1]).abs() > 12.);
+        if self.level.is_none() || jumped || !self.on_rails {
+            let level = world.tram_level(x,y);
+            self.on_rails = level.is_some();
+            if let Some(level) = level {
+                self.hint = Some(Hint::Number(level));
+            }
+        }
+        self.track(world,x,y)
     }
     pub fn track(&mut self, world: &impl Ground, x: f64, y: f64) -> i32 {
         let numeric = match self.hint {

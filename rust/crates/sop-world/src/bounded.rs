@@ -1688,7 +1688,12 @@ impl World {
             ensure!(h.is_finite(), "lamp actual bridge sample pending");
             if best.is_none_or(|(id,_)|s.level<id) {best=Some((s.level,h));}
         }
-        Ok(best.map(|(_,h)|h))
+        // Reject the lowest deck if it belongs to a railway. Do not promote
+        // a higher road crossing into its place.
+        let tracks = self.tiles[0].metadata.bridge_tracks.as_deref().unwrap_or_default();
+        Ok(best.filter(|&(level,_)| !tracks.iter().any(|r| {
+            r.level == level && r.distance(x,y) <= 5.
+        })).map(|(_,h)|h))
     }
     /// Source Tiles.statueFixtures nearest declared positive deck, in source order.
     /// A missing tile/grid is not a substitute floor for visual fixtures.
@@ -2428,6 +2433,22 @@ fn crowd_decks_use_only_positive_masked_cells() {
     }
 }
 impl sop_core::play::Ground for World {
+    fn tram_level(&self,x:f64,y:f64)->Option<i32> {
+        let tile = self.tiles.iter().find(|t| {
+            let [a,b,c,d]=t.metadata.r#box;
+            x>=a && x<c && y>=b && y<d
+        })?;
+        let rails = tile.metadata.deck_rails.as_deref()?;
+        let (mut level,mut best) = (0,2.);
+        for rail in rails {
+            let distance = rail.distance(x,y);
+            if distance < best {
+                level = rail.level;
+                best = distance;
+            }
+        }
+        Some(level)
+    }
     fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{
         self.tiles.iter().find(|t|{
             let [a,b,c,d]=t.metadata.r#box;
