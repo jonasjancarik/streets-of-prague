@@ -906,8 +906,8 @@ mod tests {
         rows[1] = "Where to?   D-PAD  A   4× speed".into();
         assert!(reader.update(Panel::Taxi, false, &rows).is_none());
         rows[0] = "TAXI   150 Kč   Hopla   5 KM/H   Taxametr 29 Kč   E Vystoupit".into();
-        rows[1] = "Kam?   1-0  UP/DOWN  SPACE   Kolona".into();
-        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Kam?. E Vystoupit. Kolona"));
+        rows[1] = "Kam pojedeme?   1-0 UP/DOWN SPACE   Uvízl v koloně".into();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Kam pojedeme?. E Vystoupit. Uvízl v koloně"));
     }
 
     #[test]
@@ -933,11 +933,11 @@ mod tests {
     fn taxi_list_reads_both_columns_in_number_order_until_focus() {
         let mut reader = Reader::default();
         let mut rows = vec![String::new(); 7];
-        rows[1] = "Kam?   1-0  UP/DOWN  SPACE".into();
+        rows[1] = "Kam pojedeme?   1-0 UP/DOWN SPACE".into();
         rows[2] = format!("{:25}  6  Smíchov", "  1  Újezd");
         rows[3] = format!("{:25}  7  Dejvice", "  2  Malá Strana");
         assert_eq!(reader.update(Panel::Taxi, false, &rows),
-            Some("Kam?. 1-0  UP/DOWN  SPACE. 1  Újezd. 2  Malá Strana. 6  Smíchov. 7  Dejvice"));
+            Some("Kam pojedeme?. 1-0 UP/DOWN SPACE. 1  Újezd. 2  Malá Strana. 6  Smíchov. 7  Dejvice"));
         rows[2].replace_range(..1, ">");
         assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("1  Újezd"));
         rows[1].push_str("   4× rychlost");
@@ -949,11 +949,11 @@ mod tests {
         let mut reader = Reader::default();
         let mut rows = vec![String::new(); 7];
         rows[0] = "TAXI   150 Kč".into();
-        rows[1] = "Kam?   1-0".into();
+        rows[1] = "Kam pojedeme?   1-0".into();
         rows[3] = format!("{:25}> 7  Smíchov", "  2  Malá Strana");
         assert_eq!(
             reader.update(Panel::Taxi, false, &rows),
-            Some("Kam?. 7  Smíchov")
+            Some("Kam pojedeme?. 7  Smíchov")
         );
         rows[0] = "TAXI   190 Kč".into();
         assert_eq!(reader.update(Panel::Taxi, false, &rows), None);

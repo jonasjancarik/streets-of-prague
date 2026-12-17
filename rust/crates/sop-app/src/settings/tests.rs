@@ -43,11 +43,17 @@ fn streaming_memory_only_changes_custom() {
         p.input(Key::Left,s);
         p.input(Key::Down,s);
         assert_eq!(p.selected(),Row::StreamingMemory);
+        if lang == Lang::Cs {
+            let rows = p.rows(s);
+            assert!(rows.iter().any(|r| r.contains("Paměť pro načítání okolí") && r.ends_with("Automaticky")));
+            assert!(rows[MESSAGE_ROW].contains("VLASTNÍ NASTAVENÍ"));
+        }
         assert_eq!(p.input(Key::Activate,s),Action::Consumed);
         s.graphics.choice=Choice::Custom;
         for chip in [1,2,3,4,0] {
             assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::StreamingMemory(chip)));
             s.graphics.streaming_memory=Some(chip);
+            if lang == Lang::Cs { assert!(p.rows(s)[MESSAGE_ROW].contains("RAM A VRAM")); }
             assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));
         }
         s.graphics.choice=Choice::Auto;

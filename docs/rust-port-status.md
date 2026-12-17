@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R992 Localize streaming controls and restore taxi destination cues (17 Dec 2026)
+
+Czech streaming memory, automatic selection and hardware limit notes now use the shared settings translator. Restore Source sharpness wording, the taxi destination question, destination prefix and jam notice. Preserve separate choice and dispatch slots for spoken cues. Strict native and Wasm checks and app/native test compilation passed. Verify panel width, menu switching, clipping and speech live.
+
 ## R991 Route detached post collisions through loose body effects (17 Dec 2026)
 
 Released boards, lamps, wire poles and sign assemblies now produce mass-scaled dents and looseFurniture.against sounds from actual solver contacts. Preserve maximum standing impact independently and dispatch by release serial after rail sounds. The vehicle and loose body share their respective existing cooldown scopes even if numeric keys coincide. Native player, original and ridden consumer paths use the same event. Added cooldown regression. Strict native and Wasm checks and native/world/physics test compilation passed. Physical response, simultaneous impacts and mix unverified.

@@ -936,13 +936,18 @@ impl State {
     fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64, touch:bool) -> &[String] {
         self.cursor_visible |= pad;
         use std::fmt::Write;
-        let dest = self.dest.and_then(|i| self.places.source(i)).map_or(if cs {"Kam?"}else{"Where to?"}, |i|place_name(i,cs));
-        let choose=if self.places.len()==0 {if cs {"Žádné cíle na mapě"}else{"No destinations on this map"}}else if pad {"D-PAD  A"}else if touch {if cs {"Klepni na cíl"}else{"Tap a destination"}}else if self.places.len()<10 {"UP/DOWN  SPACE"}else{"1-0  UP/DOWN  SPACE"};
-        let _=write!(self.rows[1],"{dest}   {choose}");
+        if let Some(i) = self.dest.and_then(|i| self.places.source(i)) {
+            self.rows[1].push_str(if cs { "Cíl: " } else { "To " });
+            self.rows[1].push_str(place_name(i, cs));
+        } else {
+            self.rows[1].push_str(if cs { "Kam pojedeme?" } else { "Where to?" });
+        }
+        let choose=if self.places.len()==0 {if cs {"Žádné cíle na mapě"}else{"No destinations on this map"}}else if pad {"D-PAD  A"}else if touch {if cs {"Klepni na cíl"}else{"Tap a destination"}}else if self.places.len()<10 {"UP/DOWN  SPACE"}else{"1-0 UP/DOWN SPACE"};
+        let _=write!(self.rows[1],"   {choose}");
         if self.loading {
             self.rows[1].push_str(if cs {"   Načítání ulic"}else{"   Loading streets"});
         }else if jam>15. {
-            self.rows[1].push_str(if cs {"   Kolona"}else{"   Stuck in traffic"});
+            self.rows[1].push_str(if cs {"   Uvízl v koloně"}else{"   Stuck in traffic"});
         }else if self.scale>1.5 {
             let _=write!(self.rows[1],"   {:.0}× {}",self.scale.round(),if cs {"rychlost"}else{"speed"});
         }else if !touch {
@@ -1145,7 +1150,7 @@ mod tests {
                 assert_eq!(s.selected,9);
                 for (loading,jam,scale,expected) in [
                     (true,20.,6.,if cs {"Načítání ulic"}else{"Loading streets"}),
-                    (false,15.1,6.,if cs {"Kolona"}else{"Stuck in traffic"}),
+                    (false,15.1,6.,if cs {"Uvízl v koloně"}else{"Stuck in traffic"}),
                     (false,15.,5.6,"6×"),
                     (false,0.,1.5,if pad {"LB"}else{"SHIFT"}),
                 ] {
@@ -1155,8 +1160,10 @@ mod tests {
                     let rows=s.destination_rows(pad,cs,jam,false);
                     assert_eq!(rows.len(),7);
                     assert!(rows[1].contains(expected));
+                    assert!(rows[1].starts_with(if cs {"Cíl: Staroměstské náměstí"}else{"To Old Town Square"}));
                     let mut touch=State{phase:Phase::Menu,scale,loading,..Default::default()};
                     let tapped=touch.destination_rows(false,cs,jam,true);
+                    assert!(tapped[1].starts_with(if cs {"Kam pojedeme?"}else{"Where to?"}));
                     assert!(tapped[1].contains(if cs {"Klepni"}else{"Tap"}));
                     assert!(!tapped[1].contains("SHIFT") && !tapped[1].contains("SPACE"));
                     if loading || jam>15. || scale>1.5 {assert!(tapped[1].contains(expected));}

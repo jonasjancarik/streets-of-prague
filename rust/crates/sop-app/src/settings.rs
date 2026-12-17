@@ -1034,6 +1034,11 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         return en;
     }
     match en {
+        "Streaming memory" => "Paměť pro načítání okolí",
+        "Auto" => "Automaticky",
+        "AUTO USES ACTUAL FRAMES - TEXTURES NEXT START" => "AUTO PODLE SNÍMKOVÉ FREKVENCE - TEXTURY OD PŘÍŠTÍHO SPUŠTĚNÍ",
+        "SELECT CUSTOM TO LIMIT STREAMING MEMORY" => "PRO OMEZENÍ PAMĚTI VYBER VLASTNÍ NASTAVENÍ",
+        "CACHE TARGET PER RAM AND VRAM POOL - HARDWARE LIMITS APPLY" => "CÍL PRO RAM A VRAM ZVLÁŠŤ PODLE MOŽNOSTÍ ZAŘÍZENÍ",
         "DISPLAY - GRAPHICS LEVELS"=>"OBRAZ - ÚROVNĚ GRAFIKY",
         "LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES"=>"VLEVO ÚROVNĚ - ENTER STÍNY - VPRAVO POVRCHY",
         "PREPARING LEVEL - PREVIOUS PICTURE KEPT"=>"PŘIPRAVUJI ÚROVEŇ - PŮVODNÍ OBRAZ ZŮSTÁVÁ",
@@ -1093,11 +1098,11 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Cars mirror the street"=>"Auta zrcadlí ulici",
         "Smooth edges (MSAA)"=>"Vyhlazování hran (MSAA)",
         "Sharpness"=>"Ostrost",
-        "Up to 0.75×"=>"Nejvýše 0,75×",
-        "Up to 1×"=>"Nejvýše 1×",
-        "Up to 1.5×"=>"Nejvýše 1,5×",
-        "Up to 2×"=>"Nejvýše 2×",
-        "Up to 3× (demanding)"=>"Nejvýše 3× (náročné)",
+        "Up to 0.75×"=>"Nejvýš 0,75×",
+        "Up to 1×"=>"Nejvýš 1×",
+        "Up to 1.5×"=>"Nejvýš 1,5×",
+        "Up to 2×"=>"Nejvýš 2×",
+        "Up to 3× (demanding)"=>"Nejvýš 3× (náročné)",
         "Texture filtering"=>"Filtrování textur",
         "Half"=>"Polovina",
         "As made"=>"Jak byly vytvořeny",
