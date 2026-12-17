@@ -916,7 +916,21 @@ impl App {
             "Tram controls are unavailable during another operation"
         );
         use sop_app::mvp::TramKey;
-        if matches!(key,TramKey::Left|TramKey::Straight|TramKey::Right){let o=self.tram_service.owner.as_mut().context("actual driven tram")?;let id=o.ride.vehicle.context("actual driven tram rider")?;let d=o.service.actor_mut(id).and_then(|v|v.manual.as_mut()).context("actual manual track")?;d.choose(match key{TramKey::Left=>1,TramKey::Right=>-1,_=>0});return Ok(());}
+        if matches!(key,TramKey::Left|TramKey::Straight|TramKey::Right) {
+            let retained = self.profile_frame_pending();
+            let owner = self.tram_service.owner.as_mut().context("actual driven tram")?;
+            let id = owner.ride.vehicle.context("actual driven tram rider")?;
+            let driver = owner.service.actor_mut(id).and_then(|v|v.manual.as_mut()).context("actual manual track")?;
+            let turn = match key { TramKey::Left => 1, TramKey::Right => -1, _ => 0 };
+            if retained {
+                if let Some(node) = driver.options.iter().find(|o| o.turn == turn).map(|o| o.node) {
+                    self.retain_turn(id, turn, node)?;
+                }
+            } else {
+                driver.choose(turn);
+            }
+            return Ok(());
+        }
         let code = match key {
             TramKey::Takeover=>KeyCode::KeyF,TramKey::Doors=>KeyCode::KeyX,TramKey::Bell=>KeyCode::KeyQ,
             TramKey::Left|TramKey::Straight|TramKey::Right=>unreachable!(),
@@ -935,7 +949,7 @@ impl App {
             self.tram_key(code)?
         };
         // A Bell command is a single ring. Held input uses Horn on/off.
-        if handled && matches!(key,TramKey::Bell) {self.horn_gameplay.release();}
+        if handled && matches!(key,TramKey::Bell) {self.frame_edges.release_bells();self.horn_gameplay.release();}
         anyhow::ensure!(handled, "No tram action is available here");
         Ok(())
     }
@@ -954,6 +968,7 @@ impl App {
             return self.tram_driver_key(key);
         }
         if let Some(step)=crate::native_transit_input::stop_step(key) {
+            if self.profile_frame_pending() { return self.retain_stop(crate::native_fares::Seat::Tram, key); }
             self.tram_service.owner.as_mut().unwrap().pick(step)?;
             return Ok(true);
         }

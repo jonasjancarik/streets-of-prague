@@ -254,6 +254,12 @@ impl crate::App {
     // Both Source strips act on pointerdown. A release must never replay it.
     pub(super) fn transit_press(&mut self,choice:Choice)->anyhow::Result<()>{
         use anyhow::Context;
+        if self.profile_frame_pending() && !matches!(choice, Choice::Page(_)) {
+            let strip = self.transit_card.context("missing transit strip")?.choices;
+            self.retain_strip(choice, strip)?;
+            self.transit_card = None;
+            return Ok(());
+        }
         match choice {
             Choice::Page(page)=>{self.page_board(page);}
             Choice::Bus(stop)=>{

@@ -65,6 +65,7 @@ impl App {
             Some(Action::Consume) => return Ok(true),
             Some(Action::Buy(ticket)) => ticket,
         };
+        let retained = self.profile_frame_pending();
         let pid = match seat {
             Seat::Tram => {
                 &mut self
@@ -82,6 +83,13 @@ impl App {
         // Preserve native camera shortcuts outside each existing fare context.
         if !pid.on() && seat != Seat::Bus && !(seat == Seat::Tram && key == KeyCode::KeyB) {
             return Ok(false);
+        }
+        if retained {
+            return if matches!(pid.state, Some(PidState::Grace | PidState::Dodging)) {
+                self.retain_ticket(seat, key)
+            } else {
+                Ok(true)
+            };
         }
         if self.ticket_notice.buy(
             pid,

@@ -700,6 +700,7 @@ impl App {
         if key==KeyCode::KeyX && self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car){
             ensure!(self.options.stop_waiting,"bus passenger doors require actual stop queues");
             let id=self.player_vehicle.city_id().context("actual driven bus identity")?;
+            if self.profile_frame_pending() { return self.retain_bus_doors(id); }
             let result=self.stop_waiting.toggle_driven_doors(id,&mut self.game.car);
             if matches!(result,crate::native_stop_waiting::DoorAction::Opened(_)) {
                 self.statistics.did(crate::native_statistics::Event::BusDoors);
@@ -724,6 +725,7 @@ impl App {
                 && self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some()));
         }
         if let Some(step)=crate::native_transit_input::stop_step(key) {
+            if self.profile_frame_pending() { return self.retain_stop(crate::native_fares::Seat::Bus, key); }
             self.bus_service.owner.as_mut().unwrap().ride
                 .pick(self.city_traffic.as_ref().unwrap().core_traffic(),step)?;
             return Ok(true);

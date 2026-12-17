@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R980 Preserve transit controls and payment intent across held city frames (17 Dec 2026)
+
+Ordered frame input now carries fare type and current bus, tram, ferry or funicular identity, or a specific inspection decision. A retained purchase never becomes payment of a new fine. Stop keys, pointer strips, manual junction commands and driver doors or bell use their live actor and current choices. Bell release before completion still rings once without leaving a held horn. Added a quick tap, second press and epoch reset regression. Strict native checks and native test compilation passed. Verify decision expiry, wallet charges, accelerated stops and queue pressure with real controls.
+
 ## R979 Deliver job controls and dialogue advances after retained city ticks (17 Dec 2026)
 
 Mission keys and pointer or touch dialogue advances arriving during a retained city frame now wait for completion. Eight ordered edges carry scene, card state and offer sequence or exact dialogue line ownership. Stale selections cannot act on a different offer or briefing. Interruptions clear pending actions. Strict native checks and native test compilation passed. Verify job cancellation, phone control and offer expiry across cold contacts and accelerated transit.

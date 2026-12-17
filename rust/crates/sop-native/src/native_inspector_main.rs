@@ -21,6 +21,7 @@ impl App {
         {
             return Ok(false);
         }
+        if self.profile_frame_pending() { return self.retain_fine(); }
         self.inspector_step(0., true)
     }
     pub(super) fn inspector_step(&mut self, dt: f64, pay: bool) -> Result<bool> {

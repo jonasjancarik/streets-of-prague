@@ -228,6 +228,11 @@ impl App {
         Ok(true)
     }
     pub(super) fn tram_driver_key(&mut self, key: KeyCode) -> Result<bool> {
+        if matches!(key, KeyCode::KeyX | KeyCode::KeyQ) && self.profile_frame_pending() {
+            let id = self.tram_service.owner.as_ref().and_then(|o| o.ride.vehicle)
+                .context("missing manual tram identity")?;
+            return self.retain_tram_button(id, key);
+        }
         match key {
             KeyCode::KeyE => {
                 self.tram_interact()?;
