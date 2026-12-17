@@ -223,3 +223,50 @@ mod tests {
         );
     }
 }
+
+/// An occupied seat owns one outstanding E edge. The owning state clears it on
+/// scene reset, successful departure or a new boarding.
+#[derive(Clone,Copy,Debug,serde::Serialize)]
+pub(crate) struct ShoreExit {
+    pub seat:usize,
+    pub stop:usize,
+    pub bounds:[[f64;2];2],
+}
+impl ShoreExit {
+    pub(crate) fn interest(self)->([f64;2],[f64;2]){(self.bounds[0],self.bounds[1])}
+}
+
+/// Match the five samples in play::foot_blocked. Unknown support must
+/// not send the player through the other door instead.
+pub(crate) fn foot_support_known(world:&impl sop_core::play::Ground,[x,y]:[f64;2])->bool{
+    [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]].into_iter().all(|[dx,dy]|
+        world.ready(x+dx,y+dy)||world.outside_coverage(x+dx,y+dy))
+}
+impl App {
+    pub(super) fn shore_exit_deferred(&self)->bool {
+        #[cfg(feature="rapier-physics")]
+        if self.r2_prefix.is_some(){return true;}
+        self.city_continuation.is_some() || self.tram_service.frame_pending() || self.game.paused
+    }
+    /// Finish an already accepted prefix with its original rider. Before
+    /// scheduling another frame, retry only this stop on this exact seat.
+    pub(super) fn resume_shore_exit(&mut self)->Result<bool>{
+        if self.funicular.exit_request.is_none() && self.ferries.exit_request.is_none(){return Ok(true);}
+        if self.shore_exit_deferred(){return Ok(true);}
+        let cancelled=self.recovery.state.frozen>0. || self.progress.health.dead() || self.police.active();
+        if let Some(request)=self.funicular.exit_request{
+            let owner=&self.funicular.owner;
+            if cancelled || owner.rider!=Some(request.seat) || owner.poses[request.seat].stop!=Some(request.stop){
+                self.funicular.exit_request=None;
+            }else{return self.funicular_alight();}
+        }
+        if let Some(request)=self.ferries.exit_request{
+            let current=self.ferries.owner.as_ref().is_some_and(|owner|
+                owner.me.is_some_and(|id| id.0==request.seat && owner.pose(id).is_some_and(|p|p.stop==Some(request.stop)) && owner.landing(id).is_some()));
+            if cancelled || !current {
+                self.ferries.exit_request=None;
+            }else{return self.ferry_alight();}
+        }
+        Ok(true)
+    }
+}

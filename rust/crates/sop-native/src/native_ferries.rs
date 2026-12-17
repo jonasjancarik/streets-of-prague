@@ -47,6 +47,7 @@ pub struct State {
     instances: Vec<sop_render::ferry_service::Instance>,
     rows: [String; 12],
     pub last_landing: Option<Landing>,
+    pub exit_request: Option<native_interaction::ShoreExit>,
 }
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Landing {
@@ -80,6 +81,7 @@ impl Default for State {
             instances: Vec::new(),
             rows: std::array::from_fn(|_| String::new()),
             last_landing: None,
+            exit_request: None,
         }
     }
 }
@@ -145,6 +147,7 @@ impl State {
         self.standing = None;
         self.needed = None;
         self.last_landing = None;
+        self.exit_request = None;
         self.epoch = epoch;
         self.initialized = false;
         self.instances.clear();
@@ -216,6 +219,7 @@ impl State {
             [current.x.min(next.x) - 8., current.y.min(next.y) - 8.],
             [current.x.max(next.x) + 8., current.y.max(next.y) + 8.],
         ]);
+        let deck = self.needed;
         if let Some(landing) = owner.landing(id) {
             let exit = ferries::State::ashore(landing);
             if let Some(bounds) = &mut self.needed {
@@ -225,7 +229,8 @@ impl State {
                 }
             }
         }
-        let ready = self.needed.is_some_and(|b| world.ready_region(b))
+        // Shore prefetch must not hold an occupied boat on unrelated cold land.
+        let ready = deck.is_some_and(|b| world.ready_region(b))
             && self
                 .prepared
                 .as_ref()
@@ -234,7 +239,7 @@ impl State {
         Ok(ready)
     }
     pub fn interests(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
-        self.needed.into_iter().map(|b| (b[0], b[1]))
+        self.needed.into_iter().map(|b| (b[0], b[1])).chain(self.exit_request.map(|e|e.interest()))
     }
     pub fn picture(
         &mut self,
@@ -319,7 +324,7 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"actual_source_ferries","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.ready(r),"error":self.error,"gpu_error":self.gpu_error,"hold":self.hold,"active":self.active(),"rider":self.owner.as_ref().and_then(|o|o.me),"poses":self.owner.as_ref().map(|o|o.poses().collect::<Vec<_>>()),"scale":self.owner.as_ref().map(|o|o.scale),"standing":self.standing,"needed":self.needed,"last_landing":self.last_landing,"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(Renderer::ferry_service_status),"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"motion_authority":"Source_ferry_clock_no_road_car_body"})
+        serde_json::json!({"profile":"actual_source_ferries","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.ready(r),"error":self.error,"gpu_error":self.gpu_error,"hold":self.hold,"active":self.active(),"rider":self.owner.as_ref().and_then(|o|o.me),"poses":self.owner.as_ref().map(|o|o.poses().collect::<Vec<_>>()),"scale":self.owner.as_ref().map(|o|o.scale),"standing":self.standing,"needed":self.needed,"exit_request":self.exit_request,"last_landing":self.last_landing,"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(Renderer::ferry_service_status),"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"motion_authority":"Source_ferry_clock_no_road_car_body"})
     }
 }
 fn water(world: &impl sop_core::play::Ground, x: f64, y: f64) -> Option<f64> {
@@ -677,6 +682,7 @@ impl App {
         // phase attaches it on the next actual world step. Do not expose a
         // remote deck plane to the still-on-shore camera before that phase.
         self.ferries.standing = None;
+        self.ferries.exit_request=None;
         self.ferries.permit = Some(permit);
         self.ferries.at = None;
         self.ferries.ticket_was = self.progress.board_pid(&mut self.ferries.pid);
@@ -707,28 +713,18 @@ impl App {
             &self.mvp.as_ref().context("ferry world")?.world,
             self.streaming.as_ref(),
         );
-        let region = [
-            [exit[0] - 30., exit[1] - 30.],
-            [exit[0] + 30., exit[1] + 30.],
-        ];
-        self.ferries.needed = Some(region);
-        if !world.ready_region(region) {
-            return Ok(false);
+        let shore=sop_world::placement::Landing::Ferry;
+        self.ferries.exit_request=Some(native_interaction::ShoreExit{
+            seat:id.0,stop,bounds:shore.bounds(exit),
+        });
+        if self.shore_exit_deferred(){return Ok(false);}
+        let Some(point)=shore.search(exit, |x,y|world.placement_cell(x,y)) else{return Ok(false);};
+        if !native_interaction::foot_support_known(&world,point){return Ok(false);}
+        if world.outside_coverage(point[0],point[1]) || sop_core::play::foot_blocked(&world, point[0], point[1])
+            || world.water_at(point[0], point[1]) != Some(false) {
+            self.ferries.exit_request=None;
+            anyhow::bail!("actual Source ferry landing must be walkable bank");
         }
-        let point = sop_world::placement::nearest_walkable(
-            |x, y| {
-                ensure!(world.ready(x, y), "ferry landing preparing");
-                Ok(world.grid_at(x, y))
-            },
-            exit[0],
-            exit[1],
-            30.,
-        )?;
-        ensure!(
-            !sop_core::play::foot_blocked(&world, point[0], point[1])
-                && world.water_at(point[0], point[1]) == Some(false),
-            "actual Source ferry landing must be walkable bank"
-        );
         let run = self
             .police
             .inspector
@@ -737,6 +733,7 @@ impl App {
         self.ferries.owner.as_mut().unwrap().leave();
         self.ferries.standing = None;
         self.ferries.needed = None;
+        self.ferries.exit_request = None;
         self.ferries.last_landing = Some(Landing {
             ferry: id.0,
             stop,

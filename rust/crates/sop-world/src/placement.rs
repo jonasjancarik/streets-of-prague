@@ -41,12 +41,33 @@ pub fn fresh_start(
 /// Stop at the first missing grid sample, without treating it as a wall.
 /// A fully sampled but blocked search returns the original Source point.
 pub(crate) fn metro_entrance(
-    mut cell: impl FnMut(f64, f64) -> Option<u8>,
-    [x, y]: [f64; 2],
+    cell: impl FnMut(f64, f64) -> Option<u8>,
+    point: [f64; 2],
 ) -> Option<[f64; 2]> {
-    search(&mut |x,y| cell(x,y).ok_or(()), x, y, 30., |_, _| Ok(true))
+    Landing::Metro.search(point,cell)
+}
+
+/// Source nearestWalkable samples one metre past the outer search ring.
+/// Keep these bounds and radii together for the streaming consumer.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Landing {
+    Metro,
+    Ferry,
+    Funicular,
+}
+impl Landing {
+    fn radius(self)->f64{
+        match self {Self::Metro|Self::Ferry=>30.,Self::Funicular=>60.}
+    }
+    pub fn bounds(self,[x,y]:[f64;2])->[[f64;2];2]{
+        let r=self.radius()+1.;
+        [[x-r,y-r],[x+r,y+r]]
+    }
+    pub fn search(self,[x,y]:[f64;2],mut cell:impl FnMut(f64,f64)->Option<u8>)->Option<[f64;2]>{
+        search(&mut |x,y| cell(x,y).ok_or(()), x, y, self.radius(), |_, _| Ok(true))
         .ok()
-        .map(|point| point.unwrap_or([x,y]))
+            .map(|point| point.unwrap_or([x,y]))
+    }
 }
 
 fn footprint<E>(
@@ -196,6 +217,18 @@ mod tests {
                 assert!(seen < reference.len());
             }
             assert_eq!(seen, reference.len());
+        }
+    }
+
+    #[test]
+    fn shore_landing_waits_for_the_furthest_footprint_sample() {
+        for landing in [Landing::Ferry,Landing::Funicular] {
+            let at=[0.,0.];
+            let end=landing.bounds(at)[1][0];
+            let centre=end-1.;
+            let grid=|x:f64,y:f64| u8::from((x-centre).hypot(y)>1.);
+            assert_eq!(landing.search(at,|x,y|(x!=end).then(||grid(x,y))),None);
+            assert_eq!(landing.search(at,|x,y|Some(grid(x,y))),Some([centre,0.]));
         }
     }
 

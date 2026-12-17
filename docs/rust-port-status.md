@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R961 Retain passenger exits across cold landing support (17 Dec 2026)
+
+Ferry and funicular exits retain one request for the current seat and stop. A held scaled frame finishes with its original rider. Before the next frame, look up the first unknown walking sample again, retaining both doors in order, and transfer PID and inspector state only on departure. The shared Metro and shore grid search includes the last one-metre footprint in streaming bounds. The ferry still prefetches shore data, with mandatory deck admission independent of speculative shore samples. Strict native and Wasm checks and native/world test compilation passed. Recheck cold landing, scaled departure, scene reset, fare evasion and previously accepted ferry and funicular paths.
+
 ## R960 Connect mist profiles to bank placement and atmospheric shading (17 Dec 2026)
 
 With --developer-controls, Backquote cycles mist shape, shared haze and the relevant Source sheet or volume settings. Brackets change, backslash resets one, Shift+backslash resets both profiles and F4 returns to picture editing. Explicit --mist-mode wins at startup. The nested dev-mist record drives sky shading, the amount and optical weight of 2 to 14 sheets, noise and drift, and local ray samples. Real bank placement, water proximity, slope probes and streaming bounds use the selected dimensions. Geometry changes invalidate the retained placement. Updated uniform allocation by 32 bytes. Strict native and Wasm checks and native/world/render test compilation passed. Both deterministic precipitation tests passed including Naga and layer bounds. Visual behavior and live residency across device resets still need verification.

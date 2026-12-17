@@ -46,6 +46,7 @@ pub struct State {
     instances: Vec<sop_render::funicular::Instance>,
     rows: [String; 12],
     pub last_landing: Option<Landing>,
+    pub exit_request: Option<native_interaction::ShoreExit>,
     pub epoch: u32,
     pub standing: Option<sop_world::models::funicular::Standing>,
     #[cfg(feature="rapier-physics")]
@@ -71,6 +72,7 @@ impl Default for State {
             instances: Vec::with_capacity(4),
             rows: std::array::from_fn(|_| String::with_capacity(256)),
             last_landing: None,
+            exit_request: None,
             epoch: 0,
             standing: None,
             #[cfg(feature="rapier-physics")]
@@ -121,6 +123,7 @@ impl State {
         self.close.fill(false);
         self.instances.clear();
         self.last_landing = None;
+        self.exit_request = None;
         self.standing = None;
         self.epoch = epoch;
         #[cfg(feature="rapier-physics")]
@@ -200,7 +203,7 @@ impl State {
                     p.path.at(pose.along + 8.).point,
                 ),
             ]
-        }).chain(self.owner.rider.and(needed))
+        }).chain(self.owner.rider.and(needed)).chain(self.exit_request.map(|e|e.interest()))
     }
     pub fn ride_ready(&mut self, clock: f64, dt: f64, world: &impl Ground) -> bool {
         let Some(id) = self.owner.rider else {
@@ -286,7 +289,7 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_actual_source_funiculars","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.prepared.as_ref().is_some_and(|p|r.is_some_and(|r|r.funicular_ready(p))),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"standing":self.standing,"runtime":self.owner,"lines":self.prepared.as_ref().map(|p|&p.metadata.lines),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(|r|r.funicular_status()),"last_landing":self.last_landing,"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"source_mid_stop_limit":"Downhill cabin pauses at mirror distance outside Source Nebozízek stop tolerance in either half-cycle","required_gaps":["ordinary_R2_device_interoperability","funicular_waiting_crowd_ordinary_acceptance","NH_ordinary_route_acceptance","device_appearance_acceptance"]})
+        serde_json::json!({"profile":"native_known_actual_source_funiculars","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.prepared.as_ref().is_some_and(|p|r.is_some_and(|r|r.funicular_ready(p))),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"standing":self.standing,"runtime":self.owner,"lines":self.prepared.as_ref().map(|p|&p.metadata.lines),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(|r|r.funicular_status()),"exit_request":self.exit_request,"last_landing":self.last_landing,"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"source_mid_stop_limit":"Downhill cabin pauses at mirror distance outside Source Nebozízek stop tolerance in either half-cycle","required_gaps":["ordinary_R2_device_interoperability","funicular_waiting_crowd_ordinary_acceptance","NH_ordinary_route_acceptance","device_appearance_acceptance"]})
     }
 }
 impl App {
@@ -495,6 +498,7 @@ impl App {
         let permit = Some(permit);
         ensure!(self.funicular.owner.board(id), "actual funicular admission");
         self.statistics.did(crate::native_statistics::Event::Funicular);
+        self.funicular.exit_request=None;
         self.funicular.standing=Some(floor);
         self.funicular.permit = permit;
         self.funicular.at = None;
@@ -522,6 +526,11 @@ impl App {
             "funicular exits only at actual stations"
         );
         let pose = self.funicular.owner.poses[id];
+        let landing=sop_world::placement::Landing::Funicular;
+        self.funicular.exit_request=Some(native_interaction::ShoreExit {
+            seat:id, stop:pose.stop.context("funicular stop identity")?, bounds:landing.bounds(pose.point),
+        });
+        if self.shore_exit_deferred(){return Ok(false);}
         let world = GroundView::new(
             &self.mvp.as_ref().context("funicular world")?.world,
             self.streaming.as_ref(),
@@ -533,29 +542,24 @@ impl App {
                 pose.point[0] - pose.heading.sin() * side * 2.8,
                 pose.point[1] + pose.heading.cos() * side * 2.8,
             ];
-            ensure!(
-                world.ready(at[0], at[1]),
-                "funicular landing support preparing"
-            );
+            if !native_interaction::foot_support_known(&world,at){return Ok(false);}
+            if world.outside_coverage(at[0],at[1]){continue;}
             if !sop_core::play::foot_blocked(&self.game.walker_support.view(&world), at[0], at[1]) {
                 point = Some(at);
                 exit = at;
                 break;
             }
         }
-        let point = match point {
-            Some(p) => p,
-            None => sop_world::placement::nearest_walkable(
-                |x, y| {
-                    sop_core::support::untracked_cell(&world, x, y)
-                        .context("funicular landing preparing")
-                },
-                pose.point[0],
-                pose.point[1],
-                60.,
-            )?,
+        let Some(point)=point.or_else(||landing.search(pose.point, |x,y|world.placement_cell(x,y))) else {
+            return Ok(false);
         };
-        ensure!(world.ready(point[0], point[1]), "funicular actual landing");
+        if !world.ready(point[0],point[1]){
+            if world.outside_coverage(point[0],point[1]){
+                self.funicular.exit_request=None;
+                anyhow::bail!("funicular landing outside indexed coverage");
+            }
+            return Ok(false);
+        }
         let run = self
             .police
             .inspector
@@ -565,6 +569,7 @@ impl App {
         ensure!(self.funicular.owner.leave(), "actual funicular departure");
         self.street.clear();
         self.funicular.standing=None;
+        self.funicular.exit_request = None;
         self.funicular.last_landing = Some(Landing {
             car: id,
             line,

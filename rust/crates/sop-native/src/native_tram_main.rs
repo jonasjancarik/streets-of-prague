@@ -499,6 +499,10 @@ impl App {
             self.tram_service.hold = Some("renderer_preparing");
             return Ok(false);
         }
+        if !self.resume_shore_exit()? {
+            self.tram_service.hold=Some("shore_exit_support_preparing");
+            return Ok(false);
+        }
         let (Some(stream), Some(mvp)) = (&self.streaming, &self.mvp) else {
             return Ok(false);
         };
