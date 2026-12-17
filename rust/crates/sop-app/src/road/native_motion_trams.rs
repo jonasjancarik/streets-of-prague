@@ -67,6 +67,19 @@ impl<'a> Frame<'a> {
     pub fn riding(&self) -> bool {
         self.rider.is_some()
     }
+    /// main.ts offTrams. The contact normal gates the response, but the
+    /// escape direction is perpendicular to the normal-boosted velocity.
+    /// A blocked push still has a contact and can cause the leap.
+    pub fn civilian_leap(&self, id: TramId, velocity: [f64;2], normal: [f64;2], down: bool) -> Option<[f64;2]> {
+        if down || !self.driving || self.rider != Some(id)
+            || velocity[0]*normal[0]+velocity[1]*normal[1] <= 2. {
+            return None;
+        }
+        let vx = velocity[0] + normal[0]*2.;
+        let vy = velocity[1] + normal[1]*2.;
+        let speed = vx.hypot(vy);
+        Some([-vy/speed, vx/speed])
+    }
     pub fn with_driver(mut self, driving: bool) -> Self {
         self.driving = driving;
         self
@@ -546,5 +559,25 @@ impl NativeMotion {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod driven_leap_tests {
+    use super::*;
+    #[test]
+    fn only_a_driven_approaching_tram_causes_a_lateral_leap() {
+        let scope=Arc::new(());
+        let id=TramId(7);
+        let passenger=Frame::new(&scope,1,1,&[],Some(id));
+        let v=[4.,8.];
+        let n=[1.,0.];
+        assert_eq!(passenger.civilian_leap(id,v,n,false),None);
+        let driver=passenger.with_driver(true);
+        assert_eq!(driver.civilian_leap(id,v,n,false),Some([-0.8,0.6]));
+        assert_eq!(driver.civilian_leap(TramId(8),v,n,false),None);
+        assert_eq!(driver.civilian_leap(id,v,n,true),None);
+        assert_eq!(driver.civilian_leap(id,[2.,8.],n,false),None);
+        assert_eq!(driver.civilian_leap(id,[-3.,0.],n,false),None);
     }
 }

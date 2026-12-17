@@ -50,6 +50,7 @@ pub enum SourceMutation {
     FunicularExternalPush{person:SourceExternalKey,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
     FunicularPlayerPush{epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
     FunicularPlayerKnock{epoch:u32,car:usize,velocity:[f64;2]},
+    TramCivilianLeap{person:CityActorId,tram:sop_core::trams::TramId,normal:[f64;2]},
     TramCivilianPush{person:CityActorId,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
     TramExternalPush{person:SourceExternalKey,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
     TramPlayerPush{tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},

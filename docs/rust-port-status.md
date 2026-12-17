@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R951 Restore driven tram pedestrian leaps and funicular contact order (17 Dec 2026)
+
+Civilian contact now checks the actual driven tram and approach velocity even when the pavement prevents displacement. The existing crowd leap consumes the reaction draw and starts flight before car contact. Funicular contact stops at the first cabin hit including a blocked push. Strict Windows native and Wasm checks and native/app test compilation passed. Held contacts and animation need runtime verification.
+
 ## R950 Route Source settings choices through bounded consented events (17 Dec 2026)
 
 Opt-in settings reports use the original fixed English Custom labels and bounded native chip values. Wired graphics, weather, language, sound, vibration, view, driving and difficulty controls. The statistics switch and native-only memory control are excluded. Instant events drain independently of aggregate play reporting. The bounded queue and exit grace can drop events when offline. Strict native and test compilation passed. Service delivery, consent changes and offline behavior remain unverified.

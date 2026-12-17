@@ -782,15 +782,35 @@ impl NativePersonContacts {
                     let Some(t) = body else { break };
                     let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("tram civilian owner"))?;
                     if (p.x-t.point[0]).abs()>=18.||(p.y-t.point[1]).abs()>=18.{continue}
-                    if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
-                        let from=[p.x,p.y];self.record()?;crowd.push_contact(id,hit.target)?;
-                        self.mutation(Mutation::TramCivilianPush{person:id,tram:t.key.id(),from,to:hit.target})?;
+                    if let Some(hit) = sop_core::trams::person_hit(
+                        &t.parts, &t.heights, [p.x,p.y], p.support.height, 0.3,
+                    )? {
+                        let from = [p.x,p.y];
+                        let tram = t.key.id();
+                        let leap = tram_frame.and_then(|frame| frame.civilian_leap(
+                            tram, t.velocity, hit.normal, p.state == sop_core::crowd::State::Down,
+                        ));
+                        let push = self.free(ground, hit.target)?;
+                        let needed = usize::from(push) + usize::from(leap.is_some());
+                        if self.records.len() + needed > self.limits.records {
+                            return Err(NetworkError::Limit("tram civilian contact records"));
+                        }
+                        if push {
+                            crowd.push_contact(id, hit.target)?;
+                            self.mutation(Mutation::TramCivilianPush{person:id,tram,from,to:hit.target})?;
+                        }
+                        if let Some(normal) = leap {
+                            crowd.leap_contact(id, normal, random)?;
+                            self.mutation(Mutation::TramCivilianLeap{person:id,tram,normal})?;
+                        }
                     }
                 }
                 if let Some(frame)=funicular {for f in frame.bodies.into_iter().flatten(){
                     self.charge()?;let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian owner"))?;
-                    if let Some(hit)=f.hit([p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
+                    if let Some(hit)=f.hit([p.x,p.y],p.support.height,0.3)?{
+                        if !self.free(ground,hit.target)? { break; }
                         let from=[p.x,p.y];self.record()?;crowd.push_contact(id,hit.target)?;self.mutation(Mutation::FunicularCivilianPush{person:id,epoch:frame.epoch,car:f.car,from,to:hit.target})?;
+                        break;
                     }
                 }}
                 let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
@@ -853,8 +873,10 @@ impl NativePersonContacts {
                 }
                 if let Some(frame)=funicular{for f in frame.bodies.into_iter().flatten(){
                     self.charge()?;let p=owner.person(key).ok_or(NetworkError::Invalid("funicular external owner"))?;
-                    if let Some(hit)=f.hit(p.point,Some(p.height),0.3)?&&self.external_free(ground,key,hit.target)?{
+                    if let Some(hit)=f.hit(p.point,Some(p.height),0.3)?{
+                        if !self.external_free(ground,key,hit.target)? { break; }
                         self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::FunicularExternalPush{person:key,epoch:frame.epoch,car:f.car,from:p.point,to:hit.target})?;
+                        break;
                     }
                 }}
                 let p=owner.person(key).ok_or(NetworkError::Invalid("funicular external remained owned"))?;
