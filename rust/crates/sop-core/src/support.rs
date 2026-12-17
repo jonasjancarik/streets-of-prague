@@ -45,6 +45,24 @@ mod cold_cell_tests{
         assert_eq!(s.track_tram(&world,14.,10.1),0);
         assert_eq!(world.0.get(),3);
     }
+    #[test]
+    fn bore_handoff_uses_nearest_reachable_floor_in_source_order() {
+        struct Bores;
+        impl Ground for Bores {
+            fn solid(&self,_:f64,_:f64)->bool {false}
+            fn height(&self,_:f64,_:f64)->f64 {30.}
+            fn each_level(&self,_:f64,_:f64,visit:&mut dyn FnMut(i32,f64)){
+                visit(-2,3.5); visit(-3,4.5); visit(-4,3.75); visit(-5,4.25);
+            }
+        }
+        let mut s=Support{level:Some(-1),height:Some(4.),..Default::default()};
+        assert_eq!(s.sample(&Bores,0.,0.),3.75);
+        assert_eq!(s.view(&Bores).height(0.,0.),3.75);
+        s.grounded=true;
+        assert_eq!(s.sample(&Bores,0.,0.),30.);
+        assert_eq!(surface_near(&Bores,0.,0.,0,Some(2.)),30.);
+        assert_eq!(surface_near(&Bores,0.,0.,ROOFTOP,Some(4.)),30.);
+    }
     struct World{ready:bool,level:Option<i32>,height:f64}
     impl Ground for World{
         fn ready(&self,_:f64,_:f64)->bool{self.ready}
@@ -198,7 +216,29 @@ pub fn surface(world: &impl Ground, x: f64, y: f64, level: i32) -> f64 {
         world.terrain_height(x, y)
     }
 }
+/// Source surfaceAt for an offset sample. Only look for a neighbouring
+/// level when the current one is absent or at grade, never through a roof.
+pub fn surface_near(world:&impl Ground,x:f64,y:f64,level:i32,near:Option<f64>)->f64 {
+    let h=world.level_height(x,y,level);
+    if level!=0 && h.is_finite() {return h;}
+    let ground=if level==0 {h}else{world.terrain_height(x,y)};
+    let Some(z)=near else {return ground};
+    if level==ROOFTOP || !ground.is_finite() || (ground-z).abs()<=CLIMB {return ground;}
+    let mut best=ground;
+    let mut distance=CLIMB;
+    world.each_level(x,y,&mut |candidate,height|{
+        let d=(height-z).abs();
+        if candidate!=level && d<distance {
+            distance=d;
+            best=height;
+        }
+    });
+    best
+}
 impl Support {
+    pub fn sample(&self,world:&impl Ground,x:f64,y:f64)->f64 {
+        surface_near(world,x,y,self.level.unwrap_or(0),self.height.filter(|_|!self.grounded))
+    }
     /// Source teleportTo clears level/_tx before awaiting real World readiness.
     /// Other hints/retained height are not fabricated or replaced by ground0.
     pub fn invalidate_teleport_position(&mut self) {
@@ -377,6 +417,7 @@ impl Support {
             world,
             level: self.level.unwrap_or(0),
             height: self.height.unwrap_or(0.),
+            near: self.height.filter(|_|!self.grounded),
         }
     }
 }
@@ -384,6 +425,7 @@ pub struct View<'a, G: Ground> {
     pub world: &'a G,
     pub level: i32,
     pub height: f64,
+    near: Option<f64>,
 }
 impl<G:Ground> View<'_,G>{
     pub fn walker_stencil(&self,x:f64,y:f64)->bool {
@@ -396,7 +438,7 @@ impl<G: Ground> Ground for View<'_, G> {
         self.world.road_at(x, y)
     }
     fn height(&self, x: f64, y: f64) -> f64 {
-        surface(self.world, x, y, self.level)
+        surface_near(self.world,x,y,self.level,self.near)
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         self.world.cell_at(x, y, self.level, self.height) != 0

@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use sop_core::{
     network::{GraphBudget, GraphMemory},
     play::Ground,
-    support::{self, Support},
+    support::Support,
     trams::{Kind, MAX_TRAMS, STEP, Service, TramId},
 };
 use sop_render::{
@@ -212,9 +212,9 @@ impl Pictures {
                     break;
                 }
                 let s = &mut row.support[support_index];
-                let level = s.track_tram(world, xy[0], xy[1]);
-                let hf = support::surface(world, a.x, a.y, level);
-                let hb = support::surface(world, b.x, b.y, level);
+                s.track_tram(world, xy[0], xy[1]);
+                let hf = s.sample(world,a.x,a.y);
+                let hb = s.sample(world,b.x,b.y);
                 ensure!(
                     [hf, hb].into_iter().all(f64::is_finite),
                     "tram actual bogie height unavailable"

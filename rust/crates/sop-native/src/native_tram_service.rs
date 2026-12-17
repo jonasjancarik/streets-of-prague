@@ -246,8 +246,8 @@ impl State {
         if let Some(seat)=spec.driver{
             let c=v.station+model.length/2.-spec.front-spec.length/2.;let a=self.service.path_at(v,c+spec.pivot);let b=self.service.path_at(v,c-spec.pivot);let xy=[(a.x+b.x)/2.,(a.y+b.y)/2.];
             if [xy,[a.x,a.y],[b.x,b.y]].into_iter().any(|p|!world.ready(p[0],p[1])){return Ok(None);}
-            let mut support=self.pictures.support(v.id,2).unwrap_or_default();let level=support.track_tram(world,xy[0],xy[1]);
-            let hf=sop_core::support::surface(world,a.x,a.y,level);let hb=sop_core::support::surface(world,b.x,b.y,level);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
+            let mut support=self.pictures.support(v.id,2).unwrap_or_default();support.track_tram(world,xy[0],xy[1]);
+            let hf=support.sample(world,a.x,a.y);let hb=support.sample(world,b.x,b.y);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
             let root=glam::DMat4::from_translation(glam::dvec3(xy[0],(hf+hb)/2.,-xy[1]))*glam::DMat4::from_rotation_y((a.y-b.y).atan2(a.x-b.x))*glam::DMat4::from_rotation_z((hf-hb).atan2(2.*spec.pivot));
             let eye=root.transform_point3(glam::dvec3(seat[0]+0.1,seat[1]+0.78,seat[2]));return Ok(Some(eye.to_array()));
         }

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1070 Keep vehicle and tram support across tunnel seams (17 Dec 2026)
+
+Applied the e0af0444 height handoff to tracked offset samples. Grounded actors and rooftops stay excluded. A valid current deck wins before the closest reachable adjacent floor. Added coverage for equal distances and the strict climb boundary. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1069 Apply relief and local material finishes to street furniture (17 Dec 2026)
 
 Installed furniture-normal, painted-steel and plastic-scuffs in the shared street and loose object materials. Triplanar detail follows local coordinates and plain atlas swatch. Retained model kind selects container roughness and grime. Added linear mip chains and updated resource accounting and binding checks. Recheck WGSL validation, texture filtering, impacts and street and overhead presentation. Previous furniture rendering evidence is historical.

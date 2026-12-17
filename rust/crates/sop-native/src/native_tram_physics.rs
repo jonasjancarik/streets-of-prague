@@ -3,7 +3,7 @@
 use super::*;
 use anyhow::Context;
 use crate::native_physics::actors::{Inputs,Key as ActorKey,Primitive,Snapshot,TramKey};
-use sop_core::{play::Ground,support::{self,Support},trams::{Kind,STEP,SECTION,TramId}};
+use sop_core::{play::Ground,support::Support,trams::{Kind,STEP,SECTION,TramId}};
 
 #[derive(Clone,Copy)]
 struct Profile{half:[f64;3],offset:[f64;3]}
@@ -74,8 +74,8 @@ impl Physics{
                 for at in [[p.x,p.y],[a.x,a.y],[b.x,b.y]]{
                     if !world.ready(at[0],at[1]){self.hold=Some("actual_tram_bogie_support");return Ok(self.hold);}
                 }
-                let level=supports[part].track_tram(world,p.x,p.y);
-                let hf=support::surface(world,a.x,a.y,level);let hb=support::surface(world,b.x,b.y,level);
+                supports[part].track_tram(world,p.x,p.y);
+                let hf=supports[part].sample(world,a.x,a.y);let hb=supports[part].sample(world,b.x,b.y);
                 if ![hf,hb].into_iter().all(f64::is_finite){self.hold=Some("actual_tram_bogie_height");return Ok(self.hold);}
                 let pitch=(hf-hb).atan2(2.*pivot);
                 let matrix=glam::DMat4::from_translation(glam::dvec3(p.x,(hf+hb)/2.,-p.y))*glam::DMat4::from_rotation_y(p.angle)*glam::DMat4::from_rotation_z(pitch);

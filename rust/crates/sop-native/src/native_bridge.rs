@@ -59,6 +59,7 @@ pub(super) fn owners<'a>(
 struct Readback<'a> {
     stream: &'a crate::streaming::Streaming,
     surface: Surface,
+    grounded: bool,
 }
 impl World for Readback<'_> {
     fn prepare(&mut self, c: &Car) -> Result<(), Error> {
@@ -72,11 +73,12 @@ impl World for Readback<'_> {
         Ok(self.surface)
     }
     fn height(&mut self, _: &Car, x: f64, y: f64) -> Result<Option<f64>, Error> {
-        Ok(Some(sop_core::support::surface(
+        Ok(Some(sop_core::support::surface_near(
             self.stream,
             x,
             y,
             self.surface.level.unwrap_or(0),
+            self.surface.gz.filter(|_|!self.grounded),
         )))
     }
     fn water(&mut self, _: &Car, x: f64, y: f64) -> Result<Option<f64>, Error> {
@@ -137,6 +139,7 @@ pub(super) fn landing(physics:&mut crate::native_physics_main::State,actor:Optio
     }
     let mut query = Readback {
         stream,
+        grounded:support.grounded,
         surface: Surface {
             level: support.level,
             gz: support.height,
