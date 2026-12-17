@@ -165,7 +165,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
                 // Capacity/effects are authenticated before any constructor/RNG.
                 jobs.spawn_ready(self.epoch)?;
                 let bounds=sop_core::mission_car::bounds(at)?;
-                if !self.ground.placement_region_ready(bounds)||!queries.region(self.epoch,bounds)?{fire.hold=Some("loading");return Ok(mission::FireOutcome::Pending);}
+                if !self.ground.placement_region_ready(bounds)||!queries.region(self.epoch,bounds)?{fire.hold=Some("placement_loading");return Ok(mission::FireOutcome::Pending);}
                 let found=native_mission_fetch::place_car_with_parked(at,FourWheelClass::Hatch,None,self.ground,self.bodies,self.parked,self.motion,native_mission_fetch::Placement{queries,epoch:self.epoch,budget:self.budget,ids:self.traffic.police_ids(),pictures:self.pictures},random)?;
                 (found,true)
             };

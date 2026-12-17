@@ -284,7 +284,17 @@ fn prompt(availability: Option<Availability>) -> Option<hud::Handoff> {
 }
 impl NativeMissionRuntime {
     pub fn set_automatic(&mut self, enabled: bool) { self.scheduler.auto = enabled; }
-    pub fn car_placement_target(&self)->Option<[f64;2]>{if self.scheduler.active_step()==Some(core::MissionStep::PutOut)&&self.fire_job.mark.is_none(){self.plan().map(|p|[p.from().x,p.from().y])}else{self.fetch.spawn_target()}}
+    /// Keep the exact search query resident only after the Source proximity
+    /// and existing-car tests. Both the scene and CPU street readers need it.
+    pub fn car_placement_bounds(&self) -> Result<Option<[[f64; 2]; 2]>, core::Error> {
+        let target = if self.scheduler.active_step() == Some(core::MissionStep::PutOut) {
+            self.fire_job.at.filter(|_| self.fire_job.mark.is_none()
+                && matches!(self.fire_job.hold, Some("placement_loading" | "spawn_posts_unavailable")))
+        } else {
+            self.fetch.spawn_target()
+        };
+        target.map(sop_core::mission_car::bounds).transpose()
+    }
     pub fn new_with_activities(
         epoch: u64,
         progress: Progress,

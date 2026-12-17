@@ -215,6 +215,6 @@ impl Streaming {
         let Some(sources) = self.sources.as_ref() else {
             return Ok(());
         };
-        sop_world::landmarks::source_demands(sources.all_landmark_entries()?, demand, |entry| self.landmark_supports(entry, physics, walker))
+        sop_world::landmarks::source_demands(sources.all_landmark_entries()?, demand, self.cache.tile_limit(), |entry| self.landmark_supports(entry, physics, walker))
     }
 }

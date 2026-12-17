@@ -111,7 +111,7 @@ impl Streaming {
     pub(crate) fn add_passage_ground_demands(&mut self,demand:&mut Vec<Demand>,physics:Option<&Physics>,renderer:&Renderer,cold:bool)->Result<()> {
         // Wire, overlay and render dependencies can enter after the base pass.
         // On the next frame their actual pending openings also need donors.
-        let refused = demand::extend(demand, || self.cache.residents().filter_map(|row| {
+        let refused = demand::extend(demand, self.cache.tile_limit(), || self.cache.residents().filter_map(|row| {
             let world=&row.payload.as_ref()?.world;
             let passages = &world.passages;
             // A shadow/view owner may join after this base demand pass.

@@ -10,6 +10,7 @@ pub(super) fn needs_ground(pending:bool,protected:bool,quality_change:bool)->boo
 /// Never walk the map recursively or displace primary requests at the cap.
 pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     demand: &mut Vec<Demand>,
+    tile_limit: usize,
     residents: impl Fn() -> I,
     coupled: impl Fn(TileId) -> bool,
     rebuilding: impl Fn(TileId) -> bool,
@@ -64,7 +65,7 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
                     old.required |= image;
                     old.cpu_required |= !image;
                     old.priority = old.priority.min(priority);
-                } else if wanted.len() < 49 {
+                } else if Demand::donor_fits(demand, tile_limit, image) {
                     demand.try_reserve(1)?;
                     wanted.insert(tile);
                     demand.push(Demand {
@@ -109,7 +110,7 @@ mod tests {
         demand: &mut Vec<Demand>, residents: impl Fn() -> I,
         coupled: impl Fn(TileId) -> bool, rebuilding: impl Fn(TileId) -> bool,
     ) -> anyhow::Result<bool> {
-        super::extend(demand,residents,coupled,rebuilding,|_|false,|_|false)
+        super::extend(demand,49,residents,coupled,rebuilding,|_|false,|_|false)
     }
 
     #[test]
@@ -119,7 +120,7 @@ mod tests {
         let mut rows=vec![row(query),Demand{required:true,..row(visible)},row(pinned),row(idle)];
         let requests=[(idle,&[donor][..],true),(visible,&[TileId(54,64)][..],true),
             (pinned,&[TileId(51,64)][..],true)];
-        super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,|id|id!=pinned,|_|false).unwrap();
+        super::extend(&mut rows,49,||requests.into_iter(),|_|false,|_|true,|id|id!=pinned,|_|false).unwrap();
         assert_eq!(rows.len(),6);
         assert!(rows[0].cpu_required && rows[0].tile==query);
         assert!(rows[4..].iter().all(|d|d.required && d.tile!=donor));
@@ -140,7 +141,7 @@ mod tests {
         rows.extend(homes.map(row));
         rows.push(row(TileId(55,66)));
         for _ in 0..2 {
-            assert!(!super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,
+            assert!(!super::extend(&mut rows,49,||requests.into_iter(),|_|false,|_|true,
                 |_|false,|_|true).unwrap());
             assert_eq!(rows.len(),49);
             assert!(rows.iter().all(|d|d.cpu_required && !d.gpu_requested && !d.required));
@@ -148,9 +149,24 @@ mod tests {
         // A live image must still request the full donor, even though a
         // different CPU opening is also reading it.
         rows[45].gpu_requested=true;
-        super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,|_|false,|_|true).unwrap();
+        super::extend(&mut rows,49,||requests.into_iter(),|_|false,|_|true,|_|false,|_|true).unwrap();
         assert!(rows.iter().any(|d|d.tile==donors[1] && d.required && d.cpu_required));
         assert!(rows.iter().any(|d|d.tile==donors[0] && !d.required && d.cpu_required));
+    }
+
+    #[test]
+    fn cpu_ground_borrows_a_world_without_widening_the_image_ring() {
+        let home=TileId(55,63);
+        let donor=[TileId(56,63)];
+        let mut rows:Vec<_>=(0..49).map(|i|Demand{required:true,gpu_requested:true,..row(TileId(i,0))}).collect();
+        let requests=[(home,&donor[..],true)];
+        let mut images=rows.clone();
+        assert!(super::extend(&mut images,50,||requests.into_iter(),|_|false,|_|true,|_|false,|_|false).unwrap());
+        assert_eq!(images.len(),49);
+        assert!(!super::extend(&mut rows,50,||requests.into_iter(),|_|false,|_|true,|_|false,|_|true).unwrap());
+        assert_eq!(rows.len(),50);
+        assert!(rows[49].cpu_required && !rows[49].required && !rows[49].gpu_requested);
+        assert_eq!(rows[49].tile,donor[0]);
     }
 
     fn row(tile: TileId) -> Demand {

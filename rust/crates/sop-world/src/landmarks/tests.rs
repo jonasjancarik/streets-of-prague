@@ -83,7 +83,7 @@ fn actual_native_bank_duplicate_interests_keep_complete_landmark_family() {
     demands.push(Demand { tile: tyn.home.unwrap(), priority: 17, required: false, cpu_required: true, gpu_requested: true });
     let capacity = demands.capacity();
     assert!(demands.len() > 49);
-    super::source_demands(sources.all_landmark_entries().unwrap(), &mut demands, |_| Ok(false)).unwrap();
+    super::source_demands(sources.all_landmark_entries().unwrap(), &mut demands, 49, |_| Ok(false)).unwrap();
     assert_eq!(demands.len(), 27);
     assert_eq!(demands.capacity(), capacity, "existing private demand allocation covers the complete family");
     for tile in &tyn.tiles {
@@ -98,8 +98,20 @@ fn actual_native_bank_duplicate_interests_keep_complete_landmark_family() {
     let before = cache.residents().map(|r|r.ticket).collect::<Vec<_>>();
     let mut full = index.tile_ids().filter(|id|!tyn.tiles.contains(id)).take(48).map(|tile|Demand { tile,priority:0,required:true,cpu_required:true,gpu_requested:true }).collect::<Vec<_>>();
     full.push(Demand {tile:tyn.home.unwrap(),priority:0,required:true,cpu_required:true,gpu_requested:true});
-    assert!(super::source_demands(sources.all_landmark_entries().unwrap(), &mut full, |_| Ok(false)).is_err(), "real unique mandatory overflow remains a refusal");
+    assert!(super::source_demands(sources.all_landmark_entries().unwrap(), &mut full, crate::streaming::NATIVE_CPU_WORLDS, |_| Ok(false)).is_err(), "real unique mandatory overflow remains a refusal");
     assert_eq!(cache.residents().map(|r|r.ticket).collect::<Vec<_>>(), before, "private refusal cannot retire current owners");
+    // A real mandatory image pair fits when one other owner is CPU-only.
+    let mut mixed = full.clone();
+    let cpu=mixed.iter_mut().find(|r|!tyn.tiles.contains(&r.tile)).unwrap();
+    cpu.required=false;
+    cpu.gpu_requested=false;
+    let mut narrow=mixed.clone();
+    assert!(super::source_demands(std::iter::once(tyn), &mut narrow, 49, |_| Ok(true)).is_err());
+    super::source_demands(std::iter::once(tyn), &mut mixed, 50, |_| Ok(true)).unwrap();
+    assert_eq!(mixed.len(),50);
+    assert_eq!(mixed.iter().filter(|d| d.required).count(),49);
+    assert!(tyn.tiles.iter().all(|tile|mixed.iter().any(|d| d.tile==*tile && d.required)));
+
     drop(retained);
     assert_eq!(cache.counts().cpu_bytes, 0);
 }

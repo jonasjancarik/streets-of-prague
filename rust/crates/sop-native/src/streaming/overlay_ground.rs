@@ -133,7 +133,7 @@ impl Plan {
     ) -> Result<Self> {
         Self::default().project(cache, rails, bed, demand, render, None)
     }
-    // Only cold constructor queries can borrow CPU slots. First prove
+    // Only CPU support can borrow World slots. First prove
     // all image and projection requirements under the original bound.
     pub(super) fn with_support(
         cache:&Cache<PreparedTile>, rails:&native_static_tram_jobs::State,
@@ -165,25 +165,21 @@ impl Plan {
             {
                 continue;
             }
-            let mut plan = match Self::default().project(cache, rails, bed, demand, render, Some(r.ticket)) {
+            let candidate = Self { support_limit: cache.tile_limit(), ..Self::default() };
+            let mut plan = match candidate.project(cache, rails, bed, demand, render, Some(r.ticket)) {
                 Ok(plan) => plan,
                 Err(e) if capacity_error(&e) => continue,
                 Err(e) => return Err(e),
             };
-            let mut complete = plan.cpu;
             let fit = (|| -> Result<()> {
-                for &id in render { complete.add(id)?; }
-                for d in demand.iter().filter(|d| d.required || d.cpu_required) {
-                    complete.add(d.tile)?;
-                }
                 for row in cache.residents() {
                     let Some(p) = row.payload.as_ref() else { continue };
                     if !p.world.passages.pending_ground_neighbors().is_empty() {
-                        complete.add(row.ticket.tile)?;
                         plan.cpu.add(row.ticket.tile)?;
                         plan.additions.add(row.ticket.tile)?;
                     }
                 }
+                plan.protected_count(demand, render)?;
                 Ok(())
             })();
             if fit.is_ok() { return Ok(Some((r.ticket, plan))); }

@@ -48,6 +48,18 @@ pub struct Demand {
     /// Actual view/caster/reflection interest; CPU-only support never uploads.
     pub gpu_requested: bool,
 }
+impl Demand {
+    /// Append to a private demand list before full receiver reconciliation.
+    /// Only explicit CPU-only claims can use overflow slots. Unpinned rows
+    /// and speculative images keep their original 49-home envelope.
+    pub fn donor_fits(rows: &[Self], tile_limit: usize, needs_image: bool) -> bool {
+        if rows.len() >= tile_limit.min(NATIVE_CPU_WORLDS) {
+            return false;
+        }
+        let primary = rows.iter().filter(|d| d.required || d.gpu_requested || !d.cpu_required);
+        primary.take(50).count() + usize::from(needs_image) <= 49
+    }
+}
 // These flags consume existing padding, not a new per-resident allocation.
 const _: () = assert!(std::mem::size_of::<Demand>() == 24);
 

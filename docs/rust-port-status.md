@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R938 Keep complete mission and landmark queries in paid CPU worlds (17 Dec 2026)
+
+Stream the exact 52m Fetch, Wreck and Fire search envelope alongside retained traffic consumers after proximity and existing-body selection. Stop remote Fire physics demand before the search is actionable. Landmark pairs, passage ground, final projection checks and image retirement distinguish CPU-only requirements from the 49 image and physics owners. The active cache still limits the union to 65 worlds and charges actual payloads. Strict native and WebAssembly checks and affected test compilation passed. The focused real-bank duplicate, mixed and overflow test passed. Recheck cold mission and passage boundaries and turnover under pressure.
+
 ## R937 Place all 13 Source developer vehicles through live street owners (17 Dec 2026)
 
 With --developer-controls, F2 cycles the Source menu and F3 places a new vehicle on foot. --car accepts one menu type at launch. All 190 possible attempts preserve the Source order, constructor and paint draws, grid and actual post tests. Publishing uses prepaid capacity, active model resources, a single city lease and ordinary loose motion. Cold or unavailable support refuses the command without committing speculative draws. Enter at the door using normal controls, including first police theft. Direct walker relocation and testkit speed injection are excluded by physical authority. Launch from a controlled vehicle and a speed request are not implemented. Strict native and WebAssembly checks, affected test compilation and a focused constructor/ownership test passed. Physical playback remains outstanding.

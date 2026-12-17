@@ -4643,7 +4643,10 @@ impl App {
         let player_air_resume=self.city_continuation.is_some_and(|c|matches!(c.phase,native_city_continuation::Phase::DriverImpact | native_city_continuation::Phase::PlayerAir));
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2{self.physics.plan_police_sources(u64::from(self.scene_epoch),self.police.owner.iter().filter(|p|p.full_source()).flat_map(|p|p.birth_regions()))?;}
-        if let Some(at)=self.missions.as_ref().and_then(|m|m.car_placement_target()){self.physics.prepare_car_placement(u64::from(self.scene_epoch),sop_core::mission_car::bounds(at)?)?;}
+        if let Some(runtime)=self.missions.as_ref()
+            && let Some(bounds)=runtime.car_placement_bounds()? {
+            self.physics.prepare_car_placement(u64::from(self.scene_epoch),bounds)?;
+        }
         let police_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Police);
         let refuse_resume=self.refuse.pending();
         let medical_resume=self.medical.pending();
@@ -13521,6 +13524,10 @@ impl ApplicationHandler<Event> for App {
                             .map_err(|e|anyhow::anyhow!("actual retained Traffic consumer footprint: {e:?}"))));
                     #[cfg(not(feature="rapier-physics"))]
                     let consumer_regions=[];
+                    // A car search extends 52m on each side. The ordinary
+                    // passenger target only requests 24m and is speculative.
+                    let consumer_regions=consumer_regions.into_iter().chain(self.missions.iter()
+                        .map(|m|m.car_placement_bounds().map_err(anyhow::Error::from)));
                     if let Some(point)=self.car_areas.take_place_query() {
                         stream.request_country_place(u64::from(self.scene_epoch),point);
                     }

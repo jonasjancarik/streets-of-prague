@@ -1495,6 +1495,8 @@ fn fetch_real_original_owner_no_spawn_same_body_timed_entry_reward_save_and_scop
         game.car_support.track(&World, 200., 0.);
         action(&mut runtime, &mut projection, &game, None, false);
         assert_eq!(runtime.status()["fetch"]["hold"], "spawn_posts_unavailable");
+        let from=runtime.plan().unwrap().from();
+        assert_eq!(runtime.car_placement_bounds().unwrap(),Some(sop_core::mission_car::bounds([from.x,from.y]).unwrap()));
         assert!(runtime.status()["fetch"]["mark"].is_null());
         assert!(motion.loose().is_empty());
         let waiting = runtime.snapshot().left.unwrap();
@@ -1508,6 +1510,7 @@ fn fetch_real_original_owner_no_spawn_same_body_timed_entry_reward_save_and_scop
         game.walker.y = 0.;
         action(&mut runtime, &mut projection, &game, None, false);
         assert_eq!(runtime.status()["fetch"]["mark"], "Foreground");
+        assert_eq!(runtime.car_placement_bounds().unwrap(),None);
         assert!(
             runtime.snapshot().cargo.is_none(),
             "Source publication is a false first step"

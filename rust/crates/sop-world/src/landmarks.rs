@@ -28,6 +28,7 @@ pub const COUPLED_HOMES: usize = 5;
 pub fn source_demands<'a>(
     entries: impl Iterator<Item = &'a LandmarkEntry>,
     demand: &mut Vec<crate::streaming::Demand>,
+    tile_limit: usize,
     supported: impl Fn(&LandmarkEntry) -> Result<bool>,
 ) -> Result<()> {
     demand.sort_unstable_by_key(|row| row.tile);
@@ -53,7 +54,8 @@ pub fn source_demands<'a>(
                 row.gpu_requested |= viewed;
                 row.priority = row.priority.min(if support { 0 } else { 100 });
             } else {
-                ensure!(demand.len() < 49, "whole authored Source family residency limit");
+                ensure!(crate::streaming::Demand::donor_fits(demand,tile_limit,support || viewed), "whole authored Source family residency limit");
+                demand.try_reserve(1)?;
                 demand.push(crate::streaming::Demand {
                     tile, priority: if support { 0 } else { 100 }, required: support,
                     cpu_required: cpu, gpu_requested: viewed,
