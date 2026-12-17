@@ -406,7 +406,11 @@ pub(crate) fn prepare_with_profile(
     formed::append(&ballasted,world,&mut out,&mut m,false,-917)?;
     drop((ballasted,inset));
     m.external_bytes=0;
-    if !gravel.is_empty(){
+    // The classified street layers already emit bed_gravel in the
+    // ordered road mesh, clipped against the same cuts as the R1 face.
+    // Reprojecting it on top would add a second, uncut ballast surface.
+    // Older maps still supply their dedicated trambed projection.
+    if !t.roads.contains_key("bed_gravel") && !gravel.is_empty() {
         let polys=gravel;
         let g = geometry::polygons(polys, &mut m)?;
         finish::append(&mut out, world, g, Kind::Trambed, None, -927, &mut m)?;
