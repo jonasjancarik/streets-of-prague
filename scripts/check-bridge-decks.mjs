@@ -6,6 +6,7 @@
 //
 //   node scripts/check-bridge-decks.mjs [area, praha] [--data public/data] [--worst 25]
 //        [--save now.json] [--against before.json] [--profile <edge id or part of a name>]
+//        [--junctions] inspect connected driving levels and short approaches
 //        [--ride-joins] rank changes in vehicle pitch through road-to-bridge joins
 //        [--max-break 1.0] [--max-join 1.0] [--named-only] [--near lat,lon[,metres]]
 //        [--roadsurfaces file] [--bridgesurfaces file] [--strict-regressions (requires --against)]
@@ -26,11 +27,13 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import proj4 from 'proj4';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
 import { meshGround } from './tin-ground.mjs';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
+import { bridgeJunctions } from './bridge-junctions.mjs';
 import { joinRides } from './bridge-join-rides.mjs';
 import { bridgeRegressions } from './bridge-regressions.mjs';
 
@@ -78,12 +81,12 @@ function tileOf(i, j) {
     const side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
-    const base = height ? withMesh(k, t.box, lattice, REF) : lattice;
+    const base = height ? withMesh(k, t, lattice, REF, heights) : lattice;
     const road = surfaces ? surfaces.get(k) : undefined, lower = preview?.ground.get(k);
     const fits = lower ? [...lower, ...(road ?? [])] : road;
     const patches = height && !structures.some(s => s.kind === 'tunnel') ? fits : undefined;
     out = {
-      t, ground: withRoadSurfaces(base, patches, REF, side),
+      t, ground: withRoadSurfaces(base, patches, REF, terraceAt(t.terraces)),
       levels: structures.map((s, n) => ({ level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF) })),
     };
   }
@@ -94,13 +97,13 @@ function tileOf(i, j) {
 const at = (x, y) => tileOf(Math.floor((x + ox) / T), Math.floor((y + oy) / T));
 const groundAt = (x, y) => at(x, y)?.ground(x, y) ?? NaN;
 // The height of a level at a point (as World.levelAt), NaN off it.
-function levelAt(x, y, level) {
+function levelAt(x, y, level, fallback = true) {
   for (const [dx, dy] of NEAR) {
     const t = at(x + dx, y + dy);
     for (const l of t?.levels ?? []) {
       if (l.level !== level || !l.on(x + dx, y + dy)) continue;
       const h = l.sample(x + dx, y + dy);
-      return Number.isNaN(h) ? t.ground(x, y) : h;
+      return fallback && Number.isNaN(h) ? t.ground(x, y) : h;
     }
   }
   return NaN;
@@ -153,8 +156,10 @@ function walk(e) {
     const own = e.levels ? e.levels.reduce((lv, [from, l]) => (from <= s ? l : lv), e.levels[0][1]) : e.level;
     if (own !== undefined) h = levelAt(x, y, own);
     // (An edge can run on from its deck onto another level: stairs down from a bridge,
-    // mapped as bridge ways, are one edge with the footway they leave.)
-    if (Number.isNaN(h) && own !== 0) {
+    // mapped as bridge ways, are one edge with the footway they leave. Not a tunnel's: a
+    // tunnel with no level here took the deck of a bridge over it, its grade a 95 % jump
+    // up to it and its missing metres hidden; Průmyslová, December 2026.)
+    if (Number.isNaN(h) && (own === undefined || own > 0)) {
       // The level nearest in height to the last sample (to the ground, at the start).
       const ref = Number.isNaN(was) ? groundAt(x, y) : was;
       for (const l of bridgesAt(x, y)) {
@@ -181,15 +186,21 @@ const endHeight = (e, node, profs) => {
   if (p) return p[first ? Math.min(1, p.length - 1) : Math.max(0, p.length - 2)][2];
   if (e.bridge) return NaN;
   const xy = inFrom(first ? e.pts : e.pts.slice(-2).reverse(), 1);
-  const span = e.levels?.at(first ? 0 : -1)?.[1];
+  const span = e.levels?.at(first ? 0 : -1)?.[1] ?? e.level;
   const deck = span ? levelAt(...xy, span) : NaN;
   return Number.isFinite(deck) ? deck : groundAt(...xy);
 };
 
+// Every street or path on a deck: the map's bridges, and the streets the pipeline put on a
+// deck the map doesn't have (a cutting's, structures.cuttings; or IPR's bridges,
+// structures.ipr_bridges), which carry only their `levels`, or a `level` when all of it
+// is on the deck. Until December 2026 only the map's bridges were walked, and a footway
+// leaving Poděbradská's new deck 1.4 m over the path it runs on into went unseen.
+const onDeck = (e) => e.bridge || e.level > 0 || (e.levels || []).some(([, l]) => l > 0);
 const profs = new Map();
-for (const e of edges.values()) if (e.bridge) profs.set(e, walk(e));
+for (const e of edges.values()) if (onDeck(e)) profs.set(e, walk(e));
 const rows = [];
-const bridgeEnds = (node, net) => (atNode.get(node) || []).filter((o) => o.net === net && o.bridge && profs.has(o)).length;
+const bridgeEnds = (node, net) => (atNode.get(node) || []).filter((o) => o.net === net && onDeck(o) && profs.has(o)).length;
 for (const [e, prof] of profs) {
   // Along the deck; and where deck and ground hand over within the edge (the level's
   // outline stops short of the end, or has a gap).
@@ -281,15 +292,15 @@ const tprofs = new Map();
 for (const e of edges.values()) if (e.tunnel && e.net === 'drive' && e.level !== undefined) tprofs.set(e, walk(e));
 const tunnels = [];
 for (const [e, prof] of tprofs) {
-  let worst = 0, where = 0, off = 0;
-  for (let i = 2; i < prof.length - 2; i++) if (!prof[i][3]) off++;
+  let worst = 0, where = 0, off = 0, offEnds = 0;
+  for (let i = 0; i < prof.length; i++) if (!prof[i][3]) { if (i >= 2 && i < prof.length - 2) off++; else offEnds++; }
   for (let i = GRADE_RUN; i < prof.length; i++) {
     if (!prof[i][3] || !prof[i - GRADE_RUN][3]) continue;
     const g = Math.abs(prof[i][2] - prof[i - GRADE_RUN][2]) / GRADE_RUN;
     if (g > worst) { worst = g; where = i - GRADE_RUN / 2; }
   }
   tunnels.push({ id: `${e.net}:${e.id}`, name: e.name || '', hw: e.hw, level: e.level, length: prof.length - 1, grade: +(100 * worst).toFixed(1),
-    gradeAt: where, gradePlace: toWgs(prof[where][0], prof[where][1]), off });
+    gradeAt: where, gradePlace: toWgs(prof[where][0], prof[where][1]), off, offEnds });
 }
 
 const before = args.against ? JSON.parse(readFileSync(args.against, 'utf8')) : null;
@@ -343,6 +354,17 @@ if (args.profile) {
 const result = { built: index.built, summary, rows, tunnels,
   ...(bridgeTrial ? { bridgeDigest: createHash('sha256').update(bridgeTrial).digest('hex') } : {}),
   ...(trial ? { patchDigest: createHash('sha256').update(trial).digest('hex') } : {}) };
+if (args.junctions) {
+  const projection = proj4(`+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +ellps=WGS84 +units=m`, 'EPSG:4326');
+  const locate = (x, y) => projection.forward([x, y]).reverse().map(v => +v.toFixed(7));
+  result.junctions = bridgeJunctions(atNode, (x, y, level) => ({
+    z: level ? levelAt(x, y, level, false) : groundAt(x, y),
+    decks: (at(x, y)?.levels ?? []).filter(l => l.level > 0 && l.on(x, y)).map(l => [l.level, l.sample(x, y)]),
+  }), locate);
+  const { checked, findings } = result.junctions;
+  console.log(`Bridge junctions: ${findings.length} of ${checked} driving nodes need review`);
+  for (const f of findings.slice(0, Number(args.worst || 25))) console.log(f.node, f.name, f.issues);
+}
 if (args['ride-joins']) {
   result.rides = joinRides(atNode, (x, y, level) => {
     const h = level ? levelAt(x, y, level) : NaN;

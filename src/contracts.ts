@@ -3,11 +3,12 @@ import type { RoadProfile } from './roadProfiles.ts';
 import type { Bounds, GeoData, Point2, Polygons } from './map/geo.ts';
 import type { RawStreetEdge } from './network.ts';
 import type { Ramp, StepLine, Terrace } from './terrain.ts';
-import type { DeckSurface, GroundResult, GroundRoadEdge, GroundTileData, LevelMask } from './ground.ts';
+import type { DeckSurface, GroundResult, GroundRoadEdge, GroundTileData, LevelMask, TunnelWay } from './ground.ts';
 import type { TreeSpot, CanopyCells } from './map/vegetation.ts';
 import type { FenceBuffers, FenceTile } from './map/fences.ts';
 import type { Shed, ShedBuffers } from './map/sheds.ts';
 import type { SurveyedStair } from './map/stairs.ts';
+import type { WallBuffers } from './map/wallPanels.ts';
 import type { BuildingTile } from './map/buildings.ts';
 import type { StopLine } from './map/stopShelters.ts';
 import type { Footprint } from './facades.ts';
@@ -30,7 +31,31 @@ export interface TerrainMetadata {
 // the footprint it takes over, the tile it's drawn with and the tiles it reaches into.
 // `plain`: it has no tiled roofs, so it's drawn as photographed throughout.
 // `solid`: not a building on the map (a monument), so its footprint is what stands in the way.
-export interface Landmark { name: string; file: string; polygons: Point2[][][]; home: string; tiles: string[]; plain?: boolean; solid?: boolean }
+// App-supplied landmarks can use ordinary map buildings as their fallback.
+export interface Landmark {
+  name: string;
+  file?: string;
+  polygons: Point2[][][];
+  home: string;
+  tiles: string[];
+  plain?: boolean;
+  solid?: boolean;
+  mapPassages?: boolean;
+  // Only the drawn wall gives way. The full mapped line still blocks movement.
+  cityWall?: Point2[];
+  stairGround?: RoadSurface;
+  // A tunnel portal's foot and floor (x, y, height): drawn only on a map with a face (a
+  // step) there to stand on.
+  face?: [number, number, number];
+}
+
+// Pavement and ground-level supports in a custom landmark's covered arcade.
+export interface LandmarkFloor {
+  pavement: Polygons;
+  walls: Polygons;
+  // The model draws these mapped wall segments; their collision lines stay active.
+  replacedWalls?: Point2[][];
+}
 
 export type TileIndexEntry = [number, number, number] | [number, number, number, number];
 
@@ -47,6 +72,7 @@ export interface MapIndex extends GeoData {
   rails: { kind: string; pts: Point2[] }[];
   graphs?: boolean;
   parkingInTiles?: boolean;
+  parkingBuilt?: string; // parking-only refresh; built remains the geometry/road-fit version
   leaving?: boolean; // leaving.json lists the streets that run on past the map's edge
   ipr?: boolean;
   iprRef?: number;
@@ -71,6 +97,7 @@ export interface TileSection {
   occNight?: number;
   share: number;
   polys: Polygons;
+  bays?: Polygons; // public IPR/TSK technical strips; polys remain occupancy coverage
 }
 
 export interface TilePassage { hw?: string; pts: Point2[]; w: number }
@@ -78,9 +105,12 @@ export interface TilePassage { hw?: string; pts: Point2[]; w: number }
 // A level of bridges (1, 2, …) or tunnels (-1, -2, …) in a tile: its outline here;
 // its heights come in the tile's .levels.bin.
 // `ramps`: the level's stairs, each with its own profile (terrain.ts, withRamps).
-export interface TileStructure { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; ramps?: Ramp[]; deckSurface?: DeckSurface }
+// roads: a car road runs on this deck, here or in a tile next door (pipeline/layers.py,
+// deck_roads): the deck is paved as one that carries streets, whichever tile it's in.
+export interface TileStructure { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; ramps?: Ramp[]; deckSurface?: DeckSurface; roads?: boolean }
 
 export interface TileJSON extends GroundTileData {
+  roadGrades?: import('./magistrala.ts').RoadGrade[];
   magistrala?: import('./magistrala.ts').RoadGrade[];
   i: number;
   j: number;
@@ -119,11 +149,12 @@ export interface TileJSON extends GroundTileData {
 
 // labels, terraces: the steps in the ground (terrain.ts, pointLabels), where the tile has any.
 // ramps: on a bridge level's grid, its stairs (terrain.ts, withRamps).
-export interface HeightGrid { magistrala?: import('./magistrala.ts').RoadGrade[]; roadLevel?: number; hm: Float32Array; box: Bounds; n: number; step: number; labels?: Uint8Array | null; terraces?: Terrace[]; stepLines?: StepLine[]; unit?: number; ref?: number; ramps?: Ramp[]; roadProfile?: RoadProfile; roadSurfaces?: RoadSurface[]; underpass?: import('./map/bridgeWalk.ts').BridgeWalk; tin?: import('./tin.ts').TinMesh; kerbs?: import('./kerbDrop.ts').KerbDrop | null }
+export interface HeightGrid { tramTips?: import('./ground.ts').TramTip[]; landings?: import('./map/pathBridges.ts').Landing[]; magistrala?: import('./magistrala.ts').RoadGrade[]; roadLevel?: number; hm: Float32Array; box: Bounds; n: number; step: number; labels?: Uint8Array | null; terraces?: Terrace[]; stepLines?: StepLine[]; unit?: number; ref?: number; ramps?: Ramp[]; roadProfile?: RoadProfile; roadSurfaces?: RoadSurface[]; underpass?: import('./map/bridgeWalk.ts').BridgeWalk; tin?: import('./tin.ts').TinMesh; kerbs?: import('./kerbDrop.ts').KerbDrop | null }
 // A level with its heights, for the tile workers.
 export interface LevelInput extends TileStructure { heights: HeightGrid }
 
 export interface BuildingArrays {
+  lightboxes?: Float32Array; // Stop shelter print placements (streetPrints.ts).
   streetWalls?: Uint32Array;
   position: Float32Array;
   normal: Float32Array;
@@ -147,8 +178,8 @@ export interface LandResult {
   // The tile's traffic signs on their posts as one geometry (map/signs.ts), or none.
   signs: import('./map/signs.ts').SignArrays | null;
   directions: import('./map/directions.ts').DirectionArrays | null; // the direction plates and boards
-  trees: { matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number };
-  walls: { position: Float32Array; normal: Float32Array };
+  trees: { perennials?: Float32Array; matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number };
+  walls: WallBuffers;
   fences: FenceBuffers;
   sheds: ShedBuffers;
   cells: Uint8Array;
@@ -175,9 +206,12 @@ export interface WorkerJobs {
   ipr: { buffer: ArrayBuffer; box: Bounds; absolute: boolean; ground: HeightGrid | null; bbox: Bounds; passages?: TilePassage[]; hide: Point2[][][]; clutter: boolean; footprints: Footprint[] };
   ground: {
     d: GroundTileData; box: Bounds; edges: GroundRoadEdge[];
+    tunnelWays?: TunnelWay[]; // the footways and paths in tunnels (ground.ts tunnelDoors: their mouths open too)
     buildings: { rings: Point2[][] }[]; parkingZones: (string | null)[];
     kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
-    arrows?: Polygons; // the lanes' arrows (ground.ts turnArrows)
+    arrows?: Polygons; // the lanes' arrows (laneArrows.ts)
+    stopCuts?: Polygons; // beyond each stop line, where the lines between its lanes end
+    boxPaint?: Polygons; // the cyclists' boxes' red
     ground: HeightGrid | null; levels: LevelInput[] | null; paint?: boolean; rasterRoads?: boolean;
     fine?: number; // maximum ground triangle edge; step cuts and road refinement stay finer
     flat?: number; // draping by error: longer edges, split down to `fine` only where the ground bends (0: off)
@@ -185,9 +219,20 @@ export interface WorkerJobs {
   sky: SkyJob;
   // The tile's raised kerbs (kerbDrop.ts): its carriageway, and its bridges and tunnels.
   kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][] };
+  // A tile's tram stop paint (tramIslands.ts, tramStopPaint.ts): its own streets, and for
+  // the halts near it those of the tiles round about too.
+  tramPaint: { box: Bounds; pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][];
+    halts: import('./tramStopPaint.ts').TramHaltPoint[]; bays: Point2[][][]; around: { pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][]; bays: Point2[][][] } };
+  baseLand: Pick<WorkerJobs['land'], 'seeds' | 'ground' | 'box' | 'structures'> & {
+    data: Pick<WorkerJobs['land']['data'], 'size' | 'origin' | 'areas' | 'roads' | 'buildings' | 'walls' | 'sheds' | 'passages' | 'levels' | 'stepEdges' | 'crossers'>;
+  };
   land: {
-    data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; crossings: Point2[][]; roadEdges: GroundRoadEdge[]; bbox: Bounds; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
+    landmarkFloor?: LandmarkFloor;
+    data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; mappedSizes?: Map<number, Point2>; plannedFurniture?: import('./map/furniture.ts').FurnitureSpot[]; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; crossings: Point2[][]; roadEdges: GroundRoadEdge[]; bbox: Bounds; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
+    replacedCityWalls?: Point2[][]; // Custom landmark wall faces. The map still supplies collisions.
     seeds: Float64Array; ground: HeightGrid | null; bridges: HeightGrid[];
+    // Every bridge and tunnel level's heights, for what stands on a level (a crash barrier on a deck).
+    levelHeights?: { level: number; heights: HeightGrid }[];
     // The bridges and tunnels to rasterise, each a level to get about on (ground.ts).
     box: Bounds; structures: TileStructure[];
   };
@@ -199,9 +244,11 @@ export interface WorkerResults {
   roofs: BuildingArrays;
   ipr: BuildingArrays;
   ground: GroundResult;
+  baseLand: Pick<LandResult, 'cells' | 'masks'>;
   land: LandResult;
   sky: SkyResult;
   kerbs: import('./kerbDrop.ts').KerbDrop | null;
+  tramPaint: { islands: import('./tramIslands.ts').IslandNose[]; stopLanes: import('./tramStopPaint.ts').TramStopPaint };
 }
 
 export type WorkerKind = keyof WorkerJobs;

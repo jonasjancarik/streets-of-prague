@@ -18,7 +18,9 @@ import type { DirectionSign } from './directions.ts';
 
 export type SignShape = 'disc' | 'square' | 'give' | 'octagon' | 'diamond' | 'rect' | 'plate' | 'box';
 // w × h in metres; rank: 0 priority, 1 prohibitions and zones, 2 orders, 3 information, 9 plates.
-export interface SignStyle { shape: SignShape; w: number; h: number; rank: number }
+// `bottom`: its lower edge this high, where it isn't BOTTOM; `alone`: it stands on a post of
+// its own exactly where it was put (on a traffic island, not moved to the kerb).
+export interface SignStyle { shape: SignShape; w: number; h: number; rank: number; bottom?: number; alone?: boolean }
 
 const PROHIBITIONS = new Set(['no entry', 'no lorries', 'no motor vehicles', 'no left turn', 'no right turn']);
 const ORDERS = new Set(['roundabout', 'ahead only', 'left only', 'right only']);
@@ -28,6 +30,8 @@ export function signStyle(name: string): SignStyle | null {
   if (name === 'stop') return { shape: 'octagon', w: .6, h: .6, rank: 0 };
   if (name === 'main road') return { shape: 'diamond', w: .6, h: .6, rank: 0 };
   if (name === 'crossing lit') return { shape: 'box', w: .7, h: .7, rank: 3 };
+  // Z 4a, the red-and-white keep-right board on a tram island's nose (tramIslands.ts).
+  if (name === 'keep right board') return { shape: 'rect', w: .25, h: 1, rank: 2, bottom: .45, alone: true };
   if (name === 'except access') return { shape: 'plate', w: .55, h: .25, rank: 9 };
   if (INFORMATION.has(name)) return { shape: 'square', w: .5, h: .5, rank: 3 };
   if (ORDERS.has(name)) return { shape: 'disc', w: .6, h: .6, rank: 2 };
@@ -119,6 +123,11 @@ export function signPosts(points: Float32Array, names: string[], onRoad: (x: num
   for (const i of order) {
     const sign = points[i], angle = points[i + 3], style = signStyle(names[sign] ?? '');
     if (!style) continue;
+    if (style.alone) {
+      const x = points[i + 1], y = points[i + 2], z = height(x, y);
+      if (Number.isFinite(z)) posts.push({ x, y, z, angle, wall: false, signs: [sign], from: [NaN] });
+      continue;
+    }
     const at = stand(points[i + 1], points[i + 2], angle, onRoad, inside);
     if (!at) continue;
     const { x, y, wall } = at;
@@ -128,7 +137,7 @@ export function signPosts(points: Float32Array, names: string[], onRoad: (x: num
     const plate = style.rank === PLATE, src = points[i + 1] * 1e5 + points[i + 2];
     const signs = (p: SignPost) => p.signs.filter(s => signStyle(names[s])!.rank !== PLATE).length;
     const post = plate ? posts.find(p => p.from!.includes(src) && !p.signs.includes(sign))
-      : posts.find(p => p.wall === wall && signs(p) < PER_POST && Math.hypot(p.x - x, p.y - y) < JOIN && turnBetween(p.angle, angle) < .5 && !p.signs.includes(sign));
+      : posts.find(p => p.wall === wall && !signStyle(names[p.signs[0]])!.alone && signs(p) < PER_POST && Math.hypot(p.x - x, p.y - y) < JOIN && turnBetween(p.angle, angle) < .5 && !p.signs.includes(sign));
     if (post) { post.signs.push(sign); post.from!.push(src); }
     else if (!plate) posts.push({ x, y, z, angle, wall, signs: [sign], from: [src] });
   }
@@ -259,7 +268,7 @@ export function signGeometry(posts: SignPost[], names: string[], cols: number) {
     const styles = post.signs.map(s => signStyle(names[s])!);
     // Bottom up from BOTTOM: each sign's middle height.
     const mids: number[] = [];
-    let y = BOTTOM;
+    let y = styles.length === 1 ? styles[0].bottom ?? BOTTOM : BOTTOM;
     for (let k = styles.length - 1; k >= 0; k--) { mids[k] = y + styles[k].h / 2; y += styles[k].h + GAP; }
     const widest = Math.max(...styles.map(s => s.w));
     // A wall sign stands out from the house front on two arms, its edge to the wall (the wall
@@ -286,11 +295,52 @@ export function signGeometry(posts: SignPost[], names: string[], cols: number) {
 }
 export type SignArrays = NonNullable<ReturnType<typeof signGeometry>>;
 
+type Cycle = 'lane' | 'advisory' | 'shared' | null;
+// (`split`: a street's lanes [this way, the other way], where OSM counts them each way; for a
+// one-way street with no lane count, its `turn:lanes`, none the other way.)
+export interface StreetTags { divider: boolean | null; cycle: Cycle; opposite: Cycle; split?: [number, number] }
+
+// A routing edge can skip intermediate OSM nodes. Require both ends on the
+// same way. A side street touching just one node cannot inherit its cycle lane.
+export function paintIndex(rows: unknown) {
+  type Way = [number[], boolean | null, Cycle, Cycle, [number, number]?];
+  const at = new Map<number, Way[]>();
+  const valid = (c: unknown) => c === null || c === 'lane' || c === 'advisory' || c === 'shared';
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!Array.isArray(row)) continue;
+    const [nodes, divider, right, left, split] = row;
+    if (!Array.isArray(nodes) || !nodes.every(Number.isSafeInteger) ||
+        !(divider === null || typeof divider === 'boolean') || !valid(right) || !valid(left)) continue;
+    // (A one-way street's lanes the other way are none.)
+    if (split !== undefined && !(Array.isArray(split) && split.length === 2 && split.every((n) => Number.isInteger(n) && n >= 0) && split.some((n) => n >= 1))) continue;
+    for (const id of nodes) {
+      const list = at.get(id) ?? [];
+      list.push(row as Way);
+      at.set(id, list);
+    }
+  }
+  return (u: string, v: string): StreetTags | undefined => {
+    const list = at.get(+u);
+    if (!list || u === v) return;
+    let hit: StreetTags | undefined;
+    for (const [ids, divider, right, left, split] of list) {
+      const j = ids.indexOf(+v);
+      if (j < 0) continue;
+      if (hit) return; // two ways share both ends
+      const forward = ids.indexOf(+u) < j;
+      hit = { divider, cycle: forward ? right : left, opposite: forward ? left : right };
+      if (split) hit.split = forward ? [split[0], split[1]] : [split[1], split[0]];
+    }
+    return hit;
+  };
+}
+
 // The file (data/<area>_now/traffic-signs.json), read on the main thread within `timeout` ms.
 export interface TrafficSigns {
+  paint: ReturnType<typeof paintIndex>;
   names: string[]; cols: number;
   points: Float32Array; // [sign, x, y, angle (radians)] per sign
-  turns: Map<string, [number, string][]>; // junction node → [heading (radians), turn:lanes] of the streets into it
+  turns: Map<string, [number, string, boolean?][]>; // junction node → [heading (radians), turn:lanes, short of the junction] of the streets into it
   directions: DirectionSign[]; // the direction plates and boards (map/directions.ts)
 }
 
@@ -301,7 +351,7 @@ export async function loadTrafficSigns(url: string, timeout = 3000, fetcher: typ
     try {
       const res = await fetcher(url, { signal: controller.signal });
       if (!res.ok) return null;
-      const { signs, points, turns, directions } = await res.json() as { signs?: unknown; points?: unknown; turns?: unknown; directions?: unknown };
+      const { signs, points, turns, directions, paint } = await res.json() as { signs?: unknown; points?: unknown; turns?: unknown; directions?: unknown; paint?: unknown };
       if (!Array.isArray(signs) || !Array.isArray(points)) return null;
       const names = signs.map(String), out: number[] = [];
       for (const row of points) {
@@ -309,13 +359,13 @@ export async function loadTrafficSigns(url: string, timeout = 3000, fetcher: typ
         const [x, y, sign, degrees] = row as number[];
         if (names[sign] !== undefined && Number.isFinite(x) && Number.isFinite(y)) out.push(sign, x, y, (degrees || 0) * Math.PI / 180);
       }
-      const byNode = new Map<string, [number, string][]>();
+      const byNode = new Map<string, [number, string, boolean?][]>();
       for (const row of Array.isArray(turns) ? turns : []) {
         if (!Array.isArray(row) || typeof row[2] !== 'string') continue;
         const key = String(row[0]), list = byNode.get(key) ?? [];
-        list.push([Number(row[1]) * Math.PI / 180, row[2]]); byNode.set(key, list);
+        list.push([Number(row[1]) * Math.PI / 180, row[2], row[5] === 1]); byNode.set(key, list);
       }
-      return { names, cols: atlasCols(names.length + SPARE_CELLS), points: new Float32Array(out), turns: byNode, directions: readDirections(directions) };
+      return { names, cols: atlasCols(names.length + SPARE_CELLS), points: new Float32Array(out), turns: byNode, paint: paintIndex(paint), directions: readDirections(directions) };
     } catch { return null; }
   };
   try {

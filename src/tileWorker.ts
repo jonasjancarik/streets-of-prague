@@ -1,4 +1,7 @@
+import { tramIslandNoses } from './tramIslands.ts';
+import { tramStopPaint } from './tramStopPaint.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
+import { withLandings } from './map/pathBridges.ts';
 import { withBridgeWalk } from './map/bridgeWalk.ts';
 import { openPassages } from './map/passageOpenings.ts';
 import { passageLining } from './map/passageLining.ts';
@@ -10,6 +13,7 @@ import { buildStreetWall, packStreetWalls } from './map/streetFacade.ts';
 //           facade coordinates
 //   ground  the ground's layers (ground.ts), the bridges above it and the tunnels below
 //   land    trees, walls, the collision grid, and where the bridges and tunnels are
+//   baseLand  just the collision grid and level masks while a landmark downloads
 // Everything stands on the tile's terrain, sampled from the heights sent along.
 import * as THREE from 'three';
 import { buildBuildings, moravkovaEntrance, wallArrays } from './map/buildings.ts';
@@ -30,16 +34,17 @@ import type { WallLine } from './facades.ts';
 import { roofClutter, smokingChimneys } from './map/roofClutter.ts';
 import { roofEdges } from './map/roofEdges.ts';
 import { crownRoofs } from './map/crownRoofs.ts';
-import { shelterOf, shelterParts } from './map/stopShelters.ts';
-import { groundLayers, layerBuffers, levelMask } from './ground.ts';
+import { shelterLightbox, shelterOf, shelterParts } from './map/stopShelters.ts';
+import { withTramTips, groundLayers, layerBuffers, levelMask } from './ground.ts';
 import { flatTerraces, heightSampler, lineReach, stepLineIndex, terraceAt, withRamps } from './terrain.ts';
 import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
 import { kerbDrop, withKerbs } from './kerbDrop.ts';
 import { skyView } from './map/skyView.ts';
-import { stepEdges, stampEdges, parapetArrays } from './stepEdges.ts';
+import { stepEdges, stampEdges, parapetArrays, underDecks, separateWalls } from './stepEdges.ts';
 import type { StepEdge } from './stepEdges.ts';
 import type { Bounds, Point2 } from './map/geo.ts';
+import { fittedHeight } from './terrain-banks.ts';
 import { tinSampler } from './tin.ts';
 import type { HeightGrid, BuildingArrays, LandResult, TreeTrunk, WorkerJobs, WorkerRequest, WorkerResponse } from './contracts.ts';
 
@@ -92,10 +97,11 @@ function groundAt(g: HeightGrid | null) {
   if (!g) return () => 0;
   const ref = g.ref ?? 0;
   const base = heightSampler(g.hm, g.box, g.n, g.step, g.labels, terraceAt(g.terraces), flatTerraces(g.terraces, ref), stepLineIndex(g.stepLines, ref, lineReach(g.step), g.unit));
-  const own = g.tin ? tinSampler(g.tin, ref, base).sample : base;
+  const own = g.tin ? fittedHeight(tinSampler(g.tin, ref, base).sample, g.tin.fit, ref) : base;
   const profiled = withRoadProfile(withRamps(own, g.ramps, ref), g.roadProfile, ref);
   const road = withRoadSurfaces(profiled, g.roadSurfaces, ref, g.roadSurfaces ? terraceAt(g.terraces) : null);
-  return withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
+  const surface = withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
+  return withTramTips(withLandings(surface, g.landings), g.tramTips);
 }
 
 function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJobs['roofs']): BuildingArrays {
@@ -109,10 +115,16 @@ function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJo
   let vertices = 0;
   // Stop shelters OSM has as buildings (map/stopShelters.ts) are drawn as shelters.
   let shelters: DetailArrays | null = null;
+  const lightboxes: number[] = [];
   const marked = buildings.some((b) => b.shelter);
   for (const b of buildings) {
     const sh = stops ? shelterOf(b, stops, marked) : null;
-    if (sh) { shelters = joinDetails(shelters, partArrays(shelterParts(sh), b.base || 0, hAt)); continue; }
+    if (sh) {
+      shelters = joinDetails(shelters, partArrays(shelterParts(sh), b.base || 0, hAt));
+      const p = shelterLightbox(sh);
+      lightboxes.push(p.x, p.y, b.base || 0, p.c, p.s, p.b, p.a);
+      continue;
+    }
     const built = buildBuildings({ size, origin, buildings: [b] , areas: { water } });
     for (const s of built.sites) sites.push({ ...s, z: s.z + (b.base || 0) });
     for (const { start, end, finish } of built.flatSurfaces) {
@@ -142,7 +154,8 @@ function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJo
   }
   // The authored openings already have geometry and colour.
   for (const [start, end] of modeledFacades) facade.fill(0, start * 4, end * 4);
-  return { ...appendTo({ ...arrays, facade }, joinDetails(detailArrays(sites, hAt), shelters), (x, y) => [(x + ox) / W, (y + oy) / H]), streetWalls: packStreetWalls(facade, lines) };
+  return { ...appendTo({ ...arrays, facade }, joinDetails(detailArrays(sites, hAt), shelters), (x, y) => [(x + ox) / W, (y + oy) / H]), streetWalls: packStreetWalls(facade, lines),
+    lightboxes: lightboxes.length ? new Float32Array(lightboxes) : undefined };
 }
 
 // Whether (x, y) is inside a polygon (outer ring, then holes).
@@ -303,7 +316,7 @@ function ipr({ buffer, box: [x0, y0], absolute, ground, bbox, hide, clutter, foo
 // Walkable/drivable cells: 0 free, 255 solid, 254 free but walled in (a closed
 // courtyard). Only cells reachable from the street network (`seeds`: x, y pairs
 // along every street and path in the tile) count as free.
-function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: StepEdge[]) {
+function tileGrid(geo: Geo, t: WorkerJobs['baseLand']['data'], seeds: Float64Array, edges: StepEdge[], floor?: WorkerJobs['land']['landmarkFloor']) {
   const grid = new Grid(geo, RES, (ctx, s) => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -328,6 +341,12 @@ function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: S
     for (const p of t.passages) {
       ctx.lineWidth = p.w * s;
       strokeLines(ctx, geo, [p.pts], s);
+    }
+    if (floor) {
+      ctx.fillStyle = '#000';
+      fillPolys(ctx, geo, floor.pavement, s);
+      ctx.fillStyle = '#fff';
+      fillPolys(ctx, geo, floor.walls, s);
     }
   });
   const { w, h, cells } = grid;
@@ -409,10 +428,17 @@ function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shr
 function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['walls'] {
   if (!b.position.length) return a;
   const cat = (x: Float32Array, y: Float32Array) => { const out = new Float32Array(x.length + y.length); out.set(x); out.set(y, x.length); return out; };
-  return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal) };
+  return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal), uv: cat(a.uv, b.uv) };
 }
 
-function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['land']): LandResult {
+function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
+  const geo = new Geo(data);
+  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers) : [];
+  data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
+  return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
+}
+
+function land({ data, seeds, ground, bridges, levelHeights, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
   const geo = new Geo(data), hAt = groundAt(ground);
   // How much room a tree has under the bridges (Infinity where there's none over it).
   const decks = bridges.map((b) => groundAt(b));
@@ -426,24 +452,72 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
   };
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
-  const walls = joinWalls(wallArrays(data, hAt), parapetArrays(edges));
+  data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
+  // (No parapet up through a low deck over a step: underDecks.)
+  const overSteps = edges.length ? structures.flatMap((s, i) => {
+    const g = levelHeights?.[i];
+    return s.level > 0 && g?.level === s.level ? [{ on: onPolygons(s.polys), at: groundAt(g.heights) }] : [];
+  }) : [];
+  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(underDecks(edges, overSteps)));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
-  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt);
+  const onLevel = new Map<number, (x: number, y: number) => number>();
+  const levelAt = (level: number) => {
+    if (!onLevel.has(level)) { const g = levelHeights?.find(l => l.level === level); if (g) onLevel.set(level, groundAt(g.heights)); }
+    return onLevel.get(level);
+  };
+  const fit = ground?.tin?.fit, cuts = fit?.sections?.filter(p => p.underpass);
+  const crossing = cuts?.length && ground?.tin && fit ? { cuts, upper: groundAt({ ...ground,
+    tin: { ...ground.tin, fit: { ...fit, sections: fit.sections?.filter(p => !p.underpass) } },
+  }) } : undefined;
+  const railings = streetRailings({ ...data, fences: data.fences ?? [], box });
+  // An unlabelled bridge railing crossing a cutting belongs to the road
+  // overhead. The deck outline can end just inside the surveyed railing.
+  for (const p of fit?.boxes ?? []) {
+    if (p.level) continue;
+    for (const line of railings) {
+      if (line.level || line.kind !== 'railing') continue;
+      const across = line.pts.some(([x,y],i) => {
+        if (!i) return false;
+        const [u,v] = line.pts[i-1], dx = x-u, dy = y-v;
+        const cross = dy*p.dx-dx*p.dy;
+        if (Math.abs(cross) < .35*Math.hypot(dx,dy) || !cross) return false;
+        const t = ((p.y-v)*p.dx-(p.x-u)*p.dy)/cross;
+        const along = (u+dx*t-p.x)*p.dx+(v+dy*t-p.y)*p.dy;
+        return t>=0 && t<=1 && along>=0 && along<=p.length;
+      });
+      if (across) line.level = p.deck;
+    }
+  }
+  const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
+  const fences = fenceArrays({ fences: railings, onRoad }, hAt, levelAt, crossing, edges);
   const sheds = shedArrays(data.sheds, hAt);
-  const grid = tileGrid(geo, data, seeds, edges);
+  const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
   // OSM's bins, bike stands, parking machines, bollards, post boxes and the rest where it
   // maps them (mappedFurniture.ts), each square to its street, and the tree grates. (The
   // survey's standing hydrants are left out: Prague's hydrants are underground.)
-  if (ground && data.furnitureEnabled && (data.mapped?.length || data.trees?.length)) {
+  if (ground && data.furnitureEnabled && (data.mapped?.length || data.trees?.length || data.plannedFurniture?.length)) {
     // (Not one the game's carriageway covers: its streets are not always as wide as the real ones.)
-    const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     if (data.mapped?.length) {
       // Where the map has its own benches and bins, the inferred ones near them go.
-      const mapped = mappedSpots(data.mapped, data.buildings, onRoad, hAt);
+      let cabinetObstruction: ((x: number, y: number) => boolean) | undefined;
+      const cabinetBlocked = (x: number, y: number) => {
+        cabinetObstruction ??= onPolygons([...data.furnitureBuildings.map(b => b.rings), ...(data.roads.trambed ?? []), ...(data.areas.water ?? [])]);
+        if (grid.at(x, y) === 255 || cabinetObstruction(x, y)) return true;
+        for (let n = 0; n < data.reserved.length; n += 2)
+          if (Math.hypot(data.reserved[n] - x, data.reserved[n + 1] - y) < .33) return true;
+        return (data.trees ?? []).some(([tx, ty]) => Math.hypot(tx - x, ty - y) < .43);
+      };
+      let playObstruction: ReturnType<typeof onPolygons> | undefined;
+      const playBlocked = (x: number, y: number) => {
+        playObstruction ??= onPolygons([...(data.areas.pool ?? []), ...(data.areas.parking ?? []), ...data.structures]);
+        return playObstruction(x, y);
+      };
+      const mapped = mappedSpots(data.mapped, data.buildings, onRoad, hAt, cabinetBlocked, data.mappedSizes, playBlocked);
       furniture.spots = furniture.spots.filter(p => (p.kind !== KIND.bench && p.kind !== KIND.bin) || !mapped.some(m => m.kind === p.kind && Math.hypot(m.x - p.x, m.y - p.y) < 12));
       furniture.spots.push(...mapped);
     }
+    if (data.plannedFurniture) furniture.spots.push(...data.plannedFurniture);
     furniture.spots.push(...treeGrates(data.trees ?? [], data.areas, onRoad, box, hAt));
     furniture.matrices = furnitureMatrices(furniture.spots);
   }
@@ -454,7 +528,6 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
   // and which part of it it holds up, -1 a gantry's, that can't be knocked over.)
   const posts: { x: number; y: number; z: number; mesh: number; part: number }[] = [];
   if (ground && (data.signs?.points.length || data.directions?.length)) {
-    const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     const inside = onPolygons(data.buildings.map(b => b.rings));
     if (data.signs?.points.length) {
       const standing = signPosts(data.signs.points, data.signs.names, onRoad, inside, hAt);
@@ -474,7 +547,16 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
   // (A sign post as a 12 cm square.)
   // (`spot`: the index in furniture.spots of a piece a car can knock loose, POST_OWNER and
   // its index in `posts` for a sign post one can knock over, else -1.)
-  const solid = [...furniture.spots.flatMap((p, spot) => FLAT_FURNITURE.has(p.kind) ? [] : [{ x: p.x, y: p.y, angle: p.angle, size: FURNITURE_SIZE[p.kind], spot: KNOCKABLE.has(p.kind) ? spot : -1 }]),
+  type Solid = { x: number; y: number; angle: number; size: readonly [number, number]; spot: number };
+  const solid = [...furniture.spots.flatMap<Solid>((p, spot) => {
+    if (FLAT_FURNITURE.has(p.kind)) return [];
+    if (p.kind === KIND.swing) {
+      // The A-frames and seat are solid. Leave the openings between them walkable.
+      return [-1.28, 0, 1.28].map(u => ({ x: p.x + Math.cos(p.angle) * u, y: p.y + Math.sin(p.angle) * u,
+        angle: p.angle, size: u ? [.10, .89] as const : [.32, .10] as const, spot: -1 }));
+    }
+    return [{ x: p.x, y: p.y, angle: p.angle, size: p.size ?? FURNITURE_SIZE[p.kind], spot: KNOCKABLE.has(p.kind) ? spot : -1 }];
+  }),
     ...posts.map((p, k) => ({ x: p.x, y: p.y, angle: 0, size: [0.06, 0.06] as const, spot: p.part >= 0 ? POST_OWNER + k : -1 }))];
   const signPostList = new Float32Array(posts.flatMap(p => [p.x, p.y, p.z, p.mesh, p.part]));
   // The cells only knockable pieces made solid: cell → [what the cell was, the spots…].
@@ -501,7 +583,7 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
 function isRequest(value: unknown): value is WorkerRequest {
   if (typeof value !== 'object' || value === null) return false;
   const message = value as Record<string, unknown>;
-  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'sky', 'streetFacade', 'passage', 'kerbs'].includes(String(message.type))
+  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'baseLand', 'sky', 'streetFacade', 'passage', 'kerbs', 'tramPaint'].includes(String(message.type))
     && typeof message.data === 'object' && message.data !== null;
 }
 
@@ -552,13 +634,17 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         const started = performance.now();
         // (The layers take the terrain's own heights, and the kerbs beside them: a layer is
         // street or pavement as a whole, right up to its edge.)
-        const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala)];
+        const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala), ...gradeBoxes(ground?.tin?.fit?.roadGrades)];
         if (ground?.underpass) boxes.push(ground.underpass.box);
+        if (ground?.stepLines) d.channelBanks = ground.stepLines.filter(l => l.channel)
+          .map(l => l.pts.map(([x, y]): [number, number] => [x, y]));
+        d.landings = ground?.landings;
+        d.tramTips = ground?.tramTips;
         const result = groundLayers(d, {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
-          roadSurfaceBoxes: boxes.length ? boxes : undefined,
-          steps: ground?.labels ? ground.terraces ?? [] : null,
-          levels: levels ? levels.map((l) => ({ level: l.level, kind: l.kind, polys: l.polys, deckSurface: l.deckSurface, height: groundAt(l.heights) })) : null,
+          roadSurfaceBoxes: boxes.length ? boxes : undefined, tin: ground?.tin,
+          steps: ground?.labels || ground?.tin?.fit?.banks ? ground.terraces ?? [] : null,
+          levels: levels ? levels.map((l) => ({ level: l.level, kind: l.kind, polys: l.polys, deckSurface: l.deckSurface, roads: l.roads, height: groundAt(l.heights) })) : null,
         });
         result.ms = performance.now() - started;
         result.triangles = { ground: 0, walls: 0 };
@@ -572,14 +658,27 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         worker.postMessage({ id, result } satisfies WorkerResponse, result ? [result.drop.buffer, ...(result.fade ? [result.fade.cells.buffer] : [])] as ArrayBuffer[] : []);
         break;
       }
+      case 'tramPaint': {
+        const { box, pavements, roads, trams, crossings, halts, bays, around } = event.data.data;
+        const islands = tramIslandNoses(pavements, roads, trams, crossings, box);
+        const stopLanes = halts.length ? tramStopPaint(halts, pavements.concat(around.pavements), roads.concat(around.roads), trams.concat(around.trams), crossings.concat(around.crossings), box, bays.concat(around.bays)) : { paint: [], area: [], lanes: [] };
+        worker.postMessage({ id, result: { islands, stopLanes } } satisfies WorkerResponse);
+        break;
+      }
       case 'sky': {
         const result = skyView(event.data.data);
         worker.postMessage({ id, result } satisfies WorkerResponse, [result.texels.buffer, ...result.walls.map((a) => a.buffer)] as ArrayBuffer[]);
         break;
       }
+      case 'baseLand': {
+        const result = baseLand(event.data.data);
+        worker.postMessage({ id, result } satisfies WorkerResponse, [result.cells.buffer, ...result.masks.map(m => m.cells.buffer)] as ArrayBuffer[]);
+        break;
+      }
       case 'land': {
         const result = land(event.data.data);
-        const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
+        const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, result.walls.uv.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
+        if (result.trees.perennials) buffers.push(result.trees.perennials.buffer);
         buffers.push(...result.furniture.matrices.map(a => a.buffer));
         if (result.signs) buffers.push(...Object.values(result.signs).map(a => a.buffer));
         if (result.directions) buffers.push(...Object.values(result.directions).map(a => a.buffer));

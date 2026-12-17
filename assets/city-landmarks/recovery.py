@@ -1,0 +1,359 @@
+"""Public entrances at the two release points and eight hospital campuses.
+
+The model origin is the player's position on the pavement, set back
+from the surveyed wall. Local -Y faces away from the door.
+"""
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import bartolomejska
+import hospital_elevations as elevations
+import hospital_fronts as hospital
+import numpy as np
+import pankrac
+import vinohrady_pharmacy
+from andel_karlovo import ribbon
+from craft import COLORS, Atlas
+from masonry import arch
+from PIL import Image, ImageDraw, ImageFont
+from shapely.geometry import Polygon
+
+
+@dataclass(frozen=True)
+class Entrance:
+    name: str
+    label: str
+    sheet: str
+    buildings: tuple
+    face: int
+    door: tuple
+    outward: float
+    height: float
+    colour: tuple
+    pitch: float
+    storey: float
+    roof: str
+    modern: bool = False
+    setback: float = 2.4
+
+    @property
+    def site(self):
+        angle = math.radians(self.outward)
+        origin = (
+            self.door[0] + self.setback * math.cos(angle),
+            self.door[1] + self.setback * math.sin(angle),
+        )
+        return self.name, self.label, self.sheet, list(self.buildings), origin, self.outward + 90, self.height
+
+    def textures(self):
+        images = {}
+        accent = (16, 94, 116)
+        ink = (251, 248, 227)
+        if self.name in hospital.FRONTS:
+            accent, ink, _, _ = hospital.FRONTS[self.name]
+        sign = Image.new("RGB", (480, 64), accent)
+        font = ImageFont.truetype(
+            str(Path(__file__).resolve().parents[2] / "trailer/media/DMSans-Medium.ttf"), 32
+        )
+        if self.name == "pankrac":
+            return pankrac.atlas(font, self.colour)
+        if font.getlength(self.label.upper()) > 460:
+            font = font.font_variant(size=int(32 * 460 / font.getlength(self.label.upper())))
+        d = ImageDraw.Draw(sign)
+        d.text((240, 32), self.label.upper(), anchor="mm", font=font, fill=ink)
+        images["entrance-sign"] = sign
+        if self.name in bartolomejska.FRONTS:
+            for i in range(4):
+                im = Image.new("RGB", (84, 128))
+                d = ImageDraw.Draw(im)
+                for y in range(128):
+                    c = int(20 * (1 - y / 128) + 10 * math.cos(i * 1.9))
+                    d.line((0, y, 83, y), (57 + c, 77 + c, 86 + c))
+                frame = (207, 207, 191)
+                d.rectangle((0, 0, 83, 127), outline=frame, width=4)
+                d.rectangle((39, 1, 44, 126), fill=frame)
+                d.rectangle((0, 36, 83, 41), fill=frame)
+                if not self.modern:
+                    for y in (67, 97):
+                        d.line((0, y, 83, y), frame, width=2)
+                images[f"pane{i}"] = im
+            im = Image.new("RGB", (96, 160), (42, 71, 79))
+            d = ImageDraw.Draw(im)
+            for y in range(0, 160, 20):
+                d.rectangle((0, y, 95, y + 18), (58 + y // 6, 82 + y // 7, 91 + y // 7))
+            d.rectangle((0, 90, 95, 96), (183, 204, 208))
+            d.rectangle((0, 0, 95, 159), outline=(58, 65, 66), width=5)
+            images["entry-glass"] = im
+            return bartolomejska.atlas(images, font, self.colour, self.name)
+        hospital.details(self.name, images, font)
+        elevations.textures(self.name, images, font)
+        if self.name == "vinohrady-hospital":
+            vinohrady_pharmacy.textures(images, font)
+        return Atlas(
+            1024,
+            images,
+            {
+                **COLORS,
+                **elevations.COLOURS,
+                "render": self.colour,
+                "oak-frame": (107, 65, 41),
+                "pharmacy": (21, 142, 68),
+                "brick": (158, 90, 64),
+                "foliage": (64, 99, 51),
+                "accent": accent,
+                "fascia": (53, 67, 70),
+                "aluminium": (181, 189, 193),
+                "roof-green": (106, 132, 126),
+                "roof-white": (176, 178, 171),
+            },
+        )
+
+    def decorate(self, f, index, kind, ring, ident):
+        if self.name == "thomayerova" and ident == self.buildings[0]:
+            return  # Replaced by the open gate in finish().
+        if kind == 1 or abs(f.normal[2]) > 0.06:
+            f.finish(self.roof if f.normal[2] > 0.1 else "lead")
+            return
+        a, low, b, high = f.shape.bounds
+        width = b - a
+        entry = ident == self.buildings[0] and index == self.face
+        x = f.flat(np.array([[0, self.setback, 0]]))[0, 0]
+        if self.name == "vinohrady-hospital":
+            if ident == 110548:
+                return vinohrady_pharmacy.decorate(f, index)
+            if index == 16:
+                hospital.wicket(f)
+                return
+            if entry:
+                # The arched lettering belongs on the lodge beside the wicket.
+                x = (a + b) / 2
+        if self.name == "pankrac":
+            return pankrac.decorate(f, x, entry, ident, index)
+        if self.name in bartolomejska.FRONTS and bartolomejska.front(f, index, x, self.name):
+            return
+        if entry:
+            if self.name in ("bulovka", "uvn"):
+                for i in range(-3, 4):
+                    f.ledge(x + i * 0.79, -0.23, 0.783, 0.32, self.setback + 0.45, "carving")
+            hospital.entrance(f, x, self.name)
+            if self.name == "vinohrady-hospital":
+                return
+        if elevations.elevation(f, x, self.name, index, ident, entry):
+            return
+        if width > 1.5 and high - low > 2.25:
+            # One set of floor levels across the separate wings and sloping street.
+            clearance = {"motol": 8.4, "na-homolce": 6.4, "uvn": 5.4}.get(self.name, 4.25)
+            start = 1.04 + math.ceil((low + 0.13 - 1.04) / self.storey) * self.storey
+            n = max(1, round(width / self.pitch))
+            pitch = width / n
+            for z in np.arange(start, high - 1.55, self.storey):
+                h = min(self.storey * 0.56, high - z - 0.32)
+                if self.modern and width > 6 and not (entry and z < 4):
+                    ribbon(f, a + 0.46, b - 0.46, z, z + h, "pane", 1.94)
+                    continue
+                for j in range(n):
+                    mid = a + (j + 0.5) * pitch
+                    if entry and z < 4 and abs(mid - x) < clearance:
+                        continue
+                    w = min(pitch * 0.52, 1.96)
+                    if (
+                        f.opening(mid, z, w, h, frame=0.11, depth=0.24, trim="cream", infill=f"pane{j % 4}")
+                        and z < 8
+                    ):
+                        f.ledge(mid, z - 0.1, w + 0.23, 0.12, 0.22, "carving")
+            if not self.modern and width > 3:
+                for z in (4.11, high - 0.6):
+                    if z > low and f.shape.covers(
+                        Polygon(arch((a + b) / 2, z, width - 0.03, 0.22, "square"))
+                    ):
+                        f.ledge((a + b) / 2, z, width, 0.22, 0.34, "cream")
+                if entry and width > 10:
+                    for side in (-1, 1):
+                        f.ledge(x + side * 3.13, 4.35, 0.58, high - 5.3, 0.24, "cream")
+        f.bands.append((low, 0.91, "granite"))
+        f.finish("render")
+
+    def finish(self, mesh):
+        if self.name == "pankrac":
+            return pankrac.approach(mesh, self.setback)
+        if self.name == "thomayerova":
+            return hospital.gate(mesh, self.setback)
+        if self.name == "motol":
+            return hospital.terrace(mesh, self.setback)
+        return None
+
+
+ENTRANCES = [
+    Entrance(
+        "bartolomejska",
+        "Policie ČR",
+        "7-1",
+        (87205,),
+        158,
+        (-3416, 2611.7),
+        135,
+        193.36,
+        (190, 113, 95),
+        3.24,
+        4.22,
+        "slate",
+        setback=1.55,
+    ),
+    Entrance(
+        "pankrac",
+        "Vazební věznice Pankrác",
+        "6-3",
+        (135647, 136697),
+        2,
+        (-2017.86, -167.35),
+        -139.6,
+        248.11,
+        (226, 214, 193),
+        3.34,
+        4.1,
+        "tile",
+        setback=1.85,
+    ),
+    Entrance(
+        "vfn",
+        "Všeobecná fakultní nemocnice",
+        "7-2",
+        (105681,),
+        51,
+        (-3181.9, 1538.59),
+        95.66,
+        216.57,
+        (219, 218, 209),
+        3.44,
+        4.21,
+        "roof-green",
+        setback=1.5,
+    ),
+    Entrance(
+        "na-frantisku",
+        "Nemocnice Na Františku",
+        "7-1",
+        (70545,),
+        139,
+        (-3163, 3687.5),
+        100,
+        189.64,
+        (224, 214, 189),
+        3.25,
+        4.25,
+        "tile",
+    ),
+    Entrance(
+        "motol",
+        "Fakultní nemocnice Motol",
+        "9-1",
+        (91822,),
+        66,
+        (-8998.6, 1562.29),
+        112.57,
+        308.76,
+        (211, 221, 223),
+        3.6,
+        3.65,
+        "roof-white",
+        True,
+        setback=2.6,
+    ),
+    Entrance(
+        "vinohrady-hospital",
+        "Fakultní nemocnice Královské Vinohrady",
+        "5-2",
+        (110503, 110548),
+        1,
+        (703.94, 1845.68),
+        94.65,
+        248.09,
+        (239, 211, 142),
+        2.65,
+        4.4,
+        "lead",
+        True,
+    ),
+    Entrance(
+        "bulovka",
+        "Fakultní nemocnice Bulovka",
+        "5-0",
+        (40149,),
+        330,
+        (-273.2, 6188.36),
+        -88.4,
+        232.23,
+        (216, 179, 125),
+        3.38,
+        4.15,
+        "tile",
+        setback=1.48,
+    ),
+    Entrance(
+        "thomayerova",
+        "Thomayerova nemocnice",
+        "6-4",
+        (178187, 178021, 178367),
+        4,
+        (-661.64, -3296.26),
+        182,
+        233.47,
+        (222, 206, 171),
+        3.17,
+        4.04,
+        "roof-green",
+    ),
+    Entrance(
+        "na-homolce",
+        "Nemocnice Na Homolce",
+        "9-1",
+        (90863,),
+        183,
+        (-7978, 1771.3),
+        100,
+        317.15,
+        (202, 199, 179),
+        3.3,
+        3.67,
+        "lead",
+        True,
+    ),
+    Entrance(
+        "uvn",
+        "Ústřední vojenská nemocnice",
+        "8-1",
+        (67400,),
+        110,
+        (-7373, 3273.8),
+        93,
+        352.04,
+        (220, 223, 221),
+        3.65,
+        3.74,
+        "roof-white",
+        True,
+        setback=1.58,
+    ),
+]
+
+# No. 7 is a neighbouring landmark, without a release point.
+RECOVERY_BUILDINGS = [
+    *ENTRANCES,
+    Entrance(
+        "bartolomejska-7",
+        "Policie ČR – Bartolomějská 7",
+        "7-1",
+        (87525,),
+        71,
+        (-3523.72, 2552.39),
+        -59.45,
+        192.1,
+        (222, 214, 190),
+        2.28,
+        3.8,
+        "lead",
+        setback=1.55,
+    ),
+]

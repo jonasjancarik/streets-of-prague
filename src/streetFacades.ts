@@ -6,14 +6,17 @@ import type { StreetPlates } from './streetPlates.ts';
 import { mirrored } from './mirror.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { MappedFrontages } from './mappedFrontages.ts';
+import { release as releaseSign } from './shopSigns.ts';
 import { HouseNumbers } from './houseNumbers.ts';
 import { plaqueMesh } from './plaques.ts';
 import { signFalls } from './signFalls.ts';
+import { shopDisplay } from './shopDisplays.ts';
+import { DISPLAY_HALF_WIDTH, DISPLAY_DEPTH } from './facadeFinishes.ts';
 
 // How far off walls get their depth, and how many of the nearest do, are the tier's
 // (STREET_QUALITY.wallReach and walls); one that has it keeps it 8 m further.
 interface Source { base: THREE.Mesh; groups: Uint32Array; box: readonly number[]; walls?: Wall[]; index?: THREE.BufferAttribute }
-interface Wall { src: Source; tris: Uint32Array; x0: number; x1: number; z0: number; z1: number; y0: number; y1: number; nx: number; nz: number; mesh?: THREE.Mesh; flights?: Flight[]; pending?: boolean; cancel?: () => void; empty?: boolean; retry?: number }
+interface Wall { src: Source; tris: Uint32Array; x0: number; x1: number; z0: number; z1: number; y0: number; y1: number; nx: number; nz: number; mesh?: THREE.Mesh; flights?: Flight[]; displays?: THREE.Mesh[]; signs?: number[]; pending?: boolean; cancel?: () => void; empty?: boolean; retry?: number }
 // The steps up to a raised doorway (FacadeGeometry.steps) in the game's x and y: from the
 // foot at a, along the wall to b and out by o; the key of each cell of FLIGHT_CELL it
 // touches.
@@ -86,12 +89,15 @@ export class StreetFacades {
   private frontages: MappedFrontages;
   private numbers?: HouseNumbers;
   private groundAt: GroundAt;
+  private paved: (x: number, y: number) => boolean;
+  private outdoor = new Set<THREE.Mesh>();
+  private shopsOpen = false;
   private flights = new Map<number, Flight[]>();
   // `data`: the URL of a file of the area's data (dataUrl(area, file)). Its shops.json says
   // which bays are shops, addresses.json the house numbers; none of either without it.
-  constructor(scene: THREE.Scene, workers: TileWorkers, data?: (file: string) => string, groundAt: GroundAt = () => NaN) {
-    this.scene = scene; this.workers = workers; this.groundAt = groundAt;
-    this.frontages = new MappedFrontages(data?.('shops.json'), data?.('street-furniture.json'));
+  constructor(scene: THREE.Scene, workers: TileWorkers, data?: (file: string) => string, groundAt: GroundAt = () => NaN, paved = (_x: number, _y: number) => false, furnitureFile?: Promise<unknown>) {
+    this.scene = scene; this.workers = workers; this.groundAt = groundAt; this.paved = paved;
+    this.frontages = new MappedFrontages(data?.('shops.json'), furnitureFile ?? data?.('street-furniture.json'));
     if (data) this.numbers = new HouseNumbers(data);
     // Walls queued while the shops were still on their way go out once they're here.
     void this.frontages.ready.then(() => this.pump());
@@ -160,15 +166,28 @@ export class StreetFacades {
     for (const w of src.walls || []) { this.wanted.delete(w); w.cancel?.(); this.remove(w); }
     this.sources.delete(base); this.dirty = true;
   }
+  // Gives back the shop signs a wall held (shopSigns.ts).
+  private giveSigns(w: Wall) {
+    for (const s of w.signs ?? []) releaseSign(s);
+    w.signs = undefined;
+  }
   private remove(w: Wall) {
+    this.giveSigns(w);
     if (!w.mesh) return;
     this.plates?.remove(w.mesh);
     this.numbers?.remove(w.mesh);
     signFalls.dropBoards(w.mesh);
     this.dropFlights(w);
+    // These children reuse the same four geometries across walls and tiles.
+    for (const display of w.displays ?? []) { this.outdoor.delete(display); w.mesh.remove(display); }
+    w.displays = undefined;
     mask(w, false); this.scene.remove(w.mesh); w.mesh.dispose(); w.mesh.geometry.dispose(); for (const child of w.mesh.children) (child as THREE.Mesh).geometry?.dispose(); w.mesh = undefined; this.live.delete(w);
   }
-  update(street: boolean, x: number, y: number, z: number, finishesReady = true) {
+  update(street: boolean, x: number, y: number, z: number, finishesReady = true, shopsOpen = true) {
+    if (shopsOpen !== this.shopsOpen) {
+      this.shopsOpen = shopsOpen;
+      for (const mesh of this.outdoor) mesh.visible = shopsOpen;
+    }
     const reach = STREET_QUALITY.wallReach, limit = STREET_QUALITY.walls, keep = reach + 8, budget = reach + '/' + limit;
     const layout = street && FACADE_ON.value > 0, active = layout && limit > 0 && finishesReady;
     STREET_FACADE.value = layout ? 1 : 0;
@@ -205,17 +224,46 @@ export class StreetFacades {
       w.pending = true; this.running++;
       this.refoot(w);
       const wall = copyWall(w);
-      const data = { ...wall, shops: this.frontages.onWall(w, wall.position, wall.facade), plaques: this.frontages.plaquesOnWall(w, wall.position, wall.facade) };
+      this.giveSigns(w);
+      const shops = this.frontages.onWall(w, wall.position, wall.facade);
+      // (The shops' own signs are held while the wall stands: given back in giveSigns().)
+      for (let i = 3; i < shops.length; i += 4) if (shops[i] > 0) (w.signs ??= []).push(shops[i]);
+      const data = { ...wall, shops, plaques: this.frontages.plaquesOnWall(w, wall.position, wall.facade) };
       const job = this.workers.submit('streetFacade', data, Object.values(data).map(a => a.buffer), 'optional');
       let cancelled = false;
       w.cancel = () => { cancelled = true; job.cancel(); };
       job.promise.then(result => {
-        if (cancelled || !this.wanted.has(w)) return;
-        if (!result) { w.empty = true; this.dirty = true; return; }
+        if (cancelled || !this.wanted.has(w)) { if (!w.mesh) this.giveSigns(w); return; }
+        if (!result) { this.giveSigns(w); w.empty = true; this.dirty = true; return; }
         this.show(w, result);
       }).catch(() => {
+        if (!w.mesh) this.giveSigns(w);
         if (!cancelled && this.wanted.has(w)) { w.retry = performance.now() + 5000; this.retryAt = Math.min(this.retryAt, w.retry); }
       }).finally(() => { w.pending = false; w.cancel = undefined; this.running--; if (cancelled && this.wanted.has(w)) this.dirty = true; this.pump(); });
+    }
+  }
+  private addDisplays(w: Wall, mesh: THREE.Mesh, mounts: Float32Array) {
+    const { nx, nz } = w, back = .11, centre = back + DISPLAY_DEPTH / 2;
+    for (let i = 0; i < mounts.length; i += 4) {
+      const [x, h, z, kind] = mounts.subarray(i, i + 4);
+      // Space for the stock and a further 1.5 m of continuous sidewalk. Check
+      // only when this wall is built, including both ends at angled kerbs.
+      let fits = true;
+      for (const side of [-DISPLAY_HALF_WIDTH, 0, DISPLAY_HALF_WIDTH]) {
+        for (const distance of [centre, back + DISPLAY_DEPTH, back + DISPLAY_DEPTH + .75, back + DISPLAY_DEPTH + 1.5]) {
+          if (!this.paved(x + nz * side + nx * distance, -(z - nx * side + nz * distance))) { fits = false; break; }
+        }
+        if (!fits) break;
+      }
+      if (!fits) continue;
+      const px = x + nx * centre, pz = z + nz * centre;
+      const heights = [-DISPLAY_HALF_WIDTH, 0, DISPLAY_HALF_WIDTH].map(s => this.groundAt(px + nz*s, -pz + nx*s));
+      if (!heights.every(Number.isFinite) || Math.max(...heights) - Math.min(...heights) > .12 || Math.abs(heights[1] - h) > .35) continue;
+      const prop = mirrored(shopDisplay(kind, Math.abs(Math.round(x * 13 + z * 7)) % 2));
+      prop.position.set(px, heights[1] + .018, pz);
+      prop.rotation.y = Math.atan2(nx, nz);
+      prop.matrixAutoUpdate = false; prop.updateMatrix(); prop.visible = this.shopsOpen;
+      mesh.add(prop); (w.displays ??= []).push(prop); this.outdoor.add(prop);
     }
   }
   private show(w: Wall, data: FacadeGeometry) {
@@ -224,6 +272,7 @@ export class StreetFacades {
       g.setAttribute(k, new THREE.BufferAttribute(data[k as keyof FacadeGeometry], size));
     g.computeBoundingSphere();
     const mesh = mirrored(new THREE.Mesh(g, material)); mesh.castShadow = mesh.receiveShadow = true;
+    mesh.renderOrder = .8; // same ground occlusion as the building shell
     mesh.name = 'Street façade'; mesh.userData.streetFacade = true; mesh.matrixAutoUpdate = false;
     if (data.footShade.length) {
       const n = data.footShade.length / 4, at = new Float32Array(n * 3), dark = new Float32Array(n * 4);
@@ -233,6 +282,7 @@ export class StreetFacades {
       const strip = new THREE.Mesh(shade, footShade); strip.name = 'Shade at the wall foot'; strip.matrixAutoUpdate = false; strip.renderOrder = 2;
       mesh.add(strip);
     }
+    this.addDisplays(w, mesh, data.shopMounts);
     this.scene.add(mesh);
     this.addFlights(w, data.steps);
     this.plates?.add(mesh, data.plateMounts, w.nx, w.nz);

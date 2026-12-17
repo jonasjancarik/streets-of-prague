@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { segDist } from '../network.ts';
 import { mirrored } from '../mirror.ts';
-import { Grid, fillPolys, strokeLines, rng } from './geo.ts';
+import { Grid, fillPolys, strokeLines, rng, onPolygons } from './geo.ts';
+import { FALLEN_LEAVES } from '../groundSeason.ts';
 import { cutAway, NOISE, NOISE_GLSL, LEAVES, SNOW, WET, BARE, SEASON } from '../shading.ts';
 import { PITCH_KINDS } from './pitches.ts';
-import { scatterWoods, edgeShrubs, conifer, toBand, WOOD, PARK, GROVE, SHRUB, CONIFER, CONIFERS } from './woodScatter.ts';
+import { scatterWoods, edgeShrubs, valueNoise, conifer, toBand, WOOD, PARK, GROVE, SHRUB, CONIFER, CONIFERS } from './woodScatter.ts';
 import type { Tree, Standing } from './woodScatter.ts';
 import type { Geo, GeoData, Point2, Polygons } from './geo.ts';
 
@@ -17,8 +19,11 @@ export interface TreeTileData extends GeoData {
   buildings: { rings: Point2[][] }[];
   walls: { kind: string; pts: Point2[] }[];
   trees: TreeSpot[];
+  roadEdges?: { pts: Point2[]; width: number; tunnel?: boolean; level?: number }[];
   shrubs?: Point2[];
   canopy?: CanopyCells;
+  // The tracks (TileJSON.rails): nothing grows on them (trackClearance).
+  tracks?: { kind: string; pts: Point2[] }[];
 }
 
 // What grows in the tile (pipeline/tree_sizes.py, canopy_cells): a grid of CANOPY_CELL metres
@@ -29,22 +34,23 @@ export interface CanopyCells { w: number; h: number; runs: string }
 const CANOPY_CELL = 2;
 
 // A tree's place in metres, and what kind it is when the map knows: 1 a conifer, 2 a fruit
-// tree (0 not known). Then, when the surface models show it, its top and its crown's
+// tree, 3 an evergreen shrub, 4 a birch (0 not known). Then, when the surface models show it, its top and its crown's
 // radius in metres (pipeline/tree_sizes.py) and its outline (how far it reaches in OUTLINE
 // directions, from the east anticlockwise, in hundredths of the radius); and when the summer
 // photo shows it, its crown's colour there (red, green, blue, 0 to 255).
 export type TreeSpot = [number, number, number?, number?, number?, ...number[]];
 export const OUTLINE = 8;
+export const BIRCH_YEAR = 1.75; // exactly representable alongside the packed stem height
 
 // The instances run broadleaf, then `big` broadleaf (BIG_CROWN), then `shrubs`, then
 // `conifers`: one page kind each.
 // `yearly`: how each goes through the year: 1 an evergreen, which doesn't change; below
-// 1 a tree that turns and sheds, and 2 and more a fruit tree, which also flowers. The
+// 1 a tree that turns and sheds, 1.75 a deciduous birch, and 2 and more a fruit tree, which also flowers. The
 // fraction is the tree's own timing (early or late) and picks its autumn colour. On top of
 // that comes STEM.span times how long a broadleaf's trunk is (STEM).
 // `outlines`: OUTLINE numbers each, how far the crown reaches (1 its radius) in each
 // direction of its own frame (turned with the instance), for the shader (outlineAt).
-export interface TreeInstances { matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number }
+export interface TreeInstances { perennials?: Float32Array; matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number }
 // A broadleaf crown this wide (radius, m) and more is drawn with more, smaller tufts
 // (bigCrownGeometry): a big old tree's crown is many clumps, not a small one's few blown up.
 export const BIG_CROWN = 5;
@@ -175,22 +181,39 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   // The surveyed trees (IPR's and OSM's), with which kind they are when it's known.
   const real = new Map<number, number[]>(); // (indices into `trees`, by REAL_CELL)
   const REAL_CELL = 16;
+  const listed = new Set<Tree>(); // (the surveyed ones, for trackClearance)
   for (const [x, y, k, surveyedTop, radius, ...rest] of d.trees) {
-    const kind = k === 1 ? CONIFER : k === 2 ? 2 : 1;
+    const kind = k === 1 ? CONIFER : k === 3 ? SHRUB : k === 2 ? 2 : 1;
     // Prague's tallest trees are under 40 m. Above that the surface models measured
     // something else (a crane, a mast, a tower), and the crown's width with it: such a
     // tree gets a made-up size, like one that wasn't measured.
     const top = surveyedTop !== undefined && surveyedTop <= TALLEST_TREE ? surveyedTop : undefined;
     if (top !== undefined && radius !== undefined && radius > 0) {
-      trees.push([x, y, Math.min(Math.max(radius, 1.5), kind === 1 ? 9 : 5), kind, 1, false, top,
-        rest.length === OUTLINE + 3 ? rest.slice(OUTLINE) : undefined, rest.length >= OUTLINE ? rest.slice(0, OUTLINE) : undefined]);
-    } else if (top !== undefined && radius === 0) {
+      // The photo can merge several crowns into one low, very wide
+      // tree. Trim that outlier back to the kerb if it would otherwise
+      // grow through traffic. Keep its surveyed trunk and height.
+      let rad = Math.min(Math.max(radius, kind === SHRUB ? 0.25 : 1.5), kind === 1 ? 9 : 5);
+      if (kind === 1 && rad > top && rad > 3 && d.roadEdges) {
+        for (const e of d.roadEdges) {
+          if (e.tunnel || (e.level ?? 0) < 0) continue;
+          for (let i = 1; i < e.pts.length; i++) {
+            const gap = segDist(x, y, e.pts[i - 1], e.pts[i]) - e.width / 2;
+            rad = Math.min(rad, Math.max(1.5, .6 * top, .85 * gap));
+          }
+        }
+      }
+      trees.push([x, y, rad, kind, 1, false, top,
+        rest.length === OUTLINE + 3 ? rest.slice(OUTLINE) : undefined, rest.length >= OUTLINE ? rest.slice(0, OUTLINE) : undefined, k === 3]);
+    } else if (kind !== SHRUB && top !== undefined && radius === 0) {
       // Lower than the surface models see a crown (tree_sizes.py gives it no radius): a
       // young tree, planted a few years ago, with a small crown on a thin stem.
       trees.push([x, y, (kind === CONIFER ? 1 : 1.2) + r() * 0.6, kind, 1, false, 4 + r() * 1.5]);
-    } else if (k === 1) trees.push([x, y, 2.6 + r() * 1.8, CONIFER]);
+    } else if (kind === SHRUB) trees.push([x, y, 0.9 + r() * 0.7, SHRUB, 1, false, undefined, undefined, undefined, true]);
+    else if (k === 1) trees.push([x, y, 2.6 + r() * 1.8, CONIFER]);
     else if (k === 2) trees.push([x, y, 1.7 + r() * 0.9, 2]);
     else trees.push([x, y, 3 + r() * 2.5, 1]);
+    if (k === 4) trees[trees.length - 1][9] = 'birch';
+    listed.add(trees[trees.length - 1]);
     const cell = Math.floor(x / REAL_CELL) * 65536 + Math.floor(y / REAL_CELL);
     const list = real.get(cell);
     if (list) list.push(trees.length - 1); else real.set(cell, [trees.length - 1]);
@@ -229,21 +252,42 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   }
   // (The neighbours' crowns have done their work: the gardens and the rest see only the tile's own.)
   trees.splice(0, trees.length, ...trees.filter((t) => !t[5]));
-  gardenTrees(geo, grid, trees, standing);
+  const perennials = gardenTrees(geo, grid, trees, standing, height);
   if (canopy) canopyTrees(geo, grid, trees, standing);
   // Surveyed groups of shrubs, filled from a lattice fixed to the map, and the single ones.
   // A tile with very large shrubberies gets fewer, larger shrubs: never more than MAX_BUSHES.
-  const BUSH = 2.2, MAX_BUSHES = 500, found: [number, number, number, number][] = [];
-  for (let j = Math.ceil(geo.minY / BUSH); j * BUSH < geo.maxY; j++) {
-    for (let i = Math.ceil(geo.minX / BUSH); i * BUSH < geo.maxX; i++) {
-      const g = rng(Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ 0x3e71);
-      const x = (i + 0.2 + g() * 0.6) * BUSH, y = (j + 0.2 + g() * 0.6) * BUSH;
-      if (grid.at(x, y) === SHRUBBERY) found.push([x, y, 1.1 + g() * 0.6, g()]);
+  const BUSH = 2.2, MAX_BUSHES = 500, found: [number, number, number][] = [];
+  if (d.areas.ipr_shrubs?.length) {
+    for (let j = Math.floor(geo.minY / BUSH); j * BUSH < geo.maxY; j++) {
+      for (let i = Math.floor(geo.minX / BUSH); i * BUSH < geo.maxX; i++) {
+        const g = rng(Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ 0x3e71);
+        const x = (i + 0.12 + g() * 0.76) * BUSH, y = (j + 0.12 + g() * 0.76) * BUSH;
+        if (x >= geo.minX && x < geo.maxX && y >= geo.minY && y < geo.maxY && grid.at(x, y) === SHRUBBERY) found.push([x, y, g()]);
+      }
     }
   }
-  const keep = Math.min(1, MAX_BUSHES / Math.max(1, found.length)), grow = Math.min(1.8, 1 / Math.sqrt(keep));
-  for (const [x, y, rad, pick] of found) if (pick < keep) trees.push([x, y, rad * grow, SHRUB]);
+  const grow = Math.min(1.8, Math.sqrt(Math.max(1, found.length / MAX_BUSHES)));
+  if (found.length > MAX_BUSHES) found.sort((a, b) => a[2] - b[2]).length = MAX_BUSHES;
+  for (const [x, y] of found) {
+    // Neighbouring bushes form a stand. Its middle rises above the shorter edging plants.
+    let radius = (1 + valueNoise(x, y, 8, 0xb051)) * grow;
+    for (let k = 0; k < 8; k++) {
+      const dx = Math.cos(k * Math.PI / 4), dy = Math.sin(k * Math.PI / 4);
+      for (let reach = 0.75; reach < radius; reach += 0.5) {
+        const land = grid.at(x + dx * reach, y + dy * reach);
+        if (land !== SHRUBBERY && land !== 255) { radius = reach; break; }
+      }
+    }
+    trees.push([x, y, radius, SHRUB]);
+  }
   for (const [x, y] of d.shrubs ?? []) trees.push([x, y, 0.9 + r() * 0.7, SHRUB]);
+
+  // Nothing grows on the tracks, nor leans over them (trackClearance); under a bridge the
+  // room under its deck already says what grows there.
+  if (d.tracks?.length) {
+    const onTrack = trackClearance(d.tracks);
+    trees.splice(0, trees.length, ...trees.filter((t) => room(t[0], t[1]) < Infinity || !onTrack(t[0], t[1], listed.has(t) ? 0 : t[2])));
+  }
 
   // The big crowns, the shrubs, then the conifers, last: each has its own mesh.
   const isBig = (t: Tree) => t[3] === 1 && t[2] >= BIG_CROWN;
@@ -261,15 +305,20 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     [new THREE.Color('#3f5e3a'), new THREE.Color('#34523a'), new THREE.Color('#4a6842')], // conifers
   ];
   const c = new THREE.Color();
-  trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline], i) => {
+  trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline, foliage], i) => {
     // A shrub's crown sits on the ground, a little flattened.
-    let h = kind === SHRUB ? rad * (0.42 + r() * 0.12) : rad * (1.6 + r() * 0.6) * tall;
-    let deep = kind === SHRUB ? 0.65 + r() * 0.2 : (0.85 + r() * 0.3) * tall; // the crown's height to its width
-    // The crown's top is 0.75 of its height above its centre (a conifer's, 1.4).
+    const habit = kind === SHRUB ? valueNoise(x, y, 7, 0x617b) : 0;
+    let h = kind === SHRUB ? 0 : rad * (1.6 + r() * 0.6) * tall;
+    let deep = kind === SHRUB ? 0.49 + habit * 0.72 + r() * 0.12 : (0.85 + r() * 0.3) * tall;
     const above = kind === CONIFER ? 1.4 : 0.75;
-    if (measured !== undefined) {
-      // A measured tree: its top where the surface models have it, and a tall tree's crown
-      // deeper than wide, about half its height (a conifer's, more).
+    if (foliage === 'floweringShrub') deep *= 0.72;
+    if (kind === SHRUB) {
+      // The lower leaf sprays start 0.46 crown heights below the centre. Set their
+      // roots just inside the soil, including when the survey gives the bush's top.
+      const root = 0.37;
+      if (measured !== undefined) deep = Math.max(0.1, measured) / ((above + root) * rad);
+      h = root * deep * rad;
+    } else if (measured !== undefined) {
       deep = Math.min(1.8, Math.max(deep, measured * (kind === CONIFER ? 0.35 : 0.27) / (above * rad)));
       h = Math.max(measured - above * deep * rad, 0.5 * rad);
     }
@@ -291,6 +340,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     }
     const w = rad * (0.9 + r() * 0.2);
     sc.set(w, rad * deep, rad * (0.9 + r() * 0.2));
+    if (kind === SHRUB && !outline) sc.z *= 0.69 + 0.3 * habit;
     m.compose(p, q, sc);
     m.elements[13] += height(x, y);
     m.toArray(matrices, i * 16);
@@ -302,11 +352,13 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     c.toArray(colours, i * 3);
     // (By where it stands, so the other trees' looks don't change.)
     const own = rng(Math.imul(Math.floor(x * 8), 73856093) ^ Math.imul(Math.floor(y * 8), 19349663));
-    yearly[i] = kind === CONIFER || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
+    if (foliage === 'floweringShrub') yearly[i] = 2 + own() * 0.98;
+    else if (foliage === 'birch') yearly[i] = BIRCH_YEAR;
+    else yearly[i] = kind === CONIFER || foliage || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
     // (How long its trunk is, for the shader: see STEM.)
     if ((kind === 1 || kind === 2) && rad > 0) yearly[i] += STEM.span * Math.min(STEM.most, Math.round(h / (rad * deep) / STEM.step));
   });
-  return { matrices, colours, yearly, outlines, count: trees.length, big, shrubs, conifers };
+  return { matrices, colours, yearly, outlines, perennials, count: trees.length, big, shrubs, conifers };
 }
 
 
@@ -315,7 +367,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
 // the trees already there, fewer than in a park. Each spot's own random numbers come
 // from where it is, so a garden looks the same every time it loads, whatever else
 // the tile has.
-function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
+function gardenTrees(geo: Geo<TreeTileData>, grid: Grid, trees: Tree[], standing: Standing, height: (x: number, y: number) => number) {
   // The trees already placed, in 8 m cells, to keep new ones apart from them.
   const CELL = 8, near = new Map<number, number[]>();
   const key = (i: number, j: number) => i * 65536 + j;
@@ -367,14 +419,103 @@ function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
     trees.push(toBand(conifer(x, y, CONIFERS[1]) ? [x, y, rad * 0.8, CONIFER] : [x, y, rad, g() < 0.15 ? 2 : 1], band, g()));
     index(trees.length - 1);
   });
-  // Then shrubs, along the edges as much as in the open.
+  const parkClear = (x: number, y: number, rad: number, apart = 0.65) => {
+    if (grid.at(x, y) !== PARK || standing(x, y) === 0 || crowded(x, y, rad, apart)) return false;
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4;
+      if (grid.at(x + Math.cos(a) * (rad + 0.8), y + Math.sin(a) * (rad + 0.8)) !== PARK) return false;
+    }
+    return true;
+  };
   scatter(5.5, 0x2c9e, (x, y, g) => {
-    if (g() > 0.1) return;
+    const park = grid.at(x, y) === PARK;
+    if (g() > (park ? 0.24 : 0.1)) return;
     const rad = 0.8 + g() * 0.9;
-    if (!clear(x, y, rad + 0.3, 1) || crowded(x, y, rad, 0.7)) return;
+    if (park) {
+      if (valueNoise(x, y, 16, 0x593a) < 0.58 || !crowded(x, y, rad, 1.8) || !parkClear(x, y, rad)) return;
+    } else if (!clear(x, y, rad + 0.3, 1) || crowded(x, y, rad, 0.7)) return;
     trees.push([x, y, rad, SHRUB]);
     index(trees.length - 1);
+    // Lower neighbours grow against the first bush, making patches with a scalloped edge.
+    if (park) for (let k = 0, angle = g() * 2 * Math.PI; k < 2; k++, angle += 0.8 + g() * 2.1) {
+      const small = rad * (0.52 + 0.27 * g()), distance = (rad + small) * (0.46 + 0.15 * g());
+      const bx = x + Math.cos(angle) * distance, by = y + Math.sin(angle) * distance;
+      if (!parkClear(bx, by, small, 0.42)) continue;
+      trees.push([bx, by, small, SHRUB]);
+      index(trees.length - 1);
+    }
   });
+  // Along mapped park walks, scatter low sweeps on the grass side of the path.
+  // A continuous field leaves long gaps between sweeps even on paths made of
+  // many short polygon edges. The exclusion raster still has the final say.
+  const areas = geo.data.areas;
+  if (!areas.park?.length) return;
+  const inPark = onPolygons(areas.park);
+  const plants: number[] = [];
+  const occupied = new Set<number>();
+  // Each clump covers about a metre. Let neighbouring leaves meet while avoiding
+  // duplicate plants where a path has several overlapping surface polygons.
+  const plant = (x: number, y: number, scale: number, g: () => number) => {
+    if (!inPark(x, y) || grid.at(x, y) !== PARK) return;
+    const reach = 0.94 * scale;
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4;
+      if (grid.at(x + Math.cos(a) * reach, y + Math.sin(a) * reach) !== PARK) return;
+    }
+    const key = Math.floor(x / 0.85) * 65536 + Math.floor(y / 0.85);
+    if (occupied.has(key)) return;
+    const east = (height(x + reach, y) - height(x - reach, y)) / (2 * reach);
+    const north = (height(x, y + reach) - height(x, y - reach)) / (2 * reach);
+    if (Math.hypot(east, north) > 0.7) return;
+    occupied.add(key);
+    const kind = valueNoise(x, y, 8, 0x7ab5) + 0.14 * g() > 0.57 ? 1 : 0;
+    plants.push(x, height(x, y), y, g() * Math.PI * 2, scale, kind, east, north);
+  };
+  for (const kind of ['path', 'dirt', 'pavement']) for (const rings of geo.data.roads[kind] ?? []) {
+    const rim = rings[0];
+    if (!rim?.length) continue;
+    let carry = 1.5, cover = 0.65;
+    for (let i = 0; i < rim.length; i++) {
+      const [x, y] = rim[i], [ex, ey] = rim[(i + 1) % rim.length];
+      const length = Math.hypot(ex - x, ey - y);
+      if (length === 0) continue;
+      const ux = (ex - x) / length, uy = (ey - y) / length;
+      while (cover < length) {
+        const px = x + cover * ux, py = y + cover * uy;
+        const drift = valueNoise(px, py, 15, 0x7d13);
+        cover += drift > 0.49 ? 0.95 : 1.65;
+        if (drift < 0.34) continue;
+        const g = rng(Math.imul(Math.floor(px * 16), 19349663) ^ Math.imul(Math.floor(py * 16), 83492791));
+        for (const side of [-1, 1]) {
+          const depth = 1.18 + 0.72 * g();
+          plant(px - side * uy * depth, py + side * ux * depth, 0.87 + g() * 0.43, g);
+          if (drift > 0.52) {
+            const back = depth + 0.65 + g() * 0.75;
+            plant(px + ux * 0.47 - side * uy * back, py + uy * 0.47 + side * ux * back, 0.87 + g() * 0.48, g);
+          }
+        }
+      }
+      cover -= length;
+      while (carry < length) {
+        const px = x + carry * ux, py = y + carry * uy;
+        const patch = valueNoise(px, py, 19, 0x7d13);
+        // Plants overlap through the heart of a border and thin out at its ends.
+        carry += Math.max(1.35, 3.2 - (patch - 0.62) * 9);
+        if (patch < 0.62) continue;
+        const g = rng(Math.imul(Math.floor(px * 8), 73856093) ^ Math.imul(Math.floor(py * 8), 19349663));
+        const inset = 2.15 + 1.1 * valueNoise(px, py, 7, 0x3e1f) + g() * 0.65;
+        for (const side of [-1, 1]) {
+          const bx = px - side * uy * inset, by = py + side * ux * inset;
+          const radius = 0.58 + 0.65 * g();
+          if (!inPark(bx, by) || !parkClear(bx, by, radius)) continue;
+          trees.push([bx, by, radius, SHRUB, 1, false, undefined, undefined, undefined, patch > 0.68 ? 'floweringShrub' : undefined]);
+          index(trees.length - 1);
+        }
+      }
+      carry -= length;
+    }
+  }
+  return plants.length ? new Float32Array(plants) : undefined;
 }
 
 // The cells of a tile's canopy layer (CanopyCells), row by row from the south.
@@ -463,8 +604,7 @@ const CORE = -1, BARK = -2, FOOT = -3, LITTER = -4;
 // How far below the crown's middle the ground is, in the crown's own heights: each tree's
 // goes in `yearly` in steps of STEM.step (STEM.span times its number), and the foot of the
 // trunk reaches STEM.under further, into the ground. (The same in webgpu/trees.ts.)
-// (Little further: what's up to 30 cm under the ground shows through it (surface.ts), and
-// a foot sunk deeper made the ground seem lower than it is, a tree grate to float.)
+// Keep the foot just inside the street-level depth clearance (surface.ts).
 export const STEM = { step: 1 / 128, span: 4, most: 4095, under: 0.01 };
 // Where a broadleaf crown begins, seen from the side. Its top is where the surface models
 // have it, but the crown made for the view from above filled only the top third of that
@@ -745,7 +885,7 @@ float outlineAt(vec3 p) {
   }
   return s;
 }`;
-const TUFT_VERTEX = ['#include <common>', `#include <common>\nattribute vec3 tuft;\nattribute float yearly;\nuniform float uBare;\nuniform vec4 uSeason;\nvarying vec3 vTuft;\nvarying vec2 vCrownXZ;\nvarying float vBare;\n${OUTLINE_GLSL}`] as const;
+const TUFT_VERTEX = ['#include <common>', `#include <common>\nattribute vec3 tuft;\nattribute float yearly;\nuniform float uBare;\nuniform float uFallenLeaves;\nuniform vec4 uSeason;\nvarying vec3 vTuft;\nvarying vec2 vCrownXZ;\nvarying float vBare;\n${OUTLINE_GLSL}`] as const;
 const TUFT_BEGIN = ['#include <begin_vertex>', `#include <begin_vertex>
   vTuft = tuft;
   vCrownXZ = position.xz;
@@ -755,7 +895,7 @@ const TUFT_BEGIN = ['#include <begin_vertex>', `#include <begin_vertex>
   float stem = floor(yearly / ${STEM.span.toFixed(1)}) * ${STEM.step};
   if (tuft.z < -3.5) {
     // The fallen leaves, from early October: on the ground, and gone the rest of the year.
-    vBare = clamp(uSeason.x * 2. - .8, 0., 1.) * (1. - step(.995, treeYear) * step(treeYear, 1.5));
+    vBare = uFallenLeaves * (1. - step(.995, treeYear) * step(treeYear, 1.5));
     transformed.y = .02 - stem;
     vTuft.xy = position.xz * length(instanceMatrix[0].xyz);
     transformed.xz *= step(.01, vBare);
@@ -779,7 +919,7 @@ const YEAR_VERTEX = ['#include <color_vertex>', `#include <color_vertex>
     if (tuft.z < -3.5) turn = 1.; // (fallen leaves have all turned)
     vColor.rgb = mix(vColor.rgb, autumn * shade * .7, turn);
     vec3 flower = mix(vec3(.8, .78, .72), vec3(.8, .6, .62), step(.6, pick));
-    vColor.rgb = mix(vColor.rgb, flower * shade * .7, uSeason.y * step(1.5, year) * step(0., tuft.z) * .85);
+    vColor.rgb = mix(vColor.rgb, flower * shade * .7, uSeason.y * step(2., year) * step(0., tuft.z) * .85);
   }`] as const;
 
 // Leaves: every tuft is five big leaves with five smaller ones on top, set between
@@ -795,6 +935,7 @@ function leafy(material: THREE.MeshLambertMaterial) {
     sh.uniforms.uSnow = SNOW;
     sh.uniforms.uWet = WET;
     sh.uniforms.uBare = BARE;
+    sh.uniforms.uFallenLeaves = FALLEN_LEAVES;
     sh.uniforms.uSeason = SEASON;
     sh.vertexShader = sh.vertexShader.replace(...TUFT_VERTEX).replace(...TUFT_BEGIN).replace(...YEAR_VERTEX)
       .replace('#include <common>', '#include <common>\nattribute vec3 across;\nattribute vec3 along;\nvarying vec3 vAcross;\nvarying vec3 vAlong;\nvarying vec3 vCrownN;\nvarying vec3 vCrownP;')
@@ -873,6 +1014,44 @@ function leafy(material: THREE.MeshLambertMaterial) {
 
 // The renderer owns these shapes and this material for the whole forest's lifetime.
 // Tile workers import this module too, so create them only when the renderer asks.
+// The corridor kept clear along a track: a railway's ballast, its shoulders and the room the
+// trains and the overhead line need, and a tram's bed off the street. A tree made up by the
+// scatter keeps its trunk CLEAR metres off the track's middle and half its crown more (the
+// outer half may lean towards it); a surveyed tree goes only if it stands on the track
+// itself (ON_TRACK: a point a few metres out). Mapped woods, parks and the survey's green
+// areas run on over the railway in places, 11 km of it in Prague (December 2026), and the
+// scatter planted trees between the rails there.
+const CLEAR: Record<string, number> = { rail: 3.5, tram: 2.2, funicular: 1.8 };
+const ON_TRACK: Record<string, number> = { rail: 2.2, tram: 1.4, funicular: 1.2 };
+const TRACK_CELL = 16;
+export function trackClearance(tracks: { kind: string; pts: Point2[] }[]) {
+  const cells = new Map<number, [number, number, number, number, string][]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  for (const { kind, pts } of tracks) {
+    if (!(kind in CLEAR)) continue;
+    for (let n = 1; n < pts.length; n++) {
+      const [ax, ay] = pts[n - 1], [bx, by] = pts[n], seg: [number, number, number, number, string] = [ax, ay, bx, by, kind];
+      const reach = CLEAR[kind] + 6;
+      for (let i = Math.floor((Math.min(ax, bx) - reach) / TRACK_CELL); i <= Math.floor((Math.max(ax, bx) + reach) / TRACK_CELL); i++) {
+        for (let j = Math.floor((Math.min(ay, by) - reach) / TRACK_CELL); j <= Math.floor((Math.max(ay, by) + reach) / TRACK_CELL); j++) {
+          const list = cells.get(key(i, j));
+          if (list) list.push(seg); else cells.set(key(i, j), [seg]);
+        }
+      }
+    }
+  }
+  // Whether a tree at x, y (a made-up one with its crown's radius, a surveyed one with 0) is on a track.
+  return (x: number, y: number, rad: number) => {
+    for (const [ax, ay, bx, by, kind] of cells.get(key(Math.floor(x / TRACK_CELL), Math.floor(y / TRACK_CELL))) ?? []) {
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const f = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+      const dist = Math.hypot(ax + dx * f - x, ay + dy * f - y);
+      if (dist < (rad > 0 ? CLEAR[kind] + 0.5 * rad : ON_TRACK[kind])) return true;
+    }
+    return false;
+  };
+}
+
 export function treePageFactory() {
   crown ??= crownGeometry();
   shrub ??= shrubGeometry();
@@ -949,7 +1128,7 @@ export function distantTreeCrown(mesh: THREE.InstancedMesh, distant: boolean) {
 const treeDepth = new THREE.MeshDepthMaterial();
 treeDepth.onBeforeCompile = (sh) => {
   sh.uniforms.uBare = BARE;
-  sh.uniforms.uSeason = SEASON;
+  sh.uniforms.uFallenLeaves = FALLEN_LEAVES;
   sh.uniforms.uNoise = NOISE;
   sh.vertexShader = sh.vertexShader.replace(...TUFT_VERTEX).replace(...TUFT_BEGIN);
   sh.fragmentShader = sh.fragmentShader

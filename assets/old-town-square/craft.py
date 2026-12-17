@@ -1,6 +1,7 @@
 """Metre-scale geometry, texture packing and survey-shell import for Old Town Square."""
 
 import io
+import json
 import math
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from scipy.ndimage import gaussian_filter
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
-from landmark_geometry import Building, at, edges, unit
+from landmark_geometry import Building as Building, at, edges, unit
 from landmark_colours import parse_glb
 
 # Prague survey X/Y, height above its 180 m datum, anticlockwise angle of local X.
@@ -50,12 +51,12 @@ COLORS = {
 
 
 class Atlas:
-    def __init__(self, size, images):
+    def __init__(self, size, images, colors=COLORS):
         self.image = Image.new("RGB", (size, size), (128, 121, 108))
         self.tiles = {}
         free = [(0, 0, size, size)]
         rng = np.random.default_rng(1410)
-        for name, color in COLORS.items():
+        for name, color in colors.items():
             noise = rng.normal(0, 1.5 if name == "rose" else 5, (48, 48))
             noise += 4 * gaussian_filter(noise, 3, mode="wrap")
             images[name] = Image.fromarray(np.uint8(np.clip(np.array(color) + noise[:, :, None], 0, 255)))
@@ -78,6 +79,30 @@ class Atlas:
     def uv(self, key, t):
         x, y, w, h = self.tiles[key]
         return (x + w * t[0]) / self.image.width, (y + h * t[1]) / self.image.height
+
+
+def square_crs():
+    """Metric projection used by the full-city map containing the survey."""
+    index = json.loads((ROOT / "public/data/praha_now/index.json").read_text())
+    w, s, e, n = index["bbox_wgs84"]
+    return f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +ellps=WGS84 +units=m"
+
+
+def survey_buildings(ids):
+    """Select complete CityGML solids, retaining their holes and original face order."""
+    from ipr_buildings import buildings
+
+    remaining = set(ids)
+    selected = {}
+    for ident, faces in buildings(ROOT / "pipeline/.cache/ipr/BD3_Prah_7-1.gml"):
+        if ident in remaining:
+            selected[ident] = faces
+            remaining.remove(ident)
+            if not remaining:
+                break
+    if remaining:
+        raise ValueError(f"Missing Old Town Square survey buildings: {sorted(remaining)}")
+    return selected
 
 
 def survey(name, frame=None):

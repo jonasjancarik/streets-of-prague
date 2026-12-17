@@ -83,6 +83,18 @@ const checks = `(async () => {
     pool.render(cars);
     pages = pool.meshes.get(key);
     assert(pages.length === ids.length && pages.every((m, i) => m.uuid === ids[i][0] && m.instanceMatrix === ids[i][1]), 'overflow pages reused');
+    const doors = pages[0].geometry.getAttribute('doors');
+    for (const remaining of [0, 1]) {
+      cars[2].open(1, true); cars[2].swing(1);
+      pool.render(cars.slice(0, 3));
+      assert(doors.getX(2) > 1, 'last car opens its door before the page shrinks');
+      pool.render(cars.slice(0, remaining));
+      pool.render([cars[0], cars[1], cars[3]]);
+      assert(doors.getX(2) === 0, 'a reused slot cannot inherit an open door');
+      const clean = doors.version;
+      pool.render([cars[0], cars[1], cars[3]]);
+      assert(doors.version === clean, 'closed doors stay idle after reuse');
+    }
     const custom = new Car('bike', () => .2, 0, 0, 0, '#abcdef');
     const burnt = new Car('hatch', () => .2); burnt.burn();
     const beforeLate = pool.latePages;
@@ -174,6 +186,15 @@ const checks = `(async () => {
     assert(hero?.count === 1 && wheels.count === 0 && page('sedan').count === 1, 'loaded coachwork replaces only the close sedan');
     assert(hero.geometry.groups.length === 2 && hero.material[0].isMeshPhysicalMaterial &&
       hero.material[1].transparent && !hero.material[1].depthWrite, 'baked coachwork and clear panes use two draws');
+    // The sedan's own pan closes the body. The generic box used to poke out of
+    // the front and rear bumper corners at the height of the boot floor.
+    const shell = new THREE.Mesh(hero.geometry, hero.material);
+    for (const x of [-2.14, 2.14]) {
+      const vertical = z => new THREE.Raycaster(new THREE.Vector3(x, -.1, z),
+        new THREE.Vector3(0, 1, 0), 0, .45).intersectObject(shell);
+      assert(vertical(0).length > 0, 'sedan undertray covers the middle of the valance');
+      for (const sign of [-1, 1]) assert(!vertical(.758 * sign).length, 'sedan floor stays behind the corner');
+    }
     const heroRoll = hero.geometry.getAttribute('roll'), hinges = hero.geometry.getAttribute('hinge');
     assert(heroRoll.getW(0) === registration, 'model swap preserves registration');
     assert(saloon.streetHeadlights?.forward > 2 && saloon.streetHeadlights?.height > .6 &&
@@ -204,7 +225,7 @@ const checks = `(async () => {
 
     // All close passenger bodies use the distant body's hinges. Wait for the
     // actual optional GLBs here so a missing variant cannot pass via fallback.
-    const formedCars = ['hatch','estate','suv','taxi','van','pickup'].map(type => new Car(type, () => .2));
+    const formedCars = ['hatch','estate','suv','taxi','mpv','mini','van','smallvan','pickup','classic','coupe'].map(type => new Car(type, () => .2));
     for (const roll of [.2,.9]) {
       formedCars.push(new Car('police', () => roll));
       const armoured = new Car('police', () => roll); armoured.armour(); formedCars.push(armoured);
@@ -225,6 +246,16 @@ const checks = `(async () => {
       assert(detailed?.count === 1 && !fallback.visible && !page(c.key).visible, c.key + ' selects its sculpted shell');
       assert(detailed.geometry.groups.length === 2 && detailed.material[1].transparent && c.streetHeadlights?.forward > 1,
         c.key + ' has fitted glazing and lamp origins');
+      assert(detailed.material[0] === hero.material[0] && detailed.material[1] === hero.material[1],
+        c.key + ' shares the lacquer and glass finishes without a separate lens draw');
+      if (c.type === 'van') {
+        // The generic 4.88 × 1.70 m floor used to poke out of both front fog lamps.
+        const p = detailed.geometry.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          assert(!(Math.abs(p.getX(i) - 2.44) < .001 && Math.abs(Math.abs(p.getZ(i)) - .85) < .001 &&
+            Math.abs(p.getY(i) - .48) < .001), 'high-roof van has a second rectangular floor');
+        }
+      }
       const hinge = geometry => {
         const result = new Map(), attr = geometry.attributes.hinge;
         for (let i=0;i<attr.count;i++) {
@@ -241,6 +272,8 @@ const checks = `(async () => {
       assert(detailed.geometry.attributes.doors.getX(0) > 1 && pool.matrixOf(c,new THREE.Matrix4()),
         c.key + ' animates the driver door on the rendered body');
       visible(c,32);
+      assert(detailed.visible && !page(c.key).visible, c.key + ' keeps the close shell inside the High tier transition band');
+      visible(c,36); // High swaps back beyond 30 m × 1.15.
       assert(page(c.key).count === 1 && !detailed.visible && !c.streetHeadlights,c.key + ' uses the original distant body');
       visible(c,5,false);
       assert(page(c.key).count === 1 && !detailed.visible,c.key + ' uses the original overhead body');
@@ -286,8 +319,14 @@ const checks = `(async () => {
           if (!wreck) {
             const groups = active.geometry.groups, materials = active.material;
             assert(groups.length === 2 && groups[1].start === groups[0].count &&
-              groups[1].start + groups[1].count === active.geometry.getAttribute('position').count,
+              groups[1].start + groups[1].count === active.geometry.index.count,
               'cab windows and body cover exactly one model');
+            const { position, normal, uv } = active.geometry.attributes;
+            assert(position.count < active.geometry.index.count && position.count === uv.count, 'indexed ambulance keeps its mapped livery');
+            for (let i = 0; i < normal.count; i++) {
+              const length = Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i));
+              assert(Math.abs(length - 1) < .01, 'ambulance has valid surface normals');
+            }
             assert(materials[0].map?.isTexture && materials[1].transparent && !materials[1].depthWrite,
               'printed body and see-through cab windows');
           } else assert(!Array.isArray(active.material) && !active.material.map, 'wreck has no bright printed livery');
@@ -295,6 +334,29 @@ const checks = `(async () => {
       }
     }
     pool.render([]);
+    // The operator identifies the model even after the rider leaves the
+    // station. Both wheels follow road distance independently of the pedals.
+    const rentals = ['pedalek', 'slapeto'].map((model, system) => {
+      const c = new Car('bike', () => .2, 1, system, 0, '#123456');
+      c.share = { system, model, station: 'home' };
+      return c;
+    });
+    pool.render(rentals, null, 0, undefined, true, eye);
+    const frames = rentals.map(c => page(c.share.model + '|fitted'));
+    assert(frames.every(m => m.count === 1) && frames[0].geometry.attributes.position !== frames[1].geometry.attributes.position,
+      'operators use distinct street frames even with identical paint');
+    const startPhase = frames.map(m => m.geometry.attributes.roll.getX(0));
+    for (const c of rentals) { c.share.station = null; c.x += Math.PI*.334; }
+    pool.render(rentals, null, 0, undefined, true, eye);
+    frames.forEach((m, i) => {
+      const {hinge, roll} = m.geometry.attributes;
+      const hubs = new Set();
+      for (let j=0; j<hinge.count; j++) if (hinge.getZ(j)<0) hubs.add(hinge.getX(j));
+      assert(m.count === 1 && hubs.size === 2 && Math.abs(roll.getX(0)+startPhase[i]) < .001,
+        'the rented frame stays in use and its wheels complete a half turn');
+    });
+    pool.render(rentals, null, 0);
+    assert(page('bike').count === 2 && frames.every(m => !m.visible), 'rentals share the overhead bicycle');
     for (const type of ['bus', 'minibus', 'truck', 'artic', 'garbage', 'bike', 'moto']) {
       const two = type === 'bike' || type === 'moto';
       const vehicle = new Car(type, () => .2, 0, 0, 0, '#e75394', two ? COURIER_BOXES[0] : undefined);
@@ -305,7 +367,21 @@ const checks = `(async () => {
         assert(pool.matrixOf(vehicle, new THREE.Matrix4()), type + ' accessory transform follows its active body');
       }
       const mesh = page(fitted);
-      assert(mesh.geometry.attributes.position.count > simple.geometry.attributes.position.count, type + ' fitted geometry');
+      // Indexed wheel and cab surfaces can have fewer distinct vertices than
+      // the triangle soup used at a distance. Compare submitted triangles.
+      const elements = g => (g.index ?? g.attributes.position).count;
+      assert(elements(mesh.geometry) > elements(simple.geometry), type + ' fitted geometry');
+      if (type === 'truck' || type === 'artic') {
+        const g = mesh.geometry;
+        assert(g.index && g.attributes.position.count < g.index.count, type + ' shares surface vertices');
+        assert(g.groups[0].count + g.groups[1].count === g.index.count, type + ' all faces rendered');
+        const pos = g.attributes.position;
+        let lowest = Infinity;
+        for (let i = 0; i < pos.count; i++) lowest = Math.min(lowest, pos.getY(i));
+        assert(Math.abs(lowest) < .001, type + ' tyres touch ground and no mudguard passes below it');
+        const masks = new Set(g.attributes.painted.array);
+        assert([1, 2, 4, 6, 8].every(mask => masks.has(mask)), type + ' has paint and four independent lamp zones');
+      }
       if (two) {
         assert(mesh.geometry.attributes.painted.array.some(value => value === 1), type + ' uses the rider’s paint');
       } else {

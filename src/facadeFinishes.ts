@@ -1,19 +1,41 @@
 import * as THREE from 'three';
 
-export const facadeFinishes: { plaster?: THREE.Texture; masks?: THREE.Texture; shops?: THREE.Texture; signs?: THREE.Texture } = {};
+export const facadeFinishes: { plaster?: THREE.Texture; masks?: THREE.Texture; shops?: THREE.Texture; signs?: THREE.Texture; tags?: THREE.Texture } = {};
 let loading = false, retryAt = 0;
-let shopRetry = 0;
+let shopRetry = 0, tagRetry = 0;
 export const shopReady = { value: 0 };
 export const shopTexture: { value: THREE.Texture | null } = { value: null };
 
-// The words a shop's fascia can carry, one row each of the sign mask. The first four are
-// the trades in shop-displays.webp, in the same order: a shopfront the map doesn't name
-// picks one of them. The others name the trades of mapped shops (mappedFrontages.ts).
+// The words a shop's fascia can carry, one row each of the sign mask.
 // The shaders read row `n` of SIGN_WORDS.length.
 export const SIGN_WORDS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'RESTAURACE', 'BAR', 'PIVNICE',
   'BISTRO', 'ZMRZLINA', 'LÉKÁRNA', 'DROGERIE', 'BANKA', 'SMĚNÁRNA', 'MÓDA', 'OBUV', 'POTRAVINY', 'ŘEZNICTVÍ', 'SUVENÝRY',
   'KADEŘNICTVÍ', 'KOSMETIKA', 'ŠPERKY', 'CUKRÁRNA', 'PAPÍRNICTVÍ', 'VINOTÉKA', 'OPTIKA', 'TRAFIKA', 'GALERIE',
-  'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE'];
+  'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE', 'OVOCE A ZELENINA', 'ZAHRADNICTVÍ', 'MOBILY', 'REALITY', 'PRONAJMU', 'SPORT'];
+export const FLOWER_BUCKETS = SIGN_WORDS.indexOf('KVĚTINY'), PRODUCE_CRATES = SIGN_WORDS.indexOf('OVOCE A ZELENINA');
+// A sign's lettering value (streetFacade.ts): its word, plus its own sign's slot in
+// shopSigns.ts's atlas times this (none: 0).
+export const SIGN_SLOT_STEP = 64;
+// Reading order of the two-column shop atlas (shop-displays.webp, five sheets of four), and
+// the fascia for an inferred shop. PRONAJMU is an empty unit being done up (EMPTY_STOCK).
+export const STOCK_SIGNS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'VINOTÉKA', 'MÓDA', 'LÉKÁRNA',
+  'MOBILY', 'REALITY', 'KADEŘNICTVÍ', 'POTRAVINY', 'KOSMETIKA', 'ELEKTRO', 'PRONAJMU', 'OPTIKA',
+  'OBUV', 'ŘEZNICTVÍ', 'ŠPERKY', 'SPORT'].map(word => SIGN_WORDS.indexOf(word));
+export const EMPTY_STOCK = 14;
+export const SHOP_ROWS = STOCK_SIGNS.length / 2;
+// Width and height in metres of one photographed section of shelving.
+export const STOCK_METRES = 2.2;
+// Continue the shelves across a wider room without stretching the items or
+// exposing the cut edges of the photograph.
+export const STOCK_GLSL = `
+vec3 shopStock(sampler2D atlas, float slot, vec2 st, float lod) {
+  vec2 tile = vec2(mod(slot, 2.), ${SHOP_ROWS - 1}. - floor(slot * .5));
+  vec2 section = vec2(1. - abs(mod(st.x, 2.) - 1.), st.y);
+  vec2 uv = (tile + clamp(section, .012, .988)) / vec2(2., ${SHOP_ROWS}.);
+  return textureLod(atlas, uv, lod).rgb;
+}`;
+// The two displays fit in the same footprint, including the flowers' spreading heads.
+export const DISPLAY_HALF_WIDTH = .46, DISPLAY_DEPTH = .46;
 // All shop fascias share this little mask; the wall material supplies the paint and lighting.
 function shopLetters() {
   const canvas = document.createElement('canvas');
@@ -39,6 +61,14 @@ export function loadFacadeFinishes() {
       map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
       facadeFinishes.shops = shopTexture.value = map; shopReady.value = 1;
     }, undefined, () => { shopRetry = performance.now() + 60000; });
+  }
+  // Graffiti (street-tags.webp): 8 × 4 tags, then 3 × 2 throw-ups' outlines and, below them, their fills.
+  if (!facadeFinishes.tags && performance.now() >= tagRetry) {
+    tagRetry = Infinity;
+    new THREE.TextureLoader().load(import.meta.env.BASE_URL + 'street-tags.webp', map => {
+      map.colorSpace = THREE.NoColorSpace; map.flipY = false; map.anisotropy = 4; map.needsUpdate = true;
+      facadeFinishes.tags = map;
+    }, undefined, () => { tagRetry = performance.now() + 60000; });
   }
   if (loading || facadeFinishes.masks || performance.now() < retryAt) return;
   loading = true;

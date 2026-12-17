@@ -1,5 +1,8 @@
+import { byLevel, spanLevel } from './roadLevels.ts';
 import type { CarSpec } from './car.ts';
-import { worn } from './wear.ts';
+import type { WallMount } from './terrain-banks.ts';
+import { LAMP_POLE_WEAR, worn } from './wear.ts';
+import { galvanised } from './zinc.ts';
 import { dataUrl } from './data.ts';
 import * as THREE from 'three';
 import { bannerMeshes, bannerAt } from './lampBanners.ts';
@@ -11,6 +14,7 @@ import { CLOUD, CLOUD_MAP, CLOUD_GLSL } from './clouds.ts';
 import { posts, type Post } from './posts.ts';
 import { looseFurniture } from './looseFurniture.ts';
 import { armLamp, gasPair, gasSingle, wallLantern, globeLamp, hungLamp, parapetLantern } from './lampmodels.ts';
+import { streetArm, streetGlobe, streetPendant } from './electricLampModels.ts';
 import { PARAPET } from './ground.ts';
 import { send, sendInstances } from './gpu.ts';
 import { LightFx } from './lightfx.ts';
@@ -229,13 +233,14 @@ const PAIRED_CABLE = 9; // two adjacent survey records, both rendered as ordinar
 // The models (lampmodels.ts) and where their lights are (x along the arm, y, z across it).
 // A kind's lamps take one by hash: the Old Town has big two-lantern gas posts and small
 // single lanterns both.
-const MODELS: { make: () => THREE.BufferGeometry; detailed?: () => THREE.BufferGeometry; glows: number[][] }[] = [
-  { make: () => armLamp(7.5), glows: [[1.68, 7.62, 0]] },
+type LampModel = () => THREE.BufferGeometry;
+const MODELS: { make: LampModel; detailed: LampModel; electric?: boolean; sodium?: LampModel; glows: number[][] }[] = [
+  { make: () => armLamp(7.5), detailed: () => streetArm(7.5,false), sodium: () => streetArm(7.5,true), electric: true, glows: [[1.68, 7.62, 0]] },
   { make: gasPair, detailed: () => gasPair(true), glows: [[0, 3.7, 0.6], [0, 3.7, -0.6]] },
   { make: gasSingle, detailed: () => gasSingle(true), glows: [[0, 3.5, 0]] },
   { make: wallLantern, detailed: () => wallLantern(true), glows: [[0.55, 4.7, 0]] },
-  { make: () => globeLamp(5.5), glows: [[0, 5.5, 0]] },
-  { make: () => hungLamp(6.3), glows: [[0, 6.25, 0]] },
+  { make: () => globeLamp(5.5), detailed: () => streetGlobe(5.5), electric: true, glows: [[0, 5.5, 0]] },
+  { make: () => hungLamp(6.3), detailed: () => streetPendant(6.3), electric: true, glows: [[0, 6.25, 0]] },
   { make: () => parapetLantern(PARAPET), detailed: () => parapetLantern(PARAPET,true), glows: [[0, PARAPET + 3.1, 0]] },
 ];
 const modelOf = (kind: number, i: number) => kind === 0 ? 0 : kind === 2 ? (hash(i + 7) < 0.5 ? 1 : 2) : kind === 1 ? 3 : kind === 3 ? 4 : kind === HUNG ? 5 : kind === ON_PARAPET ? 6 : -1;
@@ -349,9 +354,9 @@ function cast(segs: Seg[], px: number, py: number, dx: number, dy: number, max: 
   return best;
 }
 
-interface Street { hw: string; pts: [number, number][]; width?: number; tunnel?: boolean; bridge?: boolean }
+interface Street { hw: string; pts: [number, number][]; width?: number; tunnel?: boolean; bridge?: boolean; level?: number; levels?: [number, number][] }
 interface LampTile { cells: Set<number>; lamps: Set<number>; hung: Set<number> }
-interface BridgeSpot { x: number; y: number; nx: number; ny: number; tile: LampTile }
+interface BridgeSpot { x: number; y: number; nx: number; ny: number; tile: LampTile; level?: number }
 const tramLeft = new THREE.Vector3(), tramRight = new THREE.Vector3();
 interface LitTram { parts: { x: number; y: number; ang: number }[]; look: {
   street?: { heading: number; lampOrigin(side: number, out: THREE.Vector3): boolean }
@@ -420,12 +425,15 @@ export class Lamps {
   // Each lamp near the camera: how far over the ground its light falls (on a bridge's deck,
   // or a floodlight's up the walls), and whether it's on a bridge.
   private spots: BridgeSpot[] = [];
+  private poleScale: number[] = [];
   private rise: number[] = [];
   private high: boolean[] = [];
   readonly fx: LightFx;
   // Set before the survey loads: where a surveyed lamp really stands, if not where the
   // survey has it ([x, y]: a lantern on a bridge's parapet; null: left out). See bridgeLamp.
   place?: (x: number, y: number, flood: boolean) => [number, number] | null | undefined;
+  wallMount?: (x: number, y: number) => WallMount | undefined;
+  private mounts = new Map<number, WallMount>();
   private bridgeRails = new Map<string, RailSegment[]>();
   private parapetLamps = new Map<number, { x: number; y: number; deck?: number }>();
 
@@ -500,6 +508,10 @@ export class Lamps {
     this.closeLanterns.street = on; this.nearAt.x = Infinity;
   }
   private streets = new Map<number, Map<string, number[]>>();
+  // A generated lamp stays on its named deck, even above another deck.
+  support?: (x: number, y: number, level: number) => number;
+  // Each tile's streets on bridges: a lamp where one's carriageway is belongs to the street under it (onBridgeRoad).
+  private bridgeWays = new Map<string, Street[]>();
   private facing = new Map<number, number>(); // a lamp → the way (radians) its arm points
   glows: THREE.InstancedMesh; // (read by the streaks, streaks.ts)
   private near: number[] = []; // the lamps round the camera
@@ -685,7 +697,7 @@ export class Lamps {
     poleMaterial.onBeforeCompile = (sh) => lampLit(sh);
     // (Its own key: banners, terraces and umbrellas share lamp-pole's program, unworn.)
     poleMaterial.customProgramCacheKey = () => 'lamp-pole-worn';
-    worn(poleMaterial, { world: true, foot: 0.6, grime: 0.7, streaks: 0.3, dust: 0.2, mottle: 0.1 });
+    worn(galvanised(poleMaterial), LAMP_POLE_WEAR);
     this.models = MODELS.map((m, index) => {
       const mesh = mirrored(new THREE.InstancedMesh(m.make(), poleMaterial, MAX_POLES));
       if (index === modelOf(ON_PARAPET,0)) mesh.layers.enable(RIVER_MODEL_LAYER);
@@ -808,11 +820,25 @@ export class Lamps {
     else this.hung.delete(i);
   }
 
+  // Whether a point is on the carriageway of a street on a bridge (half a metre in from its edge).
+  private onBridgeRoad(x: number, y: number) {
+    for (const ways of this.bridgeWays.values()) for (const e of ways) {
+      const reach = (e.width ?? 7) / 2 - 0.5;
+      for (let i = 1; i < e.pts.length; i++) {
+        const [ax, ay] = e.pts[i - 1], [bx, by] = e.pts[i], dx = bx - ax, dy = by - ay;
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(x - ax - dx * u, y - ay - dy * u) < reach) return true;
+      }
+    }
+    return false;
+  }
+
   // Retire the same tiles as the street graphs, including work waiting on lamp data.
   forget(keys: string[]) {
     const gone = new Set<LampTile>();
     for (const key of keys) {
       this.waiting.delete(key);
+      this.bridgeWays.delete(key);
       const tile = this.tiles.get(key);
       if (!tile) continue;
       gone.add(tile);
@@ -879,6 +905,9 @@ export class Lamps {
   fill(key: string, edges: Street[], buildings: [number, number][][], paths: Street[] = [], tracks: [number, number][][] = []) {
     if (!this.loaded) { this.waiting.set(key, [edges, buildings, paths, tracks]); return; }
     if (this.tiles.has(key)) return;
+    this.bridgeWays.set(key, edges.flatMap(e => byLevel(e)
+      .filter(p => (p.level === undefined ? e.bridge : p.level > 0) && p.pts.length > 1)
+      .map(p => ({ ...e, pts: p.pts }))));
     const tile: LampTile = { cells: new Set(), lamps: new Set(), hung: new Set() };
     this.tiles.set(key, tile);
     const cells = new Map<number, Seg[]>();
@@ -957,7 +986,7 @@ export class Lamps {
       }
     }
     for (const e of edges) {
-      if (e.tunnel || UNLIT.has(e.hw)) continue;
+      if (UNLIT.has(e.hw)) continue;
       let next = SPACING / 2;
       for (let i = 1, s = 0, side = 1; i < e.pts.length; i++) {
         const [ax, ay] = e.pts[i - 1], [bx, by] = e.pts[i], len = Math.hypot(bx - ax, by - ay);
@@ -968,9 +997,11 @@ export class Lamps {
           // On a bridge the utility map often has none either: lamps on posts along its
           // edges, one side then the other.
           // (Put up once the deck there has loaded: see gather.)
-          if (e.bridge) {
+          const level = spanLevel(e.levels, next) ?? e.level;
+          if (level === undefined ? e.tunnel : level < 0) continue;
+          if (level === undefined ? e.bridge : level > 0) {
             if (this.lit && litAt(this.lit, x, y) === 0) continue;
-            this.spots.push({ x, y, nx: nx * side, ny: ny * side, tile });
+            this.spots.push({ x, y, nx: nx * side, ny: ny * side, tile, level });
             side = -side;
             continue;
           }
@@ -1052,16 +1083,22 @@ export class Lamps {
     // The bridges' lamps whose deck is there now: at its edge, on the side chosen.
     const spots = this.spots;
     for (let j = spots.length - 1; j >= 0; j--) {
-      const { x: sx, y: sy, nx, ny, tile } = spots[j];
+      const { x: sx, y: sy, nx, ny, tile, level } = spots[j];
       if (Math.abs(sx - x) > R || Math.abs(sy - y) > R) continue;
-      const h = this.deck(sx, sy, 0);
+      const at = (x: number, y: number) => {
+        if (level === undefined || !this.support) return this.deck(x, y, 0);
+        const h = this.support(x, y, level);
+        return Number.isFinite(h) ? h : null;
+      };
+      const h = at(sx, sy);
       if (h === null) continue;
       spots.splice(j, 1);
       if (this.lampWithin(sx, sy, REACH, Infinity, tile)) continue;
       let out = 0;
-      while (out < 16 && this.deck(sx + nx * (out + 0.5), sy + ny * (out + 0.5), 0) !== null) out += 0.5;
+      while (out < 16 && at(sx + nx * (out + 0.5), sy + ny * (out + 0.5)) !== null) out += 0.5;
       out = Math.max(0, out - 0.6);
-      this.add(sx + nx * out, sy + ny * out, ON_BRIDGE, h, tile);
+      const xPost = sx + nx * out, yPost = sy + ny * out;
+      this.add(xPost, yPost, ON_BRIDGE, at(xPost, yPost) ?? h, tile);
     }
     this.near.length = 0;
     for (let cx = Math.floor((x - R) / CELL); cx <= Math.floor((x + R) / CELL); cx++) {
@@ -1077,15 +1114,26 @@ export class Lamps {
     this.closeLanterns.begin();
     let g = 0, c = 0;
     const cable = this.cables.geometry.getAttribute('position') as THREE.BufferAttribute;
+    this.mounts.clear();
     for (const i of this.near) {
-      const k = KINDS[this.kind[i]], lx = this.xy[i * 2], ly = this.xy[i * 2 + 1];
+      const mount = this.kind[i] === 1 ? this.wallMount?.(this.xy[i * 2], this.xy[i * 2 + 1]) : undefined;
+      if (mount) this.mounts.set(i, mount);
+      const k = KINDS[this.kind[i]], lx = mount?.x ?? this.xy[i * 2], ly = mount?.y ?? this.xy[i * 2 + 1];
       // A lamp with a head where a bridge is stands on its deck, not on the ground below.
       // (A floodlight under or beside one lights what's down there, not the walls higher up.)
       const rail = this.kind[i] === ON_PARAPET ? this.parapetLamps.get(i)?.deck : undefined;
-      const below = this.height(lx, ly), deck = rail ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 ? this.deck(lx, ly, 2) : null);
-      const z = k.raise || deck === null ? below : deck;
+      // (Nor one where the deck's carriageway is: it's the lamp of the street underneath. Under
+      // the flyover at 50.10577, 14.48132 one stood in the middle of the flyover's lanes.)
+      const pole = this.posts[i];
+      const support = i >= this.surveyed && this.kind[i] === ON_BRIDGE && pole && Number.isFinite(pole.z) ? pole.z : rail;
+      const below = this.height(lx, ly), deck = support ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 && !this.onBridgeRoad(lx, ly) ? this.deck(lx, ly, 2) : null);
+      const z = mount?.z ?? (k.raise || deck === null ? below : deck);
+      if (pole && !pole.down && i < this.surveyed) pole.z = deck ?? NaN;
       this.rise[i] = k.raise ? (deck === null ? k.raise : 0) : z - below;
       this.high[i] = z - below > DECK;
+      // The street below owns the pole. Keep its luminaire below the soffit.
+      const roof = pole && !mount && deck === null && k.head >= 3 && !k.raise ? this.deck(lx,ly,0) : null;
+      const scale = this.poleScale[i] = roof !== null && roof-z > 2 ? Math.min(1,(roof-z-1.2)/k.head) : 1;
       if (!k.head) continue;
       const walls = this.hung.get(i);
       const partner = this.cablePairs.get(i);
@@ -1111,32 +1159,35 @@ export class Lamps {
       const m = modelOf(this.kind[i], this.seeds[i]);
       if (m >= 0 && shown[m] < MAX_POLES) {
         shown[m]++;
-        const ang = this.face(i, lx, ly), co = Math.cos(ang), si = Math.sin(ang);
+        const ang = mount?.angle ?? this.face(i, lx, ly), co = Math.cos(ang), si = Math.sin(ang);
         d.position.set(lx, z, -ly);
         d.rotation.set(0, ang, 0);
-        d.scale.set(1, 1, 1);
+        d.scale.set(1, scale, 1);
         // Knocked over: where its body has taken it (looseFurniture.launch).
         const post = this.posts[i];
         d.updateMatrix();
         if (post?.down && post.moved) d.matrix.premultiply(post.moved);
-        const close = !post?.down && this.closeLanterns.add(m,MODELS[m].detailed,d.matrix,this.models[m],(lx-x)**2+(ly-y)**2);
+        const model = MODELS[m], colour = colourOf(this.kind[i], this.seeds[i]);
+        const build = model.sodium && colour === SODIUM ? model.sodium : model.detailed;
+        const close = !post?.down && this.closeLanterns.add(m, build, d.matrix, this.models[m],
+          (lx - x)**2 + (ly - y)**2, model.electric ? colour : undefined);
         if (!close) this.models[m].setMatrixAt(used[m]++, d.matrix);
         // A main road's arm lamp may fly a banner (lampBanners.ts), not one knocked over.
-        const design = m === 0 && !post?.down ? bannerAt(lx, ly) : -1;
+        const design = scale === 1 && m === 0 && !post?.down ? bannerAt(lx, ly) : -1;
         if (design >= 0) this.banners[design].setMatrixAt(flown[design]++, d.matrix);
         d.rotation.set(0, 0, 0);
         if (post?.down) continue; // (and its light is out)
-        for (const [gx, gy, gz] of MODELS[m].glows) {
+        for (const [gx, gy, gz] of model.glows) {
           if (g >= this.glows.instanceMatrix.count) break;
           // (a local x along the arm is (cos, -sin) in world x, z; z across it, (sin, cos).)
-          d.position.set(lx + gx * co + gz * si, z + gy, -ly - gx * si + gz * co);
-          // A detailed lantern has luminous mantles of its own. Keep the small
-          // halo around the glass without washing out its frame from below.
+          d.position.set(lx + gx * co + gz * si, z + gy*scale, -ly - gx * si + gz * co);
+          // A close fixture has its own luminous optics. Keep the halo small
+          // enough to see the housing and the unlit edges from below.
           const halo = close ? GLOW*.56 : GLOW;
           d.scale.set(halo, 1, halo);
           d.updateMatrix();
           this.glows.setMatrixAt(g, d.matrix);
-          this.glows.setColorAt(g++, this.c.copy(colourOf(this.kind[i], this.seeds[i])).multiplyScalar(k.glow * (close ? 1.05 : 2)));
+          this.glows.setColorAt(g++, this.c.copy(colour).multiplyScalar(k.glow * (close ? 1.05 : 2)));
         }
       } else if (k.glow && g < this.glows.instanceMatrix.count) {
         d.position.set(lx, z + k.head, -ly);
@@ -1333,27 +1384,29 @@ export class Lamps {
       n++;
     };
     for (const i of this.near) {
-      const k = KINDS[this.kind[i]], lx = this.xy[i * 2], ly = this.xy[i * 2 + 1];
+      const mount = this.kind[i] === 1 ? this.mounts.get(i) : undefined;
+      const k = KINDS[this.kind[i]], lx = mount?.x ?? this.xy[i * 2], ly = mount?.y ?? this.xy[i * 2 + 1];
       if (Math.abs(lx - x) > r + k.r || Math.abs(ly - y) > r + k.r || this.posts[i]?.down) continue;
       const colour = colourOf(this.kind[i], this.seeds[i]);
       // (Only the lamps up on poles and walls: not the floodlights or those in tunnels.)
       const post = this.posts[i];
-      const z = this.height(lx, ly) + (this.rise[i] ?? 0);
+      const z = mount?.z ?? this.height(lx, ly) + (this.rise[i] ?? 0);
+      const head = k.head * (this.poleScale[i] ?? 1);
       // Facing its street (once the street is known), a lamp on an arm or a wall lights the
       // street from the end of its arm, more of it along than across.
-      const towards = (this.kind[i] === 0 || this.kind[i] === 1) && this.facing.has(i) ? this.facing.get(i)! : null;
+      const towards = mount?.angle ?? ((this.kind[i] === 0 || this.kind[i] === 1) && this.facing.has(i) ? this.facing.get(i)! : null);
       // (The monuments' festive lighting goes off at midnight: FLOOD_ON.)
       if (this.kind[i] === 4 && FLOOD_ON.value <= 0.01) continue;
       const slot = this.slots.findIndex((s) => s.lamp === i);
       if (towards === null) {
-        add(lx, ly, z, 0, 1, 0, k.r, k.r, colour, this.kind[i] === 4 ? k.i * FLOOD_ON.value : k.i, k.raise || k.head < 3 ? 0 : k.head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
-        if (slot >= 0 && n > 0) { this.aim(slot, lx, ly, z, 1, 0, k.r, k.r, colour, k.i, k.head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
+        add(lx, ly, z, 0, 1, 0, k.r, k.r, colour, this.kind[i] === 4 ? k.i * FLOOD_ON.value : k.i, k.raise || head < 3 ? 0 : head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
+        if (slot >= 0 && n > 0) { this.aim(slot, lx, ly, z, 1, 0, k.r, k.r, colour, k.i, head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
       } else {
         const dx = Math.cos(towards), dy = Math.sin(towards), arm = POOL.arm[this.kind[i]];
-        add(lx + dx * arm, ly + dy * arm, z, 0, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, k.head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
-        if (slot >= 0 && n > 0) { this.aim(slot, lx + dx * arm, ly + dy * arm, z, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, k.head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
+        add(lx + dx * arm, ly + dy * arm, z, 0, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
+        if (slot >= 0 && n > 0) { this.aim(slot, lx + dx * arm, ly + dy * arm, z, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
       }
-      if (fx && k.head >= 3) fx.lamp(lx, ly, z, k.head, colour, k.i, this.carGrid, this.blockAt, cars, this.carZ);
+      if (fx && head >= 3) fx.lamp(lx, ly, z, head, colour, k.i, this.carGrid, this.blockAt, cars, this.carZ);
     }
     const d = this.dummy;
     cars.forEach((c, ci) => {

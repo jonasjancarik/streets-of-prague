@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { RoadSection } from '../road-grade.ts';
+import type { StepEdge } from '../stepEdges.ts';
 import type { Point2 } from './geo.ts';
 import { HEDGE_SEASON } from '../groundSeason.ts';
 import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chainMaterial, chainSection, railingMaterial, railingSection } from './railings.ts';
@@ -8,7 +10,8 @@ import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chain
 // Each section is a fixed number of vertices in its mesh, so the game can find it again.
 
 // `look`: a fence's texture row (else by place, fenceLook), a railing's paint (railings.ts).
-export interface FenceTile { fences?: { kind: string; h?: number; s?: number; look?: number; pts: Point2[] }[] }
+// `level`: a crash barrier along a bridge's or a tunnel's carriageway, on its level (pipeline/barrier_levels.py).
+export interface FenceTile { onRoad?: (x: number, y: number) => boolean; fences?: { kind: string; h?: number; s?: number; look?: number; level?: number; pts: Point2[] }[] }
 
 export const FENCE_H = 1.2; // m: a fence no one tagged a height on
 export const HEDGE_H = 1.5;
@@ -46,6 +49,13 @@ const HEDGE_ROUND = HEDGE_OUTLINE.map((_, k) => {
   return d;
 });
 const HEDGE_VERTS = (HEDGE_OUTLINE.length - 1) * 6 * 2 + (HEDGE_OUTLINE.length - 1) * 3 * 2; // two slices round, and the two ends
+// First vertex for a point of the end, middle or final ring in the two
+// strips of non-indexed quads below (triangles 012 and 023).
+export function hedgeVertex(ring: number, k: number) {
+  const edges = HEDGE_OUTLINE.length - 1;
+  return (Math.min(ring, 1) * edges + Math.min(k, edges - 1)) * 6
+    + (k === edges ? (ring === 2 ? 2 : 5) : (ring === 2 ? 1 : 0));
+}
 // How a hedge has grown at a place (0-1), the same from whichever section asks.
 export function hedgeNoise(x: number, y: number, salt: number) {
   const s = Math.sin(Math.round(x * 4) * 12.9898 + Math.round(y * 4) * 78.233 + salt * 37.719) * 43758.5453;
@@ -64,8 +74,67 @@ export interface FenceBuffers {
   sections: Float32Array;
 }
 
+// A guard rail surveyed on the lip of a cutting can switch between two
+// streets several metres apart in height. At a jump, follow the adjoining
+// beam only if that level is still present within 60 cm of the survey.
+// Work from both ends so the anchor can be at either end of the line.
+function railHeights(pts: Point2[], height: (x: number, y: number) => number) {
+  const posts: { x: number; y: number; z: number }[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = pts[i - 1], dx = pts[i][0] - a, dy = pts[i][1] - b;
+    const length = Math.hypot(dx, dy), n = Math.ceil(length / SECTION);
+    if (length < .05) continue;
+    for (let j = posts.length ? 1 : 0; j <= n; j++) {
+      const x = a + dx * j / n, y = b + dy * j / n;
+      posts.push({ x, y, z: height(x, y) });
+    }
+  }
+  for (const step of [1, -1]) {
+    for (let i = step > 0 ? 1 : posts.length - 2; i >= 0 && i < posts.length; i += step) {
+      const p = posts[i], prev = posts[i - step];
+      if (Math.abs(p.z - prev.z) < 1.2) continue;
+      const dx = p.x - prev.x, dy = p.y - prev.y, len = Math.hypot(dx, dy);
+      if (len < .05) continue;
+      for (const side of [-.6, .6]) {
+        const z = height(p.x - side * dy / len, p.y + side * dx / len);
+        if (Math.abs(z - prev.z) < .15 + .2 * len) { p.z = z; break; }
+      }
+    }
+  }
+  return posts;
+}
+
+// A surveyed carriageway can include a hedge drawn along its edge.
+// Move shallow incursions out along the normal of the longer adjacent
+// stretch. Keep the centreline used for collisions and foliage identical.
+function vergeHedge(pts: Point2[], road: NonNullable<FenceTile['onRoad']>, ground: (x: number, y: number) => number): Point2[] {
+  return pts.map(([x, y], i): Point2 => {
+    if (!road(x, y)) return [x, y];
+    let dx = 0, dy = 0, len = 0;
+    for (const p of [pts[i - 1], pts[i + 1]]) {
+      if (!p) continue;
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d > len) { len = d; dx = (p[1] - y) / d; dy = (x - p[0]) / d; }
+    }
+    if (len >= 2) for (const d of [.2, .4, .6, .8]) for (const sign of [-1, 1]) {
+      const u = dx * sign, v = dy * sign;
+      if (road(x + u * d, y + v * d)) continue;
+      const shift = d + HEDGE_W / 2;
+      const a = x + u * shift, b = y + v * shift;
+      const rise = ground(a, b) - ground(x, y);
+      if (rise > .2 && rise < 2 && !road(a, b)) return [a, b];
+    }
+    return [x, y];
+  });
+}
+
 // Ready to run in the tile workers: `height(x, y)` is the terrain.
-export function fenceArrays(data: FenceTile, height: (x: number, y: number) => number = () => 0): FenceBuffers {
+// `levels(level)`: the heights of a bridge or tunnel level in the tile (NaN off it).
+const ON_TOP = 0.4; // m either side of a railing's line where the ground it stands on is read
+
+export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => number = () => 0,
+  levels?: (level: number) => ((x: number, y: number) => number) | undefined,
+  crossing?: { cuts: RoadSection[]; upper: (x: number, y: number) => number }, edges: StepEdge[] = []): FenceBuffers {
   const out = {
     fence: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
     hedge: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
@@ -75,6 +144,9 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
   };
   const sections: number[] = [];
   for (const line of data.fences ?? []) {
+    // On its deck (Liberecká's central barrier over Davídkova), else on the ground.
+    const deck = line.level ? levels?.(line.level) : undefined;
+    const height = deck ? (x: number, y: number) => { const h = deck(x, y); return Number.isNaN(h) ? ground(x, y) : h; } : ground;
     if (line.kind === 'railing' || line.kind === 'chain') {
       // Modelled: a post or a bollard at each end of every section (railings.ts).
       const chain = line.kind === 'chain', m = chain ? out.chain : out.railing;
@@ -85,10 +157,17 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.05) continue;
         const n = Math.ceil(len / (chain ? CHAIN_SPAN : RAILING_SECTION));
+        // A railing stands on the top of the wall it runs along: the survey draws it on
+        // the wall's line, the step in the ground, where the height read can be the
+        // foot's (the ramp out of Žižkovský tunel had it at the foot of both walls).
+        const ox = -(by - ay) / len * ON_TOP, oy = (bx - ax) / len * ON_TOP;
+        const z = chain ? height : (x: number, y: number) => Math.max(height(x, y), height(x + ox, y + oy), height(x - ox, y - oy));
         for (let s = 0; s < n; s++) {
           const x1 = ax + (bx - ax) * s / n, y1 = ay + (by - ay) * s / n;
           const x2 = ax + (bx - ax) * (s + 1) / n, y2 = ay + (by - ay) * (s + 1) / n;
-          const z1 = height(x1, y1), z2 = height(x2, y2);
+          const z1 = z(x1, y1), z2 = z(x2, y2);
+          // A railing cannot run vertically over the end of a retaining wall.
+          if (Math.abs(z2-z1) > .7*len/n) continue;
           sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, chain ? 4 : 3, m.pos.length / 3);
           if (chain) chainSection(m, x1, y1, z1, x2, y2, z2, along + len * s / n);
           else railingSection(m, x1, y1, z1, x2, y2, z2, h, line.look ?? 0);
@@ -110,7 +189,18 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
     // Where the line bends, a hedge's two sides meet on the bisector of the bend, so no
     // wedge is left open on the outside of a plot's corner: `mitre(i)` is the offset of
     // the right-hand side at point i, as a multiple of half the hedge's width.
-    const pts = line.pts;
+    const pts = hedge && !line.level && data.onRoad ? vergeHedge(line.pts, data.onRoad, ground) : line.pts;
+    // A motorway barrier crossing a recovered underpass stays at the
+    // old upper surface. A barrier along the lower street follows the cut.
+    const over = rail && !line.level && crossing && crossing.cuts.some(p => pts.some(([x, y], i) => {
+      if (!i) return false;
+      const [u, v] = pts[i - 1], dx = x - u, dy = y - v, len = Math.hypot(dx, dy);
+      if (!len || Math.abs(dx * p.dx + dy * p.dy) > .5 * len) return false;
+      const t = ((p.x - u) * dx + (p.y - v) * dy) / (len * len);
+      return t >= 0 && t <= 1 && Math.hypot(p.x - u - dx * t, p.y - v - dy * t) < 1;
+    }));
+    const posts = rail && !deck ? railHeights(pts, over ? crossing.upper : height) : null;
+    let post = 0;
     const unit = (i: number): Point2 | null => {
       const dx = pts[i + 1][0] - pts[i][0], dy = pts[i + 1][1] - pts[i][1], len = Math.hypot(dx, dy);
       return len < 0.05 ? null : [dx / len, dy / len];
@@ -134,7 +224,12 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
       for (let s = 0; s < n; s++) {
         const x1 = ax + (bx - ax) * s / n, y1 = ay + (by - ay) * s / n;
         const x2 = ax + (bx - ax) * (s + 1) / n, y2 = ay + (by - ay) * (s + 1) / n;
-        const z1 = height(x1, y1), z2 = height(x2, y2);
+        const z1 = posts ? posts[post].z : height(x1, y1);
+        const z2 = posts ? posts[post + 1].z : height(x2, y2);
+        post++;
+        // No support on either side. Stop the rail at the drop, including
+        // its collision section, instead of running it down the wall.
+        if (posts && Math.abs(z1 - z2) >= 1.2) continue;
         const u1 = (along + len * s / n) / repeat, u2 = (along + len * (s + 1) / n) / repeat;
         sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, hedge ? 1 : rail ? 2 : 0, m.pos.length / 3);
         const nx = dir[1], ny = -dir[0];
@@ -206,6 +301,12 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
       }
       along += len;
     }
+  }
+  // Permanent landing rails share the metalwork mesh. The step already
+  // stops the player, so these get no breakable fence section.
+  for (const e of edges) if (e.railing) {
+    const dx = .1*e.nx, dy = .1*e.ny;
+    railingSection(out.railing, e.a[0]+dx, e.a[1]+dy, e.ha, e.b[0]+dx, e.b[1]+dy, e.hb, 1.05, 1);
   }
   const pack = (m: { pos: number[]; nor: number[]; uv: number[] }) =>
     ({ position: new Float32Array(m.pos), normal: new Float32Array(m.nor), uv: new Float32Array(m.uv) });

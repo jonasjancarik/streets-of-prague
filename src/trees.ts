@@ -1,9 +1,12 @@
+import { StreetRoots } from './map/treeRoots.ts';
 import * as THREE from 'three';
 import { STREET_QUALITY } from './streetQuality.ts';
+import { ParkPerennials } from './map/parkPerennials.ts';
+import { SEASON } from './shading.ts';
 import { inStreetCone } from './streetView.ts';
 import { send } from './gpu.ts';
 import { distantTreeCrown, treePageFactory, OUTLINE, type TreeInstances } from './map/vegetation.ts';
-import { streetTreeGeometry, canopyGeometry, coniferGeometry } from './map/streetTree.ts';
+import { streetTreeGeometry, canopyGeometry, shrubGeometry, coniferGeometry } from './map/streetTree.ts';
 import { StreetLitter, type LitterGround } from './streetLitter.ts';
 
 export const TREE_PAGE_CAPACITY = [1200, 128, 128, 256] as const;
@@ -70,10 +73,12 @@ function uploadTrees(mesh: THREE.InstancedMesh, count: number) {
 // binding when that tile leaves; only the used ranges and bounds change on reuse.
 export class TreePool {
   readonly group = new THREE.Group();
+  private readonly roots = new StreetRoots();
   readonly litter = new StreetLitter();
   readonly pages: Page[] = [];
   readonly leases = new Map<string, Page[]>();
   readonly growth = [0, 0, 0, 0];
+  private readonly perennials = new ParkPerennials();
   private readonly factory = treePageFactory();
   private readonly capacity: PerKind;
   private disposed = false;
@@ -88,7 +93,7 @@ export class TreePool {
     this.group.updateMatrix();
     this.group.updateMatrixWorld(true);
     scene.add(this.group);
-    this.group.add(this.litter.group);
+    this.group.add(this.roots.group, this.litter.group, this.perennials.group);
   }
 
   private create(kind: TreeKind, overflow: boolean) {
@@ -172,10 +177,13 @@ export class TreePool {
         mesh.computeBoundingSphere();
         mesh.visible = true;
       }
-      this.leases.set(tileKey, acquired);
+      this.perennials.add(tileKey, instances.perennials);
       this.litter.add(tileKey, instances);
+      this.leases.set(tileKey, acquired);
       return acquired;
     } catch (error) {
+      this.perennials.remove(tileKey);
+      this.litter.remove(tileKey);
       for (const page of acquired) this.release(page);
       throw error;
     }
@@ -244,6 +252,7 @@ export class TreePool {
 
   street(on: boolean, x = 0, z = 0, camera?: THREE.PerspectiveCamera, ground?: LitterGround, revision = 0) {
     on &&= STREET_TREES.value;
+    this.roots.street(on && STREET_QUALITY.treeWood === 1, x, -z, ground, revision, this.litter.sourceRevision, () => this.litter.nearby(x, -z));
     this.litter.street(on, x, -z, ground, revision);
     if (!on && !this.streetOn) return;
     this.streetOn = on;
@@ -359,17 +368,18 @@ export class TreePool {
   // From above (High and Ultra): sprays of leaves laid over every broadleaf crown and shrub in view
   // (canopyGeometry), another mesh over the page's instances; the tufts stay under them.
   // `street`: the view is from the street, where the trees have their own models and only
-  // the shrubs get sprays.
+  // the shrubs and conifers keep their sprays.
   private canopyShapes: THREE.BufferGeometry[] | null = null;
   private canopyOn = false;
   canopy(on: boolean, street = false) {
+    this.perennials.season();
     on &&= CANOPY_LEAVES.value;
     // (From the street the shrubs and conifers have theirs at every tier, as the trees have their own models there.)
     const shrubs = (on || (street && STREET_TREES.value)) && !!streetMaterial;
     if (!shrubs && !this.canopyOn) { CANOPY_SHOWN.value = 0; return; }
     this.canopyOn = shrubs;
     if (shrubs && !this.streetMade && streetMaterial) this.streetMade = streetMaterial();
-    if (shrubs && !this.canopyShapes) this.canopyShapes = [canopyGeometry(21, [1, 6, 11, 15]), canopyGeometry(23, [2, 8, 14, 20, 24]), canopyGeometry(27, [2, 6, 11], [15, 18, 18, 18, 15]), coniferGeometry(31)];
+    if (shrubs && !this.canopyShapes) this.canopyShapes = [canopyGeometry(21, [1, 6, 11, 15]), canopyGeometry(23, [2, 8, 14, 20, 24]), shrubGeometry(27), coniferGeometry(31)];
     const ready = !!this.streetMade && streetReady.value;
     CANOPY_SHOWN.value = ready && on && !street ? 1 : 0;
     for (const page of this.pages) {
@@ -380,10 +390,17 @@ export class TreePool {
         page.canopy.visible = show;
         if (show) { page.canopy.count = mesh.count; page.canopy.boundingSphere = mesh.boundingSphere; page.canopy.boundingBox = mesh.boundingBox; }
       }
-      // (From the street a shrub is its sprays alone: its tufts' rim showed under them as a dark faceted skirt.)
-      if (page.kind === 1) {
+      // The textured street meshes carry their own wood. Keep the solid
+      // crowns for overhead views and for the fallback while textures load.
+      if (page.kind === 1 || page.kind === 2) {
         mesh.visible = page.owner !== null && mesh.count > 0 && !(street && show);
-        if (page.canopy) page.canopy.castShadow = street;
+        if (page.canopy) {
+          page.canopy.castShadow = street;
+          // Individual leaves and woody forks are below pixel size at overhead zoom.
+          const { overheadCount, streetCount } = this.canopyShapes![page.kind + 1].userData;
+          const count = page.kind === 1 && street && SEASON.value.y > 0.12 ? Infinity : streetCount;
+          page.canopy.geometry.setDrawRange(0, street ? count : overheadCount);
+        }
       }
     }
   }
@@ -394,6 +411,7 @@ export class TreePool {
     for (const page of pages) this.release(page);
     this.leases.delete(tileKey);
     this.litter.remove(tileKey);
+    this.perennials.remove(tileKey);
   }
 
   stats() {
@@ -411,7 +429,9 @@ export class TreePool {
     if (this.disposed) return;
     this.disposed = true;
     this.group.removeFromParent();
+    this.roots.dispose();
     this.litter.dispose();
+    this.perennials.dispose();
     for (const page of this.pages) {
       page.mesh.geometry.dispose();
       page.mesh.dispose();

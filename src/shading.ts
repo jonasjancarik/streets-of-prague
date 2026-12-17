@@ -3,6 +3,7 @@ import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, FACADE_GLSL } from './facades.t
 import { LAMP_ON, lampLit } from './lamps.ts';
 import { MIRROR, MIRROR_BRIGHT, MIRROR_K, MIRROR_MAP, MIRROR_MATRIX } from './mirror.ts';
 import { ROOF_TILES } from './map/roofPalette.ts';
+import { KINDS, STRIPS, STRIPS_ON } from './reflections.ts';
 import { GRASS_SEASON, WOOD_SEASON, FIELD_SEASON, BED_SEASON } from './groundSeason.ts';
 
 // Procedural surface patterns in world space, shared by the ground and the buildings.
@@ -289,10 +290,14 @@ vec3 grit(vec3 c, vec2 p) {
   vec2 g = texture(uGrit, p * ${1 / GRIT_M}).rg;
   return c * (1. - .22 * g.r) * (1. - .12 * g.g * detail(p, .6));
 }
-// Road paint after a few winters: dulled and uneven, worn through in patches to the grey of
-// the road under it, chipped up close, with the street's grime over it (as PAINT_WEAR in
-// webgpu.ts). From above the lines still read; from the pavement they're no longer new.
+// The 30th, 70th and 90th percentiles of the interpolated noise lattice,
+// with short transitions between repaint ages. Keep in sync with webgpu.ts.
 vec3 pPaint(vec3 c, vec2 p) {
+  float section = vnoise(p / 140.);
+  float age = .04 + .19 * smoothstep(.34, .40, section)
+                  + .35 * smoothstep(.60, .66, section)
+                  + .42 * smoothstep(.765, .825, section);
+  vec3 fresh = c;
   c *= vec3(.93, .92, .88) * (.88 + .14 * fbm(p * .35));
   float wear = smoothstep(.5, .8, fbm(p * 1.1 + 13.) * .7 + vnoise(p * 4.3) * .3);
   float near = detail(p, .04);
@@ -302,7 +307,7 @@ vec3 pPaint(vec3 c, vec2 p) {
   float specks = near > 0. ? smoothstep(.86, .95, vnoise(p * 61. + 7.)) * near : 0.;
   c = mix(c, vec3(.3, .3, .29), clamp(wear * .72 + chips * .7, 0., .85));
   c *= 1. - specks * .35;
-  return grit(grit(c, p), p + 41.);
+  return mix(fresh, grit(grit(c, p), p + 41.), age);
 }
 // Tactile paving (p in its laying's axes, x along the strip): 40 cm concrete tiles, studs
 // 6 cm apart (23) or ribs across the strip's width running along it (24), lit from above
@@ -344,7 +349,21 @@ vec3 pFlowerbed(vec3 c, vec2 p) {
   vec3 far = mix(soil, mix(leaf * 1.1, bloom, .45 * uBedSeason.y), .85);
   return mix(soil, mix(far, near, d), uBedSeason.x);
 }
+#ifdef PATH_BORDER
+varying vec2 vBorder;
+#endif
 vec3 pattern(int id, vec3 c, vec2 p) {
+#ifdef PATH_BORDER
+  if (id == 27) {
+    float d = vBorder.y, q = vBorder.x / .22;
+    float edge = min(min(d, .13-d), .22*abs(fract(q+.5)-.5));
+    float flecks = vnoise(p*55.);
+    if (-d > max(.009, .085*vnoise(p*2.8) + .055*flecks - .045)) discard;
+    if (d < 0.) return mix(vec3(.175,.128,.077), vec3(.14,.20,.057), .65*smoothstep(.008,.11,-d))
+      * (.55+flecks) * (.51+.49*smoothstep(0.,.022,-d));
+    return grit(c * (.87 + .26*hash12(vec2(floor(q), 1.))) * (.55 + .45*smoothstep(.001,.008,edge)), p);
+  }
+#endif
   if (id == 1) return grit(pAsphalt(c, p), p);
   if (id == 25) return pFlowerbed(c, p);
   if (id == 22) return pPaint(c, p);
@@ -386,7 +405,7 @@ float ripples(vec2 p) {
 }
 vec3 weathered(int id, vec3 c, vec2 p, inout float shine) {
   if (id == 10 || id == 17) { shine = .35; return c; }
-  bool paved = id <= 4 || id == 9 || id == 16 || id == 20 || id >= 22, road = id == 1 || id == 2;
+  bool paved = id <= 4 || id == 9 || id == 16 || id == 20 || (id >= 22 && id != 26), road = id == 1 || id == 2;
   // Streets cleared of snow are wet with the slush.
   float wet = paved && uSnow > .01 ? max(uWet, uSnow * (1. - uStreetSnow) * .8) : uWet;
   if (wet > .01) {
@@ -399,7 +418,8 @@ vec3 weathered(int id, vec3 c, vec2 p, inout float shine) {
       if (d > 0.) shine += ripples(p) * uRain * .8 * d;
     }
   }
-  if (uSnow > .01) {
+  // (A railway's rail heads, 26, stay bare: the trains keep them clear.)
+  if (uSnow > .01 && id != 26) {
     // The roads are cleared first; the pavements keep some along their edges.
     float lie = road ? uStreetSnow : paved ? .15 + .85 * uStreetSnow : 1.;
     float n = fbm2(p * .3 + 9.);
@@ -431,7 +451,7 @@ vec3 mirrorOf(vec3 w, vec2 p) {
 }
 `;
 
-export const PATTERN: Record<string, number> = { flat: 0, asphalt: 1, setts: 2, mosaic: 3, slabs: 4, grass: 5, wood: 6, pitch: 7, dirt: 8, concrete: 9, water: 10, gravel: 11, field: 12, meadow: 13, lawn: 14, garden: 15, pavement: 16, quietWater: 17, groovedRail: 18, graniteKerb: 20, stairStone: 21, paint: 22, tactileStuds: 23, tactileRibs: 24, flowerbed: 25 };
+export const PATTERN: Record<string, number> = { flat: 0, asphalt: 1, setts: 2, mosaic: 3, slabs: 4, grass: 5, wood: 6, pitch: 7, dirt: 8, concrete: 9, water: 10, gravel: 11, field: 12, meadow: 13, lawn: 14, garden: 15, pavement: 16, quietWater: 17, groovedRail: 18, graniteKerb: 20, stairStone: 21, paint: 22, tactileStuds: 23, tactileRibs: 24, flowerbed: 25, railHead: 26, pathBorder: 27 };
 
 // Buildings: tiles laid in rows down the slope of every roof face (the slope comes
 // from the face normal), slate in smaller rows, gravel on flat roofs, and a grid of
@@ -788,6 +808,10 @@ export const LEAF_LIGHT = { value: 1 };
 export const LEAF_VARY = { value: 1.3 };
 // Lit windows at night: the share of them (0 by day).
 export const WINDOWS = { value: 0 };
+// Shop signs after dark (0 by day): x the lettered signs, lit till half past eleven; y the
+// neon of bars, pubs and cafés, lit till half past two in the morning; z the hour of the day;
+// w how dark it is, for the signs that know when their shop closes (sky.ts).
+export const SHOP_LIGHTS = { value: new THREE.Vector4(0, 0, 0, 0) };
 
 export const CUTAWAY = { value: new THREE.Vector4(0, 0, 0, 0) };
 
@@ -814,6 +838,53 @@ export function cutAway<M extends THREE.Material>(material: M, key: string): M {
   if (vCutWorld.y > uCut.y && distance(vCutWorld.xz, uCut.xz) < uCut.w) discard;`);
   };
   material.customProgramCacheKey = () => `cut-${key}`;
+  return material;
+}
+
+// The panes share a draw with the masonry. The loader marks their vertices once.
+export function shadeLandmarkGlass(material: THREE.MeshLambertMaterial, street: number) {
+  cutAway(material, 'landmark-glass');
+  material.userData.glassStreet = street;
+  const cut = material.onBeforeCompile;
+  material.onBeforeCompile = (sh, renderer) => {
+    cut(sh, renderer);
+    Object.assign(sh.uniforms, { uGlassKind: { value: street }, uGlassSky: SKY_REF, uGlassStreet: STREET_REF,
+      uGlassStrip: STRIPS, uGlassStripOn: STRIPS_ON, uGlassSun: SUN_DIR });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float landmarkGlass; varying float vLandmarkGlass;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandmarkGlass = landmarkGlass;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vLandmarkGlass;
+uniform float uGlassKind;
+uniform vec3 uGlassSky, uGlassStreet, uGlassSun;
+uniform sampler2D uGlassStrip;
+uniform float uGlassStripOn;`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+#ifdef USE_MAP
+  if (vLandmarkGlass > 0.) {
+    vec3 eye = isOrthographic ? vec3(0., 0., 1.) : normalize(vViewPosition);
+    vec3 ray = (vec4(reflect(-eye, normal), 0.) * viewMatrix).xyz;
+    float daylight = dot(uGlassSky, vec3(.3, .59, .11));
+    vec3 haze = mix(uGlassSky, vec3(daylight), .64);
+    vec3 sky = mix(haze * 8., uGlassSky * 3.2, smoothstep(.05, .85, ray.y));
+    vec3 glaze = mix(uGlassStreet, sky, smoothstep(-.12, .14, ray.y));
+    float v = .806 * (1. - ray.y / max(length(ray.xz), .001) / .7);
+    if (uGlassStripOn > .5 && v >= 0. && v <= 1.) {
+      vec2 at = vec2(atan(ray.z, ray.x) / 6.2831853 + .5, 1. - (uGlassKind + clamp(v, .01, .99)) / ${KINDS.length}.);
+      vec4 strip = textureLod(uGlassStrip, at, 2.);
+      glaze = mix(glaze, strip.rgb * dot(uGlassStreet, vec3(.3, .59, .11)) * 18., strip.a);
+    }
+    // The bright sector of sky and waterfront beneath the sun. Following its azimuth
+    // keeps the silver reflection running down the tower as its individual panes tilt.
+    float sunward = dot(ray.xz, uGlassSun.xz) / max(length(ray.xz) * length(uGlassSun.xz), .001);
+    float silver = smoothstep(.59, .97, sunward) * smoothstep(-.42, -.02, ray.y);
+    glaze += vec3(1., .99, .94) * daylight * 24. * silver * smoothstep(.003, .018, daylight);
+    float slant = 1. - clamp(abs(dot(eye, normal)), 0., 1.);
+    totalEmissiveRadiance += glaze * vLandmarkGlass * (.46 + .74 * slant * slant);
+  }
+#endif`);
+  };
   return material;
 }
 
@@ -1019,11 +1090,13 @@ export function patterned(
   sheltered = false, // in a tunnel: no rain or snow
   seasonal = true, // false only for the original-summer cost comparison
   raster: RasterGroundInput | null = null,
+  upright = false, // a wall at a step: the pattern laid along its face and up it, not in plan
 ): THREE.MeshLambertMaterial {
-  if (patternedBy) return patternedBy(material, id, time, relief, deck, dig, photo, sheltered, seasonal, raster);
+  if (patternedBy) return patternedBy(material, id, time, relief, deck, dig, photo, sheltered, seasonal, raster, upright);
   material.userData.flatten = () => patterned(material.clone(), 0, time, relief, deck, dig, photo, sheltered);
   if (id === 18) id = PATTERN.flat;
   if (id === 21) id = PATTERN.concrete;
+
   if ([5, 6, 7, 12, 13, 14, 15].includes(id)) material.userData.summerGround = () => patterned(material.clone(), id, time, relief, deck, dig, photo, sheltered, false);
   material.onBeforeCompile = (sh) => {
     sh.defines = { ...sh.defines, GROUND_YEAR: seasonal ? 1 : 0 };
@@ -1063,16 +1136,18 @@ export function patterned(
       sh.uniforms.uDeckBox = { value: deck.box };
     }
     // Setts, mosaic, slabs and concrete: in the axes they are laid along (laying.ts).
-    const laid = [2, 3, 4, 9, 16, 23, 24].includes(id);
+    // (On a wall the pattern runs along the face and up it: laid in plan, each of its
+    // texels ran straight down the face, in stripes.)
+    const laid = !upright && [2, 3, 4, 9, 16, 23, 24].includes(id);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nattribute float lay;\nvarying float vLay;' : ''}`)
-      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;${laid ? '\n  vLay = lay;' : ''}`);
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nattribute float lay;\nvarying float vLay;' : ''}${upright ? '\nvarying vec3 vUp;' : ''}`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;${laid ? '\n  vLay = lay;' : ''}${upright ? '\n  vUp = mat3(modelMatrix) * objectNormal;' : ''}`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nvarying float vLay;' : ''}\nuniform sampler2D uRelief; uniform vec4 uReliefBox; uniform float uReliefOn;\nuniform sampler2D uSky; uniform vec4 uSkyBox; uniform float uSkyOn;\n${photo ? 'uniform sampler2D uPhoto; uniform vec4 uPhotoBox;\n' : ''}${deck ? 'uniform vec4 uCut; uniform sampler2D uDeck; uniform vec4 uDeckBox;\n' : ''}${dig ? 'uniform vec4 uDig;\n' : ''}${NOISE_GLSL}\n${PATTERNS_GLSL}\n${WEATHER_GLSL}${mirror ? MIRROR_GLSL : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nvarying float vLay;' : ''}${upright ? '\nvarying vec3 vUp;' : ''}\nuniform sampler2D uRelief; uniform vec4 uReliefBox; uniform float uReliefOn;\nuniform sampler2D uSky; uniform vec4 uSkyBox; uniform float uSkyOn;\n${photo ? 'uniform sampler2D uPhoto; uniform vec4 uPhotoBox;\n' : ''}${deck ? 'uniform vec4 uCut; uniform sampler2D uDeck; uniform vec4 uDeckBox;\n' : ''}${dig ? 'uniform vec4 uDig;\n' : ''}${NOISE_GLSL}\n${PATTERNS_GLSL}\n${WEATHER_GLSL}${mirror ? MIRROR_GLSL : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
   vec2 wp = vec2(vWorld.x, -vWorld.z);
 ${deck ? `  if (vWorld.y > uCut.y && distance(vWorld.xz, uCut.xz) < uCut.w) discard;
-${deck.mask ? '  if (texture2D(uDeck, (wp - uDeckBox.xy) / (uDeckBox.zw - uDeckBox.xy)).r < .5) discard;\n' : ''}` : ''}  diffuseColor.rgb = ${photo ? 'texture2D(uPhoto, (wp - uPhotoBox.xy) / (uPhotoBox.zw - uPhotoBox.xy)).rgb' : `pattern(${id}, diffuseColor.rgb, ${laid ? 'mat2(cos(vLay), -sin(vLay), sin(vLay), cos(vLay)) * wp' : 'wp'})`};
+${deck.mask ? '  if (texture2D(uDeck, (wp - uDeckBox.xy) / (uDeckBox.zw - uDeckBox.xy)).r < .5) discard;\n' : ''}` : ''}  diffuseColor.rgb = ${photo ? 'texture2D(uPhoto, (wp - uPhotoBox.xy) / (uPhotoBox.zw - uPhotoBox.xy)).rgb' : `pattern(${id}, diffuseColor.rgb, ${laid ? 'mat2(cos(vLay), -sin(vLay), sin(vLay), cos(vLay)) * wp' : upright ? 'vec2(dot(vWorld.xz, normalize(vec2(-vUp.z, vUp.x) + 1e-6)), vWorld.y)' : 'wp'})`};
   // Hill shading and the broad variation (broad), baked together for a tile.
   if (uReliefOn > .5) diffuseColor.rgb *= texture2D(uRelief, (wp - uReliefBox.xy) / (uReliefBox.zw - uReliefBox.xy)).r;
   else diffuseColor.rgb *= .93 + .14 * fbm(wp * .004);
@@ -1082,7 +1157,12 @@ ${sheltered ? '' : `  diffuseColor.rgb = weathered(${id}, diffuseColor.rgb, wp, 
     lampLit(sh, 'vWorld');
     // Wet ground mirrors the sky and the lamps, and on Ultra what stands over it (mirror.ts).
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n  vec3 lampOn = lampLightOn(vWorld, normal);\n  reflectedLight.directDiffuse += shine * (${mirror ? '(shine > .001 ? mirrorOf(vWorld, wp) : uSkyRef)' : 'uSkyRef'} + lampOn * .85 * smoothstep(${LAMP_MIRROR[0].toFixed(2)}, ${LAMP_MIRROR[1].toFixed(2)}, dot(lampOn, vec3(.3, .59, .11))));\n  // Courtyards and lanes see less of the sky: less ambient light, never less sun or lamplight.\n  if (uSkyOn > .5) reflectedLight.indirectDiffuse *= mix(${SKY_LEAST.toFixed(2)}, 1., texture2D(uSky, (wp - uSkyBox.xy) / (uSkyBox.zw - uSkyBox.xy)).r);`);
+    if (id === PATTERN.pathBorder) {
+      sh.vertexShader = 'attribute float trackCoord, kerbAt; varying vec2 vBorder;\n' +
+        sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vBorder = vec2(trackCoord, kerbAt);');
+      sh.defines.PATH_BORDER = 1;
+    }
   };
-  material.customProgramCacheKey = () => `pattern-${id}-${relief ? 1 : 0}${relief?.sky ? 's' : ''}-${deck ? (deck.mask ? 'mask' : 'cut') : ''}-${dig ? 'dig' : ''}${photo ? '-photo' : ''}${sheltered ? '-in' : ''}${seasonal ? '' : '-summer'}`;
+  material.customProgramCacheKey = () => `pattern-${id}-${relief ? 1 : 0}${relief?.sky ? 's' : ''}-${deck ? (deck.mask ? 'mask' : 'cut') : ''}-${dig ? 'dig' : ''}${photo ? '-photo' : ''}${sheltered ? '-in' : ''}${seasonal ? '' : '-summer'}${upright ? '-up' : ''}`;
   return material;
 }

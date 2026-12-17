@@ -43,6 +43,8 @@ export default {
       t.check('on a wet road it leans less', !!wet && wet.off < 0 && wet.most < dry!.most - 4, `${Math.round(wet?.most ?? 0)}° against ${Math.round(dry!.most)}°`);
       const grab = await ride('moto', 'clear', 1.2);
       t.check('grabbing the brakes in the lean slides it out from under you', !!grab && grab.off > 1.2 && grab.off < 1.8, `off after ${grab?.off.toFixed(2)} s`);
+      await t.wait(0.1);
+      t.check('simulation continues on foot after falling off', !t.probe().car);
       t.check('and it lies on its side', !!grab?.c.tipped);
       await t.shot('bike-slide');
 
@@ -65,10 +67,16 @@ export default {
           r.y += r.vy / 60;
           if (fall) return fall;
         }
-        return Math.round(Math.hypot(r.vx, r.vy) * 3.6);
+        return Math.round((r.vx * Math.cos(r.h) + r.vy * Math.sin(r.h)) * 3.6);
       };
+      for (const type of ['bike', 'moto']) for (const slope of [0, 0.01, 0.08]) {
+        const speed = sim(type, { throttle: 1, kmh: -0.72, slope });
+        t.check(`${type} drives forward after a light backwards bounce on a ${slope * 100}% hill`, typeof speed === 'number' && speed > 3, `${speed} km/h forwards`);
+      }
       const level = sim('bike', { throttle: 1, secs: 60 }), up = sim('bike', { throttle: 1, slope: 0.08, secs: 60 });
-      t.check('a bicycle does about 32 km/h on the level and 11 up an 8 % street', level as number > 29 && level as number < 35 && up as number > 9 && up as number < 14, `${level}, ${up} km/h`);
+      t.check('a bicycle reaches a brisk pace within five seconds', sim('bike', { throttle: 1, secs: 5 }) as number >= 22);
+      t.check('a bicycle still cruises around 32 km/h on the level, with extra help uphill', level as number > 31 && level as number < 34 && up as number > 17 && up as number < 21, `${level}, ${up} km/h`);
+      t.check('the cruising speed does not cap coasting above 32 km/h', sim('bike', { kmh: 45, secs: 3 }) as number > 38);
       t.check('braking hard down 8 % is fine', typeof sim('bike', { throttle: -1, slope: -0.08, kmh: 30 }) === 'number');
       t.check('braking hard down 18 % throws you over the bars', sim('bike', { throttle: -1, slope: -0.18, kmh: 30 }) === 'over');
       const kerbs = {

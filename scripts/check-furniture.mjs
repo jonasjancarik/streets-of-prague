@@ -66,6 +66,9 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   const m = Float32Array.of(KIND.postBox, 5, -0.5, 0, KIND.postBox, 5, -3, 0, KIND.bin, 5, 5, 0, KIND.bollard, 2, -8, 0, KIND.bikeStand, 2, -2, 0.3);
   const spots = mappedSpots(m, house, road, () => 0);
   assert.deepEqual(spots.map(s => s.kind), [KIND.wallPostBox, KIND.postBox, KIND.bikeStand], 'wall box, box on its post, bike stand; nothing in the house or on the road');
+  const boards = Float32Array.of(KIND.billboard, -1, 3, 0, KIND.doubleBillboard, -4, -4, Math.PI / 2, KIND.billboard, -5, 3, 0);
+  assert.deepEqual(mappedSpots(boards, house, road, () => 0).map(p => p.x), [-5],
+    'a board with a clear pole still needs room for its face beside the house and road');
   const wall = spots[0];
   assert(Math.abs(wall.y + 0.13) < 1e-6 && Math.abs(Math.sin(wall.angle) * 0 - Math.cos(wall.angle) - -1) < 1e-6,
     `the wall box stands just off the wall with its front (+z) facing out of the house: ${wall.y}, ${wall.angle}`);
@@ -84,8 +87,12 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   const road = (x, y) => y < -3;
   const g = treeGrates([[0, 0], [30, 0], [0, 40], [-200, 0]], { lawn }, road, [-100, -100, 100, 100], () => 0);
   assert.deepEqual(g.map(s => [s.x, s.y, s.kind]), [[0, 0, KIND.treeGrate]], 'only the tree in the paving by the road: ' + JSON.stringify(g));
-  // On a slope with a kerb's step beside it, the grate lies in the pavement's plane.
-  const [tilted] = treeGrates([[0, 0]], {}, road, [-100, -100, 100, 100], (x, y) => 0.05 * x - 0.02 * y - (y > 0.5 ? 0.12 : 0));
+  // A step under one edge leaves it hanging, even when the centre is paved.
+  const plane = (x, y) => 0.05 * x - 0.02 * y;
+  assert.equal(treeGrates([[0, 0]], {}, road, box, (x, y) => plane(x, y) - (y > 0.5 ? 0.12 : 0)).length, 0);
+  assert.equal(treeGrates([[19.3, 0]], { lawn }, (x, y) => x + y > 3, box, plane).length, 0, 'rotated corner over lawn');
+  assert.equal(treeGrates([[0, -2.5]], {}, road, box, plane).length, 0, 'edge over road');
+  const [tilted] = treeGrates([[0, 0]], {}, road, box, plane);
   assert.deepEqual(tilted.slope.map(v => Math.round(v * 1000) / 1000), [0.05, -0.02]);
   const m = furnitureMatrices([tilted])[KIND.treeGrate];
   for (const [u, w] of [[0.6, 0], [0, 0.6], [-0.6, -0.6]]) {
@@ -94,4 +101,106 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   }
   assert(Math.sin(g[0].angle) < 0, 'turned towards the road it found');
   console.log('Tree grates: paving by a road, not lawns, not far from roads, not outside the tile');
+}
+
+// A shared clock model first loaded at 03:15 reads from left to right on every face.
+// Within one displayed minute no vertex buffer upload is requested.
+{
+  const { BufferAttribute, BufferGeometry } = await import('three');
+  const { registerClockHands, setStreetClockTime } = await import('../src/streetClockHands.ts');
+  const pos = new BufferAttribute(new Float32Array((6 + 36) * 3), 3);
+  setStreetClockTime(195 * 60);
+  registerClockHands(new BufferGeometry().setAttribute('position', pos), 3, 3.45, .25);
+  for (let face = 0; face < 3; face++) {
+    const yaw = face * 2 * Math.PI / 3;
+    for (const [offset, angle, length] of [[0, 97.5, .205], [6, 90, .293]]) {
+      const i = 6 + face * 12 + offset;
+      const x = (pos.getX(i) + pos.getX(i + 2)) / 2, z = (pos.getZ(i) + pos.getZ(i + 2)) / 2;
+      assert(Math.abs(x * Math.cos(yaw) - z * Math.sin(yaw) - length * Math.sin(angle * Math.PI / 180)) < .00001);
+      assert(Math.abs((pos.getY(i) + pos.getY(i + 2)) / 2 - 3.45 - length * Math.cos(angle * Math.PI / 180)) < .00001);
+    }
+  }
+  const version = pos.version;
+  setStreetClockTime(195 * 60 + 59);
+  assert.equal(pos.version, version);
+  setStreetClockTime(0);
+  assert.equal(pos.version, version + 1);
+  assert.deepEqual(pos.updateRanges, [{ start: 18, count: 108 }]);
+  assert(Math.abs(pos.getY(12) - 3.743) < .00001, 'midnight minute hand points to twelve');
+  console.log('Clock hands: first load, facing, minute ticks and midnight passed');
+}
+
+// A shop point in a big building belongs to its façade. Only replace a simple,
+// freestanding extrusion after its fitted kiosk and hatch clear every obstruction.
+{
+  const { placeNewsstands } = await import('../src/map/newsstands.ts');
+  const { furnitureMatrices } = await import('../src/map/furniture.ts');
+  const rect = (w, d) => [[[-w, -d], [w, -d], [w, d], [-w, d]]];
+  const host = { id: 'booth', kind: 'retail', h: 2.9, minh: 0, own: true, noIpr: true, rings: rect(2.2, 1.4) };
+  const tile = { buildings: [], solid: [], roads: {}, areas: {}, rails: [], walls: [], trees: [], box: [-15, -15, 15, 15] };
+  const place = (overrides = {}, candidates = [0, 0, 0], mapped = []) =>
+    placeNewsstands({ ...tile, ...overrides }, candidates, mapped, [], [], true, () => 0);
+  assert.equal(place().spots.length, 1);
+  const fitted = place({ buildings: [host] }, [0, 0, 0, .2, .2, 0]);
+  assert.deepEqual([...fitted.replaced], ['booth']);
+  assert.deepEqual(fitted.spots.map(p => p.size), [[2.2, 1.4]], 'the shop point and outline produce one fitted stand');
+  const m = furnitureMatrices(fitted.spots)[KIND.newsstand];
+  assert(Math.abs(m[0] * 1.6 - 2.2) < 1e-5 && Math.abs(m[10] * 1.02 - 1.4) < 1e-5, 'render follows solid footprint');
+  for (const overrides of [
+    { buildings: [{ ...host, rings: rect(8, 7) }] }, { buildings: [{ ...host, noIpr: false }] },
+    { buildings: [{ ...host, shelter: 1 }] }, { solid: [rect(2, 2)] },
+    { buildings: [host], roads: { road: [rect(8, .025)] } },
+    { box: [-1, -8, 8, 8] }, { trees: [[0, -1.6]] }, { walls: [{ pts: [[0, -9], [0, 9]] }] },
+    { walk: [{ hw: 'footway', pts: [[-5, -1], [5, -1]] }] },
+  ]) {
+    const blocked = place(overrides);
+    assert.equal(blocked.spots.length + blocked.replaced.size, 0, 'a rejected site keeps its building');
+  }
+  assert.equal(place({}, [0, 0, 0], [KIND.parkingMachine, 1, 0, 0]).spots.length, 0);
+  console.log('Newsstands: fitted footprint, intact storefronts, duplicate POIs, clearance and seams passed');
+}
+
+// Door banks must fit across their width and leave working space at the front.
+// Mixed recycling sites keep their other containers, even when the new bin cannot fit.
+{
+  const { mappedSpots } = await import('../src/map/furniture.ts');
+  const spots = (rows, road = () => false, blocked = () => false, buildings = []) =>
+    mappedSpots(Float32Array.from(rows.flat()), buildings, road, () => 0, blocked);
+  const locker = [KIND.zBox, 0, 0, 0], other = [KIND.alzaBox, .1, 0, 0], textile = [KIND.textileContainer, 2.8, 0, 0];
+  assert.deepEqual(spots([locker, other, textile]).map(p => p.kind), [KIND.zBox, KIND.textileContainer]);
+  assert.equal(spots([locker], x => x > 1.2).length, 0, 'bank end on road');
+  assert.equal(spots([locker], () => false, (_, y) => y < -.65).length, 0, 'no room to open the doors');
+  const paper = [KIND.paper, .3, 0, 0];
+  assert.deepEqual(spots([locker, paper]).map(p => p.kind), [KIND.paper]);
+  const house = { rings: [[[-8, .2], [8, .2], [8, 6], [-8, 6]]] };
+  const atWall = spots([[KIND.zBox, 0, 0, Math.PI / 2]], undefined, undefined, [house])[0];
+  assert(atWall && Math.cos(atWall.angle) > .99 && atWall.y < -.15, 'bank lies along the wall with its doors facing out');
+}
+
+{
+  const { furniturePoints } = await import('../src/mappedFurniture.ts');
+  const { mappedSpots, furnitureMatrices, FLAT_FURNITURE } = await import('../src/map/furniture.ts');
+  const { swing, springRider, slide, sandpit, boatRider } = await import('../src/playgroundModels.ts');
+  const sizes = new Map(), file = { kinds: ['unknown', 'sandpit', 'swing'], points: [
+    [0, 0, 0, 0], [0, 0, 1, 90, 6, 4], [10, 0, 2, 0], [20, 0, 2, 0]] };
+  const points = furniturePoints(file, sizes);
+  assert.deepEqual([...sizes], [[0,[3,2]]], 'a traced pit keeps its measured size after unknown rows are skipped');
+  const play = mappedSpots(points, [], x => x > 10.99 && x < 12, (x, y) => x * .02 + y * .025, () => false, sizes);
+  assert.deepEqual(play.map(p => p.kind), [KIND.sandpit, KIND.swing], 'the full swing frame must clear the road');
+  assert.deepEqual(play[0].slope, [.02, .025]);
+  assert(FLAT_FURNITURE.has(play[0].kind), 'the shallow sandpit is walkable');
+  const pitMatrix = furnitureMatrices(play)[KIND.sandpit];
+  assert.ok(Math.abs(pitMatrix[2] * FURNITURE_SIZE[KIND.sandpit][0] + 3) < 1e-5, 'traced width follows the mapped bearing');
+  for (const make of [swing, springRider, slide, sandpit, boatRider]) {
+    const far = make(false), near = make(true);
+    assert.ok(near.attributes.position.count > far.attributes.position.count);
+    assert.ok(far.attributes.position.count / 3 <= 320, 'overhead equipment budget');
+    for (const g of [near, far]) {
+      assert(g.attributes.position.array.every(Number.isFinite));
+      assert(g.attributes.normal.array.every(Number.isFinite));
+      assert.equal(g.attributes.color.count,g.attributes.position.count);
+      g.dispose();
+    }
+  }
+  console.log('Mapped playground positions, pit sizing, clearance, slope and both model detail levels passed');
 }

@@ -1,3 +1,4 @@
+import { setRootBark } from '../map/treeRoots.ts';
 // The trees seen from the street (map/streetTree.ts) in TSL: bark on the trunk and boughs,
 // and on the cards a spray of leaves in the tree's own colour, turning in autumn as the
 // crowns seen from above do, then falling card by card to leave bare twigs. The tree pool
@@ -11,8 +12,8 @@ import {
   floor, fract, dot, mix, smoothstep, step, length, min, max, pow, clamp, normalize, select, cameraViewMatrix, cameraPosition, sin, uniform, renderGroup,
 } from 'three/tsl';
 import { BARE, SEASON, TREE_SWAY, SUN_DIR, SUN_LIGHT, LEAF_LIGHT, LEAF_VARY } from '../shading.ts';
-import { STEM } from '../map/vegetation.ts';
-import { CROWN_FOOT, TREE_FROM, CANOPY, BOUGH } from '../map/streetTree.ts';
+import { BIRCH_YEAR, STEM } from '../map/vegetation.ts';
+import { CROWN_FOOT, TREE_FROM, CANOPY, BOUGH, FLORET } from '../map/streetTree.ts';
 import { setStreetTreeMaterial } from '../trees.ts';
 import { lampLit } from './lamps.ts';
 import { instanceMatrix, shareInstances, outlineAt, crownBase } from './trees.ts';
@@ -51,6 +52,7 @@ export function loadStreetTrees() {
     t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
     t.anisotropy = 4;
     bark.value = t;
+    setRootBark(t);
     done();
   });
 }
@@ -58,6 +60,7 @@ export function loadStreetTrees() {
 // `yearly` as in webgpu/trees.ts: the tree's own timing, whether it changes at all, and how
 // far below the crown the ground is.
 const year: N = yearly.mod(STEM.span), own: N = fract(year);
+const birch: N = year.equal(BIRCH_YEAR);
 const changes: N = float(1).sub(step(0.995, year).mul(step(year, 1.5)));
 const stem: N = floor(yearly.div(STEM.span)).mul(STEM.step);
 const bareTree = (): N => clamp(uBare.mul(1.6).sub(own.mul(0.6)), 0, 1).mul(changes);
@@ -78,7 +81,9 @@ const fitted = (y: N): N => {
   return select(y.lessThan(TREE_FROM), float(TREE_FROM).sub(float(TREE_FROM).sub(y).mul(k)), y);
 };
 const shaped = (): N => {
-  const p: N = positionGeometry.mul(folded());
+  const flower: N = part.x.equal(FLORET);
+  const visible: N = select(flower, step(2, year).mul(step(part.z, uSeason.y)), folded());
+  const p: N = positionGeometry.mul(visible);
   const tree: N = part.y.greaterThan(-1.5); // (the street tree itself: not a spray laid over a crown, a shrub's or a conifer's bough)
   // Fit a whole spray at its attachment, rather than fitting its four corners
   // separately: their interpolated stem otherwise drifts off the wooden branch.
@@ -86,8 +91,14 @@ const shaped = (): N => {
   const root: N = select(spray, branchAnchor, p);
   const wide: N = mix(1, outlineAt(root), smoothstep(0.15, 0.5, length(root.xz)));
   const rise: N = select(root.y.lessThan(TREE_FROM), float(TREE_FROM).sub(crownBase(stem)).div(TREE_FROM - CROWN_FOOT), 1);
-  const crownY: N = fitted(root.y).add(p.y.sub(root.y).mul(rise));
-  const y: N = select(part.y.greaterThanEqual(0), mix(stem.negate().sub(STEM.under), fitted(float(CROWN_FOOT)), part.y), select(tree, crownY, p.y));
+  // The spray itself keeps its own shape, whatever the fit does to where it is attached: a
+  // low tree with a wide crown has almost no room between its crown base and TREE_FROM, and
+  // sprays squeezed as their stems are lay flat there, half the crown's leaves in one sheet.
+  const crownY: N = fitted(root.y).add(p.y.sub(root.y).mul(clamp(rise, 0.6, 1.1)));
+  // Sink just the bottom ring far enough to meet the downhill side
+  // of a bank. Keep the rest of the stem and its fork at survey height.
+  const burial: N = select(part.y.equal(0), .09, STEM.under);
+  const y: N = select(part.y.greaterThanEqual(0), mix(stem.negate().sub(burial), fitted(float(CROWN_FOOT)), part.y), select(tree, crownY, p.y));
   // The wind: boughs and sprays lean with it and swing back, more the further out from the
   // trunk they are, in gusts that cross the street from tree to tree; each spray of leaves
   // also flutters on its own. (The trunk stands still: it is at the middle.)
@@ -99,7 +110,10 @@ const shaped = (): N => {
   const lean: N = swing.mul(reach).mul(uSway.y).mul(0.035);
   const free: N = uv().y.sub(select(spray, 0.08, 0));
   const flutter: N = sin(uSway.x.mul(3.7).add(part.z.mul(53))).mul(uSway.y).mul(0.025).mul(float(1).sub(part.x)).mul(step(0.3, reach)).mul(free);
-  return vec3(p.x.mul(wide).add(uSway.z.mul(lean)), y.add(flutter), p.z.mul(wide).add(uSway.w.mul(lean)));
+  // The birch's outer boughs bow down. Hang each terminal spray from its
+  // attachment, so the twigs stay joined to the wood in leaf and in winter.
+  const droop: N = select(birch.and(tree), reach.mul(reach).mul(.23).add(select(spray, free.mul(.46), 0)), 0);
+  return vec3(p.x.mul(wide).add(uSway.z.mul(lean)), y.add(flutter).sub(droop), p.z.mul(wide).add(uSway.w.mul(lean)));
 };
 
 const uSunDir: N = (() => {
@@ -130,23 +144,31 @@ function material() {
   // The atlas stems are at v=0, where each card joins the wood. TextureLoader
   // already flips the image on upload; another flip would attach the twig tips.
   const picture: N = Fn(() => sprays.sample(vec2(card.x.mul(0.96).add(0.02).add(column).div(3), card.y)));
-  m.maskShadowNode = part.x.greaterThan(0.5).or((picture() as N).a.greaterThan(mix(0.35, 0.55, leafy().oneMinus())).and(leafy().greaterThan(0.5).or(fract(part.z.mul(7.13)).greaterThanEqual(0.4))));
+  m.maskShadowNode = part.x.greaterThan(0.5).or((picture() as N).a.greaterThan(mix(0.35, 0.55, leafy().oneMinus())).and(leafy().greaterThan(0.5).or(fract(part.z.mul(7.13)).greaterThanEqual(0.5))));
 
   m.setupDiffuseColor = function (builder: N) {
     proto.setupDiffuseColor.call(this, builder);
     // Furrows rise up a trunk and follow the length of a sideways bough.
     // Young twigs have a smoother, warmer skin than the mature wood.
     const c: N = vec3(0).toVar();
-    If(part.x.greaterThan(.5), () => {
-      const grain: N = bark.sample(vec2(card.x, select(card.y.lessThan(0), positionWorld.y.mul(1.1), card.y))).rgb.mul(1.7);
+    If(part.x.equal(FLORET), () => {
+      c.assign(mix(vec3(.94, .88, .70), vec3(.91, .72, .78), own).mul(part.w));
+    }).ElseIf(part.x.greaterThan(.5), () => {
+      const barkUV: N = vec2(card.x, select(card.y.lessThan(0), positionWorld.y.mul(1.1), card.y));
+      // Crosswise fissures in the birch's pale bark. Its fine twigs stay brown.
+      const grain: N = bark.sample(select(birch, barkUV.yx.mul(vec2(1.6, .35)), barkUV)).rgb.mul(1.7);
       const wood: N = mix(vec3(.12, .092, .075), grain, smoothstep(.15, 1, part.w));
       c.assign(wood);
+      If(birch, () => {
+        const silver: N = mix(vec3(.12, .10, .085), vec3(.84, .82, .76), smoothstep(.04, .20, grain.r));
+        c.assign(mix(wood, silver, smoothstep(.21, .85, part.w)));
+      });
     }).Else(() => {
       const p: N = picture().toVar();
       // (A bare spray is thinner than the same card in leaf, and two cards in five show nothing:
       // with every card a full fan of twigs a winter crown was a dark thicket.)
       const thin: N = leafy().oneMinus();
-      If(p.a.lessThan(mix(0.35, 0.55, thin)).or(thin.greaterThan(0.5).and(fract(part.z.mul(7.13)).lessThan(0.4).or(part.y.lessThan(CANOPY + 0.5)))), () => { Discard(); });
+      If(p.a.lessThan(mix(0.35, 0.55, thin)).or(thin.greaterThan(0.5).and(fract(part.z.mul(7.13)).lessThan(0.5).or(part.y.lessThan(CANOPY + 0.5)))), () => { Discard(); });
       // The leaves' colour through the year (yearColour in webgpu/trees.ts, by the card).
       const tree: N = diffuseColor.rgb;
       const pick: N = fract(own.mul(7.31).add(0.13));
@@ -161,7 +183,9 @@ function material() {
       const vary: N = fract(part.z.mul(13.7).add(own.mul(3.1)));
       const tone: N = mix(vec3(0.78, 0.84, 0.86), vec3(1.08, 1.06, 0.94), vary);
       const leaf: N = mix(fresh.mul(mix(vec3(1), tone, uLeafVary)), autumn.mul(shade).mul(0.7), turned).mul(p.rgb).mul(1.5).mul(inside);
-      c.assign(mix(p.rgb.mul(.8),leaf,leafy()));
+      // Bare twigs are grey-brown, the buds' red only a tinge, and darker inside the crown.
+      const twig: N = mix(p.rgb, vec3(dot(p.rgb, vec3(0.3, 0.59, 0.11))).mul(vec3(1.04, 0.98, 0.9)), 0.5).mul(mix(0.8, 1.3, smoothstep(0.35, 1, part.w)));
+      c.assign(mix(twig, leaf, leafy()));
     });
     c.mulAssign(float(1).sub(uWet.mul(0.18)));
     If(uSnow.greaterThan(0.01), () => {

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { SKY_REF, STREET_REF, SUN_DIR, SUN_LIGHT, WINDOWS } from './shading.ts';
+import { SKY_REF, STREET_REF, SUN_DIR, SUN_LIGHT, WINDOWS, SHOP_LIGHTS } from './shading.ts';
 import { CLEAR, MIST } from './weather.ts';
+import { setStreetClockTime } from './streetClockHands.ts';
+import { lightPrints } from './streetPrints.ts';
 import { updateClouds } from './clouds.ts';
 import type { Conditions } from './weather.ts';
 import { GRADE, GRADE_TUNE, OLD_GRADE, filmic, lookAt, ungrade } from './grade.ts';
@@ -219,13 +221,16 @@ export class Sky {
     // Clouds: the sun hidden (and its shadows faint), the sky's light grey and a
     // little stronger, as the whole sky shines, or orange from the city at night.
     const night = THREE.MathUtils.clamp((2 - deg) / 8, 0, 1);
-    this.sun.intensity *= 1 - 0.65 * w.cloud;
+    // (Under a sky clouded right over, rain or snow, next to none of the light comes straight
+    // from the sun: no shadow has an edge, and the sky makes up for it.)
+    const closed = THREE.MathUtils.smoothstep(w.cloud, 0.6, 1);
+    this.sun.intensity *= 1 - 0.65 * w.cloud - 0.23 * closed;
     // Drifting shadows of single clouds in fair weather only: under a clouded sky the sun is
     // hidden already, and at night there's no sun to hide.
     const patchy = 0.6 * (1 - THREE.MathUtils.smoothstep(w.cloud, 0.15, 0.6)) * (1 - w.mist) * THREE.MathUtils.smoothstep(deg, 4, 16);
     updateClouds(performance.now() / 1000, patchy);
     this.hemi.color.lerp(cc.copy(OVERCAST).lerp(CITY_GLOW, night), w.cloud * 0.35);
-    this.hemi.intensity *= 1 + 0.15 * w.cloud * (1 - night);
+    this.hemi.intensity *= 1 + (0.15 * w.cloud + 0.5 * closed) * (1 - night);
     this.hemi.groundColor.lerp(SNOWY_GROUND, w.cover * 0.5 * (1 - night * 0.6));
     exposure *= 1 + 0.12 * w.cloud;
     // Lightning lights up everything for a moment, blue-white.
@@ -235,8 +240,14 @@ export class Sky {
     }
     // The lamps come on at dusk, earlier under heavy cloud.
     this.dark = THREE.MathUtils.clamp((3 + 3 * w.cloud - deg) / 7, 0, 1);
+    lightPrints(this.dark);
+    setStreetClockTime(sec);
     const hour = Math.floor(sec / 3600) % 24;
     WINDOWS.value = THREE.MathUtils.lerp(LIT[hour], LIT[(hour + 1) % 24], (sec % 3600) / 3600) * this.dark;
+    // Shop signs come on with the lamps; the lettered ones go off at half past eleven, the
+    // bars' neon at half past two (each over a few minutes, not all at once in reality).
+    const h = (sec / 3600) % 24, until = (end: number) => THREE.MathUtils.clamp((((end - h) % 24) + 24) % 24 < 18 ? 1 : 0, 0, 1);
+    SHOP_LIGHTS.value.set(this.dark * until(23.5), this.dark * until(2.5), h, this.dark);
     // Puddles mirror the sky above.
     SKY_REF.value.copy(this.hemi.color).multiplyScalar(this.hemi.intensity * 0.06 * (1 - night * 0.8));
     // Cars mirror the street round them under the sky: its walls and trees, lit like the

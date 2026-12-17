@@ -5,7 +5,8 @@ import { baysOf, wallLength, BLANK, F_SURFACE as S, F_GROUND, F_STOREY, STOREY_F
 import openings from './facadeOpenings.json' with {type: 'json'};
 import caps from './facadeCaps.json' with {type: 'json'};
 import { rainpipe } from './rainpipe.ts';
-import { SIGN_WORDS } from '../facadeFinishes.ts';
+import { balconyFurniture, balconyLayout, isLoggia } from './balcony.ts';
+import { SIGN_WORDS, STOCK_SIGNS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH, SIGN_SLOT_STEP, EMPTY_STOCK } from '../facadeFinishes.ts';
 import type { BuildingArrays } from '../contracts.ts';
 
 // Along, above foot, outward from wall, how much light reaches it (1 when left out), and on
@@ -26,7 +27,6 @@ const UTILITY_DOOR = [.40, .48, .64];
 const houseDoor = (layer: number) => F_DOOR.includes(layer) && !SHOPFRONTS.has(layer) && layer !== 19;
 // The bell panel: width, height and how high its foot is above the pavement (m).
 const INTERCOM = [.13, .34, 1.17];
-const isLoggia = (layer: number) => layer === 28 || layer === 122 || layer === 123 || layer === 125;
 // Exact integer arithmetic within float32's precision, also used by the street
 // shader on distant shells. A portal stays in the same bay throughout approach.
 function pick(seed: number, column: number, salt: number) {
@@ -263,9 +263,8 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
   if (isLoggia(layer)) {
     // A balcony is a room behind a guard. The atlas gives the perimeter of
     // its mouth; the ceiling, cheeks and rear door must move in parallax.
-    const [x0, y0, x1, y1] = regions[0];
-    const l = (bay - moduleWidth) / 2 + x0 / 256 * moduleWidth, r = l + (x1 - x0) / 256 * moduleWidth;
-    const b = (1 - y1 / 512) * storey, t = (1 - y0 / 512) * storey, rear = -.92;
+    const { left: l, right: r, deck: b, guard, back: rear, front, doorEnd: mullion } = balconyLayout(layer, bay, storey, moduleWidth);
+    const t = (1 - regions[0][1] / 512) * storey;
     const mouth = rectangle(l, b, r, t);
     fill(rectangle(0, 0, bay, storey), [mouth], 0, 1);
     ring(mouth, mouth, 0, rear, .83, S.precast);
@@ -274,7 +273,7 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       ring(face, face, back, front, ao, kind);
       fill(face, [], front, ao, kind);
     };
-    const span = r - l, left = l + span * .09, right = r - span * .09, mullion = left + span * .29;
+    const span = r - l, left = l + span * .09, right = r - span * .09;
     const head = t - .27, foot = b + .06, sill = b + .79;
     const frame: V2[] = [[left, foot], [mullion, foot], [mullion, sill], [right, sill], [right, head], [left, head]];
     const door = rectangle(left + .055, foot + .10, mullion - .027, head - .055);
@@ -285,7 +284,6 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       ring(pane, pane, rear + .055, rear + .025, .88, S.metalFrame);
       fill(pane, [], rear + .025, 1, S.balconyGlass);
     }
-    const guard = storey * (1 - 319 / 512);
     if (layer === 123) {
       const bars = Math.ceil(span / .14);
       for (let i = 1; i < bars; i++) {
@@ -297,7 +295,7 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       solid(sheet, -.075, -.025, .94, S.joinery);
       fill([...sheet].reverse(), [], -.075, .78, S.precast);
     }
-    solid(rectangle(l, guard - .018, r, guard + .022), -.075, .012, 1, S.metalFrame);
+    solid(rectangle(l, guard - .018, r, guard + .022), -.075, front, 1, S.metalFrame);
     if (layer === 125) {
       // Slim aluminium meeting stiles and top track of a glazed-in loggia.
       // The clear lights leave the real door visible a metre behind them.
@@ -561,7 +559,8 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
   if (layer === 113) {
     // Cast balcony with rounded front corners. Both cheeks run back to the
     // wall, leaving the doorway clear. Distances are in the wall's frame.
-    const half = moduleWidth * .47, centre = bay / 2, reach = .82;
+    const { left, right, deck, guard: top, front: reach } = balconyLayout(layer, bay, storey, moduleWidth);
+    const half = (right-left)/2, centre = bay / 2;
     const contour = (inset: number): V2[] => {
       const radius = .23 - inset, edge = half - inset, front = reach - inset;
       const points: V2[] = [[centre-edge, 0]];
@@ -573,7 +572,6 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       return points;
     };
     const outside = contour(0), inside = contour(.09);
-    const deck = storey * 28/512, top = storey * 176/512;
     const at = ([x,z]: V2, y: number): Point => [x,y,z];
     const quad = (a: Point, b: Point, c: Point, d: Point, kind: number) =>
       tris.push([a,b,c,1,kind],[a,c,d,1,kind]);
@@ -612,6 +610,7 @@ export interface FacadeGeometry {
   plateMounts: Float32Array; // a clear patch of plaster near either end, in world coordinates
   plaqueMounts: Float32Array; // the middle of each mapped memorial plaque (PLAQUE), in world coordinates
   doorPlates: Float32Array; // the middle of each house door's number plates (DOOR_PLATES), in world coordinates
+  shopMounts: Float32Array; // pavement displays: x, y, z at wall, sign word
   boards: Float32Array; // the chalkboards on the pavement: [x, y, z (its feet, world), runs, first vertex, count, …] each
 }
 const cross = (ax: number, ay: number, bx: number, by: number) => ax * by - ay * bx;
@@ -649,17 +648,17 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
   // Each chalkboard's vertices, by its bay: first vertex and how many, a run for each of the
   // wall's triangles it was drawn in (signFalls.ts knocks one over by them).
   const boardRuns = new Map<number, number[]>();
-  // Ground-floor bays a mapped shop looks out of (mappedFrontages.ts: u, stock, word).
-  const displays = new Map<number,{ stock: number; word: number }>();
+  // Ground-floor bays a mapped shop looks out of (mappedFrontages.ts: u, stock, word, sign).
+  const displays = new Map<number,{ stock: number; word: number; sign: number }>();
   const shops=arrays.shops;
-  if (shops && style<=STYLE.baroque && bay>=1.8) for (let i=0;i+2<shops.length;i+=3) {
+  if (shops && style<=STYLE.baroque && bay>=1.8) for (let i=0;i+3<shops.length;i+=4) {
     const u=shops[i], j=Math.floor(u/bay);
     const neighbour = u/bay-j>.5 ? 1 : -1;
     for (const k of [j,j+neighbour,j-neighbour]) {
       if (k<0 || k>=bays || Math.abs((k+.5)*bay-u)>4 || displays.has(k)) continue;
       const layer=streetModule(w,k,0,bays);
       if (F_DOOR.includes(layer) && !SHOPFRONTS.has(layer)) continue;
-      displays.set(k,{ stock: shops[i+1], word: shops[i+2] }); break;
+      displays.set(k,{ stock: shops[i+1], word: shops[i+2], sign: shops[i+3] }); break;
     }
   }
   // Where in a bay the shaders find lettering u (0–1) of a projecting sign: the inverse of
@@ -668,6 +667,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
   const moduleAt = (j:number,row:number) => !row && displays.has(j)
     ? (pick(seed,j,19)<.5 ? 58 : 66) : streetModule(w,j,row,bays);
   const shapes = new Map<number, Triangle[]>();
+  const balconyKits = new Map<number, ReturnType<typeof balconyFurniture>>();
   const eligible = new Map<number, boolean>();
   const onWall = (x: number, y: number) => {
     for (const tri of triangles) {
@@ -871,9 +871,18 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
         // Two adjacent displays see one room; only its first fascia names it. A mapped
         // shop names its own trade, and the other bay of its room stays plain.
         const mapped = !row ? displays.get(j) : undefined;
-        const sign = shop && (mapped ? mapped.word >= 0
-          : !displays.has(j % 2 ? j - 1 : j + 1) && (j % 2 === 0 || !SHOPFRONTS.has(moduleAt(j-1,0))));
-        const trade = mapped ? mapped.word : Math.floor(pick(seed, group, 9) * 4);
+        const neighbour = shop ? displays.get(j % 2 ? j - 1 : j + 1) : undefined;
+        const sign = shop && (mapped ? mapped.word >= 0 || mapped.sign > 0
+          : !neighbour && (j % 2 === 0 || !SHOPFRONTS.has(moduleAt(j-1,0))));
+        const room = mapped ?? neighbour;
+        // (A shop the map knows is open for business: never the empty unit being done up.)
+        const any = Math.floor(pick(seed, group, 9) * STOCK_SIGNS.length);
+        const stock = room && room.stock >= 0 ? room.stock : room && any === EMPTY_STOCK ? EMPTY_STOCK + 1 : any;
+        const trade = mapped ? mapped.word : STOCK_SIGNS[stock];
+        // What a sign is lettered with (the shaders' signWord and signSlot): the trade's word,
+        // and with the shop's own sign from shopSigns.ts, that sign's slot times SIGN_SLOT_STEP
+        // over it (a trade without a word as SIGN_SLOT_STEP - 1).
+        const lettering = mapped && mapped.sign > 0 ? mapped.sign * SIGN_SLOT_STEP + (trade < 0 ? SIGN_SLOT_STEP - 1 : trade) : trade;
         const furnishing = pick(seed, j, 20 + row);
         const key = layer * 4 + Number(!!row) * 2 + Number(awning);
         let shape = shapes.get(key);
@@ -888,9 +897,24 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           const paint = kind === NAME_STRIP ? NAME_PAINT : kind in UTILITY_PAINT ? UTILITY_PAINT[kind] : kind === S.shopPaint || kind === S.shopSign ? finish?.[0] : kind === S.canvas ? finish?.[1] : undefined;
           const pane = kind === FURNISHED_PANE;
           const surface = pane ? S.glass : (kind === S.shopSign && !sign) || kind === NAME_STRIP || kind in UTILITY_PAINT ? S.shopPaint : kind;
-          const finishValue = pane ? furnishing : surface === S.shopSign ? trade
-            : surface===S.display && mapped && mapped.stock >= 0 ? mapped.stock+1 : undefined;
+          const finishValue = pane ? furnishing : surface === S.shopSign ? lettering
+            : surface === S.display ? (room && room.sign > 0 ? room.sign * SIGN_SLOT_STEP : 0) + stock + 1 : undefined;
           emit([l, m, r].map(([x, y, z, light]) => [dx + x, bottom + y, z, light]), layer === 113 ? 41 : layer, ao, surface, paint, finishValue);
+        }
+        // Furnish the first four upper floors, where someone on the pavement can make
+        // out a pot or towel. Adjacent source triangles share the same household.
+        if (row > 0 && row <= 4 && (isLoggia(layer) || layer === 113)) {
+          const household = row*bays+j;
+          let items = balconyKits.get(household);
+          if (!items) {
+            const space = balconyLayout(layer, bay, h, Math.min(bay, F_STREET_WIDTH[layer]));
+            items = balconyFurniture(space, layer, pick(seed,j+row*41,46), pick(seed,j+row*37,47));
+            balconyKits.set(household,items);
+          }
+          for (const item of items) {
+            emit(item.points.map(([x,y,z]) => [j*bay+x,bottom+y,z]), layer === 113 ? 41 : layer,
+              1, S.shopPaint, item.paint, item.seasonal ? FLOWERS : undefined);
+          }
         }
         // A window box of geraniums on some first-floor sills of older houses, spring to autumn.
         if (row === 1 && style <= STYLE.baroque && !isLoggia(layer) && openings[layer]?.length && layer !== 113 && pick(seed, j + 7, 33) < .22) {
@@ -931,7 +955,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           // As high as the ground storey allows, under the first floor's sills.
           const low = h - .5;
           if (low > 2.5) for (const [poly, kind, ao] of projectingSign(j * bay + .14, low)) {
-            emit(poly.map(([x, y, z, light, u]) => [x, bottom + y, z, light, u]), layer, ao, kind, kind === S.iron ? undefined : finish?.[0], kind === S.shopSign ? trade : undefined);
+            emit(poly.map(([x, y, z, light, u]) => [x, bottom + y, z, light, u]), layer, ao, kind, kind === S.iron ? undefined : finish?.[0], kind === S.shopSign ? lettering : undefined);
           }
         }
         if (openings[layer]?.length) modeled = true;
@@ -952,6 +976,35 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
       return [0, 1, 2].map(j => p[i + j] + a * (p[i + 3 + j] - p[i + j]) + b * (p[i + 6 + j] - p[i + j]));
     }
     return null;
+  }
+  // Reserve the entire approach to every doorway, including the shop's own raised
+  // landing. Look for an uninterrupted strip of wall beside its window. A gap at
+  // foot level can be a mapped passage even when the wall continues overhead.
+  const shopMounts: number[] = [];
+  const stalls = [...displays].filter(([, d]) => d.word === FLOWER_BUCKETS || d.word === PRODUCE_CRATES);
+  if (stalls.length) {
+    const avoid: [number, number][] = [];
+    for (let j = 0; j < bays; j++) {
+      const layer = moduleAt(j, 0), mw = Math.min(bay, F_STREET_WIDTH[layer]);
+      const start = (j + .5) * bay - mw / 2;
+      for (const [left, top, right, bottom] of openings[layer] || []) {
+        if (bottom - top > 512 * .49 && bottom > 512 * .78) avoid.push([start + left * mw / 256 - .15, start + right * mw / 256 + .15]);
+      }
+    }
+    for (const [j, {word}] of stalls) {
+      if (!fits(moduleAt(j, 0), j, 0, 0, ground)) continue;
+      const centre = (j + .5) * bay, side = pick(seed, j, 38) < .5 ? 1 : -1;
+      // Closest to this shop first, then into the adjoining masonry pier.
+      let placed = false;
+      for (let distance = .5; distance <= bay / 2 + .65 && !placed; distance += .10) for (const sign of [side, -side]) {
+        const u = centre + distance * sign, left = u - DISPLAY_HALF_WIDTH, right = u + DISPLAY_HALF_WIDTH;
+        if (left < .08 || right > width - .08 || avoid.some(([lo, hi]) => left < hi && right > lo)) continue;
+        if (pipeU >= left - .08 && pipeU <= right + .08) continue;
+        if (![left, u, right].every(x => onWall(x, .12) && onWall(x, .8))) continue;
+        const at = worldAt(u, .12);
+        if (at) { shopMounts.push(at[0], at[1] - .12, at[2], word); avoid.push([left - .12, right + .12]); placed = true; break; }
+      }
+    }
   }
   // Find room for an 80 × 40 cm enamel plate. Keep the whole tablet clear of
   // door surrounds, sills, the storey cornice and holes in the source wall.
@@ -1000,5 +1053,5 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
     }
     boards.push((x0 + x1) / 2, y0, (z0 + z1) / 2, runs.length / 2, ...runs);
   }
-  return { boards: Float32Array.from(boards), plateMounts: Float32Array.from(mounts), plaqueMounts: Float32Array.from(plaques), doorPlates: Float32Array.from(doors), footShade: Float32Array.from(foot), steps: Float32Array.from(steps), position: new Float32Array(pos), normal: new Float32Array(norm), color: new Float32Array(col), facade: new Float32Array(fac), sky: new Float32Array(shade), detail: new Float32Array(detail) };
+  return { shopMounts: Float32Array.from(shopMounts), boards: Float32Array.from(boards), plateMounts: Float32Array.from(mounts), plaqueMounts: Float32Array.from(plaques), doorPlates: Float32Array.from(doors), footShade: Float32Array.from(foot), steps: Float32Array.from(steps), position: new Float32Array(pos), normal: new Float32Array(norm), color: new Float32Array(col), facade: new Float32Array(fac), sky: new Float32Array(shade), detail: new Float32Array(detail) };
 }

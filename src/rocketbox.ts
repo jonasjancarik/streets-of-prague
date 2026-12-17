@@ -8,11 +8,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { LIFE_SIZE, LAMP_CAST_LAYER } from './figures.ts';
+import { CAST_LAYER, LIFE_SIZE, LAMP_CAST_LAYER, WARDROBE } from './figures.ts';
 import { MOST_AVATARS, STREET_QUALITY, STREET_TIERS } from './streetQuality.ts';
 import { AvatarBatches, AVATAR_BATCHING } from './avatarBatches.ts';
 import { cutAway } from './shading.ts';
 import { fireGear } from './responderGear.ts';
+import { bagMaterial, bagOn, courierBag, type Torso } from './courierBag.ts';
 import { DYES, dyeMaterial, dress, type DyeState } from './avatarDyes.ts';
 import type { Anim, Figures, UniformRole } from './figures.ts';
 import { shape as umbrellaShape, material as umbrellaMaterial, colour as umbrellaColour, chance } from './umbrellas.ts';
@@ -83,17 +84,29 @@ interface Person {
   speed: number;
   seen: boolean;
   self: boolean;
+  headHidden?: boolean;
   mounted: boolean;
   yieldSlot: boolean;
   nozzle?: THREE.Mesh;
+  bag?: THREE.Mesh; // a courier's backpack: yours, or a courier rider's
+  wear?: string; // the colour of the bag their two-wheeler's courier wears
   dye?: THREE.MeshStandardMaterial; // their own body material, in their colourway (avatarDyes.ts)
 }
 
 // Same two donors as assets/cars/build.py. Keep the identity after the
 // doorway handoff and through later changes of renderer detail.
 const DRIVER_KINDS=['male-adult-13','female-adult-05'].map(name=>AVATARS.findIndex(([model])=>model===name));
+// In the cold months nobody is out in shorts, a strappy top, a T-shirt or rolled sleeves: the
+// four who wear them come as someone dressed for the weather (WARDROBE.cold, as the small figures'
+// coats). The player keeps the character they chose, and a rider who gets off stays the
+// person who rode.
+const WINTER: Record<string, string> = { 'male-adult-01': 'male-adult-04', 'female-adult-01': 'female-adult-11', 'female-adult-03': 'female-adult-14',
+  'female-adult-08': 'female-adult-05' };
+const DRESSED = AVATARS.map(([name], i) => name in WINTER ? AVATARS.findIndex(([model]) => model === WINTER[name]) : i);
 function appearance(fig: Figures, anim: Anim, group: number, id: number) {
-  return anim.driverDonor===undefined ? avatarIndex(anim.riderSeed ?? fig.avatarSeed,group,id) : DRIVER_KINDS[anim.driverDonor];
+  if (anim.driverDonor !== undefined) return DRIVER_KINDS[anim.driverDonor];
+  const kind = avatarIndex(anim.riderSeed ?? fig.avatarSeed, group, id);
+  return WARDROBE.cold > .5 && anim.riderSeed === undefined && fig.avatarSeed === undefined ? DRESSED[kind] : kind;
 }
 
 export class LifeSize {
@@ -128,6 +141,10 @@ export class LifeSize {
   private batchFailed = new Map<number, string>();
   private batchWarming = new Map<THREE.Object3D, number>();
   private warming = 0;
+  // The colour of the courier's bag on your back (main.ts, bags.ts), or null; and whether
+  // your avatar wore it in the last frame (otherwise the overhead figure's is drawn).
+  carrying: string | null = null;
+  wearing = false;
   private umbrellas = new THREE.InstancedMesh(gripped(umbrellaShape()), umbrellaMaterial(), MOST);
 
   constructor(scene: THREE.Scene, renderer: unknown, private playerSeed?: number) {
@@ -311,6 +328,8 @@ export class LifeSize {
           o.morphTargetDictionary = undefined;
           o.castShadow = o.receiveShadow = true;
           o.layers.enable(LAMP_CAST_LAYER);
+          // Identify hair, glasses and the face before batching replaces their materials.
+          o.userData.head = /_(head|opacity|glasses)$/.test(o.material.name);
           // (Lit by the street lamps at night, like the rest of the street.)
           for (const m of Array.isArray(o.material) ? o.material : [o.material]) cutAway(m, 'rocketbox');
           o.frustumCulled = false; // (their bounds are of the bind pose)
@@ -492,7 +511,17 @@ export class LifeSize {
       for (const c in p.w) p.w[c] = p.want[c] ?? 0;
     } else if (!fig.self && (d > (anim.driverExit ? STREET_QUALITY.avatarReach : this.reach) + SLACK ||
       (this.live.size > STREET_QUALITY.avatars && !this.kinds[p.kind].role && !anim.driverExit))) return false;
+    // Keep the full shadow. Restore the head on a view change or reuse by a pedestrian.
+    if (!!p.headHidden !== fig.firstPerson) {
+      p.headHidden = fig.firstPerson;
+      p.root.traverse((part) => {
+        if (!part.userData.head) return;
+        if (fig.firstPerson) { part.layers.disable(0); part.layers.enable(CAST_LAYER); }
+        else { part.layers.enable(0); part.layers.disable(CAST_LAYER); }
+      });
+    }
     p.pos.copy(pos);
+    p.wear = anim.bag;
     matrix.decompose(_v, p.turn, _s);
     p.umbrella = umbrella;
     this.pose(p, anim);
@@ -659,11 +688,13 @@ export class LifeSize {
     }
     this.nearestWaiting = undefined;
     let held = 0;
+    this.wearing = false;
     for (const [key, p] of this.live) {
       if (!p.seen || !this.on) {
         p.gaze?.release();
         p.footing?.release();
         p.root.visible = false;
+        if (p.bag) p.bag.visible = false;
         this.live.delete(key);
         this.spare[p.kind].push(p);
         continue;
@@ -756,6 +787,14 @@ export class LifeSize {
         if (c.includes('phone')) phone += p.w[c];
       }
       p.phone.visible = phone > 0.5;
+      // On foot, yours; riding, the courier's whose two-wheeler it is (car.ts draws it without its box).
+      const bag = p.exit ? null : p.mounted ? p.wear : p.self ? this.carrying : null;
+      if (bag) {
+        const mesh = p.bag ??= wornBag(p.root);
+        if (mesh.userData.colour !== bag) { mesh.geometry = bagShape(bag, mesh.userData.torso); mesh.userData.colour = bag; }
+        mesh.visible = true;
+        if (p.self && !p.mounted) this.wearing = true;
+      } else if (p.bag) p.bag.visible = false;
       if (p.nozzle) p.nozzle.visible = (p.w.hose ?? 0) + (p.w.hosewalk ?? 0) > 0.5;
       p.mixer.update(0);
       p.root.position.copy(p.pos);
@@ -764,6 +803,7 @@ export class LifeSize {
       else if (p.root.scale.x!==1) p.root.scale.setScalar(1);
       if (p.self && p.strideYaw) p.root.quaternion.multiply(_q.setFromAxisAngle(UP, p.strideYaw));
       p.root.quaternion.multiply(TURN);
+      if (p.exit) (p.footing ??= new PlayerFooting(p.root)).sit(p.exit.seatMatrix,1-p.exit.standingWeight);
       // (Not in a seat: no looking round or finding the ground with their feet.)
       if (p.self && !p.mounted && !p.exit) {
         const neutral = p.rest.startsWith('idle_neutral') ? p.w[p.rest] : 0;
@@ -799,6 +839,64 @@ const UP = new THREE.Vector3(0, 1, 0);
 // the palm faces +y.
 const PHONE = new THREE.BoxGeometry(0.145, 0.008, 0.07);
 const PHONE_LOOK = new THREE.MeshLambertMaterial({ color: '#15161a' });
+
+// A courier's backpack, strapped to the upper spine (Bip01_Spine2) so it rides with the
+// walk's sway and lean, and fitted to the wearer's own back, chest and shoulders. That
+// bone's axes, in every Rocketbox rig: x up the spine, y forward, z to the left.
+const bagShapes = new Map<string, THREE.BufferGeometry>();
+const bagShape = (colour: string, torso: Torso) => {
+  const key = `${colour}|${torso.back.toFixed(3)}|${torso.top.toFixed(3)}`;
+  let g = bagShapes.get(key);
+  if (!g) bagShapes.set(key, g = courierBag(colour, torso));
+  return g;
+};
+const BAG_AXES = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+  new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1)));
+// A typical adult's, when the rig won't say.
+const TORSO: Torso = { back: -0.13, top: 0.12 };
+// The wearer's back and shoulders, from the rest pose of the skin that follows the spine
+// and collar bones: the back within 9 cm of the middle, from 14 cm below that bone to 4
+// above (below the collar); the top of the shoulders where the straps run, 6 to 11 cm out.
+function torsoOf(root: THREE.Object3D): Torso {
+  let back = Infinity, top = -Infinity;
+  root.traverse((o) => {
+    if (!(o instanceof THREE.SkinnedMesh)) return;
+    const bones = o.skeleton.bones, at = bones.findIndex((b) => b.name === 'Bip01_Spine2');
+    const index = o.geometry.getAttribute('skinIndex'), weight = o.geometry.getAttribute('skinWeight');
+    if (at < 0 || !index || !weight) return;
+    // (The bone's inverse is scaled to the rig's centimetres: the skin is put in its units.)
+    const inverse = o.skeleton.boneInverses[at], unit = 1 / _v.setFromMatrixColumn(inverse, 0).length();
+    for (let i = 0; i < index.count; i++) {
+      let most = 0, bone = 0;
+      for (let k = 0; k < 4; k++) if (weight.getComponent(i, k) > most) { most = weight.getComponent(i, k); bone = index.getComponent(i, k); }
+      if (!/^Bip01_(Spine|L_Clavicle|R_Clavicle)/.test(bones[bone].name)) continue;
+      o.getVertexPosition(i, _v).multiplyScalar(unit).applyMatrix4(inverse).multiplyScalar(0.01);
+      const side = Math.abs(_v.z);
+      if (side < 0.09 && _v.x > -0.14 && _v.x < 0.04) back = Math.min(back, _v.y);
+      if (side > 0.06 && side < 0.11) top = Math.max(top, _v.x);
+    }
+  });
+  // (Anything far off a person's shape means the rig wasn't read right.)
+  const fits = back > -0.25 && back < -0.06 && top > 0.04 && top < 0.25;
+  return fits ? { back, top } : TORSO;
+}
+function wornBag(root: THREE.Object3D) {
+  const spine = root.getObjectByName('Bip01_Spine2');
+  const torso = spine ? torsoOf(root) : TORSO;
+  const mesh = new THREE.Mesh(bagShape('#d70f64', torso), bagMaterial);
+  mesh.castShadow = true;
+  mesh.visible = false;
+  mesh.userData.torso = torso;
+  if (!spine) { root.add(mesh); return mesh; }
+  // (The skeleton is in centimetres under Bip01: the bag is sized back up to metres.)
+  root.updateMatrixWorld(true);
+  const cm = 1 / spine.getWorldScale(_s).x, at = bagOn(torso);
+  mesh.scale.setScalar(cm);
+  mesh.quaternion.copy(BAG_AXES);
+  mesh.position.set(at.up, at.forward, 0).multiplyScalar(cm);
+  spine.add(mesh);
+  return mesh;
+}
 
 // The crowd's umbrella moved so that the hand holds it 7 cm up the stick.
 function gripped(g: THREE.BufferGeometry) {

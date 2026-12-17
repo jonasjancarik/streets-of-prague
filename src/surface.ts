@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bridgeStoneMap } from './bridgeStone.ts';
+import { concreteMap, sandstoneMap } from './wallTextures.ts';
 import { LAID_PATTERNS } from './laying.ts';
 import { RIVER_MIRROR, RIVER_MODEL_LAYER } from './mirror.ts';
 import { tunnelFinish, isTunnelFinish } from './tunnelFinish.ts';
@@ -14,16 +14,20 @@ export interface GroundLayer {
   order: number;
   // `hold`: thin paint that keeps a width in pixels from high up (see held in shading.ts).
   // `lay`: which way setts, mosaic, slabs and concrete are laid there (laying.ts).
-  geometry: { position: Float32Array; normal: Float32Array; index: Uint32Array; uv?: Float32Array; alpha?: Float32Array; hold?: Float32Array; trackCoord?: Float32Array; lay?: Float32Array };
+  // `kerbAt`: on a kerb stone, metres from its street edge: back across the top, or down
+  // the face as a negative (kerbStones in ground.ts).
+  geometry: { position: Float32Array; normal: Float32Array; index: Uint32Array; uv?: Float32Array; alpha?: Float32Array; hold?: Float32Array; trackCoord?: Float32Array; lay?: Float32Array; kerbAt?: Float32Array };
   color?: string;
   pattern?: string;
   blend?: number | null;
   shade?: number;
+  stair?: boolean;
   slab?: boolean;
   parapetStart?: number; // first vertex of the plain parapet's outside, inside and cap quads
   charlesStone?: boolean;
   charlesSetts?: number; // indices on the historic pedestrian deck, before other structures at this level
   deck?: boolean;
+  exact?: boolean; // on a deck, already cut to the deck's outline: drawn without its level's mask
   outsideTunnel?: number; // visible indices when seen from inside a road tunnel
   topOnly?: boolean;
   tunnel?: boolean;
@@ -33,6 +37,7 @@ export interface GroundLayer {
   raster?: RoadRaster;
   wall?: boolean; // the walls at the ground's steps: upright, drawn from their lower side only
   oneSided?: boolean; // each triangle shows from its front only (the kerbs' faces, ground.ts)
+  depthOnly?: boolean; // only into the depth, with the ground's (ground.ts's deck ends)
   aboveOnly?: boolean; // drawn only in the views from above (an underpass's opening, ground.ts)
 }
 
@@ -52,13 +57,31 @@ interface SurfaceOptions {
 // triangulated differently, and must stay in front. The hole round you in a tunnel is
 // cut in it too.
 export const GROUND_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), 'ground-depth');
+// A deck end's curtain (ground.ts's deckSlab), seen from outside only.
+const ONE_SIDED_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }), 'ground-depth');
 const TUNNEL_TOP_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }), 'ground-depth');
+// Moving a tunnel opening back shrinks it in perspective, leaving a rim
+// of sky. Offset its depth only, preserving the silhouette of the face.
+const TUNNEL_WALL_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide,
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 }), 'ground-depth');
+// The walls' backs, in depth alone (see below). From inside a tunnel they and the ground's
+// depth are the earth round you, and drawn in depth alone they let the sky through where
+// you look past a mouth's edge at the back of a wall or under the ground beside it
+// (Žižkovský tunel's mouths): there both are drawn in the tunnel's dark.
+const WALL_BACK = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.BackSide });
+const EARTH = new THREE.Color('#1e1f21');
+const earthMaterials = [GROUND_DEPTH, TUNNEL_TOP_DEPTH, TUNNEL_WALL_DEPTH, WALL_BACK];
+for (const m of earthMaterials) m.color.copy(EARTH);
+function earthView(inside: boolean) {
+  for (const m of earthMaterials) m.colorWrite = inside;
+}
 export function groundDepthView(visible: boolean) {
-  GROUND_DEPTH.visible = TUNNEL_TOP_DEPTH.visible = visible;
+  GROUND_DEPTH.visible = TUNNEL_TOP_DEPTH.visible = TUNNEL_WALL_DEPTH.visible = visible;
 }
 groundDepthView(false);
 const tunnelRanges = new Map<THREE.BufferGeometry, number>();
 const coarseDepth = new Set<THREE.Mesh>();
+const streetDepth = new Set<THREE.Mesh>();
 let insideTunnel = false, fromStreet = false;
 export function tunnelDepthMesh(mesh: THREE.Mesh) {
   coarseDepth.add(mesh);
@@ -71,13 +94,32 @@ export function tunnelDepthMesh(mesh: THREE.Mesh) {
 // view from above and has no steps: it lay as a slope across an underpass's mouth,
 // and the tunnel behind the opening in the wall there was a hole to the sky.
 export function tunnelEarthView(inside: boolean, street = inside) {
+  if (street !== fromStreet || inside !== insideTunnel)
+    for (const m of streetDepth) m.visible = street && !inside;
   if (street !== fromStreet) {
     fromStreet = street;
     for (const m of coarseDepth) m.visible = !street;
+    for (const m of tubeEnds) m.visible = !street;
   }
   if (inside === insideTunnel) return;
   insideTunnel = inside;
+  earthView(inside);
+  for (const m of tubes) m.visible = !inside;
+  for (const m of fronts) frontSide(m);
   for (const [g, outside] of tunnelRanges) g.setDrawRange(0, inside ? outside : Infinity);
+}
+// A landmark's tube into a tunnel's mouth (Žižkovský tunel's portal, customLandmark.ts)
+// and its black end. From inside the tunnel the tube is left out: the tunnel's own lining
+// is there, and the tube's walls stood in it, ending in a black wall you walked through.
+// From street level only its end is: the lining carries on past it, lit. From above,
+// where the lining isn't drawn, the end keeps the hill behind it out of the opening.
+// From inside, the portal's front shows its back too: the headwall round the arch, so the
+// mouth is the arch's shape and not the wall and sky behind the model.
+const tubes = new Set<THREE.Object3D>(), tubeEnds = new Set<THREE.Object3D>(), fronts = new Set<THREE.Mesh>();
+const frontSide = (m: THREE.Mesh) => { (m.material as THREE.Material).side = insideTunnel ? THREE.DoubleSide : THREE.FrontSide; };
+export function landmarkTube(tube: THREE.Object3D, end: THREE.Object3D, front: THREE.Mesh) {
+  tubes.add(tube); tubeEnds.add(end); fronts.add(front);
+  tube.visible = !insideTunnel; end.visible = !fromStreet; frontSide(front);
 }
 function tunnelRange(g: THREE.BufferGeometry, count: number | undefined) {
   if (count === undefined) return;
@@ -137,18 +179,27 @@ export class Surfaces {
   constructor(layers: GroundLayer[], { time = { value: 0 }, relief = null, masks = new Map(), photo = null }: SurfaceOptions = {}) {
     this.group = new THREE.Group();
     this.masks = [...masks.values()].map((m) => m.texture);
-    const groundDepth = [...masks.keys()].some(level => level < 0) ? TUNNEL_TOP_DEPTH : GROUND_DEPTH;
+    const hasTunnel = [...masks.keys()].some(level => level < 0);
+    const groundDepth = hasTunnel ? TUNNEL_TOP_DEPTH : GROUND_DEPTH;
     for (const l of layers) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(l.geometry.position, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(l.geometry.normal, 3));
       if (l.geometry.uv) g.setAttribute('uv', new THREE.BufferAttribute(l.geometry.uv, 2));
       if (l.geometry.trackCoord) g.setAttribute('trackCoord', new THREE.BufferAttribute(l.geometry.trackCoord, 1));
+      if (l.geometry.kerbAt) g.setAttribute('kerbAt', new THREE.BufferAttribute(l.geometry.kerbAt, 1));
       if (l.geometry.alpha) g.setAttribute('alpha', new THREE.BufferAttribute(l.geometry.alpha, 1));
       // (Laid the map's way where nothing said otherwise: the shader reads it either way.)
-      if (l.geometry.lay || l.charlesSetts || LAID_PATTERNS.has(l.pattern ?? '')) g.setAttribute('lay', new THREE.BufferAttribute(l.geometry.lay ?? new Float32Array(l.geometry.position.length / 3), 1));
+      if (l.geometry.lay || l.charlesSetts || (!l.wall && LAID_PATTERNS.has(l.pattern ?? ''))) g.setAttribute('lay', new THREE.BufferAttribute(l.geometry.lay ?? new Float32Array(l.geometry.position.length / 3), 1));
       g.setIndex(new THREE.BufferAttribute(l.geometry.index, 1));
       tunnelRange(g, l.outsideTunnel);
+      if (l.depthOnly) {
+        const depth = new THREE.Mesh(g, ONE_SIDED_DEPTH);
+        depth.renderOrder = -3001;
+        depth.name = 'deck-end-depth';
+        this.group.add(depth);
+        continue;
+      }
       const raster = l.raster ? this.coverageTexture(l.raster) : null;
       const mat = surfaceMaterial(l, time, relief, l.level === undefined ? null : masks.get(l.level) ?? null, l.base ? photo : null, raster);
       const m = new THREE.Mesh(g, mat);
@@ -183,25 +234,51 @@ export class Surfaces {
         depth.position.y = -GROUND_DEPTH_DROP;
         depth.renderOrder = -3001;
         this.group.add(depth);
+        // After paving, paint and solid objects (0), but before grass and trees
+        // (1). Earlier would clip feet and recessed manhole covers. Inside a
+        // tunnel groundDepth writes earth colour, so never replay it there.
+        const cover = new THREE.Mesh(g, groundDepth);
+        cover.position.y = -0.015;
+        cover.renderOrder = 0.5;
+        cover.visible = fromStreet && !insideTunnel;
+        streetDepth.add(cover);
+        g.addEventListener('dispose', () => streetDepth.delete(cover));
+        this.group.add(cover);
       }
       if (l.wall) {
-        const back = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.BackSide }));
+        const back = new THREE.Mesh(g, WALL_BACK);
         back.renderOrder = -3000;
         this.group.add(back);
         // From street level a wall's face hides what stands behind it too: trees on the
         // terrace above and the city beyond were drawn over it. Its depth goes in with
         // the plain ground's, a little behind the face so the face stays in front.
-        const p = l.geometry.position, nrm = l.geometry.normal, behind = new Float32Array(p.length);
-        for (let i = 0; i < p.length; i++) behind[i] = p[i] - nrm[i] * WALL_DEPTH_BACK;
-        const dg = new THREE.BufferGeometry();
-        dg.setAttribute('position', new THREE.BufferAttribute(behind, 3));
-        dg.setIndex(g.index);
-        tunnelRange(dg, l.outsideTunnel);
-        const depth = new THREE.Mesh(dg, GROUND_DEPTH);
+        let dg = g;
+        if (!hasTunnel) {
+          const p = l.geometry.position, nrm = l.geometry.normal, behind = new Float32Array(p.length);
+          for (let i = 0; i < p.length; i++) behind[i] = p[i] - nrm[i] * WALL_DEPTH_BACK;
+          // The ground's depth is lower than its colour. Continue each
+          // wall down to it too, or scenery shows through the kerb.
+          // stepWalls emits two bottom vertices first per quad.
+          for (let i = 0; i < p.length; i += 12) {
+            behind[i + 1] -= GROUND_DEPTH_DROP + WALL_DEPTH_BACK;
+            behind[i + 4] -= GROUND_DEPTH_DROP + WALL_DEPTH_BACK;
+          }
+          dg = new THREE.BufferGeometry();
+          dg.setAttribute('position', new THREE.BufferAttribute(behind, 3));
+          dg.setIndex(g.index);
+        }
+        const depth = new THREE.Mesh(dg, hasTunnel ? TUNNEL_WALL_DEPTH : GROUND_DEPTH);
         depth.renderOrder = -3001;
         this.group.add(depth);
       }
-      if (!l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
+      // A tread and the riser behind it share a rank. The stencil would keep
+      // whichever triangle came first. Let depth pick the nearest stone instead.
+      if (l.stair) {
+        mat.depthWrite = true;
+        // After the close ground depth pass (.5), before vegetation (1).
+        // The earlier depth pass leaves 30 cm of buried stone visible.
+        m.renderOrder = l.pattern === 'stairStone' ? .6 : .7;
+      } else if (!l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
       if (l.shade === undefined && !l.tunnel) m.receiveShadow = true;
       if (l.slab) m.castShadow = true;
       this.group.add(m);
@@ -229,7 +306,7 @@ export class Surfaces {
       // materials. Freeing the vertex buffers alone leaves the mesh reachable.
       o.dispose();
       o.geometry.dispose();
-      if (o.material !== GROUND_DEPTH && o.material !== TUNNEL_TOP_DEPTH && !isTunnelFinish(o.material)) disposeTileMaterial(o.material);
+      if (!earthMaterials.includes(o.material) && !isTunnelFinish(o.material)) disposeTileMaterial(o.material);
     });
     this.group.clear();
     for (const m of this.masks) m.dispose();
@@ -267,7 +344,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   // (except round the player, see CUTAWAY), and it casts a shadow.
   if (l.slab) {
     const base = new THREE.MeshLambertMaterial({ color: streetStone ? '#ffffff' : l.color, side: THREE.DoubleSide });
-    if (streetStone) base.map = bridgeStoneMap();
+    if (streetStone) base.map = sandstoneMap();
     return patterned(base, PATTERN[l.pattern ?? 'flat'], time, null, { mask: null });
   }
   // What's on a deck is drawn over its slab, only where there is a deck, and hidden
@@ -282,7 +359,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   }
   if (l.deck) {
     if (!mask) throw new Error('Deck surface requires a mask');
-    const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: l.topOnly ? THREE.FrontSide : THREE.DoubleSide, depthWrite: false }), PATTERN[l.pattern ?? 'flat'], time, null, { mask: mask.texture, box: mask.box });
+    const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: l.topOnly ? THREE.FrontSide : THREE.DoubleSide, depthWrite: false }), PATTERN[l.pattern ?? 'flat'], time, null, { mask: l.exact ? null : mask.texture, box: mask.box });
     Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
     return mat;
   }
@@ -297,8 +374,12 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
       fragmentShader: 'uniform float opacity; uniform vec4 uDig; varying float vA; varying vec2 vXZ; void main() { if (distance(vXZ, uDig.xy) < uDig.z) discard; gl_FragColor = vec4(0.08, 0.07, 0.06, vA * vA * opacity); }',
     });
   }
-  const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: THREE.DoubleSide, depthWrite: false, depthTest: false }), PATTERN[l.pattern ?? 'flat'], time, relief, null, true, photo, false, true,
-    raster && l.raster ? { texture: raster, box: l.raster.box } : null);
+  // A ground relief texel covers the whole height of a vertical face,
+  // producing dark columns. Use the face normal and its own UVs instead.
+  const map = l.wall ? (l.pattern === 'slabs' ? sandstoneMap() : concreteMap()) : null;
+  const base = new THREE.MeshLambertMaterial({ color: map ? '#ffffff' : l.color, map, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
+  const mat = patterned(base, map ? PATTERN.flat : PATTERN[l.pattern ?? 'flat'], time, l.wall ? null : relief, null, true, photo, false, true,
+    raster && l.raster ? { texture: raster, box: l.raster.box } : null, !!l.wall);
   if (l.blend !== null && l.blend !== undefined) { mat.blending = THREE.CustomBlending; mat.opacity = l.blend; }
   // Seen from behind, a wall would be drawn over the ground above it.
   if (l.wall || l.oneSided) mat.side = THREE.FrontSide;
@@ -311,13 +392,17 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
 export function groundSamples(time: { value: number }) {
   const plane = (pattern?: string) => {
     const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1]);
-    return { position, ...(['groovedRail', 'graniteKerb', 'stairStone'].includes(pattern ?? '') ? { trackCoord: new Float32Array(3) } : {}),
-      normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), alpha: new Float32Array(3), ...(LAID_PATTERNS.has(pattern ?? '') ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
+    return { position, ...(['groovedRail', 'graniteKerb', 'stairStone', 'pathBorder'].includes(pattern ?? '') ? { trackCoord: new Float32Array(3) } : {}),
+      ...(pattern === 'graniteKerb' || pattern === 'pathBorder' ? { kerbAt: new Float32Array(3) } : {}),
+      normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), alpha: new Float32Array(3), ...(LAID_PATTERNS.has(pattern ?? '') || pattern === 'paint' ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
   };
   const texture = new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(1)]), 1, 1, THREE.RedFormat, THREE.HalfFloatType);
   const relief = { texture, box: [0, 0, 1, 1] };
   const layers: GroundLayer[] = Object.keys(PATTERN).map((pattern, order) => ({ order, geometry: plane(pattern), color: '#ffffff', pattern, blend: null }));
   layers.push({ order: layers.length, geometry: plane(), shade: 0.5 });
+  // The walls at the steps (ground.ts, stepWalls).
+  const wallPlane = () => ({ ...plane(), uv: new Float32Array(6) });
+  for (const pattern of ['slabs', 'concrete']) layers.push({ order: layers.length, geometry: wallPlane(), color: '#ffffff', pattern, blend: null, wall: true });
   if (roadRasterEnabled()) {
     const raster: RoadRaster = { box: [0, 1, 1, 0], w: 1, h: 1, cells: new Uint8Array([255]) };
     layers.push({ order: layers.length, geometry: plane(), color: '#ffffff', pattern: 'asphalt', raster });
@@ -329,7 +414,7 @@ export function groundSamples(time: { value: number }) {
   ];
   const mask = { texture: new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType), box: [0, 1, 1, 0] };
   mask.texture.needsUpdate = true;
-  const flat = new Surfaces(layers, {}), shaded = new Surfaces(layers.map((l) => ({ ...l, geometry: plane() })), { relief });
+  const flat = new Surfaces(layers, {}), shaded = new Surfaces(layers.filter(l => !l.wall).map(l => ({ ...l, geometry: plane(l.pattern) })), { relief });
   const decked = new Surfaces(decks, { masks: new Map([[1, mask]]) });
   const group = new THREE.Group();
   group.add(flat.group, shaded.group, decked.group);

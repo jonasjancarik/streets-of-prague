@@ -1,7 +1,7 @@
 // Individual curled leaves under nearby broadleaf trees. One retained mesh, filled
 // in short slices when the eye moves or tiles change; the overhead litter stays as it is.
 import * as THREE from 'three';
-import { SEASON } from './shading.ts';
+import { FALLEN_LEAVES } from './groundSeason.ts';
 import { STEM, type TreeInstances } from './map/vegetation.ts';
 import { STREET_DETAIL } from './streetHedges.ts';
 import { rng } from './map/geo.ts';
@@ -14,12 +14,13 @@ const MAPLE = [[0,.62],[.12,.27],[.44,.4],[.3,.12],[.55,.02],[.3,-.15],[.31,-.38
 const RIM = HEART.length;
 export const LITTER_VERTICES = RIM+1;
 export interface LitterGround {
+  grass?(x: number, y: number): boolean;
   open(x: number, y: number): boolean;
   height(x: number, y: number): number;
 }
 let material: (() => THREE.Material) | null = null;
 export const setLitterMaterial = (make: () => THREE.Material) => { material = make; };
-type Tree = { x: number; y: number; radius: number; seed: number; distance: number };
+export type NearbyTree = { x: number; y: number; radius: number; seed: number; distance: number };
 const colours = ['#a47a32', '#b89538', '#86532d', '#b1632c', '#70583b'].map(c => new THREE.Color(c));
 
 export class StreetLitter {
@@ -39,7 +40,7 @@ export class StreetLitter {
   remove(key: string) { if (this.sources.delete(key)) this.revision++; }
 
   street(on: boolean, x = 0, y = 0, ground?: LitterGround, revision = 0) {
-    on &&= this.enabled && STREET_DETAIL.value && !!material && !!ground && SEASON.value.x > .4;
+    on &&= this.enabled && STREET_DETAIL.value && !!material && !!ground && FALLEN_LEAVES.value > 0;
     this.group.visible = on;
     if (!on || !ground) { if (this.pending) this.built = -1; this.pending = null; return; }
     if (this.built !== this.revision || this.groundRevision !== revision || Math.hypot(x-this.x, y-this.y) > 4) {
@@ -87,8 +88,10 @@ export class StreetLitter {
     } while (performance.now() < until);
   }
 
-  private nearby(x: number, y: number) {
-    const trees: Tree[] = [];
+  get sourceRevision() { return this.revision; }
+
+  nearby(x: number, y: number) {
+    const trees: NearbyTree[] = [];
     for (const data of this.sources.values()) {
       const n = data.count-data.shrubs-data.conifers;
       for (let i = 0; i < n; i++) {
@@ -105,7 +108,7 @@ export class StreetLitter {
     return trees.sort((a,b) => a.distance-b.distance || a.seed-b.seed);
   }
 
-  private *build(trees: Tree[], ground: LitterGround, eyeX: number, eyeY: number): Generator<void, THREE.BufferGeometry> {
+  private *build(trees: NearbyTree[], ground: LitterGround, eyeX: number, eyeY: number): Generator<void, THREE.BufferGeometry> {
     const pos: number[] = [], corner: number[] = [], normal: number[] = [], uv: number[] = [], colour: number[] = [], leaf: number[] = [], index: number[] = [];
     const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
     let count = 0, attempts = 0;

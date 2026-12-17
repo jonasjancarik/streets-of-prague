@@ -1,9 +1,11 @@
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
 import { StartPreparation, StartupTiming } from './startup.ts';
+import { HOSPITALS, STATION, PRISON } from './recovery.ts';
 import { DriverExit } from './driverExit.ts';
 import { ROOFTOP } from './roofSurface.ts';
 import { headingUpOn } from './headingup.ts';
+import { policeDebugOn, policeCollision } from './policeDebug.ts';
 import { FollowCamera } from './followCamera.ts';
 import { CrashCam, crashSlowMoOn } from './crashCam.ts';
 import { DATA_FORMAT, dataUrl, mapData } from './data.ts';
@@ -41,6 +43,7 @@ import { LifeSize } from './lifesize.ts';
 import { BuildingDepth } from './buildingDepth.ts';
 import { CompileQueue, type ModelCompiler } from './modelWarmup.ts';
 import { Traffic, trafficWanted, roadLoad, type TrafficAgent } from './traffic.ts';
+import { MarketCustomers } from './marketCustomers.ts';
 import { StopWaiting, busStanding, tramStanding, funicularStops, funicularStanding, type WaitStop } from './stopWaiting.ts';
 import { Tours } from './tours.ts';
 import { roadHint } from './roadLevels.ts';
@@ -85,6 +88,7 @@ import { TramStops } from './tramstops.ts';
 import { Districts } from './districts.ts';
 import { kindAt, loadStrips, setCentre } from './reflections.ts';
 import { TileWorld } from './tiles.ts';
+import { tramHalts } from './tramStopPaint.ts';
 import { facadeFinishes, loadFacadeFinishes } from './facadeFinishes.ts';
 import { loadFacadeAtlas } from './facades.ts';
 import { groundSamples, groundDepthView, tunnelEarthView, retainTilePrograms } from './surface.ts';
@@ -100,6 +104,7 @@ import type { LitterGround } from './streetLitter.ts';
 import { setupDev, watchTransitWhileWaiting } from './dev.ts';
 import { setupSettings } from './settings.ts';
 import { setScreenshot } from './feedback.ts';
+import { graphicsLost, usingWebGPU } from './devicereport.ts';
 import { readSave, writeSave, clearSave, listSaves, newSlot, unreadable, describe } from './save.ts';
 import type { Slot, SaveData } from './save.ts';
 import { dressLoading, Dialog } from './portraits.ts';
@@ -137,7 +142,7 @@ import { Boats } from './boats.ts';
 import { isMapIndex } from './contracts.ts';
 import type { MapIndex } from './contracts.ts';
 import type { RawTramLine, TramBody } from './trams.ts';
-import type { MetroLine } from './metro.ts';
+import type { MetroLine, MetroTransfer } from './metro.ts';
 import { BikeShare } from './bikeshare.ts';
 import { rentalCost } from './pricing.ts';
 import { Wallet, PidRide, TICKET, TICKETS, validity, FINE, CHECK_STOP, CHECK_METRO, kc } from './money.ts';
@@ -170,9 +175,11 @@ import { Minimap, minimapOn } from './minimap.ts';
 import { PLACES as NAMED_PLACES } from './taxi.ts';
 import * as telemetry from './telemetry.ts';
 import { Birds, BIRDS } from './birds.ts';
+import { FarmersMarkets } from './farmersMarkets.ts';
 import { Terraces } from './terraces.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { Hitches } from './hitches.ts';
+import { frameBegan, frameEnded, frameGpu, level as frameLevel } from './framelog.ts';
 import { benchPause } from './benchpause.ts';
 import type { Testkit } from './testkit.ts';
 
@@ -240,6 +247,8 @@ const CROWD = 1; // people a metre of footpath that draws people fully (Footfall
 const PARKED_TWO = 10; // bikes and motorbikes parked around you
 const SHOVE = 1.2; // m/s a tram pushes a car aside, off its track
 const LIFE_RADIUS = 330; // traffic and people are kept within this distance of the player
+const WALK_CAMERA_HEIGHT = 90, CAR_CAMERA_HEIGHT = 94; // top-down heights at default zoom, in metres
+const CAR_CAMERA_SPEED_LIFT = 1.65, CAR_CAMERA_MAX_LIFT = 42;
 
 const startup = new StartupTiming((fields) => telemetry.startup(fields));
 (window as { __startupLog?: unknown }).__startupLog = startup.log;
@@ -345,6 +354,11 @@ async function main() {
   const metroData: Promise<{ lines: MetroLine[] }> = fetch(dataUrl(AREA, 'metro.json'))
     .then(async (r) => r.ok ? parseMetroLines(await r.json()) : { lines: [] })
     .catch(() => ({ lines: [] }));
+  // The trains on the inner ring (pipeline/build_trains.py), ridden from the same
+  // screen as the metro; without the file there are none.
+  const trainData: Promise<{ lines: MetroLine[]; transfers: MetroTransfer[] }> = fetch(dataUrl(AREA, 'trains.json'))
+    .then(async (r) => r.ok ? parseTrainLines(await r.json()) : { lines: [], transfers: [] })
+    .catch(() => ({ lines: [], transfers: [] }));
   // The river's fairway and PID's ferries (pipeline/build_river.py); without them the
   // cruise boats wander and there are no ferries.
   const riverData = fetch(dataUrl(AREA, 'river.json'))
@@ -370,8 +384,12 @@ async function main() {
   $('app').appendChild(renderer.domElement);
   // The graphics card giving up mid-game, for the statistics (src/telemetry.ts).
   const gpuBackend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean; device?: { lost?: Promise<{ reason?: string; message?: string }> } } }).backend;
-  void gpuBackend?.device?.lost?.then((info) => telemetry.error('graphics lost', info.message || info.reason || 'WebGPU device lost'));
-  renderer.domElement.addEventListener('webglcontextlost', () => telemetry.error('graphics lost', 'WebGL context lost'));
+  usingWebGPU(gpuBackend?.isWebGPUBackend === true);
+  void gpuBackend?.device?.lost?.then((info) => {
+    telemetry.error('graphics lost', info.message || info.reason || 'WebGPU device lost');
+    graphicsLost(`WebGPU device lost${info.reason ? ` (${info.reason})` : ''}${info.message ? `: ${info.message}` : ''}`);
+  });
+  renderer.domElement.addEventListener('webglcontextlost', () => { telemetry.error('graphics lost', 'WebGL context lost'); graphicsLost('WebGL context lost'); });
 
   const scene = new THREE.Scene();
   // First person: life-size people near you (lifesize.ts, rocketbox.ts), loaded the first time it's on.
@@ -496,6 +514,7 @@ async function main() {
   scene.add(streetHedges.group);
   scene.add(streetGrass.group);
   const world = new TileWorld({ area: AREA, index, scene, drive, walk, time, night: params.has('night') || clock.night, osmBuildings: params.has('osm'), ortho: params.has('ortho'), countryside: anywhere || params.get('countryside') === 'live' ? 'live' : params.has('countryside') });
+  world.tramHalts = lines.then((d) => tramHalts(d.lines));
   // Leaving out what the buildings hide in the street views (docs/occlusion-culling.md);
   // ?cull=0 draws everything.
   const culler = params.get('cull') !== '0' ? new Culler(scene, world) : null;
@@ -509,10 +528,12 @@ async function main() {
   // Where the street view's blades of grass stand (streetGrass.ts): on what sounds like
   // grass underfoot, in the open, and not inside a hedge.
   const grassGround: GrassGround = {
-    grass: (x, y) => world.footSurface(x, y) === 'grass' && world.tileAt(x, y)?.grid.at(x, y) !== 255 && !fences.blocks(x, y, 0.1, 0),
+    grass: (x, y) => world.footSurface(x, y) === 'grass' && !world.lowestBridge(x, y) && world.tileAt(x, y)?.grid.at(x, y) !== 255 && !fences.blocks(x, y, 0.1, 0),
     height: (x, y) => world.heightAt(x, y),
   };
   const litterGround: LitterGround = {
+    // Root collars include occupied trunk cells, unlike scattered blades.
+    grass: (x, y) => world.footSurface(x, y) === 'grass' && !world.lowestBridge(x, y) && !world.waterAt(x, y),
     open: (x, y) => { const tile = world.tileAt(x, y); return !!tile && tile.grid.at(x, y) !== 255 && !world.waterAt(x, y); },
     height: grassGround.height,
   };
@@ -523,22 +544,42 @@ async function main() {
   // Height of the ground at a point; with `who` (a car, a person), of whatever they're
   // on there: the ground, or a bridge deck (see TileWorld.track).
   const ground = (x: number, y: number, who?: Tracked | null) => (who ? world.groundFor(who, x, y) : world.heightAt(x, y));
+  // A tram's: one that comes into view takes the level the map gives its track there, so
+  // a tram already on a high deck isn't put on the street under it; then as anyone else.
+  // Coming into view again further on (each third of a tram keeps its own tracker, and
+  // it isn't moved while the tram is out of sight) or before its track's tile had come,
+  // it looks again: the trackers of Palackého most's trams had them on the quay 10 m
+  // under the deck, the front third on the deck and the rear two below.
+  const tramGround = (x: number, y: number, who: Tracked & { onRails?: boolean }) => {
+    const jumped = who._tx !== undefined && who._ty !== undefined && Math.abs(who.x - who._tx) + Math.abs(who.y - who._ty) > 12;
+    if (who.level === undefined || jumped || !who.onRails) {
+      const level = world.railLevelAt(who.x, who.y);
+      who.onRails = level !== undefined;
+      if (level !== undefined) who.hint = level;
+    }
+    return world.groundFor(who, x, y);
+  };
   const mistGround = (x: number, z: number) => world.terrainAt(x, -z);
   const rainSurface = (x: number, z: number) => Math.max(world.rooftopAt(x, -z), world.below(x, -z, Infinity).h);
   const mistWater = (x: number, z: number) => world.waterAt(x, -z) ? world.terrainAt(x, -z, true) : null;
   let crowd: Crowd | null = null;
   // The deck of a bridge at a point, or within a few metres of it (a lamp on the parapet is just off it).
+  // Not a railway's: a street lamp by a railway bridge lights the street under it (at 50.10566,
+  // 14.48000 the lamps along the street stood up on the tracks' decks).
   const deckAt = (x: number, y: number, within: number) => {
     for (let r = 0; r <= within; r += 2) {
       for (let a = 0; a < (r ? 8 : 1); a++) {
-        const b = world.lowestBridge(x + Math.cos(a * Math.PI / 4) * r, y + Math.sin(a * Math.PI / 4) * r);
-        if (b) return b.h;
+        const px = x + Math.cos(a * Math.PI / 4) * r, py = y + Math.sin(a * Math.PI / 4) * r;
+        const b = world.lowestBridge(px, py);
+        if (b && !world.railDeckAt(px, py, b.level)) return b.h;
       }
     }
     return null;
   };
   const lamps = new Lamps(scene, renderer, AREA, (x, y) => world.terrainAt(x, y), deckAt);
+  lamps.support = (x, y, level) => world.levelAt(x, y, level, false);
   lamps.place = (x, y, flood) => bridgeLamp(world.charles, x, y, flood);
+  lamps.wallMount = (x, y) => world.wallMount(x, y);
   world.onBridgeRails = (key, rails) => lamps.alignBridgeRails(key, rails);
   const signals = new Signals(scene, AREA, () => clock.t, (x, y, bridge) => (bridge ? world.heightAt(x, y) : world.terrainAt(x, y)), (x, y) => world.onRoad(x, y));
   const streaks = new Streaks(scene);
@@ -582,6 +623,10 @@ async function main() {
   const [sx, sy] = inside(slon, slat) || world.hasAt(there[0], there[1]) ? there : [0, 0];
   // (Nobody parks at a bus stop: known before the first tiles park their cars.)
   world.noParking = busStopZones((await busLines).lines);
+  // (Nor on the pavement where a café puts its tables out.)
+  const terraces = new Terraces(scene, AREA);
+  await terraces.loaded;
+  world.terrace = (x, y) => terraces.near(x, y);
   loadStage('streets');
   status('Building the streets…');
   // (The view at the start is about 85 m across; what's beyond is loaded but not yet drawn.)
@@ -630,18 +675,21 @@ async function main() {
   const tramStops = new TramStops(trams, scene, {
     loaded: (x, y) => world.loaded.has(world.keyAt(x, y)), onRoad: (x, y) => !!crowd?.road?.(x, y), solid: (x, y) => grid.at(x, y) === 255,
   });
-  // Down into the metro and up again at the station you picked (the police lose you).
-  const metro = new Metro(await metroData, scene, $('metro'), {
+  // Down into the metro and up again at the station you picked (the police lose you),
+  // or by train round the inner ring (they don't: the trains run in the open).
+  const [metroLines, trainLines] = await Promise.all([metroData, trainData]);
+  const metro = new Metro({ lines: [...metroLines.lines, ...trainLines.lines], transfers: trainLines.transfers }, scene, $('metro'), {
     clock,
     inMap: (x, y) => world.available.has(world.keyAt(x, y)),
     ready: (x, y) => { const k = world.keyAt(x, y); return !world.available.has(k) || world.loaded.has(k); },
     terrain: (x, y) => world.terrainAt(x, y),
+    surface: (who, x, y) => world.groundFor(who, x, y),
     standAt: (x, y) => nearestWalkable(grid, x, y, 30),
-    onArrive: async (x, y, name) => {
+    onArrive: async (x, y, name, byTrain) => {
       await teleportTo(x, y);
-      police.forgive();
+      if (!byTrain) police.forgive();
       police.seen = false;
-      telemetry.did('travelled by metro');
+      telemetry.did(byTrain ? 'travelled by train' : 'travelled by metro');
       walker.mesh.visible = true;
       showBanner(name);
       if (metro.dodging && Math.random() < CHECK_METRO) inspector.start('street', walker.x, walker.y);
@@ -688,7 +736,9 @@ async function main() {
   const water = new Water(scene, weatherFx.tint);
   const beacons = new Beacons(scene);
   const birds = new Birds(scene);
-  const terraces = new Terraces(scene, AREA);
+  const localProjection = `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
+  const farmersMarkets = anywhere ? null : new FarmersMarkets(scene, (lon, lat) =>
+    proj4('EPSG:4326', localProjection, [lon, lat]) as [number, number], world);
   const birdsView = {
     x: 0, y: 0, radius: 0, height: 0, dark: 0, rain: 0, snow: 0,
     ground: (x: number, y: number) => world.heightAt(x, y), water: (x: number, y: number) => !!world.waterAt(x, y),
@@ -763,7 +813,7 @@ async function main() {
   standAtStart(sx, sy);
   let inCar: Car | null = null, inHeli: Chopper | null = null;
   const choppers: Chopper[] = []; // helicopters you can fly
-  let height = 100;
+  let height = WALK_CAMERA_HEIGHT;
   let heightWanted = height; // where the camera is heading (zooming out, speeding up)
   const camPos = new THREE.Vector3(walker.x, 0, -walker.y);
   let camGround = ground(walker.x, walker.y, walker);
@@ -865,22 +915,26 @@ async function main() {
   const onCarriageway = (x: number, y: number) => !!crowd!.road?.(x, y);
   const waitStops: WaitStop[] = [], busWait = new Map<object, WaitStop>(), tramWait = new Map<object, WaitStop>();
   const funicularWait = funicularStops(funicular);
+  // (The signs shown are those of the last frame drawn: after a jump, until the next one,
+  // they're still the old place's, so the ones now far from the view are left out.)
   const nearStops = () => {
     waitStops.length = 0;
+    const cx = camPos.x, cy = -camPos.z, r = viewRadius() + 60;
+    const near = (s: { x: number; y: number }) => Math.abs(s.x - cx) < r && Math.abs(s.y - cy) < r;
     for (const s of busStops.shown) {
+      if (!near(s)) continue;
       let w = busWait.get(s);
       if (!w) busWait.set(s, w = { kind: 'bus', x: s.x, y: s.y, ang: s.ang, name: s.name, refs: [...new Set(s.lines.map((l) => l.line.ref))], along: [-11, 2.5], out: [0.5, 3.2] });
       waitStops.push(w);
     }
     // (A tram is some 30 m long: people stand along more of the platform.)
     for (const s of tramStops.signs) {
-      if (!s.shown) continue;
+      if (!s.shown || !near(s)) continue;
       let w = tramWait.get(s);
       if (!w) tramWait.set(s, w = { kind: 'tram', x: s.x, y: s.y, ang: s.ang, name: s.name, refs: [...new Set(s.routes.map((r) => r.ref))], along: [-22, 3], out: [0.4, 2.6] });
       waitStops.push(w);
     }
-    const cx = camPos.x, cy = -camPos.z, r = viewRadius() + 60;
-    for (const s of funicularWait) if (Math.abs(s.x - cx) < r && Math.abs(s.y - cy) < r) waitStops.push(s);
+    for (const s of funicularWait) if (near(s)) waitStops.push(s);
     return waitStops;
   };
   const stopWaiting = new StopWaiting({
@@ -920,6 +974,16 @@ async function main() {
     share: () => {
       const h = (clock.t % 86400) / 3600;
       return clamp((h - 8.5) / 1.5, 0, 1) * clamp((20 - h) / 1.5, 0, 1) * (weather.now.rain > 0.5 ? 0.4 : 1) * graphics.crowd;
+    },
+  });
+  // Customers at the Christmas markets' stalls (src/marketCustomers.ts): in the festive
+  // weeks, from ten till ten, fewer in heavy rain and on lower graphics settings.
+  const marketCustomers = new MarketCustomers({
+    crowd: () => crowd!, markets: () => world.christmasTrees, offscreen, rng: seeded,
+    near: (x, y) => Math.hypot(x - camPos.x, y + camPos.z) < viewRadius() + 60,
+    share: () => {
+      const h = (clock.t % 86400) / 3600;
+      return season.festive * clamp((h - 9.5) / 1, 0, 1) * clamp((22 - h) / 1, 0, 1) * (weather.now.rain > 0.5 ? 0.5 : 1) * graphics.crowd;
     },
   });
   const busTimetables = new Map<number, BusDepartures | null>();
@@ -1083,8 +1147,7 @@ async function main() {
     fade: (on) => $('fade').classList.toggle('on', on),
     taken: () => {
       // Three stars or more: the prison in Pankrác (if the map reaches that far), else the station in Bartolomějská.
-      const inMap = (lon: number, lat: number) => lon > w0 && lon < e0 && lat > s0 && lat < n0;
-      const cell = police.stars >= 3 && inMap(14.43747, 50.05786) ? [14.43747, 50.05786] : [14.41636, 50.08256];
+      const cell = police.stars >= 3 && inMap(PRISON.lon, PRISON.lat) ? PRISON : STATION;
       // You come out of the cell on foot, whatever you got into on the way (the move
       // below would take it along).
       getIn.cancel();
@@ -1093,10 +1156,7 @@ async function main() {
       kept = null;
       police.forgive();
       clock.advance((3 + seeded() * 5) * 3600); // hours in a cell
-      if (inMap(cell[0], cell[1])) {
-        const [cx, cy] = proj4('EPSG:4326', `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`, cell);
-        moved = teleportTo(cx, cy);
-      }
+      if (inMap(cell.lon, cell.lat)) moved = releaseAt(cell);
     },
     done: () => { frozen = 0.3; },
   });
@@ -1104,11 +1164,11 @@ async function main() {
   // Wasted: you drop where you are, and a few seconds later you come round outside the
   // nearest hospital, patched up and no longer wanted.
   const health = new Health(), tracers = new Tracers(scene);
-  const HOSPITALS = [
-    [14.42275, 50.07468], [14.4217, 50.09185], [14.3412, 50.0753], [14.4745, 50.0737], // VFN, Na Františku, Motol, Vinohrady
-    [14.463, 50.1163], [14.4604, 50.0306], [14.368, 50.072], [14.366, 50.093], // Bulovka, Thomayer, Homolka, ÚVN
-  ];
-  const HOSPITAL_NAMES = ['Všeobecná fakultní nemocnice', 'Nemocnice Na Františku', 'Nemocnice Motol', 'Nemocnice Vinohrady', 'Nemocnice Bulovka', 'Thomayerova nemocnice', 'Nemocnice Na Homolce', 'Ústřední vojenská nemocnice'];
+  const releaseAt = async (exit: typeof STATION) => {
+    await teleportTo(...dev.toLocal(exit.lon, exit.lat));
+    walker.h = (90 - exit.heading) * Math.PI / 180;
+    walker.sync();
+  };
   let wastedT = 0;
   // The last move to a hospital or a cell (the test kit waits for it to finish).
   let moved: Promise<void> = Promise.resolve();
@@ -1137,14 +1197,13 @@ async function main() {
     showBanner(t('Wasted'), true);
   };
   const comeRound = () => {
-    const tm = `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
-    const near = HOSPITALS.filter(([lon, lat]) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map((ll) => proj4('EPSG:4326', tm, ll) as [number, number])
-      .sort((a, b) => Math.hypot(a[0] - px(), a[1] - py()) - Math.hypot(b[0] - px(), b[1] - py()))[0];
+    const distance = (site: Spot) => Math.hypot(site.x - px(), site.y - py());
+    const near = hospitals.slice().sort((a, b) => distance(a) - distance(b))[0];
     health.reset();
     clock.advance((4 + seeded() * 8) * 3600); // a night or a day in hospital
     walker.down = 0;
     walker.anim.play('idle', true);
-    if (near) moved = teleportTo(near[0], near[1]);
+    if (near) moved = releaseAt(near);
   };
   let testkit: Testkit | null = null;
   let photo: ReturnType<typeof setupPhoto> | null = null;
@@ -1152,8 +1211,9 @@ async function main() {
   const police = new Police({
     scene, drive, traffic, grid, height: ground, rng: seeded, edgesNear, walk, walkNear, offscreen, onBusted: busted, kit,
     trackNear: (x, y, r) => trams.trackNear(x, y, r),
-    // Who's about on foot to see a crime and phone it in (not those lying in the road).
-    onlookers: (x, y, r) => crowd.people.filter((p) => p.state !== 'down' && Math.abs(p.x - x) < r && Math.abs(p.y - y) < r).map((p) => [p.x, p.y] as [number, number]),
+    // Victims still know what happened after being knocked down or pulled from a car.
+    // The normal phone delay gives them time to get their bearings before reporting it.
+    onlookers: (x, y, r) => crowd.people.filter((p) => Math.abs(p.x - x) < r && Math.abs(p.y - y) < r).map((p) => [p.x, p.y] as [number, number]),
     // A shot is heard, seen and sends people running; one that hits you in a car mostly
     // hits the car.
     onShot: (from, to, hit) => {
@@ -1169,7 +1229,8 @@ async function main() {
       crowd.scare(from[0], from[1], 35);
       if (!hit) return;
       telemetry.did('shot by the police');
-      if (inCar) { inCar.damage += 6; hurt(inCar.two ? 10 : 3); } else { inHeli?.hit(6); hurt(inHeli ? 3 : 10); }
+      // Carrying a pistol on foot, they shoot to kill: a hit does twice the harm.
+      if (inCar) { inCar.damage += 6; hurt(inCar.two ? 10 : 3); } else { inHeli?.hit(6); hurt(inHeli ? 3 : gunOn() ? 22 : 10); }
       shake = Math.max(shake, 0.3);
     },
     // Officers on foot go round cars and trams (see obstacles below).
@@ -1262,11 +1323,12 @@ async function main() {
     if (jump) fallOut(Math.cos(h) * sp, Math.sin(h) * sp);
     if (inspector.phase === 'decide') inspector.run(walker.x, walker.y, h);
   };
-  // A PID ticket, while you're riding without one.
+  // The same ticket before boarding at a machine, or during a ride.
   const buyTicket = (kind = TICKET) => {
-    if (pid.state !== 'grace' && pid.state !== 'dodging') return;
+    const aboard = pid.state === 'grace' || pid.state === 'dodging';
+    if (!aboard && !canBuyAtMachine()) return;
     const price = kc(kind.price);
-    const bought = pid.buy(clock.t, kind);
+    const bought = aboard ? pid.buy(clock.t, kind) : wallet.buyTicket(clock.t, kind);
     if (bought) telemetry.count('tickets');
     showBanner(bought ? t('Ticket for {validity}: {price}', { validity: validity(kind.minutes), price }) : t('Not enough money for a ticket ({price})', { price }));
   };
@@ -1569,6 +1631,7 @@ async function main() {
     // down if the bike was going, and runs off once up again.
     const evict = (pulled: boolean) => {
       const car = best!, own = car.doors[0];
+      car.entryDriver = false;
       let lx = -Math.sin(car.h), ly = Math.cos(car.h), off = 1.6, back = 0;
       if (car.two) {
         off = car.spec.W / 2 + 0.5;
@@ -1609,7 +1672,7 @@ async function main() {
       police.crime('carjack', car.x, car.y);
       return door?.side===side;
     };
-    const driver = !!agent && !cop;
+    const driver = (!!agent || best.entryDriver) && !cop;
     if (door) {
       // The car waits where it is (its driver still in it) until you're at the door.
       if (!loose.includes(best)) loose.push(best);
@@ -1789,7 +1852,7 @@ async function main() {
   const surfaceUnder = (x: number, y: number): Surface => {
     let best: DriveEdge | null = null, bestD = Infinity;
     for (const e of edgesNear(x, y, 20)) {
-      const d = project(e.path, x, y).d - e.width / 2 - Math.abs(e.laneOffset);
+      const d = project(e.path, x, y).d - e.width / 2 - Math.abs(e.laneOffset - e.middle);
       if (d < bestD) { bestD = d; best = e; }
     }
     return best && bestD < 1 ? surfaceOf(best.surface) : 'pavement';
@@ -1974,15 +2037,16 @@ async function main() {
   let jobPlaces: Spot[] | null = null, jobSights: Spot[] | null = null;
   const inMap = (lon: number, lat: number) => lon > w0 && lon < e0 && lat > s0 && lat < n0;
   const spotAt = (name: string, lon: number, lat: number): Spot => { const [x, y] = dev.toLocal(lon, lat); return { name, x, y }; };
-  const hospitals = HOSPITALS.flatMap(([lon, lat], i) => (inMap(lon, lat) ? [spotAt(HOSPITAL_NAMES[i], lon, lat)] : []));
+  const hospitals = HOSPITALS.filter(h => inMap(h.lon, h.lat)).map(h => ({ ...h, ...spotAt(h.name, h.lon, h.lat) }));
   const footpaths: Footpaths = { graph: walk, near: walkNear, accessible: (a, b, level) => world.walkAccess(a, b, level) };
-  const onFootForHandoff = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
+  const onFootAtStreetLevel = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
     !walker.flight && !walker.onRoof && !walker.level && walker.down <= 0 && walker.z + walker.perch < 1 && inspector.phase !== 'decide' && !getIn.active && !dialog.active && !arrest.active && wastedT <= 0;
+  const canBuyAtMachine = () => onFootAtStreetLevel() && !wallet.hasTicket(clock.t) && world.atTicketMachine(walker.x, walker.y);
   const missions = new Missions({
-    courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootForHandoff()
+    courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootAtStreetLevel()
       ? courierWalk(footpaths, walker, (x, y) => names.at(x, y, 35), seeded) : null,
     canReachContact: s => {
-      if (!onFootForHandoff()) return false;
+      if (!onFootAtStreetLevel()) return false;
       // In first person the action belongs to the person in front of you.
       const dx = s.x - walker.x, dy = s.y - walker.y;
       if (cameraChoice.get() === 'first' && Math.hypot(dx, dy) > .55 &&
@@ -2216,10 +2280,11 @@ async function main() {
       if (!missions.owns(c)) brigade.call(c); // (a fire that is your job is yours alone)
       // A driver from the traffic gets out of a car that's on fire and runs, leaving it where it stands.
       const agent = traffic.agents.find((k) => k.car === c);
-      if (agent && c !== inCar) {
-        traffic.release(agent);
+      if ((agent || c.entryDriver) && c !== inCar) {
+        if (agent) traffic.release(agent);
+        c.entryDriver = false;
         c.mode = 'loose';
-        loose.push(c);
+        if (!loose.includes(c)) loose.push(c);
         const lx = -Math.sin(c.h), ly = Math.cos(c.h), off = 1.6;
         const p = crowd.spawnAt(c.x + lx * off, c.y + ly * off, c.rider || undefined);
         Object.assign(p, { state: 'flee', t: 3, vx: lx * 5, vy: ly * 5 });
@@ -2538,11 +2603,14 @@ async function main() {
       if (walker.down > 0) getIn.cancel();
       else getIn.update(dt);
     }
-    const footView = !testkit?.cam && !!testkit?.eyes && !testkit.eyes.third && !scripted && !arrest.active &&
+    const footView = !testkit?.cam && !!testkit?.eyes && !scripted && !arrest.active &&
       !inCar && !inHeli && !ride.on && !boats.me && !funicular.me && !ferries.me && !passenger() && walker.down <= 0;
     if (!footView && gaitActive) gait.reset();
     gaitActive = footView;
     if (inCar) {
+      // Falling off or being hurt can clear inCar during this step. Finish handling
+      // the vehicle we updated even after the player has left it.
+      const car = inCar;
       // (Each view has its own handling: carHandling.)
       const handling = carHandling[cameraChoice.get()];
       let steer = ctl.aim ? steerToward(inCar, ctl.aim.h, ctl.move) : ctl.turn;
@@ -2554,25 +2622,25 @@ async function main() {
       // Keeping to the lane, you keep to the speed limit too.
       const cap = assisted ? (assist.limit ?? 50) / 3.6 : null;
       inCar.touchDriving = touch.active;
-      const upright = !inCar.roll && !inCar.physics?.tipped;
+      const upright = !car.roll && !car.physics?.tipped;
       // (A bus stands still while its doors are open, and until they've shut.)
       const doorsOpen = stopWaiting.doorsOpen(inCar) || (isBus(inCar) && !!inCar.door && inCar.door[2] + inCar.door[3] > 0.02);
-      const hit = inCar.update(dt, { throttle: doorsOpen ? 0 : ctl.move, steer, handbrake: doorsOpen || ctl.brake, cap }, grid, handling);
+      const hit = car.update(dt, { throttle: doorsOpen ? 0 : ctl.move, steer, handbrake: doorsOpen || ctl.brake, cap }, grid, handling);
       // Rolling over (rollover.ts, or physicalHandling.ts): each landing on a new corner
       // knocks you about.
-      if (inCar.roll || inCar.physics?.tipped) {
+      if (car.roll || car.physics?.tipped) {
         if (upright) telemetry.did('rolled a car over');
-        if ((inCar.roll?.moving || inCar.physics?.tumbling) && hit > 4) hurt(hit * 0.6);
+        if ((car.roll?.moving || car.physics?.tumbling) && hit > 4) hurt(hit * 0.6);
       }
       if (hit > 6) { shake = Math.min(1.2, shake + hit * 0.04); hapticCrash(hit); }
       jolt = hit;
-      if (inCar.fell) throwOff(inCar.fell);
+      if (inCar === car && car.fell) throwOff(car.fell);
       // Over a bridge's parapet (physicalHandling.ts): into the river, back on the deck; onto
       // the ground, a long drop hurts you.
-      if (inCar.splashed) { inCar.splashed = false; showBanner(t('Back where you went over after a splash')); }
-      if (inCar.dropped) {
-        const hard = Math.min(1, (inCar.dropped - 8) / (35 - 8));
-        inCar.dropped = 0;
+      if (car.splashed) { car.splashed = false; showBanner(t('Back where you went over after a splash')); }
+      if (car.dropped) {
+        const hard = Math.min(1, (car.dropped - 8) / (35 - 8));
+        car.dropped = 0;
         if (hard > 0) hurt(100 * hard);
       }
     } else if (!scripted && !arrest.active && !inHeli && !ride.on && !boats.me && !funicular.me && !ferries.me && !passenger()) {
@@ -2602,7 +2670,7 @@ async function main() {
           const footing = walker.perch > .25 ? 'hard' : world.footSurface(walker.x, walker.y, walker.level);
           const snow = weather.now.cover;
           const exposed = snow > .48 && rainSurface(walker.x, -walker.y) < walker.mesh.position.y + 1;
-          sound.footfall(contact, gait.strength, exposed ? snowFooting(footing, snow, weather.now.cleared) : footing);
+          sound.footfall(contact, gait.strength, exposed ? snowFooting(footing, snow, weather.now.cleared) : footing, !!testkit?.eyes?.third);
         }
       }
     }
@@ -2642,7 +2710,7 @@ async function main() {
     }
     for (const c of movers) c.update(dt, null, grid);
     const me = inCar || inHeli || walker;
-    police.update(dt, { x: me.x, y: me.y, z: inHeli ? inHeli.z : ground(me.x, me.y, inCar || walker), level: inHeli ? 0 : world.track(inCar || walker), vx: me.vx, vy: me.vy, speed: Math.hypot(me.vx, me.vy), car: inCar, air: !!walker.flight || (!inHeli && walker.onRoof) || (!!inHeli && !inHeli.landed) || ride.on || passenger(), riding: ride.on || passenger(), duty: inCar?.type === 'fire' || inCar?.type === 'ambulance' });
+    police.update(dt, { x: me.x, y: me.y, z: inHeli ? inHeli.z : ground(me.x, me.y, inCar || walker), level: inHeli ? 0 : world.track(inCar || walker), vx: me.vx, vy: me.vy, speed: Math.hypot(me.vx, me.vy), car: inCar, air: !!walker.flight || (!inHeli && walker.onRoof) || (!!inHeli && !inHeli.landed) || ride.on || passenger(), riding: ride.on || passenger(), duty: inCar?.type === 'fire' || inCar?.type === 'ambulance', armed: gunOn() });
     inspector.update(dt, { x: me.x, y: me.y, h: inCar ? inCar.h : walker.h, onFoot: !inCar && !inHeli && !ride.on && !passenger() && !boats.me && !funicular.me && !ferries.me, inVehicle: !!inCar || !!inHeli || passenger() || !!boats.me });
     brigade.update(dt, me);
     ambulances.update(dt, me);
@@ -2695,6 +2763,25 @@ async function main() {
     if (inspector.person) person(inspector.person);
     const tramBodies = trams.bodies(px(), py(), LIFE_RADIUS + 100, tramList);
     for (const t of tramBodies) for (const [x, y] of t.circles) hash.add(obstacle(x, y, undefined, 1.25, t.vx, t.vy, 'tram'));
+    // At a stop without an island the passengers step off into the lane beside the tram:
+    // the cars stop behind it until it goes (tramStopPaint.ts).
+    for (const t of tramBodies) {
+      if (t.v.speed > 0.5) continue;
+      for (const l of world.tramLanes.values()) {
+        if (Math.abs(l.x - t.x) > 40 || Math.abs(l.y - t.y) > 40) continue;
+        const fx = Math.cos(l.ang), fy = Math.sin(l.ang);
+        // Standing at this stop, on its track: its front by the halt, its body in line with the lane.
+        let back = 0, front = -Infinity, onTrack = true;
+        for (const [x, y] of t.circles) {
+          const s = (x - l.x) * fx + (y - l.y) * fy, d = (x - l.x) * fy - (y - l.y) * fx;
+          if (Math.abs(d) > 1 || s > 6) { onTrack = false; break; }
+          back = Math.min(back, s); front = Math.max(front, s);
+        }
+        if (!onTrack || back > -5 || front < -8) continue;
+        const r = Math.min(1.25, (l.far - l.near) / 2), mid = (l.near + l.far) / 2;
+        for (let s = -l.from; s > Math.max(-l.to, back - 2); s -= 2) hash.add(obstacle(l.x + fx * s + fy * mid, l.y + fy * s - fx * mid, undefined, r, 0, 0, 'stop'));
+      }
+    }
     const funiBodies = funicular.bodies(px(), py(), LIFE_RADIUS + 100);
     for (const f of funiBodies) for (const [x, y] of f.circles) hash.add(obstacle(x, y, f.gz, f.line.spec.w / 2, f.vx, f.vy, 'tram'));
     looseFurniture.each(pieceObstacle);
@@ -2737,9 +2824,10 @@ async function main() {
     for (const c of movers) if (c.speed > 5) threats.push(c);
     for (const c of cops) if (c.speed > 5) threats.push(c);
     stopWaiting.update(dt);
+    marketCustomers.update(dt);
     tours.update(dt);
     crowd.update(dt, threats, carsOnly, (x, y) => !offscreen(x, y),
-      gaitActive && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
+      gaitActive && !testkit?.eyes?.third && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
     bags.update(dt, px(), py());
     missions.update(dt);
     shootStep(dt);
@@ -2786,8 +2874,13 @@ async function main() {
           const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
           const closing = ((a.vx - b.vx) * (b.x - a.x) + (a.vy - b.vy) * (b.y - a.y)) / d;
           const ag = traffic.agents.find((x) => x.car === b);
+          if (policeDebugOn && a === inCar) policeCollision(b, {
+            otherVehicle: b.type, otherMode: b.mode, x: b.x, y: b.y,
+            closingKmh: +(closing * 3.6).toFixed(1), thresholdKmh: 12.6,
+            crime: closing > 3.5 && ag ? (b.type === 'police' ? 'hitCop' : 'wreck') : 'none from the traffic-crash rule: closing speed too low or no traffic driver',
+          });
           if (closing > 3.5 && ag) {
-            traffic.release(ag);
+            traffic.release(ag, true);
             b.mode = 'loose';
             loose.push(b);
             throwRider(b, a.vx, a.vy, closing > HURTS ? 1 : 0);
@@ -2807,7 +2900,20 @@ async function main() {
           }
           continue;
         }
+        const player = a === inCar ? a : b === inCar ? b : null;
+        const other = player === a ? b : a;
+        // Before the collision changes velocities: don't blame a stopped player for
+        // another car driving into them. Use the moving-traffic crash threshold.
+        const towardOther = player ? (player.vx * (other.x - player.x) + player.vy * (other.y - player.y)) / (Math.hypot(other.x - player.x, other.y - player.y) || 1) : 0;
         const hit = collideBodies(a, ca, a.r, 1 / a.mass, b, cb, b.r, 1 / b.mass);
+        const wreckCrime = !!player && other.type !== 'police' && other.mode !== 'police' && hit > 3.5 && towardOther > 3;
+        if (wreckCrime) police.crime('wreck', other.x, other.y, other);
+        if (policeDebugOn && hit > 0 && (a === inCar || b === inCar)) {
+          policeCollision(other, { otherVehicle: other.type, otherMode: other.mode, x: other.x, y: other.y,
+            impactKmh: +(hit * 3.6).toFixed(1), playerApproachKmh: +(towardOther * 3.6).toFixed(1),
+            crime: wreckCrime ? 'wreck' : 'no ordinary wreck crime: light impact, player not driving into the other car, or police-car impact checked separately',
+          });
+        }
         if (hit) a.settled = b.settled = false;
         smash(a, b, hit);
         if (a === inCar || b === inCar) jolt = Math.max(jolt, hit);
@@ -2854,7 +2960,7 @@ async function main() {
       if (!traffic.agents.includes(ag) || (closing <= 3.5 && pen < 0.25)) continue;
       const ca = a.circles(), cb = b.circles();
       if (closing > 3.5) {
-        traffic.release(ag);
+        traffic.release(ag, true);
         a.mode = 'loose';
         loose.push(a);
         throwRider(a, a.vx, a.vy, closing > HURTS ? 1 : 0);
@@ -2877,7 +2983,7 @@ async function main() {
           const closing = ((t.vx - a.vx) * (a.x - t.x) + (t.vy - a.vy) * (a.y - t.y)) / d;
           const ag = traffic.agents.find((x) => x.car === a);
           if ((closing < 1 && !t.v.shove.includes(a)) || !ag) continue; // only just touching: the car is braking for the tram
-          traffic.release(ag);
+          traffic.release(ag, true);
           a.mode = 'loose';
           loose.push(a);
           throwRider(a, t.vx, t.vy);
@@ -2948,7 +3054,7 @@ async function main() {
         crowd.leap(p, -vy / m, vx / m);
       });
       bump(p, 0.3, (c, nx, ny) => {
-        if (c.speed > 3 && p.state !== 'down' && c.mode !== 'traffic') {
+        if (c.spec.two !== 'bike' && c.speed > 3 && p.state !== 'down' && c.mode !== 'traffic') {
           crowd.leap(p, nx, ny);
         }
       });
@@ -3271,9 +3377,11 @@ async function main() {
     // would run the whole game again inside each headset frame, over and over.
     if (vr?.active && !xrFrame) return;
     if (benchPause.paused) { last = now; return; } // a benchmark elsewhere on this machine (dev only)
+    if (testkit?.idle) { last = now; return; } // a scene server between commands (testkit.ts rest())
     const began = performance.now();
     hitches.begin(now - last);
     const paused = settingsPanel.open || mapOpen();
+    frameBegan(now - last, !paused);
     let dt = paused ? 0 : Math.min(0.05, (now - last) / 1000); // the settings and the map pause the game
     // (Filming, a frame's worth of the game's time and no more: see Testkit.frameDt.)
     if (testkit && testkit.frameDt !== undefined) { dt = testkit.frameDt; testkit.frameDt = 0; }
@@ -3288,6 +3396,7 @@ async function main() {
     }
     if (paused !== soundHeld) sound.hold((soundHeld = paused)); // and the sound with it
     graphics.frame(now - last, now, world.busy);
+    frameLevel(graphics.tier);
     const viewing = !testkit?.cam && testkit?.eyes;
     telemetry.tick(now - last, dt, playingAs(), px(), py(), graphics.choice, graphics.tier, vr?.active ? 'vr' : viewing ? (viewing.third ? 'third' : 'first') : 'overhead');
     telemetry.most('maxStars', police.stars);
@@ -3352,6 +3461,17 @@ async function main() {
       ctl.turn = -Math.cos(h) * mag;
       ctl.run ||= mag > 0.9;
       ctl.aim = null;
+    }
+    // Seen from behind a vehicle (first and third person, or the map turning with the car),
+    // up on the screen is wherever it points, not north, so the stick is a steering wheel:
+    // across steers (touch.ts sets the gas for "Stick only"). Driving a tram, it picks the
+    // way at the next junction relative to the tram's nose.
+    const wheel = !!eyes || (headingUpOn() && !testkit?.cam);
+    if (wheel && ctl.aim && (inCar || inHeli)) {
+      ctl.turn = -Math.cos(ctl.aim.h) * ctl.aim.mag;
+      ctl.aim = null;
+    } else if (wheel && ctl.aim && ride.driving && ride.v) {
+      ctl.aim = { h: ride.v.parts[0].ang + ctl.aim.h - Math.PI / 2, mag: ctl.aim.mag };
     }
     // On a tram, Shift speeds up the ride: the whole world runs faster, in steps short
     // enough for the physics.
@@ -3440,7 +3560,7 @@ async function main() {
     const sinHalf = Math.sin(coneHalf), cosHalf = Math.cos(coneHalf);
     const shadowSlope = Math.hypot(sky.offset.x, sky.offset.z) / Math.max(1, sky.offset.y);
     const peopleMargin = Math.max(45, 11 * shadowSlope), actorReach = eyeReach + peopleMargin;
-    trams.sync(camPos.x, -camPos.z, viewRadius() + 150, ground, fromStreet, dt, ride.passengers?.doors ? ride.v : null);
+    trams.sync(camPos.x, -camPos.z, viewRadius() + 150, tramGround, fromStreet, dt, ride.passengers?.doors ? ride.v : null);
     metro.update(dt);
     metro.sync(camPos.x, -camPos.z, viewRadius() + 60, ground, fromStreet);
     tramStops.sync(camPos.x, -camPos.z, viewRadius() + 60, ground, fromStreet);
@@ -3452,6 +3572,7 @@ async function main() {
     eyes && weather.now.rain > .01 ? weatherFx.sheltered : undefined);
     birds.update(dt, Object.assign(birdsView, { x: camPos.x, y: -camPos.z, radius: viewRadius(), height: eyes ? 1000 : height, dark: sky.dark, rain: weather.now.rain, snow: weather.now.snow }),
       fromStreet ? near : undefined);
+    farmersMarkets?.update(dt, clock.day, clock.hour, season.day, fromStreet);
     terraces.update(dt, Object.assign(terraceView, { x: camPos.x, y: -camPos.z, radius: viewRadius(), day: season.day }),
       fromStreet ? STREET_QUALITY.carReach : 0);
     police.render(ground, time.value, fromStreet ? near : undefined);
@@ -3500,7 +3621,7 @@ async function main() {
     VR_SEAT.car = vr?.active ? inCar : null; VR_SEAT.frames++;
     carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
     refuse.render(carPool);
-    blinkers.update(dt, inCar, inCar ? satnav.signal(inCar.speed) : null, carPool);
+    blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null, carPool);
     skids.update(dt * scale, drawn, ground);
     steerGuide.update(dt, inCar, inCar && guideOn && !usingPad() ? held : null, (x, y) => ground(x, y, inCar), clamp(height / 120, 1, 3));
     spray.update(dt * scale, drawn, ground, renderer.domElement.height);
@@ -3524,7 +3645,7 @@ async function main() {
     const earZ = rotors.length ? (inHeli ? inHeli.z : walker.flight?.height ?? ground(px(), py(), inCar || walker)) : 0;
     if (gaitActive) sound.warmFootfalls();
     sound.right = eyes && !metro.active ? earRight.set(1, 0, 0).applyQuaternion(camera.quaternion) : null;
-    sound.update(dt, { x: px(), y: py(), z: earZ, shelter: eyes && !eyes.third && gaitActive && !walker.flight ? passageSound() : 0, rotors, car: inCar, throttle: ctl.move, surface, trams: trams.list, quiet: metro.active, rain: weather.now.rain, wet: weather.now.wet, snow: weather.now.snow, strikes: weather.now.strikes, busy, road, hour: (clock.t % 86400) / 3600, season, aloft: inHeli ? clamp((inHeli.air - 5) / 40, 0, 1) : 0, traffic: traffic.agents, sirens: [
+    sound.update(dt, { x: px(), y: py(), z: earZ, shelter: eyes && !eyes.third && gaitActive && !walker.flight ? passageSound() : 0, rotors, car: inCar, throttle: ctl.move, surface, trams: trams.list, quiet: metro.quiet(), rain: weather.now.rain, wet: weather.now.wet, snow: weather.now.snow, strikes: weather.now.strikes, busy, road, hour: (clock.t % 86400) / 3600, season, aloft: inHeli ? clamp((inHeli.air - 5) / 40, 0, 1) : 0, traffic: traffic.agents, sirens: [
       ...police.chasing.map((p) => ({ key: p, kind: 'police' as const, x: p.car.x, y: p.car.y, vx: p.car.vx, vy: p.car.vy })),
       ...brigade.engines.filter((e) => e.phase === 'go' && !e.wrecked).map((e) => ({ key: e, kind: 'fire' as const, x: e.car.x, y: e.car.y, vx: e.car.vx, vy: e.car.vy })),
       ...ambulances.rigs.filter((r) => r.phase === 'go' && !r.wrecked).map((r) => ({ key: r, kind: 'ambulance' as const, x: r.car.x, y: r.car.y, vx: r.car.vx, vy: r.car.vy })),
@@ -3549,7 +3670,11 @@ async function main() {
     // On the metro, over the train as it goes (see Metro.view).
     const underway = metro.view();
     // In the air the camera rises with the helicopter, so it stays well above it.
-    const want = (underway ? underway.height : inHeli ? 130 + sp * 2.5 : inCar ? 120 + sp * 3.4 : ride.driving ? 120 + (ride.v?.speed ?? 0) * 3.4 : ride.on ? 125 + (scale - 1) * 12 : 100) * zoom + (inHeli ? inHeli.z - world.heightAt(inHeli.x, inHeli.y) : 0);
+    const want = (underway ? underway.height : inHeli ? 130 + sp * 2.5
+      : inCar ? CAR_CAMERA_HEIGHT + Math.min(CAR_CAMERA_MAX_LIFT, sp * CAR_CAMERA_SPEED_LIFT)
+      : ride.driving ? 120 + (ride.v?.speed ?? 0) * 3.4
+      : ride.on ? 125 + (scale - 1) * 12 : WALK_CAMERA_HEIGHT) * zoom
+      + (inHeli ? inHeli.z - world.heightAt(inHeli.x, inHeli.y) : 0);
     heightWanted = want;
     height += (want - height) * Math.min(1, dt * (want > height ? 1.6 : 0.9));
     // (Heading-up keeps the vehicle in the middle of the screen instead of looking ahead of it.)
@@ -3747,9 +3872,11 @@ async function main() {
     const hole = underway ? underway.r : deep && body ? tunnelHole(world.terrainAt(px(), py()) - (body.gz ?? 0)) : 9;
     cutR += ((under || underway ? hole : 0) - cutR) * Math.min(1, dt * 6);
     const [hx, hy] = underway ? [underway.x, underway.y] : [px(), py()];
-    // (Not in first person: from inside a passage its own vault is what you should see.)
-    CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(eyes && !underway) ? cutR : 0);
-    DIG.value.set(hx, -hy, (underway || (deep && !eyes)) && cutR > 0.3 ? cutR : 0, 0);
+    // Eye-height inspection views need the same intact vault as gameplay.
+    // Elevated views still look through the cutaway to the player below.
+    const insideView = !!eyes || (!!free?.street && camera.position.y < camGround + 3);
+    CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(insideView && !underway) ? cutR : 0);
+    DIG.value.set(hx, -hy, (underway || (deep && !insideView)) && cutR > 0.3 ? cutR : 0, 0);
 
     sun.target.position.set(camPos.x, camGround, camPos.z);
     sky.street = streetCam;
@@ -3759,8 +3886,10 @@ async function main() {
     if (streetCam) {
       const w = weather.now;
       const haze = Math.max(w.rain * .60, w.storm * .76, w.snow * .85, w.mist * .92);
-      sky.fog.near = Math.min(sky.fog.near, 120 - 105 * haze, eyeReach * .3);
-      sky.fog.far = Math.min(sky.fog.far, eyeReach - Math.min(305, eyeReach - 35) * haze);
+      // (Real mist closes the street in at 150 m: its banks' sheets aren't drawn near the eye,
+      // where each would be a level line across the walls: WeatherFx.)
+      sky.fog.near = Math.min(sky.fog.near, 120 - 105 * haze, eyeReach * .3, 120 - 116 * w.mist);
+      sky.fog.far = Math.min(sky.fog.far, eyeReach - Math.min(305, eyeReach - 35) * haze, eyeReach - Math.max(0, eyeReach - 150) * w.mist);
       (scene.background as THREE.Color).copy(sky.haze);
     } else (scene.background as THREE.Color).set(BACKDROP);
     // (The sky itself, where the renderer can draw it: webgpu/dome.ts. The free camera sees it once it is tilted towards the horizon.)
@@ -3780,8 +3909,9 @@ async function main() {
     if ((!eyes || paused || metro.active) && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
     if (camera.near !== nearPlane) { camera.near = nearPlane; camera.updateProjectionMatrix(); }
     // From street level the ground hides what's behind it (see GROUND_DEPTH).
-    groundDepthView(streetCam || (POST.ao && POST.on));
-    tunnelEarthView(!!eyes && !!body && (body.level ?? 0) < 0, !!eyes);
+    const cutThroughDeck = cutR > .3 && !deep && !underway;
+    groundDepthView(streetCam || cutThroughDeck || (POST.ao && POST.on));
+    tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView || cutThroughDeck);
     // …and the trees near you are the ones made to be stood under (map/streetTree.ts).
     // (The free camera too, once it is tilted well off straight down.)
     PEOPLE_SHADOWS.street = fromStreet; // (people cast their own shapes there)
@@ -3792,6 +3922,7 @@ async function main() {
     // At street level you're a life-size person too, like everyone round you (rocketbox.ts).
     // (Not in the headset, where your eyes are inside your own head.)
     walker.fig.lifeSize = walker.fig.self = (!!eyes || above) && !underway && !vr?.active;
+    walker.fig.firstPerson = !!eyes && !!eyes.onFoot && !free;
     if (vr?.active) walker.fig.commit(0);
     else if (walker.mesh.visible) walker.drawFigure();
     carOutline.update(eyeStreet ? null : inCar, carPool);
@@ -3799,8 +3930,8 @@ async function main() {
     riverBanks.view(eyeStreet && !vr?.active && !!DOME_NODE.value && graphics.water && graphics.tier !== 'lowest', camera.position.x, camera.position.z);
     const streetWalls = fromStreet;
     if (streetWalls && graphics.tier !== 'lowest') loadFacadeFinishes();
-    world.facades.update(streetWalls, near.x, near.y, near.z, !!facadeFinishes.masks);
-    tunnelFinishesView(!!eyes && !underway);
+    world.facades.update(streetWalls, near.x, near.y, near.z, !!facadeFinishes.masks, clock.hour >= 8 && clock.hour < 18 && sky.dark < .1);
+    tunnelFinishesView(insideView && !underway);
     for (const b of boats.list) {
       if (b.live) b.mesh.nearCamera(fromStreet ? near.distanceToSquared(b.mesh.position) : Infinity);
     }
@@ -3925,9 +4056,19 @@ async function main() {
     const ferryHere = onFoot && !ferries.me ? ferries.near(walker.x, walker.y, true) : null;
     const canEnter = !walker.flight && !inCar && !inHeli && !ride.on && !metro.active && (!!enterable || !!boat || choppers.some((c) => Math.hypot(c.x - walker.x, c.y - walker.y) < 4 && Math.abs(c.z - walker.mesh.position.y) < 2.5 && c.landed));
     const enterHint = t(enterable?.two ? '<b>E</b> get on' : !enterable && boat ? (boat.kind === 'swan' ? '<b>E</b> get in the swan' : '<b>E</b> get in the pedal boat') : '<b>E</b> get in');
-    const ticketHint = () => pid.state === 'grace'
-      ? `${touch.active ? t('Buy a ticket ({price})', { price: kc(TICKET.price) }) : usingPad() ? `<b>B</b> ${t('Buy a ticket ({price})', { price: kc(TICKET.price) })}` : TICKETS.map((k, i) => `<b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}`).join(' · ')} · ${t('{secs} s left', { secs: Math.ceil(pid.left) })}`
-      : pid.state === 'dodging' ? t('No ticket') : '';
+    const fareKeys = (timer = '') => {
+      const fares = TICKETS.map((k, i) => `<span><b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}</span>`).join('');
+      return `<span class="ticket-offer">${t('Buy a ticket')}${timer}<span class="fares">${fares}</span></span>`;
+    };
+    const withTicket = (rideHint: string) => {
+      if (pid.state === 'grace') {
+        const timer = ` · ${t('{secs} s left', { secs: Math.ceil(pid.left) })}`;
+        if (!touch.active && !usingPad()) return fareKeys(timer) + rideHint;
+        const offer = t('Buy a ticket ({price})', { price: kc(TICKET.price) });
+        return [rideHint, (touch.active ? '' : '<b>B</b> ') + offer + timer].filter(Boolean).join(' · ');
+      }
+      return pid.state === 'dodging' ? [rideHint, t('No ticket')].filter(Boolean).join(' · ') : rideHint;
+    };
     let hint = '';
     if (metro.active) hint = '';
     else if (inHeli) {
@@ -3948,8 +4089,8 @@ async function main() {
       // While the assist is on, the panel stays empty so it doesn't grow.
     }
     else if (boats.me) hint = touch.active ? '' : t('<b>W</b>/<b>S</b> pedal · <b>A</b>/<b>D</b> turn · <b>E</b> get out by the bank');
-    else if (funicular.me) hint = [funicular.hint(touch.active, scale), ticketHint()].filter(Boolean).join(' · ');
-    else if (ferries.me) hint = [ferries.hint(touch.active, scale), ticketHint()].filter(Boolean).join(' · ');
+    else if (funicular.me) hint = withTicket(funicular.hint(touch.active, scale));
+    else if (ferries.me) hint = withTicket(ferries.hint(touch.active, scale));
     else if (ride.driving) {
       const d = ride.drive!, parts: string[] = [];
       if (touch.active) { if (d.junction < 400 && d.options.length > 1) parts.push(t('Junction in {m} m', { m: Math.max(0, Math.round(d.junction / 10) * 10) })); }
@@ -3974,8 +4115,7 @@ async function main() {
         if (!dest) parts.push(t('<b>W</b>/<b>S</b> pick a stop'), t('hold <b>Shift</b> to speed up'));
         parts.push(t('<b>F</b> take over the tram'));
       }
-      parts.push(ticketHint());
-      hint = parts.filter(Boolean).join(' · ');
+      hint = withTicket(parts.filter(Boolean).join(' · '));
     } else if (busRide.on) {
       const r = busRide.run!, dest = busRide.dest !== null ? r.line.stops[busRide.dest]?.[1] : null;
       const next = busRide.off || (busRide.dest !== null && busRide.dest === busRide.upcoming()[0]);
@@ -3991,11 +4131,10 @@ async function main() {
         if (busRide.dest === null) parts.push(t('<b>W</b>/<b>S</b> pick a stop'), t('hold <b>Shift</b> to speed up'));
         parts.push(t('<b>F</b> take over the bus'));
       }
-      parts.push(ticketHint());
-      hint = parts.filter(Boolean).join(' · ');
+      hint = withTicket(parts.filter(Boolean).join(' · '));
     } else if (canBus && !touch.active) hint = tHtml('<b>E</b> get on the {line} to {name}', { line: canBus.bus!.line.ref, name: canBus.bus!.line.to });
     else if (canBoard && !touch.active) hint = tHtml('<b>E</b> get on the {line} to {name}', { line: canBoard.line.ref, name: ride.headsign(canBoard) });
-    else if (station && !touch.active) hint = tHtml('<b>E</b> take the metro from {name}', { name: station.name });
+    else if (station && !touch.active) hint = station.train ? tHtml('<b>E</b> take the train from {name}', { name: station.name }) : tHtml('<b>E</b> take the metro from {name}', { name: station.name });
     else if ((cabin && !touch.active) || shut) hint = funicular.offer((cabin || shut)!);
     else if (ferryHere && (!ferryHere.open || !touch.active)) hint = ferries.offer(ferryHere);
     else if (board.shown) {
@@ -4022,6 +4161,15 @@ async function main() {
         if (b) { hint = [t('Your {name} bike is still rented: {minutes} min, {price} so far', b), hint].filter(Boolean).join(' · '); break; }
       }
     }
+    const machineSale = canBuyAtMachine();
+    if (machineSale) {
+      const price = kc(TICKET.price);
+      if (!touch.active && !usingPad()) hint = fareKeys() + hint;
+      else {
+        const offer = touch.active ? t('Buy a ticket ({price})', { price }) : t('<b>B</b> buy a ticket ({price})', { price });
+        hint = [offer, hint].filter(Boolean).join(' · ');
+      }
+    }
     if (inspector.phase === 'decide') hint = touch.active ? t('Ticket inspection! Pay the fine ({fine}) or get off and run · {secs} s', { fine: kc(FINE), secs: Math.ceil(inspector.left) }) : t('Ticket inspection! <b>B</b> pay the fine ({fine}) · <b>E</b> get off and run · {secs} s', { fine: kc(FINE), secs: Math.ceil(inspector.left) });
     taxi.render(touch.active, usingPad());
     busRide.render();
@@ -4044,7 +4192,7 @@ async function main() {
     ride.render();
     const label = ride.driving ? (ride.canLeave() ? 'Get off' : null) : ride.on ? (ride.atStop() ? 'Get off' : ride.stuck ? 'Get off here' : ride.dest === ride.upcoming()[0] ? 'Stop requested' : 'Request stop') : funicular.me ? (funicular.me.stop !== null ? 'Get off' : null) : ferries.me ? (ferries.me.stop !== null ? 'Get off' : null) : canBoard || cabin || ferryHere?.open || enterable?.two ? 'Get on' : inCar?.two ? 'Get off' : null;
     const cab = taxi.riding ? 'Get out' : taxi.near() ? 'Get in' : busRide.on ? 'Get off' : canBus ? 'Get on' : null;
-    const ticketBtn = inspector.phase === 'decide' ? 2 : pid.state === 'grace' ? 1 : 0;
+    const ticketBtn = inspector.phase === 'decide' ? 2 : pid.state === 'grace' || machineSale ? 1 : 0;
     if (shown.ticketBtn !== ticketBtn) {
       shown.ticketBtn = ticketBtn;
       $('t-ticket').hidden = !ticketBtn;
@@ -4052,7 +4200,7 @@ async function main() {
     }
     const stealLabel = busRide.on ? 'Take over the bus' : 'Take over the tram', stealBtn = $('t-steal');
     if (stealBtn.dataset.t !== stealLabel) { stealBtn.dataset.t = stealLabel; stealBtn.textContent = t(stealLabel); }
-    touch.update({ car: inCar || inHeli, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? 'Metro' : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
+    touch.update({ car: inCar || inHeli, wheel, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? (station.train ? 'Train' : 'Metro') : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
     // (Nothing to count yet: no line.)
     show('tally', [stats.wrecked ? tn(stats.wrecked, '{n} car wrecked|{n} cars wrecked') : '', stats.busted ? t('busted {n}×', { n: stats.busted }) : '', stats.wasted ? t('wasted {n}×', { n: stats.wasted }) : ''].filter(Boolean).join(' · '));
     // Wanted stars: they blink while the police have lost sight of you.
@@ -4100,10 +4248,13 @@ async function main() {
 
     dev.update();
     // (Ultra: the street round the middle of the view, for the cars to mirror.)
+    lifeSize.carrying = bags.worn;
     lifeSize.frame(dt, fromStreet && !underway, camera);
+    bags.wornByAvatar(lifeSize.wearing);
     if (!vr?.active) culler?.update(camera, !!eyes && !underway && !metro.active);
     lifeSize.culled();
-    hitches.render(() => {
+    // (Tests with ?nodraw draw only for their pictures: testkit.ts draws().)
+    if (!testkit || testkit.draws()) hitches.render(() => {
       if (vr?.active) {
         RIVER_MIRROR.active.value = 0;
         // Your eyes: on foot where you stand, in a car from the driver's seat (on the left),
@@ -4169,8 +4320,8 @@ async function main() {
       });
     });
     startup.playable();
-    const timed = hitches.end();
-    graphics.rendered(began, (ms) => hitches.gpu(timed, ms));
+    const timed = hitches.end(), logged = frameEnded(performance.now() - began);
+    graphics.rendered(began, (ms) => { hitches.gpu(timed, ms); frameGpu(logged, ms); });
     // A picture of the frame just drawn, asked for by the feedback form: the canvas can only
     // be read in the task that drew it.
     if (pictures.requested) pictures.drawn(captureFrame(renderer.domElement));
@@ -4187,7 +4338,7 @@ async function main() {
     enterOrExit, teleportTo, dev, touch, dialog, missions, repute,
     // One step of the world with these controls (for tests, and while the tab is hidden).
     simulate: (dt: number, ctl: Partial<Controls> = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
-    view: (z: number) => { zoom = z; height = (inCar ? 120 : 100) * z; },
+    view: (z: number) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },
   };
   testkit = setupTestkit({
     toLocal: dev.toLocal, toLonLat: dev.toLonLat, teleport: teleportTo,
@@ -4201,13 +4352,13 @@ async function main() {
     addCar: (c) => { loose.push(c); restingStale = true; },
     loose,
     simulate: (dt, ctl = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
-    view: (z) => { zoom = z; height = (inCar ? 120 : 100) * z; },
+    view: (z) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },
     look: () => ({ zoom, tier: graphics.tier, graphics: graphics.describe(), ratio: renderer.getPixelRatio(), reflections: graphics.reflections, gpu:!!(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend }),
     loaded: (x, y) => world.loadNow(x, y, 300, testkit?.cam ? Infinity : viewRadius() + world.drawBeyond),
     steps: (x, y, r) => world.stepEdgesNear(x, y, r), ground: (x, y) => world.terrainAt(x, y), levelAt: (x, y, l) => world.levelAt(x, y, l),
     streets: drive, countryside: () => !!world.country?.box, place: () => $('district').textContent || null, taxi,
     builtMap: (x, y) => !pastMap(x, y) && world.available.has(world.keyAt(x, y)),
-    grid, boats, ferries, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, tours, busStops, tramStops, busDoorKey,
+    grid, boats, ferries, metro, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, marketCustomers, tours, busStops, tramStops, busDoorKey,
     missions, satnav, standing: repute, cannon: (on) => { cannonHeld = on; }, tram: { ride, list: () => trams.list, clearRun: (vehicle) => {
       const mid = vehicle.parts[1];
       if (!world.tileAt(mid.x, mid.y)?.drawn) return false;
@@ -4288,6 +4439,17 @@ function parseTramLines(value: unknown): { lines: RawTramLine[] } {
     throw new Error('The tram line data has invalid fields');
   }
   return value as unknown as { lines: RawTramLine[] };
+}
+
+function parseTrainLines(value: unknown): { lines: MetroLine[]; transfers: MetroTransfer[] } {
+  const spans = (v: unknown) => Array.isArray(v) && v.every(pair);
+  if (!record(value) || !Array.isArray(value.lines) || !Array.isArray(value.transfers)
+    || !value.lines.every((line: unknown) => record(line) && line.kind === 'train' && Array.isArray(line.refs) && line.refs.every((r) => typeof r === 'string')
+      && Array.isArray(line.towards) && line.towards.length === 2 && line.towards.every((x) => typeof x === 'string') && spans(line.tunnels))
+    || !value.transfers.every((w: unknown) => record(w) && typeof w.train === 'string' && typeof w.metro === 'string' && typeof w.s === 'number')) {
+    throw new Error('The train line data has invalid fields');
+  }
+  return { lines: parseMetroLines({ lines: value.lines }).lines, transfers: value.transfers as unknown as MetroTransfer[] };
 }
 
 function parseMetroLines(value: unknown): { lines: MetroLine[] } {

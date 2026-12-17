@@ -16,14 +16,17 @@ import {
   attribute, positionLocal, modelViewMatrix, cameraProjectionMatrix, screenSize, uniform, renderGroup, uv, cameraPosition, normalize,
   dFdx, dFdy, cross, sign, atan,
 } from 'three/tsl';
+import { PAINT_ON_SETTS } from './laying.ts';
+import { setSignRenderer } from './shopSigns.ts';
 import { GRASS_SEASON, WOOD_SEASON, FIELD_SEASON, HEDGE_SEASON, BED_SEASON } from './groundSeason.ts';
 import { setPatterned, setHeld, HOLD_PX, SKY_REF, GRIT, GRIT_M, LAMP_MIRROR, SEASON } from './shading.ts';
 import type { RasterGroundInput } from './shading.ts';
 import {
-  type N, follow, uDirt, uWet, uSnow, uStreetSnow, uRain, uCut, uDig, timeOf, followColor, followVec, addPort, hash12, vnoise, fbm, fbm2, detail, blocks, stones, ports, skyAmbient,
+  type N, follow, uDirt, uWet, uSnow, uStreetSnow, uRain, uCut, uDig, timeOf, followColor, followVec, addPort, hash12, hash32, vnoise, fbm, fbm2, detail, blocks, stones, ports, skyAmbient,
 } from './webgpu/common.ts';
-import { lampLight, uLampOn } from './webgpu/lamps.ts';
+import { lampLight, paleLit, uLampOn } from './webgpu/lamps.ts';
 import { wearNode } from './webgpu/wear.ts';
+import { triplanarNode } from './webgpu/triplanar.ts';
 import { MIRROR, MIRROR_BRIGHT, MIRROR_K, MIRROR_MAP, MIRROR_MATRIX } from './mirror.ts';
 import './webgpu/buildings.ts';
 import './webgpu/trees.ts';
@@ -83,7 +86,10 @@ setts.onLoad = t => { settScan.value = t; };
 // mean at distance; anisotropic filtering preserves it at the player's feet.
 const aggregate = (p: N) => scan.sample(p.div(4));
 const trackCoord: N = attribute('trackCoord', 'float');
-function railProfile(base: N) {
+// On a kerb stone, metres from its street edge: back across the top, or down the face as a
+// negative (kerbStones in ground.ts).
+const kerbAt: N = attribute('kerbAt', 'float');
+function railProfile(base: N, p: N) {
   const u = trackCoord, width = max(.004, fwidth(u).mul(.6));
   const edge = (p: number) => smoothstep(float(p).sub(width),float(p).add(width),u);
   const band = (a: number,b: number) => edge(a).sub(edge(b));
@@ -91,8 +97,43 @@ function railProfile(base: N) {
   // head, and the dark bedding seal. The two running faces are 1.435 m apart.
   const steel = base.mul(.83).add(vec3(.12,.12,.105).mul(band(.10,.235)))
     .mul(float(1).sub(band(.25,.483).mul(.58)))
-    .add(vec3(.20,.225,.23).mul(band(.483,.865))).add(vec3(.064,.069,.066).mul(band(.54,.67)));
+    .add(vec3(.20,.225,.23).mul(band(.483,.865))).add(vec3(.064,.069,.066).mul(band(.54,.67))).toVar();
+  // From the street (High and Ultra): a Prague grooved rail as it lies in the road. Only the
+  // running head is bright, polished by the wheels; the keeper lip beside the groove, which
+  // the wheels barely touch, is rusty; the groove holds dark grime, rust and sand; and a
+  // strip of black bitumen seals the rail into the road each side, stained with rust here
+  // and there where it has run off the steel.
+  If(reliefOn.greaterThan(.5), () => {
+    const patch = vnoise(p.mul(1.7).add(23)), fine = vnoise(p.mul(13).add(5));
+    const rust = mix(vec3(.075, .048, .032), vec3(.12, .07, .042), fine);
+    steel.assign(mix(steel, rust.mul(patch.mul(.5).add(.75)), band(.10, .235).mul(.7)));
+    const grime = mix(vec3(.035, .032, .03), vec3(.09, .05, .03), smoothstep(.4, .7, patch));
+    steel.assign(mix(steel, mix(grime, vec3(.2, .18, .15), smoothstep(.62, .78, fine.mul(.5).add(patch.mul(.5)))), band(.25, .483).mul(.9)));
+    steel.assign(mix(steel, vec3(.3, .32, .33).mul(fine.mul(.15).add(.92)), band(.483, .865).mul(.6)));
+    const seal = band(0, .10).add(band(.865, 1));
+    const stained = smoothstep(.55, .8, patch).mul(.6);
+    steel.assign(mix(steel, mix(vec3(.045, .045, .048), vec3(.12, .07, .04), stained), seal.mul(.85)));
+  });
   return mix(base,steel,float(1).sub(smoothstep(.12,.72,fwidth(u))));
+}
+// Short stone setts inside the path and a broken strip of soil outside.
+// Discard beyond the worn strip to reveal the actual seasonal grass below.
+function borderEdge(p: N) {
+  const q = trackCoord.add(vnoise(p.mul(32)).sub(.5).mul(.006)).div(.22);
+  return min(min(kerbAt, float(.13).sub(kerbAt)), abs(fract(q.add(.5)).sub(.5)).mul(.22));
+}
+function pathBorder(c: N, p: N) {
+  const edge = borderEdge(p), aa = max(.001, fwidth(edge).mul(.6));
+  const joint = smoothstep(float(.003).sub(aa), float(.005).add(aa), edge);
+  const block = vnoise(vec2(floor(trackCoord.div(.22)), 7.3)).mul(.28).add(.86);
+  const grain = aggregate(p.mul(3.1)).r.sub(.5).mul(1.6).add(1);
+  const stone = grit(c.mul(grain).mul(block).mul(joint.mul(.54).add(.46)), p);
+  const flecks = vnoise(p.mul(55));
+  const wear = vnoise(p.mul(2.8)).mul(.085).add(flecks.mul(.055)).sub(.045).max(.009);
+  const grass = smoothstep(.008, .11, kerbAt.negate()).mul(.65);
+  const soil = mix(vec3(.175,.128,.077), vec3(.14,.20,.057), grass).mul(grain).mul(flecks.add(.55)).mul(smoothstep(0,.022,kerbAt.negate()).mul(.49).add(.51));
+  If(kerbAt.lessThan(wear.negate()), () => { Discard(); });
+  return select(kerbAt.lessThan(0), soil, stone);
 }
 function graniteKerb(c: N, p: N) {
   const aa = max(.0015, fwidth(trackCoord).mul(.62));
@@ -106,15 +147,53 @@ function graniteKerb(c: N, p: N) {
     const arris = float(1).sub(smoothstep(.009, .022, edge)).sub(joint);
     const id = floor(trackCoord.div(3.12)).mul(3).add(step(1.08, q)).add(step(2.02, q));
     const bed = vnoise(vec2(id, 17.3)).mul(.19).add(.89);
-    const grit = aggregate(p.mul(3.1)).r.sub(.5);
+    // (On the face, across it and down it: the ground's own coordinates stretch the grain
+    // down a vertical face into streaks.)
+    const onStone = vec2(trackCoord, positionWorld.y).add(p);
+    const grit = aggregate(onStone.mul(3.1)).r.sub(.5);
     const mineral = vec3(grit.mul(1.7).add(1), grit.mul(1.55).add(1), grit.mul(1.4).add(1));
     // Dark mica and pale feldspar specks, as on the stairs (stairStone).
-    const fine = vec2(trackCoord, positionWorld.y).add(p).mul(70);
+    const fine = onStone.mul(70);
     const specks = float(1).sub(smoothstep(.7, .86, vnoise(fine)).mul(.25)).add(smoothstep(.74, .9, vnoise(fine.add(17.3))).mul(.14));
     const fade = float(1).sub(smoothstep(.025, .15, aa));
     stone.assign(c.mul(bed).mul(mineral).mul(specks).mul(float(1).add(arris.mul(.12).sub(joint.mul(.48)).mul(fade))));
+    If(reliefOn.greaterThan(.5), () => { stone.assign(kerbWear(stone, id, fade)); });
   }).Else(() => { stone.assign(grit(pConcrete(c, p), p)); });
   return stone;
+}
+// What the street does to a kerb (High and Ultra): its edge worn round and paler, chipped
+// here and there by wheels and snowploughs, the face grimier the lower down, with black
+// rubber where tyres scraped it, and sand and dirt in the joint behind the top.
+// Allow one small nick in about 2% of metre intervals. Use the same position
+// on the cap and face, independent of the noise that shifts the stone joints.
+const kerbChip = () => {
+  const cell = floor(trackCoord);
+  const nick = step(.98, vnoise(vec2(cell, 7)));
+  const centre = vnoise(vec2(cell, 13)).mul(.8).add(.1);
+  const distance = abs(fract(trackCoord).sub(centre));
+  return smoothstep(0, .024, distance).oneMinus().mul(.009).mul(nick);
+};
+function kerbWear(c: N, id: N, fade: N) {
+  const k = kerbAt, ka = max(fwidth(k), .0015), face = k.lessThan(0);
+  const edge = abs(k), chipD = kerbChip();
+  const chipped = smoothstep(chipD.sub(ka), chipD.add(ka), edge).oneMinus().mul(smoothstep(0, .005, chipD)).mul(fade);
+  // Worn round and polished by feet and tyres.
+  const round = float(1).sub(smoothstep(0, max(.025, ka.mul(2)), edge)).mul(fade);
+  const out = c.mul(float(1).add(round.mul(.3))).toVar();
+  out.mulAssign(chipped.mul(.12).add(1));
+  If(face, () => {
+    const down = smoothstep(.01, .13, k.negate());
+    out.mulAssign(mix(vec3(.8, .79, .78), vec3(.46, .43, .38), down));
+    // Tyre rubber: long black smears in a band a few centimetres up, where cars parked.
+    const scraped = smoothstep(.45, .7, vnoise(vec2(trackCoord.mul(.27), id.mul(.13).add(5))));
+    const smear = smoothstep(.35, .7, vnoise(vec2(trackCoord.mul(2.2), k.mul(55)))).mul(smoothstep(.02, .045, k.negate())).mul(smoothstep(.13, .08, k.negate()));
+    out.assign(mix(out, vec3(.03, .03, .032), scraped.mul(smear).mul(.8).mul(fade)));
+  }).Else(() => {
+    // Sand and dirt in the joint with the paving behind.
+    const back = smoothstep(.25, .3, k).mul(fade);
+    out.assign(mix(out, out.mul(vec3(.78, .74, .66)), back));
+  });
+  return out;
 }
 // ---- Relief and sheen up close (High and Ultra: CLOSE_RELIEF) ----
 // The kerbs, stairs and tram rails are lit as if their surface had the depth it has: joints
@@ -132,6 +211,12 @@ function bumped(h: N) {
   const grad: N = r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det));
   return transformNormalToView(normalize(n.mul(abs(det)).sub(grad)));
 }
+// The relief's normal where it is on, else the ground's own (no cost for the height there).
+const reliefNormal = (height: () => N) => Fn(() => {
+  const n = transformNormalToView(normalWorldGeometry).toVar();
+  If(reliefOn.greaterThan(.5), () => { n.assign(bumped(height())); });
+  return n;
+})();
 const closeFade = (aa: N) => float(1).sub(smoothstep(.008, .05, aa)).mul(reliefOn);
 // A joint is a centimetre or so wide: drawn narrower than a few pixels, its slope comes and goes
 // from one pixel to the next (dotted, glinting lines), so it goes sooner than the rest.
@@ -144,7 +229,10 @@ function kerbHeight(p: N) {
   const id = floor(trackCoord.div(3.12)).mul(3).add(step(1.08, q)).add(step(2.02, q));
   const lean = vnoise(vec2(id, 4.7)).sub(.5).mul(.1);
   const grain = aggregate(vec2(trackCoord, positionWorld.y).add(p).mul(3.1)).r.sub(.5);
-  return joint.mul(-.005).add(lean.mul(q.sub(1.5))).add(grain.mul(.0007)).mul(closeFade(aa));
+  // The edge worn round, and the chips out of it (kerbWear).
+  const fromEdge = abs(kerbAt), round = smoothstep(.03, 0, fromEdge).mul(smoothstep(.03, 0, fromEdge)).mul(-.007);
+  const chip = kerbChip().sub(fromEdge).max(0).mul(-.2);
+  return joint.mul(-.005).add(lean.mul(q.sub(1.5))).add(grain.mul(.0007)).add(round).add(chip).mul(closeFade(aa));
 }
 // (stairStone's own coordinates: the step, metres across, the block, how worn.)
 function stairCoords(p: N) {
@@ -154,7 +242,11 @@ function stairCoords(p: N) {
   const along = u.add(vnoise(vec2(id, 1.3)).mul(len));
   const block = floor(along.div(len)).add(id.mul(7));
   const wear = float(1).sub(smoothstep(.3, .85, abs(u))).mul(riser.oneMinus());
-  return { id, u, y, riser, len, along, block, wear, at: mix(p, vec2(u, y), riser) };
+  // u locates block joints, but is constant along the side of a step.
+  // Project the granite grain along each vertical face's own tangent.
+  const tangent = vec2(normalWorldGeometry.z.negate(), normalWorldGeometry.x.negate());
+  const at = mix(p, vec2(dot(p, tangent), y), riser);
+  return { id, u, y, riser, len, along, block, wear, at };
 }
 function stairHeight(p: N) {
   const { u, len, along, block, at } = stairCoords(p);
@@ -180,7 +272,7 @@ function closeRoughness(id: number, p: N): N {
   let r: N;
   if (id === 20) r = float(.6).add(aggregate(p.mul(3.1)).r.sub(.5).mul(.2));
   else if (id === 21) r = float(.78).sub(stairCoords(p).wear.mul(.36));
-  else r = mix(.8, .22, railBand(.483, .865, float(.01)));
+  else r = mix(.8, .14, railBand(.483, .865, float(.01)));
   return mix(1, mix(r, min(r, .18), uWet.mul(.8)), reliefOn);
 }
 
@@ -188,14 +280,9 @@ function closeRoughness(id: number, p: N): N {
 // each tread is worn smoother and paler, and the risers are darker and streaked.
 function stairStone(c: N, p: N) {
   // trackCoord is the step's number times 16, plus 8 m plus the metres across (stoneCoord in map/stairs.ts).
-  const id = floor(trackCoord.div(16)), u = trackCoord.sub(id.mul(16)).sub(8), y = positionWorld.y;
-  const riser = float(1).sub(smoothstep(.45, .85, abs(normalWorldGeometry.y)));
-  const len = vnoise(vec2(id, 5.7)).mul(.6).add(1.15);
-  const along = u.add(vnoise(vec2(id, 1.3)).mul(len));
-  const block = floor(along.div(len)).add(id.mul(7));
+  const { u, y, riser, len, along, block, wear, at } = stairCoords(p);
   const tone = vnoise(vec2(block, 3.1)).mul(.2).add(.89);
   const tint = mix(vec3(1.03, 1, .96), vec3(.97, 1, 1.03), vnoise(vec2(block, 8.9)));
-  const wear = float(1).sub(smoothstep(.3, .85, abs(u))).mul(riser.oneMinus());
   const stone = c.mul(tone).mul(tint).mul(mix(1, .76, riser)).mul(wear.mul(.07).add(1)).toVar();
   // Lichen and old dirt in patches, as on a garden flight under trees.
   const patch = smoothstep(.56, .78, fbm2(p.mul(.45).add(vec2(u, y).mul(.3)))).mul(wear.mul(.7).oneMinus());
@@ -207,7 +294,6 @@ function stairStone(c: N, p: N) {
     const fade = float(1).sub(smoothstep(.025, .15, aa));
     // Quartz and dark mica, finer than the stone; on a riser the grain is laid out
     // across and up its face instead of over the ground.
-    const at = mix(p, vec2(u, y), riser);
     const grain = aggregate(at.mul(3.1)).r.sub(.5).mul(wear.mul(.4).oneMinus());
     stone.mulAssign(vec3(grain.mul(1.9).add(1), grain.mul(1.75).add(1), grain.mul(1.55).add(1)));
     // Dark mica and pale feldspar specks, and a cloudy mottle over each block.
@@ -215,18 +301,56 @@ function stairStone(c: N, p: N) {
     stone.mulAssign(float(1).sub(smoothstep(.7, .86, vnoise(fine)).mul(.28)).add(smoothstep(.74, .9, vnoise(fine.add(17.3))).mul(.16)));
     stone.mulAssign(fbm2(at.mul(1.7).add(vec2(block, block.mul(.37)))).mul(.16).add(.92));
     // Rain runs down the risers and leaves darker streaks.
-    stone.mulAssign(float(1).sub(riser.mul(smoothstep(.45, .8, vnoise(vec2(u.mul(7), y.mul(.6))))).mul(.12)));
+    stone.mulAssign(float(1).sub(riser.mul(smoothstep(.45, .8, vnoise(vec2(at.x.mul(7), y.mul(.6))))).mul(.12)));
     stone.mulAssign(float(1).sub(joint.mul(.5).mul(fade)));
   });
   return grit(stone, p);
 }
+// How far a point is from the nearest edge of a Voronoi cell (in cell units): straight
+// edges meeting at angles, as asphalt cracks into blocks. (Inigo Quilez's two-pass border
+// distance, over the cells next to the point.)
+const CRACK_CELL = 2.4; // m
+const PATCH_CUT = [2.3, 1.4] as const; // m
+function cellBorder(x: N) {
+  const n = floor(x), f = fract(x);
+  const mr = vec2(0).toVar(), mg = vec2(0).toVar(), md = float(8).toVar();
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const g = vec2(i, j), r = g.add(hash32(n.add(g)).xy).sub(f), d = dot(r, r);
+    If(d.lessThan(md), () => { md.assign(d); mr.assign(r); mg.assign(g); });
+  }
+  const border = float(8).toVar();
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const g = mg.add(vec2(i, j)), r = g.add(hash32(n.add(g)).xy).sub(f), e = r.sub(mr);
+    If(dot(e, e).greaterThan(1e-5), () => { border.assign(min(border, dot(mr.add(r).mul(.5), normalize(e)))); });
+  }
+  return border;
+}
 function pAsphalt(c0: N, p: N) {
   const c = c0.mul(fbm(p.mul(0.3)).mul(0.18).add(0.9)).toVar();
   c.mulAssign(mix(1, 0.9, smoothstep(0.62, 0.66, fbm(p.mul(0.07).add(3)))));
-  const d = detail(p, 0.06), dc = detail(p, 0.15);
+  const d = detail(p, 0.06), dc = detail(p, 0.15), dp = detail(p, .3), dn = detail(p, .04);
+  // (Half a pixel, in metres, for the patches' sealed edges.)
+  const patchAa = max(length(fwidth(p)).mul(.5), 1e-4);
+  // (Half a pixel, in metres, for the cracks' edges.)
+  const crackAa = max(length(fwidth(p)).mul(.5), 1e-4);
   If(surfaceDetail.greaterThan(.5), () => {
     const stone=aggregate(p).r.sub(.5);
     c.mulAssign(float(1).add(stone.mul(1.48)));
+    // Patched where it has been dug up: a newer, darker and smoother mix, cut in with a saw
+    // in rectangles a metre or two across (some side by side), its edge sealed with a band
+    // of bitumen a couple of centimetres wide. Each stretch of street of 40 m or so has its
+    // cuts turned its own way. (High and Ultra.)
+    If(reliefOn.greaterThan(.5), () => {
+      const turn = hash12(floor(p.div(40)).add(3.3)).mul(3.1416);
+      const q = settPoint(p, vec2(cos(turn), sin(turn)));
+      const g: N = q.div(vec2(PATCH_CUT[0], PATCH_CUT[1])), f: N = fract(g);
+      const cut = step(.8, vnoise(floor(g).mul(.53).add(51))).mul(step(.55, vnoise(p.mul(.05).add(17))));
+      const edge = min(min(f.x, f.x.oneMinus()).mul(PATCH_CUT[0]), min(f.y, f.y.oneMinus()).mul(PATCH_CUT[1])).add(vnoise(p.mul(23)).sub(.5).mul(.006));
+      const patch = cut.mul(dp);
+      const seal = float(1).sub(smoothstep(.018, patchAa.add(.02), edge)).mul(cut).mul(dn);
+      c.mulAssign(float(1).add(stone.mul(mix(1.48, 1.1, patch))).div(float(1).add(stone.mul(1.48))));
+      c.mulAssign(mix(1, .86, patch).mul(float(1).sub(seal.mul(.4))));
+    });
   }).Else(() => {
     If(d.greaterThan(0), () => { c.addAssign(vnoise(p.mul(16)).sub(0.5).mul(0.07).mul(d)); });
   });
@@ -235,8 +359,24 @@ function pAsphalt(c0: N, p: N) {
   c.mulAssign(float(1).sub(smoothstep(0.6, 0.85, vnoise(p.mul(vec2(0.9, 0.25)).add(23))).mul(0.06)));
   If(dc.greaterThan(0), () => {
     // (Broken into stretches: whole, the noise's contours close into loops that read as scribbles from the pavement.)
-    const crack = float(1).sub(smoothstep(0, 0.016, abs(vnoise(p.mul(0.7)).sub(0.5)))).mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
-    c.mulAssign(float(1).sub(crack.mul(0.3).mul(dc).mul(smoothstep(0.55, 0.7, vnoise(p.mul(0.06).add(2))))));
+    // (Shaken off the noise's smooth contours by a finer one, so a crack zigzags as one does.)
+    const pc = vec2(p).toVar(), line = float(0).toVar(), dark = float(.3).toVar();
+    If(reliefOn.greaterThan(.5), () => {
+      // From the street (High and Ultra): asphalt cracks into blocks a couple of metres
+      // across, along straight runs that meet at angles, jagged at the centimetre; a few
+      // millimetres to a centimetre wide, changing along the run, drawn sharp. Some have
+      // been sealed with a band of bitumen a few centimetres wide, darker still.
+      pc.addAssign(vec2(.05, -.04).mul(vnoise(p.mul(3.1).add(3)).sub(.5)).add(vec2(.014, .018).mul(vnoise(p.mul(23).add(7)).sub(.5))));
+      const sealed = smoothstep(.6, .66, vnoise(p.mul(.11).add(41)));
+      const width = mix(mix(.0015, .005, vnoise(p.mul(1.3).add(5))), .02, sealed);
+      const border = cellBorder(pc.div(CRACK_CELL)).mul(CRACK_CELL);
+      line.assign(float(1).sub(smoothstep(width.sub(crackAa).max(0), width.add(crackAa), border)));
+      dark.assign(mix(.42, .72, sealed));
+    }).Else(() => {
+      line.assign(float(1).sub(smoothstep(0, 0.016, abs(vnoise(pc.mul(0.7)).sub(0.5)))));
+    });
+    const crack = line.mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
+    c.mulAssign(float(1).sub(crack.mul(dark).mul(dc).mul(smoothstep(0.55, 0.7, vnoise(p.mul(0.06).add(2))))));
   });
   return c;
 }
@@ -271,9 +411,57 @@ function pSetts(c: N, p: N, sx: number, sy: number) {
 const pMosaic = (c: N, p: N) => c.mul(pavementStones(p, false)).mul(fbm(p.mul(0.25)).mul(0.1).add(0.95));
 // (A surveyed pavement: the same stones in Prague's patterns, webgpu/mosaic.ts.)
 const pPaved = (c: N, p: N) => c.mul(pavementStones(p, true)).mul(fbm(p.mul(0.25)).mul(0.1).add(0.95));
+// One slab (or pour) of a laid surface, as blocks() lays them, in rows half a slab apart:
+// how far the point is from the nearest joint (metres, the edge a little chipped), the
+// slab's own number, and where in it the point is (from its middle, metres).
+function slabAt(q: N, sx: number, sy: number, chip: number) {
+  const qy = q.y.div(sy), qx = q.x.div(sx).add(step(1, mod(floor(qy), 2)).mul(.5));
+  const g = vec2(qx, qy), f = fract(g);
+  const e = min(f, f.oneMinus()).mul(vec2(sx, sy));
+  const id = hash12(floor(g));
+  const edge = min(e.x, e.y);
+  return { edge: chip ? edge.add(vnoise(q.mul(23).add(id.mul(57))).sub(.5).mul(chip)) : edge, id, at: f.sub(.5).mul(vec2(sx, sy)) };
+}
+// Each slab has settled a little its own way: a slope of up to `tilt` across it, so the
+// sun catches one edge of a joint and not the other.
+const slabTilt = (s: ReturnType<typeof slabAt>, tilt: number) =>
+  dot(vec2(hash12(vec2(s.id, 1.3)), hash12(vec2(s.id, 2.9))).sub(.5).mul(tilt * 2), s.at);
+// Up close in street view (High and Ultra), stone slabs as cut granite: each its own shade and tint, the
+// grain of quartz and dark mica, sand in the joints, the arrises worn paler and the dirt
+// kept along the joints. `aa`: a pixel's size in metres.
+const STONE_SLAB = [.6, .4] as const;
+function stoneSlabs(c: N, q: N, aa: N, near: N, mid: N) {
+  const s = slabAt(q, STONE_SLAB[0], STONE_SLAB[1], .004);
+  const joint = float(1).sub(smoothstep(float(.004).sub(aa), float(.004).add(aa), s.edge));
+  const arris = float(1).sub(smoothstep(.006, .02, s.edge)).sub(joint);
+  const verge = float(1).sub(smoothstep(.006, .06, s.edge));
+  const tint = mix(vec3(1.04, 1, .95), vec3(.96, .99, 1.04), hash12(vec2(s.id, 8.9)));
+  const k = c.mul(s.id.mul(.2).add(.89)).mul(tint).toVar();
+  const grain: N = aggregate(q.mul(3.1)).r.sub(.5).mul(mid);
+  k.mulAssign(vec3(grain.mul(1.5).add(1), grain.mul(1.4).add(1), grain.mul(1.25).add(1)));
+  // (Dark mica where one fine noise is high, pale feldspar where it is low: one lookup for both.)
+  const fine = vnoise(q.mul(70));
+  k.mulAssign(float(1).sub(smoothstep(.7, .86, fine).mul(.24).mul(near)).add(smoothstep(.26, .1, fine).mul(.14).mul(near)));
+  k.mulAssign(vnoise(q.mul(1.7).add(vec2(s.id.mul(41), s.id.mul(13)))).mul(.14).add(.93));
+  const fade = float(1).sub(smoothstep(.006, .03, aa));
+  k.mulAssign(float(1).sub(verge.mul(.1)).add(arris.mul(.08).mul(fade)));
+  // Beyond the joints' own width they still show, as a faint line.
+  const line = float(1).sub(float(1).sub(smoothstep(.004, .015, s.edge)).mul(.28));
+  return k.mul(mix(line, float(1).sub(joint.mul(.55)), fade));
+}
+function slabHeight(q: N) {
+  const aa = max(.0015, length(fwidth(q)).mul(.62));
+  const s = slabAt(q, STONE_SLAB[0], STONE_SLAB[1], 0);
+  const joint = float(1).sub(smoothstep(.003, max(.012, aa.mul(5)), s.edge)).mul(jointFade(aa));
+  // (Not the stone's grain: at a millimetre a texel it tilts the light away from the sun.)
+  return joint.mul(-.004).add(slabTilt(s, .012)).mul(closeFade(aa));
+}
 function pSlabs(c: N, p: N) {
   const d = detail(p, 0.4), s = c.mul(0.95).toVar();
-  If(d.greaterThan(0), () => {
+  const aa = max(.0015, length(fwidth(p)).mul(.62)), near = detail(p, .05), mid = detail(p, .3);
+  If(reliefOn.greaterThan(.5), () => {
+    s.assign(mix(s, stoneSlabs(c, p, aa, near, mid), d));
+  }).ElseIf(d.greaterThan(0), () => {
     const b = blocks(p, 0.6, 0.4);
     s.assign(mix(s, mix(c.mul(0.72), c.mul(b.y.mul(0.15).add(0.9)), smoothstep(0.004, 0.015, b.x)), d));
   });
@@ -298,6 +486,15 @@ function pGrass(c0: N, p: N, seasonal: boolean, season: typeof uGroundSeason = u
   c.assign(mix(c, c.mul(vec3(0.84, 0.92, 0.96)), smoothstep(0.55, 0.8, clump).mul(seen1).mul(0.7)));
   c.assign(mix(c, c.mul(vec3(1.1, 1.04, 0.86)), smoothstep(0.45, 0.2, clump).mul(seen1).mul(0.45)));
   c.mulAssign(float(1).add(tufts.mul(0.2).mul(seen2)));
+  // From the street (High and Ultra): a lawn is never one green. Broad swathes a dozen
+  // metres or so across run drier and yellower, others lusher and darker, and the whole is a
+  // little less vivid than paint.
+  If(reliefOn.greaterThan(.5), () => {
+    const swathe = vnoise(p.mul(0.075).add(vec2(13, 71)));
+    c.assign(mix(c, c.mul(vec3(1.1, 1.0, 0.72)), smoothstep(0.55, 0.8, swathe).mul(0.6)));
+    c.assign(mix(c, c.mul(vec3(0.78, 0.88, 0.92)), smoothstep(0.42, 0.2, swathe).mul(0.6)));
+    c.assign(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, 0.85));
+  });
   If(d.greaterThan(0), () => {
     // The blades themselves, close up: fine streaks that all lean one way over a few metres.
     const lean = vnoise(p.mul(0.11).add(5)).mul(6.2832);
@@ -390,9 +587,56 @@ function pField(c0: N, p: N) {
   If(fine.greaterThan(0), () => { c.addAssign(vnoise(p.mul(6)).sub(0.5).mul(0.04).mul(fine)); });
   return c;
 }
+// Up close in street view (High and Ultra), cast concrete in yards and on open ground: each pour a
+// slightly different mix, the sand and stones of the aggregate, pores, the broom's lines
+// across the pour, water marks and oil, a hairline crack across some pours, dirt and
+// moss along the sawn joints and their edges chipped.
+const POUR = [3, 2.4] as const;
+const pourDamp = (q: N, id: N) => vnoise(q.mul(.3).add(vec2(id.mul(5), 1)));
+// A hairline crack over some pours, in stretches (a crack is about a centimetre wide; the
+// noise runs about 1.2 of its units a metre).
+const pourCrack = (q: N, id: N, damp: N, w: N) => float(1).sub(smoothstep(0, w, abs(vnoise(q.mul(.8).add(id.mul(17))).sub(.5))))
+  .mul(step(.6, id)).mul(smoothstep(.48, .6, damp));
+function castConcrete(c: N, q: N, aa: N, near: N, mid: N) {
+  const s = slabAt(q, POUR[0], POUR[1], .008);
+  const joint = float(1).sub(smoothstep(float(.005).sub(aa), float(.005).add(aa), s.edge));
+  const verge = float(1).sub(smoothstep(.01, .09, s.edge));
+  const tint = mix(vec3(1.03, 1.01, .96), vec3(.97, 1, 1.03), hash12(vec2(s.id, 3.7)));
+  const k = c.mul(s.id.sub(.5).mul(.12).add(1)).mul(tint).toVar();
+  k.mulAssign(vnoise(q.mul(.45).add(vec2(s.id.mul(9), 4))).mul(.16).add(.92));
+  k.mulAssign(aggregate(q.mul(1.4)).r.sub(.5).mul(.6).mul(mid).add(1));
+  k.mulAssign(vnoise(vec2(q.x.mul(.7), q.y.mul(48)).add(s.id.mul(31))).sub(.5).mul(.07).mul(near).add(1));
+  // (Pores where one fine noise is high, pale sand where it is low.)
+  const fine = vnoise(q.mul(63));
+  k.mulAssign(float(1).sub(smoothstep(.76, .9, fine).mul(.22).mul(near)).add(smoothstep(.22, .08, fine).mul(.12).mul(near)));
+  // One broad noise for the damp: water marks where it is high, moss in the joints and
+  // the cracks' stretches where it is lower.
+  const damp = pourDamp(q, s.id);
+  k.mulAssign(float(1).sub(smoothstep(.62, .84, damp).mul(.13)));
+  const crack = pourCrack(q, s.id, damp, max(.01, aa.mul(1.4))).mul(mid);
+  k.mulAssign(float(1).sub(crack.mul(.3)));
+  const moss = smoothstep(.5, .25, damp).mul(verge);
+  k.assign(mix(k, k.mul(vec3(.8, .88, .68)), moss.mul(.55)));
+  k.mulAssign(float(1).sub(verge.mul(.1)));
+  const fade = float(1).sub(smoothstep(.006, .03, aa));
+  const line = float(1).sub(float(1).sub(smoothstep(.01, .04, s.edge)).mul(.2));
+  return k.mul(mix(line, float(1).sub(joint.mul(.6)), fade));
+}
+function concreteHeight(q: N) {
+  const aa = max(.0015, length(fwidth(q)).mul(.62));
+  const s = slabAt(q, POUR[0], POUR[1], 0);
+  const joint = float(1).sub(smoothstep(.004, max(.016, aa.mul(5)), s.edge)).mul(jointFade(aa));
+  const crack = pourCrack(q, s.id, pourDamp(q, s.id), float(.012)).mul(jointFade(aa));
+  return joint.mul(-.007).sub(crack.mul(.002)).add(slabTilt(s, .006)).mul(closeFade(aa));
+}
 function pConcrete(c: N, p: N) {
   const b = blocks(p, 3, 2.4), dl = detail(p, 1);
-  return c.mul(fbm(p.mul(0.4)).mul(0.12).add(0.9)).mul(mix(0.8, 1, smoothstep(0.01, 0.04, b.x).mul(dl).add(dl.oneMinus())));
+  const out = c.mul(fbm(p.mul(0.4)).mul(0.12).add(0.9)).mul(mix(0.8, 1, smoothstep(0.01, 0.04, b.x).mul(dl).add(dl.oneMinus()))).toVar();
+  const aa = max(.0015, length(fwidth(p)).mul(.62)), near = detail(p, .05), mid = detail(p, .3);
+  If(reliefOn.greaterThan(.5), () => {
+    out.assign(mix(out, castConcrete(c, p, aa, near, mid), dl));
+  });
+  return out;
 }
 function pWater(c0: N, p: N, time: N) {
   const c = vec3(c0).toVar(), d = detail(p, 0.5);
@@ -417,9 +661,13 @@ function grit(c0: N, p: N) {
   });
   return c;
 }
-// Road paint after a few winters (pPaint in shading.ts): dulled and uneven, worn through in
-// patches to the grey of the road under it, chipped up close, with the street's grime.
+// Neighbouring lines and crossings share a repaint age. The ramps straddle
+// the 30th, 70th and 90th percentiles of vnoise (pPaint in shading.ts).
 function pPaint(c0: N, p: N) {
+  const section = vnoise(p.div(140)).toVar();
+  const age = smoothstep(.34, .40, section).mul(.19).add(.04)
+    .add(smoothstep(.60, .66, section).mul(.35))
+    .add(smoothstep(.765, .825, section).mul(.42)).toVar();
   const c = vec3(c0).mul(vec3(.93, .92, .88)).mul(fbm(p.mul(.35)).mul(.14).add(.88)).toVar();
   const wear = smoothstep(.5, .8, fbm(p.mul(1.1).add(13)).mul(.7).add(vnoise(p.mul(4.3)).mul(.3)));
   const near = detail(p, .04);
@@ -429,7 +677,56 @@ function pPaint(c0: N, p: N) {
   const specks = smoothstep(.86, .95, vnoise(p.mul(61).add(7))).mul(near);
   c.assign(mix(c, vec3(.3, .3, .29), clamp(wear.mul(.72).add(chips.mul(.7)), 0, .85)));
   c.mulAssign(float(1).sub(specks.mul(.35)));
-  return grit(grit(c, p), p.add(41));
+  c.assign(mix(c0, c, age));
+  // Paint on setts lies on the stones and not in the joints between them, which stay dark
+  // with dirt, and it takes the stones' humps and hollows (the setts' scan, laid as the setts
+  // under it are: `lay` less PAINT_ON_SETTS; 0 where the paint isn't on setts).
+  // (The same two ways pSetts draws them: the scan in street view, else plain blocks.)
+  const onSetts = step(PAINT_ON_SETTS - 1, lay), angle = lay.sub(PAINT_ON_SETTS);
+  const q = settPoint(p, vec2(cos(angle), sin(angle).negate()));
+  If(settDetail.greaterThan(.5), () => {
+    const stones = settScan.sample(q.div(2.5)).r;
+    c.mulAssign(float(1).add(stones.sub(.5).mul(.9).mul(onSetts)));
+    c.assign(mix(c, vec3(.11, .105, .1), smoothstep(.43, .33, stones).mul(.9).mul(onSetts)));
+  }).Else(() => {
+    const d = detail(p, .17);
+    If(onSetts.mul(d).greaterThan(0), () => {
+      const b = blocks(q, .17, .14);
+      c.assign(mix(c, vec3(.11, .105, .1), float(1).sub(smoothstep(.004, .02, b.x)).mul(.9).mul(d)));
+    });
+  });
+  // From the street (High and Ultra): paint as it lies on a city road. It is a film over the
+  // asphalt, so the stone's pits and voids show through it as grey dots; traffic has laid a
+  // dull grey film of dirt over it, thicker in broad drifts; and tyres have left long dark
+  // smears. Fresh white is never as bright as the sun makes it here otherwise.
+  If(reliefOn.greaterThan(.5), () => {
+    const mid = detail(p, .2);
+    const stone = aggregate(p.mul(1.4)).r;
+    c.assign(mix(c, c.mul(vec3(.5, .5, .49)), smoothstep(.48, .4, stone).mul(near.mul(.6).add(.4))));
+    const film = vnoise(p.mul(.6).add(31));
+    c.assign(mix(c, vec3(.36, .35, .33), smoothstep(.3, .8, film).mul(.35).add(.12).mul(age)));
+    // (Smears a few metres long and a hand or two wide, at the angle traffic crosses them.)
+    const q = vec2(dot(p, vec2(.8, .6)), dot(p, vec2(-.6, .8)));
+    const smear = smoothstep(.62, .82, vnoise(q.mul(vec2(.35, 6)).add(7))).mul(smoothstep(.45, .75, film));
+    c.assign(mix(c, vec3(.06, .06, .065), smear.mul(.55).mul(mid).mul(age)));
+    // Old paint's edges: lines and bars aren't cut clean after a few winters but eaten in by
+    // a few centimetres, raggedly, the road showing where the paint has gone, and what is
+    // left at the edge thin and grey. (`hold`: the strip's offset from its centre line and
+    // its width, held() in shading.ts; none on painted shapes that aren't strips.)
+    const hold = attribute('hold', 'vec3');
+    If(hold.z.greaterThan(0), () => {
+      const edge = hold.z.mul(.5).sub(length(hold.xy)).max(0);
+      const localWear = smoothstep(.2, .7, vnoise(p.mul(.13).add(57)));
+      // (Mostly a straight edge a little worn back, broken by sharp chips a few centimetres
+      // long, now and then a deeper one: not a wave.)
+      const chip = smoothstep(.58, .66, vnoise(p.mul(16).add(11))), fleck = smoothstep(.55, .62, vnoise(p.mul(47).add(3)));
+      const eaten = localWear.mul(.008).add(chip.mul(localWear.mul(.045).add(.01))).add(fleck.mul(.01)).mul(mid).mul(age);
+      If(edge.lessThan(eaten), () => { Discard(); });
+      const thin = float(1).sub(smoothstep(eaten, eaten.add(.04), edge)).mul(mid);
+      c.assign(mix(c, vec3(.33, .33, .32), thin.mul(.6).mul(age)));
+    });
+  });
+  return mix(c, grit(grit(c, p), p.add(41)), age);
 }
 // A planted flower bed (pFlowerbed in shading.ts): bedding plants grown into a cover over the
 // earth, flowering in one colour a bed, the season's; from afar the bed's green and colour mixed.
@@ -479,7 +776,8 @@ function pattern(id: number, c: N, p: N, time: N, seasonal: boolean): N {
       If(surfaceDetail.lessThan(.5),()=>{ road.assign(grit(road,p)); });
       return road;
     }
-    case 18: return railProfile(c);
+    case 18: return railProfile(c, p);
+    case 27: return pathBorder(c,p);
     case 20: return graniteKerb(c,p);
     case 21: return stairStone(c,p);
     case 2: return grit(pSetts(c, p, 0.17, 0.14), p);
@@ -504,7 +802,7 @@ function pattern(id: number, c: N, p: N, time: N, seasonal: boolean): N {
 // WEATHER_GLSL: the colour, and in .a how much of a mirror the ground is there (shine).
 function weathered(id: number, c0: N, p: N, time: N) {
   if (id === 10 || id === 17) return vec4(c0, select(uWater.greaterThan(0.5), 0, 0.35));
-  const paved = id <= 4 || id === 9 || id === 16 || id === 18 || id === 20 || id === 21 || id >= 22, road = id === 1 || id === 2;
+  const paved = id <= 4 || id === 9 || id === 16 || id === 18 || id === 20 || id === 21 || (id >= 22 && id !== 26), road = id === 1 || id === 2;
   const c = vec3(c0).toVar(), shine = float(0).toVar();
   // (Derivatives outside the branches.)
   const ripple = paved ? detail(p, 0.12) : float(0);
@@ -528,7 +826,8 @@ function weathered(id: number, c0: N, p: N, time: N) {
       });
     }
   });
-  If(uSnow.greaterThan(0.01), () => {
+  // (A railway's rail heads, 26, stay bare: the trains keep them clear.)
+  if (id !== 26) If(uSnow.greaterThan(0.01), () => {
     const lie = road ? uStreetSnow : paved ? uStreetSnow.mul(0.85).add(0.15) : float(1);
     const n = fbm2(p.mul(0.3).add(9)).mul(0.6).toVar();
     const cover = smoothstep(n, n.add(0.25), uSnow.mul(lie).mul(1.15));
@@ -586,7 +885,7 @@ function groundMaterial(
   base: THREE.MeshLambertMaterial, id: number, time: { value: number },
   relief: GroundInputs['relief'] = null, deck: GroundInputs['deck'] = null,
   dig = false, photo: GroundInputs['photo'] = null, sheltered = false,
-  seasonal = true, raster: GroundInputs['raster'] = null,
+  seasonal = true, raster: GroundInputs['raster'] = null, upright = false,
 ) {
   // (The kerbs, stairs and rails can shine: closeRoughness.)
   const glossy = id === 18 || id === 20 || id === 21;
@@ -596,7 +895,7 @@ function groundMaterial(
   Object.assign(m, { side: base.side, depthWrite: base.depthWrite, depthTest: base.depthTest, transparent: base.transparent, opacity: base.opacity });
   const inputs = { relief, deck, photo, raster };
   const shade = (n: N, pattern: number, seasonal = true, day = false) => {
-    const g = groundGraph(pattern, time, inputs, dig, sheltered, seasonal, day);
+    const g = groundGraph(pattern, time, inputs, dig, sheltered, seasonal, day, upright);
     Object.assign(n, {
       colorNode: g.color, aoNode: g.ao, emissiveNode: g.emissive, normalNode: g.normal, ...(g.roughness ? { roughnessNode: g.roughness, metalnessNode: float(0) } : {}),
       maskNode: g.mask, rasterMap: raster?.texture, rasterBox: raster && boxOf(raster.box),
@@ -638,13 +937,13 @@ function heldMaterial(material: THREE.MeshLambertMaterial) {
   (material as unknown as MeshLambertNodeMaterial).positionNode = heldPosition;
   return material;
 }
-function groundGraph(id: number, time: { value: number }, { relief, deck, photo, raster }: GroundInputs, dig: boolean, sheltered: boolean, seasonal: boolean, day = false) {
-  const key = `${id} ${!!relief} ${!!relief?.sky} ${!!deck} ${!!deck?.mask} ${!!photo} ${!!raster} ${dig} ${sheltered} ${seasonal} ${day}`;
+function groundGraph(id: number, time: { value: number }, { relief, deck, photo, raster }: GroundInputs, dig: boolean, sheltered: boolean, seasonal: boolean, day = false, upright = false) {
+  const key = `${id} ${!!relief} ${!!relief?.sky} ${!!deck} ${!!deck?.mask} ${!!photo} ${!!raster} ${dig} ${sheltered} ${seasonal} ${day} ${upright}`;
   let byKey = groundGraphs.get(time);
   if (!byKey) groundGraphs.set(time, (byKey = new Map()));
   let graph = byKey.get(key);
   if (graph) return graph;
-  const g = groundColor(id, timeOf(time), !!relief, deck ? !!deck.mask : null, dig, !!photo, sheltered, seasonal).toVar();
+  const g = groundColor(id, timeOf(time), !!relief, deck ? !!deck.mask : null, dig, !!photo, sheltered, seasonal, upright).toVar();
   // Open water: its waves' slope, shared by the lighting and by what it mirrors.
   const wp = vec2(positionWorld.x, positionWorld.z.negate());
   const isWater = id === 10 || id === 17, quietWater = id === 17;
@@ -659,7 +958,7 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
       const l = day ? vec3(0) : lampLight(slope ? positionWorld.add(vec3(slope.x, 0, slope.y).mul(6)) : positionWorld, normalView).toVar();
       const sky = !isWater && !sheltered && !day ? mirrorOf(g.a, timeOf(time)) : uSkyRef;
       const e: N = day ? uSkyRef.mul(g.a).toVar()
-        : g.rgb.mul(l).add(sky.add(l.mul(smoothstep(LAMP_MIRROR[0], LAMP_MIRROR[1], dot(l, vec3(0.3, 0.59, 0.11))).mul(0.85))).mul(g.a)).toVar();
+        : paleLit(g.rgb, l).add(sky.add(l.mul(smoothstep(LAMP_MIRROR[0], LAMP_MIRROR[1], dot(l, vec3(0.3, 0.59, 0.11))).mul(0.85))).mul(g.a)).toVar();
       // Seen at a slant (from the street), wet ground mirrors far more than from above: the
       // sky low over the far end of the street, on what is wet enough to shine.
       if (!isWater && !sheltered) {
@@ -685,7 +984,9 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
         n.assign(normalize(n.add(vec3(world.x, 0, world.y.negate()).mul(abs(n.y)))));
       });
       return transformNormalToView(n);
-    })() : id === 3 || id === 16 ? pavementNormal(laid(wp), layAxes())
+    })() : id === 4 ? reliefNormal(() => slabHeight(laid(wp))) : id === 9 && !upright ? reliefNormal(() => concreteHeight(laid(wp)))
+      : id === 3 || id === 16 ? pavementNormal(laid(wp), layAxes())
+      : id === 27 ? reliefNormal(() => smoothstep(0, .012, borderEdge(wp)).mul(.005))
       : id === 20 ? bumped(kerbHeight(wp)) : id === 21 ? bumped(stairHeight(wp)) : id === 18 ? bumped(railHeight()) : null,
     roughness: id === 18 || id === 20 || id === 21 ? closeRoughness(id, wp) : null,
   };
@@ -693,7 +994,8 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
   return graph;
 }
 // deck: null off the bridges and out of the tunnels, else whether its level has a mask.
-function groundColor(id: number, time: N, relief: boolean, deck: boolean | null, dig: boolean, photo: boolean, sheltered: boolean, seasonal: boolean) {
+// `upright`: a wall at a step, its pattern laid along the face and up it (patterned in shading.ts).
+function groundColor(id: number, time: N, relief: boolean, deck: boolean | null, dig: boolean, photo: boolean, sheltered: boolean, seasonal: boolean, upright = false) {
   return Fn(() => {
     const w = positionWorld.toVar();
     const wp = vec2(w.x, w.z.negate()).toVar();
@@ -701,7 +1003,8 @@ function groundColor(id: number, time: N, relief: boolean, deck: boolean | null,
       If(w.y.greaterThan(uCut.y).and(distance(w.xz, uCut.xz).lessThan(uCut.w)), () => { Discard(); });
       if (deck) If(tileTexture('mask', wp).r.lessThan(0.5), () => { Discard(); });
     }
-    const c = vec3(photo ? tileTexture('photo', wp).rgb : pattern(id, vec3(materialColor), wp, time, seasonal)).toVar();
+    const at = upright ? vec2(dot(w.xz, normalize(vec2(normalWorldGeometry.z.negate(), normalWorldGeometry.x).add(1e-6))), w.y) : wp;
+    const c = vec3(photo ? tileTexture('photo', wp).rgb : pattern(id, vec3(materialColor), at, time, seasonal)).toVar();
     // Hill shading and the broad variation (broad), baked together for a tile.
     if (relief) c.mulAssign(tileTexture('relief', wp).r);
     else c.mulAssign(fbm(wp.mul(0.004)).mul(0.14).add(0.93));
@@ -726,6 +1029,8 @@ const toneCurve = Fn(([color, exposure]: N[]) => {
 export const SEND_CHANGED_MATRICES = { value: true };
 
 export function configureRenderer(renderer: WebGPURenderer) {
+  // Shops' own signs are drawn and copied into their atlas as walls are built (shopSigns.ts).
+  setSignRenderer(renderer as never);
   const library = renderer.library as any;
   const fromMaterial = library.fromMaterial.bind(library);
   library.fromMaterial = (legacy: THREE.Material) => {
@@ -734,6 +1039,8 @@ export function configureRenderer(renderer: WebGPURenderer) {
       const key = legacy.customProgramCacheKey();
       for (const p of ports) if (p.match.test(key)) p.port(node, legacy);
       // Wear on flat paint (wear.ts), over whatever colour the ports gave it.
+      // A photographic surface over the flat paint (triplanar.ts), before the wear.
+      if (legacy.userData?.detail) triplanarNode(node, legacy.userData.detail);
       if (legacy.userData?.wear) wearNode(node, legacy.userData.wear);
       // The shadow pass reads the scene's own (legacy) material, not this one: a port's
       // shadow position (the people's animation, the trees' crowns) goes on it too, and

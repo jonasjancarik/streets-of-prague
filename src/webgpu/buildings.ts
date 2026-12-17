@@ -7,20 +7,25 @@
 import * as THREE from 'three';
 import {
   Fn, If, Discard, uniformArray, float, int, vec2, vec3, vec4, texture, attribute, vertexColor, positionWorld, normalWorld, normalWorldGeometry, transformNormalToView, diffuseColor,
-  materialColor, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, reflect, pow, uniform, renderGroup, uv,
+  materialColor, materialEmissive, materialReference, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, cameraWorldMatrix, positionViewDirection, normalView, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
+import { finishMap } from '../landmarkFinish.ts';
 import { passageAtlas } from '../passageMaterial.ts';
-import { facadeFinishes, shopReady, SIGN_WORDS } from '../facadeFinishes.ts';
+import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES, SIGN_SLOT_STEP, STOCK_SIGNS } from '../facadeFinishes.ts';
+import { signAtlas, ATLAS, SLOT, INFO, SIGN_LEVELS, BANNERS, LET_BANNER } from '../shopSigns.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
-import { WINDOWS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, BARE } from '../shading.ts';
+import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
 import { lampLit } from './lamps.ts';
 import { EDGE, EDGE_STEP } from '../map/roofEdges.ts';
-import { type N, follow, followColor, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
+import { FESTIVE_GLOW, GOODS_GLOW } from '../christmasTree.ts';
+import { type N, follow, followColor, followVec, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
 import { DOME } from '../sky.ts';
 import { CLOSE_RELIEF } from '../streetSurface.ts';
 
 const uZenith: N = followColor(DOME.zenith), uHorizon: N = followColor(DOME.horizon);
+// The street-level finish of plaster and bare walls (High and Ultra).
+const uCloseRelief: N = follow(CLOSE_RELIEF);
 // Which way the sun (or at night the moon) stands, for the relief of the roofs' tiles and seams.
 const uSunDir: N = (() => {
   const u = uniform(SUN_DIR.value.clone()).setGroup(renderGroup);
@@ -443,11 +448,59 @@ function facadeWalls(c: N, f: N, bayWidth: N, fWidth: N) {
   return mix(w, w.mul(1.08), float(1).sub(m).mul(step(0.92, storey)).mul(upper).mul(d));
 }
 
+// The plaster scan (street-plaster.webp, two metres square: r its shade, gb its slope) for
+// the walls of buildings-procedural, a flat grey until it has loaded.
+const plasterStandIn = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+plasterStandIn.wrapS = plasterStandIn.wrapT = THREE.RepeatWrapping; plasterStandIn.needsUpdate = true;
+const plasterMap = texture(plasterStandIn).onRenderUpdate(() => { plasterMap.value = facadeFinishes.plaster ?? plasterStandIn; });
+
+// A party wall or another wall without windows, seen from the street: the plaster's own
+// grain, patches where it was mended in a smoother, paler coat (trowelled in rough
+// rectangles), and near the foot, where the damp gets in, the odd place where it has come
+// away and the brick shows. (High and Ultra; from further off, the plain plaster.) `fdx`,
+// `fdy`: the facade attribute's derivatives, for the scan's mipmaps.
+const BRICK = [.29, .077] as const, MEND = [1.3, .9] as const;
+function bareWall(c0: N, f: N, fWidth: N, fdx: N, fdy: N) {
+  const c = c0.mul(vnoise(f.xy.mul(vec2(0.9, 0.6))).mul(0.06).add(0.77)).toVar();
+  If(uCloseRelief.greaterThan(.5).and(fWidth.lessThan(.11)), () => {
+    const near = fade(fWidth, .15), seed = fract(f.w).mul(97);
+    const scan = plasterMap.sample(f.xy.mul(.5)).grad(fdx.xy.mul(.5), fdy.xy.mul(.5)).r.sub(.5);
+    // Mended patches: whole cells of a coarse grid picked by a broad noise, so their
+    // edges run straight; the edge itself a fine dark line.
+    // (Each course of cells shifted and stretched by its own amount, so they don't line up
+    // in a grid; the scan roughens the edge.)
+    const course = floor(f.y.div(MEND[1])), stretch = hash12(vec2(course, seed)).mul(1.4).add(.6);
+    const cell: N = vec2(f.x.div(stretch.mul(MEND[0])).add(hash12(vec2(seed, course))), f.y.div(MEND[1])), inCell: N = fract(cell);
+    const mended = step(.68, vnoise(floor(cell).mul(.61).add(seed)));
+    const edge = min(min(inCell.x, inCell.x.oneMinus()).mul(stretch.mul(MEND[0])), min(inCell.y, inCell.y.oneMinus()).mul(MEND[1])).add(scan.mul(.25));
+    const seam = float(1).sub(smoothstep(.004, fWidth.mul(.8).add(.008), edge)).mul(mended);
+    c.mulAssign(float(1).add(scan.mul(mix(2.2, .9, mended)).mul(near)));
+    c.assign(mix(c, vec3(luma(c)).mul(vec3(1.05, 1.06, 1.08)), mended.mul(.45).mul(near)));
+    c.mulAssign(float(1).sub(seam.mul(.12).mul(near)));
+    // (The bare places' noise changes about 1.2 of its units a metre; the scan roughens
+    // their outline.)
+    const bare = vnoise(f.xy.mul(vec2(1.1, 1.5)).add(seed.add(7))).add(scan.mul(2.5)), bareAa = fWidth.mul(1.2).add(.002);
+    const at = mix(.8, 1.2, smoothstep(.5, 1.8, f.y));
+    const shown = smoothstep(at.sub(bareAa), at.add(bareAa), bare).mul(near);
+    // The broken edge of the coat: a dark rim where it is thick and dirty.
+    const rim = smoothstep(at.sub(.04), at.sub(bareAa), bare).mul(float(1).sub(shown)).mul(near);
+    const b = blocks(f.xy, float(BRICK[0]), float(BRICK[1]));
+    const joint = float(1).sub(smoothstep(.004, fWidth.mul(.7).add(.008), b.x));
+    const brick = mix(vec3(.37, .19, .12), vec3(.44, .27, .17), b.y).mul(scan.mul(1.6).add(1));
+    const wall = mix(brick, vec3(.40, .38, .34), joint);
+    c.assign(mix(c.mul(float(1).sub(rim.mul(.3))), wall, shown));
+  });
+  return c;
+}
+
 function grime(c0: N, f: N, fWidth: N) {
   const seed = fract(f.w).mul(97);
   const c = c0.mul(fbm2(vec2(f.x.mul(0.1).add(seed), f.y.mul(0.07))).mul(0.34).add(0.76)).toVar();
-  const streak = fbm2(vec2(f.x.mul(1.8).add(seed), f.y.mul(0.12)));
-  c.mulAssign(float(1).sub(smoothstep(0.5, 0.8, streak).mul(0.28).mul(fade(fWidth, 0.4))));
+  // Rain streaks: narrow, a hand's width to a few dozen centimetres, each running a few
+  // metres down from where the water spilled and fading out.
+  const streak = vnoise(vec2(f.x.mul(3.4).add(seed), f.y.mul(0.09)));
+  const run = smoothstep(0.35, 0.75, vnoise(vec2(f.x.mul(0.8).add(seed), f.y.mul(0.32))));
+  c.mulAssign(float(1).sub(smoothstep(0.55, 0.8, streak).mul(run).mul(0.3).mul(fade(fWidth, 0.25))));
   c.mulAssign(mix(0.66, 1, smoothstep(0, 1.4, f.y)));
   return wallFoot(c, f, fWidth);
 }
@@ -473,12 +526,88 @@ function wallFoot(c0: N, f: N, fWidth: N) {
   return c;
 }
 
+// Graffiti on the bottom of a house front (street-tags.webp, flat black until it has
+// loaded: tags in its top third, the throw-ups' outlines below and their fills at the bottom). Tags come at writing height, a cell of wall
+// each, in a hand, size, slant, colour and age picked from the cell; here and there a
+// bigger two-colour throw-up, and the pale rectangle where a janitor rolled paint over
+// an older one. How much a wall gets goes by a broad noise over the town (whole streets
+// are clean, others covered) and the wall's own luck. Where it goes is inferred: no map
+// says which walls are tagged.
+const tagStandIn = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); tagStandIn.needsUpdate = true;
+const tagMap = texture(tagStandIn).onRenderUpdate(() => { tagMap.value = facadeFinishes.tags ?? tagStandIn; });
+const TAG_GRID = [8, 4] as const, THROW_GRID = [3, 2] as const;
+const spray = (pick: N): N => select(pick.lessThan(.46), vec3(.012, .012, .014), select(pick.lessThan(.58), vec3(.50, .51, .52),
+  select(pick.lessThan(.68), vec3(.74, .73, .70), select(pick.lessThan(.78), vec3(.36, .035, .03), select(pick.lessThan(.87), vec3(.03, .07, .30),
+    select(pick.lessThan(.93), vec3(.04, .20, .09), vec3(.42, .08, .26)))))));
+function wallTags(c0: N, f: N, dx: N, dy: N, footprint: N, more = 0) {
+  const c = c0.toVar();
+  If(f.y.lessThan(2.5).and(footprint.lessThan(.12)), () => {
+    const seed = fSeed(f).mul(97), near = fade(footprint, .14);
+    const hood = vnoise(positionWorld.xz.mul(.0045).add(17.3)), luck = hash12(vec2(seed, 3.1));
+    // (`more`: a shop's roller shutter, which collects them faster than the wall beside it.)
+    const rate = clamp(hood.sub(.3).mul(2.4), 0, 1).mul(mix(smoothstep(.2, .75, luck), float(1), more)).add(smoothstep(.93, 1, luck).mul(.25)).mul(1 + more).add(more * .12);
+    const cellOf = (width: number, salt: number) => {
+      const along = f.x.div(width).add(hash12(vec2(seed, salt)).mul(7)), id = floor(along);
+      const r = hash12(vec2(id, seed.add(salt)));
+      return { x: fract(along).mul(width), r, pick: (n: number): N => fract(r.mul(n)) };
+    };
+    const placed = (cell: ReturnType<typeof cellOf>, cellWidth: number, width: N, middle: N, slant: N) => {
+      const at: N = vec2(cell.x.sub(mix(width.mul(.5), float(cellWidth).sub(width.mul(.5)), cell.pick(53.7))), f.y.sub(middle));
+      const q: N = vec2(at.x.add(at.y.mul(slant)).negate(), at.x.mul(slant).sub(at.y)).div(vec2(width, width.mul(.5)));
+      return { q, inside: step(abs(q.x), .5).mul(step(abs(q.y), .5)) };
+    };
+    // Painted over: a rolled rectangle in nearly the wall's colour, its top edge uneven.
+    const buff = cellOf(2.9, 5);
+    const buffWidth = mix(.9, 2.3, buff.pick(17.3)), buffTop = mix(1.1, 2.1, buff.pick(29.1)).add(vnoise(vec2(f.x.mul(7), seed)).mul(.05));
+    const bx = abs(buff.x.sub(1.45)).sub(buffWidth.mul(.5)).add(vnoise(vec2(f.y.mul(9), seed)).mul(.03));
+    const over = float(1).sub(smoothstep(0, footprint.add(.006), max(bx, max(f.y.sub(buffTop), float(.42).sub(f.y)))))
+      .mul(step(buff.r, rate.mul(.25).add(.02))).mul(near);
+    const paint = mix(c, vec3(luma(c)).mul(vec3(1.02, 1, .96)), buff.pick(71.9).mul(.6)).mul(mix(.93, 1.17, buff.pick(41.3)));
+    c.assign(mix(c, paint, over.mul(.9)));
+    // A throw-up: bubble letters two metres wide, filled pale and outlined dark.
+    const big = cellOf(4.6, 9), bigWidth = mix(1.5, 2.5, big.pick(13.1));
+    const bigAt = placed(big, 4.6, bigWidth, mix(.95, 1.45, big.pick(37.9)), big.pick(91.7).sub(.5).mul(.12));
+    const bigTile: N = vec2(floor(big.pick(19.3).mul(THROW_GRID[0])), floor(big.pick(113.9).mul(THROW_GRID[1])));
+    const bigTiles: N = vec2(1 / (THROW_GRID[0] + 1), 1 / (3 * THROW_GRID[1])), bigScale: N = bigTiles.div(vec2(bigWidth, bigWidth.mul(.5)));
+    const bigUv: N = bigTile.add(bigAt.q).add(.5).mul(bigTiles);
+    const thrown: N = vec2(tagMap.sample(bigUv.add(vec2(0, 1 / 3))).grad(dx.xy.mul(bigScale), dy.xy.mul(bigScale)).r,
+      tagMap.sample(bigUv.add(vec2(0, 2 / 3))).grad(dx.xy.mul(bigScale), dy.xy.mul(bigScale)).r);
+    const bigOn = bigAt.inside.mul(step(big.r, rate.mul(.22))).mul(near), bigAge = mix(.6, .95, big.pick(7.7));
+    const fill = select(big.pick(61.3).lessThan(.5), vec3(.62, .63, .64), select(big.pick(61.3).lessThan(.75), vec3(.80, .78, .72), spray(big.pick(23.9).mul(.4).add(.6))));
+    c.assign(mix(c, fill, thrown.y.mul(bigOn).mul(bigAge)));
+    c.assign(mix(c, vec3(.014, .014, .016), thrown.x.mul(bigOn).mul(bigAge)));
+    // Tags, in two overlapping rows of cells so that they crowd and cross where there are many.
+    for (const [cellWidth, salt, share] of [[1.7, 1, 1], [2.3, 2, .55]] as const) {
+      const tag = cellOf(cellWidth, salt), width = mix(.55, 1.5, tag.pick(13.1).mul(tag.pick(13.1).mul(.5).add(.5)));
+      const at = placed(tag, cellWidth, width, mix(.95, 1.8, tag.pick(37.9)), tag.pick(91.7).sub(.5).mul(.34));
+      const tile: N = vec2(floor(tag.pick(19.3).mul(TAG_GRID[0])), floor(tag.pick(113.9).mul(TAG_GRID[1])));
+      const tiles: N = vec2(1 / TAG_GRID[0], 1 / (3 * TAG_GRID[1])), scale: N = tiles.div(vec2(width, width.mul(.5)));
+      const ink = tagMap.sample(tile.add(at.q).add(.5).mul(tiles)).grad(dx.xy.mul(scale), dy.xy.mul(scale)).r;
+      const on = at.inside.mul(step(tag.r, rate.mul(share))).mul(near);
+      c.assign(mix(c, spray(tag.pick(23.9)), ink.mul(on).mul(mix(.45, .96, tag.pick(7.7)))));
+    }
+  });
+  return c;
+}
+
 // The picture for a bay and storey, from the atlas's layer, with the wall's plaster
 // colour; the module in the middle of the bay, its plaster edge drawn on across the piers.
 const streetPick = (seed: N, column: N, salt: number) => {
   const n = mod(seed.mul(97).add(column.mul(53)).add(salt * 181), 997);
   return mod(n.mul(n.add(71)).add(241), 997).div(997);
 };
+// Under a window sill: the dirt that rain washes off its two ends runs down the wall
+// (`marks`, the blue of the facade masks, openings.py). Two columns of windows in three
+// or so have such runs, more on a house in a grimy part of town; they waver and break up on
+// the way down.
+function sillRuns(c: N, f: N, marks: N, bay: N, footprint: N) {
+  const seed = mod(floor(fract(f.w).mul(32768)), 997);
+  const column = hash12(vec2(floor(f.x.div(bay)).add(seed), seed.mul(.37).add(5)));
+  const amount = smoothstep(.15, .6, column.add(vnoise(positionWorld.xz.mul(.0045).add(17.3)).sub(.5).mul(.6)))
+    .mul(vnoise(vec2(f.x.mul(.9), f.y.mul(.45)).add(seed)).mul(.6).add(.6));
+  const run = smoothstep(.12, .6, marks.mul(vnoise(vec2(f.x.mul(26), f.y.mul(1.6)).add(seed)).mul(.8).add(.6)));
+  return mix(c, c.mul(vec3(.46, .43, .40)), run.mul(amount).mul(.8).mul(fade(footprint, .3)));
+}
 function facadeModules(wall: N, f: N, bays: N, fdx: N, fdy: N, explicit?: N) {
   const style = floor(f.w).toInt(), seed = fSeed(f).mul(97), st = fStorey(f);
   const look = fLook(f).toVar();
@@ -560,6 +689,12 @@ function facadeModules(wall: N, f: N, bays: N, fdx: N, fdy: N, explicit?: N) {
     });
     result.assign(mix(t, t.mul(coat).div(.55), tm.a));
   });
+  // (From the street, on the floors that are pictures only; where the windows are built,
+  // streetWallColor draws the runs across the piers too.)
+  if (explicit) If(explicit.lessThan(0).and(uDirt.greaterThan(.5)).and(f.y.greaterThanEqual(st.x)), () => {
+    const marks = facadeMask(layer.toFloat(), uv.x.sub(.5).mul(bay).div(mw).add(.5), uv.y.oneMinus()).b;
+    result.assign(sillRuns(result, f, marks, bay, length(abs(fdx.xy).add(abs(fdy.xy)))));
+  });
   return result;
 }
 
@@ -622,7 +757,7 @@ const buildingColor = Fn(() => {
     const bays = fBays(f).toVar();
     If(bays.lessThan(0.5), () => {
       // A party wall: bare plaster, as bright as the modules' plaster (drawn about .45 grey).
-      c.mulAssign(vnoise(f.xy.mul(vec2(0.9, 0.6))).mul(0.06).add(0.77));
+      c.assign(bareWall(c, f, fWidth, fdx, fdy));
     }).ElseIf(uFacadeOn.greaterThan(0.5).and(f.z.greaterThan(0.1)), () => { c.assign(facadeModules(c, f, bays, fdx, fdy)); })
       .Else(() => { c.assign(facadeWalls(c, f.xy, f.z.div(bays), fWidth)); });
     If(uDirt.greaterThan(0.5), () => { c.assign(grime(c, f, fWidth)); });
@@ -763,8 +898,22 @@ const buildingGraph = {
 };
 const cutMask = positionWorld.y.greaterThan(uCut.y).and(distance(positionWorld.xz, uCut.xz).lessThan(uCut.w)).not();
 
+// The plaster's grain in the light on walls without windows (High and Ultra), as on the
+// street facades (streetWallNormal).
+const bareWallNormal = Fn(() => {
+  const n: N = normalWorldGeometry.toVar(), f: N = facadeAttr();
+  const out: N = n.toVar();
+  const fdx: N = dFdx(f.xy), fdy: N = dFdy(f.xy);
+  If(uCloseRelief.greaterThan(.5).and(abs(n.y).lessThan(.15)).and(fBays(f).lessThan(.5)), () => {
+    const slope = plasterMap.sample(f.xy.mul(.5)).grad(fdx.mul(.5), fdy.mul(.5)).gb.sub(.5).mul(.2);
+    const tangent = vec3(n.z, 0, n.x.negate());
+    out.assign(normalize(n.add(tangent.mul(slope.x)).add(tangent.cross(n).mul(slope.y))));
+  });
+  return transformNormalToView(out);
+})();
 addPort(/^buildings-procedural$/, (node) => {
   node.vertexColors = false; // the colour node multiplies the vertex colour in itself
+  node.normalNode = bareWallNormal;
   node.colorNode = buildingGraph.color;
   node.emissiveNode = buildingGraph.glow;
   // Lower walls that look onto a narrow street or a courtyard get less of the sky's light, never less sun or lamplight.
@@ -773,6 +922,54 @@ addPort(/^buildings-procedural$/, (node) => {
 });
 
 addPort(/^street-ironwork$/, node => lampLit(node));
+// The Christmas trees and market stalls (christmasTree.ts): lit by the street lamps, and
+// after dark by their own bulbs, which add some of whatever colour is there, warmed.
+const uFestiveGlow = follow(FESTIVE_GLOW);
+// Snow lies on what faces up: the stalls' roofs and counters, and in patches the upper
+// sides of the boughs (never a whole bough: its card would show as a white cut-out).
+const festiveColor = (boughs: boolean) => Fn(() => {
+  const c = vec4(materialColor as N).toVar();
+  c.rgb.mulAssign(vertexColor().rgb);
+  if (!boughs) {
+    // Sawn boards: fine streaks of grain along the upright and broader bands of lighter and
+    // darker wood, on whatever is painted a wood colour or the roofs' red (more red than blue).
+    const across: N = positionWorld.x.mul(47).add(positionWorld.z.mul(61));
+    const grain: N = vnoise(vec2(across, positionWorld.y.mul(2.2))).mul(0.55).add(vnoise(vec2(across.mul(0.23), positionWorld.y.mul(0.6)).add(7.7)).mul(0.45));
+    c.rgb.mulAssign(mix(float(1), grain.mul(0.36).add(0.82), smoothstep(0.04, 0.14, c.r.sub(c.b))));
+  }
+  If(uSnow.greaterThan(0.01), () => {
+    const cover: N = smoothstep(boughs ? 0.5 : 0.3, boughs ? 0.9 : 0.8, normalWorldGeometry.y).mul(smoothstep(0.2, 0.8, uSnow)).toVar();
+    if (boughs) cover.mulAssign(smoothstep(0.4, 0.62, vnoise(positionWorld.xz.mul(1.7).add(positionWorld.y.mul(0.9)))).mul(0.6));
+    else cover.mulAssign(0.8);
+    c.rgb.assign(mix(c.rgb, vec3(0.78, 0.8, 0.84), cover));
+  });
+  return c;
+})();
+const festiveBoughs = festiveColor(true), festiveBoards = festiveColor(false);
+// The stalls' textured timber, shingles and goods (christmasMarket.ts): the map's colour
+// times the stain, and snow on what faces up.
+const stallColor = Fn(() => {
+  const c = vec4(materialColor as N).toVar();
+  c.rgb.mulAssign(vertexColor().rgb);
+  If(uSnow.greaterThan(0.01), () => {
+    const cover: N = smoothstep(0.3, 0.8, normalWorldGeometry.y).mul(smoothstep(0.2, 0.8, uSnow)).mul(0.85);
+    c.rgb.assign(mix(c.rgb, vec3(0.78, 0.8, 0.84), cover));
+  });
+  return c;
+})();
+addPort(/^christmas-tree$/, (node, legacy) => {
+  node.vertexColors = false; // the colour node multiplies the vertex colour in itself
+  node.colorNode = (legacy as THREE.MeshLambertMaterial).map ? festiveBoughs : festiveBoards;
+  node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow);
+  lampLit(node);
+});
+addPort(/^market-(stall|goods)$/, (node, legacy) => {
+  node.vertexColors = false;
+  node.colorNode = stallColor;
+  const boost = legacy.customProgramCacheKey() === 'market-goods' ? GOODS_GLOW : 1;
+  node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow).mul(boost);
+  lampLit(node);
+});
 
 const passageMap = texture(passageAtlas.value).onRenderUpdate(() => { passageMap.value = passageAtlas.value; });
 addPort(/^passage-lining$/, node => {
@@ -781,8 +978,7 @@ addPort(/^passage-lining$/, node => {
   const at = clamp(fract(st), .003, .997).add(vec2(mod(tile, 2), float(1).sub(floor(tile.mul(.5))))).mul(.5);
   const surface = passageMap.sample(at).grad(dFdx(st).mul(.5), dFdy(st).mul(.5)).rgb;
   const slot = tile.sub(5);
-  const stockUV = clamp(st, .005, .995).add(vec2(mod(slot, 2), float(1).sub(floor(slot.mul(.5))))).mul(.5);
-  const stock = shopAtlas.sample(stockUV).rgb;
+  const stock = shopStock(slot, st);
   node.colorNode = vec4(vertexColor().rgb.mul(select(tile.lessThan(3.5), surface, select(tile.greaterThan(4.5), stock, vec3(1)))), 1);
 });
 
@@ -802,22 +998,134 @@ shopStandIn.colorSpace = THREE.SRGBColorSpace;
 shopStandIn.magFilter = THREE.LinearFilter; shopStandIn.minFilter = THREE.LinearMipmapLinearFilter;
 shopStandIn.generateMipmaps = true; shopStandIn.needsUpdate = true;
 const shopAtlas = texture(shopStandIn).onRenderUpdate(() => { shopAtlas.value = facadeFinishes.shops ?? shopStandIn; });
+function shopStock(slot: N, st: N, lod?: N) {
+  const tile = vec2(mod(slot, 2), float(SHOP_ROWS - 1).sub(floor(slot.mul(.5))));
+  const section = vec2(float(1).sub(abs(mod(st.x, 2).sub(1))), st.y);
+  const uv = tile.add(clamp(section, .012, .988)).div(vec2(2, SHOP_ROWS));
+  const shelf = shopAtlas.sample(uv);
+  return (lod ? shelf.level(lod) : shelf).rgb;
+}
 
 // A shallow display bay behind the real mullions. Trace to the first surface
 // inside it. All panes in a bay look into the same room as the player walks by.
 // After dark a shop that has closed (shopInterior's pick 10 below .33) has its roller
 // shutter down three times in four: ribbed grey steel over the window. 1 where it is down.
+// Whether a shop is open after dark: a mapped shop till the hour it closes (its sign's
+// slot in shopSigns.ts's atlas, on its display glass too), any other two in three.
+function shopOpen(f: N): N {
+  const column = floor(f.x.div(f.z.div(fBays(f)).mul(2))), seed = floor(fract(f.w).mul(32768));
+  const slot = signSlot(attribute('detail', 'vec4').w);
+  const hour = select(uShopLights.z.lessThan(6), uShopLights.z.add(24), uShopLights.z);
+  return select(slot.greaterThan(.5), step(hour, closesAt(slot)), step(.33, streetPick(seed, column, 10)));
+}
 function shopShutter(f: N): N {
   const column = floor(f.x.div(f.z.div(fBays(f)).mul(2))), seed = floor(fract(f.w).mul(32768));
-  return smoothstep(.01, .09, uWindows).mul(float(1).sub(step(.33, streetPick(seed, column, 10)))).mul(step(streetPick(seed, column, 24), .75));
+  return smoothstep(.01, .09, uWindows).mul(float(1).sub(shopOpen(f))).mul(step(streetPick(seed, column, 24), .75));
+}
+// Film, paper and posters on a shop window. Where on the window the pixel is, in metres from
+// its bay's middle (as seen from the street, x to the right) and up from the pavement, and
+// their change across the pixel, taken where every pixel runs (WGSL).
+function filmPlace(f: N) {
+  const bay: N = f.z.div(fBays(f));
+  const across: N = float(.5).sub(fract(f.x.div(bay))).mul(bay);
+  const at: N = vec2(across, f.y).toVar();
+  return { at, bay, index: floor(f.x.div(bay)), dx: dFdx(at).toVar(), dy: dFdy(at).toVar() };
+}
+// A box from `a` to `b` (metres), softened by the pixel's size.
+const box = (at: N, a: N, b: N, aa: N) => smoothstep(a.x.sub(aa), a.x.add(aa), at.x).mul(smoothstep(b.x.add(aa), b.x.sub(aa), at.x))
+  .mul(smoothstep(a.y.sub(aa), a.y.add(aa), at.y)).mul(smoothstep(b.y.add(aa), b.y.sub(aa), at.y));
+// What covers the glass: `cover` how much (0 clear), `colour` its own colour by day, `frost`
+// how much of the room's light shows through it after dark. Each window picks one of: none;
+// a frosted band with the shop's own sign printed in it (or plain stripes); a frosted lower
+// half; a banner (BANNERS); and, in a window no mapped shop looks out of, now and then
+// brown paper with a banner to let. Many also have the card and hours stickers by the door.
+function windowFilm(f: N, place: ReturnType<typeof filmPlace>) {
+  const seed = floor(fract(f.w).mul(32768)), at = place.at, bay = place.bay;
+  const slot = signSlot(attribute('detail', 'vec4').w);
+  const aa = max(length(place.dx), length(place.dy)).max(.002);
+  const pick = streetPick(seed, place.index, 31);
+  const cover = float(0).toVar(), colour = vec3(0).toVar(), frost = float(0).toVar();
+  // A banner or a sign, `w` metres wide (8 to 1), its middle `y` up.
+  const printed = (s: N, w: N, y: N) => {
+    const u = float(.5).add(at.x.div(w)), l = at.y.sub(y).div(w.div(8)).add(.5);
+    const level = signLevel(place.dx.div(w), place.dy.div(w.div(8)));
+    return { inside: box(vec2(u, l), vec2(0, 0), vec2(1, 1), aa.div(w)), colour: signSample(s, vec2(u, l), 0, level).rgb };
+  };
+  If(pick.greaterThan(.12).and(pick.lessThan(.37)), () => {
+    // A frosted band, and in it the shop's own sign (else three clear lines).
+    const band = box(at, vec2(bay.mul(-.5), .9), vec2(bay.mul(.5), 1.5), aa);
+    cover.assign(band.mul(.93)); colour.assign(vec3(.84, .86, .88)); frost.assign(band);
+    If(slot.greaterThan(.5), () => {
+      const logo = printed(slot, min(bay.mul(.85), 2.2), float(1.2));
+      colour.assign(mix(colour, logo.colour, logo.inside)); cover.assign(max(cover, logo.inside));
+    }).Else(() => {
+      const lines = step(.42, fract(at.y.sub(.95).mul(24))).mul(box(at, vec2(bay.mul(-.5), 1.08), vec2(bay.mul(.5), 1.32), aa));
+      cover.mulAssign(float(1).sub(lines.mul(.7)));
+    });
+  }).ElseIf(pick.lessThan(.5), () => {
+    // A frosted lower half, as offices and salons have.
+    const lower = smoothstep(float(1.4).add(aa), float(1.4).sub(aa), at.y);
+    cover.assign(lower.mul(.95)); colour.assign(vec3(.84, .86, .88)); frost.assign(lower);
+  }).ElseIf(pick.lessThan(.7), () => {
+    // A banner across the window, and below it sometimes a second.
+    const which = floor(streetPick(seed, place.index, 32).mul(BANNERS.length - 1));
+    const banner = printed(float(1).add(which), min(bay.mul(.92), 2.4), float(1.75));
+    const second = printed(float(1).add(mod(which.add(1), BANNERS.length - 1)), min(bay.mul(.92), 2.4), float(1.35));
+    const both = step(.5, streetPick(seed, place.index, 34)).mul(second.inside);
+    cover.assign(max(banner.inside, both)); colour.assign(mix(mix(colour, second.colour, both), banner.colour, banner.inside));
+  }).ElseIf(pick.lessThan(.84), () => {
+    // A big printed poster in the window: the shop's sign blown up over a field of its
+    // colour (or a sale banner's), from knee to head height.
+    const s = select(slot.greaterThan(.5), slot, float(1).add(floor(streetPick(seed, place.index, 35).mul(BANNERS.length - 1))));
+    const w = min(bay.mul(.62), 1.3);
+    const poster = box(at, vec2(w.mul(-.5), .7), vec2(w.mul(.5), 1.95), aa);
+    const field = signSample(s, vec2(.04 + INFO / SLOT[0] + .01, .5), 0, float(3)).rgb;
+    const head = printed(s, w, float(1.7));
+    cover.assign(poster); colour.assign(mix(mix(field, vec3(.96), smoothstep(1.45, 1.43, at.y).mul(smoothstep(.83, .85, at.y)).mul(.85)), head.colour, head.inside));
+  }).ElseIf(pick.greaterThan(.92).and(slot.lessThan(.5)), () => {
+    // Empty: brown paper over the glass, a banner to let.
+    const banner = printed(float(LET_BANNER), min(bay.mul(.6), 1.4), float(1.45));
+    cover.assign(.97); colour.assign(mix(vec3(.43, .33, .22), banner.colour, banner.inside));
+  });
+  // The trade's word in white vinyl letters across the top of the glass (as the fascia's
+  // word mask has it), on about half the windows of shops the map doesn't know (whose word
+  // is their room's).
+  If(streetPick(seed, place.index, 36).lessThan(.5).and(slot.lessThan(.5)), () => {
+    const stock = mod(floor(attribute('detail', 'vec4').w), SIGN_SLOT_STEP).sub(1);
+    const word = float(STOCK_SIGNS[0]).toVar();
+    STOCK_SIGNS.forEach((w, k) => { if (k) If(stock.equal(k), () => { word.assign(w); }); });
+    const wide = min(bay.mul(.8), 1.9), tall = wide.div(8);
+    const u = float(.5).add(at.x.div(wide)), l = at.y.sub(2.08).div(tall).add(.5);
+    const v = float(SIGN_WORDS.length - 1).sub(word).add(clamp(l, 0, 1)).div(SIGN_WORDS.length);
+    const k = vec2(float(1).div(wide), float(1).div(tall.mul(SIGN_WORDS.length)));
+    const ink = texture(facadeFinishes.signs!, vec2(clamp(u, 0, 1), v)).grad(place.dx.mul(k), place.dy.mul(k)).r
+      .mul(box(vec2(u, l), vec2(0, 0), vec2(1, 1), aa.div(wide)));
+    colour.assign(mix(colour, vec3(.93), ink)); cover.assign(max(cover, ink.mul(.95)));
+  });
+  // Card and opening-hours stickers on the glass by the door, at eye height.
+  If(streetPick(seed, place.index, 33).lessThan(.7), () => {
+    const x0 = bay.mul(-.3), y0 = float(1.25);
+    const visa = box(at, vec2(x0, y0), vec2(x0.add(.085), y0.add(.055)), aa);
+    const card = box(at, vec2(x0.add(.1), y0), vec2(x0.add(.185), y0.add(.055)), aa);
+    const ring = (cx: N, r: number) => smoothstep(r + .002, r - .002, length(at.sub(vec2(cx, y0.add(.0275)))));
+    const hours = box(at, vec2(x0, y0.add(.08)), vec2(x0.add(.16), y0.add(.24)), aa);
+    const lines = step(.5, fract(at.y.sub(y0).mul(55))).mul(box(at, vec2(x0.add(.015), y0.add(.1)), vec2(x0.add(.145), y0.add(.22)), aa));
+    colour.assign(mix(colour, vec3(.08, .15, .45), visa));
+    colour.assign(mix(colour, vec3(.92, .92, .9), card));
+    colour.assign(mix(colour, vec3(.85, .1, .06), ring(x0.add(.13), .017).mul(card)));
+    colour.assign(mix(colour, vec3(.95, .6, .05), ring(x0.add(.155), .017).mul(card)));
+    colour.assign(mix(colour, mix(vec3(.9, .9, .88), vec3(.15), lines), hours));
+    cover.assign(max(cover, max(max(visa, card), hours)));
+  });
+  return { cover, colour, frost };
 }
 function shopInterior(f: N, eye: N, normal: N) {
-  // Two neighbouring bays share one stockroom: the next window reveals the
-  // other half of the shelves. The wall between them stays opaque.
+  // Two neighbouring bays share a room with continuous shelves behind the glass.
   const width: N = f.z.div(fBays(f)).mul(2), height = fStorey(f).x;
   const column = floor(f.x.div(width)), seed = floor(fract(f.w).mul(32768));
   const frontage = attribute('detail','vec4').w;
-  const design = select(frontage.greaterThanEqual(1),clamp(floor(frontage).sub(1),0,3),floor(streetPick(seed, column, 9).mul(4)));
+  // (Less the shop's sign slot over it: streetFacade.ts.)
+  const design = mod(floor(frontage), SIGN_SLOT_STEP).sub(1);
   const depth = float(1.05);
   const fromLeft: N = width.mul(float(1).sub(fract(f.x.div(width))));
   const face = vec2(fromLeft, f.y);
@@ -826,24 +1134,61 @@ function shopInterior(f: N, eye: N, normal: N) {
   const ty = select(ray.y.greaterThan(0), height.sub(face.y), face.y).div(max(.001, abs(ray.y)));
   const tz = depth.div(ray.z), travel = max(0, min(tz, min(tx, ty)));
   const hit = vec3(face, 0).add(ray.mul(travel));
-  const u = clamp(hit.x.div(width), .012, .988), v = clamp(hit.y.div(height), .012, .988);
-  const uv = vec2(mod(design, 2).add(u), float(1).sub(floor(design.div(2))).add(v)).mul(.5);
+  const v = hit.y.div(height);
+  const shelfX = hit.x.sub(width.mul(.25)).div(STOCK_METRES).add(.5);
+  // Keep the merchandise at scale in the window. Only the toe kick and the
+  // strip above the stock extend to meet the room's floor and ceiling.
+  const shelfY = clamp(hit.y.sub(height.mul(.52)).div(STOCK_METRES).add(.5), v.mul(.28), v.mul(.2).add(.8));
   const lod = clamp(distance(cameraPosition, positionWorld).div(4).max(1).log2(), 0, 5);
-  const stock = shopAtlas.sample(uv).level(lod).rgb;
+  const stock = shopStock(design, vec2(shelfX, shelfY), lod);
   const trim = mix(vec3(.155, .115, .078), vec3(.30, .265, .213), smoothstep(.12, .16, v));
   const flat = select(ray.y.greaterThan(0), vec3(.39, .35, .28), vec3(.125, .081, .055));
   const lining = select(tx.lessThan(ty), trim, flat).mul(mix(1, .62, hit.z.div(depth)));
   const rear = step(tz, min(tx, ty).add(.0001));
-  // After dark some displays stay lit, while the other shops close for the night.
-  const open = step(.33, streetPick(seed, column, 10));
+  // After dark the open shops' displays stay lit, while the others close for the night.
+  const open = shopOpen(f);
   const night = smoothstep(.01, .09, uWindows);
   return mix(lining, stock, rear).mul(mix(.68, mix(.07, .6, open), night));
 }
 const uBareBox = follow(BARE);
+// A sign's lettering value (streetFacade.ts): the trade's word, and the slot of the shop's
+// own sign in shopSigns.ts's atlas (0: none, lettered with the word).
+const signWord = (w: N) => mod(floor(w), SIGN_SLOT_STEP);
+const signSlot = (w: N) => floor(floor(w).div(SIGN_SLOT_STEP));
+// Where in a sign the pixel is: `u` across it (0-1, as the word mask has it), `light` up
+// it; and their change across the pixel, taken where every pixel runs (WGSL).
+function signPlace(f: N, w: N) {
+  const bay = f.z.div(fBays(f));
+  const at: N = vec2(clamp(float(.5).sub(fract(f.x.div(bay))).mul(1.55).add(.5), .004, .996), fract(w)).toVar();
+  return { at, dx: dFdx(at).toVar(), dy: dFdy(at).toVar() };
+}
+const signTexture = texture(signAtlas);
+// The atlas's level for a sign seen this size, no finer than the slot's smallest copy;
+// `blur` more levels for a glow.
+const signLevel = (dx: N, dy: N, blur = 0) => {
+  const gx = vec2(dx.x.mul(SLOT[0]), dx.y.mul(SLOT[1] / 2)), gy = vec2(dy.x.mul(SLOT[0]), dy.y.mul(SLOT[1] / 2));
+  return clamp(max(length(gx), length(gy)).max(1e-6).log2().add(blur), 0, SIGN_LEVELS - 1);
+};
+// The sign in `slot` at `at`: its upper half (0) as by day, its lower half (1) what lights.
+function signSample(slot: N, at: N, half: number, level: N) {
+  const col = mod(slot, ATLAS / SLOT[0]), row = floor(slot.div(ATLAS / SLOT[0]));
+  const x = col.mul(SLOT[0]).add(clamp(at.x, (INFO + 4) / SLOT[0], 1 - 2 / SLOT[0]).mul(SLOT[0]));
+  const y = row.mul(SLOT[1]).add(half * SLOT[1] / 2).add(float(1).sub(clamp(at.y, .03, .97)).mul(SLOT[1] / 2));
+  return signTexture.sample(vec2(x, y).div(ATLAS)).level(level);
+}
+// The hour the sign's shop closes (shopSigns.ts writes it times 5 in the slot's first
+// columns, in sRGB).
+function closesAt(slot: N) {
+  const col = mod(slot, ATLAS / SLOT[0]), row = floor(slot.div(ATLAS / SLOT[0]));
+  const r = signTexture.sample(vec2(col.mul(SLOT[0]).add(1.5), row.mul(SLOT[1]).add(SLOT[1] / 4)).div(ATLAS)).level(float(0)).r;
+  const srgb = select(r.lessThan(.0031308), r.mul(12.92), pow(r, float(1 / 2.4)).mul(1.055).sub(.055));
+  return srgb.mul(255 / 5);
+}
 const streetWallColor = Fn(() => {
   const f: N = facadeAttr().toVar(), info: N = attribute('detail', 'vec4');
   const kind = floor(info.z.add(.5)), layer = floor(info.x.add(.5));
   const dx: N = dFdx(f).toVar(), dy: N = dFdy(f).toVar();
+  const lettered = signPlace(f, info.w), filmed = filmPlace(f);
   const footprint = length(abs(dx.xy).add(abs(dy.xy)));
   const base: N = vec3(materialColor).mul(vertexColor().rgb);
   const wall: N = facadeModules(base, f, fBays(f), dx, dy, layer).toVar();
@@ -852,13 +1197,15 @@ const streetWallColor = Fn(() => {
   // across the masonry piers at its real two-metre scale instead of pulling
   // a single column of the facade picture across a metre of plaster.
   const bays = fBays(f), bay = f.z.div(bays);
-  If(layer.greaterThanEqual(0).and(kind.equal(S.masonry)).and(floor(f.w).notEqual(3)), () => {
+  If(layer.greaterThanEqual(0).and(kind.equal(S.masonry)), () => {
     const mw = min(streetWidth.element(layer.toInt()), bay);
     const rawU = fract(f.x.div(bay)).sub(.5).mul(bay).div(mw).add(.5);
     const st = fStorey(f), ground = f.y.lessThan(st.x);
     const v = float(1).sub(fract(select(ground, clamp(f.y.div(st.x), 0, .999), f.y.sub(st.x).div(st.y))));
-    const local = facadeMask(layer, rawU, v).r.mul(float(1).sub(smoothstep(.47, .506, abs(rawU.sub(.5)))));
+    const mask = facadeMask(layer, rawU, v).toVar();
     const seed = mod(floor(fract(f.w).mul(32768)), 997);
+   If(floor(f.w).notEqual(3), () => {
+    const local = mask.r.mul(float(1).sub(smoothstep(.47, .506, abs(rawU.sub(.5)))));
     const look = fLook(f), composition = fComposition(f);
     const residential = f.w.lessThan(2).and(composition.greaterThanEqual(5));
     const datum = select(residential, elevation.element(look.mul(10).add(8)),
@@ -877,6 +1224,8 @@ const streetWallColor = Fn(() => {
       pier.mulAssign(float(1).add(finish.mul(visible)));
     });
     wall.assign(mix(pier, wall, local));
+   });
+    If(uDirt.greaterThan(.5).and(ground.not()), () => { wall.assign(sillRuns(wall, f, mask.b, bay, footprint)); });
   });
   If(kind.equal(S.infill), () => { wall.assign(stone); });
   If(kind.equal(S.precast), () => { wall.assign(mix(vec3(luma(base)), vec3(.66,.65,.60), .55)); });
@@ -886,15 +1235,23 @@ const streetWallColor = Fn(() => {
   // A window box's plants (FLOWERS) are gone to bare earth while the trees are bare.
   If(kind.equal(S.shopPaint).and(abs(info.w.sub(FLOWERS)).lessThan(.5)), () => { wall.assign(mix(wall, vec3(.20, .15, .11), uBareBox)); });
   If(kind.equal(S.shopSign), () => {
-    const u = clamp(float(.5).sub(fract(f.x.div(bay))).mul(1.55).add(.5), .004, .996);
-    const v = float(SIGN_WORDS.length - 1).sub(floor(info.w)).add(fract(info.w)).div(SIGN_WORDS.length);
-    const ink = texture(facadeFinishes.signs!, vec2(u, v)).r;
-    wall.assign(mix(base, vec3(.81, .72, .53), ink));
+    const slot = signSlot(info.w);
+    If(slot.greaterThan(.5), () => {
+      wall.assign(signSample(slot, lettered.at, 0, signLevel(lettered.dx, lettered.dy)).rgb);
+    }).Else(() => {
+      const u = clamp(float(.5).sub(fract(f.x.div(bay))).mul(1.55).add(.5), .004, .996);
+      const v = float(SIGN_WORDS.length - 1).sub(signWord(info.w)).add(fract(info.w)).div(SIGN_WORDS.length);
+      const ink = texture(facadeFinishes.signs!, vec2(u, v)).r;
+      wall.assign(mix(base, vec3(.81, .72, .53), ink));
+    });
   });
   If(kind.equal(S.brass), () => { wall.assign(vec3(.131, .102, .064)); });
   If(kind.equal(S.display).and(uShopReady.greaterThan(.5)), () => {
     const steel = mix(vec3(.24, .25, .245), vec3(.38, .39, .385), smoothstep(.18, .32, abs(fract(f.y.mul(14)).sub(.5))));
-    wall.assign(mix(vec3(.010, .014, .016), steel, shopShutter(f)));
+    const film = windowFilm(f, filmed);
+    const down = shopShutter(f);
+    wall.assign(mix(mix(vec3(.010, .014, .016), film.colour, film.cover), steel, down));
+    If(uDirt.greaterThan(.5).and(down.greaterThan(.5)), () => { wall.assign(wallTags(wall, f, dx, dy, footprint, .8)); });
   });
   If(kind.equal(S.grilleGlass), () => { wall.assign(vec3(.022, .032, .040)); });
   If(kind.equal(S.iron), () => { wall.assign(vec3(.031, .034, .033)); });
@@ -906,6 +1263,9 @@ const streetWallColor = Fn(() => {
   const masonry = kind.equal(S.masonry).or(kind.greaterThanEqual(S.reveal).and(kind.lessThanEqual(S.plinth)));
   If(uDirt.greaterThan(.5).and(masonry.or(kind.equal(S.infill))), () => {
     wall.assign(mix(wall, grime(wall, f, footprint), mix(.90, .40, smoothstep(.2, 1.6, f.y))));
+  });
+  If(uDirt.greaterThan(.5).and(kind.equal(S.masonry).or(kind.equal(S.plinth)).or(kind.equal(S.dressedStone)).or(kind.equal(S.infill))), () => {
+    wall.assign(wallTags(wall, f, dx, dy, footprint));
   });
   // A furnishing sits just inside a measured pane. Sample one continuous
   // piece across the sashes, displaced behind the glass as the eye moves.
@@ -931,9 +1291,53 @@ const streetWallColor = Fn(() => {
 const reflectedStreet = texture(STRIPS.value);
 onStrips(t => { reflectedStreet.value = t; });
 const reflectStreetOn = follow(STRIPS_ON);
+// How each trade's sign is lit after dark: 0 letters lit warm white, 1-5 neon (pink, red,
+// blue, green, amber), 6 a pharmacy's green cross-green letters.
+const NEON_WORDS: Record<string, number> = { BAR: 1, PIVNICE: 5, 'KAVÁRNA': 3, BISTRO: 4, RESTAURACE: 2, ZMRZLINA: 1, 'SMĚNÁRNA': 5, 'VINOTÉKA': 2, 'CUKRÁRNA': 1 };
+// (Constants in the shader, not a uniform array: the street facade's fragment stage is at
+// WebGPU's limit of 12 uniform buffers.)
+const SIGN_STYLE = SIGN_WORDS.map(w => NEON_WORDS[w] ?? (w === 'LÉKÁRNA' ? 6 : 0));
+const signStyle = (word: N) => {
+  const style = float(0).toVar();
+  SIGN_STYLE.forEach((k, i) => { if (k) If(word.equal(i), () => { style.assign(k); }); });
+  return style;
+};
+const SIGN_COLOURS = [[1, .82, .58], [1, .16, .52], [1, .12, .07], [.22, .48, 1], [.18, 1, .42], [1, .58, .12], [.25, 1, .5]];
+const uShopLights: N = followVec(SHOP_LIGHTS);
 const streetGlassLight = Fn(() => {
   const result = vec3(0).toVar();
   const kind = floor(attribute('detail', 'vec4').z.add(.5));
+  // Shop signs after dark (SHOP_LIGHTS): the lettering of the fascias and projecting boards
+  // lit, warm white, with a little of its light on the board round it; the bars', pubs' and
+  // cafés' signs neon instead, a bright tube in the trade's colour with a wide glow. Not the
+  // chalkboards on the pavement. (Where the sign is lettered, as streetWallColor letters it;
+  // its derivatives are taken here, outside the branch.)
+  const info: N = attribute('detail', 'vec4'), sf: N = facadeAttr();
+  const signBay = sf.z.div(fBays(sf));
+  const signAt: N = vec2(clamp(float(.5).sub(fract(sf.x.div(signBay))).mul(1.55).add(.5), .004, .996),
+    float(SIGN_WORDS.length - 1).sub(signWord(info.w)).add(fract(info.w)).div(SIGN_WORDS.length)).toVar();
+  const signDx: N = dFdx(signAt).toVar(), signDy: N = dFdy(signAt).toVar();
+  const own = signPlace(sf, info.w), filmed = filmPlace(sf);
+  // A shop's own sign (shopSigns.ts) lights what its lower half says, while the shop is
+  // open: till the hour it closes (after midnight counted on from 24).
+  If(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(signSlot(info.w).greaterThan(.5)).and(uShopLights.w.greaterThan(.001)), () => {
+    const slot = signSlot(info.w), level = signLevel(own.dx, own.dy);
+    const hour = select(uShopLights.z.lessThan(6), uShopLights.z.add(24), uShopLights.z);
+    const open = uShopLights.w.mul(step(hour, closesAt(slot)));
+    const day = signSample(slot, own.at, 0, level).rgb;
+    const lit = signSample(slot, own.at, 1, level).r, glow = signSample(slot, own.at, 1, signLevel(own.dx, own.dy, 3.5)).r;
+    result.assign(day.mul(lit.mul(2.2).add(glow.mul(1.0))).mul(open));
+  }).ElseIf(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(uShopLights.x.add(uShopLights.y).greaterThan(.001)), () => {
+    const style = signStyle(signWord(info.w));
+    const colour = vec3(SIGN_COLOURS[0][0], SIGN_COLOURS[0][1], SIGN_COLOURS[0][2]).toVar();
+    for (let k = 1; k < SIGN_COLOURS.length; k++) If(style.equal(k), () => { colour.assign(vec3(SIGN_COLOURS[k][0], SIGN_COLOURS[k][1], SIGN_COLOURS[k][2])); });
+    const neon = style.greaterThan(.5).and(style.lessThan(5.5));
+    const letters = texture(facadeFinishes.signs!, signAt).grad(signDx, signDy).r;
+    const glow = texture(facadeFinishes.signs!, signAt).grad(signDx.mul(24), signDy.mul(24)).r;
+    const tube = mix(colour, vec3(1), .3).mul(letters).mul(4.5).add(colour.mul(glow).mul(2.4));
+    const lettered = colour.mul(letters).mul(1.5).add(colour.mul(glow).mul(.22));
+    result.assign(select(neon, tube.mul(uShopLights.y), lettered.mul(uShopLights.x)));
+  });
   If(kind.equal(S.glass).or(kind.equal(S.grilleGlass)).or(kind.equal(S.display)).or(kind.equal(S.balconyGlass)), () => {
     const n = normalWorldGeometry, view = normalize(cameraPosition.sub(positionWorld)), ray = reflect(view.negate(), n);
     const style = floor(facadeAttr().w);
@@ -948,12 +1352,14 @@ const streetGlassLight = Fn(() => {
       const stock = shopInterior(facadeAttr(), view.negate(), n);
       const sky = mix(uHorizon, uZenith, smoothstep(0, 1, ray.y))
         .mul(smoothstep(.01, .40, ray.y)).mul(fresnel).mul(attribute('sky', 'float'));
-      result.assign(stock.mul(float(1).sub(fresnel)).add(reflection).add(sky).mul(float(1).sub(shopShutter(facadeAttr()))));
+      // Film hides the room; frosted film glows with its light after dark.
+      const film = windowFilm(facadeAttr(), filmed);
+      const behind = stock.mul(float(1).sub(film.cover)).add(vec3(dot(stock, vec3(.3, .59, .11))).mul(film.frost).mul(.55).mul(smoothstep(.01, .09, uWindows)));
+      result.assign(behind.mul(float(1).sub(fresnel)).add(reflection).add(sky).mul(float(1).sub(shopShutter(facadeAttr()))));
     }).Else(() => { result.assign(buildingGraph.glow.mul(.72).add(reflection)); });
   });
   return result;
 })();
-const uCloseRelief: N = follow(CLOSE_RELIEF);
 const streetWallNormal = Fn(() => {
   const n: N = normalWorldGeometry.toVar(), kind = floor(attribute('detail', 'vec4').z.add(.5));
   const stone = kind.equal(S.masonry).or(kind.greaterThanEqual(S.reveal).and(kind.lessThanEqual(S.plinth)));
@@ -968,6 +1374,70 @@ addPort(/^street-facade$/, node => {
   node.normalNode = streetWallNormal;
   node.aoNode = buildingGraph.ambient; lampLit(node, positionWorld, true);
 });
+
+// The billboard lamps and citylight lenses have their own emission. Start with it
+// before the general cutaway port adds light reflected from the street.
+addPort(/^cut-street-citylight$/, node => { node.emissiveNode = materialEmissive; });
+
+// Street and sky on custom landmark windows. The following cutaway port
+// adds the landmark floodlights to this, just as it does on the solid walls.
+const glassKind: N = materialReference('userData.glassStreet', 'float');
+const glassSky: N = followColor(SKY_REF), glassStreet: N = followColor(STREET_REF);
+const landmarkGlassLight = Fn(() => {
+  const result = vec3(0).toVar(), strength = attribute('landmarkGlass', 'float');
+  If(strength.greaterThan(0), () => {
+    const ray = cameraWorldMatrix.mul(vec4(reflect(positionViewDirection.negate(), normalView), 0)).xyz.toVar();
+    const daylight = dot(glassSky, vec3(.3, .59, .11)).toVar();
+    const haze = mix(glassSky, vec3(daylight), .64);
+    const sky = mix(haze.mul(8), glassSky.mul(3.2), smoothstep(.05, .85, ray.y));
+    const glaze = mix(glassStreet, sky, smoothstep(-.12, .14, ray.y)).toVar();
+    const v = float(.806).mul(float(1).sub(ray.y.div(max(length(ray.xz), .001)).div(.7))).toVar();
+    If(reflectStreetOn.greaterThan(.5).and(v.greaterThanEqual(0)).and(v.lessThanEqual(1)), () => {
+      const st = vec2(atan(ray.z, ray.x).div(2 * Math.PI).add(.5),
+        float(1).sub(v.clamp(.01, .99).add(glassKind).div(KINDS.length)));
+      const strip = reflectedStreet.sample(st).level(float(2)).toVar();
+      glaze.assign(mix(glaze, strip.rgb.mul(dot(glassStreet, vec3(.3, .59, .11))).mul(18), strip.a));
+    });
+    const sunward = dot(ray.xz, uSunDir.xz).div(max(length(ray.xz).mul(length(uSunDir.xz)), .001));
+    const silver = smoothstep(.59, .97, sunward).mul(smoothstep(-.42, -.02, ray.y));
+    glaze.addAssign(vec3(1, .99, .94).mul(daylight).mul(24).mul(silver).mul(smoothstep(.003, .018, daylight)));
+    const slant = abs(dot(positionViewDirection, normalView)).clamp(0, 1).oneMinus();
+    result.assign(glaze.mul(strength).mul(slant.mul(slant).mul(.74).add(.46)));
+  });
+  return result;
+})();
+addPort(/^cut-landmark-glass$/, node => { node.emissiveNode = landmarkGlassLight; });
+
+// Metre-scale detail on the existing atlas, matching finishLandmark in WebGL.
+const finishTexture = texture(finishMap.value).onRenderUpdate(() => { finishTexture.value = finishMap.value; });
+const finishedLandmark = Fn(() => {
+  const surface: N = attribute('landmarkFinish', 'vec4');
+  const kind = floor(surface.z.mul(8).add(.5)).toVar();
+  const metres = surface.xy.mul(512).toVar();
+  const rate = select(kind.equal(3), vec2(.68, 1.22), select(kind.equal(4), vec2(1, .42),
+    select(kind.equal(5), vec2(.5, 2), select(kind.equal(7), vec2(.86, .64), vec2(.24)))));
+  const grain = finishTexture.sample(metres.mul(rate)).rgb.sub(.5).toVar();
+  const wear = finishTexture.sample(metres.mul(vec2(.119, .073))).r.sub(.5).toVar();
+  const finish = float(1).toVar();
+  If(kind.equal(1).or(kind.equal(6)), () => {
+    finish.addAssign(grain.r.mul(select(kind.equal(1), 1.28, .95)).add(wear.mul(.72)));
+  });
+  If(kind.equal(2).or(kind.equal(3)).or(kind.equal(7)), () => {
+    finish.addAssign(grain.g.mul(1.62).add(wear.mul(.55)));
+  });
+  If(kind.equal(4), () => { finish.addAssign(grain.b.mul(1.72).add(wear.mul(.48))); });
+  If(kind.equal(5), () => {
+    const ray = cameraWorldMatrix.mul(vec4(reflect(positionViewDirection.negate(), normalView), 0)).xyz.toVar();
+    const grazing = abs(dot(positionViewDirection, normalView)).clamp(0, 1).oneMinus().toVar();
+    finish.addAssign(grain.b.mul(.64).add(grazing.mul(grazing).mul(.48)).add(smoothstep(.05, .46, ray.y).mul(.31)));
+    finish.addAssign(smoothstep(.89, 1, dot(ray, uSunDir)).mul(1.15));
+  });
+  const shade = surface.w.mul(select(kind.equal(0), .15, .34)).oneMinus();
+  const c = vec4(materialColor as N).toVar();
+  c.rgb.mulAssign(max(.28, finish).mul(shade));
+  return c;
+})();
+addPort(/^cut-landmark-(finish|glass)$/, node => { node.colorNode = finishedLandmark; });
 
 // The same hole in the landmarks, trees and the ground's depth pass (cutAway in shading.ts).
 addPort(/^cut-/, (node, legacy) => {

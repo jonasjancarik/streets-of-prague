@@ -3,7 +3,7 @@
 // a prototype's are centimetres), then each point's label as a byte. Used on the main
 // thread and in the tile workers alike.
 import { onPolygons } from './map/geo.ts';
-import type { Polygons } from './map/geo.ts';
+import type { Bounds, Polygons } from './map/geo.ts';
 
 // Heights in metres above `ref` (the game's y = 0).
 export function decodeHeights(buffer: ArrayBuffer, n: number, ref: number, unit = 0.1) {
@@ -64,7 +64,7 @@ export function decodeLevels(buffer: ArrayBuffer, n: number, count: number, ref:
 // Stairs on a bridge level (pipeline/structures.py, ramps): steeper and narrower than the
 // lattice can hold, so they come with their own profile, a line with a height (m a.s.l.)
 // at each point, `w` wide.
-export interface Ramp { fallback?: boolean; w: number; pts: [number, number, number][] }
+export interface Ramp { fallback?: boolean; feather?: number; bounds?: Bounds; w: number; pts: [number, number, number][] }
 
 // A level's height at a point: on its stairs their own profile, elsewhere `base` (the
 // level's lattice). `ref`: the game's zero in metres a.s.l.
@@ -86,7 +86,7 @@ export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] 
     return [x0 - r, y0 - r, x1 + r, y1 + r, r];
   });
   return (x: number, y: number) => {
-    let best = Infinity, h = NaN;
+    let best = Infinity, h = NaN, weight = 1;
     for (let k = 0; k < ramps.length; k++) {
       const b = boxes[k];
       if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) continue;
@@ -97,8 +97,25 @@ export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] 
         // (Square ends: nothing past the stairs' first or last point.)
         if ((t < 0 && i === 0) || (t > 1 && i === last)) continue;
         const k2 = Math.max(0, Math.min(1, t)), d = Math.hypot(x - ax - dx * k2, y - ay - dy * k2);
-        if (d <= b[4] && d < best) { best = d; h = ah + (bh - ah) * k2 - ref; }
+        if (d <= b[4] && d < best) {
+          best = d;
+          h = ah + (bh - ah) * k2 - ref;
+          // A road joint fades into the rest of the same deck,
+          // including at the ends. Stairs keep their square edges.
+          const feather = ramps[k].feather;
+          weight = 1;
+          if (feather) {
+            const len = Math.hypot(dx, dy);
+            const bounds = ramps[k].bounds, end = bounds ? 4 : feather;
+            weight = Math.min(1, (b[4] - d) / feather, !i ? t * len / end : 1, i === last ? (1 - t) * len / end : 1);
+            if (bounds) weight *= Math.max(0, Math.min(1, x - bounds[0], y - bounds[1], bounds[2] - x, bounds[3] - y));
+          }
+        }
       }
+    }
+    if (weight < 1) {
+      const z = base(x, y);
+      if (Number.isFinite(z)) return z + weight * (h - z);
     }
     return best < Infinity ? h : base(x, y);
   };
@@ -146,7 +163,7 @@ function sidePlane(hm: Float32Array, labels: Uint8Array, n: number, p0: number, 
 // A step in the ground as a line (pipeline/step_lines.py, a trial): `l` and `r` the
 // labels on its left and right, and at each point the ground's height (m a.s.l.) on
 // either side, smoothed along the line (null where there was none to read).
-export interface StepLine { l: number; r: number; pts: [number, number, number | null, number | null][] }
+export interface StepLine { channel?: boolean; l: number; r: number; pts: [number, number, number | null, number | null][] }
 export interface StepLineIndex { cell: (x: number, y: number) => number[] | undefined; near: (x: number, y: number, want: number, pieces: number[], loose: number, groundAt: (label: number) => number) => [number, number] }
 
 const ON_LINE = 0.3; // m: this near a step line, a point may be on either side of it
@@ -231,10 +248,13 @@ export function stepLineIndex(lines: StepLine[] | null | undefined, ref: number,
         if (!was || d < was[0] - 1e-6 || (d < was[0] + 1e-6 && facing > was[2])) best.set(line[k], [d, hk, facing, ho, lab[k][1 - side]]);
       }
       let sum = 0, weight = 0;
-      for (const [d, hk, facing, ho, other] of best.values()) {
+      for (const [id, [d, hk, facing, ho, other]] of best) {
         const f = d / reach, e = Math.min(1, d / HOLD), hold = 1 - e * e * (3 - 2 * e);
         let agree = 1;
-        if (checked) {
+        // The dry corner nearest a narrow channel can be on the valley rim.
+        // Trust its low bank at the waterline, then blend back onto the slope.
+        const bank = other === WATER && lines[id].channel && Math.abs(hk - ho) < SEEN;
+        if (checked && !bank) {
           const off = Math.max(0, Math.min(1, 2 * d / ON_LINE - 1)), tol = AGREE * (1 + (1 - off) / 3);
           const a = Math.max(0, Math.min(1, Math.abs(hk - ground) / tol - 1));
           if (a > 0) {

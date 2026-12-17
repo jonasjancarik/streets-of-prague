@@ -25,12 +25,14 @@ import type { Refuse } from './refuse.ts';
 import type { Pedestrian } from './people.ts';
 import type { StopWaiting, StopKind } from './stopWaiting.ts';
 import type { Tours } from './tours.ts';
+import type { MarketCustomers } from './marketCustomers.ts';
 import type { BusStops } from './busstops.ts';
 import type { Traffic } from './traffic.ts';
 import type { TramBody } from './trams.ts';
 import type { Kind } from './weather.ts';
 import type { Boats } from './boats.ts';
 import type { Ferries } from './ferries.ts';
+import type { Metro } from './metro.ts';
 import type { Bags } from './bags.ts';
 import type { Missions } from './missions.ts';
 import type { Satnav } from './satnav.ts';
@@ -75,7 +77,9 @@ export interface FreeCam { x: number; y: number; height: number; tilt: number; h
 
 export interface Check { name: string; pass: boolean; detail?: string }
 export interface Result { name: string; title: string; pass: boolean; checks: Check[]; ms: number; error?: string }
-export interface Scenario { title: string; run: (t: Testkit) => Promise<void> }
+// `draws`: the scenario needs the game drawn all along (what it checks is made while
+// drawing), also where tests run without drawing (?nodraw, scripts/scene.mjs's default).
+export interface Scenario { title: string; draws?: boolean; run: (t: Testkit) => Promise<void> }
 
 interface Game {
   toLocal: (lon: number, lat: number) => Point2;
@@ -120,6 +124,7 @@ interface Game {
   taxi: { state: string; dest: number | null; key(code: string, onFoot: boolean): boolean; near(): boolean; enter(): boolean; cancel(): void };
   boats: Boats;
   ferries: Ferries;
+  metro: Metro;
   pid: { state: string | null; buy: (now: number) => boolean };
   inspector: { phase: string; where: string; owed: number; pay: () => void };
   carsNear: (x: number, y: number, r: number) => Car[];
@@ -131,7 +136,7 @@ interface Game {
   viewRadius: () => number;
   offscreen: (x: number, y: number) => boolean;
   canvas: HTMLElement; fov: number;
-  stopWaiting: StopWaiting; tours: Tours; busStops: BusStops; tramStops: { signs: { x: number; y: number; shown: boolean; mesh: StopSign | null }[] }; busDoorKey: () => void;
+  stopWaiting: StopWaiting; marketCustomers: MarketCustomers; tours: Tours; busStops: BusStops; tramStops: { signs: { x: number; y: number; shown: boolean; mesh: StopSign | null }[] }; busDoorKey: () => void;
   wallet: Wallet; police: Police; health: Health; clock: Clock; fires: Fires; brigade: Brigade; ambulances: Ambulances; refuse: Refuse; traffic: Traffic; crowd: { people: { state: string; x: number; y: number; pace: number }[] }; hurtNearest: (grave?: boolean) => Pedestrian | null; switchBeacon: (c: Car) => void;
   weather: { set: (k: Kind | 'auto') => void; kind: () => string };
   season: { set: (when: string | number) => void; date: () => string };
@@ -159,6 +164,11 @@ const rad = (deg: number) => ((90 - deg) * Math.PI) / 180;
 const deg = (h: number) => ((((90 - (h * 180) / Math.PI) % 360) + 360) % 360);
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const round = (x: number, n = 1) => Math.round(x * 10 ** n) / 10 ** n;
+// Tests without drawing (scripts/scene.mjs passes ?nodraw), and the frames drawn before
+// a picture when drawing was off: the shaders new to the view compile and the shadows and
+// the sky catch up.
+const NODRAW = new URLSearchParams(location.search).has('nodraw');
+const WARM_FRAMES = 12;
 
 export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Scenario }>('../scenarios/*.ts')) {
   const names = Object.keys(scenarios).map((p) => p.replace(/^.*\/(.*)\.ts$/, '$1')).sort();
@@ -223,6 +233,13 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // true while the developer panel runs a scenario: waits play out in real time so
     // you can watch; headless, they run as fast as they can.
     watch: false,
+    // With ?nodraw the world runs without being drawn, except while something counted
+    // here wants it (a picture, a scenario that `draws`): what a test checks is the
+    // world, and drawing it took half the GPU the test used.
+    drawing: 0,
+    draws: () => !NODRAW || kit.drawing > 0,
+    // The game stands still: a scene server between commands (rest() and wake()).
+    idle: false,
     checks: [] as Check[],
     // Set: the camera stays here instead of following you (the world still streams in
     // round it).
@@ -255,10 +272,15 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       // Put somewhere else, however near: what you stood on says nothing about what you
       // stand on now. (The game keeps you on a bridge's deck over a move of a few metres,
       // as walking does: from the deck over a quay, t.go to the quay left you on the deck.)
-      if (g.mode() === 'foot') (g.me() as { level?: number }).level = undefined;
-      await g.teleport(x, y);
-      if (opt.heading !== undefined) g.me().h = rad(opt.heading);
-      await frame();
+      const paused = kit.paused;
+      kit.paused = true;
+      try {
+        if (g.mode() === 'foot') (g.me() as { level?: number }).level = undefined;
+        // Actors must not choose a route while the old graph is being replaced.
+        await g.teleport(x, y);
+        if (opt.heading !== undefined) g.me().h = rad(opt.heading);
+        await frame();
+      } finally { kit.paused = paused; }
     },
 
     // Put the player or their car exactly here. Use go() first to load the place.
@@ -661,6 +683,17 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     tramRunClear() { const v = g.tram.ride.v; return !!v && g.tram.clearRun(v as TramVehicle); },
     // The tram you stepped out of while it moved: its speed (km/h), until it stands.
     rolling() { return { speed: round(Math.max(0, ...g.tram.ride.rolling.map((d) => d.v.speed)) * 3.6), n: g.tram.ride.rolling.length }; },
+    // The trams within `r` m of a place, as drawn: for each third of a tram, where it is, the
+    // level it's on (0: the ground, 1 and up: a bridge deck) and the height it stands at.
+    // Only trams near the view keep track of their level (null until then).
+    tramsAt(w: Where, r = 60) {
+      const [x, y] = kit.toLocal(w);
+      return g.tram.list().filter(v => Math.hypot(v.parts[1].x - x, v.parts[1].y - y) < r).map(v => ({
+        id: v.id, line: v.line.ref, speed: round(v.speed * 3.6),
+        parts: (v.levels ?? []).map((p) => { const l = p as { x: number; y: number; gz?: number; level?: number };
+          return { x: round(l.x), y: round(l.y), level: l.level ?? null, gz: l.gz === undefined ? null : round(l.gz, 2) }; }),
+      }));
+    },
     // How many trams each line has out, across the city.
     tramsOut() {
       const out: Record<string, number> = {};
@@ -740,6 +773,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       g.busStops.due(s, 10, g.clock.t);
       return s.name;
     },
+    // The Christmas markets trading near the view (src/marketCustomers.ts): how many stalls
+    // each has, how many people stand at them and whether each has reached the counter.
+    markets() { return g.marketCustomers.report(); },
     // Tour groups about (src/tours.ts): where each guide is, at or on the way to which sight,
     // and which way (compass degrees) the group is from the guide.
     tours() {
@@ -810,6 +846,58 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     boardFerry() {
       if (g.mode() === 'foot') g.enterOrExit();
       return g.mode() === 'ferry';
+    },
+    // A ride on the metro or the trains on the inner ring, as if you'd pressed E at a
+    // `from` station's entrance (with a ticket) and picked `to`: the legs it takes and
+    // the minutes by the timetable, or null where there's no way (or it's shut).
+    metroRide(from: string, to: string) {
+      const st = g.metro.stations.get(from);
+      if (!st) return null;
+      if (!g.wallet.hasTicket(g.clock.t)) g.wallet.buyTicket(g.clock.t);
+      g.metro.open(st);
+      g.metro.go(to);
+      if (g.metro.phase !== 'ride') { const note = g.metro.note; g.metro.close(); return { legs: null, note }; }
+      return {
+        legs: g.metro.steps.filter((x, k, all) => all.findIndex((y) => y.leg === x.leg) === k).map(({ leg }) => ({
+          line: leg.line.ref, kind: leg.line.kind ?? 'metro', from: leg.line.stations[leg.i].name, to: leg.line.stations[leg.j].name, walk: leg.walk ?? null, then: leg.then ?? null,
+        })),
+        minutes: Math.round(g.metro.total / 60),
+      };
+    },
+    // How the ride stands: the step, the line, the view (where, the ground and track
+    // heights, the hole's radius), whether a train in the open is shown, and the cars'
+    // heights (`cars`: the surface train's, in the open; null while it's away).
+    metroState() {
+      const m = g.metro, step = m.steps[Math.min(m.k, m.steps.length - 1)], v = m.view();
+      const [lon, lat] = v ? g.toLonLat(v.x, v.y) : [0, 0];
+      return {
+        phase: m.phase, step: step?.kind ?? null, line: step?.leg.line.ref ?? null, quiet: m.quiet(), stars: g.police.stars,
+        view: v ? { at: [lat, lon], ground: v.ground, floor: v.floor, r: v.r } : null,
+        // Each car as it's shown, in the open or (seen through the hole) in a tunnel; null while hidden.
+        cars: m.rail.group.parent ? m.rail.cars.map((c, i) => {
+          const deep = m.under.railCars[i];
+          return c.visible ? { z: c.position.y, open: true } : deep.visible ? { z: deep.position.y, open: false } : null;
+        }) : null,
+        // The ground (and any bridge's deck, by level) under the view.
+        ground: v ? kit.heights([lat, lon]) : null,
+      };
+    },
+    metroSkip() { g.metro.skip(); },
+    // The point `d` m along a metro or train line's track (by its ref), and the track's
+    // compass heading there; null without that line or its track.
+    metroTrackAt(ref: string, d: number) {
+      const line = g.metro.lines.find((l) => l.ref === ref), track = line && g.metro.tracks.get(line);
+      if (!track) return null;
+      const p = track.point(d), [lon, lat] = g.toLonLat(p.x, p.y);
+      return { at: [lat, lon] as Point2, heading: (450 - p.ang * 180 / Math.PI) % 360, length: track.length };
+    },
+    // A metro or railway station's entrances (the signs): where, whether moved out onto
+    // the pavement yet (`placed`), merged into another (`gone`) or in the scene (`shown`).
+    metroEntrances(name: string) {
+      return g.metro.entrances.filter((e) => e.station.name === name).map((e) => {
+        const [lon, lat] = g.toLonLat(e.x, e.y);
+        return { at: [lat, lon] as Point2, placed: e.placed, gone: e.gone, shown: e.shown };
+      });
     },
     // How a ticket inspection stands: 'off', 'decide' (pay or run), 'chase', 'leaving'.
     inspection() { return { phase: g.inspector.phase, where: g.inspector.where, owed: g.inspector.owed }; },
@@ -933,7 +1021,10 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // (`jump`, metres) and how far it strayed from the line (`strayed`, metres). `kink`
     // is how the car rides: the sharpest change in the height of the surface it drives on
     // (its own level, the deck on a bridge) over three samples a sixth of a second apart
-    // (metres; a steady climb is 0), and `kinkAt` where it was, [lat, lon].
+    // (metres; a steady climb is 0), and `kinkAt` where it was, [lat, lon]. `kink` grows with
+    // the speed; `bend` doesn't: the sharpest change of grade per metre driven (1/m, over
+    // stretches of at least 3 m, a car's wheelbase, from the fourth on, past the car settling
+    // on the road; healthy streets stay under about 0.02), with `bendAt`.
     async follow(line: Point2[], kmh = 40) {
       const c = g.car();
       if (!c) throw new Error('Not in a car');
@@ -943,15 +1034,29 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       const was = kit.paused;
       kit.paused = true;
       let next = 1, jump = 0, strayed = 0, seconds = 0, last = g.ground(c.x, c.y);
-      let kink = 0, kinkAt: Point2 | null = null;
+      // A smooth road sample can still launch the actual car when a
+      // wheel meets the surface of another level at a portal.
+      let lift: number | null = null, liftAt: Point2 | null = null;
+      let kink = 0, kinkAt: Point2 | null = null, bend = 0, bendAt: Point2 | null = null;
       const rode: { z: number; x: number; y: number }[] = [];
+      const spaced: { z: number; x: number; y: number }[] = []; // 3 m or more apart
       try {
         for (const limit = (length / (kmh / 3.6)) * 3 + 20; next < pts.length && seconds < limit; seconds += 1 / 6) {
           // The point to steer for: the first one still more than a few car lengths ahead.
           while (next < pts.length - 1 && Math.hypot(pts[next][0] - c.x, pts[next][1] - c.y) < 9) next++;
           if (next === pts.length - 1 && Math.hypot(pts[next][0] - c.x, pts[next][1] - c.y) < 6) { next++; break; }
           const h = Math.atan2(pts[next][1] - c.y, pts[next][0] - c.x), fast = Math.hypot(c.vx, c.vy) > kmh / 3.6;
-          for (let i = 0; i < 10; i++) g.simulate(1 / 60, { move: fast ? 0 : 1, aim: { h, mag: 1 } });
+          for (let i = 0; i < 10; i++) {
+            g.simulate(1 / 60, { move: fast ? 0 : 1, aim: { h, mag: 1 } });
+            if (c.physics && c.gz !== undefined) {
+              const dz = c.physics.origin[2] - c.gz;
+              if (lift === null || dz > lift) {
+                lift = Math.max(0, dz);
+                const [lon, lat] = g.toLonLat(c.x, c.y);
+                liftAt = [round(lat, 6), round(lon, 6)];
+              }
+            }
+          }
           const now = g.ground(c.x, c.y);
           jump = Math.max(jump, Math.abs(now - last));
           last = now;
@@ -959,6 +1064,15 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
           if (rode.length >= 3) {
             const [a, b, d] = rode.slice(-3), k = Math.abs(d.z - 2 * b.z + a.z);
             if (k > kink) { kink = k; const [lon, lat] = g.toLonLat(b.x, b.y); kinkAt = [round(lat, 5), round(lon, 5)]; }
+          }
+          const p = rode[rode.length - 1], q = spaced[spaced.length - 1];
+          if (!q || Math.hypot(p.x - q.x, p.y - q.y) >= 3) {
+            spaced.push(p);
+            if (spaced.length >= 4) { // (not the first metres: the car settling on the road)
+              const [a, b, d] = spaced.slice(-3), s1 = Math.hypot(b.x - a.x, b.y - a.y), s2 = Math.hypot(d.x - b.x, d.y - b.y);
+              const k = Math.abs((d.z - b.z) / s2 - (b.z - a.z) / s1) / ((s1 + s2) / 2);
+              if (k > bend) { bend = k; const [lon, lat] = g.toLonLat(b.x, b.y); bendAt = [round(lat, 5), round(lon, 5)]; }
+            }
           }
           let off = Infinity;
           for (let i = Math.max(0, next - 3); i < Math.min(pts.length - 1, next + 1); i++) off = Math.min(off, segDist(c.x, c.y, pts[i], pts[i + 1]));
@@ -970,7 +1084,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       } finally {
         kit.paused = was;
       }
-      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), kink: round(kink, 2), kinkAt };
+      // Assertions compare the measured value, not a rounded display value: a
+      // 0.146 m change must not become a failing 0.15 m at a 0.15 m limit.
+      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), lift, liftAt, kink, kinkAt, bend, bendAt };
     },
 
     // Your car (or c) going at this speed along the heading.
@@ -1328,18 +1444,20 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // the sheet's path and each view's camera (`t.cam = views[i].cam`). src/lookSheet.ts.
     async look(subject?: LookSubject, opt: LookOptions = {}) {
       const { lookSheet } = await import('./lookSheet.ts');
-      return lookSheet(kit, g, subject, opt);
+      return kit.picture(() => lookSheet(kit, g, subject, opt));
     },
     // A screenshot (headless only: scripts/scene.mjs saves it; in the panel it's skipped).
     async shot(name: string) {
-      await frame();
-      await frame();
       const save = (window as { __shot?: (n: string) => Promise<void> }).__shot;
       if (!save) return;
-      // Without the car's name and the district's across the middle.
-      const hide = ['banner', 'district'].map((id) => document.getElementById(id)).filter((el) => el !== null);
-      for (const el of hide) el.style.visibility = 'hidden';
-      try { await save(name); } finally { for (const el of hide) el.style.visibility = ''; }
+      await kit.picture(async () => {
+        await frame();
+        await frame();
+        // Without the car's name and the district's across the middle.
+        const hide = ['banner', 'district'].map((id) => document.getElementById(id)).filter((el) => el !== null);
+        for (const el of hide) el.style.visibility = 'hidden';
+        try { await save(name); } finally { for (const el of hide) el.style.visibility = ''; }
+      });
     },
 
     // Footage: `seconds` of the world at `fps` frames a second, each saved as a screenshot
@@ -1352,23 +1470,25 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       if (!save) return;
       const canvas = g.canvas;
       const hide = hud ? [] : [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== canvas && !el.contains(canvas));
-      const was = kit.paused, shown = hide.map((el) => el.style.visibility);
-      kit.paused = true;
-      for (const el of hide) el.style.visibility = 'hidden';
-      try {
-        for (let i = 0, n = Math.round(seconds * fps); i < n; i++) {
-          if (each) await each(i, n);
-          for (let k = 0; k < Math.round(60 / fps); k++) g.simulate(1 / 60, ctl);
-          kit.frameDt = 1 / fps;
-          await frame();
-          await frame();
-          await save(`${name}-${String(i + 1).padStart(4, '0')}`);
+      await kit.picture(async () => {
+        const was = kit.paused, shown = hide.map((el) => el.style.visibility);
+        kit.paused = true;
+        for (const el of hide) el.style.visibility = 'hidden';
+        try {
+          for (let i = 0, n = Math.round(seconds * fps); i < n; i++) {
+            if (each) await each(i, n);
+            for (let k = 0; k < Math.round(60 / fps); k++) g.simulate(1 / 60, ctl);
+            kit.frameDt = 1 / fps;
+            await frame();
+            await frame();
+            await save(`${name}-${String(i + 1).padStart(4, '0')}`);
+          }
+        } finally {
+          kit.frameDt = undefined;
+          kit.paused = was;
+          hide.forEach((el, i) => { el.style.visibility = shown[i]; });
         }
-      } finally {
-        kit.frameDt = undefined;
-        kit.paused = was;
-        hide.forEach((el, i) => { el.style.visibility = shown[i]; });
-      }
+      });
     },
 
     // What's going on, as numbers.
@@ -1476,6 +1596,24 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       if (zoom > 0) { kit.eyes = null; g.view(zoom); }
     },
 
+    // Draw for `fn`, which takes a picture: if drawing was off, with the tiles in view
+    // loaded and a few frames drawn first, so the picture is whole.
+    async picture<T>(fn: () => Promise<T>, at?: { x: number; y: number }): Promise<T> {
+      const cold = !kit.draws();
+      kit.drawing++;
+      try {
+        if (cold) {
+          const p = at ?? kit.cam ?? g.me();
+          await g.loaded(p.x, p.y);
+          for (let i = 0; i < WARM_FRAMES; i++) await frame();
+        }
+        return await fn();
+      } finally { kit.drawing--; }
+    },
+    // Between scripts/scene.mjs commands the game stands still.
+    rest() { kit.idle = true; },
+    wake() { kit.idle = false; },
+
     scenarios: names,
     async run(name: string): Promise<Result> {
       const load = scenarios[`../scenarios/${name}.ts`];
@@ -1484,6 +1622,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       kit.checks = [];
       const t0 = performance.now(), priorUnhurt = kit.unhurt;
       let error: string | undefined;
+      if (s.draws) kit.drawing++;
       // Each scenario starts unwanted, with no police about and no arrest under way, and
       // can't be arrested unless it asks to be: what the one before left must not reach in.
       const calm = () => { g.police.heat = 0; g.police.reset(); };
@@ -1503,6 +1642,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
       } finally {
+        if (s.draws) kit.drawing--;
         calm();
         kit.unarrested = false;
         kit.unhurt = priorUnhurt;

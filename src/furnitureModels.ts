@@ -1,10 +1,19 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { registerClockHands } from './streetClockHands.ts';
+import { printOn, printRect, BOOK_SIGN, BAG_SIGN } from './streetPrints.ts';
+import { box, finish, join, rod, type Swatch, type Point } from './furnitureParts.ts';
+import { bench, bin, spun, treeGrate } from './parkFurniture.ts';
+export { slat, spun } from './parkFurniture.ts';
+import { KIND } from './map/furniture.ts';
+import { parcelLockerModel } from './parcelLockerModel.ts';
+import { textileContainerModel } from './textileContainerModel.ts';
+import { publicSeatingModel } from './publicSeatingModel.ts';
+import { swing, springRider, slide, sandpit, boatRider } from './playgroundModels.ts';
+import { newsstand } from './newsstandModel.ts';
+export { box, join, rod } from './furnitureParts.ts';
 
 // Atlas coordinates are pixels, measured down from the top of furniture-surfaces.webp.
-type Swatch = readonly [number, number, number, number];
-type Point = [number, number, number];
-const plain: Swatch = [470, 445, 471, 446], stone: Swatch = [5, 135, 506, 244], leaf: Swatch = [1, 257, 254, 510];
+const stone: Swatch = [5, 135, 506, 244], leaf: Swatch = [1, 257, 254, 510];
 let atlas: THREE.Texture | undefined;
 export function furnitureAtlas() {
   if (!atlas) {
@@ -14,98 +23,15 @@ export function furnitureAtlas() {
   }
   return atlas;
 }
-function finish(g: THREE.BufferGeometry, color: string, patch: Swatch = plain) {
-  const part = g.index ? g.toNonIndexed() : g, uv = part.attributes.uv;
-  const c = new THREE.Color(color), rgb = new Float32Array(uv.count * 3);
-  const [left, top, right, bottom] = patch;
-  for (let i = 0; i < uv.count; i++) {
-    c.toArray(rgb, i * 3);
-    uv.setXY(i, (left + (right - left) * uv.getX(i)) / 512, 1 - (bottom + (top - bottom) * uv.getY(i)) / 512);
+// The relief of the atlas's timber and aggregate (assets/furniture/build.py); flat elsewhere.
+let relief: THREE.Texture | undefined;
+export function furnitureRelief() {
+  if (!relief) {
+    relief = new THREE.TextureLoader().load(import.meta.env.BASE_URL + 'furniture-normal.webp');
+    relief.anisotropy = 4;
   }
-  part.setAttribute('color', new THREE.BufferAttribute(rgb, 3)); return part;
+  return relief;
 }
-export const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: string, patch?: Swatch) =>
-  finish(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color, patch);
-export function join(parts: THREE.BufferGeometry[]) {
-  const merged = mergeGeometries(parts)!; parts.forEach(p => p.dispose()); return merged;
-}
-// A turned casting; the profile may return down the inside of an open rim.
-export function spun(profile: [number, number][], sides: number, color: string, patch?: Swatch, flat = false) {
-  const g = new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), sides).toNonIndexed();
-  if (flat) g.computeVertexNormals();
-  return finish(g, color, patch);
-}
-export function rod(a: Point, b: Point, r: number, sides: number, color: string, end = r) {
-  const start = new THREE.Vector3(...a), delta = new THREE.Vector3(...b).sub(start);
-  const g = new THREE.CylinderGeometry(end, r, delta.length(), sides);
-  start.addScaledVector(delta, 0.5);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()));
-  return finish(g.translate(start.x, start.y, start.z), color);
-}
-
-// Board length runs along X. The bevel catches the light along the slat. Each
-// board uses a different strip of grain, with tight sampling across its cut ends.
-export function slat(w: number, h: number, d: number, tone: string, row: number) {
-  const y = h / 2, z = d / 2, b = 0.008, x = w / 2;
-  const section = [[y - b, z], [y, z - b], [y, -z + b], [y - b, -z], [-y + b, -z], [-y, -z + b], [-y, z - b], [-y + b, z]];
-  const pos: number[] = [], uv: number[] = [];
-  const ring = (side: number, i: number) => [side * x, ...section[i % 8]];
-  for (let i = 0; i < 8; i++) {
-    pos.push(...ring(-1, i), ...ring(1, i + 1), ...ring(-1, i + 1), ...ring(-1, i), ...ring(1, i), ...ring(1, i + 1));
-    uv.push(0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1);
-  }
-  for (const side of [-1, 1]) for (let i = 1; i < 7; i++) {
-    const a = side > 0 ? i + 1 : i, b = side > 0 ? i : i + 1;
-    pos.push(...ring(side, 0), ...ring(side, a), ...ring(side, b));
-    uv.push(.85, .2, .86, .7, .86, .1);
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
-  return finish(g, tone, [2, 2 + row * 14, 510, 28 + row * 14]);
-}
-
-function bench() {
-  const parts = [], iron = '#394644', bolts = '#929591';
-  const colours = ['#a88760', '#96805e', '#af9169', '#a7906b', '#b19470', '#a18460', '#9f8564'];
-  for (let i = 0; i < 4; i++) {
-    const z = -0.191 + i * 0.124, y = 0.465 - i * 0.006;
-    parts.push(slat(1.90, 0.044, 0.112, colours[i], i).translate(0, y, z));
-    for (const x of [-0.69, 0.69]) parts.push(rod([x, y + .020, z], [x, y + .025, z], .011, 6, bolts));
-  }
-  for (let i = 0; i < 3; i++) {
-    const y = 0.592 + i * .131, z = 0.20 + i * .033;
-    parts.push(slat(1.90, 0.108, 0.037, colours[i + 4], i + 4).rotateX(.245).translate(0, y, z));
-    for (const x of [-.69, .69]) parts.push(rod([x, y, z - .015], [x, y + .001, z - .021], .011, 6, bolts));
-  }
-  for (const x of [-.69, .69]) {
-    // Splayed cast legs and the curved arm/seat support, with a bolted shoe at each foot.
-    for (const [foot, knee] of [[-.25, -.15], [.26, .15]]) {
-      parts.push(box(.11, .035, .10, x, .024, foot, iron), rod([x, .035, foot], [x, .405, knee], .037, 7, iron, .028));
-    }
-    parts.push(box(.072, .055, .48, x, .401, 0, iron), rod([x, .38, .17], [x, .90, .305], .028, 7, iron, .022));
-    const loop: Point[] = [[x, .40, -.17], [x, .53, -.18], [x, .609, -.16], [x, .64, -.11], [x, .65, .12], [x, .62, .21], [x, .58, .229]];
-    for (let i = 1; i < loop.length; i++) parts.push(rod(loop[i - 1], loop[i], .018, 6, iron));
-  }
-  return join(parts);
-}
-
-function bin() {
-  const parts = [], green = '#43554e', liner = '#565c59';
-  parts.push(spun([[0, .035], [.21, .035], [.225, .06], [.225, .12], [.246, .14]], 20, green));
-  // The rolled steel rim folds back down the liner; the opening has genuine depth.
-  parts.push(spun([[.215, .11], [.251, .74], [.274, .76], [.274, .79], [.262, .805], [.236, .805], [.228, .787], [.225, .755]], 24, green));
-  parts.push(spun([[.225, .758], [.202, .29], [.001, .29]], 24, '#353b38'));
-  for (const y of [.19, .68]) parts.push(spun([[.241, y], [.256, y + .003], [.256, y + .036], [.24, y + .039]], 24, liner));
-  for (let i = 0; i < 16; i++) {
-    const a = i * Math.PI / 8;
-    // Turn the timber grain to run up each stave.
-    const board = slat(.53, .021, .071, i % 3 === 0 ? '#86765a' : '#968165', i % 7);
-    board.rotateX(Math.PI / 2).rotateZ(Math.PI / 2).rotateX(.05).translate(0, .432, .246).rotateY(a);
-    parts.push(board);
-  }
-  return join(parts);
-}
-
 function planter() {
   const pot = spun([[.001, .04], [.70, .04], [.74, .10], [.88, .48], [.90, .49], [.90, .545], [.84, .55], [.80, .535], [.77, .445]], 4, '#b5aaa0', stone, true).rotateY(Math.PI / 4);
   const parts = [pot, box(1.11, .035, 1.11, 0, .474, 0, '#514337', stone)];
@@ -150,18 +76,71 @@ function bikeStand() {
   return join(parts);
 }
 
-// The city's pay-and-display machine: a grey cabinet on a plinth, its screen and slots on
-// the pavement side, under a blue P sign.
+// Flat print on a face looking along +z (decals, as on the containers below): a rectangle,
+// lines of small print, and a capital P whose foot is at (x, y), h tall.
+type Flat = [number, number][];
+const card = (x0: number, y0: number, x1: number, y1: number, z: number, color: string) =>
+  decal([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as Flat, z, color);
+function printLines(x: number, y: number, w: number, rows: number, pitch: number, z: number, color: string, tall = pitch * .38) {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < rows; i++) parts.push(card(x, y - i * pitch - tall, x + w * (i % 3 === 1 ? .7 : i % 3 === 2 ? .86 : 1), y - i * pitch, z, color));
+  return parts;
+}
+function letterP(x: number, y: number, h: number, z: number, color: string) {
+  const stem = h * .2, R = h * .29, r = R - stem * .92, cx = x + stem + h * .13, cy = y + h - R;
+  const parts = [card(x, y, x + stem, y + h, z, color), card(x + stem, y + h - (R - r), cx, y + h, z, color), card(x + stem, cy - R, cx, cy - r, z, color)];
+  for (let i = 0; i < 10; i++) {
+    const a0 = -Math.PI / 2 + Math.PI * i / 10, a1 = a0 + Math.PI / 10;
+    parts.push(decal([[cx + R * Math.cos(a0), cy + R * Math.sin(a0)], [cx + R * Math.cos(a1), cy + R * Math.sin(a1)],
+      [cx + r * Math.cos(a1), cy + r * Math.sin(a1)], [cx + r * Math.cos(a0), cy + r * Math.sin(a0)]], z, color));
+  }
+  return parts;
+}
+
+// The city's pay-and-display machine: a grey steel cabinet on a plinth under a blue P
+// sign that reads from both sides. On the pavement side, a blue head with the P and the
+// zone's print, the display under its hood, the card reader, keys, the green and red
+// buttons, the coin slot, the instructions and the tray the ticket drops into; the tariff
+// on one side, the service door's seam and vents at the back.
 function parkingMachine() {
-  const grey = '#8b9194', dark = '#22272a', blue = '#1f4f9c', white = '#eef1f2';
+  const grey = '#858b8e', dark = '#1e2326', blue = '#1f4f9c', white = '#eef1f2', steel = '#b9bdbb', print = '#4b5156';
   const parts = [box(.36, .09, .26, 0, .045, 0, '#5d6264'), box(.42, 1.12, .3, 0, .65, 0, grey), box(.44, .05, .32, 0, 1.235, 0, '#6f7578')];
-  parts.push(box(.22, .16, .01, 0, .98, -.155, dark), box(.30, .05, .02, 0, .82, -.155, '#3a4043'), box(.08, .03, .02, .08, .70, -.155, dark),
-    box(.14, .26, .02, 0, .40, -.155, '#7a8083'));
-  // The sign: a white P on blue, on both faces.
-  parts.push(rod([0, 1.26, 0], [0, 1.42, 0], .025, 6, '#6f7578'), box(.34, .34, .03, 0, 1.58, 0, blue));
-  for (const z of [-.017, .017]) {
-    parts.push(box(.045, .24, .004, -.05, 1.58, z, white), box(.12, .04, .004, .0, 1.68, z, white),
-      box(.12, .04, .004, .0, 1.58, z, white), box(.04, .14, .004, .06, 1.63, z, white));
+  const z = .151, front: THREE.BufferGeometry[] = [];
+  front.push(card(-.2, 1.065, .2, 1.2, z, blue), ...letterP(-.17, 1.085, .095, z + .001, white), ...printLines(-.07, 1.172, .24, 3, .034, z + .001, white));
+  // The display, with a line or two on it, and the contactless reader beside it.
+  front.push(card(-.165, .855, .045, 1.035, z, dark), card(-.15, .875, .03, 1.02, z + .001, '#8fa698'), ...printLines(-.135, 1.0, .13, 3, .038, z + .002, '#2c3a33'),
+    card(.075, .88, .175, 1.03, z, '#2b3237'), card(.09, .935, .16, 1.015, z + .001, '#3d464c'), card(.095, .895, .155, .915, z + .001, '#12161a'), card(.148, .998, .158, 1.008, z + .002, '#7fc36d'));
+  // Keys, the two buttons, the coin slot in its steel plate.
+  front.push(card(-.165, .68, -.025, .83, z, '#30373b'));
+  for (let i = 0; i < 12; i++) {
+    const kx = -.155 + (i % 3) * .043, ky = .795 - Math.floor(i / 3) * .036;
+    front.push(card(kx, ky, kx + .034, ky + .027, z + .001, '#c5c9c6'));
+  }
+  front.push(card(.0, .775, .07, .825, z, '#3c9a4c'), card(.0, .695, .07, .745, z, '#c0392f'),
+    card(.1, .685, .175, .83, z, steel), card(.13, .715, .145, .8, z + .001, '#101315'));
+  // The instructions: a white card with a blue head and small print.
+  front.push(card(-.165, .47, .175, .655, z, white), card(-.165, .625, .175, .655, z + .001, blue),
+    ...printLines(-.15, .607, .2, 5, .027, z + .001, print), card(.075, .49, .16, .6, z + .001, '#d9dee0'), ...letterP(.097, .505, .08, z + .002, blue));
+  // The door's seam round all of it, and its lock.
+  for (const [x0, y0, x1, y1] of [[-.204, .1, -.2, 1.2], [.2, .1, .204, 1.2], [-.204, .43, .204, .434]]) front.push(card(x0, y0, x1, y1, z, '#4d5356'));
+  front.push(card(.165, .385, .19, .41, z, steel), card(.174, .39, .181, .405, z + .001, dark));
+  parts.push(...onFace(front, Math.PI));
+  // (In relief: the hood over the display, the reader's body, the ticket tray and its flap.)
+  parts.push(box(.24, .014, .04, -.06, 1.045, -.165, '#6f7578'), box(.105, .16, .016, .125, .955, -.156, '#2b3237'),
+    box(.26, .12, .02, 0, .325, -.152, dark), box(.24, .05, .03, 0, .29, -.16, '#6f7578'), box(.22, .07, .008, 0, .345, -.164, '#a9aeb0'));
+  // One side carries the tariff; the back, towards the street, the service door and its vents.
+  parts.push(...onFace([card(-.105, .72, .105, 1.0, .211, white), card(-.105, .955, .105, 1.0, .212, '#e8b923'),
+    ...printLines(-.085, .93, .17, 6, .032, .212, print)], Math.PI / 2));
+  const back = [card(-.17, .14, -.166, 1.16, z, '#4d5356'), card(.166, .14, .17, 1.16, z, '#4d5356'), card(-.17, 1.156, .17, 1.16, z, '#4d5356'),
+    card(.12, .62, .15, .68, z, steel), card(-.13, .2, -.03, .26, z, white), ...printLines(-.12, .25, .08, 3, .016, z + .001, print)];
+  for (let i = 0; i < 5; i++) back.push(card(-.11, .98 + i * .03, .11, .992 + i * .03, z, '#4d5356'));
+  parts.push(...back);
+  // The sign: a white P in a white border on blue, on both faces.
+  parts.push(rod([0, 1.26, 0], [0, 1.44, 0], .025, 6, '#6f7578'), box(.36, .36, .026, 0, 1.61, 0, blue), box(.07, .05, .04, 0, 1.45, 0, '#6f7578'));
+  for (const turn of [0, Math.PI]) {
+    const face = [...letterP(-.085, 1.5, .22, .0142, white)];
+    for (const [x0, y0, x1, y1] of [[-.165, 1.445, .165, 1.457], [-.165, 1.763, .165, 1.775], [-.165, 1.445, -.153, 1.775], [.153, 1.445, .165, 1.775]]) face.push(card(x0, y0, x1, y1, .0142, white));
+    parts.push(...onFace(face, turn));
   }
   return join(parts);
 }
@@ -175,15 +154,34 @@ function bollard() {
   return join([g, spun([[.074, .30], [.082, .31], [.082, .34], [.072, .35]], 12, '#3a3f3d')]);
 }
 
+// What a post box shows the pavement, looking along +z at z: under the slot a blue plate
+// with a post horn, the white card of collection times, and the seam and lock of the door
+// the postman empties it through.
+function postBoxFront(z: number) {
+  const blue = '#1d3f8f', horn = '#f1c232', print = '#4b4f52', seam = '#a9591a';
+  const parts = [card(-.105, 1.075, .105, 1.2, z, blue), card(-.105, .925, .105, 1.045, z, '#f4f0e6'), card(-.105, 1.02, .105, 1.045, z + .001, blue),
+    ...printLines(-.09, 1.005, .12, 4, .021, z + .001, print), card(.045, .94, .09, 1.0, z + .001, '#d9d4c6')];
+  // The horn: its coil, the bell opening to the right, the mouthpiece to the left.
+  const cx = -.012, cy = 1.14, R = .034, r = .023;
+  for (let i = 0; i < 14; i++) {
+    const a0 = 2 * Math.PI * i / 14, a1 = a0 + 2 * Math.PI / 14;
+    parts.push(decal([[cx + R * Math.cos(a0), cy + R * Math.sin(a0)], [cx + R * Math.cos(a1), cy + R * Math.sin(a1)],
+      [cx + r * Math.cos(a1), cy + r * Math.sin(a1)], [cx + r * Math.cos(a0), cy + r * Math.sin(a0)]], z + .001, horn));
+  }
+  parts.push(decal([[cx + .012, cy - R], [.082, cy - R - .012], [.082, cy - R + .034], [cx + .018, cy - r]], z + .001, horn),
+    card(-.085, cy + r, cx, cy + R, z + .001, horn), card(-.095, cy + r - .004, -.083, cy + R + .004, z + .001, horn));
+  for (const [x0, y0, x1, y1] of [[-.155, .908, .155, .911], [-.155, 1.212, .155, 1.215], [-.155, .908, -.152, 1.215], [.152, .908, .155, 1.215]]) parts.push(card(x0, y0, x1, y1, z, seam));
+  parts.push(card(.122, 1.05, .142, 1.075, z, '#c9c9c2'), card(.13, 1.055, .134, 1.07, z + .001, '#2a2423'));
+  return parts;
+}
+
 // The orange Česká pošta box on a grey post, its slot facing the pavement.
 function postBox() {
   const orange = '#e7862a', post = '#6b6f6e', dark = '#2a2423';
-  const parts = [rod([0, 0, 0], [0, .92, 0], .03, 8, post), box(.34, .44, .22, 0, 1.12, 0, orange)];
-  // A roof sloping to the back sheds rain; the slot has a hood, the front the post's horn
-  // and a white collection-times card.
+  const parts = [rod([0, 0, 0], [0, .92, 0], .03, 8, post), box(.34, .44, .22, 0, 1.12, 0, orange), box(.12, .03, .12, 0, .905, 0, post)];
+  // A roof sloping to the back sheds rain; the slot has a hood.
   parts.push(box(.37, .03, .26, 0, 0, 0, orange).rotateX(.18).translate(0, 1.36, .01),
-    box(.2, .022, .01, 0, 1.24, -.115, dark), box(.24, .018, .04, 0, 1.262, -.128, orange),
-    box(.10, .07, .006, 0, 1.06, -.113, '#24459a'), box(.16, .05, .006, 0, .96, -.113, '#f2ede4'));
+    box(.2, .022, .01, 0, 1.24, -.115, dark), box(.24, .018, .04, 0, 1.262, -.128, orange), ...onFace(postBoxFront(.1112), Math.PI));
   return join(parts);
 }
 
@@ -192,8 +190,7 @@ function wallPostBox() {
   const orange = '#e7862a', dark = '#2a2423';
   return join([box(.30, .08, .04, 0, 1.12, -.11, '#5a5e5d'), box(.34, .44, .22, 0, 1.12, 0, orange),
     box(.37, .03, .26, 0, 0, 0, orange).rotateX(-.18).translate(0, 1.36, -.01),
-    box(.2, .022, .01, 0, 1.24, .115, dark), box(.24, .018, .04, 0, 1.262, .128, orange),
-    box(.10, .07, .006, 0, 1.06, .113, '#24459a'), box(.16, .05, .006, 0, .96, .113, '#f2ede4')]);
+    box(.2, .022, .01, 0, 1.24, .115, dark), box(.24, .018, .04, 0, 1.262, .128, orange), ...postBoxFront(.1112)]);
 }
 
 // A Stolperstein: a 10 cm brass plate on its cobble, its top level with the paving (the
@@ -208,46 +205,115 @@ function cabinet() {
   const parts = [box(.84, .12, .38, 0, .06, 0, '#8e8b84'), box(.8, 1.1, .34, 0, .67, 0, steel), box(.86, .04, .4, 0, 1.24, 0, '#86877f')];
   for (const s of [-1, 1]) parts.push(box(.01, 1.0, .012, 0, .67, s * .171, seam), box(.03, .09, .02, s * .06, .78, s * .175, '#3b3d3a'));
   for (let i = 0; i < 4; i++) parts.push(box(.3, .012, .01, -.2, 1.0 + i * .04, -.172, seam), box(.3, .012, .01, -.2, 1.0 + i * .04, .172, seam));
-  return join(parts);
-}
-
-// The round advertising column (reklamní sloup): a green cast foot and crown, and a drum
-// of posters between, each in its own faded colours.
-function advertisingColumn() {
-  const green = '#2f4a3c', posters = ['#c9b48a', '#a3402f', '#e2ddcf', '#2f5d86', '#d8a531', '#55734f', '#c96b8c', '#efe8d8', '#7a3b2e', '#4a4a52'];
-  const parts = [spun([[.001, 0], [.66, 0], [.66, .1], [.6, .16], [.58, .42], [.62, .46], [.001, .46]], 24, green, undefined, true)];
-  for (let i = 0; i < 12; i++) {
-    const a0 = i * Math.PI / 6, a1 = (i + 1) * Math.PI / 6, r = .57, low = .46 + (i % 3) * .02, high = 2.62 - (i % 2) * .05;
-    const g = new THREE.CylinderGeometry(r, r, high - low, 3, 1, true, a0, a1 - a0).translate(0, (low + high) / 2, 0);
-    parts.push(finish(g, posters[(i * 7) % posters.length]));
-    const top = new THREE.CylinderGeometry(r, r, .9, 3, 1, true, a0, (a1 - a0) / 2).translate(0, 1.95, 0);
-    parts.push(finish(top.scale(1.004, 1, 1.004), posters[(i * 3 + 4) % posters.length]));
+  // On each side: the yellow warning triangle with its black flash, the owner's plate with
+  // the cabinet's number, and what is left of a notice someone taped on.
+  for (const [turn, flip] of [[0, 1], [Math.PI, -1]]) {
+    const z = .1712, tx = .2, ty = .93, t = .075, face = [
+      decal([[tx - t, ty - t * .62], [tx + t, ty - t * .62], [tx, ty + t * 1.1]], z, '#1c1c1a'),
+      decal([[tx - t * .8, ty - t * .5], [tx + t * .8, ty - t * .5], [tx, ty + t * .88]], z + .001, '#f0c419'),
+      decal([[tx + .012, ty + .045], [tx - .02, ty - .002], [tx - .002, ty - .002]], z + .002, '#1c1c1a'),
+      decal([[tx + .002, ty + .006], [tx + .02, ty + .006], [tx - .012, ty - .04]], z + .002, '#1c1c1a'),
+      card(-.3, .72, -.16, .79, z, '#e9e7dd'), ...printLines(-.29, .78, .12, 2, .028, z + .001, '#4b4f52'),
+      decal([[.09 * flip, .42], [.09 * flip + .13, .435], [.09 * flip + .12, .56], [.09 * flip + .06, .575], [.09 * flip - .005, .55]], z, '#d8d4c4'),
+      ...printLines(.09 * flip + .012, .54, .09, 3, .03, z + .001, '#8a8778')];
+    parts.push(...onFace(face, turn));
   }
-  parts.push(spun([[.001, 2.6], [.6, 2.6], [.66, 2.66], [.7, 2.72], [.66, 2.78], [.5, 2.95], [.28, 3.1], [.1, 3.22], [.05, 3.42], [.08, 3.5], [.001, 3.56]], 24, green, undefined, true));
   return join(parts);
 }
 
-// A poster case on the pavement: an aluminium frame on two legs, a poster behind glass on
-// either face.
-function posterCase() {
-  const frame = '#5d6365', parts = [box(1.24, 1.84, .12, 0, 1.18, 0, frame)];
-  for (const z of [-.061, .061]) parts.push(box(1.12, 1.7, .004, 0, 1.18, z, z > 0 ? '#d7c59a' : '#7d9db5'), box(.9, .3, .004, 0, 1.6, z * 1.02, '#a8452f'));
-  for (const x of [-.5, .5]) parts.push(box(.08, .3, .08, x, .14, 0, frame), box(.2, .03, .2, x, .015, 0, '#45494a'));
+// The drum is papered in two courses. Slightly crooked edges and narrow strips of old
+// paper survive between the sheets; the lower row has faded in the street grime.
+function advertisingColumn() {
+  const green = '#304e43', radius = .575;
+  const parts = [spun([[.001, 0], [.66, 0], [.66, .1], [.60, .16], [.58, .38], [.62, .43], [.62, .48], [.57, .51]], 24, green),
+    spun([[radius, .48], [radius, 2.64]], 32, '#ccbb99'),
+    spun([[.57, 2.58], [.65, 2.61], [.67, 2.67], [.64, 2.71], [.70, 2.75], [.65, 2.80], [.50, 2.97], [.26, 3.11], [.08, 3.2], [.045, 3.36], [.08, 3.41], [.001, 3.49]], 24, green)];
+  for (let row = 0; row < 2; row++) for (let i = 0; i < 5; i++) {
+    const start = (i + row * .42) * 2 * Math.PI / 5;
+    const g = new THREE.CylinderGeometry(.583, .583, 1.03, 7, 1, true, start, 2 * Math.PI / 5 - .018);
+    g.translate(0, 1.02 + row * 1.056 + Math.sin(i * 2) * .014, 0);
+    parts.push(printOn(g, printRect((i * 5 + row * 3) % 6), row ? '#f5edde' : '#dbd0b9'));
+  }
   return join(parts);
 }
 
-// The cast-iron grate round a street tree: a square frame, two rings of bars round the
-// trunk's hole, over the dark of the tree pit, 1 cm proud of the paving (the furniture
-// stands 4 cm down). All of it is above the paving: the ground hides nothing until 30 cm
-// down (surface.ts), so the sides of anything sunk into it show, and it seems to float.
-function treeGrate() {
-  const iron = '#2b2d2b', y = .047;
-  const parts: THREE.BufferGeometry[] = [box(1.18, .002, 1.18, 0, .043, 0, '#17140f')];
-  for (const s of [-1, 1]) parts.push(box(1.2, .006, .06, 0, y, s * .57, iron), box(.06, .006, 1.2, s * .57, y, 0, iron));
-  for (const r of [.3, .45]) for (const s of [-1, 1]) parts.push(box(r * 2, .006, .03, 0, y, s * r, iron), box(.03, .006, r * 2, s * r, y, 0, iron));
-  for (let i = 0; i < 16; i++) {
-    const a = i * Math.PI / 8, c = Math.cos(a), sn = Math.sin(a), lo = .22 / Math.max(Math.abs(c), Math.abs(sn)), hi = .56 / Math.max(Math.abs(c), Math.abs(sn));
-    parts.push(rod([c * lo, .046, sn * lo], [c * hi, .046, sn * hi], .004, 4, iron));
+// Faces are wound separately: lettering reads from either pavement.
+function printedFace(width: number, height: number, y: number, z: number, edition: number, wide = false) {
+  return printOn(new THREE.PlaneGeometry(width, height), printRect(edition, wide))
+    .rotateY(z > 0 ? 0 : Math.PI).translate(0, y, z);
+}
+function posterCase(edition: number) {
+  const metal = '#626d70', parts = [box(1.25, 1.88, .16, 0, 1.30, 0, metal),
+    box(1.27, .036, .18, 0, 2.25, 0, '#9ba6a4')];
+  for (const sign of [-1, 1]) {
+    parts.push(box(1.19, 1.80, .018, 0, 1.30, sign * .083, '#242c30'),
+      printedFace(1.145, 1.72, 1.30, sign * .095, edition + (sign > 0 ? 0 : 3)));
+    parts.push(box(.075, .38, .08, sign * .47, .2, 0, metal), box(.17, .06, .17, sign * .47, .035, 0, '#515856'));
+  }
+  return join(parts);
+}
+
+function billboard(edition: number, twoFaces: boolean, detail = true, lit = false) {
+  const steel = '#8b9490', back = '#727d7b', y = 4.07;
+  const parts = [box(.92, .30, .80, 0, .15, 0, '#a7a395'), box(.33, 2.55, .31, 0, 1.56, 0, back),
+    box(5.18, 2.47, .24, 0, y, 0, '#a5aba7'), printedFace(5.06, 2.36, y, .125, edition, true)];
+  if (twoFaces) parts.push(printedFace(5.06, 2.36, y, -.125, edition + 3, true));
+  if (lit) for (const side of twoFaces ? [1, -1] : [1]) for (const x of [-1.32, 1.32]) {
+    parts.push(box(.045, .05, .61, x, 5.32, .27 * side, back),
+      box(.38, .11, .16, x, 5.34, .58 * side, '#515953'),
+      printOn(new THREE.PlaneGeometry(.31, .115), [896, 840, 8, 8]).rotateX(Math.PI / 2).translate(x, 5.28, .58 * side));
+  }
+  if (detail) {
+    parts.push(box(.52, .055, .54, 0, .328, 0, '#545e5d'), box(4.44, .12, .17, 0, 2.82, 0, back));
+    for (const sign of [-1, 1]) {
+      parts.push(rod([0, 2.25, 0], [1.32 * sign, 2.83, 0], .046, 6, steel));
+      if (!twoFaces) parts.push(box(4.98, .075, .07, 0, y + sign * .69, -.149, back));
+    }
+    if (!twoFaces) for (const x of [-2.26, -1.12, 0, 1.12, 2.26]) parts.push(box(.055, 2.31, .035, x, y, -.143, steel));
+  }
+  return join(parts);
+}
+
+function dogBags() {
+  const green = '#35624f';
+  return join([box(.08, 1.14, .07, 0, .57, -.03, '#63756b'), box(.17, .045, .16, 0, .032, -.03, '#757c74'),
+    box(.32, .53, .15, 0, 1.17, 0, green), box(.35, .038, .19, 0, 1.452, .012, '#496f58'),
+    printOn(new THREE.PlaneGeometry(.275, .196), BAG_SIGN).translate(0, 1.30, .078),
+    box(.245, .10, .016, 0, 1.07, .078, '#242d28'), box(.191, .128, .009, .004, 1.012, .094, '#bea276'),
+    box(.185, .091, .009, -.008, 1.038, .103, '#dfc594'), box(.25, .026, .035, 0, 1.125, .087, '#658270')]);
+}
+
+// Prague book exchanges in former phone booths. The door opening and the gaps between
+// the shelves are real openings, so they need neither transparent panes nor sorting.
+function bookBooth() {
+  const uprights = '#899da4', blue = '#345c86', wood = '#997953', parts = [
+    box(.94, .08, .88, 0, .06, 0, '#a39f94'), box(.93, .17, .87, 0, 2.12, 0, blue),
+    box(.96, .05, .90, 0, 2.23, 0, '#b8c2c1'), box(.82, 1.86, .045, 0, 1.06, -.382, '#c2c5bd'),
+    printOn(new THREE.PlaneGeometry(.79, .146), BOOK_SIGN).translate(0, 2.12, .438)];
+  for (const x of [-.435, .435]) for (const z of [-.397, .397]) parts.push(box(.05, 2.02, .055, x, 1.06, z, uprights));
+  for (const x of [-.435, .435]) {
+    parts.push(box(.035, .12, .77, x, 1.02, 0, blue), box(.04, .34, .77, x, .28, 0, '#9baeb3'));
+  }
+  const spines = ['#7b3731', '#cdab6b', '#485763', '#e1d6b7', '#557263', '#b46542', '#77576a'];
+  for (let shelf = 0; shelf < 4; shelf++) {
+    const at = .47 + shelf * .36;
+    parts.push(box(.81, .033, .36, 0, at, -.178, wood));
+    let x = -.373;
+    for (let j = 0; j < 11; j++) {
+      if ((j + shelf * 3) % 9 === 1) { x += .061; continue; }
+      const w = .032 + ((j * 3 + shelf) % 5) * .007, h = .18 + ((j * 7 + shelf) % 6) * .017;
+      const spine = (j * 3 + shelf) % spines.length, depth = .16 + .011 * (j % 4), cx = x + w / 2, cy = at + .017 + h / 2;
+      parts.push(box(w, h, depth, cx, cy, -.09, spines[spine]),
+        printOn(new THREE.PlaneGeometry(w, h), [520 + spine * 24, 910, 18, 90]).translate(cx, cy, -.089 + depth / 2),
+        finish(new THREE.PlaneGeometry(w * .85, depth * .95).rotateX(-Math.PI / 2).translate(cx, cy + h / 2 + .001, -.093), '#cebf9e'));
+      x += w + .005;
+    }
+    // A few paperbacks laid flat in the unused end of the shelf, covers a little askew.
+    for (let j = 0; j < (shelf % 3) + 1; j++) {
+      const cy = at + .035 + .032 * j, a = .10 - j * .09;
+      parts.push(box(.14, .028, .20, 0, 0, 0, '#d7c8aa').rotateY(a).translate(.304, cy, -.10),
+        box(.145, .004, .204, 0, 0, 0, spines[(j + shelf * 2) % 7]).rotateY(a).translate(.304, cy + .016, -.10));
+    }
   }
   return join(parts);
 }
@@ -417,10 +483,94 @@ function container(body: string, lid = body, slot = '#0d0e0e') {
   // labels do.)
   return join(parts).rotateY(Math.PI);
 }
-export const CONTAINER_COLOURS = ['#2f6b3a', '#e6e6dc', '#2a5aa8', '#e8c22a', '#e27a24', '#7b8180'];
+export const CONTAINER_COLOURS = ['#36683f', '#e2e2d8', '#30599c', '#dcbb35', '#d87a2e', '#7b8180'];
 
-export function furnitureModels() {
-  return [bench(), bin(), planter(), bikeStand(), parkingMachine(), bollard(), postBox(),
-    glassBell(CONTAINER_COLOURS[0]), glassBell(CONTAINER_COLOURS[1]), ...CONTAINER_COLOURS.slice(2, 5).map(c => container(c)), container('#a2a7a5', CONTAINER_COLOURS[5]), wallPostBox(), stolperstein(),
-    cabinet(), advertisingColumn(), posterCase(), drinkingFountain(), treeGrate()];
+// The three-faced clock has the powder-blue Pulkrabka housing. Two dials sit back to
+// back in a shallow case; four dials wrap a square head. The pole alone meets the ground.
+function streetClock(faces: number, detail: boolean) {
+  const h = 3.45, w = .84, depth = faces === 2 ? .11 : .5 * w / Math.tan(Math.PI / faces);
+  const blue = faces === 3 ? '#80b9cd' : '#627e88', metal = '#788789';
+  const housing = (width: number, thick: number, y: number, color: string) => {
+    if (faces === 2) return box(width, thick, 2 * depth * width / w, 0, y, 0, color);
+    const radius = width / (2 * Math.sin(Math.PI / faces));
+    const g = new THREE.CylinderGeometry(radius, radius, thick, faces, 1, false, Math.PI / faces).toNonIndexed();
+    g.computeVertexNormals();
+    return finish(g.translate(0, y, 0), color);
+  };
+  const parts = [rod([0, .04, 0], [0, h - .39, 0], .087, detail ? 10 : 6, metal, .059),
+    housing(w, .82, h, blue), housing(w + .024, .032, h + .42, blue)];
+  if (detail) {
+    parts.push(spun([[.14, 0], [.14, .065], [.094, .09], [.094, .35], [.087, .365]], 12, '#717b7b'),
+      housing(w + .01, .023, h - .412, '#648a98'));
+    for (let side = 0; side < faces; side++) {
+      const a = side * 2 * Math.PI / faces;
+      parts.push(box(.749, .749, .014, 0, h, depth, '#516b74').rotateY(a),
+        printOn(new THREE.PlaneGeometry(.728, .728), [888, 263, 128, 128]).translate(0, h, depth + .009).rotateY(a),
+        finish(new THREE.CircleGeometry(.032, 12).translate(0, h, depth + .018).rotateY(a), '#252827'));
+    }
+    // Keep these quads together at the end so a clock tick uploads only the hands.
+    for (let side = 0; side < faces; side++) for (let hand = 0; hand < 2; hand++) {
+      parts.push(finish(new THREE.PlaneGeometry(1, 1).rotateY(side * 2 * Math.PI / faces), '#202524'));
+    }
+  }
+  const clock = join(parts);
+  if (detail) registerClockHands(clock, faces, h, depth + .009);
+  return clock;
+}
+
+// DPP street ticket machines. The older case has a printed fare list and selector
+// buttons; the card machine has a recessed display and an angled payment terminal.
+function ticketMachine(touch: boolean, detail: boolean) {
+  const w = touch ? .66 : .60, d = touch ? .44 : .40, z = d / 2;
+  const yellow = touch ? '#e5a331' : '#edbe35', seam = '#3a4040', steel = '#9b9e96';
+  const parts = [box(w - .10, .19, d - .045, 0, .12, 0, '#6d716e'),
+    box(w, 1.53, d, 0, .96, 0, yellow), box(w + .025, .049, d + .025, 0, 1.745, 0, '#686d69')];
+  if (!detail) return join(parts);
+  const face = (width: number, height: number, x: number, y: number, out: number, rect: Parameters<typeof printOn>[1]) =>
+    printOn(new THREE.PlaneGeometry(width, height), rect).translate(x, y, z + out);
+  parts.push(box(w - .05, 1.39, .012, 0, .975, z, '#8e772f'),
+    box(w - .06, 1.38, .014, 0, .975, z + .004, yellow),
+    face(w - .085, .152, 0, 1.56, .014, [880, 404, 136, 40]),
+    box(.32, .112, .02, -.018, .655, z + .015, seam), box(.286, .070, .025, -.018, .65, z + .016, '#1b211e'),
+    box(.33, .021, .055, -.018, .599, z + .031, steel), box(.29, .017, .045, -.018, .706, z + .026, yellow),
+    box(.025, .061, .016, w / 2 - .063, .84, z + .018, steel));
+  if (touch) {
+    parts.push(box(.49, .359, .035, 0, 1.278, z + .012, seam),
+      face(.45, .304, 0, 1.28, .032, [881, 467, 134, 90]),
+      box(.157, .163, .075, .125, .987, z + .041, '#45494a'),
+      face(.121, .095, .125, 1.003, .082, [891, 725, 100, 76]),
+      box(.152, .05, .02, -.129, .994, z + .021, steel), box(.112, .008, .015, -.129, .998, z + .035, seam));
+  } else {
+    parts.push(face(.415, .405, -.048, 1.23, .019, [880, 578, 126, 124]),
+      box(.18, .076, .022, -.115, .95, z + .02, seam), box(.151, .048, .012, -.115, .953, z + .035, '#879880'),
+      box(.082, .141, .018, .145, .93, z + .018, steel), box(.011, .075, .012, .145, .948, z + .032, seam));
+    for (let i = 0; i < 5; i++) parts.push(box(.035, .031, .022, .203, 1.379 - i * .074, z + .023, '#65685f'));
+  }
+  for (let i = 0; i < 5; i++) parts.push(box(.006, .012, .155, w / 2 + .001, .448 + i * .026, -.036, '#8b762f'));
+  return join(parts);
+}
+
+// Build only the shapes encountered on this map. The renderer and rigid-body bounds
+// share the immutable models, including after a tile has unloaded and returns.
+const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
+  bench, bin, planter, bikeStand, parkingMachine, bollard, postBox,
+  () => glassBell(CONTAINER_COLOURS[0]), () => glassBell(CONTAINER_COLOURS[1]),
+  ...CONTAINER_COLOURS.slice(2, 5).map(c => () => container(c)), () => container('#a2a7a5', CONTAINER_COLOURS[5]),
+  wallPostBox, stolperstein, cabinet, advertisingColumn, posterCase, drinkingFountain, treeGrate,
+  (edition, detail) => billboard(edition, false, detail), (edition, detail) => billboard(edition, true, detail), dogBags, bookBooth,
+  (edition, detail) => billboard(edition, false, detail, true), (edition, detail) => billboard(edition, true, detail, true),
+  ...[2, 3, 4].map(faces => (_edition: number, detail: boolean) => streetClock(faces, detail)),
+  (_edition, detail) => ticketMachine(false, detail), (_edition, detail) => ticketMachine(true, detail),
+  (_edition, detail) => newsstand(detail),
+  (_edition, detail) => parcelLockerModel(false, detail), (_edition, detail) => parcelLockerModel(true, detail),
+  (_edition, detail) => textileContainerModel(detail),
+  ...[KIND.publicTable, KIND.publicChair, KIND.occupiedPublicChair].map(kind => (_edition: number, detail: boolean) => publicSeatingModel(kind, detail)),
+  ...[swing, springRider, slide, sandpit, boatRider].map(make => (_edition: number, detail: boolean) => make(detail)),
+];
+const models = new Map<number, THREE.BufferGeometry>();
+export function furnitureModel(kind: number, edition = 0, detail = true) {
+  const key = (kind * 6 + edition) * 2 + Number(detail);
+  let g = models.get(key);
+  if (!g) { g = makers[kind](edition, detail); models.set(key, g); }
+  return g;
 }

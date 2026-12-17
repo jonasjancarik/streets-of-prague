@@ -50,7 +50,7 @@ else if(cmd==='cf') {
  } else if(a[3]==='get') out({rules:s.rules});
  else if(a.includes('--dry-run')) out({preview:true});
  else if(s.behavior==='lock-abort'||!a.includes('--force')) console.log('Aborted.');
- else {s.rules=JSON.parse(readFileSync(arg('--rules').slice(1)));out({rules:s.rules});}
+ else {s.rules=JSON.parse(arg('--rules'));out({rules:s.rules});}
 } else if(cmd==='rclone') {
  if(a[0]==='config') out({streets:{type:'s3', endpoint:'https://7756b12931ecfb3900a31049e157d706.r2.cloudflarestorage.com',access_key_id:'test',secret_access_key:'test'}});
  else if(a[0]==='cat') out(s.state);
@@ -103,7 +103,7 @@ let s=scenario('success',{newMap:'beta-f2f6699f4fb0'},0);
 assert.deepEqual(s.state.beta,{current:'beta-f2f6699f4fb0',previous:initial.beta.current});
 assert.deepEqual(s.folders.sort(),retained(s.state));
 assert.equal(s.rules.length,4);assert.equal(s.lock,null);
-const update=s.calls.findIndex(c=>c[0]==='cf'&&c[4]==='update'&&!c.includes('--dry-run'));
+const update=s.calls.findIndex(c=>c[0]==='cf'&&c[4]==='replace'&&!c.includes('--dry-run'));
 const purge=s.calls.findIndex(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run'));
 assert.ok(update>=0&&purge>update,'locks must protect retained maps before deletion');
 s=scenario('code-only',{},0);

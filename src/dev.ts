@@ -11,10 +11,12 @@ import { LOCAL_MIST, LOCAL_MIST_DEFAULT, MIST_MODE, supportsLocalMist, type Mist
 import type { Testkit } from './testkit.ts';
 import { gunOn, setGun } from './pistol.ts';
 import { headingUpOn, setHeadingUp } from './headingup.ts';
+import { INDICATOR_GLOWS } from './blinkers.ts';
 import { did } from './telemetry.ts';
 import { DRIVE_TUNE, DRIVE_TUNE_DEFAULT, type DriveTuneKey } from './driveTune.ts';
-import { BLUR_TUNE, VIGNETTE_TUNE } from './post.ts';
+import { BLUR_TUNE, GRAD_TUNE, VIGNETTE_TUNE } from './post.ts';
 import { GRADE_TUNE } from './grade.ts';
+import { policeDebugOn, setPoliceDebug } from './policeDebug.ts';
 
 export let watchTransitWhileWaiting = false;
 
@@ -193,6 +195,7 @@ export function setupDev({ area, index, teleport, position, helicopter, setFire,
     ${pane('driving', `
       ${group('Vehicle', `
         <div id="dev-car-slot"></div>
+        <label class="dev-check" title="Show the experimental amber glows before navigation turns in the overhead view. Off again when the page reloads."><input id="dev-indicators" type="checkbox" /> Show navigation indicator glows</label>
         <button id="dev-road" title="Puts the car you are driving back on the nearest road">Back on the road</button>`)}
       ${group('Handling', `
         <div class="dev-note">Changes how the vehicle you drive handles, whichever one it is. 1× is the game as it ships. Double-click a slider to put it back.</div>
@@ -389,6 +392,9 @@ export function setupDev({ area, index, teleport, position, helicopter, setFire,
   country.addEventListener('keydown', (ev) => { if (ev.code !== 'Backquote') ev.stopPropagation(); });
   setupMist($, weather, flash);
   setupDriving($, flash);
+  const indicators = $('dev-indicators') as HTMLInputElement;
+  indicators.checked = INDICATOR_GLOWS.enabled;
+  indicators.onchange = () => { INDICATOR_GLOWS.enabled = indicators.checked; };
   setupPicture($, flash);
   const time = $('dev-time') as HTMLInputElement;
   let dragging = false;
@@ -690,7 +696,9 @@ const PICTURE_SLIDERS: { key: string; label: string; note: string; min: number; 
   { key: 'look', label: 'Mood of the hour', note: 'The warm and cool tints the time of day and the weather lay over the picture. 0×: none.', min: 0, max: 4, step: 0.05, base: 1, get: () => GRADE_TUNE.look, set: (v) => { GRADE_TUNE.look = v; } },
   { key: 'sat', label: 'Colour', note: 'How strong the colours are. 0×: black and white.', min: 0, max: 2, step: 0.01, base: 1, get: () => GRADE_TUNE.sat, set: (v) => { GRADE_TUNE.sat = v; } },
   { key: 'contrast', label: 'Contrast', note: 'Added to the mood’s own: higher, darker shadows and brighter lights.', min: -0.4, max: 0.6, step: 0.01, base: 0, get: () => GRADE_TUNE.contrast, set: (v) => { GRADE_TUNE.contrast = v; } },
-  { key: 'vignette', label: 'Dark corners', note: 'How much darker the corners of the picture are. High and Ultra only.', min: 0, max: 6, step: 0.05, base: 1, get: () => VIGNETTE_TUNE.strength, set: (v) => { VIGNETTE_TUNE.strength = v; } },
+  { key: 'vignette', label: 'Dark corners', note: 'How much darker the corners of the picture are. High and Ultra only.', min: 0, max: 12, step: 0.05, base: 4, get: () => VIGNETTE_TUNE.strength, set: (v) => { VIGNETTE_TUNE.strength = v; } },
+  { key: 'gradHard', label: 'Top grad · hard edge', note: 'Darken the top of the picture with a short fade near the middle. 0: off. High and Ultra only.', min: 0, max: 1, step: 0.01, base: 0, get: () => GRAD_TUNE.hard, set: (v) => { GRAD_TUNE.hard = v; } },
+  { key: 'gradSoft', label: 'Top grad · soft edge', note: 'Darken the top of the picture with a broad, gentle fade downwards. 0: off. High and Ultra only.', min: 0, max: 1, step: 0.01, base: 0, get: () => GRAD_TUNE.soft, set: (v) => { GRAD_TUNE.soft = v; } },
   { key: 'blur', label: 'Motion blur', note: 'How far the picture smears when you drive fast, seen from the street. High and Ultra only.', min: 0, max: 4, step: 0.05, base: 1, get: () => BLUR_TUNE.strength, set: (v) => { BLUR_TUNE.strength = v; } },
 ];
 const PICTURE_KEY = 'dev-picture';
@@ -781,7 +789,7 @@ function setupBench(kit: Testkit, $: (id: string) => HTMLElement) {
       </div>`);
   $('dev-car-slot').innerHTML = `
       <div class="dev-row">
-        <select id="dev-car-kind" title="Which vehicle">${['hatch', 'sedan', 'coupe', 'suv', 'van', 'taxi', 'police', 'pickup', 'truck', 'bus', 'minibus', 'moto', 'bike'].map((k) => `<option>${k}</option>`).join('')}</select>
+        <select id="dev-car-kind" title="Which vehicle">${['hatch', 'sedan', 'coupe', 'estate', 'suv', 'mini', 'mpv', 'classic', 'van', 'smallvan', 'taxi', 'police', 'pickup', 'truck', 'bus', 'minibus', 'moto', 'bike'].map((k) => `<option>${k}</option>`).join('')}</select>
         <button id="dev-car" title="A vehicle on clear ground ahead of you, with you in it">Put me in a new one</button>
       </div>`;
   $('dev-testing-slot').innerHTML = group('Time runs', `
@@ -798,7 +806,12 @@ function setupBench(kit: Testkit, $: (id: string) => HTMLElement) {
         <button id="dev-heal">Full health</button>
         <label class="dev-check" title="Crashes, shots and explosions don't hurt you"><input id="dev-unhurt" type="checkbox" /> Nothing hurts</label>
         <label class="dev-check" title="Players have no gun. This hands you the pistol (click, F on foot, RB, the Shoot button), and this browser keeps it"><input id="dev-gun" type="checkbox" /> Pistol</label>
-      </div>`);
+      </div>`) + group('Police', `
+      <label class="dev-check"><input id="dev-police-log" type="checkbox" /> Log crimes and police reactions to the console</label>
+      <div class="dev-note">Includes collisions that do not count as crimes, witness reports, police sight and dispatch decisions. On by default on localhost.</div>`);
+  const policeLog = $('dev-police-log') as HTMLInputElement;
+  policeLog.checked = policeDebugOn;
+  policeLog.onchange = () => setPoliceDebug(policeLog.checked);
   $('dev-scenario-slot').innerHTML = group('Scenarios', `
       <label class="dev-pick"><span>Scenario</span>
         <select id="dev-scenario">${kit.scenarios.map((n) => `<option>${n}</option>`).join('')}</select>

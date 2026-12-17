@@ -10,6 +10,7 @@ import type { TileWorld } from './tiles.ts';
 import { ROOFTOP } from './roofSurface.ts';
 import { parachute } from './parachute.ts';
 import { Umbrellas } from './umbrellas.ts';
+import { leaveStepOverlap } from './walkOverlap.ts';
 
 interface WalkGrid {
   at(x: number, y: number): number;
@@ -739,12 +740,14 @@ export class Crowd {
   }
 
   // `seen`: whether a spot is in view; out of it, nobody's walk or fall is animated.
-  update(dt: number, threats: Iterable<{ x: number; y: number; vx: number; vy: number }>, near?: Obstructions, seen: (x: number, y: number) => boolean = () => true, player?: PersonOnFoot) {
+  update(dt: number, threats: Iterable<{ x: number; y: number; vx: number; vy: number; spec?: { two?: 'bike' | 'moto' } }>, near?: Obstructions, seen: (x: number, y: number) => boolean = () => true, player?: PersonOnFoot) {
     const r = this.r;
     // All walkers see the same car positions during this step. Prepare speed,
     // direction and reach once per car rather than once per walker and car.
     let threatN = 0;
     for (const car of threats) {
+      // Bicycles don't provoke the running and jumping used to escape motor traffic.
+      if (car.spec?.two === 'bike') continue;
       const speed = Math.hypot(car.vx, car.vy);
       if (speed < 1.5) continue;
       const item = this.threatScan[threatN] ??= { x: 0, y: 0, ux: 0, uy: 0, reach2: 0, jump2: 0 };
@@ -1075,7 +1078,7 @@ export class Walker {
     const g = this.ground, r = 0.3;
     if (g.at(x, y) || g.at(x + r, y) || g.at(x - r, y) || g.at(x, y + r) || g.at(x, y - r)) return true;
     // A fence or a hedge stops you coming up to it, unless you're jumping (or already in it).
-    return !this.onRoof && this.perch < 0.3 && fences.blocks(x, y, 0.15, this.z) && !fences.blocks(this.x, this.y, 0.15, this.z);
+    return !this.onRoof && this.perch < 0.3 && fences.blocks(x, y, 0.15, this.z, this.gz) && !fences.blocks(this.x, this.y, 0.15, this.z, this.gz);
   }
 
   private leaveLedge(dt: number) {
@@ -1258,8 +1261,17 @@ export class Walker {
     this.vx = c * this.speed - sn * this.side;
     this.vy = sn * this.speed + c * this.side;
     if (this.jumping && this.z > 0.45 && (this.level ?? 0) >= 0 && this.leaveLedge(dt)) return;
+    const beforeX = this.x, beforeY = this.y;
     if (!this.blocked(this.x + this.vx * dt, this.y)) this.x += this.vx * dt;
     if (!this.blocked(this.x, this.y + this.vy * dt)) this.y += this.vy * dt;
+    if ((this.vx || this.vy) && this.x === beforeX && this.y === beforeY && (this.level ?? 0) === 0 && !this.jumping
+      && this.world.facades.stepAt(this.x, this.y)) {
+      const escape = leaveStepOverlap(this.x, this.y, this.vx, this.vy,
+        (x, y) => this.world.facades.stepAt(x, y), (x, y) => this.blocked(x, y),
+        (x, y) => !!this.grid.at(x, y) || !!this.grid.at(x + .3, y) || !!this.grid.at(x - .3, y)
+          || !!this.grid.at(x, y + .3) || !!this.grid.at(x, y - .3) || fences.blocks(x, y, .15, this.z));
+      if (escape) [this.x, this.y] = escape;
+    }
     // (Sideways, the legs walk at the pace you go.)
     const pace = Math.abs(this.side) > Math.abs(this.speed) ? Math.abs(this.side) : this.speed;
     if (a.name === 'jump' && !a.done) a.step(dt);
@@ -1290,7 +1302,9 @@ export class Walker {
   drawFigure() {
     if (this.fig.lifeSize) {
       this.mesh.updateMatrixWorld();
-      this.fig.set(0, _m.multiplyMatrices(this.body.matrixWorld, this.base), this.anim, -1, this.base);
+      const claimed = this.fig.set(0, _m.multiplyMatrices(this.body.matrixWorld, this.base), this.anim, -1, this.base);
+      // The one-piece stand-in would put its face inside the camera while the avatar loads.
+      if (!claimed && this.fig.firstPerson) return this.fig.commit(0);
     } else this.fig.set(0, this.base, this.anim);
     this.fig.commit(1);
   }

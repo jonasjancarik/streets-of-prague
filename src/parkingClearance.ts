@@ -1,11 +1,54 @@
 import { junctionCurve, junctionTrim, segDist, SpatialHash } from './network.ts';
 import type { DriveEdge, RawStreetEdge } from './network.ts';
-import { onPolygons, type Point2, type Bounds, type Polygons } from './map/geo.ts';
+import { onPolygons, signedArea, type Point2, type Bounds, type Polygons } from './map/geo.ts';
 import { TYPES } from './car.ts';
+import type { FenceSection } from './fences.ts';
 import type { Car } from './car.ts';
 import { distanceToCarBody } from './treeEscape.ts';
 
 export interface ParkingObstacle { x: number; y: number; radius: number }
+
+// Use the finished sections so this includes railings added beside crossings.
+// Overlap the discs along each span to catch a bumper between two posts.
+export function* parkingRailings(sections: FenceSection[], ground: (x: number, y: number) => number): Generator<ParkingObstacle> {
+  for (const { kind, x1, y1, x2, y2, z } of sections) {
+    if (kind !== 'railing' && kind !== 'rail' && kind !== 'chain') continue;
+    if (Math.abs(z - ground((x1 + x2) / 2, (y1 + y2) / 2)) > 2.5) continue;
+    const dx = x2 - x1, dy = y2 - y1;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.4));
+    for (let i = 0; i <= steps; i++) yield { x: x1 + dx * i / steps, y: y1 + dy * i / steps, radius: 0.25 };
+  }
+}
+
+// A raised tram island can look like an empty kerb to the parking fallback.
+// Trace the strip from the bed out to the first carriageway, stopping there
+// so the opposite kerb stays usable. Stop points can be far along the platform.
+export function* tramIslands(beds: Polygons, roads: Polygons, bays: Polygons): Generator<ParkingObstacle> {
+  if (!beds.length || !roads.length) return;
+  const street = onPolygons(roads), bed = onPolygons(beds), surveyed = onPolygons(bays);
+  for (const rings of beds) for (const [k, ring] of rings.entries()) {
+    const side = Math.sign(signedArea(ring)) * (k ? -1 : 1);
+    for (let i = 0; i < ring.length; i++) {
+      const [x, y] = ring[i], [u, v] = ring[(i + 1) % ring.length];
+      const dx = u - x, dy = v - y, len = Math.hypot(dx, dy);
+      if (!len) continue;
+      const nx = side * dy / len, ny = -side * dx / len;
+      const steps = Math.ceil(len / 1.2);
+      for (let j = 0; j < steps; j++) {
+        const t = (j + .5) / steps, a = x + dx * t, b = y + dy * t;
+        // Ignore small seams in the surface survey and open ground beyond 4.5 m.
+        for (let d = .25; d <= 4.75; d += .5) {
+          const px = a + nx * d, py = b + ny * d;
+          if (bed(px, py) || surveyed(px, py)) break;
+          if (!street(px, py)) continue;
+          const radius = (d - .25) / 2;
+          if (radius >= .5) yield { x: a + nx * radius, y: b + ny * radius, radius };
+          break;
+        }
+      }
+    }
+  }
+}
 
 // Parking aisles can be present only in the walk graph so through traffic does
 // not route through a lot. Keep them clear wherever a lot covers the way.
@@ -96,7 +139,10 @@ export function* clearanceSteps(edges: DriveEdge[], box?: Bounds): Generator<voi
     let list = out.get(e.u);
     if (!list) out.set(e.u, list = []);
     list.push(e);
-    for (let i = 1; i < e.path.pts.length; i++) add(e.path.pts[i - 1], e.path.pts[i]);
+    // (A lane keeps a bus's width clear, or on a street measured along it no more than
+    // reaches to the parked cars' side of it: laneMiddle.ts.)
+    const lane = e.carriageway ? Math.max(0.95, Math.min(1.25, e.carriageway.width / 2 - Math.abs(e.laneOffset - e.middle) - 0.1)) : 1.25;
+    for (let i = 1; i < e.path.pts.length; i++) add(e.path.pts[i - 1], e.path.pts[i], lane);
     // A sharp bend inside a street has the same body overhang as a junction.
     // Cover the pickup's collision circles while its heading catches up.
     const radius = TYPES.pickup.W / 2 + 0.02, end = TYPES.pickup.L / 2 - radius;

@@ -1,0 +1,321 @@
+"""A long-roof Czech family estate. Metres, X forward, Y left, Z up.
+blender -b --factory-startup --python-exit-code 1 -P assets/cars/avanta.py
+"""
+
+import math
+import sys
+from pathlib import Path
+
+from mathutils import Vector
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from sedan_surfaces import curve, lerp, smooth
+from coachwork import lid_point, Skin, export, finish, screens, mirror, side, side_windows, spoiler, steps
+
+# The game shares its axles, door pivots and seat positions with the overhead model.
+AXLES = (1.46, -1.29)
+R = 0.345
+FRONT, BACK = 1.96, -2.046
+COWL, HINGE, POST, LATCH = 1.108, 1.0, -0.10, -1.18
+
+
+def belt(x):
+    return curve(
+        [
+            (BACK, 0.992),
+            (-1.78, 1.005),
+            (-1.3, 0.984),
+            (-0.4, 0.956),
+            (0.58, 0.933),
+            (COWL, 0.922),
+            (1.54, 0.887),
+            (1.82, 0.846),
+            (FRONT, 0.802),
+        ],
+        x,
+    )
+
+
+def foot(x):
+    return 0.168 + 0.043 * smooth((abs(x) - 1.65) / 0.38)
+
+
+def width(x, z, *, axles=AXLES, radius=0.31, arch=R):
+    # The reflected horizon runs along a narrow shoulder. Beneath it the skin
+    # rolls gently in, then folds out into the rocker and the two wheel arches.
+    w = curve(
+        [
+            (BACK, 0.862),
+            (-1.83, 0.891),
+            (-1.38, 0.906),
+            (-0.83, 0.897),
+            (-0.22, 0.892),
+            (0.54, 0.892),
+            (1.36, 0.903),
+            (1.68, 0.892),
+            (FRONT, 0.863),
+        ],
+        x,
+    )
+    h = (z - foot(x)) / (belt(x) - foot(x))
+    w -= 0.066 * (1 - smooth(h / 0.19)) + 0.078 * smooth((h - 0.804) / 0.196) ** 1.55
+    w -= 0.016 * math.exp(-(((h - 0.396) / 0.25) ** 2))
+    w += 0.009 * math.exp(-(((h - 0.81) / 0.042) ** 2))
+    between = smooth((x + 0.93) / 0.30) * smooth((1.1 - x) / 0.32)
+    w -= between * 0.020 * smooth((h - 0.135) / 0.084) * (1 - smooth((h - 0.245 + 0.038 * x) / 0.163))
+    distance = min(math.hypot(x - a, z - radius) for a in axles)
+    return w + 0.017 * math.exp(-(((distance - arch - 0.028) / 0.069) ** 2))
+
+
+def cap_top(k, q):
+    # Low bonnet nose and a separate, relatively high loading edge at the tail.
+    return belt(FRONT if k > 0 else BACK) + (-0.069 if k > 0 else -0.025) * (1 - q * q)
+
+
+def cap(k, q, z, offset=0):
+    """Wrap the bumper through 90 degrees into the side panel at q = +/-1."""
+    x = FRONT if k > 0 else BACK
+    b = abs(q)
+    if k > 0:
+        length = curve(
+            [
+                (0.17, 0.30),
+                (0.226, 0.359),
+                (0.27, 0.341),
+                (0.335, 0.322),
+                (0.399, 0.366),
+                (0.465, 0.383),
+                (0.52, 0.367),
+                (0.612, 0.336),
+                (0.695, 0.323),
+                (0.77, 0.274),
+                (0.82, 0.208),
+            ],
+            z,
+        )
+        length -= (
+            0.032
+            * smooth((z - 0.217) / 0.045)
+            * (1 - smooth((z - 0.34) / 0.049))
+            * (1 - smooth((b - 0.592) / 0.18))
+        )
+        # Recesses for grille, lower air intake and the outboard air curtains.
+        length -= (
+            0.046
+            * smooth((z - 0.461) / 0.06)
+            * (1 - smooth((z - 0.68) / 0.058))
+            * (1 - smooth((b - 0.43) / 0.16))
+        )
+        length -= (
+            0.024
+            * smooth((b - 0.625) / 0.14)
+            * (1 - smooth((b - 0.87) / 0.086))
+            * smooth((z - 0.21) / 0.1)
+            * (1 - smooth((z - 0.44) / 0.10))
+        )
+    else:
+        length = curve(
+            [
+                (0.18, 0.192),
+                (0.26, 0.256),
+                (0.334, 0.289),
+                (0.421, 0.301),
+                (0.50, 0.285),
+                (0.548, 0.234),
+                (0.595, 0.213),
+                (0.744, 0.193),
+                (0.827, 0.229),
+                (0.90, 0.199),
+                (0.975, 0.152),
+            ],
+            z,
+        )
+        length -= (
+            0.056
+            * (1 - smooth((b - 0.327) / 0.22))
+            * smooth((z - 0.54) / 0.073)
+            * (1 - smooth((z - 0.719) / 0.074))
+        )
+    a = math.sqrt(max(0, 1 - b**4))
+    # Continue the tangent of the wing through the corner. Keep the profile
+    # independent of the grille pressing so the edge doesn't scallop in plan.
+    slope = (width(x, z) - width(x - k * 0.004, z)) / 0.004
+    extension = max(-0.18, min(0.04, slope)) * (0.31 if k > 0 else 0.237) * a * b**7
+    return Vector(
+        (x + k * (length * a + offset * (0.18 + 0.82 * a)), q * (width(x, z) + extension + offset * b * b), z)
+    )
+
+
+def bonnet(t, q):
+    x = lerp(COWL, FRONT, t)
+    end = cap(1, q, cap_top(1, q))
+    middle = 1 - q * q
+    ridge = math.exp(-(((abs(q) - lerp(0.72, 0.49, t)) / 0.086) ** 2))
+    h = belt(x) + lerp(0.035, -0.069, t * t) * middle + 0.026 * math.sin(math.pi * t) * ridge
+    h += 0.012 * math.sin(math.pi * t) * middle * (1 - smooth((abs(q) - 0.17) / 0.09))
+    return lid_point(t, q, x, h, 0.128, FRONT, end, belt, width)
+
+
+def rail(t):
+    x = lerp(0.222, -1.689, t)
+    w = curve([(0, 0.623), (0.17, 0.681), (0.48, 0.699), (0.78, 0.678), (1, 0.631)], t)
+    z = curve([(0, 1.327), (0.15, 1.382), (0.35, 1.404), (0.68, 1.398), (0.88, 1.378), (1, 1.347)], t)
+    return x, w, z
+
+
+def roof(t, q):
+    x, w, z = rail(t)
+    return Vector(
+        (
+            x + (0.148 * (1 - t) ** 4 - 0.085 * t**4) * (1 - q * q),
+            q * w,
+            z + 0.029 * (1 - q**8) + 0.018 * (1 - q * q),
+        )
+    )
+
+
+def screen(k, q, v):
+    a = bonnet(0, q) if k > 0 else cap(-1, q, cap_top(-1, q))
+    b = roof(0 if k > 0 else 1, q)
+    return a.lerp(b, v) + Vector((k * 0.027 * (1 - q * q), 0.016 * q, 0)) * math.sin(math.pi * v)
+
+
+def greenhouse(body, doors):
+    screens(body, screen)
+    body.patch("Paint", 20, 18, lambda t, v: roof(t, 2 * v - 1), (0, 0, 1))
+    body.patch("Seat", 12, 6, lambda t, v: roof(t, 2 * v - 1) - Vector((0, 0, 0.033)), (0, 0, -1))
+    spans = [
+        (COWL, HINGE, 0, 0.018),
+        (HINGE, POST, 0.018, 0.209),
+        (POST, LATCH, 0.209, 0.676),
+        (LATCH, BACK, 0.676, 1),
+    ]
+    for s in (-1, 1):
+        side_windows(body, doors, s, spans, belt, width, roof)
+        body.box("DoorTrim", (POST, s * 0.757, 0.626), (0.094, 0.068, 0.758))
+        # Flush brushed roof rails; both the rubber foot and the top follow the roof.
+        for mat, w, z in [("Trim", 0.022, 0.008), ("Chrome", 0.016, 0.021)]:
+
+            def bar(t, a):
+                p = roof(lerp(0.058, 0.956, t), s * 0.835)
+                f = 0.24 + 0.76 * smooth(t / 0.079) * smooth((1 - t) / 0.079)
+                return p + Vector((0, w * math.cos(a), f * (z + 0.010 * math.sin(a))))
+
+            body.grid(
+                mat,
+                steps(16),
+                [math.tau * t for t in steps(6)],
+                bar,
+                lambda t, v: (0, math.cos(v * math.tau), math.sin(v * math.tau)),
+            )
+
+    spoiler(body, roof)
+    body.ellipsoid("Trim", roof(0.828, 0), (0.09, 0.029, 0.041), 12, 5)
+
+
+def rear_cut(mesh, s, x, axle, radius, arch, sill, waist, section):
+    """Follow the trailing edge of the rear door round the tyre to the sill."""
+    angle = math.acos((x - axle) / (arch + 0.03))
+    path = []
+    for t in steps(16):
+        a = angle * (1 - t)
+        px = axle + (arch + 0.03) * math.cos(a)
+        h = radius + (arch + 0.03) * math.sin(a)
+        path.append((px, h))
+    path.extend([(path[-1][0], lerp(radius, sill(path[-1][0]), t)) for t in [0.35, 0.74, 1]])
+    path = [(x, lerp(waist(x), path[0][1], t)) for t in steps(8)[:-1]] + path
+    mesh.tube("DoorSeam", [(px, s * (section(px, h) + 0.005), h) for px, h in path], 0.004, 5)
+
+
+def panels(*, axles=AXLES, hinge=HINGE, post=POST, latch=LATCH, section=width, cabin=greenhouse):
+    from avanta_ends import finish_ends
+
+    body, ends = Skin(), Skin()
+    doors = {i: Skin() for i in range(1, 5)}
+    for s in (-1, 1):
+        for start, end, i in [(BACK, latch, 0), (latch, post, 3), (post, hinge, 1), (hinge, FRONT, 0)]:
+            side(
+                doors[i + (s < 0)] if i else body,
+                s,
+                start,
+                end,
+                bool(i),
+                axles=axles,
+                arch=R,
+                belt=belt,
+                foot=foot,
+                width=section,
+                lining=0.787,
+            )
+        mirror(doors[1 + (s < 0)], s, (hinge - 0.214, 0.966, 1.008))
+        rear_cut(doors[3 + (s < 0)], s, latch, axles[1], 0.31, R, foot, belt, section)
+        for end, axle, z in [(FRONT, axles[0], 0.54), (BACK, axles[1], 0.59)]:
+            path = []
+            for t in steps(7):
+                h = z - 0.051 * t
+                span = math.sqrt(max(0, (R + 0.03) ** 2 - (h - 0.31) ** 2))
+                x = lerp(end, axle + math.copysign(span, end), t)
+                path.append((x, s * (section(x, h) + 0.004), h))
+            body.tube("DoorSeam", path, 0.003, 5)
+        # Recessed rocker, fixed door seals and the inner edge of the opening.
+        body.box("Trim", (0.09, s * 0.794, 0.188), (1.96, 0.102, 0.056))
+        body.box("Seat", (0.09, s * 0.755, 0.267), (1.96, 0.061, 0.17))
+        body.ribbon(
+            "DarkChrome",
+            [(x, s * (section(x, 0.241) + 0.003), 0.241) for x in [-0.859, -0.714, -0.38, 0.38, 0.84, 1.034]],
+            (0, 0, 0.012),
+            (0, s, 0),
+        )
+        body.tube(
+            "DoorSeam",
+            [bonnet(t, s * (0.88 - 0.173 * smooth(t))) + Vector((0, 0, 0.002)) for t in steps(21)],
+            0.0035,
+            5,
+        )
+    body.grid("Paint", steps(14), [math.sin(math.pi * (t - 0.5)) for t in steps(32)], bonnet, (0, 0, 1))
+    body.tube(
+        "DoorSeam", [bonnet(0.954, 0.707 * (2 * t - 1)) + Vector((0, 0, 0.002)) for t in steps(22)], 0.003, 5
+    )
+    # Filler door centred on the passenger-side rear wing.
+    flap = []
+    for t in steps(22):
+
+        def corner(a):
+            return math.copysign(abs(a) ** 0.43, a)
+
+        x = -1.613 + 0.080 * corner(math.cos(t * math.tau))
+        z = 0.799 + 0.067 * corner(math.sin(t * math.tau))
+        flap.append((x, -section(x, z) - 0.003, z))
+    body.tube("DoorSeam", flap, 0.003, 5)
+    cabin(body, doors)
+    body.box("Seat", (-0.48, 0, 0.359), (2.95, 1.53, 0.042))
+    # Tuck the undertray into the valances. Keep it well inside the swept
+    # volume of the front tyres at full steering lock.
+    for k in (-1, 1):
+        body.grid(
+            "Trim",
+            [math.sin(math.pi * (t - 0.5)) for t in steps(26)],
+            [0, 1],
+            lambda q, v: (cap(k, q, 0.211) + Vector((-k * 0.058, 0, -0.038))).lerp(
+                Vector((k * 1.72, 0.71 * q, 0.255)), v
+            ),
+            (0, 0, -1),
+        )
+    for axle in axles:
+        for s in (-1, 1):
+            for dx in [-1, 1]:
+                body.box("Trim", (axle + dx * (R + 0.03), s * 0.77, 0.259), (0.033, 0.164, 0.143))
+    body.box("DoorTrim", (-1.663, 0, 0.841), (0.78, 1.448, 0.046))
+    for x in [0.951, -1.996]:
+        body.box("Seat", (x, 0, 0.627), (0.049, 1.492, 0.562))
+    mount = finish_ends(body, ends, cap, cap_top, steps)
+    return body, ends, doors, mount
+
+
+def make():
+    return finish("estate", *panels(), [(HINGE, 0.9070043), (POST, 0.905373)])
+
+
+if __name__ == "__main__":
+    export("estate", make)

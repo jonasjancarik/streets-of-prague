@@ -16,10 +16,17 @@ export const KIND = {
   bench: 0, bin: 1, planter: 2, bikeStand: 3, parkingMachine: 4, bollard: 5, postBox: 6,
   glass: 7, clearGlass: 8, paper: 9, plastic: 10, cartons: 11, metal: 12, wallPostBox: 13, stolperstein: 14,
   cabinet: 15, advertisingColumn: 16, posterCase: 17, drinkingFountain: 18, treeGrate: 19,
+  billboard: 20, doubleBillboard: 21, dogBags: 22, bookBooth: 23, litBillboard: 24, litDoubleBillboard: 25,
+  clockTwo: 26, clockThree: 27, clockFour: 28, ticketMachine: 29, touchTicketMachine: 30, newsstand: 31,
+  zBox: 32, alzaBox: 33, textileContainer: 34, publicTable: 35, publicChair: 36, occupiedPublicChair: 37,
+  swing: 38, springRider: 39, slide: 40, sandpit: 41, boatRider: 42,
 } as const;
+export const BILLBOARDS = new Set<number>([KIND.billboard, KIND.doubleBillboard, KIND.litBillboard, KIND.litDoubleBillboard]);
+export const STREET_CABINETS = new Set<number>([KIND.zBox, KIND.alzaBox, KIND.textileContainer]);
+export const PLAY_EQUIPMENT = new Set<number>([KIND.swing, KIND.springRider, KIND.slide, KIND.sandpit, KIND.boatRider]);
 export type FurnitureKind = (typeof KIND)[keyof typeof KIND];
 // Kinds that lie flat in the ground and stop nobody.
-export const FLAT_FURNITURE = new Set<number>([KIND.stolperstein, KIND.treeGrate]);
+export const FLAT_FURNITURE = new Set<number>([KIND.stolperstein, KIND.treeGrate, KIND.sandpit]);
 // Kinds a car can knock loose (src/looseFurniture.ts): the tile worker notes which grid
 // cells only these made solid, so they can be freed when they come loose.
 export const KNOCKABLE = new Set<number>([KIND.bench, KIND.bin, KIND.paper, KIND.plastic, KIND.cartons, KIND.metal, KIND.posterCase,
@@ -35,9 +42,15 @@ export const MAPPED: Record<string, FurnitureKind> = {
   glass: KIND.glass, 'clear glass': KIND.clearGlass, paper: KIND.paper, plastic: KIND.plastic, cartons: KIND.cartons, metal: KIND.metal,
   stolperstein: KIND.stolperstein, bench: KIND.bench, cabinet: KIND.cabinet, 'advertising column': KIND.advertisingColumn,
   'poster case': KIND.posterCase, 'drinking fountain': KIND.drinkingFountain,
+  billboard: KIND.billboard, 'double billboard': KIND.doubleBillboard, 'dog bags': KIND.dogBags, 'book booth': KIND.bookBooth,
+  'lit billboard': KIND.litBillboard, 'lit double billboard': KIND.litDoubleBillboard,
+  'two-faced clock': KIND.clockTwo, 'three-faced clock': KIND.clockThree, 'four-faced clock': KIND.clockFour,
+  'ticket machine': KIND.ticketMachine, 'touch ticket machine': KIND.touchTicketMachine, newsstand: KIND.newsstand,
+  'Z-BOX': KIND.zBox, AlzaBox: KIND.alzaBox, 'textile container': KIND.textileContainer,
+  swing: KIND.swing, 'spring rider': KIND.springRider, slide: KIND.slide, sandpit: KIND.sandpit, 'boat spring rider': KIND.boatRider,
 };
 // `slope`: for a piece lying in the ground, how much the ground rises a metre east and north.
-export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2 }
+export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2; size?: Point2 }
 export interface FurnitureInstances { matrices: Float32Array[]; spots: FurnitureSpot[] }
 export interface FurnitureData extends TreeTileData {
   walk: RawStreetEdge[];
@@ -51,7 +64,8 @@ export interface FurnitureData extends TreeTileData {
 // else whose point is inside a building, or on the game's carriageway, is left out.
 const WALL_BOX = 1.2;
 export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[], onRoad: (x: number, y: number) => boolean,
-  height: (x: number, y: number) => number) {
+  height: (x: number, y: number) => number, siteBlocked: (x: number, y: number) => boolean = () => false,
+  mappedSizes?: Map<number, Point2>, playBlocked: (x: number, y: number) => boolean = () => false) {
   const inside = onPolygons(buildings.map(b => b.rings));
   const wall = (x: number, y: number) => {
     let best: { x: number; y: number; d: number; angle: number } | null = null;
@@ -63,9 +77,10 @@ export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[],
     }
     return best;
   };
-  const out: FurnitureSpot[] = [];
+  const out: FurnitureSpot[] = [], cabinets: number[] = [];
   for (let i = 0; i + 3 < m.length; i += 4) {
     let kind = m[i] as FurnitureKind, x = m[i + 1], y = m[i + 2], angle = m[i + 3];
+    if (STREET_CABINETS.has(kind)) { cabinets.push(i); continue; }
     const hung = kind === KIND.postBox ? wall(x, y) : null;
     if (hung) {
       // Local +z is (sin a, -cos a): turn it away from the building, and stand just off the wall.
@@ -75,7 +90,65 @@ export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[],
       // (Its front, the slot, faces local -z on the freestanding box; on the wall it faces out.)
       kind = KIND.wallPostBox;
     } else if (inside(x, y) || onRoad(x, y)) continue;
+    if (PLAY_EQUIPMENT.has(kind)) {
+      const size = mappedSizes?.get(i), [hx, hz] = size ?? FURNITURE_SIZE[kind];
+      const c = Math.cos(angle), s = Math.sin(angle), z = height(x, y);
+      const slope: Point2 | undefined = kind === KIND.sandpit ?
+        [height(x + .5, y) - height(x - .5, y), height(x, y + .5) - height(x, y - .5)] : undefined;
+      if (!Number.isFinite(z) || (slope && !(Math.hypot(...slope) < .15))) continue;
+      const nx = Math.ceil(2 * hx / .45), nz = Math.ceil(2 * hz / .45);
+      let clear = true;
+      for (let j = 0; j <= nx && clear; j++) for (let k = 0; k <= nz; k++) {
+        const u = hx * (2 * j / nx - 1), v = hz * (2 * k / nz - 1);
+        const dx = c * u + s * v, dy = s * u - c * v, px = x + dx, py = y + dy;
+        const expected = z + (slope ? slope[0] * dx + slope[1] * dy : 0);
+        if (inside(px, py) || onRoad(px, py) || siteBlocked(px, py) || playBlocked(px, py) ||
+            !(Math.abs(height(px, py) - expected) < (slope ? .09 : .21))) { clear = false; break; }
+      }
+      if (clear) out.push({ kind, x, y, z, angle, size, slope });
+      continue;
+    }
+    // The billboard stands on a single plinth. Check the elevated board's full span too,
+    // so the wider in-game streets and buildings cannot cut through its printed face.
+    if (BILLBOARDS.has(kind)) {
+      let clear = true;
+      for (let u = -2.6; u <= 2.61 && clear; u += .65) {
+        const px = x + Math.cos(angle) * u, py = y + Math.sin(angle) * u;
+        clear = !inside(px, py) && !onRoad(px, py);
+      }
+      if (!clear) continue;
+    }
     out.push({ kind, x, y, z: height(x, y), angle });
+  }
+  // Keep the entire locker bank and standing room at its doors off the road. Against a
+  // wall, align the doors parallel to it, retaining the mapped point unless the casing
+  // would cut into the wall. Existing surveyed furniture takes precedence at tight sites.
+  for (const i of cabinets) {
+    const kind = m[i] as FurnitureKind, [hx, hz] = FURNITURE_SIZE[kind];
+    let x = m[i + 1], y = m[i + 2], angle = m[i + 3];
+    if (inside(x, y) || onRoad(x, y)) continue;
+    const back = kind === KIND.textileContainer ? null : wall(x, y);
+    if (back) {
+      angle = back.angle;
+      if (inside(back.x + .3 * Math.sin(angle), back.y - .3 * Math.cos(angle))) angle += Math.PI;
+      if (back.d < hz + .10) { x = back.x + (hz + .10) * Math.sin(angle); y = back.y - (hz + .10) * Math.cos(angle); }
+    }
+    const c = Math.cos(angle), s = Math.sin(angle), z = height(x, y);
+    if (!Number.isFinite(z)) continue;
+    let fits = true;
+    const spans = Math.ceil(2 * hx / .4);
+    for (let k = 0; fits && k <= spans; k++) for (const v of [-hz, 0, hz, hz + .45]) {
+      const u = hx * (2 * k / spans - 1), px = x + c * u + s * v, py = y + s * u - c * v;
+      if (onRoad(px, py) || inside(px, py) || siteBlocked(px, py) || !(Math.abs(height(px, py) - z) < .24)) { fits = false; break; }
+    }
+    if (!fits || out.some(o => {
+      if (FLAT_FURNITURE.has(o.kind)) return false;
+      const dx = o.x - x, dy = o.y - y, [ox, oz] = o.size ?? FURNITURE_SIZE[o.kind];
+      if (Math.abs(dx) + Math.abs(dy) > 2 * (hx + hz + ox + oz)) return false;
+      const ca = Math.abs(Math.cos(o.angle - angle)), sa = Math.abs(Math.sin(o.angle - angle));
+      return Math.abs(dx * c + dy * s) < hx + ox * ca + oz * sa && Math.abs(dx * s - dy * c) < hz + ox * sa + oz * ca;
+    })) continue;
+    out.push({ kind, x, y, angle, z });
   }
   return out;
 }
@@ -107,7 +180,20 @@ export function treeGrates(trees: readonly (readonly (number | undefined)[])[], 
       const gentler = Math.abs(a) < Math.abs(b) ? a : b;
       return Number.isFinite(gentler) ? gentler : 0;
     };
-    out.push({ kind: KIND.treeGrate, x, y, z, angle: Number.isNaN(angle) ? 0 : angle, slope: [rise(1, 0), rise(0, 1)] });
+    if (Number.isNaN(angle)) angle = 0;
+    const slope: Point2 = [rise(1, 0), rise(0, 1)];
+    const c = Math.cos(angle) * GRATE_HALF, s = Math.sin(angle) * GRATE_HALF;
+    // Test the corners and edge centres in the same orientation as the grate.
+    // A tree at the edge of a bank can have paving only on its street side.
+    let supported = true;
+    for (let u = -1; u <= 1 && supported; u++) for (let v = -1; v <= 1; v++) {
+      if (!u && !v) continue;
+      const dx = c * u - s * v, dy = s * u + c * v;
+      const expected = z + slope[0] * dx + slope[1] * dy;
+      if (green(x + dx, y + dy) || onRoad(x + dx, y + dy) ||
+          !(Math.abs(height(x + dx, y + dy) - expected) < 0.03)) { supported = false; break; }
+    }
+    if (supported) out.push({ kind: KIND.treeGrate, x, y, z, angle, slope });
   }
   return out;
 }
@@ -116,7 +202,11 @@ export function treeGrates(trees: readonly (readonly (number | undefined)[])[], 
 export const FURNITURE_SIZE = [[0.95, 0.42], [0.32, 0.32], [0.65, 0.65],
   [0.05, 0.40], [0.24, 0.18], [0.12, 0.12], [0.2, 0.16],
   [0.66, 0.66], [0.66, 0.66], [0.70, 0.56], [0.70, 0.56], [0.70, 0.56], [0.70, 0.56], [0.18, 0.12], [0.05, 0.05],
-  [0.42, 0.2], [0.62, 0.62], [0.62, 0.1], [0.2, 0.2], [0.6, 0.6]] as const;
+  [0.42, 0.2], [0.62, 0.62], [0.62, 0.1], [0.2, 0.2], [0.6, 0.6],
+  [0.46, 0.40], [0.46, 0.40], [0.17, 0.10], [0.47, 0.44], [0.46, 0.40], [0.46, 0.40],
+  [0.15, 0.15], [0.15, 0.15], [0.15, 0.15], [0.32, 0.23], [0.34, 0.25], [1.60, 1.02],
+  [1.50, .34], [1.84, .39], [.57, .55], [.31, .31], [.23, .26], [.26, .43],
+  [1.47, .92], [.65, .22], [1.65, .38], [1.475, 1.205], [.70, .26]] as const;
 export const FURNITURE_KINDS = FURNITURE_SIZE.length;
 const STEP = 14;
 const INSET = 12; // neighbouring generated tree crowns can reach across a tile edge
@@ -237,6 +327,11 @@ export function furnitureMatrices(spots: FurnitureSpot[]) {
     const m = new THREE.Matrix4();
     own.forEach((p, i) => {
       m.makeRotationY(p.angle); m.setPosition(p.x, p.z - 0.04, -p.y);
+      if (p.size) {
+        const [hx, hz] = FURNITURE_SIZE[kind], e = m.elements;
+        e[0] *= p.size[0] / hx; e[2] *= p.size[0] / hx;
+        e[8] *= p.size[1] / hz; e[10] *= p.size[1] / hz;
+      }
       if (p.slope) {
         // Sheared to the ground's plane (north is -z): the footprint and uprights stay as they were.
         const [east, north] = p.slope, e = m.elements;
