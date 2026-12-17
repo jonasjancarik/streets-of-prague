@@ -345,7 +345,7 @@ impl NativePersonContacts {
             let velocity=[hit.velocity[0]*0.9+hit.normal[0]*2.,hit.velocity[1]*0.9+hit.normal[1]*2.];
             owner.knock(hit.person,velocity)?;
             self.mutation(Mutation::ExternalKnock{person:hit.person,car:hit.car,velocity})?;
-            if !matches!(hit.person.owner,ExternalOwner::Medic|ExternalOwner::Fighter){self.event(Event::PersonCrash{car:hit.car,point:p.point,speed:hit.speed,mass:hit.capsule.mass})?;}
+            if !matches!(hit.person.owner,ExternalOwner::Medic|ExternalOwner::Fighter){self.event(Event::PersonCrash{victim:Some(hit.person.id),car:hit.car,point:p.point,speed:hit.speed,mass:hit.capsule.mass})?;}
             if owner.host().controls(hit.car){owner.hit_by_player(hit.person,p.point,crowd,random)?;}
         }
         // Rapier already supplied the physical response. Only the established
@@ -908,6 +908,7 @@ impl NativePersonContacts {
                             velocity,
                         })?;
                         if !matches!(key.owner,ExternalOwner::Medic|ExternalOwner::Fighter){self.event(Event::PersonCrash {
+                            victim: Some(key.id),
                             car: body.key,
                             point: p.point,
                             speed: body.capsule.speed,

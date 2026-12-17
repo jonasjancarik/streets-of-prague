@@ -64,7 +64,7 @@ fn external_person_same_actor_receives_source_knock_crime_push_once() {
     let mut contacts=NativePersonContacts::new(Default::default()).unwrap();
     contacts.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||panic!("contact is not random"),&mut officer).unwrap();
     assert_eq!(officer.order,["knock","crime","push"]);
-    assert!(matches!(contacts.events().iter().copied().collect::<Vec<_>>().as_slice(),[Event::PersonCrash{car:native_motion::Key::Foreground,point:[0.,0.5],speed:5.,..}]));
+    assert!(matches!(contacts.events().iter().copied().collect::<Vec<_>>().as_slice(),[Event::PersonCrash{victim:Some(id),car:native_motion::Key::Foreground,point:[0.,0.5],speed:5.,..}] if *id==key.id));
     assert!(matches!(contacts.mutations().iter().copied().collect::<Vec<_>>().as_slice(),[Mutation::ExternalKnock{person,..},Mutation::ExternalPush{..}] if *person==key));
     assert!(ids.is_live(key.id));
     assert!(contacts.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||0.5,&mut officer).is_err());

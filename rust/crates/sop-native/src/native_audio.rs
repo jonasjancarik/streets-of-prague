@@ -1290,7 +1290,7 @@ pub(super) fn person_crash(
     count:&mut u64,
     last:&mut Option<audio::CrashSubmission>,
 ) {
-    let crate::native_person_contacts::Event::PersonCrash{car,point,speed,mass}=event else{return;};
+    let crate::native_person_contacts::Event::PersonCrash{victim,car,point,speed,mass}=event else{return;};
     *count=count.saturating_add(1);
     let Some(sound)=sound else{return;};
     let a=match car {
@@ -1298,7 +1298,7 @@ pub(super) fn person_crash(
         crate::native_motion::Key::City(id)=>id.encoded(),
     };
     *last=Some(sound.crash(
-        audio::CrashInput{a,b:Some((u64::from(epoch)<<32)|1),speed,kind:audio::CrashKind::Person,x:point[0],y:point[1],mass},
+        audio::CrashInput{a,b:Some(victim.map_or((u64::from(epoch)<<32)|1, |id| id.encoded())),speed,kind:audio::CrashKind::Person,x:point[0],y:point[1],mass},
         audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right},
     ));
 }

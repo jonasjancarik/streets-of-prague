@@ -15,7 +15,7 @@ impl WalkerImpact {
     pub fn damage(self)->f64 { self.speed * 2.5 }
     pub fn crash(self)->crate::native_person_contacts::Event {
         crate::native_person_contacts::Event::PersonCrash{
-            car:self.car,point:self.point,speed:self.speed,mass:self.mass,
+            victim:None,car:self.car,point:self.point,speed:self.speed,mass:self.mass,
         }
     }
 }
@@ -116,7 +116,7 @@ mod tests {
         let contacts=[parked,glancing];
         let hit=apply((1,2),||contacts.iter(),None,None,&mut game,&mut no_rng).unwrap().unwrap();
         assert_eq!(hit.damage(),12.5);
-        assert!(matches!(hit.crash(),crate::native_person_contacts::Event::PersonCrash{speed:5.,mass:1100.,..}));
+        assert!(matches!(hit.crash(),crate::native_person_contacts::Event::PersonCrash{victim:None,speed:5.,mass:1100.,..}));
         assert!(apply((1,3),||contacts.iter(),None,None,&mut game,&mut no_rng).unwrap().is_none());
     }
 }

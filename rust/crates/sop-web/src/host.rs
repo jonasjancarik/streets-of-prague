@@ -2041,9 +2041,9 @@ impl WebGame {
                         for event in own.into_iter().flatten().chain(traffic_events.into_iter().flat_map(|events|events.iter().copied())){match event{
                             sop_app::road_people::Event::PlayerHurt{points}=>{if traffic_events.is_none(){crate::recovery::hurt_foot(&mut source.recovery,&mut self.game,&mut self.session.progress,points,None,None,&mut||self.session.random.draw())?;}},
                             sop_app::road_people::Event::Shake{amount}=>self.haptic_impact=self.haptic_impact.max(amount),
-                            sop_app::road_people::Event::PersonCrash{car,point,speed,mass}=>{
+                            sop_app::road_people::Event::PersonCrash{victim,car,point,speed,mass}=>{
                                 let car=match car{sop_app::road_motion::Key::Foreground=>self.audio.hatch_key(),sop_app::road_motion::Key::City(id)=>id.encoded()};
-                                self.audio.person(car,point,speed,mass,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
+                                self.audio.person(car,victim,point,speed,mass,crate::audio::Audio::listener(&self.game,key,self.last_camera))?;
                             }
                         }}
                     }

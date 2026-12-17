@@ -783,12 +783,13 @@ impl Audio {
     pub fn person(
         &mut self,
         car: u64,
+        victim: Option<sop_core::city_identity::CityActorId>,
         point: [f64; 2],
         speed: f64,
         mass: f64,
         listener: fg::Listener,
     ) -> Result<()> {
-        let b = Some(self.walker_key());
+        let b = Some(victim.map_or_else(||self.walker_key(), |id|id.encoded()));
         self.crash(
             fg::CrashInput {
                 a: car,

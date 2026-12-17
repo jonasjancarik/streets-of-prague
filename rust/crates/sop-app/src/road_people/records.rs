@@ -13,16 +13,17 @@ pub struct Bank {
     events: usize,
 }
 const _: () = assert!(size_of::<Record>() < size_of::<Event>() + size_of::<SourceMutation>());
+// The old split-bank baseline used 48-byte events before victim IDs.
 // Actual wasm32 ABI invoice: the tag fits the existing 64-byte mutation room.
 // This is checked by the production browser build, without a second bank.
 #[cfg(target_arch = "wasm32")]
 const _: () = {
-    assert!(size_of::<Event>() == 48);
+    assert!(size_of::<Event>() == 56);
     assert!(size_of::<SourceMutation>() == 64);
     assert!(size_of::<Record>() == 64);
     assert!(size_of::<Bank>() == 16);
     let old =
-        2 * size_of::<Vec<Event>>() + 20_480 * (size_of::<Event>() + size_of::<SourceMutation>());
+        2 * size_of::<Vec<Event>>() + 20_480 * (48 + size_of::<SourceMutation>());
     let new = size_of::<Bank>() + 20_480 * size_of::<Record>();
     assert!(old == 2_293_784 && new == 1_310_736 && old - new == 983_048);
 };
@@ -235,7 +236,7 @@ mod tests {
     fn source_contact_bank_prepays_full_room_and_preserves_every_extreme() {
         const ROOM: usize = 20_480;
         let old =
-            2 * size_of::<Vec<Event>>() + ROOM * (size_of::<Event>() + size_of::<SourceMutation>());
+            2 * size_of::<Vec<Event>>() + ROOM * (48 + size_of::<SourceMutation>());
         let new = size_of::<Bank>() + Bank::payload_bytes(ROOM).unwrap();
         assert!(new < old);
         // Actual Ujezd25 graph census:1873 walk edges,9992 endpoint links,

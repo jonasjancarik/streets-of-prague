@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R964 Scope person crash cooldowns to actual participants (17 Dec 2026)
+
+Both the ordinary and physical person contact paths carry the real CityActorId through to the sound cooldown pair. SELF retains the scene-local walker key. Officer, inspector and refuse contacts no longer share it, and actor generation prevents a replacement from inheriting suppression. The Wasm event now takes 56 bytes, within the same 64-byte record bank. Preserved the original 48-byte historical baseline for savings accounting. Strict native and Wasm checks and native/app test compilation passed. Verify close successive collisions against distinct people and repeated hits on the same pair.
+
 ## R963 Use presolve vehicle speed for pedestrian consequences (17 Dec 2026)
 
 Source main.ts bump tests car.speed and uses car.vx/vy. Preserve point velocity, relative closing speed and solver impulse separately. Person receipts now include actual planar car velocity and mass, charged by the retained record size (+768 KiB at 32,768 slots). Civilian leaps, service knocks, walker injury and crash strength use vehicle speed with existing one-witness delivery. A stationary vehicle cannot turn a running pedestrian into an impact. Walker knocks now also reach the person crash mixer through native normal and fallback paths and the shared event consumer. Strict Windows and Wasm checks and native/physics test compilation passed. Recheck parked, glancing, multi-car and high-speed contacts, damage, haptics, crime and spatial audio. Previous effects evidence for these paths needs revalidation.

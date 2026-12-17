@@ -15,6 +15,9 @@ pub enum Event {
         amount: f64,
     },
     PersonCrash {
+        /// None identifies SELF, whose lifetime is scoped to the current
+        /// scene. Other people keep their generation through retirement.
+        victim: Option<CityActorId>,
         car: Key,
         point: [f64; 2],
         speed: f64,
@@ -261,6 +264,7 @@ pub fn apply(
             })?;
             ctx.event(Event::Shake { amount: 0.6 })?;
             ctx.event(Event::PersonCrash {
+                victim: None,
                 car: body.key,
                 point: [game.walker.x, game.walker.y],
                 speed: c.speed,
