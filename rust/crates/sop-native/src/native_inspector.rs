@@ -522,7 +522,7 @@ impl Inspector {
                 air: game.walker.flight.is_some()
                     || support.level == Some(sop_core::support::ROOFTOP),
                 riding,
-                duty: false,
+                armed:false, duty: false,
             }};
             target.validate()?;
             police.target = Some(target);
@@ -709,7 +709,7 @@ mod tests {
             in_car: false,
             air: true,
             riding: false,
-            duty: false,
+            armed:false, duty: false,
         };
         let observation = AirObserver::new(key, target).unwrap();
         let context = PlayerContext {

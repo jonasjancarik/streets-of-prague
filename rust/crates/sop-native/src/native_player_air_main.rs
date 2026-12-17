@@ -139,7 +139,7 @@ impl State {
             air: !sop_core::helicopter::landed(world, s)
                 .map_err(|e| anyhow::anyhow!("actual flying police target: {e:?}"))?,
             riding: false,
-            duty: false,
+            armed:false, duty: false,
         };
         target.validate()?;
         Ok(Some(target))

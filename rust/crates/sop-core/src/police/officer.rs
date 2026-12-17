@@ -18,6 +18,7 @@ pub struct OtherOfficer {
     pub slot: Option<f64>,
     pub at: Option<u8>,
     pub diving: bool,
+    pub exiting:bool,
 }
 pub trait FootScene {
     fn blocked(&mut self, point: Point) -> Result<bool, NetworkError>;
@@ -49,6 +50,7 @@ pub struct FootState {
     slot: Option<f64>,
     at: Option<u8>,
     looked: f64,
+    lost_for:f64,lost_best:f64,outrun:f64,
     sprint: f64,
     winded: f64,
     dive: Option<Dive>,
@@ -72,7 +74,7 @@ impl FootState {
             grip: 0.,
             slot: None,
             at: None,
-            looked: 0.,
+            looked: 0.,lost_for:0.,lost_best:f64::INFINITY,outrun:0.,
             sprint: 0.,
             winded: 0.,
             dive: None,
@@ -94,7 +96,7 @@ impl FootState {
             led: actor.led,
             slot: self.slot,
             at: self.at,
-            diving: self.dive.is_some(),
+            diving: self.dive.is_some(),exiting:self.out>0.,
         }
     }
     pub fn knock(&mut self, actor: &mut Officer, velocity: Point) -> Result<(), NetworkError> {
@@ -352,13 +354,19 @@ pub fn walk_officer_armed(
         let to_me = (frame.me.point[0] - actor.point[0]).hypot(frame.me.point[1] - actor.point[1]);
         let lost = !frame.live && state.post.is_none();
         if !lost {
-            state.looked = 0.
-        } else if (frame.goal[0] - actor.point[0]).hypot(frame.goal[1] - actor.point[1]) < 4. {
-            state.looked += dt;
+            state.looked=0.;state.lost_for=0.;state.lost_best=f64::INFINITY;
+        }else{
+            let left=(frame.goal[0]-actor.point[0]).hypot(frame.goal[1]-actor.point[1]);
+            if left<4.{state.looked+=dt;}
+            if left<state.lost_best-0.5{state.lost_best=left;state.lost_for=0.;}else{state.lost_for+=dt;}
         }
+        let outrun=!lost && state.post.is_none() && !frame.me.in_car && frame.own_ride && to_me>14.
+            && frame.moved>6.4 && state.sprint==0. && (frame.own_car.x-actor.point[0]).hypot(frame.own_car.y-actor.point[1])<40.;
+        if state.outrun<=1.5{state.outrun=if outrun{state.outrun+dt}else{(state.outrun-dt).max(0.)};}
         state.back = frame.heat <= 0.
-            || (lost && state.looked > 6.)
-            || (state.post.is_none() && frame.own_ride && frame.me.in_car && frame.me.speed > 6. && to_me > 12.);
+            || (lost && (state.looked > 6. || state.lost_for>6.))
+            || (state.post.is_none() && frame.own_ride && frame.me.in_car && frame.me.speed > 6. && to_me > 12.)
+            || state.outrun>1.5;
         let mut to = frame.goal;
         let mut door = f64::INFINITY;
         state.at = None;
@@ -393,8 +401,19 @@ pub fn walk_officer_armed(
         }
         state.reload = state.reload.map(|t| t - dt);
         let stars = [1., 4., 9., 16., 25.].into_iter().filter(|v| frame.heat >= *v).count() as u8;
+        let firing=if frame.me.in_car{stars>=3 && frame.me.speed>2.}else if frame.me.armed && stars>=2{
+            // The nearest eligible officer goes for the arrest.
+            let mut nearest=None;
+            let mut best=f64::INFINITY;
+            scene.officers(&mut |q|{
+                if q.back || q.down>0. || q.led || q.exiting{return;}
+                let d=(q.point[0]-frame.me.point[0]).hypot(q.point[1]-frame.me.point[1]);
+                if d<best{nearest=Some(q.ordinal);best=d;}
+            });
+            nearest!=Some(state.ordinal)
+        }else{false};
         let aiming = difficulty.is_some() && !state.back && !frame.arresting
-            && stars >= 3 && !frame.me.air && level && to_me > 5. && to_me < 24.
+            && firing && !frame.me.air && level && to_me > 5. && to_me < 24.
             && scene.clear(actor.point, frame.me.point)?;
         if frame.arresting && !state.back {
             stand_round(
@@ -417,7 +436,7 @@ pub fn walk_officer_armed(
                 outcome.shot = Some(super::shot(super::ShotFrame {
                     from: [actor.point[0],actor.point[1],frame.height+1.3],
                     to: [frame.me.point[0],frame.me.point[1],frame.me.z+frame.target_car.map_or(1.1,|c|c.dimensions().height*0.7)],
-                    speed:frame.me.speed, stars, difficulty:difficulty.unwrap(),
+                    speed:frame.me.speed, stars, armed_on_foot:frame.me.armed && !frame.me.in_car, difficulty:difficulty.unwrap(),
                 },random)?);
             }
         } else if state.back {
@@ -549,6 +568,12 @@ pub fn walk_officer_armed(
                 let face =
                     (frame.me.point[1] - actor.point[1]).atan2(frame.me.point[0] - actor.point[0]);
                 walk_to(state, actor, budget, to, 0., 6.4, face, dt, scene, random)?;
+            } else if running && to_me>3. {
+                let top=if state.sprint>0.{9.}else{6.4};
+                let lead=(to_me/top).min(2.5);
+                let goal=std::array::from_fn(|i|frame.me.point[i]+lead*frame.me.velocity[i]);
+                let face=(frame.me.point[1]-actor.point[1]).atan2(frame.me.point[0]-actor.point[0]);
+                walk_to(state,actor,budget,goal,0.,top,face,dt,scene,random)?;
             } else {
                 let radius = frame
                     .target_car

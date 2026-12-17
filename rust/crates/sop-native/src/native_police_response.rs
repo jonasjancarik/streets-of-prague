@@ -492,6 +492,7 @@ impl State {
                 crew: false,
                 calm: false,
                 wrecked: false,
+                passing: false,
                 block_loose: false,
                 halt: false,
                 held: self.full_source(),

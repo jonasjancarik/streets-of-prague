@@ -5034,10 +5034,10 @@ impl App {
                     // A suspended police phase owns the original observation.
                     target
                 } else if let Some(target) = self.player_air.target(&world)? {
-                    target
+                    sop_core::police::Target { armed: self.pistol.armed, ..target }
                 } else {
-                    native_police_main::target(&base_bodies, &world, self.tram_service.active(),
-                        self.bus_service.active(), self.taxi.riding())?
+                    sop_core::police::Target{armed:self.pistol.armed,..native_police_main::target(&base_bodies, &world, self.tram_service.active(),
+                        self.bus_service.active(), self.taxi.riding())?}
                 };
                 let mounted=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let protected=crowd.primary_actor_protection(traffic.police_ids(),mounted)?;
@@ -5065,7 +5065,7 @@ impl App {
                             use sop_core::network::NetworkError;
                             let actual=match effect{native_police::Effect::Shot{..}=>police.officers_mut().iter().any(|o|o.id()==person),native_police::Effect::CarShot{..}=>police.full_source()&&police.vehicle(person).is_some_and(|v|v.police_body_key().is_some()),_=>false};
                             if !actual{return Err(NetworkError::Invalid("police shot full-ID owner"));}
-                            let points=if self.player_air.active()||host.game().driving&&host.game().car.two_wheel().is_none(){3.}else{10.};
+                            let points=if self.player_air.active()||host.game().driving&&host.game().car.two_wheel().is_none(){3.}else if !host.game().driving&&target.armed{22.}else{10.};
                             let fatal=shot.hit&&transitions.recovery.fatal_hit(&self.progress.health,points);
                             let run=transitions.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
                             let mut landing=None;police.shot_readiness(None);

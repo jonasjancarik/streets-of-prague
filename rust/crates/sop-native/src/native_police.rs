@@ -139,6 +139,7 @@ pub struct Chase {
     pub crew: bool,
     pub calm: bool,
     pub wrecked: bool,
+    passing: bool,
     block_loose: bool,
     pub halt: bool,
     pub held: bool,
@@ -866,6 +867,7 @@ impl State {
                     crew: true,
                     calm: false,
                     wrecked: false,
+                    passing: false,
                     block_loose: false,
                     halt: false,
                     held: false,source_birth:traffic.police_birth_scope(id).map(|(epoch,seq)|(epoch as u32,seq)),
@@ -906,6 +908,7 @@ impl State {
             crew: true,
             calm: false,
             wrecked: false,
+            passing: false,
             block_loose: false,
             halt: false,
             held: false,source_birth:None,
@@ -1376,6 +1379,16 @@ impl State {
         chasing = self.cars.iter().filter(|c| c.chasing()).count();
         chasing = self.enlist_patrols(traffic, frame.environment.world(), policy.goal.point,
             before_patrol_spawn, chasing, want)?;
+        for p in &mut self.cars {
+            if chasing >= want || self.wanted.heat() <= 0. { break; }
+            if p.calm && !p.wrecked && p.block.is_none() && p.crew
+                && distance([p.vehicle.car.x,p.vehicle.car.y],policy.goal.point) <= 250. {
+                p.calm = false;
+                p.path = None;
+                p.follower.replan = 0.;
+                chasing += 1;
+            }
+        }
         early.chasing=chasing;early.want=want;early.stage=EarlyStage::Send;
         }
         let want=early.want;
@@ -1486,6 +1499,15 @@ impl State {
                     self.cars[index].follower.replan = 0.;
                 }
             }
+            let car = &self.cars[index].vehicle.car;
+            let behind = !goal.in_car && (self.wanted.seen() || self.wanted.heat() <= 0.)
+                && distance([car.x,car.y],goal.point) < 60.
+                && self.cars.iter().enumerate().any(|(i,q)| {
+                    let other = &q.vehicle.car;
+                    let (dx,dy) = (other.x-car.x,other.y-car.y);
+                    i != index && other.speed() < 2. && dx.hypot(dy) < 9.
+                        && dx*car.h.cos()+dy*car.h.sin() > 0.
+                });
             let other_pit = self.cars.iter().enumerate()
                 .any(|(i, c)| i != index && c.pit.active());
             let mut historical=[[0.;2];MAX_CARS];
@@ -1493,6 +1515,9 @@ impl State {
             let mut other_count=0;
             for (i,c) in self.cars.iter().enumerate(){if i!=index&&!c.wrecked{other_cars[other_count]=[c.vehicle.car.x,c.vehicle.car.y];other_count+=1;}}
             let c = &mut self.cars[index];
+            if c.crew && c.vehicle.car.door.is_some() {
+                for n in 1..=4 { c.vehicle.car.open_door(n,false); }
+            }
             c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some() || c.vehicle.car.overturned();
             if !native_car::ready(&c.vehicle.car, frame.environment.world(), frame.dt) {
                 c.held = true;
@@ -1523,6 +1548,7 @@ impl State {
                     self.wanted.seen(),
                     self.wanted.heat(),
                     self.wanted.stars(),
+                    behind,
                     other_pit,
                     &other_cars[..other_count],
                     traffic,
@@ -1537,6 +1563,11 @@ impl State {
                     Err(error) => return Err(error),
                 }
             };
+            let controls = if !c.wrecked && (!c.crew || c.vehicle.car.door.is_some()) {
+                c.follower.reverse = 0.;
+                c.follower.stuck = 0.;
+                Some(Controls { handbrake: true, ..Default::default() })
+            } else { controls };
             #[cfg(feature="rapier-physics")]
             let finite=if let Some(m)=c.vehicle.car.external_motion {
                 if m.wheel_count!=4||!m.valid_wheels()||if let Some(source)=&self.source_storage{source.mover_stamp!=Some((m.owner,m.sequence))||!source.movers.contains(&c.vehicle.id())}else{self.r2_movers.as_ref().is_none_or(|(epoch,seq,keys)|*epoch!=m.owner||*seq!=m.sequence||!keys.contains(&Some(c.vehicle.id())))} {return Err(NetworkError::Invalid("police sole finite mover"));}
@@ -1583,7 +1614,7 @@ impl State {
                 && (if frame.target.in_car {
                     frame.target.speed < 2. && dist < 14.
                 } else {
-                    dist < 18. || there
+                    (dist < 24. && !c.passing) || behind || there
                 });
             let halted = c.halt && c.vehicle.car.speed() < 1.;
             if halted {
@@ -1600,8 +1631,8 @@ impl State {
                     let point=[c.vehicle.car.x,c.vehicle.car.y];
                     let from=c.vehicle.support.height.ok_or(NetworkError::Invalid("Source car shot current support"))?;
                     let result=police::car_shot(&mut c.reload,police::CarShotFrame{
-                        shot:police::ShotFrame{from:[point[0],point[1],from+c.vehicle.car.dimensions().height+0.1],to:[frame.target.point[0],frame.target.point[1],frame.target.z+if frame.target.in_car{credit.target_height*0.7}else{1.1}],speed:frame.target.speed,stars:self.wanted.stars(),difficulty:frame.guns},
-                        dt:frame.dt,crew:c.crew,hunting:!self.wanted.seen()&&self.wanted.heat()>0.,target_air:frame.target.air,same_level:(from-frame.target.z).abs()<3.,arresting:self.arresting,
+                        shot:police::ShotFrame{from:[point[0],point[1],from+c.vehicle.car.dimensions().height+0.1],to:[frame.target.point[0],frame.target.point[1],frame.target.z+if frame.target.in_car{credit.target_height*0.7}else{1.1}],speed:frame.target.speed,stars:self.wanted.stars(),armed_on_foot:frame.target.armed && !frame.target.in_car,difficulty:frame.guns},
+                        dt:frame.dt,crew:c.crew && (frame.target.in_car || frame.target.armed),hunting:!self.wanted.seen()&&self.wanted.heat()>0.,target_air:frame.target.air,same_level:(from-frame.target.z).abs()<3.,arresting:self.arresting,
                     },&mut||clear(frame.environment.world(),point,frame.target.point),random);
                     match result{
                         Err(error)if unavailable(error)=>{
@@ -1826,7 +1857,7 @@ impl State {
                 }
                 continue;
             }
-            if c.calm && !c.wrecked && !waiting && c.crew && c.vehicle.car.forward().abs() < 0.5 {
+            if c.calm && !c.wrecked && !waiting && c.crew && c.vehicle.car.door.is_none() && c.vehicle.car.forward().abs() < 0.5 {
                 let mut best = None;
                 for e in self.routes.edges(
                     frame.navigation,
@@ -2315,6 +2346,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
     seen: bool,
     heat: f64,
     stars: u8,
+    behind: bool,
     other_pit: bool,
     other_cars:&[Point],
     traffic: &NativeTraffic,
@@ -2330,6 +2362,16 @@ fn chase_controls<E: Environment, H: HostBodies>(
         .is_some_and(|h| (h - goal.z).abs() < 3.);
     let hunting = !seen && heat > 0.;
     let drives = goal.in_car || hunting;
+    let [vx,vy] = goal.velocity;
+    let (dx,dy) = (point[0]-goal.point[0],point[1]-goal.point[1]);
+    let (ahead,side) = if goal.speed > 3. {
+        ((dx*vx+dy*vy)/goal.speed,(dx*vy-dy*vx)/goal.speed)
+    } else { (0.,0.) };
+    let same_way = c.forward()*c.h.cos()*vx + c.forward()*c.h.sin()*vy > 0.;
+    chase.passing = !drives && goal.speed > 3. && if chase.passing {
+        ahead < 5. && ahead > -40.
+    } else { ahead < -4. && same_way };
+    let passing = chase.passing;
     let driver = police::Driver {
         point,
         heading: c.h,
@@ -2386,19 +2428,21 @@ fn chase_controls<E: Environment, H: HostBodies>(
         }
         if chase.crew
             && (chase.follower.replan < 0.
-                || (drives
+                || ((drives || passing)
                     && chase.cut.is_none()
                     && chase
                         .path
                         .as_ref()
-                        .is_some_and(|p| chase.follower.station > p.line().length() - 6.)))
+                        .is_some_and(|p| chase.follower.station > p.line().length() - if passing {10.} else {6.})))
         {
             let to = if chase.cut.is_some() {
                 chase.cut
             } else if goal.in_car {
                 None
             } else {
-                routes.roadside(frame.navigation, frame.coverage, goal.point, goal.level)?
+                let k = if hunting { 0. } else if passing { 3. } else { (dist/15.).clamp(0.5,2.5) };
+                routes.roadside(frame.navigation, frame.coverage,
+                    [goal.point[0]+vx*k,goal.point[1]+vy*k], goal.level)?
             };
             chase.path = routes.route(
                 frame.navigation,
@@ -2432,6 +2476,15 @@ fn chase_controls<E: Environment, H: HostBodies>(
                     ((path.line().length() - chase.follower.station - 4.) * 0.9).clamp(0., 24.),
                 );
             }
+            if passing && ahead > -16. {
+                let (ux,uy) = (vx/goal.speed,vy/goal.speed);
+                let k = if side > 0.3 { 1. } else { -1. };
+                let across = (aim.point[0]-goal.point[0])*uy-(aim.point[1]-goal.point[1])*ux;
+                if across*k < 3. {
+                    aim.point[0] += uy*k*(3.-across*k);
+                    aim.point[1] -= ux*k*(3.-across*k);
+                }
+            }
             aim
         } else {
             police::Aim {
@@ -2439,7 +2492,11 @@ fn chase_controls<E: Environment, H: HostBodies>(
                 speed: 8.,
             }
         };
-        if !drives {
+        if passing {
+            aim.speed = aim.speed.max((goal.speed+6.).min(24.));
+        } else if !drives && seen && dist < 24. && level {
+            aim.speed = 0.;
+        } else if !drives {
             aim.speed = aim.speed.min(if dist < 12. {
                 0.
             } else {
@@ -2448,7 +2505,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
         }
         aim
     };
-    if !chase.crew || chase.halt {
+    if behind || !chase.crew || chase.halt {
         aim.speed = 0.;
     }
     if !chase.crew {
@@ -2978,16 +3035,20 @@ mod arrival_retirement_tests {
         let coverage = Coverage::new(&index);
         let mut game = sop_core::play::Game::default();
         let mut crowd = NativeCrowd::new(&nav.walk, ids, 1).unwrap();
+        game.driving = true;
+        game.car.x = 12.;
+        game.car.y = 0.;
+        game.car.vx = 3.;
         let target = Target {
             point: [12., 0.],
             z: 0.,
             level: 0,
-            velocity: [0.; 2],
-            speed: 0.,
-            in_car: false,
+            velocity: [3., 0.],
+            speed: 3.,
+            in_car: true,
             air: false,
             riding: false,
-            duty: false,
+            armed:false, duty: false,
         };
         let policy = police::Step {
             stars_before: 3,

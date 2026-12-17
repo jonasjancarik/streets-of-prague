@@ -43,6 +43,7 @@ pub struct ShotFrame {
     pub to: [f64; 3],
     pub speed: f64,
     pub stars: u8,
+    pub armed_on_foot: bool,
     pub difficulty: GunDifficulty,
 }
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -145,7 +146,7 @@ impl Tracers {
     pub fn is_empty(&self)->bool{self.active==0}
 }
 pub fn shot(frame: ShotFrame, random: &mut impl FnMut() -> f64) -> Result<Shot, NetworkError> {
-    if !(3..=5).contains(&frame.stars)
+    if !(2..=5).contains(&frame.stars)
         || frame
             .from
             .into_iter()
@@ -166,7 +167,8 @@ pub fn shot(frame: ShotFrame, random: &mut impl FnMut() -> f64) -> Result<Shot, 
     let distance = if distance == 0. { 1. } else { distance };
     let direction = [dx / distance, dy / distance];
     let aim = frame.difficulty.aim();
-    let odds = ((0.5 + 0.07 * f64::from(frame.stars - 3) - distance / 60. - frame.speed * 0.03)
+    let sure = if frame.armed_on_foot { 0.2 } else { 0. };
+    let odds = ((0.5 + sure + 0.07 * (f64::from(frame.stars) - 3.) - distance / 60. - frame.speed * 0.03)
         * aim)
         .clamp(0.08 * aim, 0.9);
     let hit = sample(random)? < odds;
@@ -191,7 +193,7 @@ pub fn shot(frame: ShotFrame, random: &mut impl FnMut() -> f64) -> Result<Shot, 
     Ok(Shot { from, to, hit })
 }
 pub fn shot_pace(stars: u8, random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
-    if !(3..=5).contains(&stars) {
+    if !(2..=5).contains(&stars) {
         return Err(NetworkError::Invalid("actual armed police tier"));
     }
     Ok((if stars >= 5 {
@@ -212,8 +214,15 @@ mod tests {
             to: [22., 20., 4.1],
             speed: 0.,
             stars: 3,
+            armed_on_foot: false,
             difficulty: GunDifficulty::Normal,
         }
+    }
+    #[test]
+    fn armed_foot_target_adds_accuracy_even_at_two_stars() {
+        let target = ShotFrame { stars: 2, armed_on_foot: true, ..frame() };
+        assert!(shot(target, &mut || 0.4).unwrap().hit);
+        assert!(!shot(frame(), &mut || 0.4).unwrap().hit);
     }
     #[test]
     fn car_window_shots_keep_source_timer_level_range_and_draw_order(){
@@ -262,7 +271,7 @@ mod tests {
     fn invalid_or_unarmed_inputs_do_not_consume_a_choice() {
         for frame in [
             ShotFrame {
-                stars: 2,
+                stars: 1,
                 ..frame()
             },
             ShotFrame {

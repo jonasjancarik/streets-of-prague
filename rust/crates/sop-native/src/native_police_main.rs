@@ -1135,7 +1135,7 @@ mod transit_tests {
         let lease = ids.allocate().unwrap();
         let car = Car::from_profile(profile(FourWheelClass::Police, None).unwrap(), 5., 0., 0.).unwrap();
         let foot = Target { point: [0.; 2], z: 0., level: 0, velocity: [0.; 2], speed: 0.,
-            in_car: false, air: false, riding: false, duty: false };
+            in_car: false, air: false, riding: false, armed:false, duty: false };
         let roof = transit_target(Target { air: true, ..foot }, false, false, false);
         assert!(roof.air && !roof.riding);
         for (tram, bus, taxi) in [(true,false,false), (false,true,false), (false,false,true)] {

@@ -308,7 +308,7 @@ fn actual_officer_doorway_then_one_random_reload_and_one_grip_callback() {
                 in_car: false,
                 air: false,
                 riding: false,
-                duty: false,
+                armed:false, duty: false,
             },
             goal: [0., 0.],
             live: true,

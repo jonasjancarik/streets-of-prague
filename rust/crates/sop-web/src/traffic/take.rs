@@ -420,7 +420,7 @@ impl City {
                 in_car: game.driving,
                 air: false,
                 riding: false,
-                duty: false,
+                armed:false, duty: false,
             },
             &mut eyes,
             &mut || random.draw(),

@@ -110,7 +110,7 @@ impl Crime {
     }
     fn cooldown(self) -> f64 {
         match self {
-            Self::HitCop => 1.,
+            Self::HitCop | Self::Wreck => 1.,
             Self::Gunfire => 2.5,
             _ => 0.,
         }
@@ -127,6 +127,7 @@ pub struct Target {
     pub air: bool,
     pub riding: bool,
     pub duty: bool,
+    pub armed:bool,
 }
 impl Target {
     pub fn validate(self) -> Result<(), NetworkError> {
@@ -284,7 +285,7 @@ impl Wanted {
                 1.
             };
         if eyes.sees(point, 110., z, level)? {
-            self.heat = (self.heat + points * 1.5).min(40.);
+            self.heat = (self.heat + points * 1.5).clamp(if kind==Crime::Wreck{STARS[0]}else{0.},40.);
             self.lose = 0.;
             self.known = Some(point);
             return Ok(CrimeResult::Seen);
@@ -353,14 +354,14 @@ impl Wanted {
             self.lose = 0.;
         } else {
             self.lose += dt
-                * if me.riding {
+                * if stars==1{1.}else if me.riding {
                     2.
                 } else if me.duty {
                     3.
                 } else {
                     1.
                 };
-            if self.lose > 8. + 3. * f64::from(stars) {
+            if self.lose > (if stars==1{40.}else{8. + 3. * f64::from(stars)}) {
                 self.heat = if stars >= 2 {
                     STARS[stars as usize - 2]
                 } else {
@@ -376,7 +377,8 @@ impl Wanted {
             if p.left > 0. {
                 continue;
             }
-            self.heat = (self.heat + p.heat).min(40.);
+            self.heat = (self.heat + p.heat).clamp(STARS[0],40.);
+            self.lose=0.;
             if !self.seen {
                 let dx = me.point[0] - p.point[0];
                 let dy = me.point[1] - p.point[1];
@@ -671,7 +673,7 @@ mod tests {
             in_car: false,
             air: false,
             riding: false,
-            duty: false,
+            armed:false,duty: false,
         }
     }
     #[test]
@@ -723,7 +725,14 @@ mod tests {
             })
             .unwrap();
         }
-        assert_eq!(p.heat(), 0.3);
+        assert_eq!(p.heat(), STARS[0]);
+        for _ in 0..2398 {
+            assert!(!p.update(1. / 60., Target { riding: true, ..me() }, &mut eyes, &mut || panic!()).unwrap().star_lost);
+        }
+        for _ in 0..3 {
+            p.update(1. / 60., me(), &mut eyes, &mut || panic!()).unwrap();
+        }
+        assert_eq!(p.heat(), 0.);
         assert!(p.reports().is_empty());
         eyes.seen = true;
         let fast = Target {
@@ -751,7 +760,7 @@ mod tests {
         );
         eyes.seen = false;
         let mut lost = false;
-        for _ in 0..662 {
+        for _ in 0..2402 {
             lost |= p
                 .update(1. / 60., me(), &mut eyes, &mut || panic!())
                 .unwrap()

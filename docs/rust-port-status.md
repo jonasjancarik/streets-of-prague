@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1012 Reconcile police dispatch, searches and armed pursuit (17 Dec 2026)
+
+Pinned e0af0444 police and main changes now reach wanted reports and cooldowns, first-star escape time, returning patrols, lead and side clearance for runners, braking at open doors, foot search progress and outrun, nearest arrest officer and weapon-dependent fire, accuracy and damage. Rapier retains physical movement. Added timing and accuracy regressions and changed shot continuation coverage to a moving driver. Strict native and Wasm checks and six-crate test compilation passed. Earlier police journeys require revalidation. Initial R995 findings remain separate.
+
 ## R1011 Refresh commercial vehicles and render rear bus signs and tram fleet numbers (17 Dec 2026)
 
 Source e0af0444 regenerated ambulance, fire, heavy road, bus and tram geometry. Preserved triangle order and wheel tags. All four bus caption roles decode and upload with actual fitted minibus placement, rear on close full buses only. Verified all compressed captions and both catalogue bindings. All five tram types use their actual fleet series and vertex colours, including the rear KT8. New local cache-e0af0444 banks include bus-service-v1.bin (602), bus-pid-v1.bin (699) and tram-services-v2.bin (37 lines, 184 textures). Repoint only future candidates. Original banks, player and receipts remain separate. The old alternate tram payload 59298921 has no matching updated feed here. Use the current complete 7a03cd48 lines catalogue. Recheck service admission, labels, texture filtering, glass, door and wheel motion and budget on device.

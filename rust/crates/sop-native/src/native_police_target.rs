@@ -38,7 +38,7 @@ pub fn target_body(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty,
+        duty,armed:false,
     };
     result.validate()?;
     Ok(result)
