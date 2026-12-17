@@ -16,6 +16,7 @@ pub struct Panel {
     page: Page,
     beacon: bool,
     bus_doors: bool,
+    pistol: bool,
     context: Option<Context>,
     lines: [String; ROWS],
 }
@@ -27,6 +28,7 @@ impl Default for Panel {
             page: Page::Controls,
             beacon: false,
             bus_doors: false,
+            pistol: false,
             context: None,
             lines: std::array::from_fn(|_| String::with_capacity(96)),
         }
@@ -221,7 +223,12 @@ impl Panel {
         } else {
             t("P PAUSE    R RESET", "P PAUZA    R OBNOVIT")
         });
-        if context.radio {
+        if self.pistol && context.mode==Mode::Foot {
+            self.lines[11].push_str(t(
+                "HOLD F OR CLICK TO SHOOT    BULLETS NEVER HIT PEOPLE",
+                "DR\u{17d}ET F NEBO KLIKNOUT PRO ST\u{158}ELBU    KULKY NEZAS\u{c1}HNOU LIDI",
+            ));
+        } else if context.radio {
             self.lines[11].push_str(t(
                 "R NEXT   SHIFT R PREVIOUS   CLICK STATION NAME TO CHOOSE",
                 "R DALŠÍ   SHIFT R PŘEDCHOZÍ   VÝBĚR KLIKNUTÍM NA NÁZEV STANICE",
@@ -434,6 +441,7 @@ impl crate::App {
             let doors = self.options.stop_waiting && self.game.driving
                 && self.player_vehicle.city_id().is_some()
                 && sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car);
+            self.controls_help.pistol=self.pistol.armed;
             self.controls_help.open(self.game.paused, context, beacon, doors);
             self.game.paused = true;
         } else {
@@ -448,6 +456,27 @@ impl crate::App {
 #[cfg(test)]
 mod service_tests {
     use super::*;
+    #[test]
+    fn optional_shooting_help_tracks_mode_and_page_return(){
+        for lang in [Lang::Cs,Lang::En]{
+            let mut panel=Panel::default();
+            let mut context=Context{lang,mode:Mode::Foot,jobs:true,streaming:true,photo:true,radio:false};
+            for armed in [false,true,false] {
+                panel.pistol=armed;
+                panel.open(false,context,false,false);
+                panel.toggle_services();
+                panel.show_controls();
+                assert_eq!(panel.rows()[11].contains(" F "),armed);
+                assert_eq!(panel.pad_lines()[11].contains(" RB "),armed);
+            }
+            panel.pistol=true;
+            context.mode=Mode::Car;
+            context.radio=true;
+            panel.open(false,context,false,false);
+            assert!(panel.pad_lines()[11].starts_with("L3 "));
+            assert!(panel.rows()[11].starts_with("R "));
+        }
+    }
     #[test]
     fn driver_door_hints_survive_help_pages_without_leaking_to_the_next_vehicle() {
         let mut panel = Panel::default();

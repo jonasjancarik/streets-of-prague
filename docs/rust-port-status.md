@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R934 Show optional shooting controls in localized keyboard and gamepad help (17 Dec 2026)
+
+The on-foot F1 page reflects the actual developer switch, including the Source no-person-hit explanation, hold input and mouse or RB binding. Restoring controls from Services retains the selection. Vehicle help preserves its station command. Strict native passed, including type checking the bilingual page-return regression. Compact layouts and controller devices pending.
+
 ## R933 Advance shot pictures on the unscaled completed frame (17 Dec 2026)
 
 Source guns.ts publishes the last streak before retiring it. Retain the final picture in the same 24 slots and compact before the next fire or update. The native host now advances effects once per completed frame, including Metro and after a retained ride, independently of accelerated world substeps. Both bounded lifecycle CPU tests passed, including expiry and slot reuse. Strict native and wasm passed and native/core tests typechecked. Recheck visible flashes, fast travel and pauses.

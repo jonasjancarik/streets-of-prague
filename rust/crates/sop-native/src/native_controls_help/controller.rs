@@ -68,6 +68,10 @@ impl Panel {
                 lines[4] = t("X EXIT", "X VYSTOUPIT");
                 match c.mode {
                     Mode::Foot => {
+                        if self.pistol {
+                            lines[11] = t("HOLD RB TO SHOOT AHEAD    BULLETS NEVER HIT PEOPLE",
+                                "DR\u{17d}ET RB PRO ST\u{158}ELBU VP\u{158}ED    KULKY NEZAS\u{c1}HNOU LIDI");
+                        }
                         lines[2] = t("LS WALK    LB RUN", "LS CHŮZE    LB BĚH");
                         lines[3] = t("A JUMP / OPEN PARACHUTE", "A SKOK / OTEVŘÍT PADÁK");
                         lines[4] = t("X INTERACT / BOARD", "X AKCE / NASTOUPIT");
