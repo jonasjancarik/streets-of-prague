@@ -31,6 +31,7 @@ mod native_audio_settings;
 mod native_controls_help;
 mod native_statistics;
 mod native_pistol;
+mod native_developer;
 mod native_web_services;
 mod native_visibility;
 mod native_loading;
@@ -463,6 +464,9 @@ struct Options {
     /// Enable the Source developer pistol for this session.
     #[arg(long, hide=true, requires_all=["police","fire_brigade"])]
     developer_pistol: bool,
+    /// Opt in to Source development commands. No changes to ordinary sessions.
+    #[arg(long, hide=true)]
+    developer_controls: bool,
     /// Source ?guide=off hides the steering forecast without changing input.
     #[arg(long, default_value = "on", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
     guide: bool,
@@ -3049,7 +3053,7 @@ impl App {
         self.city_waiting_graph = false;
         self.traffic_audio = native_traffic_audio::State::new();
         self.contact_audio = native_contact_audio::State::default();
-        self.recovery = Default::default();
+        self.recovery = recovery::Recovery{unhurt:self.recovery.unhurt,..Default::default()};
         self.wrecked = 0;
         self.statistics.baseline([0;3]);
         self.visibility_loss = 0.;
@@ -4874,7 +4878,7 @@ impl App {
             let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,centre,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
             let mut landing=None;let mut permit=None;
             let mut damage=|stage:HealthStage,host:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,traffic:&mut native_traffic::NativeTraffic,motion:&mut native_motion::NativeMotion,air:Option<(sop_core::helicopter::Key,sop_core::helicopter::Snapshot)>,points:f64,random:&mut dyn FnMut()->f64,effect_sources:&mut native_fire_sources::Sources,effect_fires:&mut native_fires::State| -> Result<HealthResult,NetworkError> {
-                let fatal=points>0.&&self.progress.health.value>0.&&self.progress.health.value<=points&&self.recovery.state.wasted_t<=0.;
+                let fatal=self.recovery.fatal_hit(&self.progress.health,points);
                 let run=self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
                 let transfer=air.map(|(_,a)|{let surface=sop_core::helicopter::surface(&world,a.point,a.z).map_err(|_|NetworkError::Invalid("aircraft recovery chosen support"))?;Ok::<_,NetworkError>(HelicopterTransfer{east:a.point[0],north:a.point[1],level:Some(surface.level),height:a.z})}).transpose()?;
                 if matches!(stage,HealthStage::Prepare){
@@ -4979,7 +4983,7 @@ impl App {
                             let actual=match effect{native_police::Effect::Shot{..}=>police.officers_mut().iter().any(|o|o.id()==person),native_police::Effect::CarShot{..}=>police.full_source()&&police.vehicle(person).is_some_and(|v|v.police_body_key().is_some()),_=>false};
                             if !actual{return Err(NetworkError::Invalid("police shot full-ID owner"));}
                             let points=if self.player_air.active()||host.game().driving&&host.game().car.two_wheel().is_none(){3.}else{10.};
-                            let fatal=shot.hit&&self.progress.health.value>0.&&self.progress.health.value<=points&&transitions.recovery.state.wasted_t<=0.;
+                            let fatal=shot.hit&&transitions.recovery.fatal_hit(&self.progress.health,points);
                             let run=transitions.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
                             let mut landing=None;police.shot_readiness(None);
                             if fatal {
@@ -9073,6 +9077,7 @@ impl App {
         }
         if state == ElementState::Pressed && !repeat {
             let key=action_key;
+            if self.options.developer_controls && !from_pad && self.developer_key(key) {return;}
             if self.options.developer_pistol && key==KeyCode::F9 && !self.game.paused {
                 self.toggle_developer_pistol();
                 return;

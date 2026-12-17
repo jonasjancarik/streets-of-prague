@@ -13,6 +13,8 @@ use sop_world::MapIndex;
 
 #[derive(Default)]
 pub struct Recovery {
+    /// Source testkit.unhurt. Session-only and never part of save data.
+    pub unhurt: bool,
     pub state: RecoveryState,
     pub pending: Option<HospitalTarget>,
     pub wasted: u64,
@@ -91,6 +93,12 @@ impl<F> RecoveryEffects for LiveEffects<'_,F> where F:FnMut(Action,RecoveryState
  fn teleport(&mut self,_:HospitalTarget,_:RecoveryState)->Result<TeleportOutcome,Self::Error>{Err(Self::Error::Invalid("injury callback cannot initiate recovery teleport"))}
 }
 impl Recovery {
+    /// A fatal return reserves real seat and landing owners before effects.
+    /// Use the same admission as apply_hit so immunity cannot reserve a return.
+    pub(crate) fn fatal_hit(&self,health:&sop_core::health::Health,points:f64)->bool{
+        sop_core::health::damage_allowed(self.unhurt,self.state.wasted_t)
+            && points>0. && health.value>0. && health.value<=points
+    }
     fn effects<'a>(&'a mut self, game: &'a mut Game, random: &'a mut SessionRandom) -> Effects<'a> {
         Effects {
             game,
@@ -217,7 +225,7 @@ impl Recovery {
         let outcome = state.hurt(
             &mut progress.health,
             points,
-            false,
+            self.unhurt,
             context,
             Capabilities::default(),
             &mut Effects {
@@ -253,7 +261,7 @@ impl Recovery {
         let result = state.hurt(
             health,
             points,
-            false,
+            self.unhurt,
             context,
             capabilities,
             &mut LiveEffects {
@@ -270,13 +278,30 @@ impl Recovery {
         })
     }
     pub fn status(&self, random: &SessionRandom) -> serde_json::Value {
-        serde_json::json!({"frozen":self.state.frozen,"wasted_in":self.state.wasted_t,"wasted":self.wasted,"killed_events":self.killed_events,"random_draws":random.draws(),"hospital":self.pending.map(|h|serde_json::json!({"id":h.id,"name":h.name,"target":h.local}))})
+        serde_json::json!({"unhurt":self.unhurt,"frozen":self.state.frozen,"wasted_in":self.state.wasted_t,"wasted":self.wasted,"killed_events":self.killed_events,"random_draws":random.draws(),"hospital":self.pending.map(|h|serde_json::json!({"id":h.id,"name":h.name,"target":h.local}))})
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn developer_health_guard_skips_fatal_return_and_effect_draws(){
+        let mut r=Recovery::default();
+        let mut hp=sop_core::health::Health::new();
+        assert!(r.fatal_hit(&hp,100.));
+        r.unhurt=true;
+        assert!(!r.fatal_hit(&hp,100.));
+        let ctx=Context{mission:false,funicular:false,ferry:false,bus:false,boat:false,
+            helicopter:None,car:true,inspector:false,police:false,arrest:false};
+        r.hurt_live(&mut hp,100.,ctx,Capabilities::default(),
+            &mut ||panic!("immune hit drew randomness"),
+            &mut |_,_,_|panic!("immune hit emitted recovery effects")).unwrap();
+        assert_eq!((hp.value,r.wasted),(100.,0));
+        r.unhurt=false;
+        r.state.wasted_t=0.1;
+        assert!(!r.fatal_hit(&hp,100.));
+    }
     #[test]
     fn actual_source_session_stream_and_host_health_effects_match() {
         let data: serde_json::Value =

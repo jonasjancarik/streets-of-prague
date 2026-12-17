@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R932 Honor Source developer health decisions before fatal recovery (17 Dec 2026)
+
+Hidden --developer-controls enables F6 to restore health without clearing flash or quiet timers, F7 to toggle Source testkit.unhurt and F8 to toggle the existing overhead heading mode. The switch is session-only. Fatal aircraft, driver and police-shot admissions use the same health gate as live injury callbacks, preserving actual impacts, fall, knock, damage and contact authority. Changes are blocked during retained city work and death recovery. Ordinary profiles remain unchanged. Strict native and wasm passed and the native/world test targets typechecked. Verify physical outcomes, opt-in counts and recovery transitions in stabilization.
+
 ## R931 Integrate the optional Source developer pistol with live city owners (17 Dec 2026)
 
 Explicit --developer-pistol with police and fire enables F9, F on foot, primary mouse camera-plane aim and the foot-only touch button. Only developer launches read the profile switch. Source assist and ray order cover the authenticated loose array, agents, responders, current tram circles, walls, roofs and actual aircraft. People cannot be hit. The production city step drives tracers, sound, scare, crime, opt-in counts, damage, protected lamps, blame and fire checks before crowd advancement. The native hidden flag and F9 replace the browser developer checkbox. Strict native and wasm passed, including type checks for affected test targets and one CPU tie/lamp invariant. Recheck actual mouse capture, support holds, moving targets, activation and save/load during stabilization.

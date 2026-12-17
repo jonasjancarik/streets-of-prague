@@ -40,6 +40,7 @@ pub(super) fn apply(
     (context, caps): (Context, Capabilities),
 ) -> Result<()> {
     ensure!(points.is_finite() && points >= 0., "invalid native injury");
+    if app.recovery.unhurt { return Ok(()); }
     let mut state = app.recovery.state;
     let result = state.hurt_owner(
         &mut Effects(app),
@@ -55,7 +56,7 @@ pub(super) fn apply(
 
 impl crate::App {
     pub(super) fn hurt_on_foot(&mut self, points: f64) -> Result<()> {
-        if points <= 0. {
+        if self.recovery.unhurt || points <= 0. {
             return Ok(());
         }
         let admission = preflight(self)?;
