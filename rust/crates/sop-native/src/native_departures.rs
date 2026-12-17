@@ -326,14 +326,15 @@ impl State {
 
     /// Keep all six Source live slots. An ambient run has no timetable trip
     /// identity, so a matching route number alone must never hide a call.
-    pub fn fill_board<'a>(&self, sign: usize, live: impl Into<LiveRows<'a>>, cs: bool, rows: &mut [String; 12]) {
-        self.fill_page(sign,live.into(),cs,rows,false);
+    pub fn fill_board<'a>(&self, sign: usize, live: impl Into<LiveRows<'a>>, cs: bool, rows: &mut [String; 12]) -> [u8;9] {
+        self.fill_page(sign,live.into(),cs,rows,false)
     }
 
-    pub fn fill_page(&self,sign:usize,live:LiveRows<'_>,cs:bool,rows:&mut [String;12],compact:bool) {
+    pub fn fill_page(&self,sign:usize,live:LiveRows<'_>,cs:bool,rows:&mut [String;12],compact:bool) -> [u8;9] {
+        let mut lengths=[0;9];
         use std::fmt::Write;
         let Some(stop) = self.prepared.as_ref().and_then(|p| p.stops.stops.get(sign)) else {
-            return;
+            return lengths;
         };
         let calls = self.calls(sign).iter().filter(|c| !live.shown(c));
         let start = 3 + live.count.min(6);
@@ -361,7 +362,8 @@ impl State {
         } else {
             ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
         };
-        for (row, call) in rows[start..].iter_mut().zip(calls.skip(page * size)) {
+        for (i,(row, call)) in rows[start..].iter_mut().zip(calls.skip(page * size)).enumerate() {
+            lengths[start-3+i]=call.reference.chars().take(8).count() as u8;
             row.extend(call.reference.chars().take(8));
             row.push(' ');
             if let Some(day) = call.day {
@@ -376,6 +378,7 @@ impl State {
                 " · SCHEDULED"
             });
         }
+        lengths
     }
 
     /// Full UTF-8 data stays in rows/status. The existing native bitmap font's

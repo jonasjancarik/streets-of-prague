@@ -55,7 +55,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{JobTone,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
+pub use hud::{DepartureBadges,JobTone,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -1150,6 +1150,9 @@ impl Renderer {
         if let Some(hud) = &mut self.hud {
             hud.state.stage_job(tone, rows, compact, trailing);
         }
+    }
+    pub fn stage_departures(&mut self, badges: DepartureBadges) {
+        if let Some(hud) = &mut self.hud { hud.state.stage_departures(badges); }
     }
     /// Move only the authored interaction prefix of the next street panel.
     pub fn stage_foot_action(&mut self, street_rows: usize, cells: Option<usize>) {

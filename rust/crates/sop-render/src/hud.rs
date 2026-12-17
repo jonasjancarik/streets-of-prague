@@ -19,6 +19,8 @@ pub use dock::OfferDock;
 pub mod touch;
 #[path="hud_offer.rs"]
 mod offer;
+#[path="hud_departures.rs"] mod departures;
+pub use departures::DepartureBadges;
 pub use offer::JobTone;
 pub use feedback::Feedback;
 use crate::car_environment::frame::titles::Title;
@@ -475,6 +477,12 @@ fn build(
     let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
     for (row, line) in lines.iter().enumerate() {
         let [ox,oy]=plan.dock.map_or([16,12+20*row as u32],|d|d.origin((width,height),row));
+        let badge=marks.departures.row(lines.len()-1-row).filter(|b| expected+6<=MAX_VERTICES
+            && usize::from(b.start)+usize::from(b.count)<=line.as_ref().chars().count());
+        if let Some(b)=badge {
+            quad(ox as f32 + 12.*f32::from(b.start)-3., oy as f32-1., 12.*f32::from(b.count)+4.,20., b.backing());
+            expected+=6;
+        }
         for (col, ch) in line.as_ref().chars().enumerate() {
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
                 [108. / 255., 196. / 255., 1.]
@@ -485,6 +493,7 @@ fn build(
             } else {
                 marks.colour(lines.len()-1-row, col)
             };
+            if let Some(b)=badge {ink=b.ink(col,ink);}
             let mut left = ox as f32 + col as f32 * 6. * scale;
             let mut top = oy as f32 + 4.;
             if let Some((_, n, x, y)) = action.filter(|a| a.0 == row) {

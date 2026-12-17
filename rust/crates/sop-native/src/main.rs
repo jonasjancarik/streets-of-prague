@@ -10706,17 +10706,17 @@ impl App {
                 pointer_layout = gpu.renderer.hud_layout();
             }
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),None,false){
+                    self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,true);}}
         } else if self.boats.active()||boat_near{if let Some(rows)=self.boats.rows(&world,g,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),None,false){
+                    self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,false);}}
         } else if self.ferries.active()||nearby==Some(native_interaction::Offer::Ferry){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),None,false){
+                    self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Ferry,passenger_hud.decision.is_some());
@@ -10724,7 +10724,7 @@ impl App {
                     spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Ferry,false);
                 }}
         } else if self.funicular.active()||nearby==Some(native_interaction::Offer::Funicular){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),None,false){
+                    self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 fare_card=native_fares::Card::published(&gpu.renderer,rows,native_fares::Seat::Funicular,passenger_hud.decision.is_some());
@@ -10743,7 +10743,7 @@ impl App {
             let choices=if !riding || driven.is_some(){None}else{
                 self.bus_service.owner.as_ref().zip(self.city_traffic.as_ref()).and_then(|(o,t)|native_transit_input::Choices::bus(o,t))
             };
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{
+            if let Some(traffic)=&self.city_traffic&&let Some((rows,badges))=self.bus_service.rows(traffic,native_bus_main::Platform{
                 board:timetable,departures:&self.departures,door,wait_scale:self.tram_service.wait_scale,
                 driven_stop:driven.and_then(|_|self.stop_waiting.driven_stop(&g.car)),assist:self.lane_assist.hint(),
             },passenger_hud,self.progress.wallet.balance,driven,mission){
@@ -10755,7 +10755,7 @@ impl App {
                     gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 }else{
                     job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|1),true){
+                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|1),Some(badges)){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 }
@@ -10782,7 +10782,7 @@ impl App {
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             let choices=native_transit_input::Choices::tram(&self.tram_service);
-            if let Some(rows)=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission){
+            if let Some((rows,badges))=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
@@ -10791,7 +10791,7 @@ impl App {
                     gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 }else{
                     job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|2),true){
+                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|2),Some(badges)){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 }

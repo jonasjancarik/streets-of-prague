@@ -327,7 +327,8 @@ impl State {
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
-    ) -> Option<&[String]> {
+    ) -> Option<(&[String],sop_render::DepartureBadges)> {
+        let mut badges=sop_render::DepartureBadges::default();
         use std::fmt::Write;
         let cs = hud.lang == sop_app::persistence::preferences::Lang::Cs;
         let o = self.owner.as_ref()?;
@@ -386,9 +387,9 @@ impl State {
                     for (row, source) in self.rows[CAB_ROWS..].iter_mut().zip(mission) {
                         row.push_str(source);
                     }
-                    return Some(&self.rows);
+                    return Some((&self.rows,badges));
                 }
-                return Some(&self.rows[..12]);
+                return Some((&self.rows[..12],badges));
             }
             self.rows[1].push_str(if cs {
                 "W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT"
@@ -447,6 +448,7 @@ impl State {
                     o.service.lines()[r.route].reference,
                 );
                 let line = &o.service.lines()[r.route];
+                badges.tram(i,&line.reference,line.colour.as_deref(),r.mine);
                 let halt = &line.halts[r.halt];
                 let row = &mut self.rows[3 + i];
                 if r.lettered && let Some(p) = &halt.platform {
@@ -463,10 +465,10 @@ impl State {
             if let Some(board)=board {
                 let mine=o.board.rows().iter().take(6).position(|r|r.mine);
                 let n=board.apply(&mut self.rows[..12],cs,mine);
-                return Some(&self.rows[..n]);
+                return Some((&self.rows[..n],badges));
             }
         }
-        Some(&self.rows[..12])
+        Some((&self.rows[..12],badges))
     }
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());

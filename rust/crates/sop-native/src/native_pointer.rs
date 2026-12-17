@@ -75,9 +75,10 @@ impl JobCard {
     // and destination witness is still relative to its published first row.
     pub fn alongside(
         renderer:&mut sop_render::Renderer, heading:&str, rows:&[String], [width,height]:[u32;2],
-        mission:Option<&mut native_mission_runtime::NativeMissionRuntime>, door:Option<usize>, transit:bool,
+        mission:Option<&mut native_mission_runtime::NativeMissionRuntime>, door:Option<usize>, board:Option<sop_render::DepartureBadges>,
     )->Result<Option<Self>>{
         let stage_door=|renderer:&mut sop_render::Renderer|{
+            if let Some(badges)=board && rows.len()==12 {renderer.stage_departures(badges);}
             if let Some(i)=door && let Some(line)=rows.get(i){
                 renderer.stage_row_action(rows.len()-1-i,line);
             }
@@ -97,7 +98,7 @@ impl JobCard {
             }
         }
         stage_door(renderer);
-        if transit{renderer.transit_hud(heading,rows,width,height);}
+        if board.is_some(){renderer.transit_hud(heading,rows,width,height);}
         else{renderer.gameplay_hud(heading,rows,width,height);}
         Ok(None)
     }

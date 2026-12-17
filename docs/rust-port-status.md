@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R993 Restore route badges and platform contrast on departure boards (17 Dec 2026)
+
+Native live bus and tram rows and scheduled bus pages carry Source route colours and other-platform shading through the renderer, including alongside missions. Folded summaries stay plain. Cell positions and spoken text are unchanged. Added a renderer regression for colour invalidation and expiry. Strict native and Wasm checks and native, render, physics and world test compilation passed. Device contrast and the scheduled feed journey remain open.
+
 ## R992 Localize streaming controls and restore taxi destination cues (17 Dec 2026)
 
 Czech streaming memory, automatic selection and hardware limit notes now use the shared settings translator. Restore Source sharpness wording, the taxi destination question, destination prefix and jam notice. Preserve separate choice and dispatch slots for spoken cues. Strict native and Wasm checks and app/native test compilation passed. Verify panel width, menu switching, clipping and speech live.

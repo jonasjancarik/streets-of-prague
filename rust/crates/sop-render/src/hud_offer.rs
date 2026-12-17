@@ -114,6 +114,7 @@ pub enum JobTone {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Marks {
+    pub(super) departures: super::DepartureBadges,
     pub(super) offer_rows: u8,
     pub(super) street_rows: u8,
     late: u32,
@@ -149,7 +150,7 @@ impl Marks {
         marks
     }
 
-    pub(super) fn colour(self, below: usize, column: usize) -> [f32; 3] {
+    pub(super) fn colour(&self, below: usize, column: usize) -> [f32; 3] {
         let bit = 1u32 << below;
         if self.good & bit != 0 {
             [127. / 255., 217. / 255., 138. / 255.]

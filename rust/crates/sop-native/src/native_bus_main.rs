@@ -207,7 +207,8 @@ impl State {
         balance: f64,
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
         mission:Option<&[String;crate::native_mission_hud::ROWS]>,
-    ) -> Option<&[String]> {
+    ) -> Option<(&[String],sop_render::DepartureBadges)> {
+        let mut badges=sop_render::DepartureBadges::default();
         let owner = self.owner.as_ref()?;
         crate::native_bus_hud::rows(owner,traffic,(hud.lang,hud.touch),balance,driven,&self.pid,&mut self.rows)?;
         if let Some((_,_,open))=driven {
@@ -223,18 +224,21 @@ impl State {
                 crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, None);
             }
             if let Some(sign) = owner.board.selected {
+                for (i,d) in owner.board.due.iter().take(6).enumerate(){
+                    badges.bus(i,&owner.assets.service.lines[d.route].reference,d.mine);
+                }
                 if let Some(board)=platform.board {
                     let live=owner.shown();
-                    platform.departures.fill_page(sign,live,cs,&mut self.rows,!board.expanded);
+                    badges.scheduled(platform.departures.fill_page(sign,live,cs,&mut self.rows,!board.expanded));
                     let mine=owner.board.due.iter().take(6).position(|r|r.mine)
                         .or_else(|| {
                             let next=live.count.min(6);
                             (!self.rows[3+next].is_empty()).then_some(next)
                         });
                     let n=board.apply(&mut self.rows,cs,mine);
-                    return Some(&self.rows[..n]);
+                    return Some((&self.rows[..n],badges));
                 }
-                platform.departures.fill_board(sign, owner.shown(), cs, &mut self.rows);
+                badges.scheduled(platform.departures.fill_board(sign, owner.shown(), cs, &mut self.rows));
             }
         }
         if driven.is_none() && self.active() {
@@ -251,7 +255,7 @@ impl State {
                 row.push_str(source);
             }
         }
-        Some(&self.rows)
+        Some((&self.rows,badges))
     }
 }
 impl Drop for State {
