@@ -42,6 +42,7 @@ const RIDDEN_CAPACITY:usize=MAX_INSTANCES;
 const PACKED_CAPACITY:usize=MAX_INSTANCES+2;
 #[derive(Clone, Copy)]
 pub struct CycleInstance {
+    pub registration:u32,
     pub shared: Option<SharedBike>,
     pub stand: Option<f32>,
     pub id: CityActorId,
@@ -79,7 +80,7 @@ mod tests {
         let frame = glam::DMat4::from_translation(glam::dvec3(3., 4., -7.))
             * glam::DMat4::from_rotation_y(0.7);
         CycleInstance {
-            shared:None,stand:None,
+            registration:123456,shared:None,stand:None,
             id,
             key,
             frame: frame.as_mat4().to_cols_array_2d(),
@@ -183,6 +184,24 @@ mod tests {
         drop(candidate);drop((candidate_cpu,candidate_gpu));assert_eq!(cache.counts().cpu_bytes,RIDDEN_CPU_CAPACITY_BYTES);assert_eq!(cache.counts().external_gpu_bytes,gpu+upload+queue);
         drop((current_cpu,current_gpu,ack));assert_eq!((cache.counts().cpu_bytes,cache.counts().external_gpu_bytes),(0,0));
         eprintln!("complete admitted cycle subset:42/1024 physical bodies, GPU={} Queue={} current+candidate+upload+Queue={} CPUquote={} frameCPU={}",gpu,queue,2*gpu+upload+queue,RIDDEN_CPU_CAPACITY_BYTES,before);
+    }
+    #[test]
+    fn motorbike_registration_follows_identity_across_detail_changes() {
+        let parts = PreparedParts::prepare().unwrap();
+        let mut frame=Frame::new(&parts);
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),MAX_INSTANCES).unwrap();
+        let lease=ids.allocate().unwrap();
+        let mut bike=instance(lease.id(),Key{kind:Kind::Moto,courier:None,detail:Detail::Fitted});
+        frame.prepare(&[bike]).unwrap();
+        bike.key.detail=Detail::Overhead;
+        bike.registration=654321;
+        frame.prepare(&[bike]).unwrap();
+        bike.key.detail=Detail::Fitted;
+        frame.prepare(&[bike]).unwrap();
+        assert_eq!(frame.packed[0].model[0][3],123456.);
+        frame.prepare(&[]).unwrap();
+        frame.prepare(&[bike]).unwrap();
+        assert_eq!(frame.packed[0].model[0][3],654321.);
     }
     #[test]
     fn full_capacity_reordered_frames_do_not_allocate_and_invalid_packets_preserve_draw_data() {
@@ -298,6 +317,8 @@ struct Frame {
     wheel_capacity:usize,
     crank_colours: [[f32; 4]; 4],
     ids: Vec<u64>,
+    plates:Vec<(u64,u32)>,
+    next_plates:Vec<(u64,u32)>,
     tagged: Vec<Tagged>,
     packed: Vec<Packed>,
     cranks: Vec<Packed>,
@@ -332,6 +353,7 @@ impl Frame {
                 [c[0], c[1], c[2], 1.]
             }),
             ids: Vec::with_capacity(MAX_INSTANCES),
+            plates:Vec::with_capacity(MAX_INSTANCES),next_plates:Vec::with_capacity(MAX_INSTANCES),
             tagged: Vec::with_capacity(packed_capacity),
             packed: Vec::with_capacity(packed_capacity),
             cranks: Vec::with_capacity(MAX_INSTANCES * 6),
@@ -392,6 +414,17 @@ impl Frame {
             self.ids.windows(2).all(|p| p[0] != p[1]),
             "duplicate cycle identity"
         );
+        self.next_plates.clear();
+        for i in instances.iter().filter(|i|i.key.kind==Kind::Moto){
+            let id=i.id.encoded();
+            let old=self.plates.binary_search_by_key(&id,|x|x.0).ok().map(|k|self.plates[k].1);
+            if let Some(plate)=old.or((i.key.detail==Detail::Fitted).then_some(i.registration)){
+                ensure!((100000..=999999).contains(&plate),"invalid cycle registration");
+                self.next_plates.push((id,plate));
+            }
+        }
+        self.next_plates.sort_unstable_by_key(|x|x.0);
+        std::mem::swap(&mut self.plates,&mut self.next_plates);
         self.tagged.clear();
         self.cranks.clear();
         let mut status = Status {
@@ -403,10 +436,16 @@ impl Frame {
             let shared=i.shared.filter(|_|i.key.detail==Detail::Fitted)
                 .map(|s|BODY_KEYS*4+usize::from(s==SharedBike::Pedalek)*4);
             let scale = (f64::from(i.figure_size) / SOURCE_SCALE).min(1.);
-            let model = (glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
+            let mut model = (glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
                 * glam::DMat4::from_scale(glam::DVec3::splat(scale)))
             .as_mat4()
             .to_cols_array_2d();
+            // The first affine column has a spare w. Restore zero before
+            // transforming vertices, including in the shared shadow shader.
+            if i.key.kind==Kind::Moto && i.key.detail==Detail::Fitted {
+                let k=self.plates.binary_search_by_key(&i.id.encoded(),|x|x.0).unwrap();
+                model[0][3]=self.plates[k].1 as f32;
+            }
             let paint=[i.paint[0],i.paint[1],i.paint[2],i.lamps as f32];
             if let Some(w)=i.wheels{
                 let base=shared.map_or(BODY_KEYS+key*3,|start|start+1);
@@ -475,12 +514,13 @@ impl Frame {
     fn cpu_bytes(&self) -> usize {
         size_of::<Self>()
             + self.ids.capacity() * 8
+            + (self.plates.capacity()+self.next_plates.capacity()) * size_of::<(u64,u32)>()
             + self.tagged.capacity() * size_of::<Tagged>()
             + (self.packed.capacity() + self.cranks.capacity()) * 80
     }
 }
 /// Same current Native vehicle profile as near four-wheel cars, specialized to
-/// genuine unhinged/unplated cycle attributes. No dummy plate/environment texture.
+/// cycle hinge data. Source profiles borrow the existing registration atlas.
 pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     let mut code = match profile {
         None => include_str!("../../../shaders/hatch.wgsl").to_owned(),
@@ -518,9 +558,12 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     let vertex = format!(
         r#"fn cycle_normal(m:mat4x4<f32>,n:vec3<f32>)->vec3<f32>{{let a=m[0].xyz;let b=m[1].xyz;let c=m[2].xyz;let bc=cross(b,c);return (bc*n.x+cross(c,a)*n.y+cross(a,b)*n.z)/dot(a,bc);}}
 @vertex fn vs_cycle(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) painted:f32,@location(4) m0:vec4<f32>,@location(5) m1:vec4<f32>,@location(6) m2:vec4<f32>,@location(7) m3:vec4<f32>,@location(8) paint:vec4<f32>)->Output{{
- let model=mat4x4<f32>(m0,m1,m2,m3);var out:Output;let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);out.color=color*mix(vec3(1.),paint.rgb,own-2.*lamp);out.lit=0.;
+ let model=mat4x4<f32>(vec4(m0.xyz,0.),m1,m2,m3);var out:Output;let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);out.color=color*mix(vec3(1.),paint.rgb,own-2.*lamp);out.lit=0.;
  if(lamp>.5){{let flags=u32(paint.w);let tail=f32((flags/32u)%4u);out.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){{out.lit=-1.;out.color=vec3(.05,.05,.055);}}}}
- let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;out.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);if painted>=16.{{out.coat=.08;}}out.plate=vec2(-1.);
+ let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;out.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);if painted>=16. && painted<32.{{out.coat=.08;}}out.plate=vec2(-1.);
+ if painted>=32. && m0.w>0.{{let glyph=u32(painted)/16u-2u;let slot=f32(glyph/4u);
+ let digit=select(f32(u32(floor(m0.w/pow(10.,min(5.,6.-slot))))%10u),10.,slot==1.);
+ out.plate=vec2((digit+.02+.96*f32(glyph%2u))/16.,.02+.96*f32((glyph/2u)%2u));}}
  if (u32(paint.w)&128u)!=0u{{let baked=color*mix(vec3(1.),paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;out.color=vec3(g,g,g*1.05);out.lit=-2.;out.coat=mix(.08,1.,smoothstep(.035,.17,g));}}
  let world=model*vec4(position,1.);out.world=world.xyz;out.normal=cycle_normal(model,normal);out.clip=camera.view_projection*world;{depth}return out;
 }}
@@ -529,14 +572,17 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     code.replace_range(begin..end, &vertex);
     let begin = code.find("@fragment fn fs_opaque").unwrap();
     let end = code.find("@fragment fn fs_glazing").unwrap();
-    let value = format!("vec4({lighting}(in,front,vec3(1.),in.coat),1.)");
+    let value = format!("vec4({lighting}(in,front,plate_color,in.coat),1.)");
+    let samples=if profile.is_some(){
+        "let uv=vec2(in.plate.x,1.-in.plate.y);let dx=dpdx(uv);let dy=dpdy(uv);if(in.plate.x>=0.){plate_color=textureSampleGrad(registration,registration_sampler,uv,dx,dy).rgb;}"
+    }else{""};
     let value = if profile == Some(SourceProfile::BaseLightingAtmosphereNoPost) {
         format!("source_apply_fog({value},in.view_depth)")
     } else {
         value
     };
-    code.replace_range(begin..end,&format!("@fragment fn fs_opaque(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{return {value};}}\n"));
-    if profile.is_some(){code=crate::car_environment::hatch_family(&code,"paint.w")?;}
+    code.replace_range(begin..end,&format!("@fragment fn fs_opaque(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var plate_color=vec3(1.);{samples}return {value};}}\n"));
+    if profile.is_some(){code.insert_str(0,"@group(1) @binding(0) var registration:texture_2d<f32>;\n@group(1) @binding(1) var registration_sampler:sampler;\n");code=crate::car_environment::hatch_family(&code,"paint.w")?;}
     Ok(code)
 }
 struct Mesh {
@@ -563,13 +609,14 @@ pub struct ReadyCityCycles {
     cranks: wgpu::Buffer,
     legacy: [crate::sun_shadows::Pipeline; 2],
     pipelines: Option<[crate::sun_shadows::Pipeline; 2]>,
+    plates:Option<(wgpu::Texture,wgpu::BindGroup)>,
     empty: wgpu::BindGroup,
     _empty_layout: wgpu::BindGroupLayout,
     frame: Frame,
 }
 /// Exact retained typed vector/handle ceiling for the existing ridden bank.
 /// Source Arcs are charged once by the prepared-asset owner.
-pub const RIDDEN_CPU_CAPACITY_BYTES:usize=size_of::<ReadyCityCycles>()+MAX_INSTANCES*8+(MAX_INSTANCES+2*RIDDEN_CAPACITY)*(size_of::<Tagged>()+size_of::<Packed>())+MAX_INSTANCES*6*size_of::<Packed>();
+pub const RIDDEN_CPU_CAPACITY_BYTES:usize=size_of::<ReadyCityCycles>()+MAX_INSTANCES*(8+2*size_of::<(u64,u32)>())+(MAX_INSTANCES+2*RIDDEN_CAPACITY)*(size_of::<Tagged>()+size_of::<Packed>())+MAX_INSTANCES*6*size_of::<Packed>();
 pub fn ridden_gpu_bytes(_source:&PreparedCycles,parts:&PreparedParts)->usize{
     BANK.len()+parts.crank_vertices().len()*40+parts.crank_indices().len()*4+(MAX_INSTANCES*7+2*RIDDEN_CAPACITY)*POSE_BYTES
 }
@@ -597,6 +644,7 @@ impl ReadyCityCycles {
             Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
             "cycle renderer/generation mismatch"
         );
+        if let Some((texture,_))=&self.plates{ensure!(r.hatch.as_ref().is_some_and(|h|h.registration_resources().0==texture),"cycle registration atlas replaced");}
         if let Some(owner)=&self.environment{ensure!(Arc::ptr_eq(owner,&r.car_environment()?.token),"cycle car environment owner replaced");}
         match (&self.scene, &r.source_scene) {
             (Some(a), Some(b)) => {
@@ -629,7 +677,7 @@ impl ReadyCityCycles {
             &self.legacy
         };
         if source {
-            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(1, &self.plates.as_ref().expect("checked cycle atlas").1, &[]);
             p.set_bind_group(2, environment.expect("checked cycle environment"), &[]);
         }
         p.set_pipeline(&pipelines[0]);
@@ -648,7 +696,7 @@ impl ReadyCityCycles {
             if (BODY_KEYS..BODY_KEYS*4).contains(&key)&&!(key-BODY_KEYS).is_multiple_of(3)||key>=BODY_KEYS*4&&key%4>=2{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(span.end-span.start) * u64::from(range.end - range.start) / 3;
         }
-        if source{p.set_bind_group(2,&self.empty,&[]);}
+        if source{p.set_bind_group(1,&self.empty,&[]);p.set_bind_group(2,&self.empty,&[]);}
         self.draw_cranks(p, stats, &pipelines[1]);
         stats.city_cycle_instances += self.frame.status.frames as u64;
     }
@@ -699,7 +747,7 @@ impl ReadyCityCycles {
             &self.legacy
         };
         if source {
-            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(1, &self.plates.as_ref().expect("checked cycle atlas").1, &[]);
             p.set_bind_group(2, environment.expect("checked cycle environment"), &[]);
         }
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[0]));
@@ -718,7 +766,7 @@ impl ReadyCityCycles {
             if (BODY_KEYS..BODY_KEYS*4).contains(&key)&&!(key-BODY_KEYS).is_multiple_of(3)||key>=BODY_KEYS*4&&key%4>=2{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(span.end-span.start) * u64::from(range.end - range.start) / 3;
         }
-        if source{p.set_bind_group(2,&self.empty,&[]);}
+        if source{p.set_bind_group(1,&self.empty,&[]);p.set_bind_group(2,&self.empty,&[]);}
         if self.frame.status.crank_parts > 0 {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[1]));
             p.set_vertex_buffer(0, self.crank.vertices.slice(..));
@@ -938,6 +986,20 @@ impl Renderer {
             layout: &empty_layout,
             entries: &[],
         });
+        let atlas_layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{
+            label:Some("motorbike registration layout"),entries:&crate::city_cars::near::police::registration_layout_entries(),
+        });
+        let plates=if scene.is_some(){
+            let (texture,sampler,_)=self.hatch.as_ref().context("missing cycle registration owner")?.registration_resources();
+            let view=texture.create_view(&Default::default());
+            let group=self.device.create_bind_group(&wgpu::BindGroupDescriptor{
+                label:Some("motorbike registration atlas"),layout:&atlas_layout,entries:&[
+                    wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},
+                    wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(sampler)},
+                ],
+            });
+            Some((texture.clone(),group))
+        }else{None};
         // Body and crank are independent. Keep both legacy and Source banks
         // complete and retain the original body-first draw order.
         use crate::antialiasing::street_variants;
@@ -953,7 +1015,7 @@ impl Renderer {
             let samples = scene.as_ref().unwrap().samples;
             let (bank, worker) = street_variants::prepare(self, |slot| {
                 if slot == 0 {
-                    pipeline(self, &code, &empty_layout, shared, environment.map(|e| &e.layout), samples, false)
+                    pipeline(self, &code, &atlas_layout, shared, environment.map(|e| &e.layout), samples, false)
                 } else {
                     pipeline(self, &crank, &empty_layout, shared, None, samples, true)
                 }
@@ -994,6 +1056,7 @@ impl Renderer {
             legacy,
             pipelines,
             empty,
+            plates,
             _empty_layout: empty_layout,
             frame: Frame::new_ridden(parts,ridden.is_some()),
         };

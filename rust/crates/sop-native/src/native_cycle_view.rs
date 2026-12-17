@@ -873,6 +873,7 @@ impl CycleView {
                 None
             };
             self.frames.push(CycleInstance {
+                registration:sop_render::hatch::registration_number([p.x,p.y]),
                 shared:p.share_system.and_then(|id|self.shared_systems.iter().position(|v|*v==Some(id)))
                     .map(|i|if i==0{sop_render::city_cycles::SharedBike::Slapeto}else{sop_render::city_cycles::SharedBike::Pedalek}),
                 stand:p.stand.filter(|_|selected.close && p.rider.is_none()),
@@ -1323,7 +1324,7 @@ pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
 
 // Target-sized nominal Source room used by the actual cold Graph invoice.
 #[cfg(target_arch="wasm32")]
-const _: ()=assert!(CycleView::population_bytes(2480)==2_973_296);
+const _: ()=assert!(CycleView::population_bytes(2480)==2_981_488);
 
 #[cfg(test)]
 mod cache_picture_tests{

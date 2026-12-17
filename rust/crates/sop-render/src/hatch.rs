@@ -57,6 +57,12 @@ fn js_round(v: f64) -> f64 {
 fn uint32(v: f64) -> u32 {
     v.rem_euclid(4294967296.) as u32
 }
+/// Source CarPool first visible position, before any f32 render conversion.
+pub fn registration_number(position:[f64;2])->u32 {
+    let hash = uint32(js_round(position[0] * 100.)).wrapping_mul(73856093)
+        ^ uint32(js_round(position[1] * 100.)).wrapping_mul(19349663);
+    100000 + hash % 900000
+}
 impl HatchMotion {
     /// External mover supplies wheel phase/travel. Retain the same registration
     /// and history storage; do not integrate a second distance-based phase.
@@ -88,13 +94,12 @@ impl HatchMotion {
                 && radius > 0.,
             "invalid hatch axle fitting"
         );
-        let hash = uint32(js_round(position[0] * 100.)).wrapping_mul(73856093)
-            ^ uint32(js_round(position[1] * 100.)).wrapping_mul(19349663);
+
         Ok(Self {
             position,
             angle: (position[0] + position[1]) % TAU,
             external_offset:None,
-            plate: 100000 + hash % 900000,
+            plate: registration_number(position),
             front,
             rear,
             track,

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1009 Draw Source motorbike registrations from the vehicle atlas (17 Dec 2026)
+
+Preserved all seven glyph indices and their corners in the cycle bank. Source passes borrow the installed car registration atlas and use the same position hash as cars. Full actor identity retains plates over detail changes while continuously published. Regeneration twice yielded SHA256 5e194117a3cd1612073ed14c9d4c0d454372bffb16343522742013ca5d3b4fbe. Updated Wasm population quote and added identity test. Verify atlas lifetime, visibility gaps, shadow and crank bindings, and device restoration in stabilization.
+
 ## R1008 Take turns on narrow streets and hold connected runs through rear clearance (17 Dec 2026)
 
 Source e0af0444 route selection now precedes courier and vehicle draws. Traffic avoids spawning on or too close to narrow runs. Controllers use measured kerbs, shared claims, queue age, sirens, signals, stopped players and loose vehicles, lateral passing order, and graph turns to a reachable waiting street. Separate obstacle storage preserves reverse probes. R2 remains the movement authority. The compiler measured 44,808 bytes for the refuse wrapper. The survey sample produced 177 measured paths on 184 directed edges. Native and Wasm strict checks and six test targets compiled. Revalidate traffic RNG, throughput, queue release, restore, service interactions and full-content memory. Seated driver retention on crash remains separate.

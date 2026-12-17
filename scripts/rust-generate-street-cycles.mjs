@@ -15,8 +15,11 @@ function emit(g,wheel){
  const start=count;
  for(let i=0;i<p.count;i++){
    const tag=h?.getZ(i)??0;
-   // Preserve the Source matte marker in the high bits of the existing mask.
-   const v=[p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i),c.getX(i),c.getY(i),c.getZ(i),a.getX(i)+(tag>11?16:0)];
+   // Upper bits store matte trim or one of seven plate slots and its UV corner.
+   const glyph=tag>=5 && tag<=11;
+   const mask=glyph?2+(tag-5)*4+h.getX(i)+2*h.getY(i):tag>11?1:0;
+   if(glyph&&(!Number.isInteger(mask)||mask<2||mask>29))throw Error('plate slot');
+   const v=[p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i),c.getX(i),c.getY(i),c.getZ(i),a.getX(i)+16*mask];
    if(!v.every(Number.isFinite))throw Error('vertex');
    output.push(...v); count++;
  }

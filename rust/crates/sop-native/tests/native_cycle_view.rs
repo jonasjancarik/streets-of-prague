@@ -115,6 +115,7 @@ mod native_cycle_view {
             let leases: Vec<_> = (0..MAX_CYCLES).map(|_| ids.allocate().unwrap()).collect();
             let body = car(Kind::Bike, 3., None);
             let make = |id| CycleInstance {
+                registration:123456,
                 shared:None,stand:None,
                 wheels:None,
                 id,

@@ -367,6 +367,7 @@ impl MountedSelf {
     ) -> Result<CycleInstance> {
         let size = if life_size { 1. } else { 1.35 };
         Ok(CycleInstance {
+            registration:sop_render::hatch::registration_number([self.frame.origin[0],self.frame.origin[1]]),
             shared:self.shared,stand:None,
             wheels:self.wheels,
             id: self.id,
