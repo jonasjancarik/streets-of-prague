@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R967 Resume boat exits on the occupied hull after retained steps (17 Dec 2026)
+
+Remember seated E across accepted frames, re-evaluate the real bank at the completed hull position and consume the request even if there is no bank. Active boat support retains required GPU demand across all indexed cells while excluding permanent map gaps. Strict native checks and native test compilation passed. Verify mooring, edge, interrupted E and camera return on the integrated candidate.
+
 ## R966 Hold taxi landing before advancing the sampled frame (17 Dec 2026)
 
 Cold passenger exits request the full Source search area. Retain the exact exit reason and retry only the unpaid exit ahead of timers, fares and city steps. Accept seated E through a retained prefix. Strict native checks and native test compilation passed. Recheck manual, crash, broke and arrival exits under streaming and pause.

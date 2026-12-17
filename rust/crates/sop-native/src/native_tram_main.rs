@@ -504,6 +504,10 @@ impl App {
             self.tram_service.hold=Some("surface_landing_preparing");
             return Ok(false);
         }
+        if !self.resume_boat_exit()? {
+            self.tram_service.hold = Some("boat_exit_support_preparing");
+            return Ok(false);
+        }
         if !self.resume_shore_exit()? {
             self.tram_service.hold=Some("shore_exit_support_preparing");
             return Ok(false);

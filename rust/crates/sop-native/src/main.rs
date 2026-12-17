@@ -1717,6 +1717,7 @@ impl App {
         if self.retained_r2_frame() && self.tram_service.takeover.is_none()
             && !self.game.paused && self.recovery.pending.is_none() && self.recovery.state.frozen<=0.
             && !self.police.active() && !self.controls_help.is_open() && !self.first_person_settings.is_open() {
+            if self.boats.active(){return self.boat_interact();}
             if self.taxi.riding(){return Ok(self.taxi.interaction_held() || self.taxi_interact());}
             if self.bus_service.active(){return self.bus_interact();}
             if self.tram_service.active(){return self.tram_interact();}
@@ -13574,7 +13575,13 @@ impl ApplicationHandler<Event> for App {
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
                     else if let Some(bounds)={#[cfg(feature="rapier-physics")]{prefix_support.filter(|p|p.cpu_only()).map(|p|p.region).or_else(||self.city_continuation.filter(|p|p.epoch==self.scene_epoch).and_then(|_|stream.consumer_support()))}#[cfg(not(feature="rapier-physics"))]{None}} {stream.set_consumer_support(bounds);}
-                    else { stream.set_rider_support(self.refuse.target().map(|p|[[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]).or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region())); }
+                    else if let Some(bounds) = self.refuse.target().map(|p|[[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]).or(tram_region).or(self.ferries.needed) {
+                        stream.set_rider_support(Some(bounds));
+                    } else if let Some(bounds) = self.boats.needed {
+                        stream.set_boat_support(bounds);
+                    } else {
+                        stream.set_rider_support(self.boats.approach_region());
+                    }
                     let update_result = {
                     #[cfg(feature="rapier-physics")]
                     let consumer_stamp=self.physics.r2_contacts_stamp().ok().filter(|(epoch,_)|*epoch==u64::from(self.scene_epoch));

@@ -33,6 +33,7 @@ pub struct State {
     pub hold: Option<&'static str>,
     pub epoch: u32,
     pub needed: Option<[[f64; 2]; 2]>,
+    exit_request: Option<boats::Id>,
     approach:Option<ApproachDemand>,
     attached: bool,
     close: [bool; 13],
@@ -60,6 +61,7 @@ impl Default for State {
             hold: None,
             epoch: 0,
             needed: None,
+            exit_request: None,
             approach:None,
             attached: false,
             close: [false; 13],
@@ -142,6 +144,8 @@ impl State {
             o.leave();
         }
         self.epoch = epoch;
+        self.exit_request = None;
+        self.hold = None;
         self.needed = None;
         self.approach=None;
         self.attached = false;
@@ -197,7 +201,7 @@ impl State {
         let reach = 8. + (b.v.abs() + 0.8 * dt) * dt + 24. * dt;
         let bounds = [[b.x - reach, b.y - reach], [b.x + reach, b.y + reach]];
         self.needed = Some(bounds);
-        let ready = world.ready_region(bounds);
+        let ready = world.placement_region_ready(bounds);
         self.hold = (!ready).then_some("actual_boat_water_and_bank_support");
         Ok(ready)
     }
@@ -334,7 +338,7 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"actual_source_boats","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.ready(r),"error":self.error,"gpu_error":self.gpu_error,"hold":self.hold,"active":self.active(),"rider":self.owner.as_ref().and_then(|o|o.me),"boats":self.owner.as_ref().map(|o|&o.list),"rng":self.owner.as_ref().map(boats::State::rng_state),"needed":self.needed,"last_landing":self.last_landing,"render":r.and_then(Renderer::river_boats_status),"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"motion_authority":"Source_boats_single_world_step_no_CityCar"})
+        serde_json::json!({"profile":"actual_source_boats","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.ready(r),"error":self.error,"gpu_error":self.gpu_error,"hold":self.hold,"active":self.active(),"rider":self.owner.as_ref().and_then(|o|o.me),"boats":self.owner.as_ref().map(|o|&o.list),"rng":self.owner.as_ref().map(boats::State::rng_state),"needed":self.needed,"exit_request":self.exit_request,"last_landing":self.last_landing,"render":r.and_then(Renderer::river_boats_status),"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"motion_authority":"Source_boats_single_world_step_no_CityCar"})
     }
 }
 
@@ -512,6 +516,24 @@ impl App {
         }
         Ok(())
     }
+    // A held frame owns its rider through its final step. Re-evaluate the
+    // bank from that actual hull position, never from a saved shore pose.
+    pub(super) fn resume_boat_exit(&mut self) -> Result<bool> {
+        let Some(id) = self.boats.exit_request else { return Ok(true) };
+        if self.shore_exit_deferred() {
+            return Ok(true);
+        }
+        if self.boats.owner.as_ref().and_then(|o| o.me) != Some(id)
+            || self.recovery.state.frozen > 0. || self.recovery.pending.is_some()
+            || self.progress.health.dead() || self.police.active()
+        {
+            self.boats.exit_request = None;
+            return Ok(true);
+        }
+        self.boat_interact()?;
+        Ok(self.boats.exit_request.is_none())
+    }
+
     pub(super) fn boat_interact(&mut self) -> Result<bool> {
         if !self.options.boats
             || self.game.paused
@@ -527,10 +549,24 @@ impl App {
         {
             return Ok(false);
         }
-        ensure!(
-            self.city_continuation.is_none(),
-            "city Source phase preparing"
-        );
+        if let Some(id) = self.boats.owner.as_ref().and_then(|o| o.me) {
+            self.boats.exit_request = Some(id);
+            if self.shore_exit_deferred() {
+                return Ok(true);
+            }
+            // The zero-step hull envelope covers the 4.5 m reach, the four
+            // 1 m bank samples, and the water crossing back to the hull.
+            let world = GroundView::new(
+                &self.mvp.as_ref().context("boat world")?.world,
+                self.streaming.as_ref(),
+            );
+            if !self.boats.ride_ready(0., &world)? {
+                return Ok(true);
+            }
+            self.boats.exit_request = None;
+        } else {
+            ensure!(self.city_continuation.is_none(), "city Source phase preparing");
+        }
         let world = GroundView::new(
             &self.mvp.as_ref().context("boat world")?.world,
             self.streaming.as_ref(),
@@ -575,6 +611,7 @@ impl App {
             }) {
                 return Ok(true);
             }
+            self.boats.exit_request = None;
             o.board(id, p, z, &waters)
                 .map_err(|e| anyhow::anyhow!("Source boat E: {e:?}"))?;
             self.statistics.did(crate::native_statistics::Event::Boat);

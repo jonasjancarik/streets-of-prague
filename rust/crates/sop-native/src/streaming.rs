@@ -110,11 +110,11 @@ pub struct StreamView {
     pub support_target: Option<[f64;2]>,
 }
 #[derive(Clone,Copy,PartialEq)]
-enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]), SourceConsumer([[f64;2];2]) }
+enum SupportRegion { Boat([[f64;2];2]), Rider([[f64;2];2]), SourceCrowd([[f64;2];2]), SourceConsumer([[f64;2];2]) }
 // One discriminant plus the same aligned four f64 values as the old two-way
 // owner; adding the CPU query role does not grow this prepaid inline storage.
 const _:()=assert!(std::mem::size_of::<SupportRegion>()==5*std::mem::size_of::<f64>());
-impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)|Self::SourceConsumer(b)=>b}} }
+impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::Boat(b)|Self::SourceCrowd(b)|Self::SourceConsumer(b)=>b}} }
 // Validate the full actual ticket/map union before changing the retained bank.
 // This borrows the paid Cohort keys and needs no candidate allocation.
 pub(crate) fn claim_parking_sources(cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,claimed:&mut[Option<Ticket>;49],tickets:&[Ticket])->Result<bool>{
@@ -402,6 +402,9 @@ impl Streaming {
         &self,
     ) -> Option<&sop_world::streaming::Replacement> {
         self.constructor_replacement.as_ref()
+    }
+    pub(crate) fn set_boat_support(&mut self, bounds:[[f64;2];2]) {
+        self.set_support_region(Some(SupportRegion::Boat(bounds)));
     }
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {self.set_support_region(bounds.map(SupportRegion::Rider));}
     pub(crate) fn set_consumer_support(&mut self,bounds:[[f64;2];2]){self.set_support_region(Some(SupportRegion::SourceConsumer(bounds)));}
@@ -901,7 +904,7 @@ impl Streaming {
         })
     }
     pub(crate) fn street_detail_admission_ready(&self,bytes:usize)->bool{
-        if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::SourceCrowd(b)|SupportRegion::SourceConsumer(b)=>!self.source_crowd_region_ready(b)}){return false;}
+        if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::Boat(b)|SupportRegion::SourceCrowd(b)|SupportRegion::SourceConsumer(b)=>!self.source_crowd_region_ready(b)}){return false;}
         let worker=self.r1_worker_budget().bytes().saturating_sub(self.worker_pool.idle_bytes()+self.worker_pool.lent_bytes());
         bytes.checked_add(worker).is_some_and(|need|need<=self.cache.cpu_limit().saturating_sub(self.cache.counts().cpu_bytes))
     }
@@ -1490,6 +1493,21 @@ impl Streaming {
                 if let SupportRegion::SourceCrowd(bounds)|SupportRegion::SourceConsumer(bounds)=region {
                     for tile in self.coverage.source_support(bounds)? {
                         if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:0,required:false});}
+                    }
+                }
+                // A boat can coast alongside a trimmed bank. Keep full rider
+                // priority for every published tile, including landmark owners.
+                if let SupportRegion::Boat(bounds) = region {
+                    for tile in self.coverage.source_support(bounds)? {
+                        if let Some(row) = demand.iter_mut().find(|row| row.tile == tile) {
+                            row.required = true;
+                            row.gpu_requested = true;
+                            row.priority = 0;
+                        } else {
+                            demand.push(sop_world::streaming::Demand {
+                                tile, cpu_required: false, gpu_requested: true, priority: 0, required: true,
+                            });
+                        }
                     }
                 }
                 if let SupportRegion::Rider(bounds)=region {
