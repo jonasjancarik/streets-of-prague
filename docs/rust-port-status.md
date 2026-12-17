@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1048 Carry surveyed street paint and slip lanes onto bridge decks (17 Dec 2026)
+
+Source lane assembly now uses the original deckForks, deckSides, alignDividedPaint, roadPaint and clipped straight asphalt. Restores approach links, flared slip ribbons, widening bars, simultaneous fork edits and divided slab lift. Unassigned spans use the Source CPU Canvas level mask via the existing Playwright Chrome dependency. Rust consumes the ordered deck geometry and paint with real native height, subdivision, masks and retention. Legacy streets also use surveyed kerbs. Two repeat nine-tile preparations and a legacy mask sample succeeded. Strict Windows, Wasm and native/world test compilation passed. The new data requires regenerated geography and device verification.
+
 ## R1047 Regenerate authenticated passage linings against upstream landmarks (17 Dec 2026)
 
 Version 3 prepares the Source landmark exclusions, mapped passage exceptions, authored floors, TIN fits, grades and rail kerb joins. Four embedded canonical banks upgrade only matching original bytes and retain per-input authentication. All four keep identical geometry and support samples, three revise UV and finish. The 10,255,855-byte Castle output exceeded the old 8 MiB limit. Raised compressed and decoded bounds to 4 and 16 MiB, retaining actual retained-byte checks. Two additional tile producers checked in isolation. Full map generation, supplementary landings, tips and gameplay remain open. Strict Windows, Wasm and native/world test compilation passed.

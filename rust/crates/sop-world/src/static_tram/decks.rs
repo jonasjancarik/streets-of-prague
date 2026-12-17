@@ -8,7 +8,7 @@ pub(super) struct Edge<'a> {
 fn same(a: &roads::Street, b: &roads::Street) -> bool {
     std::ptr::eq(a, b) || (a.u == b.u && a.v == b.v) || (a.u == b.v && a.v == b.u)
 }
-fn sides(e: &Edge<'_>, trams: &[&[Point]], m: &mut Meter<'_>) -> Result<Vec<[f64; 2]>> {
+fn sides(e: &Edge<'_>, trams: &[&[Point]], polys:&[crate::bounded::Polygon], m: &mut Meter<'_>) -> Result<Vec<[f64; 2]>> {
     let width = e.source.width.context("static tram source street width")?;
     ensure!(
         width.is_finite() && width > 0. && width < 100.,
@@ -39,6 +39,34 @@ fn sides(e: &Edge<'_>, trams: &[&[Point]], m: &mut Meter<'_>) -> Result<Vec<[f64
     } else {
         width.max(2. * (off + 0.75 + 2.6))
     } / 2.;
+    if e.source.deck.is_none() && trams.is_empty() && e.source.oneway
+        && let Some([Some(right),Some(left)])=e.source.kerb
+        && right>0. && left>0. {
+        if matches!(e.source.hw.as_str(),"trunk"|"motorway") && right+left<=1.65*width && right.min(left)>=0.65*half {
+            return Ok(vec![[right,left];e.pts.len()]);
+        }
+        if e.source.lanes.or(e.source.source_lanes)==Some(1.) && right.min(left)>=half && right+left<=2.*width {
+            let cost=polys.iter().flatten().map(Vec::len).sum::<usize>() as u64;
+            let mut fits=|d:f64|->Result<bool>{
+                let line=geometry::offset_by(&e.pts,&vec![d;e.pts.len()]);
+                let mut count=0;
+                for pair in line.windows(2){
+                    let [x,y]=pair[0];let dx=pair[1][0]-x;let dy=pair[1][1]-y;
+                    let steps=(dx.hypot(dy)/3.).ceil().max(1.) as usize;
+                    ensure!(steps<=65536,"surveyed deck kerb samples");
+                    for i in 0..steps{
+                        count+=1;
+                        if count==1{continue;}
+                        m.work(cost+1)?;
+                        let u=x+dx*i as f64/steps as f64;let v=y+dy*i as f64/steps as f64;
+                        if !polys.iter().any(|p|crate::bounded::in_polygon(p,u,v)){return Ok(false)}
+                    }
+                }
+                Ok(count>2)
+            };
+            if fits(right)?&&fits(-left)? {return Ok(vec![[right,left];e.pts.len()]);}
+        }
+    }
     let Some(deck) = e.source.deck.as_ref().filter(|_| half <= width / 2.) else {
         return Ok(vec![[half; 2]; e.pts.len()]);
     };
@@ -224,6 +252,7 @@ pub(super) fn prepare(
                     + edges.iter().map(|e| e.pts.capacity() * 16).sum::<usize>(),
             )
             .context("deck actual edge overlap")?;
+        let recipe=t.native_paint.as_ref().and_then(|p|p.decks.iter().find(|r|r.level==structure.level));
         let mut order = -599;
         if let Some(fit)=world.deck_fit(){for e in &mut edges{fit.extend_span(structure.level,&mut e.pts)}}
         let mut bare=Vec::new();
@@ -232,7 +261,14 @@ pub(super) fn prepare(
            &bare
         }else{polys};
         let paving=if structure.deck_surface.is_some(){Kind::SurveyBase}else{Kind::DeckMosaic};
-        if edges.is_empty() {
+        if let Some(roads)=recipe{
+            m.stats.road_decks+=1;
+            let g=geometry::polygons(base,m)?;
+            let kind=if roads.divided {if structure.deck_surface.is_some(){Kind::SurveyRoad}else{Kind::DeckAsphalt}}else{paving};
+            finish::append(out,world,g,kind,Some(i),order,m)?;
+            order+=1;
+            roads.surface(out,world,i,&mut order,m)?;
+        }else if edges.is_empty() {
             m.stats.plain_decks += 1;
             let g = geometry::polygons(base, m)?;
             let kind=if structure.roads{paving}else if trains.is_empty(){Kind::DeckAsphalt}else{Kind::DeckBallast};
@@ -245,7 +281,7 @@ pub(super) fn prepare(
             order += 1;
             let widths = edges
                 .iter()
-                .map(|e| sides(e, &trams, m))
+                .map(|e| sides(e, &trams, polys, m))
                 .collect::<Result<Vec<_>>>()?;
             let width_bytes = widths.capacity() * size_of::<Vec<[f64; 2]>>()
                 + widths.iter().map(|s| s.capacity() * 16).sum::<usize>();
@@ -299,6 +335,11 @@ pub(super) fn prepare(
                 Ok(())
             })?;
         }
+        if let Some(roads)=recipe{
+            roads.paint(out,world,i,order,m)?;
+            m.external_bytes=level_external;
+            continue;
+        }
         let outputs = out.retained_bytes();
         m.external_bytes += outputs;
         let marks = super::paint::lines(&edges, &trams, m)?;
@@ -306,9 +347,9 @@ pub(super) fn prepare(
         m.stats.paint_dashed += marks.dashed.len();
         m.stats.paint_solid += marks.solid.len();
         m.external_bytes += marks.bytes();
-        super::paint::append(out, world, &marks.dashed, true, i, order, m)?;
+        super::paint::append(out, world, &marks.dashed, (true,0.13), i, order, m)?;
         order += 1;
-        super::paint::append(out, world, &marks.solid, false, i, order, m)?;
+        super::paint::append(out, world, &marks.solid, (false,0.13), i, order, m)?;
         m.external_bytes = level_external;
     }
     m.external_bytes = original_external;

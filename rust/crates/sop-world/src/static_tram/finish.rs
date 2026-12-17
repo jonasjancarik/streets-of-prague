@@ -131,7 +131,7 @@ pub(super) fn append(
         world,
         sides,
         deck,
-        drop:if kind==Kind::SurveyBase{0.03}else{0.},
+        drop:if kind==Kind::SurveyBase || (kind==Kind::SurveyRoad && order== -599){0.03}else{0.},
         street: kind == Kind::Trambed,
         cancel: m.cancel,
         terrain_fallback_samples: std::cell::Cell::new(0),

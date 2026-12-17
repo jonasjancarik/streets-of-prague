@@ -1745,7 +1745,9 @@ impl World {
         };
         let (lift,off)=self.deck_ends.get(d).map_or((1.,0.),|ends|ends.meet(x,y,&height,&terrain));
         let level=self.tiles[0].metadata.structures[d].level;
-        h+off+self.deck_fit().map_or(0.12,|fit|fit.approach_lift(level,x,y))*lift
+        let divided=self.tiles[0].metadata.native_paint.as_ref().is_some_and(|p|p.decks.iter().any(|r|r.level==level&&r.divided));
+        let approach=if divided{0.012}else{self.deck_fit().map_or(0.12,|fit|fit.approach_lift(level,x,y))};
+        h+off+approach*lift
     }
     pub(crate) fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{
         self.tin.as_ref()?.fit.as_ref()?.detail(x,y)

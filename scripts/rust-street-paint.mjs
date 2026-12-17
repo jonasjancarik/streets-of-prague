@@ -1,7 +1,8 @@
 // Static map assembly only. The Source paths and polygons retain map coordinates.
 // The runtime drapes them on the actual native terrain and resolves material owners.
 import { turnArrows } from '../src/laneArrows.ts';
-import { roadPaint, zebras } from '../src/ground.ts';
+import {deckPaint} from './rust-deck-paint.mjs';
+import { alignDividedPaint, roadPaint, zebras } from '../src/ground.ts';
 import { medianGuides, finishLines, cutOut, bayTapers, cyclePaint } from '../src/streetPaint.ts';
 import { byLevel } from '../src/roadLevels.ts';
 import { clipLine } from '../src/map/geo.ts';
@@ -18,7 +19,7 @@ export function streetPrinter(tags,signals,lines,paint){
  const stops=new Map(Object.entries(signals.edges??{}).map(([id,[stop]])=>[id,stop]));
  const boxes=new Map(Object.entries(signals.boxes??{}));
  const halts=tramHalts(lines.lines??[]);
- return (tile,around,edges)=>{
+ return async (tile,around,edges,fit)=>{
   const {box,roads,trams,pavements,crossings,parking,beds,asphalt}=tile;
   const [x0,y0,x1,y1]=box;
   const near=halts.filter(h=>h.x>x0-60&&h.y>y0-60&&h.x<x1+60&&h.y<y1+60);
@@ -33,8 +34,8 @@ export function streetPrinter(tags,signals,lines,paint){
   const cuts=islands.flatMap(n=>n.area).concat(stop.area),red=[];
   const arrows=turnArrows(edges,turns,box,{road:roads.concat(beds),bays:parking,crossings,stops,boxes,tramBed:beds,cuts,red})
     .concat(islands.flatMap(n=>n.hatch),stop.paint);
-  const markings=edges.flatMap(e=>byLevel(e).flatMap(part=>{
-   if(e.tunnel||(part.level===undefined?e.bridge:part.level>0))return [];
+  let clipped=edges.flatMap(e=>byLevel(e).flatMap(part=>{
+
    return clipLine(part.pts,box).map((pts,n)=>({
     pts,u:e.u,v:e.v,hw:e.hw,lanes:e.lanes,split:e.split,oneway:e.oneway,width:e.width,surface:e.surface,
     bridge:e.bridge,tunnel:e.tunnel,maxspeed:e.maxspeed,named:!!e.name,name:e.bridge?e.name:undefined,level:part.level,
@@ -42,6 +43,9 @@ export function streetPrinter(tags,signals,lines,paint){
     ...(e.carriageway?.pts?{carriageway:{width:e.carriageway.width,middle:0},centre:n?[]:clipLine(e.carriageway.pts,box)}:{})
    }));
   }));
+  if(fit?.deckJoints?.length)clipped=alignDividedPaint(clipped,fit.deckJoints);
+  const decks=await deckPaint(tile,clipped,fit);
+  const markings=clipped.filter(e=>!e.tunnel&&!(e.level===undefined?e.bridge:e.level>0));
   const bars=zebras(crossings,markings,roads,box);
   const {dashed,solid,hatching}=roadPaint(markings,trams,asphalt,box,bars,beds);
   const split=medianGuides(markings,dashed,asphalt,box,bars,trams,parking,arrows,solid);
@@ -50,6 +54,6 @@ export function streetPrinter(tags,signals,lines,paint){
   const bays=bayTapers(asphalt,parking,bars,trams,arrows,lines,box);
   const cycles=cyclePaint(markings,asphalt,parking,bars,trams,arrows,lines,bays.areas,box);
   const lanes=new Map(stop.lanes.map(l=>[[Math.round(l.x),Math.round(l.y),Math.round(l.ang*10)].join(),l]));
-  return {islands:islands.map(n=>[n.x,n.y,n.ang]),stops:[...lanes.values()],hatching,bars:bays.bars,lines:[...lines,...bays.borders,...cycles.dividers],symbols:cycles.symbols,red,arrows};
+  return {decks,islands:islands.map(n=>[n.x,n.y,n.ang]),stops:[...lanes.values()],hatching,bars:bays.bars,lines:[...lines,...bays.borders,...cycles.dividers],symbols:cycles.symbols,red,arrows};
  };
 }

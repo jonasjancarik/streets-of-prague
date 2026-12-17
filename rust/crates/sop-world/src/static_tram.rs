@@ -2,6 +2,7 @@
 //! No tram movement,
 //! support rewrite, rigid contact or railway/funicular substitution.
 mod decks;
+pub(crate) mod streets;
 mod formed;
 mod survey;
 mod finish;

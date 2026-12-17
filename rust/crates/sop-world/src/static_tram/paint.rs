@@ -256,14 +256,14 @@ pub(super) fn append(
     out: &mut Prepared,
     world: &World,
     lines: &[Vec<Point>],
-    dash: bool,
+    (dash,width): (bool,f64),
     deck: usize,
     order: i32,
     m: &mut Meter<'_>,
 ) -> Result<()> {
     let retained = out.retained_bytes();
     m.external_bytes += retained;
-    let g = strips(lines, 0.065, dash, m)?;
+    let g = strips(lines, width/2., dash, m)?;
     m.external_bytes -= retained;
     if g.indices.is_empty() {
         return Ok(());
@@ -288,7 +288,7 @@ pub(super) fn append(
                 let b = s[1];
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                if (x - a[0]).abs() > 0.13 + dx.abs() && (x - b[0]).abs() > 0.13 + dx.abs() {
+                if (x - a[0]).abs() > width + dx.abs() && (x - b[0]).abs() > width + dx.abs() {
                     continue;
                 }
                 let den = dx * dx + dy * dy;
@@ -303,7 +303,7 @@ pub(super) fn append(
             }
         }
         ensure!(best.is_finite(), "deck paint hold source unavailable");
-        hold.push([delta[0] as f32, -delta[1] as f32, 0.13]);
+        hold.push([delta[0] as f32, -delta[1] as f32, width as f32]);
     }
     m.stats.held_vertices += hold.len();
     out.parts.last_mut().unwrap().hold = Some(hold);

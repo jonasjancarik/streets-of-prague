@@ -21,8 +21,8 @@ function read(i,j) {
   const path = join(dir, 'tiles',key + '.json');
   if (cache.has(key)) return cache.get(key);
   if (!existsSync(path)) return;
-  const {roads, sections, rails, box, areas, crossings} = JSON.parse(readFileSync(path,'utf8'));
-  const part = {box,asphalt:roads?.road??[],pavements:[...(roads?.pavement??[]),...(roads?.pavement_asphalt??[])],
+  const {roads, sections, rails, structures, deckRails, box, areas, crossings} = JSON.parse(readFileSync(path,'utf8'));
+  const part = {box,structures,deckRails,asphalt:roads?.road??[],pavements:[...(roads?.pavement??[]),...(roads?.pavement_asphalt??[])],
     crossings:crossings??[],parking:areas?.parking??[],roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
     beds:roads?.trambed ?? [], bays:(sections ?? []).flatMap(s=>s.bays??[]),
     trams:(rails??[]).filter(r=>r.kind==='tram').map(r=>r.pts)};
@@ -30,7 +30,7 @@ function read(i,j) {
   cache.set(key,part);
   return part;
 }
-function lanes(i,j,drive) {
+async function lanes(i,j,drive) {
   const tiles=[];
   for(let di=-1;di<=1;di++) for(let dj=-1;dj<=1;dj++){
     const t=read(i+di,j+dj);
@@ -51,7 +51,8 @@ function lanes(i,j,drive) {
   tramStreets(drive,survey.trams,measured,trams);
   const edges=new DriveGraph().add(drive,measured,beds,trams);
   const own=read(i,j);
-  const nativePaint=print(own,tiles.filter(t=>t!==own),edges);
+  const nativeTerrain=terrain(i+'_'+j);
+  const nativePaint=await print(own,tiles.filter(t=>t!==own),edges,nativeTerrain?.fit);
   const rows=edges.map(e=>{
     const c=e.carriageway;
     if(!c && !beds.get(e.id)) return {split:e.split,lanes:e.lanes};
@@ -59,9 +60,11 @@ function lanes(i,j,drive) {
       middle:e.middle,offset:e.laneOffset,width:c?.width,kerbs:c?.kerbs,stretches:e.stretches,
       center:c?.pts,speed:e.speed,levels:e.laneLevels}};
   });
-  return {rows,nativePaint,nativeTerrain:terrain(i+'_'+j)};
+  return {rows,nativePaint,nativeTerrain};
 }
-for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
+const {closeDeckMasks}=await import('./rust-deck-paint.mjs');
+try{for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
   const {i,j,drive}=JSON.parse(line);
-  process.stdout.write(JSON.stringify(lanes(i,j,drive))+'\n');
+  process.stdout.write(JSON.stringify(await lanes(i,j,drive))+'\n');
 }
+}finally{await closeDeckMasks()}
