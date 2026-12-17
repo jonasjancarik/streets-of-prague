@@ -21,7 +21,7 @@ struct MetaExtras {
     headlamp: Option<[f64; 3]>,
 }
 
-const HEADLIGHT_KEYS: [&str; 10] = [
+const HEADLIGHT_KEYS: [&str; 14] = [
     "hatch",
     "sedan",
     "suv",
@@ -32,8 +32,12 @@ const HEADLIGHT_KEYS: [&str; 10] = [
     "pickup",
     "police",
     "police_city",
+    "mini",
+    "mpv",
+    "smallvan",
+    "classic",
 ];
-pub const CLASSES: [FourWheelClass; 8] = [
+pub const CLASSES: [FourWheelClass; 12] = [
     FourWheelClass::Hatch,
     FourWheelClass::Sedan,
     FourWheelClass::Suv,
@@ -42,6 +46,10 @@ pub const CLASSES: [FourWheelClass; 8] = [
     FourWheelClass::Estate,
     FourWheelClass::Taxi,
     FourWheelClass::Pickup,
+    FourWheelClass::Mini,
+    FourWheelClass::Mpv,
+    FourWheelClass::Smallvan,
+    FourWheelClass::Classic,
 ];
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -65,7 +73,7 @@ impl Body {
 }
 pub struct PreparedTrafficBodies {
     bodies: Vec<Body>,
-    headlights: [Option<super::headlights::Mount>; 10],
+    headlights: [Option<super::headlights::Mount>; HEADLIGHT_KEYS.len()],
 }
 impl PreparedTrafficBodies {
     pub fn headlamp(&self, class: FourWheelClass) -> Option<super::headlights::Mount> {
@@ -289,7 +297,7 @@ impl PreparedTrafficBodies {
             }
             bodies.push(body);
         }
-        let mut headlights = [None; 10];
+        let mut headlights = [None; HEADLIGHT_KEYS.len()];
         // TYPES.coupe is the one ordinary explicit Spec mount not overwritten
         // by loadCars (there is no coupe_street_trim in cars.glb).
         headlights[4] = Some(super::headlights::Mount {

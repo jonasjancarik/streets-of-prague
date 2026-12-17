@@ -23,11 +23,11 @@ fn malformed_headers_have_no_source_or_geometry_allocation_path() {
 }
 #[test]
 #[ignore = "requires optional local cache from actual source CPU generator"]
-fn all_eight_actual_models_preserve_complete_groups_wheels_cabins_and_attributes() {
+fn all_twelve_actual_models_preserve_complete_groups_wheels_cabins_and_attributes() {
     let (cache, cars) = actual();
     let p = PreparedNearTraffic::decode(&cache, &cars).unwrap();
-    assert_eq!(p.bodies().len(), 8);
-    assert_eq!(p.bytes(), 8096572);
+    assert_eq!(p.bodies().len(), CLASSES.len());
+    assert_eq!(p.bytes(), 11895696);
     let counts = [
         (14212, 57894),
         (14211, 57858),
@@ -37,6 +37,10 @@ fn all_eight_actual_models_preserve_complete_groups_wheels_cabins_and_attributes
         (14766, 59802),
         (14468, 58710),
         (14193, 56982),
+        (13925, 56730),
+        (14487, 58320),
+        (13090, 52434),
+        (14201, 58158),
     ];
     for ((b, class), (v, i)) in p.bodies().iter().zip(CLASSES).zip(counts) {
         assert_eq!(b.class, class);
@@ -80,7 +84,7 @@ fn repack(mut json: serde_json::Value, payload: &[u8]) -> Vec<u8> {
         (8, 1),
         (12, json.len() as u32),
         (16, payload.len() as u32),
-        (20, 8),
+        (20, CLASSES.len() as u32),
     ] {
         b[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }

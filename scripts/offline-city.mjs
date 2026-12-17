@@ -30,7 +30,7 @@ const figures = await import('../src/figures.ts');
 // The shipped car and figure models, straight from public/.
 export async function loadModels() {
   const model = (file) => 'data:model/gltf-binary;base64,' + readFileSync(new URL('../public/' + file, import.meta.url)).toString('base64');
-  await carModule.loadCars(model('cars.glb'));
+  await carModule.loadCars(model('e0af0444/cars.glb'));
   carModule.useKit(await figures.loadKit(model('figures.glb')));
 }
 

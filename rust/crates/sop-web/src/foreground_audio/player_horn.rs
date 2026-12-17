@@ -34,6 +34,7 @@ pub fn kind(vehicle: VehicleKind) -> HornKind {
             | C::Van
             | C::Coupe
             | C::Estate
+            | C::Mini | C::Mpv | C::Smallvan | C::Classic
             | C::Taxi
             | C::Pickup
             | C::Police

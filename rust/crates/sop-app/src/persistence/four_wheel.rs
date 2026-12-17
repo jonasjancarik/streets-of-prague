@@ -19,7 +19,7 @@ pub fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("hatch" | "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire" | "police" | "truck" | "artic" | "garbage")
+            Some("hatch" | "van" | "suv" | "estate" | "mini" | "mpv" | "smallvan" | "classic" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire" | "police" | "truck" | "artic" | "garbage")
         ),
         "captured ordinary type mismatch"
     );
@@ -42,6 +42,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 | FourWheelClass::Van
                 | FourWheelClass::Suv
                 | FourWheelClass::Estate
+                | FourWheelClass::Mini | FourWheelClass::Mpv | FourWheelClass::Smallvan | FourWheelClass::Classic
                 | FourWheelClass::Coupe
                 | FourWheelClass::Pickup
                 | FourWheelClass::Taxi
@@ -170,6 +171,10 @@ pub fn read_with_hatch_paint(data:&SaveData,plan:&RestorePlan,target:[f64;2],ori
         "van" => FourWheelClass::Van,
         "suv" => FourWheelClass::Suv,
         "estate" => FourWheelClass::Estate,
+        "mini" => FourWheelClass::Mini,
+        "mpv" => FourWheelClass::Mpv,
+        "smallvan" => FourWheelClass::Smallvan,
+        "classic" => FourWheelClass::Classic,
         "coupe" => FourWheelClass::Coupe,
         "pickup" => FourWheelClass::Pickup,
         "bus"=>FourWheelClass::Bus,

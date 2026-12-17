@@ -42,7 +42,7 @@ impl Random {
 /// car.ts randomType(weight), in actual TYPES insertion order. Road-traffic
 /// weights are deliberately different; bikes/services/heavy bodies have zero.
 pub fn kind(random: &mut dyn FnMut() -> f64) -> Result<Kind> {
-    const TYPES: [(Kind, f64); 9] = [
+    const TYPES: [(Kind, f64); 13] = [
         (Kind::Ordinary(FourWheelClass::Hatch), 4.),
         (Kind::Ordinary(FourWheelClass::Sedan), 4.),
         (Kind::Ordinary(FourWheelClass::Coupe), 0.23),
@@ -51,6 +51,10 @@ pub fn kind(random: &mut dyn FnMut() -> f64) -> Result<Kind> {
         (Kind::Ordinary(FourWheelClass::Van), 1.),
         (Kind::Ordinary(FourWheelClass::Taxi), 1.),
         (Kind::Ordinary(FourWheelClass::Pickup), 0.5),
+        (Kind::Ordinary(FourWheelClass::Mini), 1.4),
+        (Kind::Ordinary(FourWheelClass::Mpv), 1.2),
+        (Kind::Ordinary(FourWheelClass::Smallvan), 0.8),
+        (Kind::Ordinary(FourWheelClass::Classic), 0.12),
         (Kind::Moto, 0.3),
     ];
     let value = random();

@@ -38,11 +38,15 @@ struct Weather {
     road: f64,
 }
 #[derive(Deserialize)]
-struct Golden {
+struct Catalogue {
     source_admission: Vec<Admission>,
     profiles: Vec<Profile>,
     door_points: Vec<Vec<DoorPoint>>,
     weather_queries: Vec<Weather>,
+}
+#[derive(Deserialize)]
+struct Golden {
+    profiles: Vec<Profile>,
     inputs: Vec<Input>,
     cases: Vec<Trace>,
 }
@@ -65,8 +69,8 @@ fn golden() -> Golden {
 }
 #[test]
 fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
-    let fixture = golden();
-    assert_eq!(fixture.profiles.len(), 87);
+    let fixture:Catalogue=serde_json::from_slice(include_bytes!("../../../tests/fixtures/vehicles-e0af0444.json")).unwrap();
+    assert_eq!(fixture.profiles.len(), 117);
     let hatch = vehicle::profile(FourWheelClass::Hatch, None).unwrap();
     let default = Car::new(0., 0., 0.);
     assert_eq!(default.four_wheel().unwrap().physical_spec, hatch.spec);
@@ -76,7 +80,7 @@ fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
         serde_json::to_value(hatch.geometry).unwrap()
     );
     assert_eq!(vehicle::profiles().count(), fixture.profiles.len());
-    assert_eq!(fixture.source_admission.len(), 18);
+    assert_eq!(fixture.source_admission.len(), 22);
     for row in &fixture.source_admission {
         assert_eq!(
             vehicle::profiles().any(|p| p.class.body_key() == row.kind),

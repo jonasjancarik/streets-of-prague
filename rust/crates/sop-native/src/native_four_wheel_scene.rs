@@ -122,6 +122,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
                 | FourWheelClass::Van
                 | FourWheelClass::Suv
                 | FourWheelClass::Estate
+                | FourWheelClass::Mini | FourWheelClass::Mpv | FourWheelClass::Smallvan | FourWheelClass::Classic
                 | FourWheelClass::Coupe
                 | FourWheelClass::Pickup
                 | FourWheelClass::Taxi

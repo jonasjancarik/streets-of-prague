@@ -27,7 +27,7 @@ fn loaded_vehicle_replays_paint_and_refit_once_before_population() {
         assert_eq!(persistence::encode(&data).unwrap(), bytes);
         assert_eq!(budget.usage().bytes, 0);
     };
-    for kind in ["hatch","sedan","suv","taxi","coupe","pickup","estate"] {
+    for kind in ["hatch","sedan","suv","taxi","coupe","pickup","estate","mini","mpv","smallvan","classic"] {
         let model = sop_core::vehicle::profiles()
             .find(|p| p.class.body_key() == kind && p.variant.is_some())
             .unwrap().variant.unwrap().name;

@@ -41,21 +41,21 @@ pub struct Status {
     pub candidates: usize,
     pub visible: usize,
     pub culled: usize,
-    pub class_counts: [usize; 8],
+    pub class_counts: [usize; CLASSES.len()],
 }
 /// Additional bounded offscreen-tag padding and eight depth-only ranges.
-pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<[Range<u32>;8]>();
+pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<[Range<u32>; CLASSES.len()]>();
 struct Staged {
     camera: CameraUniform,
     status: Status,
-    ranges: [Range<u32>; 8],
-    shadow: [Range<u32>; 8],
+    ranges: [Range<u32>; CLASSES.len()],
+    shadow: [Range<u32>; CLASSES.len()],
 }
 struct Frame {
     scratch: Vec<Tagged>,
     packed: Vec<Packed>,
-    ranges: [Range<u32>; 8],
-    shadow_ranges:[Range<u32>;8],
+    ranges: [Range<u32>; CLASSES.len()],
+    shadow_ranges:[Range<u32>; CLASSES.len()],
     camera: Option<CameraUniform>,
     status: Status,
 }
@@ -127,9 +127,9 @@ impl Frame {
         &mut self,
         camera: Camera,
         aspect: f32,
-        bounds: &[[[f32; 3]; 2]; 8],
+        bounds: &[[[f32; 3]; 2]; CLASSES.len()],
         instances: impl IntoIterator<Item = Instance>,
-    ) -> Result<(CameraUniform, Status, [Range<u32>; 8])> {
+    ) -> Result<(CameraUniform, Status, [Range<u32>; CLASSES.len()])> {
         let staged = self.stage(camera,aspect,bounds,instances)?;
         self.pack(&staged);
         Ok((staged.camera,staged.status,staged.ranges))
@@ -138,7 +138,7 @@ impl Frame {
         &mut self,
         camera: Camera,
         aspect: f32,
-        bounds: &[[[f32; 3]; 2]; 8],
+        bounds: &[[[f32; 3]; 2]; CLASSES.len()],
         instances: impl IntoIterator<Item = Instance>,
     ) -> Result<Staged> {
         ensure!(aspect.is_finite() && aspect > 0., "city car aspect");
@@ -149,7 +149,7 @@ impl Frame {
             "city car camera"
         );
         self.scratch.clear();
-        let mut totals = [0u32;8];
+        let mut totals = [0u32; CLASSES.len()];
         let mut status = Status::default();
         for i in instances {
             ensure!(
@@ -276,7 +276,7 @@ struct Body {
 pub(crate) struct CityCars {
     pub(crate) impacts:impacts::Bank,
     bodies: Vec<Body>,
-    bounds: [[[f32; 3]; 2]; 8],
+    bounds: [[[f32; 3]; 2]; CLASSES.len()],
     instances: wgpu::Buffer,
     pub(super) legacy: wgpu::RenderPipeline,
     frame: Frame,
@@ -589,8 +589,8 @@ pub(crate) mod tests {
             near: 0.1,
         }
     }
-    fn bounds() -> [[[f32; 3]; 2]; 8] {
-        [[[-1., 0., -2.], [1., 1.5, 2.]]; 8]
+    fn bounds() -> [[[f32; 3]; 2]; CLASSES.len()] {
+        [[[-1., 0., -2.], [1., 1.5, 2.]]; CLASSES.len()]
     }
     fn instance(class: FourWheelClass, x: f32) -> Instance {
         Instance {
@@ -601,7 +601,7 @@ pub(crate) mod tests {
     }
     fn reference(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
         let mut outside = [true; 6];
-        for k in 0..8 {
+        for k in 0..CLASSES.len() {
             let p = matrix
                 * glam::Vec4::new(
                     bounds[k & 1][0],
@@ -712,7 +712,7 @@ pub(crate) mod tests {
                     camera(),
                     1.5,
                     &geometry,
-                    (0..MAX_INSTANCES).map(|i| instance(CLASSES[(i + step) % 8], 0.)),
+                    (0..MAX_INSTANCES).map(|i| instance(CLASSES[(i + step) % CLASSES.len()], 0.)),
                 )
                 .unwrap();
             assert_eq!(s.visible, MAX_INSTANCES);
@@ -790,8 +790,8 @@ pub(crate) mod tests {
             assert!(heavy.body(class).is_some(),"complete genuine specialized body {class:?}");
         }
         let (_,status,ranges)=frame.prepare(camera(),1.5,&bounds(),CLASSES.into_iter().chain(dedicated).filter(|class|class.ordinary()).map(|class|instance(class,0.))).unwrap();
-        assert_eq!(status.candidates,8);
-        assert_eq!(status.class_counts,[1;8]);
+        assert_eq!(status.candidates,CLASSES.len());
+        assert_eq!(status.class_counts,[1; CLASSES.len()]);
         assert!(ranges.iter().all(|range|range.len()==1));
         assert!(CLASSES.into_iter().all(|class|class.ordinary()&&!class.heavy_road()));
     }

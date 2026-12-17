@@ -539,7 +539,7 @@ export function launcherPrepared(spec, launcher, included) {
 
 const hex64 = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const NEAR_CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'];
+const NEAR_CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic'];
 const NEAR_SOURCES = ['src/car.ts', 'src/streetWheels.ts', 'src/passengerCabin.ts', 'src/registrationPlates.ts', 'src/sedanFinish.ts'];
 const FORMED_HASH = 'd47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24';
 const FORMED_ASSETS = {
@@ -611,7 +611,7 @@ function metadataJson(bytes, start, length, what) {
 export function nearTrafficIdentity(cache, carsGlb) {
   if (cache.length < 64 || cache.length > 16 << 20 || cache.toString('latin1', 0, 8) !== 'SOPNEAR1') fail('near traffic cache header/byte budget');
   const u32 = (o) => cache.readUInt32LE(o);
-  if (u32(8) !== 1 || u32(20) !== 8 || cache.subarray(24, 32).some((b) => b !== 0)) fail('unsupported near traffic cache version');
+  if (u32(8) !== 1 || u32(20) !== NEAR_CLASSES.length || cache.subarray(24, 32).some((b) => b !== 0)) fail('unsupported near traffic cache version');
   const json = u32(12), payload = u32(16);
   if (json > 256 * 1024 || 64 + json + payload !== cache.length) fail('near traffic metadata/payload size mismatch');
   if (sha256(cache.subarray(64)) !== cache.toString('hex', 32, 64)) fail('near traffic whole cache checksum mismatch');
@@ -619,7 +619,7 @@ export function nearTrafficIdentity(cache, carsGlb) {
   const keys = ['bodies', 'cars_sha256', 'format', 'generator_sha256', 'payload_sha256', 'source_hashes', 'source_stage', 'three_revision'];
   if (!p || typeof p !== 'object' || !sameJson(Object.keys(p).sort(), keys)) fail('near traffic metadata fields');
   if (p.format !== 'sop-near-traffic-v1' || p.source_stage !== 'source-street-wheels-pre-formed' || p.three_revision !== '187'
-    || !Array.isArray(p.bodies) || p.bodies.length !== 8) fail('unsupported near traffic source stage/catalogue');
+    || !Array.isArray(p.bodies) || p.bodies.length !== NEAR_CLASSES.length) fail('unsupported near traffic source stage/catalogue');
   if (!hex64(p.cars_sha256) || p.cars_sha256.toLowerCase() !== sha256(carsGlb)) fail('near traffic cache was prepared from a different public cars.glb');
   const data = cache.subarray(64 + json);
   if (!hex64(p.payload_sha256) || p.payload_sha256.toLowerCase() !== sha256(data)) fail('near traffic geometry checksum mismatch');

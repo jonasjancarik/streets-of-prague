@@ -83,13 +83,13 @@ impl DriverFrame {
     fn prepare(
         &mut self,
         frame: &super::Frame,
-        cabins: &[Vec<f64>; 8],
+        cabins: &[Vec<f64>; super::CLASSES.len()],
         seats: &AvatarDriverSeats,
         roles: &[DriverInstance],
     ) -> Result<(DriverStatus, [Range<u32>; 3])> {
         self.prepare_with_police(frame,cabins,seats,roles,None)
     }
-    fn prepare_with_police(&mut self,frame:&super::Frame,cabins:&[Vec<f64>;8],seats:&AvatarDriverSeats,roles:&[DriverInstance],police:Option<&super::police::ReadyPoliceCars>)->Result<(DriverStatus,[Range<u32>;3])>{
+    fn prepare_with_police(&mut self,frame:&super::Frame,cabins:&[Vec<f64>; super::CLASSES.len()],seats:&AvatarDriverSeats,roles:&[DriverInstance],police:Option<&super::police::ReadyPoliceCars>)->Result<(DriverStatus,[Range<u32>;3])>{
         self.pending=true;
         self.police=None;
         ensure!(
@@ -665,8 +665,8 @@ mod tests {
         )
         .unwrap()
     }
-    fn cabins() -> [Vec<f64>; 8] {
-        let b = std::fs::read(public().join("cars.glb"))
+    fn cabins() -> [Vec<f64>; CLASSES.len()] {
+        let b = std::fs::read(public().join("e0af0444/cars.glb"))
         .unwrap();
         let glb = gltf_json(&b);
         std::array::from_fn(|i| {

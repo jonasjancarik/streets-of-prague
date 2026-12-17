@@ -174,7 +174,7 @@ fn source_car_type(raw: &str) -> bool {
 #[test]
 fn source_type_membership_is_exact_and_case_sensitive() {
     for name in [
-        "hatch", "sedan", "coupe", "estate", "suv", "van", "taxi", "pickup",
+        "hatch", "sedan", "coupe", "estate", "suv", "van", "taxi", "pickup", "mini", "mpv", "smallvan", "classic",
         "police", "bike", "moto", "truck", "artic", "bus", "minibus", "fire",
         "ambulance", "garbage",
     ] {

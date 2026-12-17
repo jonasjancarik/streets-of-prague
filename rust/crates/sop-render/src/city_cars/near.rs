@@ -119,7 +119,7 @@ pub struct Status {
     pub candidates: usize,
     pub near: usize,
     pub far: usize,
-    pub class_counts: [usize; 8],
+    pub class_counts: [usize; CLASSES.len()],
 }
 #[derive(Clone, Copy)]
 struct History {
@@ -169,7 +169,7 @@ struct Frame {
     formed_active: bool,
     formed_coupe_active: bool,
     cockpit: Option<CityActorId>,
-    ranges: [Range<u32>; 8],
+    ranges: [Range<u32>; CLASSES.len()],
     status: Status,
     camera: Option<CameraUniform>,
     player: Option<CityActorId>,
@@ -250,20 +250,20 @@ impl Frame {
         &mut self,
         camera: Camera,
         view: NearView,
-        mounts: &[[f64; 16]; 8],
+        mounts: &[[f64; 16]; CLASSES.len()],
         instances: &[Instance],
-    ) -> Result<(Status, [Range<u32>; 8])> {
+    ) -> Result<(Status, [Range<u32>; CLASSES.len()])> {
         self.prepare_with_player(camera, view, mounts, instances, None, false)
     }
     fn prepare_with_player(
         &mut self,
         camera: Camera,
         view: NearView,
-        mounts: &[[f64; 16]; 8],
+        mounts: &[[f64; 16]; CLASSES.len()],
         instances: &[Instance],
         player: Option<&player::DrivenInstance>,
         collect_formed: bool,
-    ) -> Result<(Status, [Range<u32>; 8])> {
+    ) -> Result<(Status, [Range<u32>; CLASSES.len()])> {
         ensure!(instances.len()+usize::from(player.is_some())<=self.ids.capacity(),"near traffic logical input capacity");
         view.validate()?;
         self.preflight_near(camera,view,instances,player)?;
@@ -495,7 +495,7 @@ impl Frame {
         });
         Ok((status, ranges))
     }
-    fn commit(&mut self, status: Status, ranges: [Range<u32>; 8], camera: CameraUniform) {
+    fn commit(&mut self, status: Status, ranges: [Range<u32>; CLASSES.len()], camera: CameraUniform) {
         self.sequence += 1;
         self.pending = false;
         std::mem::swap(&mut self.history, &mut self.next_history);
@@ -713,13 +713,13 @@ struct Scene {
 }
 pub struct ReadyNearCityCars {
     token: Arc<()>,
-    cabins: [Vec<f64>; 8],
+    cabins: [Vec<f64>; CLASSES.len()],
     owner: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
     scene: Option<Scene>,
     bodies: Vec<Body>,
-    mounts: [[f64; 16]; 8],
+    mounts: [[f64; 16]; CLASSES.len()],
     instances: crate::road_pose::Bank,
     external:crate::road_pose::Bank,
     dents:crate::road_pose::Bank,
@@ -753,7 +753,7 @@ impl ReadyNearCityCars {
     /// The caller must retain/check `token()` and use the published class range.
     pub(crate) fn formed_pose_resources(
         &self,
-    ) -> (&wgpu::BindGroupLayout, &wgpu::BindGroup, &[Range<u32>; 8]) {
+    ) -> (&wgpu::BindGroupLayout, &wgpu::BindGroup, &[Range<u32>; CLASSES.len()]) {
         (&self.pose_layout, &self.bind, &self.frame.ranges)
     }
     pub(crate) fn cockpit_id(&self) -> Option<CityActorId> {
@@ -1071,7 +1071,7 @@ impl Renderer {
         validate_limits_mode(&self.device.limits(),mode)?;
         if mode==crate::road_pose::Mode::Storage{validate_dent_limits(&self.device.limits())?;}
         ensure!(
-            self.city_cars.is_some() && s.bodies().len() == 8,
+            self.city_cars.is_some() && s.bodies().len() == CLASSES.len(),
             "near car original far bank/all classes required"
         );
         ensure!(
@@ -1686,7 +1686,7 @@ mod tests {
         let mut far=super::super::Frame::new();
         far.scratch=Vec::with_capacity(count);
         far.packed=Vec::with_capacity(count);
-        let bounds=[[[-2.,-1.,-1.],[2.,1.,1.]];8];
+        let bounds=[[[-2.,-1.,-1.],[2.,1.,1.]]; CLASSES.len()];
         let (_,status,_)=far.prepare(camera(),1.,&bounds,frame.far.iter().copied()).unwrap();
         assert_eq!(status.candidates,count-2);
         assert_eq!(status.culled,count-2);
@@ -1737,11 +1737,11 @@ mod tests {
             near: 0.1,
         }
     }
-    fn mounts() -> [[f64; 16]; 8] {
+    fn mounts() -> [[f64; 16]; CLASSES.len()] {
         [[
             1.15, 0.31, -0.73, 0.21, 1.15, 0.31, 0.73, 0.21, -1.27, 0.31, -0.73, 0.21, -1.27, 0.31,
             0.73, 0.21,
-        ]; 8]
+        ]; CLASSES.len()]
     }
     fn instance(id: CityActorId, class: FourWheelClass, x: f64) -> Instance {
         Instance {
@@ -2099,7 +2099,7 @@ mod tests {
         let mut input: Vec<_> = leases
             .iter()
             .enumerate()
-            .map(|(i, l)| instance(l.id(), CLASSES[i % 8], (i % 20) as f64 * 0.5))
+            .map(|(i, l)| instance(l.id(), CLASSES[i % CLASSES.len()], (i % 20) as f64 * 0.5))
             .collect();
         let mut f = Frame::new();
         let bytes = f.cpu_bytes();
@@ -2164,7 +2164,7 @@ mod tests {
         let _ = f.prepare(bad, view, &mounts(), &[car]).unwrap();
         assert!(
             super::super::Frame::new()
-                .prepare(bad, 1.5, &[[[-1.; 3], [1.; 3]]; 8], f.far.iter().copied())
+                .prepare(bad, 1.5, &[[[-1.; 3], [1.; 3]]; CLASSES.len()], f.far.iter().copied())
                 .is_err()
         );
         assert_eq!(f.status.near, status.near);

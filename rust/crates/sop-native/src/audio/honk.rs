@@ -139,7 +139,7 @@ pub fn four_wheel(class: FourWheelClass) -> Kind {
     use FourWheelClass::*;
     match class {
         Bus | Minibus | Fire | Truck | Artic | Garbage => Kind::Heavy,
-        Hatch | Sedan | Suv | Van | Coupe | Estate | Taxi | Pickup | Police | Ambulance => Kind::Car,
+        Hatch | Sedan | Suv | Van | Coupe | Estate | Mini | Mpv | Smallvan | Classic | Taxi | Pickup | Police | Ambulance => Kind::Car,
     }
 }
 /// Horn family of an actual cycle origin (a bicycle rings its bell).

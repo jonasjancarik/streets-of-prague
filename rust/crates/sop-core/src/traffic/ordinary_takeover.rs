@@ -117,7 +117,7 @@ mod tests {
             .add_batch(serde_json::from_value(fixture["raws"].clone()).unwrap())
             .unwrap();
         for kind in [
-            "sedan", "hatch", "van", "suv", "estate", "taxi", "coupe", "pickup",
+            "sedan", "hatch", "van", "suv", "estate", "taxi", "coupe", "pickup", "mini", "mpv", "smallvan", "classic",
         ] {
             let ids = CityIds::new(graph.budget(), 1).unwrap();
             let mut traffic = spawn(&graph, &ids, kind);

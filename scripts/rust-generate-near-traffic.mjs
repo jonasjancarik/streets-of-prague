@@ -23,7 +23,7 @@ const base = readFileSync(new URL('public/e0af0444/cars.glb', root));
 const scene = (await new GLTFLoader().setMeshoptDecoder((await import('three/examples/jsm/libs/meshopt_decoder.module.js')).MeshoptDecoder).parseAsync(base.buffer.slice(base.byteOffset, base.byteOffset + base.byteLength), '')).scene;
 scene.updateMatrixWorld(true);
 await loadCars('data:model/gltf-binary;base64,' + base.toString('base64'));
-const classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'];
+const classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic'];
 const sha = b => createHash('sha256').update(b).digest('hex');
 const payloads = [], bodies = [];
 let offset = 0;
@@ -55,7 +55,7 @@ const metadata = { format: 'sop-near-traffic-v1', source_stage: 'source-street-w
   cars_sha256: sha(base), source_hashes: Object.fromEntries(files.map(f => [f, sha(readFileSync(new URL(f, root)))])),
   generator_sha256: sha(readFileSync(fileURLToPath(import.meta.url))), payload_sha256: sha(payload), bodies };
 const json = Buffer.from(JSON.stringify(metadata)), header = Buffer.alloc(64);
-header.write('SOPNEAR1'); header.writeUInt32LE(1, 8); header.writeUInt32LE(json.length, 12); header.writeUInt32LE(payload.length, 16); header.writeUInt32LE(8, 20);
+header.write('SOPNEAR1'); header.writeUInt32LE(1, 8); header.writeUInt32LE(json.length, 12); header.writeUInt32LE(payload.length, 16); header.writeUInt32LE(classes.length, 20);
 createHash('sha256').update(json).update(payload).digest().copy(header, 32);
 const result = Buffer.concat([header, json, payload]);
 if (result.length > 16 * 1024 * 1024 || json.length > 256 * 1024) throw Error('Near traffic cache budget exceeded');

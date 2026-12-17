@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1005 Integrate Mini, MPV, small van and Classic into ordinary traffic (17 Dec 2026)
+
+Generated 117 exact e0af0444 profiles and 22 weighted Source constructor rows. Four new classes join ordinary ownership, Rapier admission, pit response, seat transfers, save constructors and export, parking, traffic, steering guidance and horn selection. Updated default Hatch doors for the new authored geometry. Preserved original eight model indices and appended four classes to far, near, seat, shadow, cabin and lamp consumers. Updated portable bank and Windows cache contract. New near-traffic-v1.bin is 11904276 bytes, SHA 4f4c3d379efe9a503bf025fb6dcc76eda1e238ad320243ec9d76760d8414641a. Retained previous cache as near-traffic-eight.bin and added a separate upstream door and weather catalogue fixture. Native and Wasm strict checks passed and six test targets compiled. Revalidate physical traces, constructor RNG, legacy saves, parking, dynamic handoffs, lamps, seats, geometry and package identity. No runtime claims.
+
 ## R1004 Resolve streamed doorway overlaps and level-aware walker fences (17 Dec 2026)
 
 Applied the upstream 2.5 m ground separation to the indexed and scalar standing fence queries used by walking, seat exits, support and contact consumers. Ground-level walkers obstructed by a newly loaded doorway search along velocity for up to 16 five-centimetre samples. Walls, other steps, standing barriers and unresolved ground prevent passage. Bicycles retain physical contacts and crowd obstruction velocities without triggering vehicle panic. First-person fallback hides the simple body in colour while retaining shadows. Added regression cases for fence levels and blocked exits. Strict Windows and Wasm checks and six-crate test compilation passed. Recheck stacked streets, late facades, crowd avoidance, seat transfers and eye views at stabilization.

@@ -22,10 +22,14 @@ pub enum FourWheelClass {
     Truck,
     Artic,
     Garbage,
+    Mini,
+    Mpv,
+    Smallvan,
+    Classic,
 }
 impl FourWheelClass {
     /// Genuine ordinary Source road bodies; service and fitted bodies have separate owners.
-    pub const fn ordinary(self)->bool {matches!(self,Self::Hatch|Self::Sedan|Self::Suv|Self::Van|Self::Coupe|Self::Estate|Self::Taxi|Self::Pickup)}
+    pub const fn ordinary(self)->bool {matches!(self,Self::Hatch|Self::Sedan|Self::Suv|Self::Van|Self::Coupe|Self::Estate|Self::Mini | Self::Mpv | Self::Smallvan | Self::Classic|Self::Taxi|Self::Pickup)}
     pub const fn heavy_road(self)->bool {matches!(self,Self::Truck|Self::Artic|Self::Garbage)}
     pub const fn body_key(self) -> &'static str {
         match self {
@@ -35,6 +39,10 @@ impl FourWheelClass {
             Self::Van => "van",
             Self::Coupe => "coupe",
             Self::Estate => "estate",
+            Self::Mini => "mini",
+            Self::Mpv => "mpv",
+            Self::Smallvan => "smallvan",
+            Self::Classic => "classic",
             Self::Taxi => "taxi",
             Self::Pickup => "pickup",
             Self::Police => "police",

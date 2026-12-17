@@ -93,7 +93,7 @@ pub struct PreparedNearTraffic {
     pub provenance: Provenance,
     pub encoded_bytes: usize,
     identity: super::ModelIdentity,
-    fitted: [Option<super::headlights::Mount>;8],
+    fitted: [Option<super::headlights::Mount>;CLASSES.len()],
 }
 fn hash_text(text: &str) -> Result<[u8; 32]> {
     ensure!(
@@ -165,8 +165,8 @@ impl PreparedNearTraffic {
     /// Call only under a prepaid cold loan; input+expanded output coexist.
     pub fn from_portable(cars_glb:&[u8])->Result<Self>{
         use std::io::Read;
-        const SIZE:usize=8102548;
-        const HASH:[u8;32]=[0xe5,0x55,0xe6,0x3f,0x08,0xf5,0x6b,0xb7,0x33,0x59,0x6b,0x3a,0x19,0x62,0x3d,0x26,0x95,0x31,0x66,0x5d,0x42,0x1c,0xac,0x11,0xb4,0x14,0x94,0x12,0xdb,0xa1,0x21,0x0b];
+        const SIZE:usize=11904276;
+        const HASH:[u8;32]=[0x4f,0x4c,0x3d,0x37,0x9e,0xfe,0x9a,0x50,0x3b,0xf0,0x25,0xfb,0x6d,0xcc,0x76,0xed,0xa1,0xe2,0x38,0xad,0x32,0x02,0x43,0xec,0x9d,0x76,0x76,0x0d,0x84,0x14,0x64,0x1a];
         let mut bytes=Vec::new();bytes.try_reserve_exact(SIZE+1)?;
         flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/near-traffic-v1.bin.gz")[..])
             .take((SIZE+1)as u64).read_to_end(&mut bytes)?;
@@ -278,7 +278,7 @@ impl PreparedNearTraffic {
                     .context("near traffic source pin missing")?,
             )?;
         }
-        let mut fitted=[None;8];
+        let mut fitted=[None;CLASSES.len()];
         let mut cursor = 0usize;
         let mut predicted = size_of::<Self>() + json * 4;
         for (i, (info, class)) in provenance
@@ -383,7 +383,7 @@ impl PreparedNearTraffic {
             cursor == data.len(),
             "near traffic unowned geometry payload"
         );
-        let mut bodies = Vec::with_capacity(8);
+        let mut bodies = Vec::with_capacity(CLASSES.len());
         for info in &provenance.bodies {
             let vertex_data = &data[info.vertex_offset..info.index_offset];
             let mut vertices = Vec::with_capacity(info.vertex_count);

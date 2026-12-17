@@ -620,7 +620,7 @@ function facadeBin(f, index, tile, ipr, { inputs = ['index.json', 'tiles/0_0.jso
     Buffer.from(sha(payload), 'hex'), payload]);
 }
 
-function nearBin(cars, { classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'] } = {}) {
+function nearBin(cars, { classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic'] } = {}) {
   const span = 3 * 52 + 3 * 4;
   const bodies = classes.map((c, i) => ({ class: c, vertex_offset: i * span, vertex_count: 3, index_offset: i * span + 156, index_count: 3,
     groups: [], wheel_mounts: Array(16).fill(0), cabin_layout: [], bounds: [[0, 0, 0], [1, 1, 1]] }));
@@ -630,7 +630,7 @@ function nearBin(cars, { classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'es
       'src/registrationPlates.ts', 'src/sedanFinish.ts'].map((s) => [s, 'b'.repeat(64)])),
     generator_sha256: 'c'.repeat(64), payload_sha256: sha(data), bodies }));
   const tail = Buffer.concat([meta, data]);
-  return Buffer.concat([Buffer.from('SOPNEAR1'), u32(1), u32(meta.length), u32(data.length), u32(8), Buffer.alloc(8),
+  return Buffer.concat([Buffer.from('SOPNEAR1'), u32(1), u32(meta.length), u32(data.length), u32(classes.length), Buffer.alloc(8),
     Buffer.from(sha(tail), 'hex'), tail]);
 }
 
@@ -804,7 +804,7 @@ test('refuses mismatched, incomplete or unexpected prepared inputs before writin
   let f = preparedFixture();
   put(join(f.near), nearBin(Buffer.from('another cars.glb')));
   refuse(f, f.prepared, /different public cars\.glb/);
-  put(join(f.near), nearBin(readFileSync(join(f.pub, 'cars.glb')), { classes: ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'pickup', 'taxi'] }));
+  put(join(f.near), nearBin(readFileSync(join(f.pub, 'cars.glb')), { classes: ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'pickup', 'taxi', 'mini', 'mpv', 'smallvan', 'classic'] }));
   refuse(f, f.prepared, /class\/geometry/);
   refuse(f, { ...f.opts, nearTrafficCache: dirname(f.near) }, /must be a regular file/);
   f = preparedFixture();
