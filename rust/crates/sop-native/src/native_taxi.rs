@@ -162,8 +162,32 @@ struct CabSearch {
     centre: [f64;2],
     radius: f64,
 }
+// Taxis constructs one compact, source-ordered list per map. Digits and
+// pointer cells index the displayed list, not the global Prague catalogue.
+#[derive(Clone, Copy)]
+struct Places(u16);
+impl Default for Places {
+    fn default() -> Self { Self((1 << PLACES.len()) - 1) }
+}
+impl Places {
+    fn inside(bounds: Option<[f64; 4]>) -> Self {
+        let Some([west, south, east, north]) = bounds else { return Self(0); };
+        let mut mask = 0;
+        for (i, &(_, lon, lat)) in PLACES.iter().enumerate() {
+            if west < lon && lon < east && south < lat && lat < north {
+                mask |= 1 << i;
+            }
+        }
+        Self(mask)
+    }
+    fn len(self) -> usize { self.0.count_ones() as usize }
+    fn source(self, slot: usize) -> Option<usize> {
+        (0..PLACES.len()).filter(|i| self.0 & (1 << i) != 0).nth(slot)
+    }
+}
 #[derive(Default)]
 pub(super) struct State {
+    places: Places,
     phase: Phase,
     id: Option<CityActorId>,
     pending: Option<Action>,
@@ -240,14 +264,14 @@ impl State {
             return None;
         }
         let (index, witness) = if self.riding() {
-            let half = PLACES.len().div_ceil(2);
+            let half = self.places.len().div_ceil(2);
             let line = row.checked_sub(rows.checked_sub(half)?)?;
             let column = col / PLACE_COLUMN;
             if line >= half || column > 1 {
                 return None;
             }
             let i = line + half * column;
-            if i >= PLACES.len() || col % PLACE_COLUMN >= 5 + place_name(i, cs).chars().count() {
+            if col % PLACE_COLUMN >= 5 + place_name(self.places.source(i)?, cs).chars().count() {
                 return None;
             }
             (i, self.id?.encoded())
@@ -379,9 +403,13 @@ impl State {
         }
         let n = match self.phase {
             Phase::Menu => 3,
-            Phase::Riding => 10,
+            Phase::Riding => self.places.len(),
             _ => return false,
         };
+        if n == 0 {
+            return matches!(key, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Space)
+                || DIGITS.contains(&key);
+        }
         let index = match key {
             KeyCode::ArrowUp => {
                 self.cursor_visible = true;
@@ -443,6 +471,7 @@ impl App {
                 {
                     self.taxi = State {
                         phase: Phase::Menu,
+                        places: Places::inside(self.streaming.as_ref().and_then(|s| s.index().bbox_wgs84)),
                         marker_clock:self.taxi.marker_clock,
                         scale: 1.,
                         ..Default::default()
@@ -680,7 +709,8 @@ impl App {
     fn taxi_route(&mut self, dest: Option<usize>) -> Result<()> {
         let stream = self.streaming.as_ref().context("taxi graph")?;
         let goal = if let Some(i) = dest {
-            let (_, lon, lat) = PLACES[i];
+            let source = self.taxi.places.source(i).context("taxi destination outside this map")?;
+            let (_, lon, lat) = PLACES[source];
             stream.index().projection()?.to_local(lon, lat)?
         } else {
             [self.game.walker.x, self.game.walker.y]
@@ -905,8 +935,8 @@ impl State {
     fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64, touch:bool) -> &[String] {
         self.cursor_visible |= pad;
         use std::fmt::Write;
-        let dest = self.dest.map_or(if cs {"Kam?"}else{"Where to?"}, |i|place_name(i,cs));
-        let choose=if pad {"D-PAD  A"}else if touch {if cs {"Klepni na cíl"}else{"Tap a destination"}}else{"1-0  UP/DOWN  SPACE"};
+        let dest = self.dest.and_then(|i| self.places.source(i)).map_or(if cs {"Kam?"}else{"Where to?"}, |i|place_name(i,cs));
+        let choose=if self.places.len()==0 {if cs {"Žádné cíle na mapě"}else{"No destinations on this map"}}else if pad {"D-PAD  A"}else if touch {if cs {"Klepni na cíl"}else{"Tap a destination"}}else if self.places.len()<10 {"UP/DOWN  SPACE"}else{"1-0  UP/DOWN  SPACE"};
         let _=write!(self.rows[1],"{dest}   {choose}");
         if self.loading {
             self.rows[1].push_str(if cs {"   Načítání ulic"}else{"   Loading streets"});
@@ -919,13 +949,11 @@ impl State {
         }
         // Keep the whole list selectable without hiding the street ahead.
         // Up/down follows number order, first down the left column.
-        let half = PLACES.len().div_ceil(2);
+        let half = self.places.len().div_ceil(2);
         for row in 0..half {
             for i in [row, row + half] {
-                if i >= PLACES.len() {
-                    continue;
-                }
-                let name = place_name(i, cs);
+                let Some(source) = self.places.source(i) else { continue };
+                let name = place_name(source, cs);
                 let cursor = if self.cursor_visible && i == self.selected { ">" } else { " " };
                 let chosen = if self.dest == Some(i) { "*" } else { " " };
                 let _ = write!(
@@ -1066,6 +1094,31 @@ mod tests {
                 s.phase=Phase::Riding;
                 assert_eq!(s.pointer_choice(7,0,start,cs),None);
             }
+        }
+    }
+    #[test]
+    fn clipped_city_uses_compact_destination_slots_and_empty_city_never_routes() {
+        let budget = sop_core::network::GraphBudget::new(Default::default());
+        let pool = sop_core::city_identity::CityIds::new(&budget, 7).unwrap();
+        let lease = pool.allocate().unwrap();
+        let places = Places::inside(Some([14.4196, 50.0754, 14.436, 50.10]));
+        assert_eq!(places.len(), 3);
+        assert_eq!([0, 1, 2].map(|i| places.source(i)), [Some(1), Some(2), Some(8)]);
+        let mut ride = State { phase: Phase::Riding, places, id: Some(lease.id()), ..Default::default() };
+        assert!(ride.choice(KeyCode::ArrowUp));
+        assert_eq!(ride.selected, 2);
+        let rows = ride.destination_rows(false, false, 0., false);
+        assert_eq!(rows.len(), 4);
+        assert!(rows[2].contains(place_name(8, false)));
+        assert_eq!(ride.pointer_choice(4, 2, PLACE_COLUMN + 5, false), Some((KeyCode::Digit3, lease.id().encoded())));
+        assert!(ride.pointer_choice(4, 3, PLACE_COLUMN + 5, false).is_none());
+        assert!(ride.choice(KeyCode::Space));
+        assert!(matches!(ride.pending, Some(Action::Go(2))));
+        ride.pending = None;
+        ride.places = Places::inside(Some([4., 50., 5., 51.]));
+        for key in [KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::Space, KeyCode::Digit1] {
+            assert!(ride.choice(key));
+            assert!(ride.pending.is_none());
         }
     }
     #[test]

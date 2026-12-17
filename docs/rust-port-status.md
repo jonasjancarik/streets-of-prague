@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R957 Filter passenger taxi destinations to the active map (17 Dec 2026)
+
+The taxi list now uses the strict source WGS84 bounds and original destination order. All ten destinations fit the Prague index. Partial maps compact digits, cursor, screen reader and touch columns together. Empty maps have no routable choices and retain the ordinary exit. Actual route planning resolves each compact slot back to its geographic destination. Strict native and test compilation passed including clipped and empty lists. Ride outcomes remain unverified.
+
 ## R956 Sample the passenger taxi beacon before city movement (17 Dec 2026)
 
 The live beacon now snapshots the actual cab position, support and proximity after pending actions and before the arrival check and city steps. Closing an order clears the snapshot while retaining animation phase. Touch and keyboard boarding still consult the live waiting cab. Strict native and test compilation passed. The approach frame and physical holds remain unverified.

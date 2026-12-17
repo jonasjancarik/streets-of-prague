@@ -77,7 +77,7 @@ impl Reader {
         self.owner = None;
     }
     pub fn update(&mut self, panel: Panel, dialog: bool, rows: &[String]) -> Option<&str> {
-        if panel == Panel::Taxi && !dialog && let [title, status] = rows {
+        if panel == Panel::Taxi && !dialog && let [title, status] = rows && !title.contains(" KM/H   ") {
             let mut fields = title.split("   ");
             // TAXI, wallet, firm, running range/bearing, optional cancel.
             // Suppress movement and changing ETA. Keep proximity actions,
@@ -446,7 +446,7 @@ impl Reader {
                         .map_or(row(11), |(s, _)| s);
                     add(key);
                 }
-                Panel::Taxi if rows.len() == 4 => {
+                Panel::Taxi if rows.len() == 4 && !row(0).contains(" KM/H   ") => {
                     add(row(0));
                     if let Some(selected) = (1..4).find_map(|i| row(i).strip_prefix("> ")) {
                         add(selected);
@@ -456,7 +456,7 @@ impl Reader {
                         }
                     }
                 }
-                Panel::Taxi if rows.len() == 7 => {
+                Panel::Taxi if (2..=7).contains(&rows.len()) => {
                     // Do not read the running meter or the fast-forward multiplier.
                     let mut status = row(1).split("   ");
                     add(status.next().unwrap_or(""));
@@ -466,12 +466,13 @@ impl Reader {
                     add(row(0).split("   ").nth(5).unwrap_or(""));
                     add(status.next().filter(|s| !s.contains('×')).unwrap_or(""));
                     let mut choices = [""; 10];
+                    let half = rows.len() - 2;
                     for (i, line) in rows.iter().skip(2).enumerate() {
                         let split = line
                             .char_indices()
                             .nth(crate::native_taxi::PLACE_COLUMN)
                             .map_or(line.len(), |(i, _)| i);
-                        (choices[i], choices[i + 5]) = line.split_at(split);
+                        (choices[i], choices[i + half]) = line.split_at(split);
                     }
                     if let Some(focus) = choices.iter().find_map(|s| s.strip_prefix("> ")) {
                         add(focus);
@@ -877,6 +878,15 @@ mod tests {
             reader.update(Panel::None, true, &dialog),
             Some("Jarka Díky Enter")
         );
+    }
+    #[test]
+    fn shortened_destination_list_does_not_read_firm_or_dispatch_controls() {
+        let mut reader = Reader::default();
+        let rows = ["TAXI   150   Zipp   20 KM/H   Meter 25   X Get out",
+            "Where to?   D-PAD  A", ">    Main Station", "     Charles Square"].map(String::from);
+        assert_eq!(reader.update(Panel::Taxi, false, &rows), Some("Where to?. X Get out. Main Station"));
+        let mut reader = Reader::default();
+        assert_eq!(reader.update(Panel::Taxi, false, &rows[..2]), Some("Where to?. X Get out. D-PAD  A"));
     }
     #[test]
     fn riding_announces_exit_and_blocked_streets_once_without_reading_the_meter() {
