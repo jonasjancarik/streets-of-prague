@@ -74,7 +74,13 @@ pub struct EffectiveSource {
     pub hus_memorial: Override,
 }
 #[derive(Debug, Deserialize)]
+struct ParkingSurface {
+    rings: Polygon,
+}
+#[derive(Debug, Deserialize)]
 pub struct SoundTile {
+    #[serde(rename = "technicalLots")]
+    technical_lots: Option<Vec<ParkingSurface>>,
     #[serde(skip)]
     pub(crate) solid: Vec<Polygon>,
     pub r#box: [f64; 4],
@@ -142,7 +148,13 @@ impl SoundTile {
                 depth = depth.saturating_sub(1);
             }
         }
-        serde_json::from_slice(&raw).map_err(|_| Error::Invalid)
+        let mut tile: Self = serde_json::from_slice(&raw).map_err(|_| Error::Invalid)?;
+        // tiles.ts calls technicalParking before evaluating footSurfaces.
+        // An explicitly empty lot list removes the old parking footprint.
+        if let Some(lots) = tile.technical_lots.take() {
+            tile.areas.insert("parking".into(), lots.into_iter().map(|lot| lot.rings).collect());
+        }
+        Ok(tile)
     }
     fn apply_patches(&mut self) -> Result<[bool;5]> {
         self.validate()?;

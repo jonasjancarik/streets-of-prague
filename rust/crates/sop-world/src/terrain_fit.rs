@@ -395,6 +395,8 @@ mod tests {
                 }
                 let parking = tile.prepare_parking_inputs(index.clone(), &bytes)?;
                 if tile.sections.iter().any(|s| s.bays.is_some()) {
+                    let sound = crate::sound_surface::SoundTile::decode(&bytes)?;
+                    ensure!(sound.areas.get("parking") == tile.areas.get("parking"), "parking footing mismatch");
                     let lots = parking.inputs().effective_lots().map(|lot| lot.rings);
                     ensure!(lots.eq(tile.areas["parking"].iter()), "technical parking mismatch");
                 }

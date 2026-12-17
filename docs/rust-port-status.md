@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1098 Use the same surveyed parking polygons for sound and vegetation (17 Dec 2026)
+
+Shared foot surface decoding now replaces legacy parking areas with the technical lot rings, including explicit empty results, as the street and vehicle paths already do. The staged map test compares both consumers. Four focused Rust tests passed for the survey, rail identity and passage geometry. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1097 Use the map train timetable for entrances and paid trips (17 Dec 2026)
 
 Native map loading reads the bounded trains.json from the same root as metro.json. Retain the immutable file with the marker catalogue for network assembly, including its transfers. Preserve legacy Prague survey support when absent and Source Metro-only behavior for malformed optional fields. Staged the pinned 16-service file beside the map. Extended production fixture assertions to 19 combined lines and included the original three-line marker test. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
