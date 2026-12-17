@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1106 Fit R2 standing contacts to surveyed broadleaf geometry (17 Dec 2026)
+
+R1105A 36c03031 ordinary-1797545382057 passed Start and Setup, 1358 parked actors, 29 fine tiles and 187 frames without land or water errors but failed at tick zero with cold templates ForeignSource. Both new stems have 134 vertices and 219 faces. Preserve exact fitted wood, address the ten authenticated junction vertices by final ring and charge both updated meshes. South-1797545442710 reached ground then refused missing close label 0eb95f6b. Verified SHA and lengths and linked 18696 immutable missing labels from the existing complete Prague print bank into the local survey map. Optimized retest pending. No qualification.
+
 ## R1105 Authenticate standing lamp optics and reuse resident wire passage inputs (17 Dec 2026)
 
 R1104A 79133688 south-1797544684807 admitted 1555 parked bodies and failed on the first standing lamp packet. The old validator demanded zero optics and unit height. Updated per-model palette and pole checks. Regenerated the sedan instrument metadata with identical RGBA pixels. At ordinary-1797544742851 the wire reader rejected 54_61 because the five reread files omitted the passage hash. Recheck all five against the same immutable resident passage bank. Pass the original site grades to collision workers before model residency. Optimized retest pending. No qualification.

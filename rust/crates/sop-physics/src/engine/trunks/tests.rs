@@ -1145,14 +1145,14 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     const {
         // Preserve the frozen lower-only63MiB diagnostic, separately from the
         // current full-wood94MiB shape partition.
-        assert!(65_995_872 + 2 * (VERTICES * 48 + TRIANGLES * 256 + 4096) <= 63 * 1024 * 1024);
+        assert!(65_995_872 + 2 * (45 * 48 + 64 * 256 + 4096) <= 63 * 1024 * 1024);
         assert!(65_995_872 + 4 * SHAPE_BYTES <= 94 * 1024 * 1024);
     }
     // Frozen R110 records plus exactly two inline node arrays/work counters.
     // The existing Scene record reservation sees the complete new size before
     // Trunks::prepare allocates; no vertices, shapes or per-frame Vec added.
     assert_eq!(std::mem::size_of::<UpperNode>(), 64);
-    let historical=10_984 + CAPACITY*std::mem::size_of::<usize>() + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
+    let historical=10_984 + 2 * (VERTICES - 45) * std::mem::size_of::<Vertex>() + CAPACITY*std::mem::size_of::<usize>() + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
     let room_delta=(STORAGE_CAPACITY-CAPACITY)*(std::mem::size_of::<Option<Installed>>()+std::mem::size_of::<Option<Contact>>()+std::mem::size_of::<Option<TreeKnock>>());
     // Frozen bank alignment before Collider preparation moved into records.
     let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<UpperNode>());

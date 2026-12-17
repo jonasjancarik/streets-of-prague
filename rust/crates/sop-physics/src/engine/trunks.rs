@@ -27,12 +27,21 @@ pub(super) const CAPACITY: usize = 16;
 pub(super) const STORAGE_CAPACITY:usize=super::r2::STATIC_COLLIDERS;
 #[cfg(target_arch="wasm32")]
 pub(super) const STORAGE_CAPACITY:usize=CAPACITY;
-const VERTICES: usize = 45;
-const TRIANGLES: usize = 64;
+const VERTICES: usize = 134;
+const TRIANGLES: usize = 219;
+// The final ring connects the fitted stem to the upper branches in both
+// authenticated meshes. Index junction bits relative to this ring.
+const JUNCTION_START: usize = VERTICES - 10;
+fn junction_bit(index: usize) -> Result<u64, Error> {
+    if !(JUNCTION_START..VERTICES).contains(&index) {
+        return Err(Error::ForeignSource);
+    }
+    Ok(1 << (index - JUNCTION_START))
+}
 const SOURCE_RADIUS: f64 = 0.086;
-const WOOD_COUNTS: [(usize, usize); 2] = [(840, 1080), (1140, 1456)];
+const WOOD_COUNTS: [(usize, usize); 2] = [(822, 1083), (1086, 1405)];
 // Six binary levels over the original canonical index order. Leaves contain
-// at most23 triangles; no copied vertices, per-frame allocation or new shape.
+// at most 22 triangles; no copied vertices, per-frame allocation or new shape.
 const UPPER_NODES: usize = 127;
 const UPPER_LEAVES: usize = 63;
 #[derive(Clone, Copy)]
@@ -79,7 +88,7 @@ impl WoodFit {
         let mut out = Bounds::points(corners);
         let mut mask = node.junction;
         while mask != 0 {
-            let v = template.vertices[mask.trailing_zeros() as usize];
+            let v = template.vertices[JUNCTION_START + mask.trailing_zeros() as usize];
             mask &= mask - 1;
             // Authenticated lower-stem radius<SOURCE_RADIUS<.15: its actual
             // outline widening is exactly1, including mixed junction faces.
@@ -726,7 +735,7 @@ fn required_tree(
 }
 
 // Same conservative source-trimesh formula as cook.rs, including conversion.
-pub(super) const SHAPE_BYTES: usize = 1140 * 48 + 1456 * 256 + 4096;
+pub(super) const SHAPE_BYTES: usize = WOOD_COUNTS[1].0 * 48 + WOOD_COUNTS[1].1 * 256 + 4096;
 #[derive(Clone, Copy, Default)]
 struct Vertex {
     position: [f64; 3],
@@ -842,7 +851,7 @@ impl Template {
                             .iter()
                             .position(|&i| i == id)
                             .ok_or(Error::ForeignSource)?;
-                        out.junction |= 1 << at;
+                        out.junction |= junction_bit(at)?;
                     }
                     let p = DVec3::from_array(v.position.map(f64::from));
                     out.upper.min = out.upper.min.min(p);
@@ -850,7 +859,8 @@ impl Template {
                 }
             }
         }
-        if !out.upper.min.is_finite()
+        if out.junction != (1 << (VERTICES - JUNCTION_START)) - 1
+            || !out.upper.min.is_finite()
             || !out.upper.max.is_finite()
             || out.wood_vertices.is_empty()
             || out.wood_indices.is_empty()
@@ -888,7 +898,7 @@ impl Template {
                         node.branches.min=node.branches.min.min(p);node.branches.max=node.branches.max.max(p);
                     } else {
                         let index=ids.iter().position(|&i|{self.construction_work+=1;i==id}).ok_or(Error::ForeignSource)?;
-                        node.junction |= 1<<index;
+                        node.junction |= junction_bit(index)?;
                     }
                 }
             }
@@ -989,7 +999,7 @@ impl Template {
             }
             let i = junction_mask.trailing_zeros() as usize;
             junction_mask &= junction_mask - 1;
-            let v = self.vertices[i];
+            let v = self.vertices[JUNCTION_START + i];
             let y = (-stem - 0.01) * (1. - v.rise) + top * v.rise;
             Some(m.transform_point3(DVec3::new(v.position[0], y, v.position[2])))
         });
