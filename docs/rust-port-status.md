@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R954 Recover when the first audio gesture finds no device (17 Dec 2026)
+
+A successful software graph with unavailable output now retains one unadvanced voice in the city-owned return slot. The native context starts nonrunning in this case. Existing visible-device polling can attach that voice after hot-plug without another gesture, retaining pause, preference and radio gates. Constructor errors still use gesture retry. Strict native and test compilation passed. Device behavior remains unverified.
+
 ## R953 Preserve archive identity through interrupted countryside startup (17 Dec 2026)
 
 Prepared catalogues, regional archives and daily Protomaps opens share one bounded retry budget for the original reads. Temporary server failures and truncated range bodies retain typed errors. Retries reuse the selected object, validators, exact intervals and producer checks. A failed opening still refuses admission. The transfer policy lives with assets so standalone native consumers compile. Strict native and test compilation passed including a 503 recovery case. No network run.

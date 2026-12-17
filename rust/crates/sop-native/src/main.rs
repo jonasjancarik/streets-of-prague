@@ -3234,9 +3234,11 @@ impl App {
                             return;
                         }
                         sound.begin_epoch(self.audio_events.epoch());
-                        sound.sync_source_state(self.audio_gate(true), self.metro_trip.active());
+                        let online = sound.output_online();
+                        sound.sync_source_state(self.audio_gate(online), self.metro_trip.active());
+                        let state = if online { ContextState::Running } else { ContextState::NotRunning };
                         self.audio_clock
-                            .created(f64::from(audio::CONTEXT_SAMPLE_RATE), ContextState::Running)
+                            .created(f64::from(audio::CONTEXT_SAMPLE_RATE), state)
                             .expect("actual positive-rate new software context");
                         self.sound = Some(sound);
                         self.radio = radio;
@@ -3254,7 +3256,7 @@ impl App {
                     }
                     Err(error) => {
                         self.audio_error = Some(format!("{error:#}"));
-                        tracing::warn!(%error,"audio output unavailable; next start gesture may retry");
+                        tracing::warn!(%error,"audio graph unavailable; next start gesture may retry");
                     }
                 }
             }

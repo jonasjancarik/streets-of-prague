@@ -75,13 +75,31 @@ pub(super) struct Output {
     next: Instant,
 }
 impl Output {
-    pub(super) fn new(device: Device, voice: Box<Voice>) -> Box<Self> {
+    pub(super) fn new(device: Result<Device, rodio::DeviceSinkError>, voice: Box<Voice>) -> Box<Self> {
+        let device = match device {
+            Ok(device) => device,
+            Err(error) => {
+                tracing::warn!(%error, "no initial audio output, waiting for a device");
+                return Self::waiting(voice);
+            }
+        };
         let returned = device_voice::publish(device.sink.mixer(), voice);
         Box::new(Self {
             device: Some(device),
             returned,
             pending: None,
             next: Instant::now(),
+        })
+    }
+
+    // A successful graph can predate the first available output. Keep the
+    // real voice in the same exclusive slot that a retired callback returns.
+    fn waiting(voice: Box<Voice>) -> Box<Self> {
+        Box::new(Self {
+            device: None,
+            returned: Arc::new(Mutex::new(Some(voice))),
+            pending: None,
+            next: Instant::now() + Duration::from_secs(3),
         })
     }
 
@@ -145,4 +163,17 @@ fn automatic_route_changes_and_xruns_do_not_rebuild_a_live_device() {
     for kind in [StreamInvalidated, DeviceNotAvailable, HostUnavailable] {
         assert!(invalidated(kind));
     }
+}
+
+#[test]
+fn unavailable_initial_device_retains_one_unadvanced_voice() {
+    let (sound, voice) = super::traffic_test_support::context();
+    let mut output = Output::waiting(Box::new(voice));
+    assert!(!output.online());
+    assert!(output.pending.is_none());
+    assert_eq!(sound.clock_frames(), 0);
+    let slot = Arc::get_mut(&mut output.returned).unwrap().get_mut().unwrap();
+    let _voice = slot.take().expect("voice available for the first device");
+    assert!(slot.is_none());
+    assert_eq!(sound.clock_frames(), 0);
 }

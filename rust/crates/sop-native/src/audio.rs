@@ -531,7 +531,7 @@ impl Sound {
                 .all(|v| v.is_finite() && (0.0..=2.0).contains(v)),
             "invalid source mixer settings"
         );
-        let sink = output::Device::open()?;
+        let sink = output::Device::open();
         let (mut sound, voice, owner) = Self::prepare_context(
             clips,
             volumes,
@@ -566,7 +566,7 @@ impl Sound {
                 .all(|v| v.is_finite() && (0.0..=2.0).contains(v)),
             "invalid source mixer settings"
         );
-        let sink = output::Device::open()?;
+        let sink = output::Device::open();
         let (mut sound, voice, owner) = Self::prepare_context(
             clips,
             volumes,
