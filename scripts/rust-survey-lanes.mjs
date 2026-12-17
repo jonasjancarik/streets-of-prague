@@ -1,6 +1,7 @@
 // Bake Source street measurements from each tile's survey halo. This is map
 // assembly only. Runtime ownership, topology, claims and traffic remain in Rust.
 import './offline-city.mjs';
+import {nearbyTrams} from './rust-tram-neighbours.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -62,7 +63,7 @@ async function lanes(i,j,drive) {
       middle:e.middle,offset:e.laneOffset,width:c?.width,kerbs:c?.kerbs,stretches:e.stretches,
       center:c?.pts,speed:e.speed,levels:e.laneLevels}};
   });
-  return {rows,nativePaint,nativeTerrain,nativeCourt:garden(i+'_'+j)};
+  return {rows,nativePaint,nativeTerrain,nativeNearbyTrams:nearbyTrams(own,tiles),nativeCourt:garden(i+'_'+j)};
 }
 const {closeDeckMasks}=await import('./rust-deck-paint.mjs');
 try{for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {

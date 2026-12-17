@@ -91,13 +91,18 @@ fn actual_source_wires_on_real_tiles_match_the_oracle() {
             assert_eq!([s.x, s.y, s.z], [p[0], p[1], p[2]], "{what}");
             assert_eq!(s.vertices, p[3] as u32..p[4] as u32, "{what}");
             assert_eq!(s.span, p[5] as u32..p[6] as u32, "{what}");
-            assert_eq!(s.vertices.len(), POLE_VERTICES);
-            assert_eq!(s.span.len(), 6 * SPAN_SEGMENTS);
+            if s.span.is_empty() {
+                let braces = s.vertices.len()-POLE_VERTICES;
+                assert!(braces.is_multiple_of(BRACE_VERTICES) && braces>=3*BRACE_VERTICES);
+            } else {
+                assert_eq!(s.vertices.len(), POLE_VERTICES);
+                assert_eq!(s.span.len(), 6 * SPAN_SEGMENTS);
+            }
         }
         let c = w.counts;
         assert_eq!(c.poles as usize, w.standing.len());
         assert_eq!(
-            c.poles as usize * POLE_VERTICES + c.rosettes as usize * ROSETTE_VERTICES,
+            w.standing.iter().map(|s|s.vertices.len()).sum::<usize>() + c.rosettes as usize * ROSETTE_VERTICES,
             w.poles.len()
         );
         let b = w.bounds.unwrap();
@@ -205,6 +210,21 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
         (0, 3, 0)
     );
     assert_eq!(w.wires.len(), 60);
+    let home=tile(vec![vec![[50.,1.],[150.,1.]]],vec![],vec![]);
+    let arms=prepare_with(&home,flat,flat,||false).unwrap();
+    assert_eq!(arms.standing.len(),3);
+    for s in &arms.standing {
+        assert_eq!(s.y,3.5);
+        assert_eq!(s.span,0..0);
+        assert_eq!(s.vertices.len(),POLE_VERTICES+3*BRACE_VERTICES);
+    }
+    let nearby=[vec![[50.,-3.],[150.,-3.]]];
+    let (parallel,_)=prepare_surveyed(&home,flat,flat,||false,MAX_WORK,&nearby,&NoDecks).unwrap();
+    assert_eq!(parallel.wires,arms.wires);
+    assert_eq!(parallel.standing[0].vertices.len(),POLE_VERTICES+4*BRACE_VERTICES);
+    let (under,_)=prepare_surveyed(&home,flat,flat,||false,MAX_WORK,&[],&TestDecks(vec![(1,206.)])).unwrap();
+    assert_eq!(under.wires[0][1],204.7_f32);
+    assert!(under.standing.iter().all(|s|s.x>=100.));
 
     // A second track 4 m beside: one span for both, ends outside the outer track.
     let pair = vec![track[0].clone(), vec![[50., 104.], [150., 104.]]];

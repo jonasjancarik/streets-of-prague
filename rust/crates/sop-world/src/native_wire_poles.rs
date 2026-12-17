@@ -70,11 +70,14 @@ impl Pole {
             .get(ordinal as usize)
             .context("traction pole actual Source ordinal absent")?;
         let point = [row.x, row.y, row.z];
+        let count=row.vertices.end.checked_sub(row.vertices.start).context("traction vertex order")? as usize;
+        let ordinary=count==VERTICES && row.span.end.checked_sub(row.span.start)==Some((tram_wires::SPAN_SEGMENTS*6) as u32);
+        let braced=row.span==(0..0) && (VERTICES+3*tram_wires::BRACE_VERTICES
+            ..=VERTICES+12*tram_wires::BRACE_VERTICES).contains(&count)
+            && (count-VERTICES).is_multiple_of(tram_wires::BRACE_VERTICES);
         ensure!(
             point.into_iter().all(f64::is_finite)
-                && row.vertices.end.checked_sub(row.vertices.start) == Some(VERTICES as u32)
-                && row.span.end.checked_sub(row.span.start)
-                    == Some((tram_wires::SPAN_SEGMENTS * 6) as u32)
+                && (ordinary || braced)
                 && row.vertices.end as usize <= receipt.geometry.poles.len()
                 && row.span.end as usize <= receipt.geometry.wires.len()
                 && row.x >= world.bounds[0]
@@ -89,7 +92,8 @@ impl Pole {
             vertices.iter().flatten().all(|v| v.is_finite()),
             "traction pole finite authored vertices"
         );
-        let authored: [[f32; 7]; VERTICES] = vertices
+        // The complete range disappears. Only the original pole falls.
+        let authored: [[f32; 7]; VERTICES] = vertices[..VERTICES]
             .try_into()
             .map_err(|_| anyhow::anyhow!("traction pole authored count"))?;
         let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
@@ -99,7 +103,7 @@ impl Pole {
                 bounds[1][k] = bounds[1][k].max(v[k]);
             }
         }
-        let geometry_digest = sha256(bytemuck::cast_slice(&authored));
+        let geometry_digest = sha256(bytemuck::cast_slice(vertices));
         Ok(Arc::new(Self {
             key: Key {
                 ticket,
@@ -197,8 +201,7 @@ impl Pole {
             .poles
             .get(row.vertices.start as usize..row.vertices.end as usize)
             .is_some_and(|v| {
-                bytemuck::cast_slice::<[f32; 7], u8>(v)
-                    == bytemuck::cast_slice::<[f32; 7], u8>(self.authored())
+                sha256(bytemuck::cast_slice(v)) == self.key.geometry_digest
             })
     }
     pub fn same_source(&self, other: &Self) -> bool {

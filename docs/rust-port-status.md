@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1078 Keep tram contact wires below bridges and support edge tracks (17 Dec 2026)
+
+Clipped the ten metre neighbour survey in Source tile order for new maps and 675 exact existing Prague and Ujezd tile digests. Native spans clear bends, ends, adjoining rails and bridge soffits. Added one-sided braced arms after all slide attempts. Static removal covers every brace while Rapier keeps the original pole body and fallen mesh. Regenerated the offline Source wire oracle. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1077 Match Charles Bridge courses to the extended sandstone atlas (17 Dec 2026)
 
 Moved bridge coping and face UVs to the pinned wallPanels.ts coordinates and consumed the same checked canvas as the quay. Preserved original photograph identity and deck geometry. The full 1024-square mip chain plus cut uniform costs 5592420 bytes. The independent upload reservation now covers replacement and queued bytes. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.

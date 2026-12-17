@@ -4,12 +4,13 @@
 // (grounded, IPR solid, solid landmarks), road+sett+dirt for onRoad and the tile
 // box for ownership. Heights are fixed analytic functions shared with the Rust
 // test, so the comparison covers the wire builder, not the terrain samplers.
+import '../../scripts/offline-city.mjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { resolve } from 'node:path';
 import * as THREE from 'three';
-import { overheadWires } from '../../src/wires.ts';
+const { overheadWires } = await import('../../src/wires.ts');
 import { GALVANISED } from '../../src/wear.ts';
 
 // Verbatim src/parking.ts inRing/inPoly (its module imports code that Node's

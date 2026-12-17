@@ -615,6 +615,7 @@ def survey_lanes(out, keys):
             worker.stdin.flush()
             result = json.loads(worker.stdout.readline())
             rows = result["rows"]
+            tile["nativeNearbyTrams"] = result["nativeNearbyTrams"]
             tile["nativePaint"] = result["nativePaint"]
             tile.pop("nativeCourt", None)
             if "nativeCourt" in result:

@@ -258,6 +258,18 @@ fn source_bytes(s: &tram_wires::Source) -> usize {
                 + v.iter().map(|r| r.pts.capacity() * 16).sum::<usize>()
         })
 }
+// The original maps predate nativeNearbyTrams. Their exact tile digest
+// selects the independently clipped Source survey. New maps carry it inline.
+fn pinned_nearby(digest: &[u8;32]) -> Option<&'static [u8]> {
+    let bank = include_bytes!("../../../assets/tram-neighbours-e0af0444.bin");
+    let n=u32::from_le_bytes(bank[..4].try_into().ok()?) as usize;
+    let (keys,rest)=bank.get(4..4+40*n)?.as_chunks::<40>();
+    debug_assert!(rest.is_empty());
+    let row=&keys[keys.binary_search_by(|row| row[..32].cmp(digest)).ok()?];
+    let begin=u32::from_le_bytes(row[32..36].try_into().ok()?) as usize;
+    let bytes=u32::from_le_bytes(row[36..].try_into().ok()?) as usize;
+    bank.get(begin..begin+bytes)
+}
 fn scratch_bound(s: &tram_wires::Source) -> Result<usize, Error> {
     let segments = s
         .tram
@@ -278,7 +290,8 @@ fn scratch_bound(s: &tram_wires::Source) -> Result<usize, Error> {
         .saturating_mul(6)
         .saturating_add(spans.saturating_mul(36))
         .min(tram_wires::MAX_WIRE_VERTICES);
-    let poles = spans.saturating_mul(480).min(tram_wires::MAX_POLE_VERTICES);
+    // At most ten contacts in a span strictly narrower than five metres.
+    let poles = spans.saturating_mul(tram_wires::POLE_VERTICES + 12 * tram_wires::BRACE_VERTICES).min(tram_wires::MAX_POLE_VERTICES);
     // Vec growth allowance, source segment/placed scratch and cold prototypes.
     segments
         .checked_mul(64)
@@ -395,6 +408,8 @@ pub(crate) fn prepare_with_limit(
     struct Required<'a> {
         #[serde(borrow)]
         rails: &'a serde_json::value::RawValue,
+        #[serde(default,borrow,rename="nativeNearbyTrams")]
+        nearby: Option<&'a serde_json::value::RawValue>,
         #[serde(borrow)]
         buildings: &'a serde_json::value::RawValue,
         #[serde(borrow)]
@@ -429,7 +444,15 @@ pub(crate) fn prepare_with_limit(
         }
     }
     decks.sort_by_key(|&i| meta.structures[i].level);
-    let scratch = scratch_bound(&source)?;
+    let json_sha256=asset_hash::sha256(json);
+    let halo=required.nearby.map(|r|r.get().as_bytes()).or_else(||pinned_nearby(&json_sha256));
+    let nearby:Vec<Vec<[f64;2]>>=if let Some(bytes)=halo.filter(|_|!source.tram.is_empty()) {
+        checked(&[old_staging,pinned_bytes,source_bytes(&source),solid_bytes,bytes.len().saturating_mul(32)])?;
+        serde_json::from_slice(bytes).map_err(|_|Error::Invalid("wire track halo"))?
+    } else {Vec::new()};
+    let halo_bytes=nearby.capacity()*std::mem::size_of::<Vec<[f64;2]>>()
+        + nearby.iter().map(|l|l.capacity()*16+l.len()*128).sum::<usize>();
+    let scratch = scratch_bound(&source)?.checked_add(halo_bytes).ok_or(Error::Limit)?;
     let staging_bytes = source_bytes(&source)
         + solid_bytes
         + 2 * decks.capacity() * std::mem::size_of::<usize>()
@@ -448,7 +471,7 @@ pub(crate) fn prepare_with_limit(
         work: Cell::new(0),
         limit: remaining / 2,
     };
-    let result = tram_wires::prepare_with_work_limit(
+    let result = tram_wires::prepare_surveyed(
         &source,
         |x, y| {
             tram_wires::track_height(
@@ -462,6 +485,7 @@ pub(crate) fn prepare_with_limit(
         |x, y| heights.terrain(x, y),
         &cancelled,
         remaining / 2,
+        &nearby, &heights,
     );
     if cancelled() {
         return Err(Error::Cancelled);
@@ -497,7 +521,7 @@ pub(crate) fn prepare_with_limit(
     Ok(Receipt {
         geometry,
         tile,
-        json_sha256: asset_hash::sha256(json),
+        json_sha256,
         work,
         source_digest,
         neighbors: neighbors.iter().map(|n| n.provenance).collect(),

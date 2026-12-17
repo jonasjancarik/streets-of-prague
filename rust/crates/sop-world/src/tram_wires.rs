@@ -577,7 +577,11 @@ pub(crate) fn closed_tube(radius: f64, length: f64) -> impl Iterator<Item=([f32;
     g.positions.into_iter().zip(g.normals)
 }
 fn cylinder(top: f64, bottom: f64, height: f64) -> Geometry {
-    const RADIAL: usize = 8;
+    round_tube(top,bottom,height,8)
+}
+fn round_tube(top:f64,bottom:f64,height:f64,radial:usize)->Geometry {
+    let turn_at=|i:usize| if radial==8 { TURN_8[i].map(f64::from_bits) }
+        else { let (s,c)=(i as f64/6.*std::f64::consts::TAU).sin_cos(); [s,c] };
     let half = height / 2.;
     let mut g = Geometry::default();
     let mut indices = Vec::new();
@@ -585,30 +589,30 @@ fn cylinder(top: f64, bottom: f64, height: f64) -> Geometry {
     for y in 0..=1 {
         let v = y as f64 / 1.;
         let radius = v * (bottom - top) + top;
-        for turn in TURN_8 {
-            let [sin, cos] = turn.map(f64::from_bits);
+        for i in 0..=radial {
+            let [sin, cos] = turn_at(i);
             g.push(
                 [radius * sin, -v * height + half, radius * cos],
                 normalize([sin, slope, cos]),
             );
         }
     }
-    for x in 0..RADIAL {
-        let (a, b, c, d) = (x, RADIAL + 1 + x, RADIAL + 1 + x + 1, x + 1);
+    for x in 0..radial {
+        let (a, b, c, d) = (x, radial + 1 + x, radial + 1 + x + 1, x + 1);
         // radiusTop > 0 and radiusBottom > 0: both faces of the single row.
         indices.extend([a, b, d, b, c, d]);
     }
     for (radius, sign) in [(top, 1.), (bottom, -1.)] {
         let start = g.positions.len();
-        for _ in 0..RADIAL {
+        for _ in 0..radial {
             g.push([0., half * sign, 0.], [0., sign, 0.]);
         }
         let end = g.positions.len();
-        for turn in TURN_8 {
-            let [sin, cos] = turn.map(f64::from_bits);
+        for i in 0..=radial {
+            let [sin, cos] = turn_at(i);
             g.push([radius * sin, half * sign, radius * cos], [0., sign, 0.]);
         }
-        for x in 0..RADIAL {
+        for x in 0..radial {
             let (c, i) = (start + x, end + x);
             if sign > 0. {
                 indices.extend([i, i + 1, c]);
@@ -732,7 +736,16 @@ fn segments(lines: &[Vec<Point>]) -> Vec<Seg> {
     out
 }
 
+pub const BRACE_VERTICES:usize=72;
+// Each signed ray advances strictly more than half a metre in the
+// eight metre search. Count the originating track once.
+const MAX_CONTACTS:usize=1+2*16;
+struct Arm {
+    foot:[f64;3],tip:Point,origin:[f64;3],normal:Point,
+    at:[f64;MAX_CONTACTS],count:usize,
+}
 struct Builder<'a, T, G, C> {
+    decks: &'a dyn Decks,
     track: T,
     terrain: G,
     cancel: C,
@@ -880,8 +893,69 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
         self.out.counts.rosettes += 1;
         Ok(())
     }
+    fn roof(&self, x:f64, y:f64, z:f64) -> f64 {
+        let mut h = f64::INFINITY;
+        for d in 0..self.decks.len() {
+            if self.decks.covers(d,x,y) {
+                let top=self.decks.sample(d,x,y);
+                if top > z+1.5 { h=h.min(top-1.2); }
+            }
+        }
+        h
+    }
+    fn contact(&mut self, x:f64, y:f64) -> Result<f64,Error> {
+        let z=self.ground(x,y)?;
+        Ok((z+WIRE).min(self.roof(x,y,z)-0.1))
+    }
+    fn on_track(&mut self, tracks:&[Seg], x:f64, y:f64) -> Result<bool,Error> {
+        self.charge(tracks.len() as u64)?;
+        Ok(tracks.iter().any(|s| {
+            let (dx,dy)=(s.bx-s.ax,s.by-s.ay);
+            let d=dx*dx+dy*dy;
+            let t=(((x-s.ax)*dx+(y-s.ay)*dy)/if d==0. {1.} else {d}).clamp(0.,1.);
+            hypot(x-s.ax-dx*t,y-s.ay-dy*t)<2.2
+        }))
+    }
+    fn brace(&mut self, a:[f64;3], b:[f64;3], radius:f64) -> Result<(),Error> {
+        self.reserve_poles(BRACE_VERTICES)?;
+        let axis=[b[0]-a[0],b[1]-a[1],b[2]-a[2]];
+        let length=axis.iter().map(|d|d*d).sum::<f64>().sqrt();
+        let [dx,dy,dz]=normalize(axis);
+        // THREE.Quaternion.setFromUnitVectors(+Y, axis).
+        let inv=1./(dz*dz+dx*dx+(1.+dy)*(1.+dy)).sqrt();
+        let (x,z,w)=(dz*inv,-dx*inv,(1.+dy)*inv);
+        let rotate=|p:[f32;3]|{
+            let [u,v,t]=p.map(f64::from);
+            [(1.-2.*z*z)*u-2.*w*z*v+2.*x*z*t,
+             2.*w*z*u+(1.-2.*(x*x+z*z))*v-2.*w*x*t,
+             2.*x*z*u+2.*w*x*v+(1.-2.*x*x)*t]
+        };
+        let mut g=round_tube(radius,radius,length,6);
+        for p in &mut g.positions { *p=rotate(*p).map(|c|c as f32); }
+        for n in &mut g.normals { *n=normalize(rotate(*n)).map(|c|c as f32); }
+        g.translate((a[0]+b[0])/2.,(a[1]+b[1])/2.,(a[2]+b[2])/2.);
+        for (p,n) in g.positions.into_iter().zip(g.normals) {
+            self.out.poles.push([p[0],p[1],p[2],n[0],n[1],n[2],POLE_H as f32]);
+        }
+        Ok(())
+    }
+    fn build_arm(&mut self, arm:Arm) -> Result<(),Error> {
+        let Arm { foot:[x,y,h],tip:[bx,by],origin:[px,py,z],normal:[nx,ny],at,count }=arm;
+        self.pole(x,y)?;
+        let top=z+WIRE+0.5;
+        let tip=[bx,top,-by];
+        self.brace([x,top,-y],tip,0.052)?;
+        self.brace([x,h+POLE_H-0.35,-y],tip,0.03)?;
+        for &d in &at[..count] {
+            let (u,v)=(px+nx*d,-(py+ny*d));
+            self.brace([u,z+WIRE,v],[u,top,v],0.025)?;
+        }
+        self.out.standing.last_mut().expect("arm pole").vertices.end=self.out.poles.len() as u32;
+        Ok(())
+    }
     /// Source `span`: the two ends at a point on the track; None where a pole
     /// has nowhere to stand.
+    #[allow(clippy::too_many_arguments)]
     fn span(
         &mut self,
         tracks: &[Seg],
@@ -890,8 +964,11 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
         py: f64,
         nx: f64,
         ny: f64,
+        arm: &mut Option<Arm>,
     ) -> Result<Option<[End; 2]>, Error> {
         // The tracks this span crosses, as distances along the normal.
+        let mut at=[0.;MAX_CONTACTS];
+        let mut count=1;
         let (mut lo, mut hi) = (0f64, 0f64);
         for s in [1., -1.] {
             let mut from = 0.;
@@ -908,11 +985,14 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
                     break;
                 }
                 from += 0.5 + t;
+                *at.get_mut(count).ok_or(Error::Limit("track intersections"))?=s*from;
+                count+=1;
                 lo = js_min(lo, s * from);
                 hi = js_max(hi, s * from);
             }
         }
         let z = self.ground(px, py)?;
+        if self.roof(px,py,z)<z+POLE_H { return Ok(None); }
         let mut ends = [None, None];
         for (end, s) in ends.iter_mut().zip([-1., 1.]) {
             let edge = if s > 0. { hi } else { lo };
@@ -931,23 +1011,31 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
             }
             // Beside the tracks, but not in the carriageway.
             let mut out = POLE_OUT;
-            while out <= POLE_MAX_OUT && self.on_road(ox + nx * s * out, oy + ny * s * out)? {
-                out += 0.5;
+            while out <= POLE_MAX_OUT {
+                let (x,y)=(ox+nx*s*out,oy+ny*s*out);
+                if !self.own(x,y) { break; }
+                if !self.decks.is_empty() && self.roof(x,y,z)<self.terrain(x,y)?+POLE_H { break; }
+                if !self.on_road(x,y)? && !self.on_track(tracks,x,y)? {
+                    let h=js_max(self.terrain(x,y)?+POLE_H-0.6,z+WIRE+0.6);
+                    *end=Some(End{x,y,z:h,pole:true});
+                    break;
+                }
+                out+=0.5;
             }
-            if out > POLE_MAX_OUT {
-                continue;
+        }
+        if arm.is_none() && ends.iter().any(Option::is_none) && hi-lo<5. {
+            for sign in [-1.,1.] {
+                let (edge,far)=if sign>0. {(hi,lo)} else {(lo,hi)};
+                let x=px+nx*(edge+sign*2.5);
+                let y=py+ny*(edge+sign*2.5);
+                if !self.own(x,y) || self.on_road(x,y)? || self.on_track(tracks,x,y)? { continue; }
+                let h=self.terrain(x,y)?;
+                if self.roof(x,y,z)<h+POLE_H || (h-z).abs()>1.
+                    || self.cast(walls,px,py,nx*sign,ny*sign,edge.abs()+2.5)?.is_finite() { continue; }
+                let tip=[px+nx*(far-sign*0.45),py+ny*(far-sign*0.45)];
+                *arm=Some(Arm{foot:[x,y,h],tip,origin:[px,py,z],normal:[nx,ny],at,count});
+                break;
             }
-            let (x, y) = (ox + nx * s * out, oy + ny * s * out);
-            if !self.own(x, y) {
-                continue;
-            }
-            let h = js_max(self.terrain(x, y)? + POLE_H - 0.6, z + WIRE + 0.6);
-            *end = Some(End {
-                x,
-                y,
-                z: h,
-                pole: true,
-            });
         }
         Ok(match ends {
             [Some(a), Some(b)] => Some([a, b]),
@@ -987,12 +1075,12 @@ pub fn prepare(
     cancelled: impl Fn() -> bool,
 ) -> Result<PreparedWires, Error> {
     let rails = source.deck_rails.as_deref();
-    prepare_with(
+    prepare_surveyed(
         source,
         |x, y| track_height(rails, decks, &terrain, x, y),
         &terrain,
-        cancelled,
-    )
+        cancelled,MAX_WORK,&[],decks,
+    ).map(|p|p.0)
 }
 
 /// Source overheadWires(rails, buildings, ground, terrain, onRoad, own) with
@@ -1013,11 +1101,23 @@ pub fn prepare_with_work_limit(
     cancelled: impl Fn() -> bool,
     work_limit: u64,
 ) -> Result<(PreparedWires, Preparation), Error> {
+    prepare_surveyed(source,track,terrain,cancelled,work_limit,&[],&NoDecks)
+}
+
+pub(crate) fn prepare_surveyed(
+    source:&Source, track:impl Fn(f64,f64)->f64, terrain:impl Fn(f64,f64)->f64,
+    cancelled:impl Fn()->bool, work_limit:u64, nearby:&[Vec<Point>], decks:&impl Decks,
+)->Result<(PreparedWires,Preparation),Error>{
     if work_limit > MAX_WORK {
         return Err(Error::Limit("host work"));
     }
     source.validate()?;
+    if nearby.len()>MAX_RAILS || nearby.iter().map(Vec::len).sum::<usize>()>MAX_RAIL_POINTS {
+        return Err(Error::Limit("nearby tram rails"));
+    }
+    if nearby.iter().any(|line| !finite_points(line)) { return Err(Error::Invalid("nearby tram rails")); }
     let mut b = Builder {
+        decks,
         track,
         terrain,
         cancel: cancelled,
@@ -1045,7 +1145,7 @@ pub fn prepare_with_work_limit(
                 let y0 = ay + ((by - ay) * k) / n;
                 let x1 = ax + ((bx - ax) * (k + 1.)) / n;
                 let y1 = ay + ((by - ay) * (k + 1.)) / n;
-                let (z0, z1) = (b.ground(x0, y0)? + WIRE, b.ground(x1, y1)? + WIRE);
+                let (z0, z1) = (b.contact(x0, y0)?, b.contact(x1, y1)?);
                 let before = b.out.wires.len();
                 b.line([x0, y0, z0], [x1, y1, z1])?;
                 b.out.counts.contact_segments += u32::from(b.out.wires.len() > before);
@@ -1053,7 +1153,8 @@ pub fn prepare_with_work_limit(
         }
     }
 
-    let tracks = segments(rails);
+    let mut tracks = segments(rails);
+    if !rails.is_empty() { tracks.extend(segments(nearby)); }
     let walls = segments(&source.outlines);
     let mut placed: Vec<Point> = Vec::new();
     for pts in rails {
@@ -1087,17 +1188,19 @@ pub fn prepare_with_work_limit(
                 }
                 placed.try_reserve(1).map_err(|_| Error::Allocation)?;
                 placed.push([px, py]);
+                let mut arm=None;
                 let mut ends = None;
                 for o in SLIDE {
                     if f + o < 0. || f + o > len {
                         continue;
                     }
-                    ends = b.span(&tracks, &walls, px + dx * o, py + dy * o, nx, ny)?;
+                    ends = b.span(&tracks, &walls, px + dx * o, py + dy * o, nx, ny, &mut arm)?;
                     if ends.is_some() {
                         break;
                     }
                 }
                 let Some(ends) = ends else {
+                    if let Some(support)=arm { b.build_arm(support)?; }
                     b.out.counts.spans_without_room += 1;
                     continue;
                 };
