@@ -55,6 +55,7 @@ impl Flood {
 
 pub(crate) fn prepare<'a>(
     bounds: [f64; 4],
+    garden:Option<[f64;2]>,
     streets: impl Iterator<Item = &'a [[f64; 2]]>,
     open: impl Fn(usize) -> bool,
     available: usize,
@@ -103,7 +104,8 @@ pub(crate) fn prepare<'a>(
 
     // tiles.ts samples clipLine output including both endpoints. Reuse
     // the last emitted point across joins, including its rounding.
-    let mut seeds = 0;
+    if let Some([x,y])=garden && let Some(i)=geo.index(w,h,x,y){f.visit(i);}
+    let mut seeds = usize::from(garden.is_some());
     let mut work = 0;
     for line in streets {
         super::charge(&mut work, line.len() + 1)?;
@@ -178,6 +180,7 @@ mod tests {
         let point = [[1., 1.75]; 2];
         let mask = prepare(
             [0., 0., 20., 2.],
+            None,
             [&street[..], &point[..]].into_iter(),
             |i| i / 40 != 1,
             60,
@@ -196,6 +199,7 @@ mod tests {
         let run = |credit, stop| {
             prepare(
                 [0., 0., 1., 1.],
+                None,
                 std::iter::once(&street[..]),
                 |i| i == 0 || i == 3,
                 credit,

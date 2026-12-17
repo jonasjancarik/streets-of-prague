@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1046 Integrate authored garden planting and landmark terrain grades (17 Dec 2026)
+
+The Castle steps, Smetanovo and three Museum strips precede map survey patches. The wall mesh drops only covered segments. Ambrozova, Rangherka and Liben planting uses mapped garden borders and homes. Barrandov supplies the western walking seed. Kept the original Hus survey digest independent of catalogue extension. Catalogue freshness, strict Windows and Wasm checks and native/world test compilation passed. No runtime qualification.
+
 ## R1045 Reflect the city in landmark panes and animate tower clocks (17 Dec 2026)
 
 111 authored landmark pane sets now use Source UV selection and street kinds. Strength and district occupy unused bits in the finish channels, with the live car environment supplying strip mips and the current sky, street and sun lighting. The eight Jindrisska hands rotate from their original offsets once per game minute on the same display and shadow buffer. Catalogue regeneration, strict Windows and Wasm checks and native/world/render test compilation passed. Device validation remains outstanding.

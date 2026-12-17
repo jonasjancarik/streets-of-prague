@@ -1302,7 +1302,7 @@ impl World {
                 let tile = &world.tiles[0].metadata;
                 let streets = tile.drive.iter().chain(tile.walk.iter()
                     .filter(|e| !sop_core::network::no_strolling(&e.hw)));
-                world.isolated = crate::tile_grid::reach::prepare(bounds,
+                world.isolated = crate::tile_grid::reach::prepare(bounds,world.landmarks.garden_seed(&world.index),
                     streets.map(|e| e.pts.as_slice()),
                     |i| !world.placement_at(i),
                     available, &|| source_cancel.is_some_and(|f| f()))?;

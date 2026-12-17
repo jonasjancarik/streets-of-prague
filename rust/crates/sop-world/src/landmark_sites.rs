@@ -12,9 +12,18 @@ pub(crate) struct Model<'a> {
     pub elevation: f64,
     pub floor: bool,
     pub glass: Option<Glass>,
+    garden: Option<Garden>,
+    #[serde(default)]
+    grades: Vec<crate::road_surfaces::Patch>,
+    #[serde(rename = "cityWall", default)]
+    city_wall: Line,
+    seed: Option<[f64; 2]>,
 }
 #[derive(Deserialize)]
 struct Models<'a> {
+    bbox: [f64; 4],
+    origin: [f64; 2],
+    tile: f64,
     #[serde(borrow)]
     models: Vec<Model<'a>>,
 }
@@ -165,5 +174,140 @@ impl Glass {
             .iter()
             .any(|&[a, b, c, d]| x >= a - 1 && x <= c + 1 && y >= b - 1 && y <= d + 1);
         [if hit { self.strength } else { 0 }, self.street]
+    }
+}
+#[derive(Deserialize)]
+struct Garden {
+    areas: std::collections::BTreeMap<String, Vec<Polygon>>,
+    trees: Vec<Vec<f64>>,
+    shrubs: Vec<[f64; 2]>,
+}
+impl Models<'_> {
+    fn matches(&self, index: &crate::MapIndex) -> bool {
+        index.bbox_wgs84 == Some(self.bbox)
+            && self.tile == index.tile
+            && self.origin == index.origin
+    }
+}
+impl crate::landmarks::Outcome {
+    fn gardens(&self) -> impl Iterator<Item = (&'static str, &'static Garden)> + '_ {
+        self.sites().filter_map(|s| {
+            let m = model(&s.model.name)?;
+            if m.name != "libensky-zamek" && s.tile != s.home {
+                return None;
+            }
+            Some((m.name, m.garden.as_ref()?))
+        })
+    }
+    pub(crate) fn landscape(
+        &self,
+        index: &crate::MapIndex,
+        tile: &mut crate::TileMetadata,
+    ) -> anyhow::Result<usize> {
+        if !MODELS.matches(index) {
+            return Ok(0);
+        }
+        let mut added = 0;
+        for (name, g) in self.gardens() {
+            let before = crate::sound_surface::effective_areas::areas_bytes(&tile.areas)?;
+            for (k, v) in &g.areas {
+                tile.areas
+                    .entry(k.clone())
+                    .or_default()
+                    .extend(v.iter().cloned());
+            }
+            if name == "libensky-zamek"
+                && let Some(r) = tile
+                    .buildings
+                    .iter()
+                    .find(|b| b.id == "relation/966307")
+                    .and_then(|b| b.rings.get(1))
+            {
+                tile.areas
+                    .entry("square_setts".into())
+                    .or_default()
+                    .push(vec![r.clone()]);
+            }
+            added += crate::sound_surface::effective_areas::areas_bytes(&tile.areas)?
+                .saturating_sub(before);
+        }
+        Ok(added)
+    }
+    pub(crate) fn planting(
+        &self,
+        index: &crate::MapIndex,
+        bounds: [f64; 4],
+        trees: &mut Vec<Vec<f64>>,
+        shrubs: &mut Vec<[f64; 2]>,
+    ) {
+        if !MODELS.matches(index) {
+            return;
+        }
+        for (name, g) in self.gardens() {
+            let [w, s, e, n] = bounds;
+            if name != "rangherka" {
+                let bed = &g.areas["no_trees"][0];
+                let pit = g.areas["no_trees"].get(1).map(|p| {
+                    let [a, b] = [p[0][0], p[0][2]];
+                    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+                });
+                trees.retain(|t| match t.as_slice() {
+                    [x, y, ..] => {
+                        !in_polygon(bed, *x, *y)
+                            && pit.is_none_or(|[u, v]| (x - u).hypot(y - v) > 1.)
+                    }
+                    _ => true,
+                });
+                shrubs.retain(|&[x, y]| !in_polygon(bed, x, y));
+            }
+            trees.extend(
+                g.trees
+                    .iter()
+                    .filter(|t| {
+                        name != "libensky-zamek" || (t[0] >= w && t[0] < e && t[1] >= s && t[1] < n)
+                    })
+                    .cloned(),
+            );
+            shrubs.extend_from_slice(&g.shrubs);
+        }
+    }
+}
+
+impl crate::landmarks::Outcome {
+    pub(crate) fn site_grades(&self, index: &crate::MapIndex) -> Vec<crate::road_surfaces::Patch> {
+        if !MODELS.matches(index) {
+            return Vec::new();
+        }
+        let mut patches = Vec::new();
+        for s in self.sites() {
+            if let Some(m) = model(&s.model.name) {
+                patches.extend(m.grades.iter().cloned());
+            }
+        }
+        patches.sort_by_key(|p| !p.lower_only.unwrap_or(false));
+        patches
+    }
+    pub(crate) fn garden_seed(&self, index: &crate::MapIndex) -> Option<[f64; 2]> {
+        if !MODELS.matches(index) {
+            return None;
+        }
+        self.sites().find_map(|s| model(&s.model.name)?.seed)
+    }
+    pub(crate) fn replaces_wall(&self, kind: &str, a: [f64; 2], b: [f64; 2]) -> bool {
+        match kind {
+            "wall" => self
+                .sites()
+                .any(|s| s.model.floor.as_ref().is_some_and(|f| f.replaces(a, b))),
+            "city_wall" => self.sites().any(|s| {
+                model(&s.model.name).is_some_and(|m| {
+                    m.city_wall.windows(2).any(|line| {
+                        [a, b].iter().all(|p| {
+                            sop_core::network::seg_dist(p[0], p[1], line[0], line[1]) < 0.12
+                        })
+                    })
+                })
+            }),
+            _ => false,
+        }
     }
 }

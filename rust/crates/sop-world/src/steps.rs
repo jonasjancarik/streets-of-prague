@@ -424,7 +424,7 @@ pub(crate) fn garden_walls_with_source(
         ensure!(h.is_finite(), "invalid garden wall height");
         for pair in w.pts.windows(2) {
             let [a, b] = [pair[0], pair[1]];
-            if w.kind=="wall" && landmarks.is_some_and(|l|l.sites().any(|s|s.model.floor.as_ref().is_some_and(|f|f.replaces(a,b)))) {continue;}
+            if landmarks.is_some_and(|l|l.replaces_wall(&w.kind,a,b)) {continue;}
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len = dx.hypot(dy);

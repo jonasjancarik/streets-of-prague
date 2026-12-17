@@ -94,7 +94,7 @@ impl TileSources {
         for p in &mut extra.solid{p.placed=true;}
         self.solid.append(&mut extra.solid);
         for p in &mut self.solid{p.placed=crate::landmark_sites::model(&p.name).is_some();}
-        self.manifest_digest=crate::asset_hash::sha256(&[self.manifest_digest,crate::asset_hash::sha256(crate::landmark_sites::DATA)].concat());
+        // The memorial receipt authenticates the unchanged survey bytes alone.
         Ok(())
     }
     /// None is a positively absent optional manifest, never an arbitrary error.

@@ -487,6 +487,8 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         d.bounds == world.bounds && d.trees.len() <= MAX_TREES && d.shrubs.len() <= MAX_TREES,
         "standing source/world identity"
     );
+    world.landmarks.planting(&world.index,d.bounds,&mut d.trees,&mut d.shrubs);
+    ensure!(d.trees.len()<=MAX_TREES && d.shrubs.len()<=MAX_TREES,"landmark planting credit");
     world.fit_trees(&mut d.trees)?;
     if crate::rokytka::active(&world.tiles[0].metadata){crate::rokytka::trim(&mut d.trees)}
     // vegetation.ts trims only merged, low, over-wide survey crowns.

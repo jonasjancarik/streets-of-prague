@@ -267,6 +267,18 @@ impl<'a> Prepared<'a> {
     }
 }
 impl Prepared<'static> {
+    pub(crate) fn prefix(mut patches:Vec<Patch>,base:Option<Self>,reference:f64,credit:usize)->Result<Option<Self>>{
+        if patches.is_empty(){return Ok(base)}
+        if let Some(base)=base{
+            let Slice::Owned(mut rows)=base.patches else{anyhow::bail!("owned tile survey required")};
+            ensure!(base.indices.is_none()&&reference==base.reference,"site survey ownership");
+            patches.try_reserve_exact(rows.len())?;
+            patches.append(&mut rows);
+        }
+        let result=Self::new_owned(patches,reference)?;
+        ensure!(result.owned_bytes()<=credit,"site survey retained credit");
+        Ok(Some(result))
+    }
     /// Takes the complete source-ordered patch list by move, without copying it.
     pub fn new_owned(patches: Vec<Patch>, reference: f64) -> Result<Self> {
         ensure!(

@@ -919,6 +919,7 @@ impl TileBytes {
             }
             _ => (coverage, 0),
         };
+        metadata_budget=checked_bytes([metadata_budget,landmarks.landscape(&index,&mut tile)?])?;
         let tile = Tile {
             metadata: tile,
             grid,
@@ -943,6 +944,7 @@ impl TileBytes {
                 .context("bridge survey input allowance")?;
             p.to_tile_owned(left)
         }).transpose()?};
+        let survey=crate::road_surfaces::Prepared::prefix(landmarks.site_grades(&index),survey,index.reference(),physics_budget::INPUT_BYTES.saturating_sub(metadata_budget))?;
         let surfaces = crate::bounded::TileSurfaces {
             survey,
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
