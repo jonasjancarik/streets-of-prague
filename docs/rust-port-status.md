@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R927 Classify standing barrier impacts from the solved fence mesh (17 Dec 2026)
+
+R2 reads the winning horizontal contact on the actual mapped panel, selects the surviving Source section by its compacted triangle span and sends fence, hedge or rail material to existing player and NPC crash and debris listeners. Broken sections already supplied material. Rapier motion, speed, damage and landing selection are unchanged. Strict native and wasm passed, including type checks for native and physics test code. Replay scrapes, debris RNG and audio after mixed breaks and reloads.
+
 ## R926 Use live section ownership for boat banks and pavement departures (17 Dec 2026)
 
 Streamed mooring, boarding and landing probes now search the Source midpoint cells across installed tile boundaries after the existing five terrain checks. Pavement departure clearance uses the same live section ordinals, including fallen sections, alongside independent post coverage. Bounded and non-section profiles retain their previous world query. Native strict and test code checks passed, including compilation of a neighbouring-owner regression. Repeat boat bank and pavement journeys around seams and after a fall or reload.

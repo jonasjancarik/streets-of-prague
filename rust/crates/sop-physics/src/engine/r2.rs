@@ -648,7 +648,7 @@ impl Scene {
                         if give==0.{continue;}
                     }
                     let vertical = snap.is_none() && normal.y.abs() > 0.7;
-                    let hit = motion::Impact {
+                    let mut hit = motion::Impact {
                         speed:snap.map_or(speed,|(give,_)|speed*give),
                         kind: if snap.is_some(){motion::ImpactKind::Post}else if vertical {
                             motion::ImpactKind::Car
@@ -663,6 +663,14 @@ impl Scene {
                     if hit.speed > if vertical { 0.8 } else { 1.2 }
                         && slot.is_none_or(|old| hit.speed > old.speed)
                     {
+                        if !vertical && self.backend.world.colliders[other].user_data == super::fences::TAG {
+                            let state = self.chunks.iter()
+                                .find(|c| c.fence_handle == Some(other))
+                                .and_then(|c| c.world.fence_sections.get())
+                                .ok_or(Error::ForeignSource)?;
+                            let face = if first { m.subshape2 } else { m.subshape1 };
+                            hit.kind = super::fences::standing_material(state, face as usize)?;
+                        }
                         if car.two_wheel().is_some()
                             && tracing::enabled!(target: "sop_physics::cycle_contact", tracing::Level::DEBUG)
                         {

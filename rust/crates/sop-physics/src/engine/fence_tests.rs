@@ -261,6 +261,11 @@ fn actual_hedges_contact_on_both_sides_and_two_breaks_keep_source_indices() {
             .filter(|(k, _)| bank.fall(*k).is_none())
             .map(|(_, x)| x.collision_faces())
             .sum();
+        // The second pass has already lost a full hedge span.
+        for face in [offset, offset + s.collision_faces() - 1] {
+            assert_eq!(standing_material(bank, face).unwrap(), ImpactKind::Hedge);
+        }
+        assert!(standing_material(bank, expected).is_err());
         for direction in [n, -n] {
             for (gap, touch) in [(0.01, false), (-0.01, true)] {
                 let origin = centre - direction * (0.5 + gap);

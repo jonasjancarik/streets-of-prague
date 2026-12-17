@@ -201,6 +201,31 @@ impl Touch {
     }
 }
 
+fn impact_kind(kind: Kind) -> ImpactKind {
+    match kind {
+        Kind::GuardRail => ImpactKind::Rail,
+        Kind::Hedge => ImpactKind::Hedge,
+        Kind::Fence | Kind::Railing | Kind::Chain => ImpactKind::Fence,
+    }
+}
+
+// Parry numbers the surviving triangles of the current mesh. Both restore()
+// and break_fences() preserve section order, including the wider hedge spans.
+// Resolve only a winning horizontal solver contact, without a second query.
+pub(super) fn standing_material(state: &Standing, mut face: usize) -> Result<ImpactKind, Error> {
+    for (ordinal, section) in state.sections().iter().enumerate() {
+        if state.fall(ordinal).is_some() {
+            continue;
+        }
+        let count = section.collision_faces();
+        if face < count {
+            return section.source_kind().map(impact_kind).map_err(|_| Error::ForeignSource);
+        }
+        face -= count;
+    }
+    Err(Error::ForeignSource)
+}
+
 // Mass belongs to the actual recipient.
 #[derive(Copy, Clone)]
 struct Blow {
@@ -387,11 +412,7 @@ impl Scene {
                 };
                 if give > 0. {
                     let speed = t.speed * give;
-                    let kind = match t.kind {
-                        Kind::GuardRail => ImpactKind::Rail,
-                        Kind::Hedge => ImpactKind::Hedge,
-                        _ => ImpactKind::Fence,
-                    };
+                    let kind = impact_kind(t.kind);
                     let hit = Blow {
                         speed,
                         kind,
