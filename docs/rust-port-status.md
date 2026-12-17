@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R998 Adopt pinned city art and regenerate authenticated vehicle geometry (17 Dec 2026)
+
+Imported all 160 changed public assets. The 25 replacements live in public/e0af0444 to preserve delivered R790 files. Checkout reads, Source serving and package inputs resolve the overlay. Updated mask and sky admission (RGBA measured with local WebP decoder, fresh GPU comparison pending). Regenerated authenticated road, police, Coupe and Sedan geometry including Source cavity, glazing, plates, wheels and finish channels. Foreground Hatch uses the authenticated matching prefix. New uncompressed CPU caches in .codex-attachments/cache-e0af0444 for future candidates only. Full catalogue file identities and three packager cache readers agree. Native and Wasm strict checks plus native/world/render test compilation passed. No device runs. New landmarks, market surfaces, additional vehicle variants and animation consumers still require integration. Revalidate matching caches, package, optics, shading, damage, mounts and peak storage.
+
 ## R997 Pin upstream Source and reconcile native feedback and network changes (17 Dec 2026)
 
 After R996, origin/main fetched at e0af0444c044e8d357fd77fb196e4bb23a9eb33a (582 commits over aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf, 963 net paths, no Rust). R995 c3aaf2cd6 remains the tested baseline. Adopted 207 Source changes, placement and art sources, scenarios and related checks as reference, preserving native capsule context, lane clipping and local server changes. Browser diagnostics stay in the reference. Shared feedback service context limit follows upstream. TypeScript no-emit passed. No deployment, runtime or qualification. Still open are production assets, survey pipeline, terrain and deck joins, traffic and handling, transit, markets, animation, materials, weather and audio deltas. Revalidate affected evidence separately from R996 findings.

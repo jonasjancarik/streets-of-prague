@@ -25,7 +25,7 @@ const THREE=await import('three');
 const {GLTFLoader}=await import('three/examples/jsm/loaders/GLTFLoader.js');
 const {MeshoptDecoder}=await import('three/examples/jsm/libs/meshopt_decoder.module.js');
 const {bodyGeometry,loadCars}=await import('../src/car.ts');
-const cars=read('public/cars.glb');
+const cars=read('public/e0af0444/cars.glb');
 await loadCars('data:model/gltf-binary;base64,'+cars.toString('base64'));
 const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 async function scene(bytes){
@@ -40,7 +40,7 @@ for(const [id,types] of [['road',['hatch','suv','van','estate','taxi','pickup']]
   const payloads=[],bodies=[],inputs=[...files],far=id==='distant',patrol=id!=='road';
   let offset=0;
   for(const type of types){
-    const path='public/'+type+'-street.glb',form=far?base:await scene(read(path));
+    const path='public/e0af0444/'+type+'-street.glb',form=far?base:await scene(read(path));
     if(!far)inputs.push(path);
     const shell=form.getObjectByName(type),trim=form.getObjectByName(type+'_street_trim');
     assert(shell&&trim);

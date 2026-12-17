@@ -1,3 +1,5 @@
+import { revised, revision } from './scripts/source-public.mjs';
+import { copyFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
@@ -68,6 +70,22 @@ function licences(emit) {
 // countryside's PMTiles, still go to Vite.)
 const DATA_ROOT = join(import.meta.dirname, 'public', 'data');
 const DATA_TYPES = { '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ktx2': 'image/ktx2', '.glb': 'model/gltf-binary', '.txt': 'text/plain' };
+function sourceArt() {
+  return {
+    name: 'source-art',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (revised.has(req.url?.split('?')[0].slice(1))) req.url = '/' + revision + req.url;
+        next();
+      });
+    },
+    writeBundle({dir}) {
+      if (!dir) return;
+      for (const rel of revised) copyFileSync(join(import.meta.dirname, 'public', revision, rel), join(dir, rel));
+    },
+  };
+}
+
 function mapData() {
   return {
     name: 'map-data',
@@ -157,6 +175,6 @@ export default defineConfig({
     },
   },
   preview: { allowedHosts },
-  plugins: [licences(true), mapData(), benchWatch()],
+  plugins: [licences(true), sourceArt(), mapData(), benchWatch()],
   worker: { plugins: () => [licences(false)] },
 });

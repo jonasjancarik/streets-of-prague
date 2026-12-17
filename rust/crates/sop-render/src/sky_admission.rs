@@ -13,10 +13,10 @@ pub struct CanonicalSkyVersion {
     rgba_sha256: [u8; 32],
 }
 static SOURCE_VERSION: CanonicalSkyVersion = CanonicalSkyVersion {
-    id: "three187-chrome158-cloud-bank-v1",
-    encoded_bytes: 1_368_848,
-    original_sha256: digest(b"8965791cf3e1b243e026abcfccf59cc3f7b95d2d0f3178865a7254ae70a196d7"),
-    rgba_sha256: digest(b"8def536cd59f4c2452afd17ec3e2c2f4bd41586cf98111bfc3ea8509edc41046"),
+    id: "three187-e0af0444-cloud-bank-v2",
+    encoded_bytes: 1_457_216,
+    original_sha256: digest(b"ca90c60929272f3d07e04244e7549f5febdba85f13fd6bdc9f9eb8cdd845635e"),
+    rgba_sha256: digest(b"a0f0efd22b46f60cafb196acb39f5cd448756d6d64c38f7c7fcfab42030ce3df"),
 };
 impl CanonicalSkyVersion {
     pub fn id(&self) -> &'static str {
@@ -36,7 +36,7 @@ pub fn canonical_version() -> &'static CanonicalSkyVersion {
     &SOURCE_VERSION
 }
 /// Can only be built after encoded identity, structural/capability preflight and
-/// actual source HTMLImage GPU-copy output identity all pass. No conversion from
+/// pinned decoded RGBA identity all pass. No conversion from
 /// unqualified PreparedSkyTextures, public fields, or caller-defined versions.
 pub struct CanonicalSkyTextures {
     prepared: PreparedSkyTextures,

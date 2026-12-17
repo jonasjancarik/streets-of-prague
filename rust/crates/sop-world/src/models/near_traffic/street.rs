@@ -20,7 +20,7 @@ impl PreparedNearTraffic {
         self.install_forms(cars, true)
     }
     pub(in crate::models) fn distant_patrol(cars: &[u8]) -> Result<Self> {
-        const SIZE: usize = 1069833;
+        const SIZE: usize = 1069643;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(SIZE + 1)?;
         flate2::read::GzDecoder::new(
@@ -32,7 +32,7 @@ impl PreparedNearTraffic {
             bytes.len() == SIZE
                 && sha256(&bytes)
                     == hash_text(
-                        "9675d1cd85dd20ffe1a859767a08b01462535a94a6a80c9dc26fd710f37723a1"
+                        "e3708b44e159d258d647f0311dace1259fb4af2a0ef1ac75191f010aebe57f9a"
                     )?,
             "distant patrol identity"
         );
@@ -50,16 +50,16 @@ impl PreparedNearTraffic {
         let (encoded, size, hash, stage, slots): (&[u8], usize, &str, &str, &[usize]) = if patrol {
             (
                 include_bytes!("../../../../../assets/street-patrol-v1.bin.gz"),
-                9778087,
-                "596d32b449e8835cb4be33d08f251944f28b1d99a3472b2a33da16336320bb69",
+                9759783,
+                "05d03efd07059b65bd133f68b502210930ecd937031cc5d451facbb823788122",
                 "requestStreetForm-patrol",
                 &[0, 1, 2, 3],
             )
         } else {
             (
                 include_bytes!("../../../../../assets/street-road-v1.bin.gz"),
-                12285729,
-                "8b2945398bf3135e011b14dfe9c5ea304c4acca8c5f38e3019810aa491adc125",
+                13210292,
+                "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
                 "requestStreetForm-road",
                 &[0, 2, 3, 5, 6, 7],
             )

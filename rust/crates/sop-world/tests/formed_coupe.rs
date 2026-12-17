@@ -13,30 +13,29 @@ fn invalid_headers_refuse_before_source_decode() {
 }
 #[test]
 #[ignore = "requires original CPU-generated Coupe cache; no GPU or browser"]
-fn complete_original_coupe_preserves_plates_three_material_roles_and_actual_cabin() {
+fn complete_original_coupe_preserves_plates_two_material_roles_and_actual_cabin() {
     let cache = std::fs::read(
         std::env::var_os("SOP_FORMED_COUPE_CACHE")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| root().join(".codex-attachments/cache/formed-coupe-v1.bin")),
+            .unwrap_or_else(|| root().join(".codex-attachments/cache-e0af0444/formed-coupe-v1.bin")),
     )
     .unwrap();
-    let cars = std::fs::read(root().join("public/cars.glb")).unwrap();
-    let form = std::fs::read(root().join("public/coupe-street.glb")).unwrap();
+    let cars = std::fs::read(root().join("public/e0af0444/cars.glb")).unwrap();
+    let form = std::fs::read(root().join("public/e0af0444/coupe-street.glb")).unwrap();
     let p = PreparedFormedCoupe::decode(&cache, &cars, &form).unwrap();
     assert_eq!(p.body.class, sop_core::vehicle::FourWheelClass::Coupe);
     assert_eq!(
         (p.body.vertices.len(), p.body.indices.len()),
-        (33578, 142824)
+        (33693, 147540)
     );
     assert_eq!(p.body.bytes(), GEOMETRY_BYTES);
-    assert_eq!(p.body.draws.len(), 3);
-    assert_eq!(p.body.draws[0].indices, 0..140508);
-    assert_eq!(p.body.draws[1].indices, 140508..141624);
-    assert_eq!(p.body.draws[2].indices, 141624..142824);
-    assert_eq!(p.provenance.materials[0].shininess, 68.);
-    assert_eq!(p.provenance.materials[0].specular, [0.065; 3]);
+    assert_eq!(p.body.draws.len(), 2);
+    assert_eq!(p.body.draws[0].indices, 0..138516);
+    assert_eq!(p.body.draws[1].indices, 138516..147540);
+    assert_eq!(p.provenance.materials[0].shininess, 45.);
+    assert_eq!(p.provenance.materials[0].specular, [0.22; 3]);
     assert_eq!(p.provenance.materials[1].opacity, 0.7);
-    assert_eq!(p.provenance.materials[2].key, "cars-coachglass");
+    assert_eq!(p.provenance.materials[1].key, "cars");
     assert_eq!(
         p.body
             .vertices
@@ -53,7 +52,7 @@ fn complete_original_coupe_preserves_plates_three_material_roles_and_actual_cabi
     );
     assert_eq!(p.body.cabin_layout, p.provenance.cabin_layout);
     assert_eq!(p.provenance.pivots.len(), 2);
-    assert_eq!(p.meshopt_decoded_bytes, 379500);
+    assert_eq!(p.meshopt_decoded_bytes, 754524);
     assert!(p.retained_bytes() < 16 * 1024 * 1024);
     assert_eq!(p.readiness()["render_ready"], false);
     assert_eq!(p.readiness()["required_new_texture_bytes"], 0);

@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 use sop_core::police::BodyKey;
 use std::io::Read;
 const ENCODED: &[u8] = include_bytes!("../../../../assets/police-near-v1.bin.gz");
-const DECODED: usize = 4_495_273;
+const DECODED: usize = 4552981;
 pub struct PreparedPolice {
     near: PreparedNearTraffic,
     distant:Option<Box<PreparedNearTraffic>>,

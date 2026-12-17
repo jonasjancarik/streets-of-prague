@@ -49,6 +49,40 @@ impl Assets {
         }
     }
 }
+// The delivered player uses the original public tree. Packages contain
+// the pinned files at their canonical names. A checkout keeps both versions.
+fn local_asset(root: &std::path::Path, path: &str) -> PathBuf {
+    if matches!(path,
+    "cars.glb"
+    |     "cloud-bank.webp"
+    |     "coupe-street.glb"
+    |     "estate-street.glb"
+    |     "fantova.glb"
+    |     "furniture-surfaces.webp"
+    |     "hatch-street.glb"
+    |     "jan-hus.glb"
+    |     "mala-strana-nicholas.glb"
+    |     "national-theatre.glb"
+    |     "old-town-mikulas.glb"
+    |     "old-town-radnice.glb"
+    |     "old-town-sloup.glb"
+    |     "old-town-tyn.glb"
+    |     "pickup-street.glb"
+    |     "police-street.glb"
+    |     "police_city-street.glb"
+    |     "rocketbox/actions.bin"
+    |     "sedan-street.glb"
+    |     "shop-displays.webp"
+    |     "street-facade-masks.webp"
+    |     "street-fences.webp"
+    |     "suv-street.glb"
+    |     "taxi-street.glb"
+    |     "van-street.glb"
+    ) && root.join("e0af0444").is_dir() {
+        return root.join("e0af0444").join(path);
+    }
+    root.join(path)
+}
 impl AssetSource for Assets {
     fn countryside(&self)->Option<std::sync::Arc<sop_world::countryside::Extent>>{match self{Self::Country(c)=>Some(c.extent.clone()),Self::Dynamic(d)=>Some(d.extent.clone()),_=>None}}
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
@@ -75,9 +109,9 @@ impl Assets {
             Self::Country(country)=>return Box::pin(country.read_bounded(path,limit)).await,
             Self::Dynamic(country)=>return Box::pin(country.read_bounded(path,limit)).await,
             Self::Local(root) => {
-                let mut file = tokio::fs::File::open(root.join(path))
+                let mut file = tokio::fs::File::open(local_asset(root, path))
                     .await
-                    .with_context(|| format!("read {}", root.join(path).display()))?
+                    .with_context(|| format!("read {}", local_asset(root, path).display()))?
                     .take((limit + 1) as u64);
                 file.read_to_end(&mut bytes).await?;
             }

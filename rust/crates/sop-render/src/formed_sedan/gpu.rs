@@ -12,8 +12,8 @@ fn validate_source_mode(s:&PreparedFormedSedan,l:&wgpu::Limits,mode:crate::road_
     ensure!(
         s.body.class == sop_core::vehicle::FourWheelClass::Sedan
             && s.body.bytes() <= MAX_GEOMETRY_BYTES
-            && s.body.vertices.len() == 84006
-            && s.body.indices.len() == 368424
+            && s.body.vertices.len() == 58883
+            && s.body.indices.len() == 243354
             && s.body.draws.len() == 2,
         "complete formed geometry cap/counts"
     );
@@ -24,15 +24,15 @@ fn validate_source_mode(s:&PreparedFormedSedan,l:&wgpu::Limits,mode:crate::road_
     );
     ensure!(
         sha256(bytemuck::cast_slice(&s.body.vertices))
-            == digest(b"ac7b786c6f9309c361fe071452021c564a5802c58c999cce0984f26a007f7817")
+            == digest(b"2b551dd44e882a6ab4bc3ac9bb044613974ca8c8141b8ca4b4aa8b9c64135320")
             && sha256(bytemuck::cast_slice(&s.body.indices))
-                == digest(b"14c90fbbcd4972906ce55abb79664ed5004be689d2fbf8966cd93ebadb5cdffc"),
+                == digest(b"f380ed40d13cab5b8ed56ef8cfce67393f1b0f9e3bbc923a37861cf232e5d538"),
         "formed complete canonical geometry changed"
     );
     ensure!(
-        s.body.draws[0].indices == (0..355320)
+        s.body.draws[0].indices == (0..231594)
             && s.body.draws[0].surface == sop_world::models::near_traffic::Surface::Opaque
-            && s.body.draws[1].indices == (355320..368424)
+            && s.body.draws[1].indices == (231594..243354)
             && s.body.draws[1].surface == sop_world::models::near_traffic::Surface::Glazing,
         "formed source draw groups changed"
     );
@@ -460,8 +460,8 @@ impl Renderer {
             _textures: [instrument, weave],
             registration: registration.clone(),
             shared_registration_bytes,
-            opaque: 0..355320,
-            glass: 355320..368424,
+            opaque: 0..231594,
+            glass: 231594..243354,
             staging: Staging::new(),
             count: 0,
             camera: None,

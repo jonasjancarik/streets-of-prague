@@ -40,10 +40,10 @@ fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
             [0, 64, 80, 96, 112, 128]
         );
         assert_eq!(m.entry_points.len(), 3);
-        assert!(code.contains("let spec=select(.065*i.coat,.22,glass)"));
-        assert!(code.contains("select(68.,45.,glass)"));
+        assert!(code.contains("let spec=select(.22*i.coat,.22,glass)"));
+        assert!(code.contains("let shine=45."));
         assert!(code.contains("alpha=.7"));
-        assert!(code.contains("alpha=.085+grazing*.26"));
+        assert!(!code.contains("alpha=.085+grazing*.26"));
         assert!(
             !code.contains("normalize(roll.xy)")
                 && !code.contains("uInstruments")
@@ -53,7 +53,7 @@ fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
         assert!(code.contains("out.finish=round(fract(painted)*16.)"));
         assert!(code.contains("source_car_wear(c,i.wear_local,i.world,i.wear_original,n,weather.z)"));
         assert_eq!(code.matches("fn source_car_wear(").count(),1);
-        assert!(code.contains("glass&&round(i.finish)==8.,true)"));
+        assert!(code.contains("glass)*car_coat("));
         crate::hero_sky::assert_source_contract(&code,profile);
     }
     fn send(r: &Renderer, s: &PreparedFormedCoupe) {
@@ -90,13 +90,13 @@ fn actual_complete_asset_preflights_without_copied_pose_or_new_textures() {
     let cache = std::fs::read(
         std::env::var_os("SOP_FORMED_COUPE_CACHE")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| root.join(".codex-attachments/cache/formed-coupe-v1.bin")),
+            .unwrap_or_else(|| root.join(".codex-attachments/cache-e0af0444/formed-coupe-v1.bin")),
     )
     .unwrap();
     let mut source = PreparedFormedCoupe::decode(
         &cache,
-        &std::fs::read(root.join("public/cars.glb")).unwrap(),
-        &std::fs::read(root.join("public/coupe-street.glb")).unwrap(),
+        &std::fs::read(root.join("public/e0af0444/cars.glb")).unwrap(),
+        &std::fs::read(root.join("public/e0af0444/coupe-street.glb")).unwrap(),
     )
     .unwrap();
     validate_source(&source, &wgpu::Limits::default()).unwrap();
@@ -105,9 +105,9 @@ fn actual_complete_asset_preflights_without_copied_pose_or_new_textures() {
         ..Default::default()
     };
     assert!(validate_source(&source, &small).is_err());
-    source.provenance.materials[0].shininess = 45.;
-    assert!(validate_source(&source, &wgpu::Limits::default()).is_err());
     source.provenance.materials[0].shininess = 68.;
+    assert!(validate_source(&source, &wgpu::Limits::default()).is_err());
+    source.provenance.materials[0].shininess = 45.;
     source.body.vertices[0].position[0] += 0.01;
     assert!(validate_source(&source, &wgpu::Limits::default()).is_err());
 }

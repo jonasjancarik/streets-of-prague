@@ -7,14 +7,14 @@ use std::{io::Cursor, mem::size_of};
 pub const WIDTH: u32 = 384;
 pub const HEIGHT: u32 = 3072;
 pub const LEVELS: u32 = 12;
-pub const ENCODED_BYTES: usize = 137_560;
+pub const ENCODED_BYTES: usize = 150_774;
 pub const BASE_BYTES: usize = WIDTH as usize * HEIGHT as usize * 4;
 pub const GPU_BYTES: u64 = 6_291_448;
-/// Known authenticated payload: measured8,257,536 requested heap +137,560 input.
+/// Prior input measured 8,257,536 requested heap. Recheck the new encoded mask.
 /// Separate regression envelope, not an arbitrary WebP/process-RSS guarantee.
 pub const PREPARATION_BYTES: usize = 10 * 1024 * 1024;
 pub const ENCODED_SHA256: [u8; 32] =
-    digest(b"3f46f289c279adb554ddcb06f527f7ce706a0d9b7f29fe01565d1539254abbf8");
+    digest(b"cf33a50c2fd730fe02634474175ef3d679d24d0b303d1dc8a18020eb4e516d10");
 pub struct CanonicalMasonryMask {
     rgba: Vec<u8>,
 }

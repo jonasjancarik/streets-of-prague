@@ -19,7 +19,7 @@ pub const MAX_INSTANCES: usize = 1024;
 pub const POSE_BYTES: usize = 416;
 pub const MAX_GEOMETRY_BYTES: usize = 16 * 1024 * 1024;
 pub const OWNED_GPU_BYTES: u64 =
-    5_842_008 + (MAX_INSTANCES * POSE_BYTES) as u64 + 16 + textures::GPU_BYTES;
+    4035332 + (MAX_INSTANCES * POSE_BYTES) as u64 + 16 + textures::GPU_BYTES;
 pub const PREPARATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Profile {
@@ -470,11 +470,11 @@ mod tests {
         let cache = std::fs::read(
             std::env::var_os("SOP_FORMED_SEDAN_CACHE")
                 .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| root.join(".codex-attachments/cache/formed-sedan-v1.bin")),
+                .unwrap_or_else(|| root.join(".codex-attachments/cache-e0af0444/formed-sedan-v1.bin")),
         )
         .unwrap();
-        let cars = std::fs::read(root.join("public/cars.glb")).unwrap();
-        let sedan = std::fs::read(root.join("public/sedan-street.glb")).unwrap();
+        let cars = std::fs::read(root.join("public/e0af0444/cars.glb")).unwrap();
+        let sedan = std::fs::read(root.join("public/e0af0444/sedan-street.glb")).unwrap();
         let weave = std::fs::read(root.join("public/sedan-upholstery.webp")).unwrap();
         let mut source = PreparedFormedSedan::decode(&cache, &cars, &sedan, Some(&weave)).unwrap();
         gpu::validate_source(&source, &wgpu::Limits::default()).unwrap();
@@ -575,7 +575,7 @@ mod tests {
         assert!(validate_limits(&wgpu::Limits::downlevel_webgl2_defaults()).is_err());
         assert_eq!(textures::mip_bytes(512, 256), 699052);
         assert_eq!(textures::mip_bytes(512, 512), 1398100);
-        assert_eq!(OWNED_GPU_BYTES, 8365160);
+        assert_eq!(OWNED_GPU_BYTES, 6558484);
         println!(
             "formed readyCPU_fixed={} staging={} ownedGPU={} sharedRegistrationExcluded",
             size_of::<ReadyFormedSedan>(),

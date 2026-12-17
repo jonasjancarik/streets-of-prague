@@ -9,10 +9,10 @@ fn root() -> std::path::PathBuf {
 fn actual() -> (Vec<u8>, Vec<u8>) {
     let cache = std::env::var_os("SOP_NEAR_TRAFFIC_CACHE")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root().join(".codex-attachments/cache/near-traffic-v1.bin"));
+        .unwrap_or_else(|| root().join(".codex-attachments/cache-e0af0444/near-traffic-v1.bin"));
     (
         std::fs::read(cache).expect("run node scripts/rust-generate-near-traffic.mjs first"),
-        std::fs::read(root().join("public/cars.glb")).unwrap(),
+        std::fs::read(root().join("public/e0af0444/cars.glb")).unwrap(),
     )
 }
 #[test]
@@ -27,16 +27,16 @@ fn all_eight_actual_models_preserve_complete_groups_wheels_cabins_and_attributes
     let (cache, cars) = actual();
     let p = PreparedNearTraffic::decode(&cache, &cars).unwrap();
     assert_eq!(p.bodies().len(), 8);
-    assert_eq!(p.bytes(), 8_704_052);
+    assert_eq!(p.bytes(), 8096572);
     let counts = [
-        (14344, 58326),
-        (14279, 58818),
-        (14625, 59826),
-        (13018, 52764),
-        (27860, 116856),
-        (14594, 59682),
-        (14344, 58950),
-        (14093, 57750),
+        (14212, 57894),
+        (14211, 57858),
+        (14793, 59934),
+        (13078, 52410),
+        (19044, 76608),
+        (14766, 59802),
+        (14468, 58710),
+        (14193, 56982),
     ];
     for ((b, class), (v, i)) in p.bodies().iter().zip(CLASSES).zip(counts) {
         assert_eq!(b.class, class);

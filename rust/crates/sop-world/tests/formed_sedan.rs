@@ -16,22 +16,22 @@ fn canonical_complete_formed_sedan_keeps_all_geometry_finishes_and_missing_rende
     let cache = std::fs::read(
         std::env::var_os("SOP_FORMED_SEDAN_CACHE")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| root().join(".codex-attachments/cache/formed-sedan-v1.bin")),
+            .unwrap_or_else(|| root().join(".codex-attachments/cache-e0af0444/formed-sedan-v1.bin")),
     )
     .unwrap();
-    let cars = std::fs::read(root().join("public/cars.glb")).unwrap();
-    let form = std::fs::read(root().join("public/sedan-street.glb")).unwrap();
+    let cars = std::fs::read(root().join("public/e0af0444/cars.glb")).unwrap();
+    let form = std::fs::read(root().join("public/e0af0444/sedan-street.glb")).unwrap();
     let weave = std::fs::read(root().join("public/sedan-upholstery.webp")).unwrap();
     let mut p = PreparedFormedSedan::decode(&cache, &cars, &form, Some(&weave)).unwrap();
     assert_eq!(
         (p.body.vertices.len(), p.body.indices.len()),
-        (84006, 368424)
+        (58883, 243354)
     );
-    assert_eq!(p.body.bytes(), 5842008);
+    assert_eq!(p.body.bytes(), 4035332);
     assert_eq!(p.body.draws.len(), 2);
-    assert_eq!(p.body.draws[0].indices, 0..355320);
-    assert_eq!(p.body.draws[1].indices, 355320..368424);
-    assert_eq!(p.meshopt_decoded_bytes, 2352768);
+    assert_eq!(p.body.draws[0].indices, 0..231594);
+    assert_eq!(p.body.draws[1].indices, 231594..243354);
+    assert_eq!(p.meshopt_decoded_bytes, 1743448);
     assert_eq!(p.upholstery_source(), Some(weave.as_slice()));
     assert!(p.body.vertices.iter().any(|v| v.hinge[2] == 14.));
     assert!(p.body.vertices.iter().any(|v| v.hinge[2] == 15.));

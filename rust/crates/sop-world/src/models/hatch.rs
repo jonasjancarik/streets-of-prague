@@ -108,7 +108,7 @@ impl PreparedHatch {
                 "nonfinite formed hatch marker"
             );
             ensure!(
-                m.painted.fract() == 0. && (0.0..16.).contains(&m.painted),
+                matches!(m.painted.fract(), 0. | 0.0625 | 0.125 | 0.25 | 0.3125 | 0.4375 | 0.5) && (0.0..16.).contains(&m.painted),
                 "invalid formed hatch paint/lamp tag"
             );
             let joint = if (1.0..=4.0).contains(&m.hinge[2]) {
@@ -329,7 +329,73 @@ fn mesh_piece(
     Ok(p)
 }
 impl Model {
+
+    // The pinned street model carries per-vertex cavity and finish channels.
+    // Reuse the exact Source bodyGeometry output installed for street traffic.
+    // Only the authenticated hatch prefix is expanded during foreground loading.
+    fn pinned_hatch(base: &[u8], formed: &[u8]) -> Result<PreparedHatch> {
+        use crate::asset_hash::{digest, sha256};
+        use super::near_traffic::NearTrafficVertex;
+        use std::io::Read;
+        ensure!(sha256(base) == digest(b"5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461"),
+            "pinned hatch requires matching chassis");
+        const START: usize = 5832;
+        const INDEX: usize = START + 1492816;
+        const END: usize = INDEX + 125610 * 4;
+        let mut bytes = vec![0; END];
+        flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/street-road-v1.bin.gz")[..])
+            .read_exact(&mut bytes)?;
+        ensure!(sha256(&bytes) == digest(b"382800a20c1d278095d551e60a883199e7ba57ae7f663633a61bbf609c838696"),
+            "formed hatch Source bank identity");
+        let base_json = json_root(base)?;
+        let chassis = extras(&base_json, "hatch")?;
+        let mut pivots = [[0.; 3]; 4];
+        for (i, pivot) in pivots.iter_mut().enumerate() {
+            let name = format!("hatch_door{}", i + 1);
+            let door = base_json["nodes"].as_array().context("car nodes")?.iter()
+                .find(|n| n["name"] == name).context("hatch door")?;
+            *pivot = serde_json::from_value(door["translation"].clone())?;
+        }
+        let mut vertices = Vec::with_capacity(28708);
+        let mut markers = Vec::with_capacity(28708);
+        for raw in bytes[START..INDEX].as_chunks::<52>().0 {
+            let v: NearTrafficVertex = bytemuck::pod_read_unaligned(raw);
+            let joint = if (1.0..=4.0).contains(&v.hinge[2]) { v.hinge[2] as u32 } else { 0 };
+            vertices.push(ActorVertex {
+                position: v.position, normal: v.normal, color: v.color,
+                joints: [joint, 0, 0, 0], weights: [1., 0., 0., 0.],
+            });
+            markers.push(HatchVertex { hinge: v.hinge, painted: v.painted });
+        }
+        let indices = bytes[INDEX..].as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
+        let result = PreparedHatch {
+            model: Model {
+                vertices, indices, rest: Vec::new(), parents: Vec::new(), order: Vec::new(),
+                joints: Vec::new(), inverse: Vec::new(), clips: Vec::new(),
+                animation_identity: Arc::new(()), vertex_nodes: Vec::new(), atlas: None,
+                door_pivots: Some(pivots.map(Vec3::from_array)),
+            },
+            markers,
+            draws: vec![
+                HatchDraw { indices: 0..118530, surface: HatchSurface::Opaque },
+                HatchDraw { indices: 118530..125610, surface: HatchSurface::Glazing },
+            ],
+            fittings: HatchFittings {
+                pivots,
+                wheel_mounts: array(&chassis["wheelMounts"])?,
+                cabin_layout: serde_json::from_value(chassis["cabinLayout"].clone())?,
+                headlamp: array(&extras(&json_root(formed)?, "hatch_street_trim")?["headlamp"])?,
+            },
+            preparation_decoded_bytes: END,
+        };
+        result.validate()?;
+        Ok(result)
+    }
     pub fn prepare_formed_hatch(base_glb: &[u8], formed_glb: &[u8]) -> Result<PreparedHatch> {
+        if formed_glb.len() == 348_212 && crate::asset_hash::sha256(formed_glb)
+            == crate::asset_hash::digest(b"2a7dfdb1173aa9d7ccabd08b655ed39d215bd7b2d53f146cc18a77c0554c92c8") {
+            return Self::pinned_hatch(base_glb, formed_glb);
+        }
         let base = decoder::load(base_glb)?;
         let formed = decoder::load(formed_glb)?;
         let decoded_bytes = base

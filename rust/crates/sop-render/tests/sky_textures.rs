@@ -66,7 +66,7 @@ fn fixture() -> serde_json::Value {
 }
 fn bank() -> Vec<u8> {
     std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cloud-bank.webp"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/e0af0444/cloud-bank.webp"),
     )
     .unwrap()
 }
@@ -229,7 +229,7 @@ fn malformed_or_incompatible_bank_is_rejected_before_decoder_output_allocation()
         assert!(PreparedSkyTextures::preflight(&encoded[..cut], 4096).is_err());
     }
     // Container length, dimensions/animation, internal dimensions, trailing data.
-    for offset in [4, 20, 24, 27, encoded.len() - 657262 + 6] {
+    for offset in [4, 20, 24, 27, encoded.len() - 674362 + 6] {
         let mut changed = encoded.clone();
         changed[offset] ^= 1;
         assert!(

@@ -248,6 +248,8 @@ export function safeRelative(rel) {
 }
 
 /** No intermediate directory link may escape an approved input root. */
+import {sourcePath} from './source-public.mjs';
+function publicInput(root, rel) { return within(root,sourcePath(root,rel)); }
 function within(root, rel) {
   safeRelative(rel);
   let path=root;
@@ -539,10 +541,10 @@ const hex64 = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(val
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const NEAR_CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'];
 const NEAR_SOURCES = ['src/car.ts', 'src/streetWheels.ts', 'src/passengerCabin.ts', 'src/registrationPlates.ts', 'src/sedanFinish.ts'];
-const FORMED_HASH = '8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304';
+const FORMED_HASH = 'd47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24';
 const FORMED_ASSETS = {
-  cars: '516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7',
-  sedan: 'ab55bf030980c9759c4f9810505c76a1096e2ce25c16bf10b83322c251798559',
+  cars: '5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461',
+  sedan: 'f648c3af2ccacb815a35190413f284ce245de176c7b60a3dd5ea9b37f86d5aff',
   upholstery: 'fc66e4b7b4d69fd614fc06fce9faf4d610aecf23a38580a84455803ea0528125',
 };
 /** Narrow audited complete SOPFORM1 profile; source/runtime decoder still owns
@@ -551,7 +553,7 @@ export function formedSedanIdentity(cache, cars, sedan, upholstery) {
   if (cache.length < 64 || cache.length > 16 << 20 || cache.toString('latin1',0,8)!=='SOPFORM1') fail('formed Sedan cache header/byte budget');
   const u32=(o)=>cache.readUInt32LE(o);
   const metadata=u32(12), vertices=u32(16), indices=u32(20), stride=u32(24), payload=u32(28);
-  if (u32(8)!==1 || metadata>256*1024 || vertices!==84006 || indices!==368424 || stride!==52) fail('formed Sedan complete source counts/layout');
+  if (u32(8)!==1 || metadata>256*1024 || vertices!==58883 || indices!==243354 || stride!==52) fail('formed Sedan complete source counts/layout');
   if (payload!==vertices*stride+indices*4 || 64+metadata+payload!==cache.length) fail('formed Sedan complete cache length');
   if (sha256(cache.subarray(64))!==cache.toString('hex',32,64)) fail('formed Sedan whole cache checksum');
   if (sha256(cache)!==FORMED_HASH) fail('formed Sedan is not the audited complete runtime cache');
@@ -564,22 +566,22 @@ export function formedSedanIdentity(cache, cars, sedan, upholstery) {
   const sources=[...NEAR_SOURCES,'src/webgpu/vehicles.ts'];
   if (!p.source_hashes || !sameJson(Object.keys(p.source_hashes).sort(),sources.sort()) || !Object.values(p.source_hashes).every(hex64) || !hex64(p.generator_sha256)) fail('formed Sedan source provenance');
   const payloadHash=sha256(cache.subarray(64+metadata));
-  if (payloadHash!=='dbe159921384b9ad8c92e348a815eb6cfabcc10fe9e8ac59fd22cd489d73f7d1' || p.payload_sha256!==payloadHash || p.decoded_views_sha256!=='263d9d724f3d86f9efd06356ce73d1abe92dc5efea6133c59041c86c3d214bd1') fail('formed Sedan canonical geometry identity');
+  if (payloadHash!=='0c4f3077bbe031cd92617ff489d60d8b2191150c99ed89d1a0a39d50c8d79852' || p.payload_sha256!==payloadHash || p.decoded_views_sha256!=='b3d00566cf1b38d647f22aa80da091f69d0e605ec776a4f421e5e8a7a8824383') fail('formed Sedan canonical geometry identity');
   return {sha256:FORMED_HASH,bytes:cache.length,vertices,indices,stride,sourceStage:p.source_stage,threeRevision:p.three_revision,
     carsSha256:p.cars_sha256,sedanSha256:p.sedan_sha256,upholsterySha256:p.upholstery_sha256,payloadSha256:payloadHash,
     decodedViewsSha256:p.decoded_views_sha256,sourceHashes:p.source_hashes,generatorSha256:p.generator_sha256,
     instruments:'binary-embedded; runtime attachment/readiness remains a separate qualification'};
 }
-const COUPE_HASH='013a9c6316303f94e7029db0338832dc2c88b38d96084b9b5e8b5471daa5f9e6';
-const COUPE_ASSET='6a29aa769b7fea7c302947a6150f52ce84db6b9608943c1d6d4f5556e280ae26';
+const COUPE_HASH='c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64';
+const COUPE_ASSET='1d6682109b1b9ed524bf7c98a52d6fa29a0fcdd18342a86e6e1f7a9e2553bc4e';
 const COUPE_GAP='Optional formed Coupe is authenticated on CPU only; its sibling loader/source material family must be present in and device-qualified for the supplied executable.';
 /** Separate complete SOPCOUP1 source shell/trim profile. Authentication is CPU
  * asset closure, not Meshopt/material/GPU or supplied-executable qualification. */
 export function formedCoupeIdentity(cache,cars,coupe){
   if (!Buffer.isBuffer(cache)||cache.length<64||cache.length>16<<20||cache.toString('latin1',0,8)!=='SOPCOUP1') fail('formed Coupe cache header/byte budget');
   const u32=o=>cache.readUInt32LE(o),metadata=u32(12),vertices=u32(16),indices=u32(20),stride=u32(24),payload=u32(28);
-  if(u32(8)!==1||metadata>256*1024||vertices!==33578||indices!==142824||stride!==52) fail('formed Coupe complete source counts/layout');
-  if(payload!==2317352||payload!==vertices*stride+indices*4||64+metadata+payload!==cache.length) fail('formed Coupe complete cache length');
+  if(u32(8)!==1||metadata>256*1024||vertices!==33693||indices!==147540||stride!==52) fail('formed Coupe complete source counts/layout');
+  if(payload!==2342196||payload!==vertices*stride+indices*4||64+metadata+payload!==cache.length) fail('formed Coupe complete cache length');
   if(sha256(cache.subarray(64))!==cache.toString('hex',32,64)) fail('formed Coupe whole cache checksum');
   const p=metadataJson(cache,64,metadata,'formed Coupe');
   if(p.format!=='sop-formed-coupe-v1'||p.source_stage!=='bodyGeometry-coupe-shell-trim-complete'||p.three_revision!=='187') fail('formed Coupe source stage/version');
@@ -587,12 +589,12 @@ export function formedCoupeIdentity(cache,cars,coupe){
     if(!Buffer.isBuffer(bytes)||bytes.length>4<<20||sha256(bytes)!==expected) fail(`formed Coupe requires the canonical public ${name} asset`);
   }
   if(p.cars_sha256!==FORMED_ASSETS.cars||p.coupe_sha256!==COUPE_ASSET) fail('formed Coupe asset provenance');
-  const groups=[{start:0,count:140508,material:0},{start:140508,count:1116,material:1},{start:141624,count:1200,material:2}];
-  if(!sameJson(p.groups,groups)||!sameJson(p.finish_counts,[33336,0,0,0,0,0,0,0,242])||!sameJson(p.hinge_counts,[9096,1280,1280,0,0,8,8,8,8,8,8,8,0,3194])||!sameJson(p.wheel_marker_counts,[18384,288])) fail('formed Coupe complete groups/attribute inventory');
+  const groups=[{"start":0,"count":138516,"material":0},{"start":138516,"count":9024,"material":1}];
+  if(!sameJson(p.groups,groups)||!sameJson(p.finish_counts,[13278,9375,910,0,8125,890,0,540,575])||!sameJson(p.hinge_counts,[17279,1654,1654,0,0,8,8,8,8,8,8,8,0,3194])||!sameJson(p.wheel_marker_counts,[9744,112])) fail('formed Coupe complete groups/attribute inventory');
   const sources=[...NEAR_SOURCES,'src/webgpu/vehicles.ts','src/wear.ts','src/webgpu/wear.ts'];
   if(!p.source_hashes||!sameJson(Object.keys(p.source_hashes).sort(),sources.sort())||!Object.values(p.source_hashes).every(hex64)||!hex64(p.generator_sha256)) fail('formed Coupe source provenance');
   const payloadHash=sha256(cache.subarray(64+metadata));
-  if(payloadHash!=='eb7e283161d5595742b08c2c16d80ff53e6d118b7a8ba0f4efc8865b790a5b79'||p.payload_sha256!==payloadHash||p.decoded_views_sha256!=='63e570585c396195b81c967f93dff45830da229be6deee4748791c790f2fab02') fail('formed Coupe canonical geometry identity');
+  if(payloadHash!=='ee825c27f47ab190b2cbedec3b4bab175b0cc9b6816a5064b973418c20e94595'||p.payload_sha256!==payloadHash||p.decoded_views_sha256!=='8b41e0934fd2ea2c579513952f921a7b9ab978797efb6b306b74b32ea70bbdb2') fail('formed Coupe canonical geometry identity');
   if(sha256(cache)!==COUPE_HASH) fail('formed Coupe is not the audited complete runtime cache');
   return{sha256:COUPE_HASH,bytes:cache.length,vertices,indices,stride,sourceStage:p.source_stage,threeRevision:p.three_revision,carsSha256:p.cars_sha256,coupeSha256:p.coupe_sha256,payloadSha256:payloadHash,
     decodedViewsSha256:p.decoded_views_sha256,groups:p.groups,finishCounts:p.finish_counts,hingeCounts:p.hinge_counts,wheelMarkerCounts:p.wheel_marker_counts,sourceHashes:p.source_hashes,generatorSha256:p.generator_sha256,
@@ -1290,8 +1292,8 @@ export function build(opts) {
       ? [{ rel: '', bytes: readRegular(p.path, p.kind==='tram-service'?64<<20:16 << 20) }]
       : walk(p.path, { entryLimit: 4096 }).map((f) => ({ rel: f.rel, bytes: readRegular(f.path, 64 << 20) }));
     for (const f of files) if (!sourcePathAudit(f.bytes).clean) fail(`${p.name} input contains host paths`);
-    const carsGlb = p.kind !== 'facade-tiles' ? readRegular(within(pub, 'cars.glb'),p.kind==='formed-coupe'?4<<20:LIMITS.fileBytes) : null;
-    const readPublic = (rel) => readRegular(within(pub,rel),4<<20);
+    const carsGlb = p.kind !== 'facade-tiles' ? readRegular(publicInput(pub, 'cars.glb'),p.kind==='formed-coupe'?4<<20:LIMITS.fileBytes) : null;
+    const readPublic = (rel) => readRegular(publicInput(pub,rel),4<<20);
     const serviceIndex=p.kind==='bus-service'?departuresIndex:index;
     const serviceRead=p.kind==='bus-service'&&departures?rel=>readRegular(within(departures,rel),64<<20):readData;
     preparations.push({ ...preparationIdentity(p.name, p.kind, files, serviceIndex, serviceRead, carsGlb,readPublic), target: p.target, flag: PREPARATION_KINDS[p.kind].flag });
@@ -1312,7 +1314,7 @@ export function build(opts) {
   const publicList = [...publicFiles].sort();
   for (const rel of publicList) {
     try {
-      const st = lstatSync(within(pub, rel));
+      const st = lstatSync(publicInput(pub, rel));
       if (st.isSymbolicLink() || !st.isFile()) missing.push(`public/${rel} (not a regular file)`);
     } catch (error) {
       missing.push(`public/${rel}: ${error.message}`);
@@ -1321,7 +1323,7 @@ export function build(opts) {
   if (missing.length) fail(`required runtime files are missing; no package written:\n  ${missing.join('\n  ')}`);
   if(selectedProfile!=='preview')for(const rel of publicList){
     const expected=spec.assetIdentity?.[rel]??fail(`full catalogue lacks authenticated public/${rel}`);
-    if(!sameJson(fileIdentity(within(pub,rel)),expected))fail(`full catalogue identity differs: public/${rel}`);
+    if(!sameJson(fileIdentity(publicInput(pub,rel)),expected))fail(`full catalogue identity differs: public/${rel}`);
   }
 
   // Preflight the complete output namespace/count/size before creating a folder.
@@ -1348,7 +1350,7 @@ export function build(opts) {
     plan.push({rel,role,path,bytes,source});
   };
   add(BINARY,'binary',null,exe);
-  for (const rel of publicList) add(`public/${rel}`,'asset',within(pub,rel),null,`public/${rel}`);
+  for (const rel of publicList) add(`public/${rel}`,'asset',publicInput(pub,rel),null,`public/${rel}`);
   for (const f of dataFiles) add(`public/data/${area}/${f.rel}`,'data',f.path,null,`data/${f.rel}`);
   if(departures&&!same(departures,data))for(const f of departuresFiles)add(`public/data/${departuresArea}/${f.rel}`,'asset',f.path,null,`departures/${f.rel}`);
   for(const f of country?.files??[])add(f.rel,'asset',f.path,null,f.rel);

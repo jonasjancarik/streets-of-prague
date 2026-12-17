@@ -165,8 +165,8 @@ impl PreparedNearTraffic {
     /// Call only under a prepaid cold loan; input+expanded output coexist.
     pub fn from_portable(cars_glb:&[u8])->Result<Self>{
         use std::io::Read;
-        const SIZE:usize=8_710_262;
-        const HASH:[u8;32]=[0xc9,0x28,0x8e,0x58,0xbd,0x79,0x26,0x7f,0x11,0xe0,0x6e,0x5a,0xdb,0xbb,0x11,0xd8,0x4a,0xf0,0xa1,0x5e,0x58,0x27,0x3a,0xf5,0x85,0x1c,0xf8,0xc8,0x66,0x02,0x1f,0xd9];
+        const SIZE:usize=8102548;
+        const HASH:[u8;32]=[0xe5,0x55,0xe6,0x3f,0x08,0xf5,0x6b,0xb7,0x33,0x59,0x6b,0x3a,0x19,0x62,0x3d,0x26,0x95,0x31,0x66,0x5d,0x42,0x1c,0xac,0x11,0xb4,0x14,0x94,0x12,0xdb,0xa1,0x21,0x0b];
         let mut bytes=Vec::new();bytes.try_reserve_exact(SIZE+1)?;
         flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/near-traffic-v1.bin.gz")[..])
             .take((SIZE+1)as u64).read_to_end(&mut bytes)?;
@@ -262,8 +262,8 @@ impl PreparedNearTraffic {
             "src/sedanFinish.ts",
         ];
         let extras: &[&str] = match stage {
-            "requestStreetForm-road"=> &["public/hatch-street.glb","public/suv-street.glb","public/van-street.glb","public/estate-street.glb","public/taxi-street.glb","public/pickup-street.glb"],
-            "requestStreetForm-patrol"=> &["public/police-street.glb","public/police_city-street.glb"],
+            "requestStreetForm-road"=> &["public/e0af0444/hatch-street.glb","public/e0af0444/suv-street.glb","public/e0af0444/van-street.glb","public/e0af0444/estate-street.glb","public/e0af0444/taxi-street.glb","public/e0af0444/pickup-street.glb"],
+            "requestStreetForm-patrol"=> &["public/e0af0444/police-street.glb","public/e0af0444/police_city-street.glb"],
             _=> &[],
         };
         ensure!(
@@ -398,7 +398,12 @@ impl PreparedNearTraffic {
                 );
                 ensure!(
                     v[6..9].iter().all(|x| (0.0..=1.).contains(x))
-                        && matches!(v[12], 0. | 1. | 2. | 4. | 6. | 8.)
+                        && if stage.starts_with("requestStreetForm-") {
+                            matches!(v[12], 0. | 0.125 | 0.25 | 0.3125 | 0.4375 | 0.5 |
+                                1.0625 | 2.3125 | 4.3125 | 6.3125 | 8.3125)
+                        } else {
+                            matches!(v[12], 0. | 1. | 2. | 4. | 6. | 8.)
+                        }
                         && ((-3.0..0.).contains(&v[11])
                             || (v[11].fract() == 0.
                                 && ((0.0..=11.).contains(&v[11]) || v[11] == 13.))),

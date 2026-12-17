@@ -768,8 +768,8 @@
       "sha256": "0b238f643c782bd9bc177718e4cdbd1ca3bd46185b086c277b697654045d1fdb"
     },
     "cars.glb": {
-      "bytes": 2156412,
-      "sha256": "516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7"
+      "bytes": 1712292,
+      "sha256": "5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461"
     },
     "charles-arches.glb": {
       "bytes": 1508416,
@@ -780,12 +780,12 @@
       "sha256": "85ecfaa99d2fe1afe2adcb1dfb02e46d5eb94d4cc5533ca94244f1eec659d737"
     },
     "cloud-bank.webp": {
-      "bytes": 1368848,
-      "sha256": "8965791cf3e1b243e026abcfccf59cc3f7b95d2d0f3178865a7254ae70a196d7"
+      "bytes": 1457216,
+      "sha256": "ca90c60929272f3d07e04244e7549f5febdba85f13fd6bdc9f9eb8cdd845635e"
     },
     "coupe-street.glb": {
-      "bytes": 195744,
-      "sha256": "6a29aa769b7fea7c302947a6150f52ce84db6b9608943c1d6d4f5556e280ae26"
+      "bytes": 339824,
+      "sha256": "1d6682109b1b9ed524bf7c98a52d6fa29a0fcdd18342a86e6e1f7a9e2553bc4e"
     },
     "cruiser-occupants.glb": {
       "bytes": 53472,
@@ -800,24 +800,24 @@
       "sha256": "66a388272034afe49c6630e191a00061d0600a883c3948991beb5ce1bffb0a6e"
     },
     "fantova.glb": {
-      "bytes": 2506896,
-      "sha256": "0b88b8faee2defe98c16935d64a24e98b2a9066cabfc2db5e3fc26ef16813174"
+      "bytes": 2565256,
+      "sha256": "6f96740fd07785b42c90268d08dd6e4948214978ebba15d69153f7f579c400f6"
     },
     "figures.glb": {
       "bytes": 714512,
       "sha256": "ba0cdf13d674567b9f8db6b2f0c0fdf1ef16c95bdd50bf82ce50b6e926d4f007"
     },
     "furniture-surfaces.webp": {
-      "bytes": 62696,
-      "sha256": "5ea2d14823dd29ff120d522bff84bedfa94191d1a983493034c44307a89fd28c"
+      "bytes": 219260,
+      "sha256": "03b8952d22b833c5c9849d8efb785f93d2d62232f4e6d0c788d86b79feaa070b"
     },
     "grass-blades.webp": {
       "bytes": 229754,
       "sha256": "a776c916de5b5e3132164435ecfdb449f350dcc3295be7f4b2c54bf5e475ed2b"
     },
     "hatch-street.glb": {
-      "bytes": 307576,
-      "sha256": "21cff404cd864429c9c68e8b58283d5ad30945d1935fa086d5fdd1aa6dcc3966"
+      "bytes": 348212,
+      "sha256": "2a7dfdb1173aa9d7ccabd08b655ed39d215bd7b2d53f146cc18a77c0554c92c8"
     },
     "hedge-face.webp": {
       "bytes": 244302,
@@ -848,32 +848,32 @@
       "sha256": "6690101f2a1af45e968c7daa6b370d434b2568153b1388ab6a50ca6d0f075c76"
     },
     "jan-hus.glb": {
-      "bytes": 1111956,
-      "sha256": "629788c067c4e3a918e015322c29c0029dde0ce47f0dd1d9ddbade50620a8c6e"
+      "bytes": 1131292,
+      "sha256": "bd90b8061f246520054f2d79ddd6c1f4e49c8e03a1b7533b5c456ff5556d3efc"
     },
     "mala-strana-nicholas.glb": {
-      "bytes": 4040440,
-      "sha256": "2d5f5c4e3de13b94e6a35a731d6478fa5b9f131814542a972ce918eac782e5fc"
+      "bytes": 4185636,
+      "sha256": "2dbce5e878a8903bc6f79d5491b0c5838854ff79a8f428a2cad1de3ca9ff4cc1"
     },
     "national-theatre.glb": {
-      "bytes": 1173720,
-      "sha256": "47cabca09e335c933e8f70ff52fc5a340629f84b49a53370c9f5786303b2c07a"
+      "bytes": 1218304,
+      "sha256": "4bfee7da913fa395cabb6ed43d6f7e223e17d3da13e2a5c6247b726ad90eddfa"
     },
     "old-town-mikulas.glb": {
-      "bytes": 1460600,
-      "sha256": "27721133d2d340c8d13218dd0cddc75712fc1651a5c6e3747d132579ade15314"
+      "bytes": 1486984,
+      "sha256": "e476bee14c37d71322849eb3c990a010a2e315679aa85199fd7ba92265a92f0d"
     },
     "old-town-radnice.glb": {
-      "bytes": 1780668,
-      "sha256": "67ba27fa0549199ff57cf382953224d18b10aedf46fa033149f611a252926227"
+      "bytes": 2833576,
+      "sha256": "ed34cda7a742a6553f285b736c658ea1ec8cd4a487efbf7d147cdccb3b894294"
     },
     "old-town-sloup.glb": {
-      "bytes": 942472,
-      "sha256": "4cf10861dea565ea3d0f789af1cfa8048a262582e0f95072a68c97631e69905b"
+      "bytes": 980356,
+      "sha256": "5dea10b148d1fff49c403d1ba046ee0e927d231e55d4cd00863051701142ce8c"
     },
     "old-town-tyn.glb": {
-      "bytes": 1184028,
-      "sha256": "a7b8d2b437b5484b245c4221363fc13cd6c2c6545a5fa95ce3e952a20ffcd8f5"
+      "bytes": 1196452,
+      "sha256": "03dd677b200d6e6f198c13520adacf2d9af43fdc9398e0c121601a7019378382"
     },
     "passage-finishes.webp": {
       "bytes": 256366,
@@ -1036,8 +1036,8 @@
       "sha256": "de13de5c89c6c66e81d48bb6495f0b293efed69c6eb5def4c9a19b542ede8939"
     },
     "rocketbox/actions.bin": {
-      "bytes": 110382,
-      "sha256": "db68d0e89f9717ac9670b4ae0dde523ce6616891d9cdcdb3397a682d32051199"
+      "bytes": 111150,
+      "sha256": "302d7faaf88e8dc57d308ffb7a9db3c5c19dc36c2981ff4b0f871a0cb57193a8"
     },
     "rocketbox/business-female-02.glb": {
       "bytes": 1318884,
@@ -1140,16 +1140,16 @@
       "sha256": "5b161f3318106368a23a178ff183480bb7d65bf07504575857101455a7136122"
     },
     "sedan-street.glb": {
-      "bytes": 889928,
-      "sha256": "ab55bf030980c9759c4f9810505c76a1096e2ce25c16bf10b83322c251798559"
+      "bytes": 695008,
+      "sha256": "f648c3af2ccacb815a35190413f284ce245de176c7b60a3dd5ea9b37f86d5aff"
     },
     "sedan-upholstery.webp": {
       "bytes": 146220,
       "sha256": "fc66e4b7b4d69fd614fc06fce9faf4d610aecf23a38580a84455803ea0528125"
     },
     "shop-displays.webp": {
-      "bytes": 331738,
-      "sha256": "65ab04074333fe6ebea0af9a4f2f42d9705142424fd1f1c5130a236b89589a7c"
+      "bytes": 896386,
+      "sha256": "10293731d905842c31ec8da0f7ee0416a4379e93325e44e78bf6e357fd7ad3d2"
     },
     "skylines/hradcany.webp": {
       "bytes": 399458,
@@ -1160,12 +1160,12 @@
       "sha256": "caf2dbabd105ca20946ea8eb4d0a420c81da8bed70b69d3d100ce1e93ac1ef30"
     },
     "street-facade-masks.webp": {
-      "bytes": 137560,
-      "sha256": "3f46f289c279adb554ddcb06f527f7ce706a0d9b7f29fe01565d1539254abbf8"
+      "bytes": 150774,
+      "sha256": "cf33a50c2fd730fe02634474175ef3d679d24d0b303d1dc8a18020eb4e516d10"
     },
     "street-fences.webp": {
-      "bytes": 174404,
-      "sha256": "cdbefe370ccdd43eaaecd0e63a922a14687c3f6c90b6d7d48c04109eda81a40f"
+      "bytes": 180564,
+      "sha256": "c2b718ac12ac6aef203b60a87f8a8583e953e77ef33e7d6ed92779189aed2cb2"
     },
     "street-mosaic-relief.webp": {
       "bytes": 188226,

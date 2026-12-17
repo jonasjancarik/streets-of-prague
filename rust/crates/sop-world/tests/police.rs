@@ -6,7 +6,7 @@ use sop_world::models::{ActionSample, Model, police::PreparedPolice};
 #[test]
 fn actual_source_police_liveries_ram_and_figures_are_complete() {
     let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
-    let cars = std::fs::read(public.join("cars.glb")).unwrap();
+    let cars = std::fs::read(public.join("e0af0444/cars.glb")).unwrap();
     let bank = PreparedPolice::prepare(&cars).unwrap();
     for key in BodyKey::ALL {
         let b = bank.get(key);

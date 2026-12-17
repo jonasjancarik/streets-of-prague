@@ -19,8 +19,8 @@ globalThis.ProgressEvent ??= class extends Event { constructor(t, i) { super(t);
 const THREE = await import('three');
 const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
 const { bodyGeometry, loadCars } = await import('../src/car.ts');
-const base = readFileSync(new URL('public/cars.glb', root));
-const scene = (await new GLTFLoader().parseAsync(base.buffer.slice(base.byteOffset, base.byteOffset + base.byteLength), '')).scene;
+const base = readFileSync(new URL('public/e0af0444/cars.glb', root));
+const scene = (await new GLTFLoader().setMeshoptDecoder((await import('three/examples/jsm/libs/meshopt_decoder.module.js')).MeshoptDecoder).parseAsync(base.buffer.slice(base.byteOffset, base.byteOffset + base.byteLength), '')).scene;
 scene.updateMatrixWorld(true);
 await loadCars('data:model/gltf-binary;base64,' + base.toString('base64'));
 const classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'];
@@ -59,6 +59,6 @@ header.write('SOPNEAR1'); header.writeUInt32LE(1, 8); header.writeUInt32LE(json.
 createHash('sha256').update(json).update(payload).digest().copy(header, 32);
 const result = Buffer.concat([header, json, payload]);
 if (result.length > 16 * 1024 * 1024 || json.length > 256 * 1024) throw Error('Near traffic cache budget exceeded');
-const output = process.argv[2] ? path.resolve(process.argv[2]) : fileURLToPath(new URL('.codex-attachments/cache/near-traffic-v1.bin', root));
+const output = process.argv[2] ? path.resolve(process.argv[2]) : fileURLToPath(new URL('.codex-attachments/cache-e0af0444/near-traffic-v1.bin', root));
 mkdirSync(path.dirname(output), { recursive: true }); writeFileSync(output, result);
 console.log(JSON.stringify({ output, bytes: result.length, payload_bytes: payload.length, metadata_bytes: json.length, sha256: sha(result), bodies: bodies.map(b => ({ class: b.class, vertices: b.vertex_count, indices: b.index_count, groups: b.groups })) }, null, 2));

@@ -12,7 +12,7 @@ const root=resolve(import.meta.dirname,'..');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const read=n=>readFileSync(resolve(root,n));
 function jsonGlb(b){assert(b.length<=4*1024*1024&&b.readUInt32LE(0)===0x46546c67&&b.readUInt32LE(4)===2&&b.readUInt32LE(8)===b.length);const n=b.readUInt32LE(12);assert(n<=1024*1024&&b.readUInt32LE(16)===0x4e4f534a);const j=JSON.parse(b.subarray(20,20+n));assert(j.buffers.length>=1&&j.buffers.length<=2&&j.buffers.every(x=>!x.uri)&&!j.images?.length,'embedded geometry only');let bytes=0;assert(j.bufferViews.length<=4096);for(const v of j.bufferViews){const m=v.extensions?.EXT_meshopt_compression;const size=m?m.count*m.byteStride:v.byteLength;assert(Number.isSafeInteger(size)&&size>=0);bytes+=Math.ceil(size/4)*4;assert(bytes<=64*1024*1024);}return j;}
-const cars=read('public/cars.glb'),formed=read('public/sedan-street.glb'),weave=read('public/sedan-upholstery.webp');
+const cars=read('public/e0af0444/cars.glb'),formed=read('public/e0af0444/sedan-street.glb'),weave=read('public/sedan-upholstery.webp');
 const baseJson=jsonGlb(cars),formJson=jsonGlb(formed);
 assert.deepEqual(formJson.extensionsRequired,['EXT_meshopt_compression']);
 registerHooks({load(url,ctx,next){if(!url.endsWith('.ts'))return next(url,ctx);let source=readFileSync(new URL(url),'utf8').replaceAll('import.meta.env','({})');if(url.endsWith('/car.ts'))source+='\nexport {bodyGeometry};';return {format:'module',shortCircuit:true,source:ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};}});
@@ -49,6 +49,6 @@ const metadata={format:'sop-formed-sedan-v1',source_stage:'bodyGeometry-sedan-co
 const json=Buffer.from(JSON.stringify(metadata));assert(json.length<=256*1024);
 const header=Buffer.alloc(64);header.write('SOPFORM1');header.writeUInt32LE(1,8);header.writeUInt32LE(json.length,12);header.writeUInt32LE(count,16);header.writeUInt32LE(g.index.count,20);header.writeUInt32LE(52,24);header.writeUInt32LE(payload.length,28);createHash('sha256').update(json).update(payload).digest().copy(header,32);
 const cache=Buffer.concat([header,json,payload]);assert(cache.length<=16*1024*1024);
-const output=resolve(root,process.argv[2]??'.codex-attachments/cache/formed-sedan-v1.bin');mkdirSync(dirname(output),{recursive:true});writeFileSync(output,cache);
+const output=resolve(root,process.argv[2]??'.codex-attachments/cache-e0af0444/formed-sedan-v1.bin');mkdirSync(dirname(output),{recursive:true});writeFileSync(output,cache);
 console.log(JSON.stringify({output,bytes:cache.length,payload_bytes:payload.length,metadata_bytes:json.length,sha256:hash(cache),decoded_views_sha256:decodedSha,decoded_bytes:decodedBytes,vertices:count,indices:g.index.count,groups:metadata.groups,finish_counts:finishes,render_ready:false,instruments:'Missing source Canvas export; no substitute created'},null,2));
 g.dispose();

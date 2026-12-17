@@ -232,7 +232,7 @@ impl ReadyShared {
         validate_limits(&device.limits())?;
         validate_formats(adapter)?;
         ensure!(
-            bank.version().id() == "three187-chrome158-cloud-bank-v1",
+            bank.version().id() == "three187-e0af0444-cloud-bank-v2",
             "stone shared canonical bank version"
         );
         loss.poll_and_check(device, owner)?;

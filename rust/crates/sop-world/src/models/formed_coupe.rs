@@ -13,15 +13,15 @@ pub const PORTABLE_BYTES:&[u8]=include_bytes!("../../../../assets/formed-coupe-v
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_METADATA: usize = 256 * 1024;
-pub const VERTICES: usize = 33578;
-pub const INDICES: usize = 142824;
-pub const GEOMETRY_BYTES: usize = 2_317_352;
-const CARS: &str = "516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7";
-const COUPE: &str = "6a29aa769b7fea7c302947a6150f52ce84db6b9608943c1d6d4f5556e280ae26";
-const PAYLOAD: &str = "eb7e283161d5595742b08c2c16d80ff53e6d118b7a8ba0f4efc8865b790a5b79";
-const DECODED: &str = "63e570585c396195b81c967f93dff45830da229be6deee4748791c790f2fab02";
-const FINISHES: [usize; 9] = [33336, 0, 0, 0, 0, 0, 0, 0, 242];
-const HINGES: [usize; 14] = [9096, 1280, 1280, 0, 0, 8, 8, 8, 8, 8, 8, 8, 0, 3194];
+pub const VERTICES: usize = 33693;
+pub const INDICES: usize = 147540;
+pub const GEOMETRY_BYTES: usize = 2342196;
+const CARS: &str = "5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461";
+const COUPE: &str = "1d6682109b1b9ed524bf7c98a52d6fa29a0fcdd18342a86e6e1f7a9e2553bc4e";
+const PAYLOAD: &str = "ee825c27f47ab190b2cbedec3b4bab175b0cc9b6816a5064b973418c20e94595";
+const DECODED: &str = "8b41e0934fd2ea2c579513952f921a7b9ab978797efb6b306b74b32ea70bbdb2";
+const FINISHES: [usize; 9] = [13278,9375,910,0,8125,890,0,540,575];
+const HINGES: [usize; 14] = [17279,1654,1654,0,0,8,8,8,8,8,8,8,0,3194];
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wear {
@@ -132,17 +132,17 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 fn materials(p: &Provenance) -> Result<()> {
-    ensure!(p.materials.len() == 3, "Coupe full material roles required");
+    ensure!(p.materials.len() == 2, "Coupe full material roles required");
     for (i, m) in p.materials.iter().enumerate() {
         ensure!(
             m.model == "MeshPhongMaterial"
-                && m.shininess == if i == 0 { 68. } else { 45. }
-                && m.specular == [if i == 0 { 0.065 } else { 0.22 }; 3]
+                && m.shininess == 45.
+                && m.specular == [0.22; 3]
                 && m.side == 2
                 && m.transparent == (i != 0)
                 && m.depth_write == (i == 0)
                 && m.opacity == if i == 0 { 1. } else { 0.7 }
-                && m.key == ["cars-close", "cars", "cars-coachglass"][i]
+                && m.key == ["cars-close", "cars"][i]
                 && !m.map,
             "actual Coupe Phong/glass materials changed"
         );
@@ -159,7 +159,7 @@ fn materials(p: &Provenance) -> Result<()> {
 }
 impl PreparedFormedCoupe {
     pub fn from_portable(cars:&[u8],coupe:&[u8])->Result<Self>{
-        let raw=super::formed_sedan::portable_cache(PORTABLE_BYTES,2_326_882,"013a9c6316303f94e7029db0338832dc2c88b38d96084b9b5e8b5471daa5f9e6")?;
+        let raw=super::formed_sedan::portable_cache(PORTABLE_BYTES,2350130,"c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64")?;
         Self::decode(&raw,cars,coupe)
     }
     /// Recheck the immutable source material contract before cold GPU preparation.
@@ -250,9 +250,9 @@ impl PreparedFormedCoupe {
             )?;
         }
         hash(&p.generator_sha256)?;
-        ensure!(p.groups.len() == 3, "formed Coupe source groups incomplete");
+        ensure!(p.groups.len() == 2, "formed Coupe source groups incomplete");
         for (i, g) in p.groups.iter().enumerate() {
-            let (start, count) = [(0, 140508), (140508, 1116), (141624, 1200)][i];
+            let (start, count) = [(0, 138516), (138516, 9024)][i];
             ensure!(
                 g.start == start && g.count == count && g.material == i as u32,
                 "formed Coupe source surface groups"
@@ -261,7 +261,7 @@ impl PreparedFormedCoupe {
         ensure!(
             p.finish_counts == FINISHES
                 && p.hinge_counts == HINGES
-                && p.wheel_marker_counts == [18384, 288]
+                && p.wheel_marker_counts == [9744,112]
                 && p.cabin_layout.len() == 18
                 && p.authored_materials_json.len() <= 128 * 1024,
             "formed Coupe source attribute/metadata inventory"
@@ -269,15 +269,15 @@ impl PreparedFormedCoupe {
         materials(&p)?;
         // All canonical compressed views pass the existing bounded meshopt path;
         // no relaxation of generic Model/required extensions is needed.
-        let decoded = decoder::load(coupe)?;
+        let decoded = decoder::load_formed_sedan(coupe)?;
         let decoded_bytes = decoded.bin().len();
         ensure!(
-            decoded_bytes == 379500
+            decoded_bytes == 754524
                 && sha256(decoded.bin()) == hash(DECODED)?
-                && decoded.nodes().count() == 4
-                && decoded.meshes().count() == 4
-                && decoded.skins().count() == 0
-                && decoded.animations().count() == 0,
+                && decoded.json["nodes"].as_array().map_or(0, Vec::len) == 4
+                && decoded.json["meshes"].as_array().map_or(0, Vec::len) == 4
+                && decoded.json["skins"].as_array().map_or(0, Vec::len) == 0
+                && decoded.json["animations"].as_array().map_or(0, Vec::len) == 0,
             "formed Coupe actual decoded source graph/views"
         );
         drop(decoded);
@@ -351,7 +351,7 @@ impl PreparedFormedCoupe {
             let finish = (v.painted.fract() * 16.).round() as usize;
             ensure!(
                 (0.0..16.).contains(&v.painted)
-                    && (finish == 0 || finish == 8)
+                    && finish < FINISHES.len()
                     && v.painted.fract() * 16. == finish as f32,
                 "formed Coupe unsupported finish"
             );
@@ -401,18 +401,13 @@ impl PreparedFormedCoupe {
                 },
             })
             .collect();
-        // Both transparent roles remain explicit CPU groups. Covers are precisely
-        // finish8, ordinary passenger panes finish0, allowing a source-faithful
-        // native merged glazing pass without inventing a material attribute.
-        for (i, expected) in [(1, 0.0), (2, 0.5)] {
-            let g = &p.groups[i];
-            ensure!(
-                indices[g.start as usize..(g.start + g.count) as usize]
-                    .iter()
-                    .all(|&id| vertices[id as usize].painted.fract() == expected),
-                "formed Coupe glazing role/tag mismatch"
-            );
-        }
+        // Source combines glass, rear windows and lens covers in one draw.
+        let glazing = &p.groups[1];
+        ensure!(
+            indices[glazing.start as usize..].iter().all(|&id|
+                matches!(vertices[id as usize].painted.fract(), 0.25 | 0.4375 | 0.5)),
+            "formed Coupe glazing role/tag mismatch"
+        );
         let body = Body {
             class: sop_core::vehicle::FourWheelClass::Coupe,
             vertices,

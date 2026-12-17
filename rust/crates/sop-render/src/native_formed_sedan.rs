@@ -139,7 +139,7 @@ impl Renderer {
             stats.formed_sedan_instances += u64::from(count);
         }
         stats.triangles +=
-            u64::from(if glass { 13104u32 } else { 355320u32 }) / 3 * u64::from(count);
+            u64::from(if glass { 11760u32 } else { 231594u32 }) / 3 * u64::from(count);
         true
     }
 }

@@ -3,7 +3,7 @@ use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
 };
-const MASK: &[u8] = include_bytes!("../../../../public/street-facade-masks.webp");
+const MASK: &[u8] = include_bytes!("../../../../public/e0af0444/street-facade-masks.webp");
 #[derive(Clone, Copy, Default)]
 struct Stats {
     on: bool,

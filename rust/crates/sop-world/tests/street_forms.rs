@@ -3,13 +3,13 @@ use sop_world::models::{near_traffic::PreparedNearTraffic, police::PreparedPolic
 #[test]
 fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<()> {
     let cars = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cars.glb"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/e0af0444/cars.glb"),
     )?;
     let base = PreparedNearTraffic::from_portable(&cars)?;
     let id = base.identity();
     let road = base.with_street_forms(&cars)?;
     assert!(!road.owns(&id));
-    for (i, n) in [29999, 0, 30864, 27683, 0, 30964, 29705, 28598]
+    for (i, n) in [28708,0,33422,31086,0,31879,31736,33410]
         .into_iter()
         .enumerate()
     {
@@ -18,9 +18,9 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
             assert_eq!(road.bodies()[i].vertices.len(), n);
         }
     }
-    assert_eq!(road.fitted(6).unwrap().forward, 2.205653190612793);
+    assert_eq!(road.fitted(6).unwrap().forward, 2.2110073566436768);
     let police = PreparedPolice::prepare(&cars)?.with_street_forms(&cars)?;
-    for (i, n) in [34613, 34829, 37026, 37242].into_iter().enumerate() {
+    for (i, n) in [35265, 35481, 35193, 35409].into_iter().enumerate() {
         assert_eq!(police.bodies()[i].vertices.len(), n);
         assert!(police.fitted(i).is_some());
         assert_eq!(police.fitted(i), police.fitted(i & 2));

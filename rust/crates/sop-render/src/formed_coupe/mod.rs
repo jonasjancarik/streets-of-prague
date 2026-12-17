@@ -217,7 +217,7 @@ impl ReadyFormedCoupe {
         if self.frame.is_none() || instances.is_empty() {
             return DrawCounts::default();
         }
-        let range = if glass { 140508..142824 } else { 0..140508 };
+        let range = if glass { 138516..147540 } else { 0..138516 };
         p.set_pipeline(&self.pipelines[usize::from(glass)]);
         p.set_bind_group(1, bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
@@ -238,7 +238,7 @@ impl ReadyFormedCoupe {
         if self.frame.is_none() || instances.is_empty() {
             return DrawCounts::default();
         }
-        let range = if glass { 140508..142824 } else { 0..140508 };
+        let range = if glass { 138516..147540 } else { 0..138516 };
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[usize::from(glass)]));
         p.set_bind_group(1, bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
@@ -256,13 +256,12 @@ fn validate_source_mode(s:&PreparedFormedCoupe,l:&wgpu::Limits,mode:crate::road_
     crate::city_cars::near::validate_limits_mode(l,mode)?;
     ensure!(
         s.body.class == sop_core::vehicle::FourWheelClass::Coupe
-            && s.body.vertices.len() == 33578
-            && s.body.indices.len() == 142824
+            && s.body.vertices.len() == 33693
+            && s.body.indices.len() == 147540
             && s.body.bytes() == GEOMETRY_BYTES
-            && s.body.draws.len() == 3
-            && s.body.draws[0].indices == (0..140508)
-            && s.body.draws[1].indices == (140508..141624)
-            && s.body.draws[2].indices == (141624..142824)
+            && s.body.draws.len() == 2
+            && s.body.draws[0].indices == (0..138516)
+            && s.body.draws[1].indices == (138516..147540)
             && s.body.draws[0].surface == sop_world::models::near_traffic::Surface::Opaque
             && s.body.draws[1..]
                 .iter()
@@ -272,11 +271,11 @@ fn validate_source_mode(s:&PreparedFormedCoupe,l:&wgpu::Limits,mode:crate::road_
     ensure!(
         sop_world::asset_hash::sha256(bytemuck::cast_slice(&s.body.vertices))
             == crate::canonical_hash::digest(
-                b"a5d24b7bef2a09c4e79f7adea7e4e3e0ee5d134a93a21daef65c2ab72d481856"
+                b"656067bb74f25428ef541b10e38dcc5eb4ab3d14fe0fb853ef9d9fb883a9fe06"
             )
             && sop_world::asset_hash::sha256(bytemuck::cast_slice(&s.body.indices))
                 == crate::canonical_hash::digest(
-                    b"e3a3c84989b0f9ce7c8e3f81d9e6b817bae29c49754de8e0353af2c0a82b30bb"
+                    b"779480de84b6e3c4aeeee98f0ca7837f34f891f91e5459075ae39852ed6f9ed3"
                 ),
         "formed Coupe source geometry altered"
     );
@@ -397,7 +396,7 @@ impl Renderer {
         let indices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("complete original formed Coupe three groups"),
+                label: Some("complete original formed Coupe two groups"),
                 contents: bytemuck::cast_slice(&s.body.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });

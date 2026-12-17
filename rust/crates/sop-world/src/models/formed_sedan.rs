@@ -23,10 +23,10 @@ pub(super) fn portable_cache(compressed:&[u8],length:usize,digest:&str)->Result<
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_METADATA: usize = 256 * 1024;
-const CARS: &str = "516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7";
-const SEDAN: &str = "ab55bf030980c9759c4f9810505c76a1096e2ce25c16bf10b83322c251798559";
+const CARS: &str = "5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461";
+const SEDAN: &str = "f648c3af2ccacb815a35190413f284ce245de176c7b60a3dd5ea9b37f86d5aff";
 const WEAVE: &str = "fc66e4b7b4d69fd614fc06fce9faf4d610aecf23a38580a84455803ea0528125";
-const PAYLOAD: &str = "dbe159921384b9ad8c92e348a815eb6cfabcc10fe9e8ac59fd22cd489d73f7d1";
+const PAYLOAD: &str = "0c4f3077bbe031cd92617ff489d60d8b2191150c99ed89d1a0a39d50c8d79852";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provenance {
@@ -110,7 +110,7 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 impl PreparedFormedSedan {
     pub fn from_portable(cars:&[u8],sedan:&[u8],upholstery:&[u8])->Result<Self>{
-        let raw=portable_cache(PORTABLE_BYTES,5_850_966,"8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304")?;
+        let raw=portable_cache(PORTABLE_BYTES,4044523,"d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24")?;
         let mut prepared=Self::decode(&raw,cars,sedan,Some(upholstery))?;
         prepared.attach_instruments(Arc::new(textures::InstrumentTexture::from_embedded()?))?;
         Ok(prepared)
@@ -195,8 +195,8 @@ impl PreparedFormedSedan {
         let (meta, n, index) = (word(cache, 12), word(cache, 16), word(cache, 20));
         ensure!(
             meta <= MAX_METADATA
-                && n == 84006
-                && index == 368424
+                && n == 58883
+                && index == 243354
                 && n <= 131072
                 && index <= 524288
                 && word(cache, 24) == 52,
@@ -268,15 +268,15 @@ impl PreparedFormedSedan {
         ensure!(
             p.groups.len() == 2
                 && p.groups[0].start == 0
-                && p.groups[0].count == 355320
+                && p.groups[0].count == 231594
                 && p.groups[0].material == 0
-                && p.groups[1].start == 355320
-                && p.groups[1].count == 13104
+                && p.groups[1].start == 231594
+                && p.groups[1].count == 11760
                 && p.groups[1].material == 1,
             "formed complete surface groups"
         );
         ensure!(
-            p.finish_counts == [18924, 18994, 2797, 12609, 26834, 2085, 129, 1082, 552],
+            p.finish_counts == [10084,13916,2571,6687,22205,1680,46,842,852],
             "formed material finish coverage"
         );
         ensure!(
@@ -300,9 +300,9 @@ impl PreparedFormedSedan {
             "formed source graph"
         );
         let meshopt_decoded_bytes = decoded.bin().len();
-        const DECODED: &str = "263d9d724f3d86f9efd06356ce73d1abe92dc5efea6133c59041c86c3d214bd1";
+        const DECODED: &str = "b3d00566cf1b38d647f22aa80da091f69d0e605ec776a4f421e5e8a7a8824383";
         ensure!(
-            meshopt_decoded_bytes == 2352768
+            meshopt_decoded_bytes == 1743448
                 && p.decoded_views_sha256 == DECODED
                 && sha256(decoded.bin()) == hash(DECODED)?,
             "complete meshopt views differ from original Three decoder"
@@ -409,11 +409,11 @@ impl PreparedFormedSedan {
         }
         let draws = vec![
             Draw {
-                indices: 0..355320,
+                indices: 0..231594,
                 surface: Surface::Opaque,
             },
             Draw {
-                indices: 355320..368424,
+                indices: 231594..243354,
                 surface: Surface::Glazing,
             },
         ];
