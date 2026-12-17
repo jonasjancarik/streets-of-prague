@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1053 Texture retaining walls and quays with the upstream wall maps (17 Dec 2026)
+
+Bake the canvas extension from the original sandstone, preserving the Charles bridge texture. Bind both authored mip chains and filtering updates on the land pass. Retain the bottom edge through indexed vertex packing and extend the depth skirt only outside tunnel pages. Account for map preparation, recovery and resident textures.
+
 ## R1052 Open intersecting tunnel roads and fit portal walls to the bore (17 Dec 2026)
 
 Sample cover at lining cuts. Keep off-axis notches and through-bore walls, split overlapping gallery sides at half metres and distinguish actual road joins by surveyed endpoints. Include rail guides, rail floors, footpath mouths and raised abutments. Fit jambs and lintels by section and share the geometry with R1. Added ramp and vertical exit regression code.

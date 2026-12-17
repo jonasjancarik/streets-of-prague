@@ -550,6 +550,9 @@ fn wall_quad(
     quad(mesh, ps, normal, color, emit)?;
     for (v, i) in mesh.vertices[start..].iter_mut().zip([0, 1, 2, 0, 2, 3]) {
         v.uv = uv[i].map(|x| x as f32);
+        // U is nonnegative. Preserve the bottom edge through indexed chunk
+        // packing for the additional depth skirt on pages without a tunnel.
+        if i<2{v.uv[0]=-1.-v.uv[0];}
     }
     Ok(())
 }

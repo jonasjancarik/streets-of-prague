@@ -120,9 +120,16 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=roa
 // surface.ts step walls. Instance one is the street-only depth sheet.
 // Each vertical quad projects onto a single segment, hence laying.ts
 // counts its edge more than once and has no unique outline direction.
-@vertex fn vs_step_wall(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@builtin(instance_index) behind:u32)->Output{
+@group(1) @binding(7) var quay_map:texture_2d<f32>;
+@group(1) @binding(8) var concrete_map:texture_2d<f32>;
+@group(1) @binding(9) var quay_sampler:sampler;
+@vertex fn vs_step_wall(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) behind:u32)->Output{
     var o:Output;
+    let bottom=uv.x<0.;
+    let u=select(uv.x,-1.-uv.x,bottom);
+    o.wear_local=vec3(u,1.-uv.y,0.);
     o.world=position-normal*(0.05*f32(behind));
+    if bottom && behind!=0u {o.world.y-=.35;}
     o.normal=normal;
     o.color=colour;
     o.lay=0.;
@@ -132,7 +139,13 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=roa
 }
 @fragment fn fs_wall_back()->@location(0) vec4<f32>{return vec4(0.);}
 @fragment fn fs_step_wall(i:Output)->@location(0) vec4<f32>{
-    let c=land_surface(i,true,4u);
+    let stone=textureSample(quay_map,quay_sampler,i.wear_local.xy).rgb;
+    let concrete=textureSample(concrete_map,asphalt_sampler,i.wear_local.xy).rgb;
+    // The dry retaining colour is #9d988c and the quay is #7c776c.
+    let base=select(concrete,stone,i.color.r<.26);
+    let colour=source_dig_colour(base,i.world,true);
+    let lit=source_ground_lit(colour,normalize(i.normal),i.world,0.);
+    let c=source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
     if(source_cut_hidden(i.world)){discard;}
     return c;
 }

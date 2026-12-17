@@ -11,6 +11,7 @@ impl Ready {
             "Source land layer filtering census"
         );
         let layout = self.pipeline.get_bind_group_layout(1);
+        let stone_sampler = walls::sampler(d, q);
         let scan = ground.scan_view();
         let grit = ground.grit_view();
         let sampler = crate::texture_filtering::repeat(d, q, 4);
@@ -53,6 +54,18 @@ impl Ready {
                     wgpu::BindGroupEntry {
                         binding: 6,
                         resource: layer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&self.maps[0]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(&self.maps[1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: wgpu::BindingResource::Sampler(&stone_sampler),
                     },
                 ],
             }));

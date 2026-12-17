@@ -1,6 +1,7 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
 crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
+mod walls;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 #[derive(Clone, Copy, Debug)]
@@ -142,6 +143,7 @@ pub(crate) struct Ready {
     binds: Vec<wgpu::BindGroup>,
     season: wgpu::Buffer,
     _layers: Vec<wgpu::Buffer>,
+    maps:[wgpu::TextureView;2],
 }
 /// Additive typed handle/Vec backing for ten appended rows, including a
 /// simultaneous current/candidate material owner. Vec headers are unchanged;
@@ -164,7 +166,9 @@ pub const LATE_LAYERS_GPU_ALLOWANCE_BYTES:usize=3*32*LATE_COUNT;
 pub const SPORTS_GPU_BYTES:u64=10*32;
 /// Current plus full candidate plus all ten queued uniform uploads.
 pub const SPORTS_GPU_ALLOWANCE_BYTES:u64=3*SPORTS_GPU_BYTES;
-pub const GPU_BYTES: u64 = 144 + (sop_world::land_use::SPECS.len() as u64 + ROAD_COUNT as u64 + 1) * 32;
+pub const WALL_CPU_BYTES:usize=20*1024*1024;
+pub const WALL_GPU_BYTES:usize=2*walls::MIPS+7*1024*1024+64;
+pub const GPU_BYTES: u64 = walls::MIPS as u64 + 144 + (sop_world::land_use::SPECS.len() as u64 + ROAD_COUNT as u64 + 1) * 32;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
     Wear,
@@ -214,12 +218,14 @@ impl Ready {
     ) {
         pass.set_pipeline(&self.walls[phase as usize]);
         pass.set_bind_group(1,&self.binds[0],&[]);
-        let behind=u32::from(matches!(phase,Wall::Behind));
+        let depth=matches!(phase,Wall::Behind);
         for page in pages.values().filter(|p|p.renderable()&&p.land_source){
             for c in &page.chunks {
                 if c.role!=sop_world::render_roles::Role::StepWall || !c.visibility.visible(view.0,view.1){continue;}
                 let mut bounds=c.bounds;
+                let behind=u32::from(depth&&page.land.last().is_none_or(|p|p.layer!=sop_world::land_use::TUNNEL_DEPTH));
                 if behind!=0 {
+                    bounds[0][1]-=0.35;
                     for axis in [0,2]{bounds[0][axis]-=0.05;bounds[1][axis]+=0.05;}
                 }
                 if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
@@ -421,8 +427,13 @@ impl crate::Renderer {
         ground.check(&self.lighting_owner, &shared.token, samples)?;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        let pixels=walls::pixels()?;
+        ensure!(self.device.limits().max_texture_dimension_2d>=1024,"wall source dimensions");
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder=self.device.create_command_encoder(&Default::default());
+        let maps=walls::upload(self,&mut encoder,pixels);
+        let stone_sampler=walls::sampler(&self.device,self.texture_filtering);
         let entries = [
             (
                 0,
@@ -472,6 +483,9 @@ impl crate::Renderer {
                     min_binding_size: std::num::NonZeroU64::new(32),
                 },
             ),
+            (7,wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}),
+            (8,wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}),
+            (9,wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
         ]
         .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
             binding,
@@ -480,7 +494,7 @@ impl crate::Renderer {
             count: None,
         });
         ensure!(
-            self.device.limits().max_bindings_per_bind_group >= 7,
+            self.device.limits().max_bindings_per_bind_group >= 10,
             "land material bindings"
         );
         let layout = self
@@ -588,6 +602,9 @@ impl crate::Renderer {
                         binding: 6,
                         resource: b.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry{binding:7,resource:wgpu::BindingResource::TextureView(&maps[0])},
+                    wgpu::BindGroupEntry{binding:8,resource:wgpu::BindingResource::TextureView(&maps[1])},
+                    wgpu::BindGroupEntry{binding:9,resource:wgpu::BindingResource::Sampler(&stone_sampler)},
                 ],
             });
             layers.push(b);
@@ -621,7 +638,7 @@ impl crate::Renderer {
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: if base || road { 44 } else { 16 },
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: if road { &road_attrs } else if base { &general } else { &compact },
+                            attributes: if road || wall.is_some() { &road_attrs } else if base { &general } else { &compact },
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {
@@ -684,7 +701,7 @@ impl crate::Renderer {
                 _ => build(true,false,true,false,false,None),
             }, street_variants::pop);
         let base = [front, double];
-        let submission = self.queue.submit([]);
+        let submission = self.queue.submit([encoder.finish()]);
         let validation = validation.pop();
         let oom = oom.pop();
         self.device.poll(wgpu::PollType::Wait {
@@ -709,6 +726,7 @@ impl crate::Renderer {
             binds,
             season,
             _layers: layers,
+            maps,
         });
         Ok(())
     }
