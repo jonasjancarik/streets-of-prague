@@ -9,9 +9,13 @@ the fixed URL visible.
 
 This adapts `src/update.ts`'s version document and fifteen-minute interval. It
 reports whether the published **web** build differs; it does not announce or
-download a Native update. Source starts its check automatically, whereas Native
-requires R. A check has one epoch/serial owner, cancellation on panel departure,
-a 16 KiB response bound, a 12-second outer timeout and the existing Graph budget
+download a Native update. Native keeps manual checks by default.
+With `--stream --check-web-version`, an identified interactive build also checks
+on city load and return from hidden state. Manual and automatic requests share
+one cooldown. Automatic checks survive panel departure. Manual checks cancel
+on departure. Both reject stale scene results. A difference appears in Settings
+and on the start screen (behind any graphics driver warning). Open F1, W, U in
+the game to inspect the versions. Requests have a 16 KiB response bound, a 12-second outer timeout and the existing Graph budget
 loans (64 KiB retained UI state, 1 MiB request). Failure leaves offline play
 available. Only `game` is required, so older Source documents remain compatible;
 optional build/map metadata is typed and bounded. No save schema changes.

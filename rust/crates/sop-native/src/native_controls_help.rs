@@ -319,7 +319,7 @@ impl crate::App {
         match action {
             ControlsHelpAction::Updates|ControlsHelpAction::CheckUpdates|ControlsHelpAction::OpenPublishedGame=>return self.version_notice_action(action),
             ControlsHelpAction::Services => {
-                self.update_notice.cancel();
+                self.update_notice.leave_panel();
                 anyhow::ensure!(self.controls_help.is_open(), "open help first");
                 self.controls_help.toggle_services();
                 self.clear_play_input();
@@ -343,7 +343,7 @@ impl crate::App {
             }
             ControlsHelpAction::Credits => {
                 anyhow::ensure!(self.controls_help.is_open(), "open help first");
-                self.update_notice.cancel();
+                self.update_notice.leave_panel();
                 if self.controls_help.services_open()||self.controls_help.updates_open(){self.controls_help.show_controls();}else{self.controls_help.toggle_credits();}
                 self.clear_play_input();
                 return Ok(());
@@ -364,7 +364,7 @@ impl crate::App {
             _ => {}
         }
         if self.controls_help.is_open() {
-            self.update_notice.cancel();
+            self.update_notice.leave_panel();
             if let Some(paused) = self.controls_help.close() {
                 self.game.paused = paused;
             }

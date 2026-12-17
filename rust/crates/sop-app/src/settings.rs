@@ -365,6 +365,7 @@ struct DisplayKey {
     selected: u8,
 }
 pub struct Panel {
+    web_differs: bool,
     touch_drive: Option<bool>,
     statistics: Option<bool>,
     factor_entry:Option<FactorEntry>,
@@ -379,6 +380,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            web_differs: false,
             touch_drive: None,
             statistics: None,
             factor_entry:None,
@@ -423,6 +425,13 @@ fn order(page: Page) -> &'static [Row] {
     }
 }
 impl Panel {
+    pub fn published_web_differs(&mut self, differs: bool) {
+        if self.web_differs != differs {
+            self.web_differs = differs;
+            self.cache = None;
+        }
+    }
+
     /// Called only on touch-capable hosts. Appending the row preserves all
     /// existing menu indices and the non-touch keyboard wrap order.
     pub fn expose_touch_drive(&mut self, stick: bool) {
@@ -673,6 +682,12 @@ impl Panel {
             Page::Quality=>("DISPLAY - GRAPHICS LEVELS",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
+        if self.web_differs {
+            self.lines[0].push_str(match self.lang {
+                Lang::En => " | WEB VERSION DIFFERS - F1 W U",
+                Lang::Cs => " | WEBOVÁ VERZE SE LIŠÍ - F1 W U",
+            });
+        }
         self.lines[1].push_str(t(title));
         for (i, row) in self.order().iter().enumerate() {
             let (label, value) = cell(*row, snapshot, self.touch_drive, self.statistics);

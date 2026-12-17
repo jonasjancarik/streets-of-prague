@@ -58,6 +58,7 @@ pub struct Finished {
     _memory: GraphMemory,
 }
 struct Pending {
+    automatic: bool,
     serial: u64,
     epoch: u32,
     cancel: Arc<AtomicBool>,
@@ -139,6 +140,7 @@ impl State {
         anyhow::ensure!(epoch > 0, "version request actual epoch");
         let cancel = Arc::new(AtomicBool::new(false));
         self.pending = Some(Pending {
+            automatic: false,
             serial,
             epoch,
             cancel: cancel.clone(),
@@ -153,6 +155,35 @@ impl State {
             cancel,
             _memory: memory,
         }))
+    }
+    pub fn visible(
+        &mut self,
+        budget: &GraphBudget,
+        epoch: u32,
+        now: Instant,
+    ) -> anyhow::Result<Option<Work>> {
+        // Visibility events during cooldown must not replace the panel's last result.
+        if self
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) < EVERY)
+        {
+            return Ok(None);
+        }
+        let work = self.request(budget, epoch, now)?;
+        if let (Some(_), Some(p)) = (&work, &mut self.pending) {
+            p.automatic = true;
+        }
+        Ok(work)
+    }
+    pub fn leave_panel(&mut self) {
+        if self.pending.as_ref().is_some_and(|p| !p.automatic) {
+            self.cancel();
+        }
+    }
+    pub fn differs(&self) -> bool {
+        self.published.as_ref().is_some_and(|p| {
+            crate::native_build_identity::game().is_some_and(|local| local != p.game)
+        })
     }
     pub fn attach(&mut self, task: tokio::task::JoinHandle<()>) {
         if let Some(p) = &mut self.pending {
@@ -179,7 +210,7 @@ impl State {
             return;
         }
         let p = self.pending.take().unwrap();
-        if !open || epoch != done.epoch || p.cancel.load(Ordering::Acquire) {
+        if (!open && !p.automatic) || epoch != done.epoch || p.cancel.load(Ordering::Acquire) {
             self.status = Status::Cancelled;
             return;
         }
@@ -409,6 +440,36 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_slice(raw).unwrap();
         v["game"] = "\u{0}".into();
         assert!(parse(&serde_json::to_vec(&v).unwrap()).is_err());
+    }
+    #[test]
+    fn visibility_is_independent_of_panel_lifetime_but_bound_to_epoch() {
+        let budget = GraphBudget::new(Default::default());
+        let mut state = State::default();
+        let now = Instant::now();
+        for (index, epoch) in [2, 3].into_iter().enumerate() {
+            let at = now + EVERY * index as u32;
+            let work = state.visible(&budget, 2, at).unwrap().unwrap();
+            state.leave_panel();
+            assert!(!work.cancel.load(Ordering::Acquire));
+            state.finish(
+                Finished {
+                    serial: work.serial,
+                    epoch: 2,
+                    result: Ok(parse(br#"{"game":"x"}"#).unwrap()),
+                    _memory: work._memory,
+                },
+                epoch,
+                false,
+            );
+            assert!(
+                state
+                    .visible(&budget, epoch, at + Duration::from_secs(899))
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(matches!(state.status, Status::Ready), epoch == 2);
+            assert!(state.published.take().is_some() == (epoch == 2));
+        }
     }
     #[test]
     fn cancellation_epoch_and_fifteen_minute_policy_do_not_replay_or_mutate_source() {

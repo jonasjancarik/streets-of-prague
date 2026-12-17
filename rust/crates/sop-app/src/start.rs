@@ -290,6 +290,7 @@ struct DisplayKey {
 
 pub struct Screen {
     software_graphics: bool,
+    web_differs: bool,
     beta: beta::Beta,
     graphics: Option<(Preset, Tier)>,
     highlighted: Option<Preset>,
@@ -331,6 +332,7 @@ impl Default for Screen {
         Self {
             beta: beta::Beta::Off,
             software_graphics: false,
+            web_differs: false,
             graphics: None,
             expanded: None,
             highlighted: None,
@@ -390,6 +392,12 @@ impl Screen {
     pub fn software_graphics(&mut self, software: bool) {
         if self.software_graphics != software {
             self.software_graphics = software;
+            self.touch();
+        }
+    }
+    pub fn published_web_differs(&mut self, differs: bool) {
+        if self.web_differs != differs {
+            self.web_differs = differs;
             self.touch();
         }
     }
@@ -1064,6 +1072,11 @@ impl Screen {
             push_hud(&mut lines[ITEM_ROW - 1], match self.lang {
                 Lang::En => "Slow CPU rendering - update the graphics driver",
                 Lang::Cs => "Pomalé kreslení na CPU - aktualizuj ovladač GPU",
+            });
+        } else if self.web_differs {
+            push_hud(&mut lines[ITEM_ROW - 1], match self.lang {
+                Lang::En => "Web version differs - F1 W U in game",
+                Lang::Cs => "Webová verze se liší - ve hře F1 W U",
             });
         }
         let title = poster;

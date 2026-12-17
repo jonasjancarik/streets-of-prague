@@ -3,6 +3,36 @@ use crate::{App, Event, native_update};
 use anyhow::{Context, Result};
 use sop_app::mvp::ControlsHelpAction;
 impl App {
+    pub(super) fn check_visible_version(&mut self) {
+        if !self.options.check_web_version
+            || self.options.scripted
+            || self.visibility.hidden()
+            || crate::native_build_identity::game().is_none()
+        {
+            return;
+        }
+        let Some(stream) = &self.streaming else {
+            return;
+        };
+        if let Ok(Some(work)) = self.update_notice.visible(
+            stream.navigation.drive.budget(),
+            self.scene_epoch,
+            std::time::Instant::now(),
+        ) {
+            self.send_version_check(work);
+            if self.controls_help.updates_open() {
+                self.controls_help.show_updates(&self.update_notice);
+            }
+        }
+    }
+    fn send_version_check(&mut self, work: native_update::Work) {
+        let proxy = self.proxy.clone();
+        let task = self.runtime.spawn(async move {
+            let done = work.fetch().await;
+            let _ = proxy.send_event(Event::PublishedVersion(Box::new(done)));
+        });
+        self.update_notice.attach(task);
+    }
     pub(super) fn version_notice_action(&mut self, action: ControlsHelpAction) -> Result<()> {
         anyhow::ensure!(self.controls_help.is_open(), "open help first");
         if matches!(action, ControlsHelpAction::OpenPublishedGame) {
@@ -50,12 +80,7 @@ impl App {
             }
         };
         if let Some(work) = work {
-            let proxy = self.proxy.clone();
-            let task = self.runtime.spawn(async move {
-                let done = work.fetch().await;
-                let _ = proxy.send_event(Event::PublishedVersion(Box::new(done)));
-            });
-            self.update_notice.attach(task);
+            self.send_version_check(work);
         }
         self.controls_help.show_updates(&self.update_notice);
         self.clear_play_input();
@@ -70,6 +95,9 @@ impl App {
         if self.controls_help.updates_open() {
             self.controls_help.show_updates(&self.update_notice);
         }
+        let differs = self.update_notice.differs();
+        self.start.screen.published_web_differs(differs);
+        self.settings_panel.published_web_differs(differs);
         self.refresh(0.);
         if let Some(window) = &self.window {
             window.request_redraw();

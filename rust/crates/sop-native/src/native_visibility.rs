@@ -62,6 +62,7 @@ impl App {
             self.clear_play_input();
             self.sync_haptics();
         } else {
+            self.check_visible_version();
             self.live_weather.resume_visible(std::time::Instant::now());
         }
         self.sync_audio_state();

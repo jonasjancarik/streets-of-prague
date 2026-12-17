@@ -439,6 +439,9 @@ struct Options {
     /// Start directly without loading a save or offering unsolicited jobs.
     #[arg(long, requires="stream", conflicts_with="resume")]
     go: bool,
+    /// Check the published web version on city load and return to visibility.
+    #[arg(long, requires="stream", conflicts_with="foundation")]
+    check_web_version: bool,
     /// Request a Source job once, when city life is ready.
     #[arg(long, requires_all=["stream","traffic","crowd"], value_parser=native_launch::mission)]
     mission: Option<sop_core::taxi_mission::Family>,
@@ -9467,7 +9470,7 @@ impl App {
         self.latch_scripted_product_error();
     }
     fn refresh_inner(&mut self, dt: f64) {
-        if !self.controls_help.updates_open(){self.update_notice.cancel();}
+        if !self.controls_help.updates_open(){self.update_notice.leave_panel();}
         if let Err(error)=self.finish_stopped_picture(){tracing::error!(%error,"stopped picture completion");}
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
         if let Some(opened)=self.source_links.poll()&&self.controls_help.accepts_link(self.source_links.last_destination()){self.controls_help.report_link(opened);}
@@ -12671,7 +12674,7 @@ impl ApplicationHandler<Event> for App {
                             let target_handoff=match native_render_targets::CacheHandoff::prepare(&stream.cache,self.gpu.as_deref()){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source target incoming Cache prepayment: {e:#}"));return;}};
                             let probe_handoff=match sop_render::car_probe::CacheHandoff::prepare(&stream.cache,self.gpu.as_ref().map(|g|&g.renderer)){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source car probe incoming Cache prepayment: {e:#}"));return;}};
                             let indicator_handoff=match native_navigation_indicators::CacheHandoff::prepare(&stream.cache,self.gpu.as_deref()){Ok(h)=>h,Err(e)=>{self.fail(event_loop,format!("Source indicator incoming Cache prepayment: {e:#}"));return;}};
-                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);parking_handoff.publish(self);target_handoff.publish(self.gpu.as_deref_mut());indicator_handoff.publish(self.gpu.as_deref_mut());probe_handoff.publish(self.gpu.as_mut().map(|g|&mut g.renderer));},
+                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);parking_handoff.publish(self);self.check_visible_version();target_handoff.publish(self.gpu.as_deref_mut());indicator_handoff.publish(self.gpu.as_deref_mut());probe_handoff.publish(self.gpu.as_mut().map(|g|&mut g.renderer));},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
                             return;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R918 Connect opt-in published web checks to visibility and menus (17 Dec 2026)
+
+--stream --check-web-version checks the existing web version document on city load and visible return. The default remains manual to preserve native network consent. Both paths share the fifteen-minute throttle, bounded transport and epoch checks. Background results survive panel departure and update localized start and settings rows. No native installer is implied. Strict native and wasm passed and app/native tests typechecked. Live requests and UI checks deferred.
+
 ## R917 Resolve Source spot links before fresh player publication (17 Dec 2026)
 
 Fresh --spot latitude,longitude[,heading] links project through the selected map. The original 150 m five-cell search now waits at incomplete tracked walking support and checks the physical footprint before publication. Starter vehicles keep their street selection. Continue and live actors retain ownership. Strict native and wasm checks passed and native/world test code compiled. Check linked starts, crossings and menu overrides in stabilization. No gameplay qualification.
