@@ -88,9 +88,11 @@
       ]
     },
     "crowd": {
-      "reader": "sop-native/src/native_crowd_view.rs AvatarChoice 9 (--crowd; --cycles reuses figures.glb)",
+      "reader": "sop-native/src/native_crowd_view.rs and sop-render/src/simple_people/middle.rs",
       "files": [
         "rocketbox/male-adult-07.glb",
+        "rocketbox/crowd.bin.gz",
+        "rocketbox/crowd.webp",
         "rocketbox/clips.bin",
         "rocketbox/actions.bin",
         "figures.glb"

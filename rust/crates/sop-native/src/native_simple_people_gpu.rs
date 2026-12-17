@@ -1,14 +1,21 @@
 //! Existing Source simple-pose bank: exact retained and one acknowledged Queue prefix.
 use anyhow::{Context, Result};
+use sop_render::simple_people::middle;
 use sop_world::streaming::{Cache, TemporaryCpu, TemporaryGpu};
 pub(super) struct Credit {
     retained: TemporaryGpu,
     queue: TemporaryGpu,
     cold: Option<TemporaryGpu>,
+    decode: Option<TemporaryCpu>,
     _cpu: TemporaryCpu,
 }
 impl Credit {
-    pub fn reserve<T>(cache: &Cache<T>, parts: usize, capacity: usize) -> Result<Self> {
+    pub fn reserve<T>(
+        cache: &Cache<T>,
+        parts: usize,
+        capacity: usize,
+        street: bool,
+    ) -> Result<Self> {
         anyhow::ensure!(
             capacity > 0 && capacity <= sop_render::simple_people::MAX_SOURCE_INSTANCES,
             "Source simple paid capacity"
@@ -19,13 +26,15 @@ impl Credit {
         let parts = parts
             .checked_mul(4)
             .context("Source simple part byte overflow")?;
+        let extra = if street { middle::GPU } else { 0 };
         Self::reserve_bytes(
             cache,
             parts
-                .checked_add(rows)
+                .checked_add(rows + extra)
                 .context("Source simple retained overflow")?,
-            rows,
-            parts,
+            rows + if street { middle::QUEUE } else { 0 },
+            parts + extra,
+            street,
         )
     }
     fn reserve_bytes<T>(
@@ -33,10 +42,13 @@ impl Credit {
         retained: usize,
         queue: usize,
         cold: usize,
+        street: bool,
     ) -> Result<Self> {
         let cpu = cache
             .reserve_temporary_cpu(
-                std::mem::size_of::<Self>() + sop_render::simple_people::SOURCE_QUEUE_CPU_BYTES,
+                std::mem::size_of::<Self>()
+                    + sop_render::simple_people::SOURCE_QUEUE_CPU_BYTES
+                    + if street { middle::CPU } else { 0 },
             )
             .context("Source simple Queue/header CPU credit")?;
         let retained = cache
@@ -57,8 +69,17 @@ impl Credit {
         Ok(Self {
             retained,
             queue,
-            cold,
             _cpu: cpu,
+            decode: if street && cold.is_some() {
+                Some(
+                    cache
+                        .reserve_temporary_cpu(middle::PREPARE)
+                        .context("street crowd decode credit")?,
+                )
+            } else {
+                None
+            },
+            cold,
         })
     }
     pub fn prepared(&mut self, renderer: &sop_render::Renderer) -> Result<()> {
@@ -71,6 +92,7 @@ impl Credit {
         );
         // Caller awaited actual whole-kit Queue acknowledgement before this.
         self.cold = None;
+        self.decode = None;
         Ok(())
     }
     pub fn bytes(&self) -> [usize; 3] {
@@ -94,7 +116,7 @@ impl Credit {
         let (retained, queue) = renderer
             .source_simple_residency_bytes()
             .context("retained Source simple bank handoff")?;
-        Self::reserve_bytes(cache, retained, queue, 0).map(Some)
+        Self::reserve_bytes(cache, retained, queue, 0, renderer.street_crowd_ready()).map(Some)
     }
 }
 pub(super) struct CacheHandoff(Option<Credit>);

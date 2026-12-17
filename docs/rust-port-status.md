@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R912 Render the Source street crowd animation atlas (17 Dec 2026)
+
+Integrated the 14 Rocketbox middle-distance identities with camera and budget selection, motion rows, wardrobe dyes, native scene and shadow passes, paid GPU recovery and both input catalogues. Reset selection on scene change and exclude Metro journeys. The focused CPU test decoded real WebP mip levels, checked animation bytes and selection, and validated both WGSL variants. Strict native and shared wasm checks passed and native, render and world test code compiled. Refresh crowd appearance, shadows, transitions and cost evidence on device.
+
 ## R911 Apply the Source sky margin and size frontage inputs by actual overlap (17 Dec 2026)
 
 Sky work and crossing storage follow the strict 60 m neighbor window. All home shapes and the full wall context remain available. Record raster count separately from original inventory. Shape directories and frontage rays use measured overlap in the shared input budget instead of the flat 8 MiB category. Invalid trade ordinals no longer acquire an unrelated shop. Recheck dense boundaries, reuse identity, sky digests and worker peak.

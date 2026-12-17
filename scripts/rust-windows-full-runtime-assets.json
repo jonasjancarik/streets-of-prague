@@ -111,9 +111,11 @@
       ]
     },
     "crowd": {
-      "reader": "sop-native/src/native_crowd_view.rs AvatarChoice 9 (--crowd; --cycles reuses figures.glb)",
+      "reader": "sop-native/src/native_crowd_view.rs and sop-render/src/simple_people/middle.rs",
       "files": [
         "rocketbox/male-adult-07.glb",
+        "rocketbox/crowd.bin.gz",
+        "rocketbox/crowd.webp",
         "rocketbox/clips.bin",
         "rocketbox/actions.bin",
         "figures.glb"
@@ -1029,6 +1031,14 @@
     "rocketbox/dustman-male-adult-17.ktx2": {
       "bytes": 142667,
       "sha256": "b8a218da0ae0b7db1a28a277540f47987e3c84b4c3ef6e41c96b1a87f3606ebd"
+    },
+    "rocketbox/crowd.bin.gz": {
+      "bytes": 1830710,
+      "sha256": "7a2cbb8ea7c2de875dc557f23c79e59f0ae417f2d5cbce243f77f96bc37b08e5"
+    },
+    "rocketbox/crowd.webp": {
+      "bytes": 223996,
+      "sha256": "3d5879d305907af6f12bedc7691d9e3441b5feb447fc0eff70c05ab9c289a26a"
     },
     "rocketbox/female-adult-01.glb": {
       "bytes": 1132396,

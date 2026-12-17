@@ -6668,11 +6668,12 @@ impl App {
         let external_bike=self.options.rapier_r2;
         let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
         let source_people = self.streaming.as_ref().filter(|_|self.options.crowd).map(|s|(self.source_crowd_settings().capacity()+64+2,s.navigation.drive.budget().clone()));
+        let street_crowd=source_people.is_some() && self.options.source_lighting && self.cycle_visuals.as_ref().is_some_and(|v|v.natural_enabled());
         let simple_funding=(||->Result<_>{
             if !streamed||!self.options.source_lighting||(cycle_source.is_none()&&people_source.is_none()){return Ok(None);}
             let capacity=source_people.as_ref().map_or(sop_render::simple_people::MAX_INSTANCES,|v|v.0);
             let parts=cycle_source.as_ref().map(|s|&s.figures).or_else(||people_source.as_ref().map(|s|&s.figures)).context("Source simple authenticated figure PARTS")?;
-            Ok(Some(native_simple_people_gpu::Credit::reserve(&self.streaming.as_ref().expect("Source Cache").cache,parts.parts().len(),capacity)?))
+            Ok(Some(native_simple_people_gpu::Credit::reserve(&self.streaming.as_ref().expect("Source Cache").cache,parts.parts().len(),capacity,street_crowd)?))
         })();
         let simple_people_credit=match simple_funding{Ok(credit)=>credit,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source simple admission: {error:#}")));return;}};
         let near_traffic_source = self.near_traffic_source.clone();
@@ -7354,6 +7355,12 @@ impl App {
                     let model = &mvp.as_ref().context("extra Crowd model absent")?.avatar;
                     let ready = if let Some((capacity,budget))=&source_people {renderer.prepare_source_people(model,&source.figures,*capacity,budget).await?}else{renderer.prepare_simple_people(model,&source.figures).await?};
                     renderer.install_simple_people(ready, model)?;
+                }
+                if street_crowd {
+                    let source=assets::Assets::new(&material_assets)?;
+                    let motion=source.read_bounded("rocketbox/crowd.bin.gz",3*1024*1024).await?;
+                    let atlas=source.read_bounded("rocketbox/crowd.webp",1024*1024).await?;
+                    renderer.prepare_street_crowd(&motion,&atlas).await?;
                 }
                 if let Some(credit)=simple_people_credit.as_mut(){renderer.wait_source_preparation().await?;credit.prepared(&renderer)?;}
                 stage("gpu_people_and_transport");
@@ -11070,6 +11077,7 @@ impl App {
             gpu.renderer.detailed_avatar_claimed()
         }else{self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some())};
         view.set_natural_foreground(foreground);
+        view.middle.bind(gpu.renderer.street_crowd_ready() && self.metro_trip.trip.is_none(),f64::from(gpu.config.width)/f64::from(gpu.config.height.max(1)));
         view.plan_claims_with_life_size(
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())).filter(visible),
             native_cycle_view::Input {

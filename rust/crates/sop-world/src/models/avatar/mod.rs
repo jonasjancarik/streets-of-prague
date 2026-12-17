@@ -23,3 +23,6 @@ pub use prepared::*;
 pub mod texture;
 pub(super) use source::preflight;
 pub use source::*;
+
+#[cfg(not(target_arch="wasm32"))]
+pub mod middle;

@@ -1,5 +1,10 @@
 //! Genuine source FigureKit/VAT + PARTS/Look fallback. This shares foreground
 //! assets but owns its independent city-instance stream, never player state.
+#[cfg(not(target_arch="wasm32"))]
+pub mod middle;
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(ReadySimplePeople; legacy, source, middle; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
+#[cfg(target_arch="wasm32")]
 crate::antialiasing::visit::fields!(ReadySimplePeople; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 use crate::{
     Renderer,
@@ -324,6 +329,8 @@ mod staging_tests {
 }
 pub struct ReadySimplePeople {
     #[cfg(not(target_arch="wasm32"))]
+    middle:Option<middle::Bank>,
+    #[cfg(not(target_arch="wasm32"))]
     source_queue:Option<SourceQueue>,
     #[cfg(not(target_arch="wasm32"))]
     shadow:Option<shadows::Proxy>,
@@ -358,7 +365,16 @@ impl ReadySimplePeople {
         {0}
     }
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
-    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
+    pub(crate) fn queue_bytes(&self)->u64{
+        #[cfg(not(target_arch="wasm32"))]
+        if self.middle.is_some(){return self.instances.size()+middle::QUEUE as u64;}
+        self.instances.size()
+    }
+    fn middle_bytes(&self)->(u64,u64,usize){
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(bank)=&self.middle {return (bank.buffer_bytes(),bank.texture_bytes(),bank.heap_bytes());}
+        (0,0,0)
+    }
     pub fn owns(&self, m: &Model) -> bool {
         m.owns(&self.owner)
     }
@@ -394,7 +410,7 @@ impl ReadySimplePeople {
         Ok(())
     }
     pub fn retained_cpu_bytes(&self) -> usize {
-        size_of::<Self>() - size_of::<Frame>() + self.frame.cpu_bytes()
+        size_of::<Self>() - size_of::<Frame>() + self.frame.cpu_bytes()+self.middle_bytes().2
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -402,6 +418,8 @@ impl ReadySimplePeople {
         stats: &mut DrawStats,
         source: bool,
     ) {
+        #[cfg(not(target_arch="wasm32"))]
+        if source && let Some(bank)=&self.middle {bank.draw(p,stats,false);}
         if self.frame.status.visible == 0 {
             return;
         }
@@ -429,6 +447,8 @@ impl ReadySimplePeople {
         source: bool,
         simple: bool,
     ) {
+        #[cfg(not(target_arch="wasm32"))]
+        if source && let Some(bank)=&self.middle {bank.draw(p,stats,true);}
         if self.frame.status.visible == 0 {
             return;
         }
@@ -739,6 +759,8 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadySimplePeople {
             #[cfg(not(target_arch="wasm32"))]
+            middle:None,
+            #[cfg(not(target_arch="wasm32"))]
             source_queue:scene.as_ref().map(|_|SourceQueue{dirty:std::sync::atomic::AtomicBool::new(false),pending:Arc::new(std::sync::atomic::AtomicU8::new(0))}),
             #[cfg(not(target_arch="wasm32"))]
             shadow,
@@ -780,6 +802,8 @@ impl Renderer {
         ensure!(bank.owns(model), "simple update model owner mismatch");
         let bank = self.simple_people.as_mut().unwrap();
         let status = bank.frame.prepare(instances)?;
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(middle)=&mut bank.middle{middle.clear();}
         #[cfg(not(target_arch="wasm32"))]
         if let Some(source)=&bank.source_queue{source.dirty.store(true,std::sync::atomic::Ordering::Release);bank.frame.status=status;return Ok(());}
         if !bank.frame.packed.is_empty() {
@@ -857,7 +881,7 @@ impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
     pub fn source_simple_queue_waiting_on_gpu(&self)->bool{self.pending_poses()!=0}
     #[cfg(not(target_arch="wasm32"))]
-    pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size())as usize,b.instances.size() as usize))}
+    pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size()+b.middle_bytes().0+b.middle_bytes().1)as usize,b.queue_bytes() as usize))}
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn submit_with_source_people(
         &self, reservation: Option<PoseLoan>, command: wgpu::CommandBuffer,
@@ -875,6 +899,7 @@ impl Renderer {
         wrote |= self.flush_source_police_bodies();
         wrote |= self.flush_source_officers();
         wrote |= self.flush_source_aircraft();
+        if let Some(middle)=&bank.middle{wrote |= middle.flush(self);}
         if !bank.frame.packed.is_empty(){
             let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);wrote=true;
             if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}
@@ -917,7 +942,7 @@ impl Renderer {
     /// Extra bank buffers, plus shared indices only if foreground no longer owns them.
     pub fn retained_simple_people_buffer_bytes(&self) -> u64 {
         self.simple_people.as_ref().map_or(0, |b| {
-            b.parts.size()
+            b.parts.size()+b.middle_bytes().0
                 + b.instances.size()
                 + b.shadow_buffer_bytes()
                 + if self.actors.first().is_some_and(|a| a.indices == b.indices) {
@@ -931,7 +956,7 @@ impl Renderer {
     /// former textures alive until replacement, and is accounted here then.
     pub fn retained_simple_people_texture_bytes(&self) -> u64 {
         self.simple_people.as_ref().map_or(0, |b| {
-            [&b.positions, &b.normals]
+            b.middle_bytes().1 + [&b.positions, &b.normals]
                 .into_iter()
                 .map(|t| {
                     if self
@@ -944,7 +969,7 @@ impl Renderer {
                         u64::from(t.width()) * u64::from(t.height()) * 16
                     }
                 })
-                .sum()
+                .sum::<u64>()
         })
     }
     pub fn retained_simple_people_cpu_bytes(&self) -> usize {

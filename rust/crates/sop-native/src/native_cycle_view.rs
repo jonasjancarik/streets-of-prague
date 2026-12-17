@@ -252,6 +252,8 @@ pub struct Status {
     pub simple_riders: usize,
     pub detailed_riders: usize,
     pub detailed_people: usize,
+    #[cfg(not(target_arch="wasm32"))]
+    pub middle_people:usize,
     pub bags: usize,
     pub extra_people: usize,
     pub source_claims: u64,
@@ -300,6 +302,8 @@ pub struct CycleView {
     ejected_person: Option<CityActorId>,
     frames: Vec<CycleInstance>,
     simple: Vec<simple_people::Instance>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) middle:simple_people::middle::Selection,
     bags: Vec<ground_bags::Instance>,
     detailed: Detailed,
     mounted:Vec<Option<Mounted>>,
@@ -349,6 +353,8 @@ impl CycleView {
         self.detailed.controller=controller;self.detailed.packet=packet;
         #[cfg(not(target_arch="wasm32"))]
         if let Some(n)=&mut self.natural{n.reset(&self.detailed.prepared)?;}
+        #[cfg(not(target_arch="wasm32"))]
+        self.middle.reset();
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
         self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
     }
@@ -385,7 +391,11 @@ impl CycleView {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) const fn source_population_fixed_bytes(cohort:usize)->usize{Self::population_bytes(cohort)+natural::Cohort::header_bytes()}
     pub const fn population_bytes(cohort: usize)->usize {
-        size_of::<Self>() + MAX_CYCLES*size_of::<usize>() + 2048*(size_of::<(CityActorId,usize)>()+1)+32
+        #[cfg(not(target_arch="wasm32"))]
+        let middle=simple_people::middle::Selection::BYTES;
+        #[cfg(target_arch="wasm32")]
+        let middle=0;
+        middle+size_of::<Self>() + MAX_CYCLES*size_of::<usize>() + 2048*(size_of::<(CityActorId,usize)>()+1)+32
             +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
             +(cohort-SIMPLE_RIDERS)*(size_of::<PersonPose>()+size_of::<Option<Slot>>()+8)+MAX_MOUNTED*size_of::<Pending>()
             +(cohort+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
@@ -473,6 +483,8 @@ impl CycleView {
             frames: Vec::with_capacity(MAX_CYCLES),
             // Genuine NPC/ejected cohort plus one separately owned SELF slot.
             simple: Vec::with_capacity(cohort + 2),
+            #[cfg(not(target_arch="wasm32"))]
+            middle:Default::default(),
             bags: Vec::with_capacity(128),
             mounted:(0..MAX_CYCLES).map(|_|None).collect(),
             mounted_evaluator:prepared.clips.evaluator(&prepared.source)?,
@@ -809,6 +821,8 @@ impl CycleView {
         ensure!(self.people.len()+SIMPLE_RIDERS<=self.cohort_limit || !self.include_ambient,"native Source simple cohort owner");
         self.frames.clear();
         self.simple.clear();
+        #[cfg(not(target_arch="wasm32"))]
+        self.middle.begin();
         self.bags.clear();
         let mut detailed = false;
         #[cfg(not(target_arch="wasm32"))]
@@ -946,7 +960,14 @@ impl CycleView {
                     let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random,departing)?;
                     ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
                     self.mounted_packets.push((p.id,packet));
-                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?);}
+                }else{
+                    let fallback=crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?;
+                    if seat.is_none() && input.street && input.avatar_budget>=12
+                        && !umbrella(&p)? && self.middle.offer(fallback.frame,p.appearance.choice,p.appearance.person,
+                            p.animation,departing.is_none().then_some(look)) {continue;}
+                    ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");
+                    self.simple.push(fallback);
+                }
                 continue;
             }
             let target = p.transform.render_matrix_f64();
@@ -1064,6 +1085,8 @@ impl CycleView {
             }
         }
         #[cfg(not(target_arch="wasm32"))]
+        self.middle.finish(input.camera,dt,input.street,input.avatar_budget,input.avatar_reach);
+        #[cfg(not(target_arch="wasm32"))]
         let natural_people=self.natural.as_ref().map_or(0,|n|n.people_selected());
         #[cfg(target_arch="wasm32")]
         let natural_people=0;
@@ -1077,6 +1100,8 @@ impl CycleView {
             simple_riders: self.simple.len(),
             detailed_riders: usize::from(detailed)+self.mounted_packets.len()-natural_people,
             detailed_people:natural_people,
+            #[cfg(not(target_arch="wasm32"))]
+            middle_people:self.middle.visible(),
             bags: self.bags.len(),
             extra_people: self.people.len(),
             source_claims: self.next_ordinal,
@@ -1133,6 +1158,8 @@ impl CycleView {
         }
         if r.simple_people_ready() {
             r.update_simple_people(model, &self.simple)?;
+            #[cfg(not(target_arch="wasm32"))]
+            r.update_street_crowd(&self.middle)?;
         } else {
             ensure!(self.simple.is_empty(), "simple rider GPU readiness lost");
         }
@@ -1250,7 +1277,11 @@ impl CycleView {
     /// Shared immutable assets/M013 pixel chains are charged once by their host
     /// owners. This is only this coordinator's bounded storage/controller.
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>()
+        #[cfg(not(target_arch="wasm32"))]
+        let middle=self.middle.retained_bytes();
+        #[cfg(target_arch="wasm32")]
+        let middle=0;
+        middle+size_of::<Self>()
             + self.free_slots.capacity()*size_of::<usize>()
             + (self.slot_indices.capacity()*8).div_ceil(7).next_power_of_two()*(size_of::<(CityActorId,usize)>()+1)+32
             + self.slots.capacity() * size_of::<Option<Slot>>()

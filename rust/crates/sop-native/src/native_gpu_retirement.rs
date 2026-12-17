@@ -98,9 +98,9 @@ mod tests {
         // parts overlap; failed admission refunds only unused candidate loans.
         {
             let cache=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{tiles:1,jobs:1,cpu_bytes:64*1024,gpu_bytes:1295}).unwrap();
-            let current=crate::native_simple_people_gpu::Credit::reserve(&cache,1,2).unwrap();
+            let current=crate::native_simple_people_gpu::Credit::reserve(&cache,1,2,false).unwrap();
             assert_eq!(cache.counts().external_gpu_bytes,648);
-            let cpu=cache.counts().cpu_bytes;assert!(crate::native_simple_people_gpu::Credit::reserve(&cache,1,2).is_err());
+            let cpu=cache.counts().cpu_bytes;assert!(crate::native_simple_people_gpu::Credit::reserve(&cache,1,2,false).is_err());
             assert_eq!(cache.counts().external_gpu_bytes,648);assert_eq!(cache.counts().cpu_bytes,cpu);drop(current);assert_eq!(cache.counts().external_gpu_bytes,0);
         }
         let cpu = 1024 + std::mem::size_of::<CityPeopleCredit>();
