@@ -60,6 +60,8 @@ fn source_chunk_record_delta(r2:bool)->usize{
 const _:()=assert!(super::R2_SCENE_RESERVATION==crate::native_physics::NATIVE_R2_SHAPE_BYTES+record_budget(true));
 // Persistent full-profile post plan plus its synchronous candidate bank. The
 // historical9-item banks remain inside the original host record category.
+const STEP_SOURCES: usize = super::SOURCE_CHUNKS;
+const STEP_FLIGHTS: usize = sop_world::building_close::MAX_DOORSTEP_FLIGHTS;
 const POST_SOURCE_TILES:usize=crate::native_physics::NATIVE_R2_SOURCE_CHUNKS;
 fn prop_record_delta(r2:bool)->usize{
     Scene::prop_record_capacity_bytes(scene_limits(r2).props).expect("bounded Native prop aggregate")-Scene::prop_record_capacity_bytes(crate::native_physics::BASE_PROP_CAPACITY).expect("historical prop bank")
@@ -74,6 +76,8 @@ fn record_invoice(cols: usize, rows: usize, r2: bool) -> Option<(usize, usize)> 
         .checked_add(POLICE_SOURCE_RECORD_BYTES)?
         .checked_add(source_chunk_record_delta(r2))?
         .checked_add(post_source_record_delta())?
+        .checked_add(2 * (STEP_SOURCES - 16) * std::mem::size_of::<Option<TileId>>())?
+        .checked_add((STEP_FLIGHTS - 16) * std::mem::size_of::<Option<&sop_world::building_close::Flight>>())?
         .checked_add(prop_record_delta(r2))?;
     let total = host
         .checked_add(if r2 { Scene::r2_record_capacity_bytes(limits) } else { 0 })?
@@ -224,7 +228,7 @@ pub struct State {
     support_unready: bool,
     knocks: u64,
     last_knocks: Vec<crate::native_physics::Knock>,
-    step_required:[Option<TileId>;16],
+    step_required:[Option<TileId>;STEP_SOURCES],
     lamp_required:[Option<TileId>;POST_SOURCE_TILES],
     landmark_required:[Option<TileId>;sop_world::landmarks::COUPLED_HOMES],
     // Actual chosen aircraft casts can cross several Source tiles before the
@@ -697,7 +701,7 @@ impl State {
             support_unready: false,
             knocks: 0,
             last_knocks: Vec::new(),
-            step_required:[None;16],
+            step_required:[None;STEP_SOURCES],
             lamp_required:[None;POST_SOURCE_TILES],
             landmark_required:[None;sop_world::landmarks::COUPLED_HOMES],
             air_required:[None;64],
@@ -719,13 +723,13 @@ impl State {
         if !self.requested||self.scene.is_none(){return Ok(());}
         ensure!(epoch==self.epoch,"doorstep Source plan epoch");
         let map=self.map.as_ref().context("doorstep actual map absent")?;
-        let mut unique:[Option<&sop_world::building_close::Flight>;16]=[None;16];let mut count=0;
-        let mut wanted=[None;16];let mut tiles=0;
+        let mut unique:[Option<&sop_world::building_close::Flight>;STEP_FLIGHTS]=[None;STEP_FLIGHTS];let mut count=0;
+        let mut wanted=[None;STEP_SOURCES];let mut tiles=0;
         for f in flights {
             ensure!(f.owns_map(map)&&f.key().ticket.generation>0,"doorstep actual Source plan owner");
             if unique[..count].iter().flatten().any(|o|o.key().ticket.tile==f.key().ticket.tile&&o.key().wall==f.key().wall&&o.ordinal()==f.ordinal()&&o.key().digest==f.key().digest){continue;}
             ensure!(count<unique.len(),"doorstep canonical flight plan capacity");unique[count]=Some(f);count+=1;
-            if !wanted.contains(&Some(f.key().ticket.tile)){wanted[tiles]=Some(f.key().ticket.tile);tiles+=1;}
+            if !wanted.contains(&Some(f.key().ticket.tile)){ensure!(tiles<wanted.len(),"doorstep source tile capacity");wanted[tiles]=Some(f.key().ticket.tile);tiles+=1;}
         }
         self.step_required=wanted;
         for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
@@ -740,13 +744,13 @@ impl State {
         if !self.requested{return Ok(boards.is_empty());}
         if self.scene.is_none(){self.step_wait=Some("scene_preparing");return Ok(false);}
         if !self.scene.as_deref().unwrap().actor_bank_ready(){self.step_wait=Some("sealed_contacts_pending");return Ok(false);}
-        ensure!(epoch==self.epoch&&flights.len()<=16&&boards.len()<=16,"complete close Scene epoch/sidecar capacity");
+        ensure!(epoch==self.epoch&&flights.len()<=STEP_FLIGHTS&&boards.len()<=16,"complete close Scene epoch/sidecar capacity");
         let map=self.map.as_ref().context("doorstep actual map absent")?;
-        let mut wanted=[None;16];let mut n=0;
+        let mut wanted=[None;STEP_SOURCES];let mut n=0;
         for(i,f)in flights.iter().enumerate(){
             ensure!(f.owns_map(map)&&f.key().ticket.generation>0,"doorstep actual map/source ticket");
             ensure!(!flights[..i].iter().any(|o|o.key().ticket.tile==f.key().ticket.tile&&o.key().wall==f.key().wall&&o.ordinal()==f.ordinal()&&o.key().digest==f.key().digest),"duplicate Source doorway flight");
-            if !wanted.contains(&Some(f.key().ticket.tile)){wanted[n]=Some(f.key().ticket.tile);n+=1;}
+            if !wanted.contains(&Some(f.key().ticket.tile)){ensure!(n<wanted.len(),"doorstep source tile capacity");wanted[n]=Some(f.key().ticket.tile);n+=1;}
         }
         let mut source_ready=true;
         for f in flights{

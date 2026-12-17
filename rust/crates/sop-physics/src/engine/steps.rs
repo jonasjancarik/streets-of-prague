@@ -8,7 +8,7 @@ use rapier3d_f64::{
 use sop_world::building_close::Flight;
 use std::{mem::size_of, sync::Weak};
 
-pub(super) const CAPACITY: usize = 16;
+pub(super) const CAPACITY: usize = sop_world::building_close::MAX_DOORSTEP_FLIGHTS;
 const VERTICES: usize = sop_world::building_close::FLIGHT_VERTICES;
 const TRIANGLES: usize = sop_world::building_close::FLIGHT_TRIANGLES;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -45,24 +45,30 @@ struct Candidate {
     collider: Collider,
 }
 pub(super) struct Steps {
-    slots: [Option<Installed>; CAPACITY],
+    slots: Box<[Option<Installed>]>,
     installed: u64,
     retired: u64,
 }
-impl Default for Steps {
-    fn default() -> Self {
-        Self {
-            slots: std::array::from_fn(|_| None),
+impl Steps {
+    // Construct the bank off-stack, before touching the installed colliders.
+    fn allocate() -> Result<Box<Self>, Error> {
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(CAPACITY).map_err(|_| Error::Limit)?;
+        if slots.capacity() != CAPACITY {
+            return Err(Error::Limit);
+        }
+        slots.resize_with(CAPACITY, || None);
+        Ok(Box::new(Self {
+            slots: slots.into_boxed_slice(),
             installed: 0,
             retired: 0,
-        }
+        }))
     }
-}
-impl Steps {
     pub(super) const fn records_bytes() -> usize {
         // Full retained bank and all transactional collider records coexist
         // during cold preparation. Shared Flight storage stays cache-charged.
-        size_of::<Self>() + CAPACITY * size_of::<Candidate>() + 512
+        size_of::<Self>() + CAPACITY * (size_of::<Option<Installed>>() + size_of::<Candidate>()
+            + size_of::<Option<ColliderHandle>>()) + 512
     }
     pub(super) fn count(&self) -> usize {
         self.slots.iter().flatten().count()
@@ -120,7 +126,7 @@ impl Steps {
         serde_json::json!({"profile":"source_authored_doorstep_flights","capacity":CAPACITY,"records_bytes":Self::records_bytes(),"shape_bytes":self.bytes(),"installed":self.installed,"retired":self.retired,"active":self.slots.iter().flatten().map(|s|serde_json::json!({"source":s.identity,"ticket":s.ticket,"bounds":s.bounds,"shape_bytes":s.bytes,"descriptor_alive":s.source.strong_count()>0})).collect::<Vec<_>>()})
     }
 }
-const _: () = assert!(Steps::records_bytes() <= 12 * 1024);
+const _: () = assert!(Steps::records_bytes() <= 192 * 1024);
 
 fn geometry(
     vertices: &[[f64; 3]],
@@ -429,8 +435,11 @@ impl Scene {
                 cooked.push(cook(f)?);
             }
         }
+        let mut bank = match self.doorsteps.take() {
+            Some(bank) => bank,
+            None => Steps::allocate()?,
+        };
         self.retain_shape_credit(shape_credit);
-        let mut bank = self.doorsteps.take().map(|b| *b).unwrap_or_default();
         for s in &mut bank.slots {
             if s.as_ref()
                 .is_some_and(|s| !flights.iter().any(|f| Identity::of(f) == s.identity))
@@ -486,7 +495,7 @@ impl Scene {
             });
             bank.installed += 1;
         }
-        self.doorsteps = Some(Box::new(bank));
+        self.doorsteps = Some(bank);
         self.trim_shape_credit();
         Ok(())
     }

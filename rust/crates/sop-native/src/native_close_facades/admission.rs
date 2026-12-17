@@ -1,7 +1,7 @@
 //! Whole authored clusters only; support-held flights reserve their real slots.
 use sop_world::building_close::{Board, Complete, Flight};
 use std::sync::Arc;
-pub(super) const FLIGHTS: usize = 16;
+pub(super) const FLIGHTS: usize = sop_world::building_close::MAX_DOORSTEP_FLIGHTS;
 const _:()=assert!(FLIGHTS==sop_render::close_facades::HELD_FLIGHT_GROUPS);
 pub(super) fn same(a: &Flight, b: &Flight) -> bool {
     a.key().ticket.tile == b.key().ticket.tile

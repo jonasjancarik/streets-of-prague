@@ -53,7 +53,11 @@ const METADATA_BYTES:usize=plates::BYTES+40*std::mem::size_of::<Group<'static>>(
     +4*std::mem::size_of::<usize>())
     +2*std::mem::size_of::<Option<CloseFacades>>()+std::mem::size_of::<Option<Street>>()
     +std::mem::size_of::<Option<(Ticket, usize)>>()
-    +24*std::mem::size_of::<Attempt>();
+    +24*std::mem::size_of::<Attempt>()
+    // Retained and candidate draw owners, page groups, and simultaneous
+    // selected, supported, reserved, replacement and rollback references.
+    +(FLIGHTS-16)*(2*std::mem::size_of::<Kept>()+2*std::mem::size_of::<Group<'static>>()
+        +16*std::mem::size_of::<Arc<Flight>>());
 const _:()=assert!(METADATA_BYTES<JOB_BYTES);
 /// Prefer a full geometry phase plus both immutable inputs. Under
 /// pressure, keep the original all-inclusive phase available when the
@@ -1105,7 +1109,7 @@ mod quality_tests{
     }
     #[test]
     fn source_max_close_metadata_pays_current_candidate_and_held_group_envelope(){
-        assert_eq!(WALLS,54);assert_eq!(FLIGHTS,16);assert_eq!(sop_render::close_facades::MAX_GROUPS,70);
+        assert_eq!(WALLS,54);assert_eq!(FLIGHTS,232);assert_eq!(sop_render::close_facades::MAX_GROUPS,286);
         let delta=METADATA_BYTES-historical_metadata_bytes(24);
         assert!(delta>=(WALLS-24)*(std::mem::size_of::<Row>()+2*std::mem::size_of::<Interest>()+6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()+4*std::mem::size_of::<usize>()));
         println!("closeSource54 metadata={}B deltaHigh24={}B Row={} Interest={} Key={} Group={} heldFlights={} jobs2x{}B",METADATA_BYTES,delta,std::mem::size_of::<Row>(),std::mem::size_of::<Interest>(),std::mem::size_of::<Key>(),std::mem::size_of::<Group<'static>>(),FLIGHTS,JOB_BYTES);

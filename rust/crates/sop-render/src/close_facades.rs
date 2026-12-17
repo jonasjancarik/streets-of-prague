@@ -8,7 +8,7 @@ use sop_world::{
 };
 use std::sync::{Arc, Weak};
 /// Complete selected Source Max walls plus the unchanged physical held-flight envelope.
-pub const HELD_FLIGHT_GROUPS:usize=16;
+pub const HELD_FLIGHT_GROUPS:usize=sop_world::building_close::MAX_DOORSTEP_FLIGHTS;
 pub const MAX_GROUPS:usize=sop_world::building_close::MAX_SOURCE_WALLS+HELD_FLIGHT_GROUPS;
 pub struct Group<'a> {
     pub wall: u32,

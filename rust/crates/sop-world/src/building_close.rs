@@ -9,6 +9,10 @@ use std::{
 };
 /// streetQuality.ts Max: logical close walls, independent of physical stairs.
 pub const MAX_SOURCE_WALLS:usize=54;
+/// One shared flight pool, not a per-wall quota. Allow four entrances
+/// per full-detail wall on average plus the former bank for held support.
+/// Every actual collider and retained draw still needs its own credit.
+pub const MAX_DOORSTEP_FLIGHTS: usize = 4 * MAX_SOURCE_WALLS + 16;
 mod cell;
 mod complete;
 mod flight;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R984 Keep authored entrance stairs with the full close wall selection (17 Dec 2026)
+
+Replace the shared 16-flight bottleneck with a bounded 232-flight pool across the 54-wall interest plus retained support. This sizing allows four entrances per wall on average and a 16-flight margin without imposing a per-wall quota. Allocate Scene slots on the heap before changing colliders, account for candidate and installed records, price host draw and tile sets and use all 49 physical source slots. Existing shape, mesh, physics and cache gates remain. Strict Windows and Wasm checks and native/world/render/physics test compilation passed with existing harness warnings. Recheck owner credit and dense support transfer.
+
 ## R983 Borrow shared worker capacity for dense facade inputs (17 Dec 2026)
 
 The native wall worker prices both immutable terrain and facade inputs on top of the existing geometry phase, with country scratch separate. A real cache permit funds all bytes and stays with the worker through cancellation. When shared capacity is tight the prior all-inclusive reservation can still admit smaller jobs. Keep geometry, work and worker ceilings, actual peak checks and resident transfers. Added overflow and dense quote cases. Strict native and Wasm checks and native/world test compilation passed. Dense district pressure and visual coverage remain unverified.
