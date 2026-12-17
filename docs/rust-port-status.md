@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1023 Grow exposed tree roots and soil against live street terrain (17 Dec 2026)
+
+High wood detail now takes the nearest eligible broadleaf trunks in Source order and samples live turf, paving and terrain in bounded slices. Ground interruptions bury the ends. Separate opaque roots and translucent soil share the standing bark and light bindings. Pending data retries preserve the generator state. Camera retargets, source changes and device recovery invalidate old geometry. Strict native and Wasm checks and native/world/render test compilation passed. Verify occlusion, slopes, alpha ordering and quality transitions on device.
+
 ## R1022 Plant sloped seasonal park beds beside mapped walks (17 Dec 2026)
 
 Source path sweeps now query actual grass, polygons, gradients and height. The renderer groups the two plant varieties by seasonal leaves and blooms with 24 m colony origins, distance hysteresis, slope orientation and double-sided lighting. Source mesh check reproduced 109824 bytes. Separate e0af0444 reference includes 12324 trees, 1866 perennials and 33978 queries in 43 cases plus boundaries. Strict Windows native and Wasm checks and native/world/render test compilation passed. Comparison execution and GPU views remain deferred.

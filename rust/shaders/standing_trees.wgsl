@@ -56,3 +56,19 @@ fn over_car(world:vec3<f32>)->bool{
  if over_car(i.world){return vec4(mix(shaded.rgb,vec3(1.,.7454042,.2541521),.85),shaded.a);}
  return shaded;
 }
+
+struct RootOut{
+ @builtin(position) clip:vec4<f32>,
+ @location(0) world:vec3<f32>,
+ @location(1) normal:vec3<f32>,
+ @location(2) uv:vec2<f32>,
+ @location(3) colour:vec4<f32>,
+};
+@vertex fn vs_root(@location(0) pos:vec3<f32>,@location(1) n:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) c:vec4<f32>)->RootOut{
+ return RootOut(camera.view_projection*vec4(pos,1.),pos,n,uv,c);
+}
+@fragment fn fs_root(i:RootOut)->@location(0) vec4<f32>{
+ let bark_rgb=textureSample(bark,bark_sampler,i.uv).rgb;
+ let colour=source_lambert(i.colour.rgb*bark_rgb,normalize(i.normal),i.world);
+ return source_apply_fog(vec4(colour,i.colour.a),1./i.clip.w);
+}

@@ -3,6 +3,7 @@
 use anyhow::Result;
 pub mod grass;
 pub mod litter;
+pub mod roots;
 /// Pure actual Source queries. Unknown indexed observations return Err and the
 /// current candidate pauses; known blocked/absent returns false without height.
 pub trait Ground {

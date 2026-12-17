@@ -1,6 +1,6 @@
 //! Retained actual Source standing tree pages; placement and NativeKnown cells
 //! are immutable World outputs. This does not install tree rigid bodies/shadows.
-crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; pipeline,root_pipeline,soil_pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;
 mod frame;
@@ -9,12 +9,13 @@ mod car_outline;
 pub use car_outline::CarOutline;
 const FRAME_BYTES:usize=std::mem::size_of::<[f32;32]>();
 mod fine_leaves;
-pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
+pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<(wgpu::Buffer,wgpu::Buffer,std::sync::Mutex<Option<(roots::Mesh,sop_world::streaming::TemporaryCpu)>>,std::sync::Mutex<[u32;2]>,[crate::antialiasing::Pipeline;2])>()+std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
 /// Complete immutable model, images and pose bank, unchanged by the leaf chip.
-pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+900984+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
+use sop_world::street_vegetation::roots;
+pub const GPU_RETAINED_BYTES:u64=roots::BYTES as u64+assets::GPU_BYTES+900984+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 /// Cold image+geometry Queue staging (5,502,868B), including the temporary
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
-pub const GPU_QUEUE_BYTES:u64=(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
+pub const GPU_QUEUE_BYTES:u64=roots::BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
 const _:()=assert!(GPU_RETAINED_BYTES<=16*1024*1024&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
@@ -47,6 +48,12 @@ pub(crate) struct Ready {
     wood_indices: wgpu::Buffer,
     pipeline: crate::antialiasing::Pipeline,
     shadow_pipeline:wgpu::RenderPipeline,
+    root_pipeline:crate::antialiasing::Pipeline,
+    soil_pipeline:crate::antialiasing::Pipeline,
+    root_vertices:wgpu::Buffer,
+    root_indices:wgpu::Buffer,
+    roots:std::sync::Mutex<Option<(roots::Mesh,sop_world::streaming::TemporaryCpu)>>,
+    root_counts:std::sync::Mutex<[u32;2]>,
     bind: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -94,6 +101,21 @@ impl Ready {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,false,Some(pipeline),None);}
     fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool,probe:Option<&'a wgpu::RenderPipeline>,main:Option<crate::source_scene::MainView<'_>>){
+        if !shadow && probe.is_none() {
+            let [solid,total]=*self.root_counts.lock().unwrap();
+            if total>0 {
+                pass.set_bind_group(1,&self.bind,&[]);
+                pass.set_vertex_buffer(0,self.root_vertices.slice(..));
+                pass.set_index_buffer(self.root_indices.slice(..),wgpu::IndexFormat::Uint16);
+                for (pipeline,range) in [(&self.root_pipeline,0..solid),(&self.soil_pipeline,solid..total)]{
+                    if range.is_empty(){continue;}
+                    pass.set_pipeline(pipeline);
+                    pass.draw_indexed(range,0,0..1);
+                    stats.standing_tree_draws+=1;
+                }
+                stats.triangles+=u64::from(total/3);
+            }
+        }
         if self.frame.status.packed == 0 {
             return;
         }
@@ -185,7 +207,7 @@ impl crate::Renderer {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
             self.adapter.get_downlevel_capabilities().flags,
         )?;
-        let bytes = assets::GPU_BYTES
+        let bytes = roots::BYTES as u64 + assets::GPU_BYTES
             + (source.vertices().len() * 108
                 + source.indices().len() * 4
                 + frame::MAX_PACKED * size_of::<frame::Packed>()
@@ -336,36 +358,37 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x2,7=>Float32x4,8=>Float32x3];
-        let colour = || crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
+        let root_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
+        let colour = |slot:usize| crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("standing Source DoubleSide opaque alpha-cut"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &module,
-                    entry_point: Some("vs_tree"),
+                    entry_point: Some(if slot==0{"vs_tree"}else{"vs_root"}),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 108,
+                        array_stride: if slot==0{108}else{48},
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &attrs,
+                        attributes: if slot==0{&attrs}else{&root_attrs},
                     })],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("fs_tree"),
+                    entry_point: Some(if slot==0{"fs_tree"}else{"fs_root"}),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: crate::source_scene::SCENE_FORMAT,
-                        blend: None,
+                        blend: (slot==3).then_some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
                 primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
+                    cull_mode: (slot>=2).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(slot!=3),
                     depth_compare: Some(wgpu::CompareFunction::Less),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -385,11 +408,15 @@ impl crate::Renderer {
         }
         let (passes, workers) = street_variants::prepare(
             self,
-            |slot| if slot == 0 { Pass::Colour(colour()) } else { Pass::Caster(caster()) },
+            |slot| if slot != 1 { Pass::Colour(colour(slot)) } else { Pass::Caster(caster()) },
             street_variants::pop,
         );
-        let [Pass::Colour(pipeline), Pass::Caster(shadow_pipeline)] = passes
+        let [Pass::Colour(pipeline), Pass::Caster(shadow_pipeline),Pass::Colour(root_pipeline),Pass::Colour(soil_pipeline)] = passes
             else { unreachable!("fixed standing tree pipeline slots") };
+        let root_buffer=|size,usage|self.device.create_buffer(&wgpu::BufferDescriptor{
+            label:Some("Source exposed roots"),size,usage:usage|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let root_vertices=root_buffer((roots::VERTICES*48) as u64,wgpu::BufferUsages::VERTEX);
+        let root_indices=root_buffer((roots::INDICES*2) as u64,wgpu::BufferUsages::INDEX);
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -427,7 +454,8 @@ impl crate::Renderer {
             shared: shared.token.clone(),
             samples,
             source,wood,wood_vertices,wood_indices,
-            pipeline,shadow_pipeline,
+            pipeline,shadow_pipeline,root_pipeline,soil_pipeline,root_vertices,root_indices,
+            roots:std::sync::Mutex::new(None),root_counts:std::sync::Mutex::new([0;2]),
             bind,
             vertices,
             indices,
@@ -482,7 +510,22 @@ impl crate::Renderer {
         let mut dirty=ready.upload.lock().unwrap();let mut bytes=0;let mut calls=0;
         if dirty[0]{self.queue.write_buffer(&ready.uniform,0,bytemuck::cast_slice(&ready.frame.uniform));bytes+=FRAME_BYTES as u64;calls+=1;}
         if dirty[1]&&!ready.frame.packed.is_empty(){self.queue.write_buffer(&ready.poses,0,bytemuck::cast_slice(&ready.frame.packed));bytes+=(ready.frame.packed.len()*128) as u64;calls+=1;}
+        if let Some((mesh,_credit))=ready.roots.lock().unwrap().take(){
+            if !mesh.indices.is_empty(){
+                self.queue.write_buffer(&ready.root_vertices,0,bytemuck::cast_slice(&mesh.vertices));
+                self.queue.write_buffer(&ready.root_indices,0,bytemuck::cast_slice(&mesh.indices));
+                bytes+=(mesh.vertices.len()*48+mesh.indices.len()*2) as u64;
+                calls+=2;
+            }
+            *ready.root_counts.lock().unwrap()=[mesh.solid,mesh.indices.len() as u32];
+        }
         *dirty=[false;2];Ok((bytes,calls))
+    }
+    pub fn stage_tree_roots(&self,mesh:Option<(roots::Mesh,sop_world::streaming::TemporaryCpu)>){
+        if let Some(ready)=&self.standing_trees{
+            if mesh.is_none(){*ready.root_counts.lock().unwrap()=[0;2];}
+            *ready.roots.lock().unwrap()=mesh;
+        }
     }
     pub fn standing_tree_look_ready(&self)->bool{self.standing_trees.as_ref().is_some_and(|r|r.check(self).is_ok())}
     pub fn standing_tree_status(&self) -> Option<Status> {
@@ -500,7 +543,7 @@ impl crate::Renderer {
             (
                 r.frame.cpu_bytes(),
                 r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>()
-                    + (r.source.vertices().len() * 108
+                    + roots::BYTES as u64 + (r.source.vertices().len() * 108
                         + r.source.indices().len() * 4
                         + frame::MAX_PACKED * 128
                         + FRAME_BYTES + sop_world::models::standing_trees::wood::GPU_BYTES) as u64,
@@ -509,7 +552,7 @@ impl crate::Renderer {
     }
     pub(crate) fn retained_standing_tree_buffer_bytes(&self) -> u64 {
         self.standing_trees.as_ref().map_or(0, |ready| {
-            ready.vertices.size() + ready.indices.size() + ready.wood_vertices.size() + ready.wood_indices.size() + ready.poses.size() + ready.uniform.size()
+            ready.root_vertices.size()+ready.root_indices.size()+ready.vertices.size() + ready.indices.size() + ready.wood_vertices.size() + ready.wood_indices.size() + ready.poses.size() + ready.uniform.size()
         })
     }
     pub(crate) fn retained_standing_tree_texture_bytes(&self) -> u64 {

@@ -7,7 +7,7 @@ use sop_render::street_vegetation as picture;
 use sop_world::{
     bounded::World,
     streaming::{Cache, TemporaryCpu, TemporaryGpu, Ticket, TileId},
-    street_vegetation::{self, grass, litter},
+    street_vegetation::{self, grass, litter, roots},
     tile_job::PreparedTile,
 };
 use std::{
@@ -61,6 +61,8 @@ pub struct State {
     grass: Option<GrassJob>,
     litter: Option<Leaves>,
     leaf_job: Option<LeafJob>,
+    root_job:Option<(roots::Builder,TemporaryCpu)>,
+    root_eye:[f64;2],
     sources: [Option<Source>; 49],
     owner: Weak<()>,
     eye: [f64; 2],
@@ -101,6 +103,7 @@ impl State {
             grass: None,
             litter: None,
             leaf_job: None,
+            root_job:None,root_eye:[f64::INFINITY;2],
             sources: std::array::from_fn(|_| None),
             owner: Weak::new(),
             eye: [0.; 2],
@@ -123,6 +126,43 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         serde_json::json!({"epoch":self.epoch,"ready":self.error.is_none()&&renderer.is_some_and(|r|r.street_vegetation_ready()),"grass_cells":self.cells.len(),"grass_cards":self.cells.iter().filter_map(|c|c.data.as_ref()).map(|p|p.cards.len()).sum::<usize>(),"grass_pending":self.grass.is_some(),"litter_leaves":self.litter.as_ref().map_or(0,|p|p.data.leaves()),"litter_pending":self.leaf_job.is_some(),"recovering":self.shown&&(self.cells.iter().any(|c|!c.uploaded)||(self.leaves_on&&self.litter.as_ref().is_some_and(|p|!p.uploaded))),"cpu_bytes":self.asset_credit.bytes()+self._metadata.bytes()+self.cells.iter().filter_map(|c|c._cpu.as_ref()).map(TemporaryCpu::bytes).sum::<usize>()+self.grass.as_ref().map_or(0,|p|p.cpu.bytes())+self.litter.as_ref().map_or(0,|p|p._cpu.bytes())+self.leaf_job.as_ref().map_or(0,|p|p.cpu.bytes()),"gpu_credit":self._kit.bytes()+self.cells.iter().map(|c|c.gpu.bytes()).sum::<usize>()+self.litter.as_ref().map_or(0,|p|p.gpu.bytes()),"gpu_bytes":renderer.map_or(0,|r|r.street_vegetation_gpu_bytes()),"error":self.error,"wait":self.wait,"slices":self.slices,"refusals":self.refused,"grass_capacity":grass::CELLS,"litter_capacity":litter::LEAVES,"eye":self.eye,"receiver_only":true})
     }
+    fn clear_roots(&mut self,renderer:&sop_render::Renderer){
+        self.root_job=None;
+        self.root_eye=[f64::INFINITY;2];
+        renderer.stage_tree_roots(None);
+    }
+    fn advance_roots(&mut self,stream:&Streaming,renderer:&sop_render::Renderer,eye:[f64;2])->Result<()>{
+        let distance=(eye[0]-self.root_eye[0]).hypot(eye[1]-self.root_eye[1]);
+        if distance>=4.{
+            self.root_job=None;
+            if distance>15.{renderer.stage_tree_roots(None);}
+            let count=near_trees(stream,eye,None);
+            let bytes=roots::BYTES+roots::LIMIT*20*3*6*2+size_of::<roots::Builder>()+count*size_of::<litter::Tree>();
+            let Some(credit)=stream.reserve_street_detail_cpu(bytes) else{
+                self.wait=Some("root candidate CPU credit");
+                self.refused+=1;
+                return Ok(());
+            };
+            let mut list=Vec::new();
+            list.try_reserve_exact(count)?;
+            near_trees(stream,eye,Some(&mut list));
+            self.root_job=Some((roots::Builder::new(list)?,credit));
+            self.root_eye=eye;
+        }
+        if let Some((mut builder,credit))=self.root_job.take(){
+            let mut ground=Environment{stream};
+            match source_slice(||builder.step(&mut ground),750){
+                Ok(true)=>renderer.stage_tree_roots(Some((builder.finish()?,credit))),
+                Ok(false)=>self.root_job=Some((builder,credit)),
+                Err(e) if e.is::<street_vegetation::Pending>()=>{
+                    self.root_job=Some((builder,credit));
+                    self.wait=Some("root ground pending");
+                }
+                Err(e)=>return Err(e),
+            }
+        }
+        Ok(())
+    }
     fn advance(
         &mut self,
         stream: &Streaming,
@@ -130,9 +170,10 @@ impl State {
         eye: [f64; 2],
         on: bool,
         leaves: bool,
-        host: (u32, &tokio::runtime::Runtime),
+        host: (u32, &tokio::runtime::Runtime,bool),
     ) -> Result<()> {
-        let (epoch, runtime) = host;
+        let (epoch, runtime,root_detail) = host;
+        if !root_detail || !on || self.epoch!=Some(epoch){self.clear_roots(renderer);}
         if self.epoch != Some(epoch) {
             renderer.clear_street_vegetation();
             self.cells.clear();
@@ -155,6 +196,7 @@ impl State {
             .street_vegetation_owner()
             .context("street vegetation current GPU owner")?;
         if !owner.ptr_eq(&self.owner) {
+            self.clear_roots(renderer);
             self.owner = owner;
             self.error = None;
             renderer.clear_street_vegetation();
@@ -223,6 +265,7 @@ impl State {
                 _ => true,
             });
         if changed {
+            self.clear_roots(renderer);
             self.sources = sources;
             self.grass = None;
             self.leaf_job = None;
@@ -246,6 +289,7 @@ impl State {
                 }
             }
             if cells_changed || fence_changed {
+                self.root_eye=[f64::INFINITY;2];
                 self.grass = None;
                 if cells_changed && self.leaf_job.take().is_some() {
                     self.litter_eye = [f64::INFINITY; 2];
@@ -317,6 +361,7 @@ impl State {
             self.wait = Some("required Source worker headroom");
             return Ok(());
         }
+        if root_detail {self.advance_roots(stream,renderer,eye)?;}
         let mut ground = Environment { stream };
         if leaves
             && (self.litter_eye[0] - eye[0]).hypot(self.litter_eye[1] - eye[1]) > 4.
@@ -692,7 +737,7 @@ impl App {
                 photo_focus.unwrap_or([camera.eye[0], -camera.eye[2]]),
                 on,
                 leaves,
-                (self.scene_epoch, &self.runtime),
+                (self.scene_epoch, &self.runtime,self.graphics_settings.inputs().street.tree_wood==1.),
             )
         })();
         if let Err(e) = &result {
