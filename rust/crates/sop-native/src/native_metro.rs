@@ -41,7 +41,10 @@ pub struct Prepared {
 impl Prepared {
     /// Bytes MUST come from the same data root as index (metro.json has no CRS).
     pub fn decode(index: Arc<MapIndex>, bytes: &[u8]) -> Result<Self> {
-        let catalogue = Arc::new(Catalogue::decode(index, bytes)?);
+        Self::decode_with_rail(index, bytes, None)
+    }
+    pub fn decode_with_rail(index: Arc<MapIndex>, bytes: &[u8], trains: Option<Box<[u8]>>) -> Result<Self> {
+        let catalogue = Arc::new(Catalogue::decode_with_rail(index, bytes, trains)?);
         // Entrances farther than32m from every available map tile cannot reach
         // loaded pavement with Source nearestWalkable(30). Újezd has none.
         let potential = catalogue.entrances().iter().any(|e| {

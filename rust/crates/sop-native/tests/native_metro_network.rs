@@ -51,7 +51,7 @@ async fn actual_praha_paid_track_plan_and_clock_keep_real_map_graph_ownership() 
     let prepared = done.publish(11, &index, &graph, &catalogue).unwrap();
     assert!(prepared.owns(&index, &graph, &catalogue));
     assert!(Arc::ptr_eq(prepared.geometry.network(), &prepared.network));
-    assert_eq!(prepared.geometry.lines().len(), 3);
+    assert_eq!(prepared.geometry.lines().len(), 19);
     assert_eq!(prepared.geometry.earth().len(), 216);
     for (line, mesh) in prepared
         .network
@@ -59,8 +59,13 @@ async fn actual_praha_paid_track_plan_and_clock_keep_real_map_graph_ownership() 
         .iter()
         .zip(prepared.geometry.lines())
     {
-        assert_eq!(mesh.train.len(), 144);
-        assert!(mesh.tunnels.len() > line.track.points().len() * 12 * 6);
+        if let Some(rail) = &line.rail {
+            assert_eq!(mesh.train.len(), sop_world::models::metro_ride::RAIL_VERTICES);
+            assert_eq!(mesh.tunnels.is_empty(), rail.tunnels.is_empty());
+        } else {
+            assert_eq!(mesh.train.len(), 144);
+            assert!(mesh.tunnels.len() > line.track.points().len() * 12 * 6);
+        }
         assert_eq!(mesh.tunnels.len() % 3, 0);
     }
     assert_eq!(
@@ -70,7 +75,7 @@ async fn actual_praha_paid_track_plan_and_clock_keep_real_map_graph_ownership() 
             .iter()
             .map(|l| l.stops.len())
             .collect::<Vec<_>>(),
-        [16, 24, 20]
+        [16, 24, 20, 3, 2, 2, 2, 2, 2, 3, 2, 4, 3, 3, 4, 3, 2, 2, 4]
     );
     let from = prepared
         .network

@@ -45,6 +45,7 @@ pub struct Catalogue {
     stations: Vec<Station>,
     entrances: Vec<Entrance>,
     source_hash: [u8; 32],
+    pub(crate) rail_input: Option<Box<[u8]>>,
     print_hash: [u8; 32],
     retained_bytes: usize,
 }
@@ -81,6 +82,13 @@ impl Catalogue {
     /// Read bytes from the SAME data source as this index: metro.json has local
     /// coordinates but no embedded CRS. No coordinate conversion is inferred.
     pub fn decode(index: Arc<MapIndex>, bytes: &[u8]) -> Result<Self> {
+        Self::decode_with_rail(index, bytes, None)
+    }
+    /// Keep a single immutable rail input through both entrance placement
+    /// and paid journey preparation, including after device replacement.
+    pub fn decode_with_rail(index: Arc<MapIndex>, bytes: &[u8], rail_input: Option<Box<[u8]>>) -> Result<Self> {
+        let rail_bytes = rail_input.as_ref().map_or(0, |v| v.len());
+        ensure!(rail_bytes <= timetables::TRAIN_BYTES, "train JSON bytes");
         ensure!(bytes.len() <= MAX_JSON, "metro JSON bytes");
         ensure!(index.tiles.len() <= 65_536, "metro coverage bound");
         let doc = timetables::parse_metro(
@@ -91,7 +99,7 @@ impl Catalogue {
                 nodes: 100_000,
                 lines: MAX_LINES,
             },
-        )?.with_praha_rail(&index)?;
+        )?.with_rail(&index, rail_input.as_deref())?;
         let coverage = Coverage::new(&index);
         let mut lines = Vec::new();
         let mut stations: Vec<Station> = Vec::new();
@@ -168,7 +176,7 @@ impl Catalogue {
         }
         // Coverage's BTree allocation is conservatively charged at64B/key,
         // separately from the already-owned shared MapIndex.
-        let retained_bytes = size_of::<Self>()
+        let retained_bytes = size_of::<Self>() + rail_bytes
             + index.tiles.len() * 64
             + lines.capacity() * size_of::<Line>()
             + stations.capacity() * size_of::<Station>()
@@ -187,7 +195,7 @@ impl Catalogue {
                 .map(|s| s.name.capacity() + s.routes.capacity() * size_of::<Route>())
                 .sum::<usize>();
         ensure!(
-            retained_bytes + bytes.len() * 16 + semantic.capacity() <= MAX_BYTES,
+            retained_bytes + (bytes.len() + rail_bytes) * 16 + semantic.capacity() <= MAX_BYTES,
             "metro simultaneous preparation bytes"
         );
         Ok(Self {
@@ -196,6 +204,7 @@ impl Catalogue {
             lines,
             stations,
             entrances,
+            rail_input,
             source_hash: sha256(bytes),
             print_hash: sha256(&semantic),
             retained_bytes,

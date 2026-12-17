@@ -16,7 +16,18 @@ pub async fn prepare(
         bytes.as_ref().ok().map(Vec::len),
     );
     let bytes = bytes.context("map metro entrance catalogue unavailable")?;
-    tokio::task::spawn_blocking(move || native_metro::Prepared::decode(index, &bytes).map(Arc::new))
+    let started = std::time::Instant::now();
+    let trains = data.inner.read_bounded("trains.json", sop_world::timetables::TRAIN_BYTES).await;
+    data.trace.span("data:trains.json", started, trains.as_ref().ok().map(Vec::len));
+    let trains = match trains {
+        Ok(bytes) => Some(bytes.into_boxed_slice()),
+        Err(e) if crate::assets::missing(&e, false) => None,
+        Err(e) => return Err(e.context("map railway timetable unavailable")),
+    };
+    tokio::task::spawn_blocking(move || match trains {
+        Some(rail) => native_metro::Prepared::decode_with_rail(index, &bytes, Some(rail)),
+        None => native_metro::Prepared::decode(index, &bytes),
+    }.map(Arc::new))
         .await?
 }
 impl App {

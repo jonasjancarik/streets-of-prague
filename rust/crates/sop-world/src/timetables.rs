@@ -100,15 +100,37 @@ impl TramDocument {
         })
     }
 }
+pub const TRAIN_BYTES: usize = 128 * 1024;
 impl MetroDocument {
-    /// Only attach data prepared in the same local transverse Mercator frame.
-    pub(crate) fn with_praha_rail(mut self, index: &crate::MapIndex) -> Result<Self, DecodeError> {
-        if index.area != "praha" || index.bbox_wgs84 != Some([14.2244, 49.9419, 14.7068, 50.1774])
-            || self.lines().iter().any(|line| line["kind"] == "train") {
+    /// Prefer the same-root train file. The embedded survey is only for
+    /// pre-train Prague installs in its exact transverse Mercator frame.
+    pub(crate) fn with_rail(mut self, index: &crate::MapIndex, supplied: Option<&[u8]>) -> Result<Self, DecodeError> {
+        if self.lines().iter().any(|line| line["kind"] == "train") {
             return Ok(self);
         }
-        let mut rail = parse_metro(include_bytes!("../../../assets/praha-trains-e0af0444.json"),
-            Limits { bytes: 128 * 1024, depth: 32, nodes: 16384, lines: 16 })?;
+        let bytes = match supplied {
+            Some(data) => data,
+            None if index.area == "praha" && index.bbox_wgs84 == Some([14.2244, 49.9419, 14.7068, 50.1774]) =>
+                include_bytes!("../../../assets/praha-trains-e0af0444.json"),
+            None => return Ok(self),
+        };
+        // main.ts treats a missing or malformed optional train document as
+        // no train service. Resource refusals must still reach the owner.
+        let mut rail = match parse_metro(bytes,
+            Limits { bytes: TRAIN_BYTES, depth: 32, nodes: 16384, lines: sop_core::metro_trip::MAX_LINES }) {
+            Ok(doc) => doc,
+            Err(DecodeError::Json(_) | DecodeError::SourceShape(_)) => return Ok(self),
+            Err(error) => return Err(error),
+        };
+        if !rail.lines().iter().all(|l| l["kind"] == "train"
+            && l["refs"].as_array().is_some_and(|r| r.iter().all(Value::is_string))
+            && l["towards"].as_array().is_some_and(|v| v.len() == 2 && v.iter().all(Value::is_string))
+            && points(&l["tunnels"]))
+            || !rail.raw["transfers"].as_array().is_some_and(|rows| rows.iter().all(|w|
+                w["train"].is_string() && w["metro"].is_string() && w["s"].is_number()))
+        {
+            return Ok(self);
+        }
         if rail.lines().len() + self.lines().len() > sop_core::metro_trip::MAX_LINES {
             return Err(DecodeError::Resource("rail lines"));
         }

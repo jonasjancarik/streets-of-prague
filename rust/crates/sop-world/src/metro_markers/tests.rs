@@ -12,9 +12,11 @@ fn actual_map_specific_coordinates_share_print_semantics_not_raw_identity() {
         let index =
             Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
         let c = Arc::new(
-            Catalogue::decode(
+            // Compare just the original Metro sheets in all three frames.
+            Catalogue::decode_with_rail(
                 index.clone(),
                 &std::fs::read(root.join("metro.json")).unwrap(),
+                Some(br#"{"lines":[],"transfers":[]}"#.to_vec().into_boxed_slice()),
             )
             .unwrap(),
         );
@@ -46,6 +48,22 @@ fn actual_map_specific_coordinates_share_print_semantics_not_raw_identity() {
         }
         previous = Some(c);
     }
+}
+#[test]
+fn same_map_rail_document_is_authoritative_for_both_consumers() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+    let metro = std::fs::read(root.join("metro.json")).unwrap();
+    let trains = include_bytes!("../../../../assets/praha-trains-e0af0444.json");
+    let bundled = Catalogue::decode(index.clone(), &metro).unwrap();
+    let supplied = Catalogue::decode_with_rail(index.clone(), &metro, Some(trains.to_vec().into_boxed_slice())).unwrap();
+    assert_eq!(supplied.print_hash(), bundled.print_hash());
+    assert_eq!(supplied.lines().len(), 19);
+    assert_eq!(supplied.stations().len(), 71);
+    assert_eq!(supplied.entrances().len(), 349);
+    assert_eq!(supplied.retained_bytes(), bundled.retained_bytes() + trains.len());
+    let invalid = Catalogue::decode_with_rail(index, &metro, Some(br#"{"lines":[{}]}"#.to_vec().into_boxed_slice())).unwrap();
+    assert_eq!(invalid.stations().len(), 57);
 }
 #[test]
 fn source_first_entrances_pavement_facing_merge_hysteresis_and_missing_support() {

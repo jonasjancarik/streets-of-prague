@@ -26,7 +26,7 @@ pub fn decode(catalogue:&Arc<Catalogue>,raw:&[u8],budget:&GraphBudget,cancel:&im
                 nodes: PARSE_NODES,
                 lines: sop_core::metro_trip::MAX_LINES,
             },
-        )?.with_praha_rail(catalogue.index())?;
+        )?.with_rail(catalogue.index(), catalogue.rail_input.as_deref())?;
         let mut lines = Vec::new();
         lines.try_reserve_exact(doc.lines().len())?;
         for (i, raw) in doc.lines().iter().enumerate() {
