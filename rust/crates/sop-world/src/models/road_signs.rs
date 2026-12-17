@@ -5,6 +5,9 @@ use anyhow::{Context, Result, ensure};
 use flate2::bufread::GzDecoder;
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
+mod survey {
+    include!("road_signs_survey.rs");
+}
 mod descriptor {
     include!("road_signs_descriptor.rs");
 }
@@ -71,6 +74,7 @@ pub struct Bank {
     retained: usize,
 }
 pub struct Map {
+    source: [u8; 32],
     bank: Arc<Bank>,
     ordinal: usize,
 }
@@ -244,11 +248,12 @@ impl Bank {
         index: [u8; 32],
         catalogue: &crate::sign_placement::Catalogue,
     ) -> Result<Arc<Map>> {
+        let art = if source == survey::SURVEY { survey::ART } else { source };
         let ordinal = self
             .data
             .maps
             .iter()
-            .position(|m| hash(&m.source).ok() == Some(source))
+            .position(|m| hash(&m.source).ok() == Some(art))
             .context("actual traffic-sign source has no production art bank")?;
         let m = &self.data.maps[ordinal];
         ensure!(
@@ -259,6 +264,7 @@ impl Bank {
             "sign bank original catalogue prefix/columns mismatch"
         );
         Ok(Arc::new(Map {
+            source,
             bank: self.clone(),
             ordinal,
         }))
@@ -266,7 +272,7 @@ impl Bank {
 }
 impl Map {
     pub fn source_digest(&self) -> [u8; 32] {
-        hash(&self.bank.data.maps[self.ordinal].source).expect("validated bank source")
+        self.source
     }
     pub fn area(&self) -> &str {
         &self.bank.data.maps[self.ordinal].area
@@ -429,6 +435,12 @@ mod tests {
                 art.mapping(&live, 4096)?,
                 (0..=recipe.original_names as u32).collect::<Vec<_>>()
             );
+            if hash(&recipe.source)? == survey::ART {
+                let updated = bank.for_source(survey::SURVEY, hash(&recipe.index)?, &live)?;
+                assert_eq!(updated.source_digest(), survey::SURVEY);
+                assert_eq!(updated.mapping(&live,4096)?,art.mapping(&live,4096)?);
+                assert!(bank.for_source(survey::SURVEY,[0;32],&live).is_err());
+            }
             // Actual live Source name append order may differ from the production art
             // catalogue. The original source indices/cutoff and the art names both survive.
             for name in recipe.names[recipe.original_names..].iter().rev() {

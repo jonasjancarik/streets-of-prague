@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1086 Authenticate new Prague turn and cycle data against the sign atlas (17 Dec 2026)
+
+Generation verified identical ordered names, points and direction records across all 69812 signs and 960 direction boards. The surveyed catalogue now shares the existing art while preserving its own byte identity and the atlas index check. All 1548 regenerated signal edges, walk head keys and 742 cycle boxes matched the staged drive graph. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1085 Build cycle stop lines before road paint and admit boxed signals (17 Dec 2026)
 
 Moved final signal assembly after signs and transit. The shared decoder accepts bounded cycle box depths while preserving the already shifted car stop. Inferred one-way lane counts now reach parking, deck and paint consumers. A separate cache-only Source build produced 9657 street paint rows, 2416 arrow sets and 742 boxed signal approaches from 1553 mapped boxes. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
