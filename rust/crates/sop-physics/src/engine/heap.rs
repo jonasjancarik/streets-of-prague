@@ -105,6 +105,7 @@ impl Scene {
             r2_primary_footprints: [None;2],
             r2_primary_id:None,
             trunks: None,
+            tree_frame_seconds: None,
             doorsteps: None,
             benches: None,
             pins: pins,

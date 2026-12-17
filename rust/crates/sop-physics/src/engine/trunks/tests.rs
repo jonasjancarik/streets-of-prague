@@ -554,14 +554,14 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
             kind: 0,
             collider: Some(handle),
             shape_bytes:retained_wood_bytes(&backend.world.colliders[handle],0).unwrap(),
-            fall_s: None,
+            fall: Fall::Standing,
         });
     }
     // Controlled Source fall state tests publication continuity. The ordinary
     // row4 contact test separately proves the solver owns the actual snap.
     assert!(old.snap_broadleaf(fallen, 0.7));
     assert!(old.set_fall_angle(fallen, 0.4));
-    bank.slots[0].as_mut().unwrap().fall_s = Some(0.5);
+    bank.slots[0].as_mut().unwrap().fall = Fall::Ticks(0.5);
     let pose = old.matrix(fallen).unwrap();
     let pivot = old.ground(fallen);
     let live_handle = bank.slots[1].as_ref().unwrap().collider.unwrap();
@@ -592,7 +592,7 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
     assert_eq!(new.matrix(fallen), Some(pose));
     assert_eq!(new.ground(fallen), pivot);
     assert_eq!(new.rest_matrix(fallen), old.rest_matrix(fallen));
-    assert_eq!(bank.slots[0].as_ref().unwrap().fall_s, Some(0.5));
+    assert_eq!(bank.slots[0].as_ref().unwrap().fall.seconds(None), Some(0.5));
     assert_eq!(
         bank.slots[1].as_ref().unwrap().matrix,
         new.instances.matrices[live]

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R989 Use elapsed frame time for native tree falls (17 Dec 2026)
+
+Native live R2 samples elapsed time once per game frame. All accelerated solves share it for treeFalls.ts and posts.ts animation. Only a solved snap can start a fall and the same Rapier collider retires once. Scripted and untimed shared consumers retain deterministic ticks. Strict native and Wasm checks and native/world/physics test compilation passed including a clock regression. Runtime timing and turnover unverified.
+
 ## R988 Keep tree collapse animation independent of street occupancy (17 Dec 2026)
 
 Source trunk release invalidates parking, grass and tour grids once. Render matrices retain their own revision through the fall. Repeated terminal poses no longer republish or invalidate pending work. Added two-revision checks and corrected the R2 tree status. Strict native and Wasm checks and native/world/physics test compilation passed. Actual falls and streaming remain unverified.

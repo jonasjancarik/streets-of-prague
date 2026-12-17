@@ -882,6 +882,13 @@ impl State {
     pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool)->Result<()>{
         if let Some(scene)=&mut self.scene{scene.kick_boards_live(epoch,walker,level,active).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
     }
+    pub fn sample_tree_frame(&mut self, epoch: u64, seconds: f64) -> Result<()> {
+        if let Some(scene) = &mut self.scene {
+            scene.sample_tree_frame(epoch, seconds)
+                .map_err(|e| anyhow::anyhow!("Source tree frame: {e:?}"))?;
+        }
+        Ok(())
+    }
     pub fn with_tree_knocks(&mut self,epoch:u64,mut consume:impl FnMut(crate::native_physics::trunks::TreeKnock)->Result<()>)->Result<()> {
         if let Some(scene)=&mut self.scene{for hit in scene.take_tree_knocks(epoch).map_err(|e|anyhow::anyhow!("Source tree receipt: {e:?}"))?.into_iter().flatten(){consume(hit)?;}}Ok(())
     }

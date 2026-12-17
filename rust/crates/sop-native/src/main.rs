@@ -3991,6 +3991,10 @@ impl App {
         Ok(())
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 && !self.options.scripted {
+            self.physics.sample_tree_frame(u64::from(self.scene_epoch), self.launched.elapsed().as_secs_f64())?;
+        }
         let completed = if (self.options.trams || self.options.buses || self.options.funiculars || self.options.ferries)
             && !self.photo.active() && !self.metro_trip.active() && !self.navigation_map.active()
         {

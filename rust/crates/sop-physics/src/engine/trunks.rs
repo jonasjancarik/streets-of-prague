@@ -1173,6 +1173,46 @@ fn cook_work(source:&PreparedTrees,templates:&[Template;2],c:&Candidate)->usize 
     if c.kind>=2 {1}else{templates[c.kind].wood_vertices.len()+VERTICES
         +source.parts()[c.kind+4].count as usize/3+WOOD_COUNTS[c.kind].0}
 }
+// posts.ts and treeFalls.ts use performance.now(). A live frame can have
+// several solves while waiting for transit. Only the first removes the
+// collider. A host without a presentation clock uses deterministic ticks.
+#[derive(Clone, Copy)]
+enum Fall {
+    Standing,
+    Snapped,
+    Timed(f64),
+    Ticks(f64),
+    Settled,
+}
+impl Fall {
+    fn active(self) -> bool {
+        !matches!(self, Self::Standing | Self::Settled)
+    }
+    fn seconds(self, now: Option<f64>) -> Option<f64> {
+        match self {
+            Self::Standing => None,
+            Self::Snapped => Some(0.),
+            Self::Timed(start) => Some((now? - start).clamp(0., 1.2)),
+            Self::Ticks(elapsed) => Some(elapsed),
+            Self::Settled => Some(1.2),
+        }
+    }
+    fn advance(&mut self, now: Option<f64>) -> Option<f64> {
+        *self = match *self {
+            Self::Standing | Self::Settled => return None,
+            Self::Snapped => now.map_or(Self::Ticks(DT), Self::Timed),
+            Self::Timed(start) => Self::Timed(start),
+            Self::Ticks(t) => Self::Ticks(t + DT),
+        };
+        let elapsed = self.seconds(now)?;
+        if elapsed >= 1.2 {
+            *self = Self::Settled;
+        }
+        let u = (elapsed / 1.1).min(1.);
+        Some((std::f64::consts::FRAC_PI_2 - 0.06) * u * u)
+    }
+}
+const _: () = assert!(size_of::<Fall>() <= size_of::<Option<f64>>());
 struct Installed {
     ticket: Ticket,
     world: Arc<World>,
@@ -1183,7 +1223,7 @@ struct Installed {
     kind: usize,
     collider: Option<ColliderHandle>,
     shape_bytes: usize,
-    fall_s:Option<f64>,
+    fall: Fall,
 }
 impl Installed {
     fn matches(&self, c: &Candidate, chunks: &[Chunk]) -> bool {
@@ -1424,7 +1464,7 @@ impl Trunks {
                 // The selected genuine solver point/closing speed is the sole
                 // contact witness. No second car shove or legacy bump runs.
                 if standing.snap(s.ordinal, direction) {
-                    s.fall_s = Some(0.);
+                    s.fall = Fall::Snapped;
                     self.knocks[i] = Some(TreeKnock {
                         epoch: stamp.0,
                         ticket: s.ticket,
@@ -1534,13 +1574,13 @@ impl Trunks {
             }
         })
     }
-    pub(super) fn status(&self) -> serde_json::Value {
+    pub(super) fn status(&self, now: Option<f64>) -> serde_json::Value {
         serde_json::json!({"profile":"canonical_broadleaf_wood_source_snap","capacity":self.capacity,"storage_capacity":STORAGE_CAPACITY,"selection_required_new_bodies_work_peak":self.selection,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
             "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,"pending_cooks":self.prepared.iter().flatten().count()+usize::from(self.cooking.is_some()),
             "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":&self.contacts[..self.capacity],"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
-            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){s.shape_bytes}else{0},"fall_s":s.fall_s,"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
-            "source_root_contact":true,"wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":&self.knocks[..self.capacity],"snapped":self.snapped,"last_snap":self.last_snap})
+            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){s.shape_bytes}else{0},"fall_s":s.fall.seconds(now),"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
+            "source_root_contact":true,"wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall.active()),"destruction":true,"knocks":&self.knocks[..self.capacity],"snapped":self.snapped,"last_snap":self.last_snap})
     }
 }
 impl Scene {
@@ -1550,27 +1590,29 @@ impl Scene {
             std::mem::replace(&mut t.knocks, [None; STORAGE_CAPACITY])
         }))
     }
+    pub fn sample_tree_frame(&mut self, epoch: u64, seconds: f64) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if !seconds.is_finite() || seconds < self.tree_frame_seconds.unwrap_or(0.) {
+            return Err(Error::Invalid);
+        }
+        self.tree_frame_seconds = Some(seconds);
+        Ok(())
+    }
     pub(super) fn advance_tree_falls(&mut self) -> Result<(), Error> {
         let Some(t) = &mut self.trunks else {
             return Ok(());
         };
         for s in t.slots.iter_mut().flatten() {
-            let Some(time) = &mut s.fall_s else {
+            let Some(angle) = s.fall.advance(self.tree_frame_seconds) else {
                 continue;
             };
-            // The final pose is held by the tile until its Source is retired.
-            if *time >= 1.2 {
-                continue;
-            }
             if let Some(handle) = s.collider.take() {
                 // Rapier's removal pass wakes the islands touching this
                 // collider before the next solve, including lost support.
                 self.backend.remove_static(handle);
             }
-            *time = (*time + DT).min(1.2);
-            let u = (*time / 1.1).min(1.);
             let source = s.world.standing.as_ref().ok_or(Error::ForeignSource)?;
-            if !source.set_fall_angle(s.ordinal, (std::f64::consts::FRAC_PI_2 - 0.06) * u * u) {
+            if !source.set_fall_angle(s.ordinal, angle) {
                 return Err(Error::ForeignSource);
             }
         }
@@ -1582,7 +1624,7 @@ impl Scene {
     pub fn r2_trunk_status(&self) -> serde_json::Value {
         self.trunks
             .as_ref()
-            .map_or(serde_json::Value::Null, |t| t.status())
+            .map_or(serde_json::Value::Null, |t| t.status(self.tree_frame_seconds))
     }
     /// Cold actual-model admission before the one Game/Scene tick. Nothing here
     /// steps, ages, creates actors, moves source instances or changes the grid.
@@ -1727,7 +1769,7 @@ impl Scene {
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
         let body_index_work=work;
-        for s in bank.slots.iter().flatten().filter(|s|s.fall_s.is_some_and(|t|t<1.2)) {
+        for s in bank.slots.iter().flatten().filter(|s|s.fall.active()) {
             let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
             selected[count]=Some(Candidate{chunk:ci,ticket:s.ticket,ordinal:s.ordinal,matrix:s.matrix,year:s.year,kind:s.kind});count+=1;
         }
@@ -1909,7 +1951,7 @@ impl Scene {
                 kind: c.kind,
                 collider: Some(handle),
                 shape_bytes,
-                fall_s:None,
+                fall: Fall::Standing,
             });
             bank.installed += 1;
         }
@@ -1919,4 +1961,21 @@ impl Scene {
         if let Err(error)=&result{tracing::error!(target:"sop_physics::standing",?error,stage=refusal.stage,work,tile=?refusal.tile,ordinal=?refusal.ordinal,body_count=refusal.bodies,max_sweep=refusal.max_sweep,"standing complete preflight refused");}
         result
     }
+}
+
+#[test]
+fn transit_solves_share_one_tree_frame_and_a_late_frame_settles() {
+    let mut fall = Fall::Snapped;
+    let flat = std::f64::consts::FRAC_PI_2 - 0.06;
+    assert_eq!(fall.advance(Some(0.)), Some(0.));
+    for _ in 0..16 {
+        assert_eq!(fall.advance(Some(0.55)), Some(flat * 0.25));
+    }
+    assert!(fall.active());
+    assert_eq!(fall.advance(Some(4.)), Some(flat));
+    assert!(!fall.active());
+    assert_eq!(fall.advance(Some(5.)), None);
+    let mut ticks = Fall::Snapped;
+    assert!(ticks.advance(None).unwrap() > 0.);
+    assert_eq!(ticks.seconds(None), Some(DT));
 }
