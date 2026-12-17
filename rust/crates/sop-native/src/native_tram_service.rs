@@ -31,7 +31,7 @@ pub(crate) const PARKING_REACH: f64 = 8.;
 /// Fixed native runtime envelope for the authenticated 442-actor/2,552-halt bank.
 /// Additional candidate storage is charged while it coexists with the live owner.
 pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
-const ALONG: [f64; 7] = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
+pub(crate) const ALONG: [f64; 7] = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
 /// Rapier uses each section's height. Source main.ts tests all 21 circles
 /// against levels[1].gz, including the front and rear on grades. Retain the
 /// union so either consumer can require this same parked owner before solve.

@@ -30,6 +30,7 @@ mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
 mod native_statistics;
+mod native_pistol;
 mod native_web_services;
 mod native_visibility;
 mod native_loading;
@@ -459,6 +460,9 @@ struct Options {
     /// Source ?touch. Show touch controls from launch, also usable with the mouse.
     #[arg(long)]
     touch: bool,
+    /// Enable the Source developer pistol for this session.
+    #[arg(long, hide=true, requires_all=["police","fire_brigade"])]
+    developer_pistol: bool,
     /// Source ?guide=off hides the steering forecast without changing input.
     #[arg(long, default_value = "on", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
     guide: bool,
@@ -1165,6 +1169,7 @@ struct App {
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     /// Pause-menu Settings (shared sop_app view-model), nested under the menu.
+    pistol: native_pistol::Trigger,
     statistics: native_statistics::Statistics,
     settings_panel: sop_app::settings::Panel,
     start: native_start_screen::Flow,
@@ -2196,7 +2201,7 @@ impl App {
         self.exit_after_frame=None;
         self.scripted_pad_clock.complete();
         self.transit_card=None;
-        self.keys.clear();
+        self.pistol.clear();self.keys.clear();
         self.keyboard_keys.clear();
         self.pad.suspend();self.street_touch.cancel();
         self.input = Controls::default();
@@ -3422,7 +3427,7 @@ impl App {
             _ => None,
         };
         if let Some(transition) = transition {
-            self.keys.clear();
+            self.pistol.clear();self.keys.clear();
             self.keyboard_keys.clear();
             self.pad.suspend();self.street_touch.cancel();
             self.exit_after_frame=None;
@@ -4792,6 +4797,10 @@ impl App {
             Some(&gpu.renderer), self.cycle_contacts.as_ref(),
             (self.options.cycles || self.options.stream && !self.options.foundation) || self.options.traffic && self.near_traffic_source.is_some(),
         );
+        let pistol_blocked=self.pistol.armed&&(self.police.active()||self.recovery.state.wasted_t>0.||self.recovery.state.frozen>0.
+            ||self.player_air.active()||self.tram_service.active()||self.boats.active()||self.funicular.active()
+            ||self.ferries.active()||self.taxi.riding()||self.bus_service.active()||self.metro_trip.active()
+            ||self.missions.as_ref().is_some_and(|m|m.dialog_active()));
         let mut base_bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut random = || self.random.draw();
         let mut body_ready = |class| {
@@ -5376,6 +5385,16 @@ impl App {
         self.ferries.update(bodies.game_mut(),&world,self.progress.clock.t,self.progress.season_day,dt)?;
         if first_ferry_seat&&let Some(floor)=self.ferries.standing{anyhow::ensure!(self.eye_camera.reset_height(floor.height+bodies.game().walker.z+1.75),"actual ferry eye attachment");self.native_follow.reset().map_err(|e|anyhow::anyhow!("actual ferry camera attachment: {e:?}"))?;}
         if self.boats.update(bodies.game_mut(),&world,dt,self.input)?{let game=bodies.game();let w=&game.walker;anyhow::ensure!(self.eye_camera.reset_height(game.active_ground(&world).height(w.x,w.y)+w.z+w.perch+1.75),"actual boat eye attachment");self.native_follow.reset().map_err(|e|anyhow::anyhow!("actual boat camera: {e:?}"))?;}
+        if self.pistol.armed && initialized && receipt.updated {
+            let game=bodies.game();
+            let allowed=!pistol_blocked&&!game.boarding.active()&&game.walker.down<=0.&&bodies.police.is_some();
+            if self.pistol.step(dt,self.keys.contains(&KeyCode::KeyF)||self.street_touch.shoot(),game.driving,allowed) {
+                native_pistol::shoot(&mut self.pistol,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),self.scene_epoch,
+                    &police_environment,self.tram_service.owner.as_ref(),self.player_air.owner.as_deref_mut(),
+                    self.fire.fires.as_deref_mut().context("developer shot fire owner")?,self.city_crowd.as_mut().context("developer shot crowd owner")?,
+                    self.visibility_loss,&mut random,||{if let Some(sound)=&mut self.sound{sound.shot(0.,0.,0.,None);}},&mut self.statistics)?;
+            }
+        }
         if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
         self.taxi.seat(traffic,bodies.game_mut(),&world);
         if let Some(bus)=&self.bus_service.owner{crate::native_bus_passenger::follow_seat(bus,traffic,bodies.game_mut(),&world)?;}
@@ -6241,7 +6260,7 @@ impl App {
         self.exit_after_frame=None;
         self.game.paused = self.exit_previous_pause;
         if let Some(stream) = &mut self.streaming { stream.start_navigation(&self.runtime, &self.proxy); }
-        self.keys.clear();
+        self.pistol.clear();self.keys.clear();
         self.keyboard_keys.clear();
         self.pad.suspend();self.street_touch.cancel();
         self.input = Controls::default();
@@ -8949,7 +8968,7 @@ impl App {
         // Escape remains Metro Back, while P opens the normal pause/menu.
         if self.metro_trip.active() && !self.pause_menu.is_open() && !matches!(key,KeyCode::F5|KeyCode::KeyP) {
             if state==ElementState::Pressed && let Err(e)=self.metro_key(key,repeat){tracing::warn!(%e,"Metro input refused");}
-            self.keys.clear();self.input=Default::default();if let Some(w)=&self.window{w.request_redraw();}return;
+            self.pistol.clear();self.keys.clear();self.input=Default::default();if let Some(w)=&self.window{w.request_redraw();}return;
         }
         if self.missions.as_ref().is_some_and(|m| m.dialog_active()) && !self.pause_menu.is_open() {
             if state == ElementState::Pressed && !repeat {
@@ -9054,6 +9073,13 @@ impl App {
         }
         if state == ElementState::Pressed && !repeat {
             let key=action_key;
+            if self.options.developer_pistol && key==KeyCode::F9 && !self.game.paused {
+                self.toggle_developer_pistol();
+                return;
+            }
+            if self.pistol.armed && key==KeyCode::KeyF && !self.game.paused {
+                self.pistol.pulled = !self.game.driving;
+            }
             if key==KeyCode::KeyE {
                 if let Err(error)=self.interact_native(){tracing::warn!(%error,"interaction refused");}
                 return;
@@ -13097,7 +13123,9 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) {
             return;
         }
-        if self.street_touch_window(&event,event_loop) || self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
+        if self.street_touch_window(&event,event_loop){return;}
+        if self.pistol.armed { self.pistol_pointer(&event); }
+        if self.desktop_event(&event) || self.pointer_window(&event,event_loop){return;}
         if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
@@ -14574,6 +14602,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             },
         },
     );
+    let armed=options.developer_pistol&&audio_preferences.developer_pistol();
     audio_preferences.launch_graphics(options.graphics,options.water);
     let image_quality=sop_render::texture_resolution::ImageQuality::from_half(audio_preferences.graphics().textures_at_start());
     let population_quality=native_population_quality::State::new(audio_preferences.graphics(),options.crowd_factor,options.crowd_room)?;
@@ -14690,6 +14719,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         source_links:Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,
+        pistol: native_pistol::Trigger::new(armed),
         statistics: Default::default(),
         settings_panel: Default::default(),
         start: Default::default(),

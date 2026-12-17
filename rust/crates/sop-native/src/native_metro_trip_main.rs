@@ -194,7 +194,7 @@ impl App {
             &ready,
         )?;
         self.statistics.did(crate::native_statistics::Event::MetroEntrance);
-        self.keys.clear();
+        self.pistol.clear();self.keys.clear();
         self.keyboard_keys.clear();
         self.pad.suspend();self.street_touch.cancel();
         self.input = Default::default();

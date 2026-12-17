@@ -497,6 +497,12 @@ impl App {
         } else {
             [game.walker.x, game.walker.y]
         };
+        // Cover the full 55m query, including the offset from a vehicle
+        // window and player travel before the city publishes its live poses.
+        if self.pistol.armed && self.pistol.wants(self.keys.contains(&winit::keyboard::KeyCode::KeyF)||self.street_touch.shoot(),game.driving)
+            && !stream.service_scope([[point[0]-65.,point[1]-65.],[point[0]+65.,point[1]+65.]],128,&mut self.police.sight_target)? {
+            return Ok(false);
+        }
         self.police.sight_target =
             police.sight_support(traffic, &world, &stream.coverage, point, crowd)?;
         #[cfg(feature = "rapier-physics")]
@@ -1031,6 +1037,10 @@ impl App {
         let mut status=serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"tracks":self.police.tracks.as_ref().map(|t|t.status()),"tracks_loading":self.police.tracks_pending.is_some(),"tracks_error":self.police.tracks_error,"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"role_lod":self.police.view.as_ref().map(|v|v.role_status()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))});
         status["full_source_credits"]=self.gpu.as_ref().map(|g|serde_json::json!({"cars_officers":g.police_credit.as_ref().map(|c|c.bytes()),"air":g.police_air_credit.as_ref().map(|c|c.bytes()),"air_candidate":g.police_air_failed_credit.as_ref().map(|c|c.bytes())})).into();
         status["full_source_officers"]=self.gpu.as_ref().and_then(|g|g.renderer.source_police_people_status()).map(|s|serde_json::to_value(s).expect("typed Police picture status")).into();
+        status["developer_pistol"]=serde_json::json!({"enabled":self.options.developer_pistol,"armed":self.pistol.armed});
+        if let Some(missing)=status["runtime"]["missing"].as_array_mut(){
+            missing.retain(|v|v!="developer_pistol_compatibility");
+        }
         status["take_support"]=self.police.take_support.into();
         status["pending_take"]=self.police.pending_take.as_ref().map(|p|serde_json::json!({"epoch":p.choice.epoch,"id":p.choice.id,"car":p.choice.car,"walker":p.choice.walker})).into();
         status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights),"source_taken":self.player_vehicle.source_police_taken()})).into();

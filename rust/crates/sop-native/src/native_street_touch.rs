@@ -413,6 +413,7 @@ impl State {
     }
     fn retain_holds(&mut self, buttons: Buttons) {
         for slot in &mut self.fingers {
+            if !buttons.shoot && matches!(slot,Some(Finger{target:Target::Button(Action::Shoot),..})){ *slot=None; }
             if let Some(Finger{target:Target::Button(a),..})=slot
                 && Self::click(*a) && buttons.taxi!=Some(*a) && !buttons.transport.contains(&Some(*a)) {
                 *slot=None;
@@ -426,6 +427,9 @@ impl State {
                 *slot = None;
             }
         }
+    }
+    pub(super) fn shoot(&self) -> bool {
+        self.down(Action::Shoot)
     }
     pub(super) fn water(&self) -> bool {
         self.down(Action::Water)
@@ -466,7 +470,7 @@ impl State {
             buttons,
             horn: self.horn(),
             fast: self.down(Action::Fast) || self.waiting(),
-            water: self.water(),
+            water: self.water() || self.shoot(),
             cs,
         };
         if r.street_touch(p) {
@@ -493,6 +497,7 @@ pub(super) struct Transport {
     takeover: Option<Action>,
     doors: bool,
     beacon: bool,
+    shoot: bool,
     water: bool,
     fast: bool,
     coming: bool,
@@ -513,6 +518,7 @@ impl Transport {
         self
     }
     pub(super) fn attach(self, b: &mut Buttons, board: bool, foot: bool) {
+        b.shoot = self.shoot && foot;
         b.limit_kmh = self.limit_kmh;
         if !matches!(b.action, Some(Action::TakeParcel | Action::Deliver)) {
             b.action = self.primary.or(b.action);
@@ -563,6 +569,7 @@ impl App {
             return Transport::default();
         };
         let mut t = Transport {
+            shoot:self.pistol.armed,
             fare: self.fare_button(s.seat),
             fast: s.layout.passenger,
             limit_kmh: match s.seat {
@@ -813,6 +820,7 @@ impl App {
                     let _ = self.police_key(key) || self.medical_key(key) || self.fire_key(key);
                 }
             }
+            Action::Shoot => {self.pistol.pulled=true;}
             Action::Water | Action::Horn | Action::Fast | Action::HoldWait => {}
             Action::Fine | Action::Ticket => {
                 if let Some(s) = self.touch_surface()

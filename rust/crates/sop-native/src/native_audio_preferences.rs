@@ -344,6 +344,18 @@ where
         self.prefs.help_folded
     }
     pub fn touch_stick(&self) -> bool { self.touch_stick }
+    // Only the explicit developer launch can read this switch. Ordinary
+    // sessions, including restores, never arm the player from a save.
+    pub(super) fn developer_pistol(&self)->bool {
+        self.store.get_item("pistol").ok().flatten().as_deref()!=Some("off")
+    }
+    pub(super) fn set_developer_pistol(&mut self,on:bool)->Persistence {
+        let outcome=match self.store.set_item("pistol",if on{"on"}else{"off"}){
+            Ok(())=>PersistenceOutcome::Stored,
+            Err(_)=>PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
+    }
     pub fn statistics_enabled(&self)->bool {
         self.store.get_item("telemetry").ok().flatten().as_deref()==Some("on")
     }

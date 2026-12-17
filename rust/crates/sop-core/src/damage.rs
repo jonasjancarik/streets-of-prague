@@ -80,6 +80,21 @@ impl DentState {
     pub fn version(&self) -> u64 {
         self.version
     }
+    pub(crate) fn break_lamps(&mut self, along:f64, left:f64, l:f64, w:f64, reach:f64) {
+        for (bit, a, side) in [
+            (1, l, w - 0.3),
+            (2, l, 0.3 - w),
+            (4, -l, w - 0.3),
+            (8, -l, 0.3 - w),
+        ] {
+            if self.ram && a > 0. {
+                continue;
+            }
+            if distance(along - a, left - side) < reach {
+                self.broken |= bit;
+            }
+        }
+    }
     pub fn broken(&self) -> u8 {
         self.broken
     }
@@ -262,19 +277,7 @@ impl DentState {
         )?;
         if force >= 4.5 && next.broken != 15 {
             let reach = 1.7_f64.min(0.5 + 0.1 * (force - 4.5)) * 1_f64.max(w / 0.95);
-            for (bit, a, side) in [
-                (1, l, w - 0.3),
-                (2, l, 0.3 - w),
-                (4, -l, w - 0.3),
-                (8, -l, 0.3 - w),
-            ] {
-                if self.ram && a > 0. {
-                    continue;
-                }
-                if distance(along - a, left - side) < reach {
-                    next.broken |= bit;
-                }
-            }
+            next.break_lamps(along,left,l,w,reach);
         }
         *self = next;
         Ok(())

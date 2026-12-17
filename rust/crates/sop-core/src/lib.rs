@@ -97,6 +97,7 @@ pub mod crowd;
 pub mod person_contact;
 pub mod satnav;
 
+pub mod pistol;
 pub mod police;
 pub mod arrest;
 

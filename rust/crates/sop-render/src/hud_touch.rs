@@ -63,6 +63,7 @@ pub enum Action {
     Requested,
     Beacon,
     Water,
+    Shoot,
     BailOut,
 }
 impl Action {
@@ -96,6 +97,7 @@ impl Action {
             Self::Requested => ("STOP REQUESTED", "ZASTAVENÍ OBJEDNÁNO"),
             Self::BailOut => ("JUMP OUT", "VYSKOČIT"),
             Self::Beacon => ("BLUE LIGHTS", "MAJÁKY"),
+            Self::Shoot => ("SHOOT", "ST\u{158}ELBA"),
             Self::Water => ("WATER CANNON", "VODNÍ DĚLO"),
         };
         if cs { cz } else { en }
@@ -104,6 +106,7 @@ impl Action {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Buttons {
     pub action: Option<Action>,
+    pub shoot: bool,
     pub jump: bool,
     pub taxi: Option<Action>,
     pub horn: Option<Action>,
@@ -136,6 +139,7 @@ impl Layout {
         // still reserves its slot, so a moving offer cannot shift Jump.
         let road = b.horn == Some(Action::Horn);
         let slot_count = 1 + usize::from(road)
+            + usize::from(b.shoot)
             + usize::from(b.jump)
             + usize::from(b.taxi.is_some())
             + b.transport.iter().flatten().count();
@@ -163,6 +167,7 @@ impl Layout {
             row(b.transport[1].filter(|a| *a == Action::Water), 166., false),
             row(b.action, if self.passenger { 176. } else { 150. }, true),
             row(b.jump.then_some(Action::Jump), 96., false),
+            row(b.shoot.then_some(Action::Shoot), 118., false),
             row(b.taxi, 144., false),
             b.horn.map(|a| {
                 (
@@ -429,7 +434,7 @@ impl State {
                 rect,
                 button == Action::CancelRoad || horn && p.horn
                     || matches!(button, Action::HoldWait | Action::Fast) && p.fast
-                    || button == Action::Water && p.water,
+                    || matches!(button,Action::Water|Action::Shoot) && p.water,
                 p.buttons.action == Some(button),
                 button.text(p.cs),
             );

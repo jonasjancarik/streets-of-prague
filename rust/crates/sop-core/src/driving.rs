@@ -318,6 +318,16 @@ impl Car {
         car.dents = state;
         Ok(())
     }
+    /// Source pistol.ts strike. Lamp damage does not deform the body.
+    pub fn shot_at(&mut self, [x,y]: [f64;2]) {
+        self.damage += crate::pistol::DAMAGE;
+        let size=self.dimensions();
+        let (sn,cs)=self.h.sin_cos();
+        let (dx,dy)=(x-self.x,y-self.y);
+        if let Chassis::FourWheel(c)=&mut self.chassis {
+            c.dents.break_lamps(dx*cs+dy*sn,dy*cs-dx*sn,size.length/2.,size.width/2.,0.45+0.15);
+        }
+    }
     pub fn knock_dent(
         &mut self,
         x: f64,

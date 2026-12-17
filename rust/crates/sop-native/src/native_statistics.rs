@@ -120,6 +120,8 @@ activities! {
     BeaconLights => "beacon: lights",
     BeaconSiren => "beacon: siren",
     BeaconOff => "beacon: off",
+    DeveloperPistol => "dev: toggled the pistol",
+    Fired => "fired a gun",
     PoliceHit => "shot by the police",
     Dodge => "rode without a ticket",
     Fast => "sped up a ride or a wait",

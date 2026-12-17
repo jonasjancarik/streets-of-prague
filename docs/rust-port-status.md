@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R931 Integrate the optional Source developer pistol with live city owners (17 Dec 2026)
+
+Explicit --developer-pistol with police and fire enables F9, F on foot, primary mouse camera-plane aim and the foot-only touch button. Only developer launches read the profile switch. Source assist and ray order cover the authenticated loose array, agents, responders, current tram circles, walls, roofs and actual aircraft. People cannot be hit. The production city step drives tracers, sound, scare, crime, opt-in counts, damage, protected lamps, blame and fire checks before crowd advancement. The native hidden flag and F9 replace the browser developer checkbox. Strict native and wasm passed, including type checks for affected test targets and one CPU tie/lamp invariant. Recheck actual mouse capture, support holds, moving targets, activation and save/load during stabilization.
+
 ## R930 Keep police queries on surveyed streets and publish shot effects once (17 Dec 2026)
 
 Police sight, pursuit, patrol and birth probes treat permanent survey gaps as blocked while retaining waits for indexed support. Removed the early car tracer so the accepted shot callback owns publication. Manual emergency beacon choices and confirmed police hits now feed opt-in counters. Strict native and wasm checks and native/world test compilation passed. Three CPU tests passed for mission constructor draws, surveyed strips and mass-dependent landing sounds. Recheck pursuit near survey edges and retained shots during stabilization.

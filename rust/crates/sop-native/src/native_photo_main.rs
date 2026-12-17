@@ -234,7 +234,7 @@ impl App {
                 self.photo
                     .enter(self.scene_epoch, c, self.progress.clock.t, self.game.paused)?;
                 self.game.paused = true;
-                self.keys.clear();
+                self.pistol.clear();self.keys.clear();
                 self.keyboard_keys.clear();
                 self.pad.suspend();self.street_touch.cancel();
                 self.input = Default::default();
@@ -251,7 +251,7 @@ impl App {
                 self.game.paused = restore.paused;
                 self.game.camera.fresh = true;
                 self.photo_drag = None;
-                self.keys.clear();
+                self.pistol.clear();self.keys.clear();
                 self.keyboard_keys.clear();
                 self.pad.suspend();self.street_touch.cancel();
                 self.input = Default::default();
