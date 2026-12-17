@@ -225,6 +225,7 @@ impl App {
     /// Source: the View is kept for next time as the settings' Camera view is,
     /// and the sound toggle applies with the press, for either game.
     fn start_pressed(&mut self, choice: start::Choice) -> Result<()> {
+        self.statistics.milestone(crate::native_statistics::Milestone::Click);
         self.stop_poster_preparation();
         let view = choice
             .view

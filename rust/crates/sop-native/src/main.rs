@@ -3633,6 +3633,7 @@ impl App {
     fn select_player_view(&mut self, view: View) {
         self.photo.release_link();
         self.native_follow.select_view(&mut self.game, view);
+        self.statistics.camera(self.game.view,false);
         self.settings_receipt = Some(self.audio_preferences.set_view(
             sop_app::persistence::preferences::SourceView::from_native(view)));
     }
@@ -5218,7 +5219,9 @@ impl App {
             let (prefix,water_held)=self.fire.cannon_credit.unwrap_or_else(||(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,centre,radius,conditions},self.keys.contains(&KeyCode::KeyF)||self.street_touch.water()));
             anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt&&prefix.stamp==stamp,"actual Cannon fixed prefix");
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
+            let before_knocked=self.fire.knocked;
             let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,self.parking.live.as_deref_mut(),crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.visibility_loss,self.scene_epoch,stamp,dt,water_held,&mut self.fire.knocked,&mut random)?;
+            self.statistics.knocked(self.fire.knocked.saturating_sub(before_knocked));
             if !complete {self.fire.cannon_credit=Some((prefix,water_held));self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Cannon});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_cannon_source_support"));return Ok(());}
             if cannon_resume{self.fire.cannon_credit=None;self.city_continuation=None;}
         }
@@ -6612,6 +6615,7 @@ impl App {
             }))
         });
         let Some(fault) = fault else { return false };
+        self.statistics.fault(native_statistics::Fault::Device);
         self.profiler.marker("device_lost", fault.clone());
         self.last_device_fault = Some(fault);
         let retired=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
@@ -12312,6 +12316,8 @@ impl App {
         // ownership evidence as command failures. This is read-only: do not
         // refresh, retry, advance or clean up before preserving it.
         tracing::error!(%message, physics = %self.physics_status());
+        self.statistics.milestone(native_statistics::Milestone::Failed);
+        self.statistics.fault(if self.started.is_none(){native_statistics::Fault::Startup}else{native_statistics::Fault::Runtime});
         self.failure = Some(message);
         event_loop.exit();
     }
@@ -13132,6 +13138,7 @@ impl ApplicationHandler<Event> for App {
                 self.counter_frames = 0;
                 if self.started.is_none() {
                     self.started = Some(Instant::now());
+                    self.statistics.milestone(native_statistics::Milestone::Menu);
                     self.ready_ms = Some(self.launched.elapsed().as_secs_f64() * 1000.);
                     self.finish_loading_page();
                 }
@@ -13353,8 +13360,9 @@ impl ApplicationHandler<Event> for App {
                     else if self.manual_quality_pending(){native_auto_metrics::Blocked::ManualQuality}
                     else if self.started.is_none()||self.menu_loading||self.startup_pending(){native_auto_metrics::Blocked::Loading}
                     else{native_auto_metrics::Blocked::Ready};
-                if timing_block==native_auto_metrics::Blocked::Ready && self.input_focused{self.sample_statistics(dt);}
-                let mut measure=self.statistics.begin_measure(timing_block==native_auto_metrics::Blocked::Ready && self.input_focused,
+                let report_play=timing_block==native_auto_metrics::Blocked::Ready && self.input_focused && !self.start.screen.is_open();
+                if report_play{self.sample_statistics(dt);}
+                let mut measure=self.statistics.begin_measure(report_play,
                     now, dt, self.generation, self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()));
                 let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
                     native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0),
@@ -13940,6 +13948,7 @@ impl ApplicationHandler<Event> for App {
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);
+                        if report_play {self.statistics.milestone(native_statistics::Milestone::Playable);}
                         if let Some(m)=measure.take(){m.finish(&mut self.statistics,self.scene_epoch,self.streaming.as_ref().map_or(0,|s|s.joined()));}
                         if let Err(error) = gpu.surface.presented() {
                             self.fail(event_loop, format!("surface successor: {error:#}"));
@@ -14103,6 +14112,7 @@ impl ApplicationHandler<Event> for App {
     }
     fn exiting(&mut self,_:&ActiveEventLoop){
         self.statistics.collect(&mut self.progress.wallet);
+        self.statistics.milestone(native_statistics::Milestone::Left);
         self.statistics.finish(&self.runtime);
         // A rejected final write returns to the same live city.
         self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
@@ -14985,6 +14995,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.first_person_settings.set_language(language);
     app.settings_panel.set_language(language);
     if let Some(on)=app.statistics.configure(app.options.go,app.audio_preferences.statistics_enabled()){
+        app.statistics.launched(app.launched);
         app.statistics.observe(&mut app.progress.wallet);
         app.settings_panel.expose_statistics(on);
     }

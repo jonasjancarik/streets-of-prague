@@ -3,6 +3,9 @@
 //! free-text field, user name, device identifier or local file name.
 #[path="native_hitches.rs"]
 mod hitches;
+#[path="native_service_events.rs"]
+mod service_events;
+pub(crate) use service_events::{Fault, Milestone};
 use crate::{App, native_build_identity};
 use serde_json::{Value, json};
 use std::{hash::BuildHasher, time::Duration};
@@ -152,6 +155,7 @@ impl Default for Totals {
             graphics: "",
             tier: "",
             changes: 0,
+            knocked: 0,
             tile_failures: 0,
             capped: 0,
             hitches: Default::default(),
@@ -176,6 +180,7 @@ struct Totals {
     graphics: &'static str,
     tier: &'static str,
     changes: u64,
+    knocked: u64,
     tile_failures: u64,
     capped: u64,
     hitches: hitches::Hitches,
@@ -298,6 +303,7 @@ impl Totals {
                 views.push(fields);
             }
         }
+        play["knocked"] = self.knocked.into();
         play["tickets"] = self.tickets.into();
         play["saves"] = self.activity[Event::Saved as usize].times.into();
         let mut packets = vec![("frames", frames), ("play", play)];
@@ -330,6 +336,7 @@ impl Totals {
 
 struct Session {
     nonce: u64,
+    life: service_events::Lifecycle,
     id: String,
     totals: Totals,
     worker: Option<JoinHandle<()>>,
@@ -369,6 +376,7 @@ impl Statistics {
             let nonce = std::collections::hash_map::RandomState::new().hash_one(0u64);
             self.session = Some(Box::new(Session {
                 nonce,
+                life: Default::default(),
                 id: format!("{nonce:016x}"),
                 totals: Totals::default(),
                 worker: None,
@@ -467,6 +475,11 @@ impl Statistics {
         if let Some(start) = s.start.take() {
             packets.insert(0, ("start", start));
         }
+        if !s.life.packets.is_empty(){
+            let mut first=std::mem::take(&mut s.life.packets);
+            first.append(&mut packets);
+            packets=first;
+        }
         if packets.is_empty() {
             return;
         }
@@ -559,11 +572,25 @@ impl App {
                 .gpu
                 .as_ref()
                 .map_or((0, 0), |g| (g.config.width, g.config.height));
+            let saved = self.saves.source_data();
+            let mut sources = self.start.screen.condition_sources(self.options.launch.sources(self.progress.clock.linked_time));
+            if let Some(data) = saved {
+                sources[0]="save";
+                sources[2]="save";
+                if data.field_value(&["season"]).ok().flatten().is_some_and(|v|v.is_number()) { sources[1]="save"; }
+            }
+            let month=1+[31.,59.,90.,120.,151.,181.,212.,243.,273.,304.,334.]
+                .partition_point(|last|*last < self.progress.season_day.floor());
             session.start = Some(
                 json!({"renderer":"wgpu","graphics":totals.graphics,"tier":tier,
                 "lang":if self.audio_preferences.startup_language()==sop_app::persistence::preferences::Lang::Cs{"cs"}else{"en"},
                 "input":if self.street_touch.enabled(){"touch"}else{"keyboard"},
-                "os":std::env::consts::OS,"width":width,"height":height}),
+                "os":match std::env::consts::OS{"windows"=>"Windows","linux"=>"Linux","macos"=>"macOS",_=>"Other"},
+                "width":width,"height":height,"dpr":self.window.as_ref().map_or(1.,|w|w.scale_factor()),
+                "game":if saved.is_some(){"continued"}else{"new"},
+                "weather":self.progress.weather.kind(),"month":month,"hour":self.progress.clock.hour(),
+                "weatherSource":sources[0],"monthSource":sources[1],"hourSource":sources[2],
+                "loadMs":self.ready_ms.map(f64::round)}),
             );
         } else if tier != totals.tier {
             totals.changes += 1;
@@ -615,6 +642,7 @@ impl App {
         let start = session.start.is_some();
         totals.sample(dt, self.game.paused, view, mode, point);
         if start {
+            self.statistics.camera(self.game.view,true);
             self.statistics.flush(&self.runtime);
         }
     }

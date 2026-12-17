@@ -188,6 +188,10 @@ impl Launch {
     fn weather(&self) -> Option<Kind> {
         self.weather.as_deref().and_then(Kind::parse)
     }
+    pub(super) fn sources(&self, linked_time: bool) -> [&'static str; 3] {
+        [self.weather().is_some(), self.date().is_some(), linked_time]
+            .map(|linked| if linked { "link" } else { "default" })
+    }
     pub(super) fn screen(&self, screen: &mut sop_app::start::Screen) {
         screen.launch_choices(self.date(), self.weather());
     }

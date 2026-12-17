@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R949 Connect opt-in launch, recovery and rider activity reports (17 Dec 2026)
+
+Track begun, native ready, first Start click, first playable presentation and terminal startup outcomes once per opted-in launch. Start includes measured readiness, display, time, weather, month and selection origins. Record initial and changed camera view and actual cannon knock totals. Native device loss and fatal errors use deduplicated fixed categories only. No raw device, exception, profile or save text. Counters stay off without prior consent. Native stage boundaries differ from browser resource timing. Strict native, Wasm and native/app test compilation passed. Real lifecycle delivery and conditions pending.
+
 ## R948 Attribute slow frames to measured work and report capped windows (17 Dec 2026)
 
 Opt-in statistics now follow Source parts, tie order, 40 percent threshold and one-second decision delay. Native measures presented frame work, tile integration and drawing, counts actual render pipeline creations on this thread, and matches GPU acknowledgements by device, epoch and frame. Browser script and waiting attribution stay absent on native, with unresolved intervals counted as unknown. Auto policy reports actual capped window deltas. Strict native and shared Wasm checks and native, render and world test compilation passed with existing test warnings. Runtime timings, causes, consent transitions and service receipt unverified.

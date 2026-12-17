@@ -317,6 +317,7 @@ pub struct Screen {
     weather: Kind,
     report: Option<(f64,Kind)>,
     using_live: bool,
+    condition_choices: [Option<&'static str>; 3],
     view: SourceView,
     sound: bool,
     character: Character,
@@ -359,6 +360,7 @@ impl Default for Screen {
             weather: Kind::Clear,
             report: None,
             using_live: false,
+            condition_choices: [None; 3],
             view: SourceView::Third,
             sound: true,
             character: None,
@@ -494,9 +496,21 @@ impl Screen {
     fn live_today(&self,today:f64)->Option<Kind>{
         self.report.filter(|(day,_)|*day==today && self.day==today).map(|(_,kind)|kind)
     }
+    /// Weather, month and hour choices in Source order. Reselecting the
+    /// same chip is still a player choice. Now preserves a linked clock.
+    pub fn condition_sources(&self, mut sources: [&'static str; 3]) -> [&'static str; 3] {
+        for (i, choice) in self.condition_choices.iter().enumerate() {
+            if let Some(value) = choice {
+                if i == 2 && self.time == Time::Now && sources[i] == "link" { continue; }
+                sources[i] = value;
+            }
+        }
+        sources
+    }
     fn expire_live(&mut self,today:f64) {
         if self.using_live && self.live_today(today).is_none(){
             self.using_live=false;
+            self.condition_choices[0]=Some("default");
             self.weather=Kind::Clear;
             self.touch();
         }
@@ -807,12 +821,14 @@ impl Screen {
                 let at = SEASONS.iter().position(|s| *s == season_of_day(self.day));
                 let next = SEASONS[chip.unwrap_or_else(||cycle(at, step, SEASONS.len()))];
                 // Source: the season's start day, today for today's season.
+                self.condition_choices[1]=Some("player");
                 self.day = season_start_day(next, today);
                 self.use_today = next == season_of_day(today);
                 self.expire_live(today);
             }
             Item::Time => {
                 let at = TIMES.iter().position(|t| *t == self.time);
+                self.condition_choices[2]=Some("player");
                 self.time = TIMES[chip.unwrap_or_else(||cycle(at, step, TIMES.len()))];
             }
             Item::Weather => {
@@ -820,6 +836,7 @@ impl Screen {
                 let at=KINDS.iter().position(|k|*k==self.weather)
                     .map(|i|if self.using_live {1} else {i+usize::from(i>0 && report.is_some())});
                 let next=chip.unwrap_or_else(||cycle(at,step,KINDS.len()+usize::from(report.is_some())));
+                self.condition_choices[0]=Some("player");
                 self.using_live=next==1 && report.is_some();
                 self.weather=if self.using_live { report.expect("available live choice") }
                     else { KINDS[next-usize::from(next>1 && report.is_some())] };
@@ -863,6 +880,7 @@ impl Screen {
         }
     }
     fn press(&mut self, today: f64) -> Choice {
+        self.expire_live(today);
         self.phase = Phase::Starting;
         self.notice = Notice::None;
         self.touch();
