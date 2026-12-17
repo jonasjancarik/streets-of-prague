@@ -1,0 +1,104 @@
+//! Source CSS type faces. Metrics and coverage are baked together by
+//! scripts/rust-hud-fonts.mjs. No per-frame rasterization or font discovery.
+use super::{Vertex, solid};
+use wgpu::util::DeviceExt;
+
+const TABLE: usize = 352 * 4 * 16;
+pub(crate) const BYTES: usize = 2048 * 1024;
+static ATLAS: &[u8; TABLE + BYTES] = include_bytes!("../../../assets/fonts/hud-v1.bin");
+
+pub(crate) fn layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding, ty, visibility: wgpu::ShaderStages::FRAGMENT, count: None,
+    };
+    d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("HUD font atlas"),
+        entries: &[
+            entry(0, wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+            }),
+            entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+        ],
+    })
+}
+
+pub(crate) fn upload(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::BindGroup {
+    let view = d.create_texture_with_data(q, &wgpu::TextureDescriptor {
+        label: Some("Bebas Neue / Inter / IBM Plex Mono"),
+        size: wgpu::Extent3d { width: 2048, height: 1024, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    }, wgpu::util::TextureDataOrder::LayerMajor, &ATLAS[TABLE..]).create_view(&Default::default());
+    let sampler = d.create_sampler(&wgpu::SamplerDescriptor {
+        min_filter: wgpu::FilterMode::Linear, mag_filter: wgpu::FilterMode::Linear, ..Default::default()
+    });
+    d.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("HUD type"), layout: &layout(d),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ],
+    })
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Font(usize, f32, f32);
+impl Font {
+    pub fn display(size: f32) -> Self { Self(0, size, size * 0.04) }
+    pub fn body(size: f32, bold: bool) -> Self { Self(if bold { 2 } else { 1 }, size, 0.) }
+    pub fn mono(size: f32) -> Self { Self(3, size, 0.) }
+
+    fn metrics(self, ch: char) -> [f32; 8] {
+        let c = match ch { '’' | '‘' => '\'', '“' | '”' => '"', '–' | '—' | '−' => '-', _ => ch };
+        let code = if (' '..='ſ').contains(&c) { c as usize } else { '?' as usize };
+        let start = (self.0 * 352 + code - 32) * 16;
+        std::array::from_fn(|i| {
+            let at = start + i * 2;
+            i16::from_le_bytes([ATLAS[at], ATLAS[at + 1]]) as f32
+        })
+    }
+
+    pub fn advance(self, ch: char) -> f32 {
+        let [_,_,_,_,_,_,advance,size] = self.metrics(ch);
+        advance * self.1 / (64. * size) + self.2
+    }
+
+    pub fn draw(self, out: &mut Vec<Vertex>, extent: (u32,u32), ch: char, origin: [f32;2], color: [f32;3]) {
+        let [x,y,w,h,l,a,_,size] = self.metrics(ch);
+        let s = self.1 / size;
+        let start = out.len();
+        solid(out, extent, [origin[0]-l*s, origin[1]-a*s, w*s, h*s], color);
+        for (v,(u,t)) in out[start..].iter_mut().zip([(0.,0.),(0.,1.),(1.,0.),(1.,0.),(0.,1.),(1.,1.)]) {
+            v.normal = [-1.-(x+u*w)/2048., 1., (y+t*h)/1024.];
+        }
+    }
+}
+
+// Proportional advances for text rows. Keep tabular controls, aligned
+// transport strips and the photo sliders on their authored grid.
+#[derive(Clone, Copy)]
+pub(super) struct Row {
+    pub font: Font,
+    pub widths: [u8; super::MAX_COLUMNS],
+}
+
+impl Row {
+    pub fn measure(text: &str, heading: bool, display: bool, fixed: bool) -> Self {
+        let font = if heading { Font::display(22.) } else if display { Font::display(18.) }
+            else if fixed { Font::mono(15.) } else { Font::body(13., true) };
+        let mut widths = [0; super::MAX_COLUMNS];
+        let mut x = 0_f32;
+        for (w, c) in widths.iter_mut().zip(text.chars()) {
+            let advance = if fixed { 12. } else { font.advance(c) };
+            *w = ((x + advance).round() - x.round()).max(1.) as u8;
+            x += advance;
+        }
+        Self { font, widths }
+    }
+}
+
+pub(super) fn supported(ch: char) -> bool {
+    matches!(ch,' '..='~'|'\u{a0}'..='ſ'|'’'|'‘'|'“'|'”'|'–'|'—'|'−')
+}

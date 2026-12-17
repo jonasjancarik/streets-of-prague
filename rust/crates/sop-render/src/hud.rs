@@ -1,4 +1,8 @@
-//! Bounded, high-contrast MVP HUD. Full localized product UI is a later milestone.
+//! Bounded foreground text, navigation and interactive panels.
+#[path="hud_type.rs"]
+pub(crate) mod typeface;
+#[path="hud_board.rs"]
+mod board;
 #[path="hud_destinations.rs"]
 mod destinations;
 #[path="hud_notice.rs"]
@@ -67,6 +71,10 @@ pub struct HudLayout {
     pub columns: [u8; MAX_ROWS],
     pub start_card: bool,
     pub offer_dock: Option<OfferDock>,
+    #[serde(skip)]
+    pub board: Option<board::Board>,
+    #[serde(skip)]
+    pub advances: [[u8; MAX_COLUMNS]; MAX_ROWS],
 }
 impl HudLayout {
     fn grid(&self)->[f64;3]{
@@ -76,27 +84,39 @@ impl HudLayout {
         let scale=f64::from(p.scale);
         [f64::from(p.origin[0])+3.*scale,f64::from(p.origin[1])+scale,scale]
     }
+    fn advance(&self, row: usize, n: usize) -> f64 {
+        let scale=self.grid()[2];
+        if self.advances[row][0] == 0 {return n as f64 * 6. * scale;}
+        self.advances[row][..n.min(MAX_COLUMNS)].iter().map(|&x|f64::from(x)).sum::<f64>()*scale/2.
+    }
     pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
         if row >= usize::from(self.rows) || self.columns[row] == 0 {return None;}
+        if let Some(b)=self.board {return b.rect(row);}
         let [x,y,s]=self.grid();
         let [x,top]=self.offer_dock.map_or([x,y+row as f64*10.*s],|d|d.origin((self.width,self.height),row).map(f64::from));
-        let rect=[x,top,(x+f64::from(self.columns[row])*6.*s).min(f64::from(self.width)),(top+10.*s).min(f64::from(self.height))];
+        let rect=[x,top,(x+self.advance(row,self.columns[row] as usize)).min(f64::from(self.width)),(top+10.*s).min(f64::from(self.height))];
         (rect[2]>rect[0]&&rect[3]>rect[1]).then_some(rect)
     }
     pub fn span_rect(&self,row:usize,start:usize,end:usize)->Option<[f64;4]>{
         let [left,top,right,bottom]=self.row_rect(row)?;
-        let cell=6.*self.grid()[2];
-        let a=left+start as f64*cell;let b=(left+end as f64*cell).min(right);
+        let a=left+self.advance(row,start);let b=(left+self.advance(row,end)).min(right);
         (end>start&&b>a).then_some([a,top,b,bottom])
     }
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite()||y<top {return None;}
-        let row=if self.offer_dock.is_some(){
+        let row=if self.offer_dock.is_some() || self.board.is_some(){
             (0..usize::from(self.rows)).find(|&r|self.row_rect(r).is_some_and(|[_,a,_,b]|y>=a&&y<b))?
         }else{((y-top)/(10.*s)).floor() as usize};
         let [left,top,right,bottom]=self.row_rect(row)?;
-        (x>=left&&x<right&&y>=top&&y<bottom).then(||(row,((x-left)/(6.*s)).floor() as usize))
+        if x<left || x>=right || y<top || y>=bottom {return None;}
+        if self.advances[row][0]==0 {return Some((row,((x-left)/(6.*s)).floor() as usize));}
+        let mut edge=left;
+        for (i,&w) in self.advances[row].iter().take(self.columns[row] as usize).enumerate() {
+            edge+=f64::from(w)*s/2.;
+            if x<edge{return Some((row,i));}
+        }
+        None
     }
 }
 impl HudStatus {
@@ -136,11 +156,11 @@ fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudR
             if cells > MAX_COLUMNS {
                 return Err(HudRejection::Columns);
             }
-            vertices += glyph(ch)
+            vertices += if typeface::supported(ch) { usize::from(!ch.is_whitespace())*6 } else { glyph(ch)
                 .rows()
                 .iter()
                 .map(|b| b.count_ones() as usize * 6)
-                .sum::<usize>();
+                .sum::<usize>() };
             if vertices > MAX_VERTICES {
                 return Err(HudRejection::VertexBudget);
             }
@@ -164,7 +184,7 @@ pub(crate) fn compact_cards<'a>(
     Some(count)
 }
 /// Fixed-capacity geometry/cache prepared with the existing GPU vertex buffer.
-/// Unknown Unicode remains one blank cell; no font shaping/normalization.
+/// Retain semantic columns for input and measured advances for visible text.
 pub(crate) struct State {
     vertices: Vec<Vertex>,
     lines: [String; MAX_ROWS],
@@ -184,6 +204,8 @@ pub(crate) struct State {
     dock: Option<OfferDock>,
     marks: offer::Marks,
     next_marks: offer::Marks,
+    board: Option<board::Board>,
+    advances: [[u8; MAX_COLUMNS]; MAX_ROWS],
     pub(crate) fare: [String;2],
 }
 impl State {
@@ -207,6 +229,8 @@ impl State {
             dock: None,
             marks: Default::default(),
             next_marks: Default::default(),
+            board: None,
+            advances: [[0; MAX_COLUMNS]; MAX_ROWS],
             fare: Default::default(),
         }
     }
@@ -323,15 +347,19 @@ impl State {
                 height.saturating_sub(20*self.feedback.rows(width) as u32),plan.vertices);
         }
         self.dock=plan.dock;
+        self.board=None;
         if self.start.is_some() {
             let mut rows=["";MAX_ROWS];
             for (dest,line) in rows.iter_mut().zip(lines).skip(1){*dest=line.as_ref();}
             let rows=&rows[..lines.len()];
             let mut text=self::plan(rows,width,height)?;
             text.start_card=true;
-            build(&mut self.vertices,rows,(width,height),&text,true,bars,marks);
+            build((&mut self.vertices, &mut self.advances),rows,(width,height),&text,true,bars,marks);
+        }else if bars==0. && self.dock.is_none() && marks.action.is_none()
+            && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,&mut self.advances[1]) {
+            self.board=Some(board);
         }else{
-            build(&mut self.vertices, lines, (width, height), &plan, transit, bars, marks);
+            build((&mut self.vertices, &mut self.advances), lines, (width, height), &plan, transit, bars, marks);
         }
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len()-self.dock.map_or(0,OfferDock::count));}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
@@ -387,7 +415,7 @@ impl State {
             width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,
             columns:std::array::from_fn(|i|if i<self.count&&(i!=0||self.start.is_none()){self.lines[i].chars().count() as u8}else{0}),
             start_card:self.start.is_some(),
-            offer_dock:self.dock,
+            offer_dock:self.dock, board:self.board, advances:self.advances,
         })
     }
     pub fn retained_bytes(&self) -> usize {
@@ -415,7 +443,7 @@ fn solid(out: &mut Vec<Vertex>, (width,height): (u32,u32), [x,y,w,h]: [f32;4], c
         }
 }
 fn build(
-    out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], (width, height): (u32, u32),
+    (out, advances): (&mut Vec<Vertex>, &mut [[u8;MAX_COLUMNS];MAX_ROWS]), lines: &[impl AsRef<str>], (width, height): (u32, u32),
     plan: &Plan, transit: bool, cinema: f32, marks: offer::Marks,
 ) {
     debug_assert!(plan.vertices <= out.capacity());
@@ -426,7 +454,7 @@ fn build(
     // Keep every cell in place, but leave the road visible through gaps.
     // One background per nonempty line fits the same prepaid vertex bank.
     // Near the cap retain the original one-quad backing for the entire card.
-    let colour = [0.012, 0.018, 0.024];
+    let colour = [0.007, 0.004, 0.00368];
     let mut expected = plan.vertices;
     if cinema>0.{
         let bar=cinema*height as f32;
@@ -491,8 +519,8 @@ fn build(
         quad(ORIGIN, ORIGIN, (plan.columns as f32 * 6. + 4.) * scale,
             (lines.len() as f32 * 10. + 3.) * scale, colour);
     }
-    let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
     for (row, line) in lines.iter().enumerate() {
+        let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
         let [ox,oy]=plan.dock.map_or([16,12+20*row as u32],|d|d.origin((width,height),row));
         let cells=line.as_ref().chars().count();
         let mut choice=marks.departures.choice(lines.len()-1-row,cells);
@@ -514,7 +542,15 @@ fn build(
             quad(ox as f32 + 12.*f32::from(b.start)-3., oy as f32-1., 12.*f32::from(b.count)+4.,20., b.backing());
             expected+=6;
         }
-        for (col, ch) in line.as_ref().chars().enumerate() {
+        let text=line.as_ref();
+        let fixed = choice.fill.is_some() || choice.cursor.is_some() || badge.is_some()
+            || plan.dock.is_some() || action.is_some_and(|a|a.0==row)
+            || street.as_ref().is_some_and(|p|row==p.status && p.speed.is_some())
+            || text.contains("   ") || text.contains('[') || text.contains('|');
+        let measured=typeface::Row::measure(text,row==0 && !fixed,plan.start_card || street.as_ref().is_some_and(|p|p.status==row),fixed);
+        advances[row]=measured.widths;
+        let mut pen=ox as f32;
+        for (col, ch) in text.chars().enumerate() {
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
                 [108. / 255., 196. / 255., 1.]
             } else if plan.dock.is_some_and(|d|d.sender(row)) {
@@ -526,7 +562,8 @@ fn build(
             };
             ink=choice.ink(col,ink);
             if let Some(b)=badge {ink=b.ink(col,ink);}
-            let mut left = ox as f32 + col as f32 * 6. * scale;
+            let mut left = pen;
+            pen+=f32::from(measured.widths[col]);
             let mut top = oy as f32 + 4.;
             if let Some((_, n, x, y)) = action.filter(|a| a.0 == row) {
                 if col < n {
@@ -541,16 +578,18 @@ fn build(
                     left -= (n + 3) as f32 * 12.;
                 }
             }
+            if typeface::supported(ch) {
+                if !ch.is_whitespace() {
+                    let font=if action.is_some_and(|a|a.0==row&&col<a.1) {typeface::Font::display(22.)} else {measured.font};
+                    let offset=if fixed {(12.-font.advance(ch))*0.5} else {0.};
+                    font.draw(out,(width,height),ch,[left+offset,top+11.],ink);
+                }
+                continue;
+            }
             for (y, bits) in glyph(ch).rows().iter().enumerate() {
                 for x in 0..5 {
                     if bits & (1 << (4 - x)) != 0 {
-                        quad(
-                            left + x as f32 * scale,
-                            top + (y as f32 - 2.) * scale,
-                            scale,
-                            scale,
-                            ink,
-                        );
+                        solid(out, (width,height), [left + x as f32 * scale, top + (y as f32 - 2.) * scale, scale, scale], ink);
                     }
                 }
             }
@@ -950,12 +989,12 @@ mod tests {
             .iter()
             .map(|v| v.position[1])
             .fold(f32::NEG_INFINITY, f32::max);
-        assert_eq!(min_y, 1. - 2. * 12. / 640.);
+        assert!(min_y <= 1. && min_y > 1. - 2. * 24. / 640.);
         // Unsupported scalars consume one blank cell, without uppercase expansion.
         assert_eq!(glyph('ß').rows(), [0; 9]);
         state.update(&["🚌ß".into()], 960, 640).unwrap();
         assert_eq!(state.status().columns, 2);
-        assert_eq!(state.vertices().len(), 6);
+        assert_eq!(state.vertices().len(), 12);
     }
 
     #[test]
@@ -979,7 +1018,7 @@ mod tests {
                 HudRejection::Columns,
             ),
             (
-                vec!["Ě".repeat(MAX_COLUMNS); MAX_ROWS],
+                vec!["◎".repeat(MAX_COLUMNS); MAX_ROWS],
                 960,
                 640,
                 HudRejection::VertexBudget,
@@ -1086,7 +1125,8 @@ mod tests {
         let mut state=State::new();let lines=vec!["ČEŠTINA".into(),"".into(),"ENTER".into()];
         state.update(&lines,100,60).unwrap();let layout=state.layout().unwrap();
         assert_eq!(layout.cell_at(16.,12.),Some((0,0)));
-        assert_eq!(layout.cell_at(16.+6.*12.,12.),Some((0,6)));
+        let [l,_,r,_]=layout.span_rect(0,6,7).unwrap();
+        assert_eq!(layout.cell_at((l+r)*0.5,12.),Some((0,6)));
         assert_eq!(layout.cell_at(100.,12.),None);
         assert_eq!(layout.cell_at(16.,32.),None);
         assert_eq!(layout.cell_at(16.,52.),Some((2,0)));

@@ -55,6 +55,7 @@ fn dx12_start_poster_upload_display_and_release() {
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     r.hud = Some(crate::Hud {
         pipeline: r.create_hud_pipeline(format),
+        fonts: crate::hud::typeface::upload(&r.device, &r.queue),
         vertices: r.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: crate::hud::GPU_BYTES,
@@ -193,6 +194,7 @@ fn dx12_start_poster_upload_display_and_release() {
             if menu {
                 let hud = r.hud.as_ref().unwrap();
                 pass.set_pipeline(&hud.pipeline);
+                pass.set_bind_group(0,&hud.fonts,&[]);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
                 pass.draw(0..hud.count, 0..1);
             }

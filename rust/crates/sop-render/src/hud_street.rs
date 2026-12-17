@@ -8,7 +8,7 @@ const INK: [f32; 3] = [0.84, 0.776, 0.672];
 pub(super) struct Panel {
     pub status: usize,
     clock_end: usize,
-    speed: Option<(usize, usize)>,
+    pub(super) speed: Option<(usize, usize)>,
 }
 
 impl Panel {

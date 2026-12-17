@@ -10807,7 +10807,7 @@ impl App {
                     gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 }else{
                     job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|1),Some(badges)){
+                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|1),Some(badges.clock(self.progress.clock.day() as u8,self.progress.clock.hour() as u8,self.progress.clock.minute() as u8))){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 }
@@ -10844,7 +10844,7 @@ impl App {
                     gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 }else{
                     job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
-                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|2),Some(badges)){
+                    self.missions.as_mut().filter(|_|alongside_work),door.map(|_|2),Some(badges.clock(self.progress.clock.day() as u8,self.progress.clock.hour() as u8,self.progress.clock.minute() as u8))){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 }

@@ -78,11 +78,13 @@ pub fn rows_with_badges<'a>(o:&crate::native_buses::State,traffic:&crate::native
                     if d.mine { ">" } else { " " },
                     l.reference,
                 );
+                let eta=rows[3+i].len();
                 departure::append(&mut rows[3 + i], cs, d.here, d.eta);
                 if let (Some(_), Some(seconds)) = (d.scheduled, d.late) {
                     departure::delay(&mut rows[3 + i], cs, seconds);
                 }
                 rows[3 + i].push(' ');
+                badges.timing(i,eta,rows[3+i].len());
                 rows[3 + i].extend(l.destination.chars().take(36));
             }
         }

@@ -1,6 +1,8 @@
 // HUD quads already have normal.y = 1. Use that channel for opacity.
 // A full-screen hurt vignette uses clip coordinates. The district backing
 // uses its own unit quad coordinates packed into the two unused channels.
+@group(0) @binding(0) var glyphs:texture_2d<f32>;
+@group(0) @binding(1) var linear_filter:sampler;
 struct Output {
     @builtin(position) clip:vec4<f32>,
     @location(0) color:vec4<f32>,
@@ -13,7 +15,10 @@ struct Output {
     out.color=vec4(color,normal.y);
     out.local=position.xy;
     out.style=0u;
-    if normal.x>1.5 {
+    if normal.x<0. {
+        out.style=3u;
+        out.local=vec2(-normal.x-1.,normal.z);
+    } else if normal.x>1.5 {
         out.style=2u;
         out.local=vec2(normal.x-2.,normal.z)*2.-1.;
     } else if normal.x>0.5 {
@@ -23,7 +28,9 @@ struct Output {
 }
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32>{
     var alpha=in.color.a;
-    if in.style==1u {
+    if in.style==3u {
+        alpha*=textureSampleLevel(glyphs,linear_filter,in.local,0.).r;
+    } else if in.style==1u {
         alpha*=clamp((length(in.local)*0.70710678-0.45)/0.55,0.,1.);
     } else if in.style==2u {
         alpha*=max(0.,1.-length(in.local));

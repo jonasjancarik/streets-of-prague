@@ -2,6 +2,8 @@
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct DepartureBadges {
     board: [Option<Badge>; 9],
+    pub(super) stops: [[u8;2];6],
+    pub(super) time: Option<[u8;3]>,
     header: Option<(usize, Badge)>,
     rows: usize,
     selected: u32,
@@ -49,6 +51,15 @@ pub(super) struct Badge {
 const BUS: [u8; 3] = [10, 114, 184];
 
 impl DepartureBadges {
+    pub fn timing(&mut self, i:usize, eta:usize, destination:usize) {
+        if let (Some(slot),Ok(a),Ok(b))=(self.stops.get_mut(i),u8::try_from(eta),u8::try_from(destination)){
+            *slot=[a,b];
+        }
+    }
+    pub fn clock(mut self, day:u8, hour:u8, minute:u8)->Self {
+        if day<7 && hour<24 && minute<60 && self.stops[0][1]>0 {self.time=Some([day,hour,minute]);}
+        self
+    }
     pub fn bus(&mut self, i: usize, reference: &str, mine: bool) {
         self.live(i, reference, BUS, mine);
     }

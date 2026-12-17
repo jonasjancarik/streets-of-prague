@@ -112,6 +112,7 @@ impl LoadingHud {
                 self.queue
                     .write_buffer(&self.hud.vertices, 0, bytemuck::cast_slice(v));
                 pass.set_pipeline(&self.hud.pipeline);
+                pass.set_bind_group(0,&self.hud.fonts,&[]);
                 pass.set_vertex_buffer(0, self.hud.vertices.slice(..));
                 pass.draw(0..v.len() as u32, 0..1);
             }

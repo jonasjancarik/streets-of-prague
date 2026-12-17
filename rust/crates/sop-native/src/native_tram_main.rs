@@ -458,8 +458,10 @@ impl State {
                     row.extend(p.chars().take(6));
                     row.push(' ');
                 }
+                let eta=row.len();
                 departure::append(row, cs, r.here, r.eta);
                 row.push(' ');
+                badges.timing(i,eta,row.len());
                 row.extend(line.headsign(halt.station).chars().take(32));
                 if let Some(v) = o.service.actor(r.tram) {
                     departure::delay(row, cs, v.late);

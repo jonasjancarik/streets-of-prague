@@ -371,6 +371,7 @@ impl CameraUniform {
     }
 }
 struct Hud {
+    fonts: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     count: u32,
@@ -381,6 +382,7 @@ impl Hud {
         let first = self.state.foreground_end(self.count);
         if first == self.count { return 0; }
         pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.fonts, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.draw(first..self.count, 0..1);
         1
@@ -1060,6 +1062,7 @@ impl Renderer {
             .unwrap_or_else(hud::State::new);
         state.invalidate();
         self.hud = Some(Hud {
+            fonts: hud::typeface::upload(&self.device, &self.queue),
             pipeline,
             vertices,
             count: 0,
@@ -1085,7 +1088,11 @@ impl Renderer {
                 label: Some("HUD"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
             },self.shadow_quality());
-        self.device.build_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None})
+        self.device.build_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("HUD"),layout:Some(&self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("HUD atlas layout"),
+            bind_group_layouts: &[Some(&hud::typeface::layout(&self.device))],
+            immediate_size: 0,
+        })),vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None})
     }
     pub fn pose(&mut self, index: usize, pose: &Pose) {
         if let Some(actor) = self.actors.get(index) {
@@ -1873,6 +1880,7 @@ impl Renderer {
             }
             if let Some(hud) = &self.hud {
                 pass.set_pipeline(&hud.pipeline);
+                pass.set_bind_group(0,&hud.fonts,&[]);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
                 pass.draw(0..hud.state.foreground_end(hud.count), 0..1);
                 stats.hud_draws += 1;

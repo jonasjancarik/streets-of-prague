@@ -295,12 +295,23 @@ enum Capture {
     Map(native_navigation_map::Drag),
     Touch(u64,Target),
 }
+// Keep only the publication witness here. Glyph advances belong to the
+// renderer and are read back only after revision and extent validation.
+#[derive(Clone,Copy)]
+struct CardWitness {
+    width:u32, height:u32, revision:u64, rows:u8, columns:[u8;32], start_card:bool,
+}
+impl From<sop_render::HudLayout> for CardWitness {
+    fn from(l:sop_render::HudLayout)->Self {
+        Self{width:l.width,height:l.height,revision:l.revision,rows:l.rows,columns:l.columns,start_card:l.start_card}
+    }
+}
 // A modal text panel and the street corner buttons are mutually exclusive.
 #[derive(Default,Clone,Copy)]
 enum Published {
     #[default]
     Empty,
-    Card(sop_render::HudLayout),
+    Card(CardWitness),
     Street(Corners),
 }
 #[derive(Default)]
@@ -314,7 +325,7 @@ pub(super) struct State {
     capture: Capture,
 }
 impl State {
-    fn layout(&self)->Option<sop_render::HudLayout>{
+    fn layout(&self)->Option<CardWitness>{
         if let Published::Card(l)=self.published {Some(l)} else {None}
     }
     fn corners(&self)->Option<Corners>{
@@ -365,7 +376,7 @@ impl State {
         self.job=None;
         self.controls=None;
         if panel!=Panel::None || self.corners().is_none() {
-            self.published=layout.map_or(Published::Empty,Published::Card);
+            self.published=layout.map_or(Published::Empty,|l| Published::Card(l.into()));
         }
     }
 }
@@ -732,6 +743,7 @@ impl App {
         {
             return None;
         }
+        let layout=actual;
         if panel == Panel::StartMap {
             let frame=self.navigation_map.picture().map(|p|p.frame);
             let key=if frame.is_some_and(|f|f.point([x,y]).ok().flatten().is_some()) {
@@ -1365,7 +1377,7 @@ impl App {
                             && a.width == l.width
                             && a.height == l.height
                     })
-        });
+        }).and_then(|_|self.gpu.as_ref()?.renderer.hud_layout());
         let rows:Vec<_>=layout.into_iter().flat_map(|l|(0..usize::from(l.rows)).filter_map(move|row|l.row_rect(row).map(|rect|(row,rect)))).map(|(row,rect)|{
             let target=self.pointer_target((rect[0]+rect[2])/2.,(rect[1]+rect[3])/2.);
             let text=self.gpu.as_ref().and_then(|g|g.renderer.hud_lines()).and_then(|lines|lines.get(row)).map(String::as_str).unwrap_or("");

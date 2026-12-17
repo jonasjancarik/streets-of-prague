@@ -226,14 +226,14 @@ impl Renderer {
         }
     }
     /// Portable foreground's actual retained buffers/textures and CPU HUD/cache
-    /// capacities, before construction. Includes the existing hidden bitmap HUD;
+    /// capacities, before construction. Includes the existing hidden HUD atlas;
     /// browser DOM input hints do not make that allocation disappear.
     pub fn portable_foreground_residency(avatar:&sop_world::models::Model,car:&sop_world::models::Model)->anyhow::Result<(usize,usize)>{
         let cpu=std::mem::size_of::<crate::Hud>()
             +(crate::hud::GPU_BYTES as usize/std::mem::size_of::<sop_world::Vertex>())*std::mem::size_of::<sop_world::Vertex>()
             +crate::hud::MAX_ROWS*crate::hud::MAX_COLUMNS*4
             +2*std::mem::size_of::<crate::actors::Actor>();
-        let mut gpu=crate::hud::GPU_BYTES as usize;
+        let mut gpu=crate::hud::GPU_BYTES as usize + crate::hud::typeface::BYTES;
         for m in [avatar,car] {
             let bytes=m.vertices.len()*std::mem::size_of::<sop_world::models::ActorVertex>()+m.indices.len()*4+std::mem::size_of::<crate::actors::Pose>()
                 +usize::try_from(m.baked_actions().map_or(32,|a|a.texture_bytes())).map_err(|_|anyhow::anyhow!("portable foreground atlas overflow"))?;

@@ -743,7 +743,7 @@ impl Renderer {
         stats.hud_draws+=u64::from(poster.is_some());
         let mission=self.mission_portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
         let portraits=self.portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
-        if let Some(hud)=&self.hud{pass.set_pipeline(&source.hud[index]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.state.foreground_end(hud.count),0..1);stats.hud_draws+=1;}
+        if let Some(hud)=&self.hud{pass.set_pipeline(&source.hud[index]);pass.set_bind_group(0,&hud.fonts,&[]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.state.foreground_end(hud.count),0..1);stats.hud_draws+=1;}
         drop(pass);
         self.queue.submit([encoder.finish()]);
         if let(Some(p),Some(drawn))=(&self.mission_portraits,mission){p.submitted(drawn);}
@@ -1328,7 +1328,7 @@ impl Renderer {
             pipeline(
                 &self.device,
                 &modules[7],
-                &[],
+                &[Some(&crate::hud::typeface::layout(&self.device))],
                 Pipeline {
                     samples: 1,
                     atmosphere: atmosphere.is_some(),
@@ -2895,7 +2895,7 @@ impl Renderer {
             if packet.overlays.hud()
                 && let Some(hud) = &self.hud
             {
-                pass.set_pipeline(&source.hud[index]);
+                pass.set_pipeline(&source.hud[index]);pass.set_bind_group(0,&hud.fonts,&[]);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
                 pass.draw(0..hud.state.foreground_end(hud.count), 0..1);
                 stats.hud_draws += 1;

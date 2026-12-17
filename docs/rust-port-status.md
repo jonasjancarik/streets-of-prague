@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1109 Render native HUD text from Source fonts and lay out live stop boards (18 Dec 2026)
+
+R1108A 9b932f26 busride-1797547226008 paid 46 Kc, one boarding, 15491 ticks and clean shutdown but bus 176 held near -4368.84,2113.31 with no alighting. Metro-1797547406280 paid once, ignored key repeat and completed Malostranska to Staromestska, exit 0. Ground replacement refused, passage mismatches remain. Matched 960x640 Ujezd platform B captures in stab-ui-1797548389434 and stab-ui-1797548443848 vs R1107A tram-1797546551847 showed per-row black strips, oversized uppercase bitmap controls and different camera heading. Added offline Bebas Neue, Inter and IBM Plex Mono coverage with measured text and hit spans, shared HUD and loading bindings, live stop panel and published layout witness. Keyboard input, scale, modal layout and auxiliary captions need further visual review. Optimized retest pending. No qualification.
+
 ## R1108 Preserve wire identity after passage refusal and authenticate staged Hus lawn (17 Dec 2026)
 
 R1107A ac556732 busride-1797546415362 rendered Svandovo divadlo but stopped at tick 82, parking waiting on 51_57. Passage verification dropped the artifact after a ground mismatch, invalidating a wire digest even though the five files matched. Keep the authenticated fetch hash separately without granting access to failed geometry. Tram-1797546551847 reached 2964 ticks, six rail uploads and normal exit but no boarding at Ujezd. Metro-1797546647656 purchased fare (10000 to 9954), rode Malostranska to Staromestska, arrival blocked by 56_64 memorial identity. Both stalled runs needed forced shutdown after 10s grace. Verified staged Hus ordered polygon sets against actual Source with rust-prepare-memorial-lawn --check --staged before pinning this exact raw tile. Optimized retest pending. No qualification.
