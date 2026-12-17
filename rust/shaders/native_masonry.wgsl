@@ -5,6 +5,14 @@
 fn facade_mask(layer:f32,u:f32,v:f32)->vec4<f32>{return textureSample(masonry_mask,masonry_mask_sampler,vec2(modulo(layer,6.)+clamp(u,.016,.984),floor(layer/6.)+clamp(v,.009,.991))/vec2(6.,24.));}
 fn masonry_hash12(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q=q+vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
 fn masonry_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{let qy=p.y/size.y;let qx=p.x/size.x+step(1.,modulo(floor(qy),2.))*.5;let q=vec2(qx,qy);let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),masonry_hash12(floor(q)));}
+fn sill_runs(c:vec3<f32>,f:vec4<f32>,world:vec3<f32>,marks:f32,bay:f32,width:f32)->vec3<f32>{
+ let seed=modulo(floor(fract(f.w)*32768.),997.);
+ let column=masonry_hash12(vec2(floor(f.x/bay)+seed,seed*.37+5.));
+ let amount=smoothstep(.15,.6,column+(vnoise(world.xz*.0045+vec2(17.3))-.5)*.6)
+  *(vnoise(f.xy*vec2(.9,.45)+vec2(seed))*.6+.6);
+ let run=smoothstep(.12,.6,marks*(vnoise(f.xy*vec2(26.,1.6)+vec2(seed))*.8+.6));
+ return mix(c,c*vec3(.46,.43,.40),run*amount*.8*fade(width,.06,.21));
+}
 @fragment fn fs_masonry(input:Output)->@location(0) vec4<f32>{
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let info=input.detail;let layer=floor(info.x+.5);
  let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let width=length(abs(dx.xy)+abs(dy.xy));
@@ -12,7 +20,7 @@ fn masonry_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{let qy=p.y/size.y;let q
  if(layer>=0.&&floor(f.w)!=3.){
   let mw=min(f_street_width(u32(layer)),bay);let raw_u=(fract(f.x/bay)-.5)*bay/mw+.5;
   let st=storey(f);let ground=f.y<st.x;let v=1.-fract(select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),ground));
-  let local=facade_mask(layer,raw_u,v).r*(1.-smoothstep(.47,.506,abs(raw_u-.5)));
+  let mask=facade_mask(layer,raw_u,v);let local=mask.r*(1.-smoothstep(.47,.506,abs(raw_u-.5)));
   let seed=modulo(floor(fract(f.w)*32768.),997.);let look=look_of(f);let comp=composition(f);
   let residential=f.w<2.&&comp>=5.;let datum=select(f_wall(u32(look*4.+floor(pick(seed,0.,3.)*4.))),f_elevation(u32(look*10.+8.)),residential);
   let row=facade_mask(select(layer,datum,ground),.5,v).g*1.25+.25;var pier=stone*row;
@@ -22,6 +30,14 @@ fn masonry_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{let qy=p.y/size.y;let q
    let visible=1.-smoothstep(size.y*.2,size.y*.7,width);pier=pier*(1.+finish*visible);
   }
   wall=mix(pier,wall,local);
+  if((u32(frame.parameters.z)&2u)==0u && !ground){
+   wall=sill_runs(wall,f,input.world,mask.b,bay,width);
+  }
+ }else if(layer<0. && (u32(frame.parameters.z)&2u)==0u && f.y>=storey(f).x){
+  let st=storey(f);let q=vec2(f.x/f.z*b,(f.y-st.x)/st.y);
+  let data=module_layout(f,b,floor(q),layer,(u32(frame.parameters.z)&4u)==0u,true);
+  let marks=facade_mask(data.x,(fract(q.x)-.5)*bay/data.y+.5,1.-fract(q.y)).b;
+  wall=sill_runs(wall,f,input.world,marks,bay,width);
  }
  if((u32(frame.parameters.z)&2u)==0u){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
  let sample=scan(f,info);wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));

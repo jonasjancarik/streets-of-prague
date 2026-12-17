@@ -61,7 +61,9 @@ fn vnoise(p:vec2<f32>)->f32{let i=floor(p);let f=fract(p);return textureSampleLe
 fn fbm2(p:vec2<f32>)->f32{return (vnoise(p)*2.+vnoise(p*2.03+vec2(11.7)))/3.;}
 fn grime(base:vec3<f32>,f:vec4<f32>,width:f32)->vec3<f32>{
  let seed=fract(f.w)*97.;var c=base*(fbm2(vec2(f.x*.1+seed,f.y*.07))*.34+.76);
- c=c*(1.-smoothstep(.5,.8,fbm2(vec2(f.x*1.8+seed,f.y*.12)))*.28*fade(width,.08000000000000002,.27999999999999997));c=c*mix(.66,1.,smoothstep(0.,1.4,f.y));
+ let streak=vnoise(vec2(f.x*3.4+seed,f.y*.09));
+ let run=smoothstep(.35,.75,vnoise(vec2(f.x*.8+seed,f.y*.32)));
+ c=c*(1.-smoothstep(.55,.8,streak)*run*.3*fade(width,.05,.175));c=c*mix(.66,1.,smoothstep(0.,1.4,f.y));
  if(f.y<.75){let edge=fbm2(vec2(f.x*1.1+seed,3.7))*.55+.16;let splash=(1.-smoothstep(edge*.35,edge,f.y))*fade(width,.1,.35);c=mix(c,c*vec3(.74,.71,.66),splash*.75)*mix(.6,1.,smoothstep(0.,.14,f.y));}
  if(width<.085){let mottle=(vnoise(vec2(f.x*.9,f.y*1.2)+vec2(seed))-.5)*.2*fade(width,.024,.08399999999999999);let grain=(vnoise(f.xy*47.)-.5)*.09*fade(width,.008,.027999999999999997);c=c*(1.+mottle+grain);}return c;
 }

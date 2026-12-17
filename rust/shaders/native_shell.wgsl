@@ -1,3 +1,37 @@
+// buildings.ts bareWall. The coarse repair grid and the brickwork use
+// independent course shifts. The scan is shared with the close facade.
+fn facade_hash(p:vec2<f32>)->f32{
+ var v=fract(p.xyx*.1031);v+=vec3(dot(v,v.yzx+vec3(33.33)));return fract((v.x+v.y)*v.z);
+}
+fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
+ var c=base*(.77+.06*vnoise(f.xy*vec2(.9,.6)));
+ if frame.parameters.y<=.5 || width>=.11{return c;}
+ let near_weight=fade(width,.03,.105);
+ let seed=fract(f.w)*97.;
+ let course=floor(f.y/.9);
+ let stretch=facade_hash(vec2(course,seed))*1.4+.6;
+ let size=vec2(stretch*1.3,.9);
+ let cell=f.xy/size+vec2(facade_hash(vec2(seed,course)),0.);
+ let mended=step(.68,vnoise(floor(cell)*.61+vec2(seed)));
+ let distances=min(fract(cell),vec2(1.)-fract(cell))*size;
+ let edge=min(distances.x,distances.y)+grain*.25;
+ let seam=(1.-smoothstep(.004,width*.8+.008,edge))*mended;
+ c*=1.+grain*mix(2.2,.9,mended)*near_weight;
+ c=mix(c,luma(c)*vec3(1.05,1.06,1.08),mended*.45*near_weight)*(1.-seam*.12*near_weight);
+ let bare=vnoise(f.xy*vec2(1.1,1.5)+vec2(seed+7.))+grain*2.5;
+ let aa=width*1.2+.002;
+ let at=mix(.8,1.2,smoothstep(.5,1.8,f.y));
+ let shown=smoothstep(at-aa,at+aa,bare)*near_weight;
+ let rim=smoothstep(at-.04,at-aa,bare)*(1.-shown)*near_weight;
+ let brick_size=vec2(.29,.077);
+ var q=f.xy/brick_size;
+ q.x+=step(1.,modulo(floor(q.y),2.))*.5;
+ let edges=min(fract(q),vec2(1.)-fract(q))*brick_size;
+ let joint=1.-smoothstep(.004,width*.7+.008,min(edges.x,edges.y));
+ let brick=mix(vec3(.37,.19,.12),vec3(.44,.27,.17),facade_hash(floor(q)))*(grain*1.6+1.);
+ return mix(c*(1.-rim*.3),mix(brick,vec3(.40,.38,.34),joint),shown);
+}
+
 // Native no-cache Source wall shell. Existing NativeWindow atlas/tables and
 // clock snapshot; no local time, texture owner or frame packet.
 @fragment fn fs_shell(input:Output)->@location(0) vec4<f32>{
@@ -9,10 +43,23 @@
  // party walls and producer row masks stay bare; accepted close masks replace
  // these base triangles after their complete paid packet publishes.
  let modules=b>.5;
- var diffuse=input.color.rgb*(.77+.06*vnoise(f.xy*vec2(.9,.6)));
+ var diffuse=input.color.rgb;
+ var n=normalize(input.geometry_normal);
  if(modules){diffuse=module_at(input,f,b,dx,dy,false);}
+ else{
+  var texel=vec3(.5);
+  if frame.parameters.y>.5 && (width<.11 || abs(n.y)<.15){
+   texel=textureSampleGrad(plaster,plaster_sampler,f.xy*.5,dx.xy*.5,dy.xy*.5).rgb;
+   if abs(n.y)<.15 {
+    let slope=(texel.gb-vec2(.5))*.2;
+    let tangent=vec3(n.z,0.,-n.x);
+    n=normalize(n+tangent*slope.x+cross(tangent,n)*slope.y);
+   }
+  }
+  diffuse=bare_wall(diffuse,f,width,texel.r-.5);
+ }
  diffuse=grime(diffuse,f,width)*mix(1.,.84,frame.parameters.x);
- let n=normalize(input.geometry_normal);let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
+ let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  var glow=vec3(0.);if(modules){glow=window_glow(input,f,b,diffuse,nw,dwx,dwy,dx.x,dy.x);}
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);

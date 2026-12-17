@@ -119,8 +119,9 @@ impl Noise {
 fn grime(base: Vec3, f: Vec4, width: f32, noise: &mut Noise) -> Vec3 {
     let seed = (f.w - f.w.floor()) * 97.;
     let mut c = base * (noise.fbm2(Vec2::new(f.x * 0.1 + seed, f.y * 0.07)) * 0.34 + 0.76);
-    let streak = noise.fbm2(Vec2::new(f.x * 1.8 + seed, f.y * 0.12));
-    c *= 1. - smooth(0.5, 0.8, streak) * 0.28 * fade(width, 0.4);
+    let streak = noise.sample(Vec2::new(f.x * 3.4 + seed, f.y * 0.09));
+    let spill = noise.sample(Vec2::new(f.x * 0.8 + seed, f.y * 0.32));
+    c *= 1. - smooth(0.55, 0.8, streak) * smooth(0.35, 0.75, spill) * 0.3 * fade(width, 0.25);
     c *= mix1(0.66, 1., smooth(0., 1.4, f.y));
     if f.y < 0.75 {
         let edge = noise.fbm2(Vec2::new(f.x * 1.1 + seed, 3.7)) * 0.55 + 0.16;
