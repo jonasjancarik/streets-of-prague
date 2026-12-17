@@ -46,6 +46,7 @@ pub mod ground_relief;
 pub mod ground_subdivision;
 pub mod kerb_height;
 pub mod kerb_raster;
+mod landmark_sites;
 pub mod landmark_roofs;
 pub mod landmarks;
 pub mod levels;

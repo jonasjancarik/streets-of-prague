@@ -283,7 +283,7 @@ impl Streaming {
         if let Some(sources) = &self.sources {
             for entry in sources
                 .all_landmark_entries()?
-                .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some())
+                .filter(|e| e.shared())
             {
                 if entry.tiles.iter().any(|id| base.contains(*id)) {
                     for &id in &entry.tiles {

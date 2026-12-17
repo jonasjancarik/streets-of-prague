@@ -1381,7 +1381,7 @@ impl Streaming {
         renderer.native_landmarks_ready() && self.landmark_assets.is_some()
             && (!p.world.landmarks.attempted || !self.landmark_neighbors_current(p))
             && self.sources.as_ref().is_some_and(|sources| sources.landmark_entries(id)
-                .is_ok_and(|mut entries| entries.any(|e| e.home == Some(id))))
+                .is_ok_and(|mut entries| entries.any(|e| (e.home == Some(id)||e.placed)&&e.applies(&p.world.tiles[0].metadata))))
     }
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,

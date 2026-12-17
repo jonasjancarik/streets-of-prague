@@ -21,7 +21,7 @@ pub use inputs::{Inputs, Outcome};
 pub const MAX_REPLACEMENTS: usize = 19;
 /// Two authored and three survey Source homes share the exact single-home
 /// collision/render plus authenticated neighboring base-grid contract.
-pub const COUPLED_HOMES: usize = 5;
+pub const COUPLED_HOMES: usize = 64;
 /// Complete the existing authored two-tile owners after joining repeated actor
 /// interests. A demand row is not a resident: player, prediction and camera
 /// footprints intentionally repeat the same tile before Cache reconciliation.
@@ -42,7 +42,7 @@ pub fn source_demands<'a>(
     });
     // Donors added below never recursively create another family's interest.
     let base = demand.iter().map(|d| d.tile).collect::<std::collections::BTreeSet<_>>();
-    for entry in entries.filter(|e| coupled_neighbor(e).is_some()) {
+    for entry in entries.filter(|e|e.shared()) {
         let support = supported(entry)?;
         let viewed = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.gpu_requested || d.required));
         let cpu = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.cpu_required || d.required));
@@ -67,7 +67,7 @@ pub fn source_demands<'a>(
 }
 // Name, home, donor. The manifest lists each pair in tile order, which
 // puts Ludmila's donor first. Keep the query filter and identity check tied.
-const COUPLED: [(&str, TileId, TileId); COUPLED_HOMES] = [
+const COUPLED: [(&str, TileId, TileId); 5] = [
     ("tyn", TileId(56, 64), TileId(57, 64)),
     ("fantova", TileId(60, 62), TileId(60, 63)),
     ("rudolfinum", TileId(54, 65), TileId(55, 65)),
@@ -75,6 +75,7 @@ const COUPLED: [(&str, TileId, TileId); COUPLED_HOMES] = [
     ("ludmila", TileId(61, 59), TileId(60, 59)),
 ];
 pub fn coupled_neighbor(entry: &LandmarkEntry) -> Option<TileId> {
+    if entry.placed{return None}
     let home = entry.home?;
     let [a, b] = entry.tiles.as_slice() else { return None };
     COUPLED.iter().find_map(|&(name, owner, donor)| {
@@ -135,7 +136,7 @@ impl Replacement {
         );
         let home = entry.home.context("actual landmark Source home")?;
         ensure!(
-            entry.tiles.as_slice() == [id] || coupled_neighbor(entry).is_some(),
+            entry.tiles.as_slice() == [id] || entry.shared(),
             "complete multi-tile landmark ownership not yet prepared"
         );
         let bounds = entry.tiles.iter().fold(
@@ -166,13 +167,12 @@ impl Replacement {
             model.atlases_ready(),
             "complete landmark atlas bank required before replacement"
         );
-        let counts = tile
-            .ipr
-            .as_ref()
-            .context("landmark original IPR ownership required")?;
+        let count=if let Some(counts)=&tile.ipr{
         let validated = crate::Mesh::ipr(raw, [tile.r#box[0], tile.r#box[1]], counts)?;
         ensure!(counts.triangles <= 32768, "landmark parent envelope");
         drop(validated);
+        counts.triangles as usize
+        }else{ensure!(entry.placed&&raw.is_empty(),"landmark original IPR ownership required");0};
         #[derive(serde::Deserialize)]
         struct House {
             #[serde(default)]
@@ -235,13 +235,13 @@ impl Replacement {
         };
         // Keep only actual original IDs, including zero allocation for models
         // owning no IPR faces. The bounded second pass reads immutable bytes.
-        let count = (0..counts.triangles as usize)
+        let owned = (0..count)
             .filter(|&p| owns_parent(p))
             .count();
         let mut parents = Vec::new();
-        parents.try_reserve_exact(count)?;
+        parents.try_reserve_exact(owned)?;
         parents.extend(
-            (0..counts.triangles as usize)
+            (0..count)
                 .filter(|&p| owns_parent(p))
                 .map(|p| p as u32),
         );

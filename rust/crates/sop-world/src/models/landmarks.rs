@@ -14,7 +14,7 @@ use std::{
     mem::size_of,
     sync::{Arc, Weak},
 };
-pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
+pub const PREPARATION_BYTES: usize = 96 * 1024 * 1024;
 pub const ATLAS_2K_BYTES: usize = 96 * 1024 * 1024;
 /// Measured survey4K child profile; always bounded by actual shared worker remainder.
 pub const ATLAS_4K_BYTES: usize = 288 * 1024 * 1024;
@@ -36,11 +36,14 @@ impl Primitive {
         self.material & DOUBLE_SIDED != 0
     }
     pub fn material_id(&self) -> u32 {
-        self.material & !DOUBLE_SIDED
+        self.material & 255
+    }
+    pub fn opacity(&self) -> u32 {
+        100 - ((self.material >> 8) & 127)
     }
 }
 const _: () = assert!(size_of::<Primitive>() == 16);
-pub const MAX_VERTICES: usize = 200_000;
+pub const MAX_VERTICES: usize = 360_000;
 pub const MAX_TRIANGLES: usize = 200_000;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -109,6 +112,7 @@ pub struct Prepared {
     pub positions: Vec<[f64; 3]>,
     pub textures: Vec<Texture>,
     pub primitives: Vec<Primitive>,
+    pub(crate) floor: Option<Box<crate::landmark_sites::Floor>>,
     pub roofs: LandmarkRoofs,
     pub bounds: [[f64; 3]; 2],
     pub preparation_bytes: usize,
@@ -238,8 +242,7 @@ impl Prepared {
             .context("landmark primitives")?;
         ensure!(
             !pieces.is_empty()
-                && pieces.len() <= MAX_TEXTURES
-                && (style != Style::Authored || pieces.len() == 1),
+                && pieces.len() <= MAX_TEXTURES,
             "whole landmark bounded material profile"
         );
         let mut total_v = 0usize;
@@ -395,13 +398,10 @@ impl Prepared {
             let material_id = number(&p["material"])?;
             let material = &json["materials"][material_id];
             let factors = &material["pbrMetallicRoughness"];
-            ensure!(
-                factors
-                    .get("baseColorFactor")
-                    .is_none_or(|v| v == &serde_json::json!([1., 1., 1., 1.]))
-                    && material.get("alphaMode").is_none_or(|v| v == "OPAQUE"),
-                "actual opaque white landmark material"
-            );
+            let [r,g,b,a]=vector(factors,"baseColorFactor",[1.;4])?;
+            let blend = style == Style::Authored && material["alphaMode"] == "BLEND";
+            ensure!([r,g,b]==[1.;3] && ((blend && a>0. && a<1.) || (a==1. && material.get("alphaMode").is_none_or(|v|v=="OPAQUE"))), "landmark white atlas factor");
+            let transparency = ((1.-a)*100.).round() as u32;
             let map = &factors["baseColorTexture"];
             ensure!(
                 map.get("texCoord").is_none_or(|v| v == 0) && map.get("extensions").is_none(),
@@ -455,16 +455,8 @@ impl Prepared {
                 image_ids.push(image_id);
                 at
             };
-            let side =
-                style != Style::Authored && material["doubleSided"].as_bool().unwrap_or(false);
-            let material = material_id as u32 | if side { DOUBLE_SIDED } else { 0 };
-            ensure!(
-                primitives
-                    .iter()
-                    .filter(|p: &&Primitive| p.texture == texture as u32)
-                    .all(|p| p.double_sided() == side),
-                "same landmark image needs consistent Source side"
-            );
+            let side = material["doubleSided"].as_bool().unwrap_or(false);
+            let material = material_id as u32 | transparency << 8 | if side { DOUBLE_SIDED } else { 0 };
             primitives.push(Primitive {
                 first_triangle: first as u32,
                 triangles: (triangles.len() - first) as u32,
@@ -484,6 +476,7 @@ impl Prepared {
             positions,
             textures,
             primitives,
+            floor: if style==Style::Authored {crate::landmark_sites::Floor::decode(name,node,scene)?}else{None},
             roofs,
             bounds,
             preparation_bytes: envelope,
@@ -593,6 +586,7 @@ impl Prepared {
                 .iter()
                 .map(|t| t.jpeg.capacity() + t.rgb8.as_ref().map_or(0, Vec::capacity))
                 .sum::<usize>()
+            + self.floor.as_ref().map_or(0,|f|f.bytes())
             + self.roofs.retained_bytes()
             - size_of::<LandmarkRoofs>()
             + 2 * size_of::<usize>()

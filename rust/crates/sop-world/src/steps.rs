@@ -401,10 +401,11 @@ pub fn garden_walls(
     walls: &[crate::bounded::Barrier],
     height: impl Fn(f64, f64) -> f64,
 ) -> Result<Mesh> {
-    garden_walls_with_source(walls, height, &mut |_| Ok(()))
+    garden_walls_with_source(walls, None, height, &mut |_| Ok(()))
 }
 pub(crate) fn garden_walls_with_source(
     walls: &[crate::bounded::Barrier],
+    landmarks: Option<&crate::landmarks::Outcome>,
     height: impl Fn(f64, f64) -> f64,
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Mesh> {
@@ -423,6 +424,7 @@ pub(crate) fn garden_walls_with_source(
         ensure!(h.is_finite(), "invalid garden wall height");
         for pair in w.pts.windows(2) {
             let [a, b] = [pair[0], pair[1]];
+            if w.kind=="wall" && landmarks.is_some_and(|l|l.sites().any(|s|s.model.floor.as_ref().is_some_and(|f|f.replaces(a,b)))) {continue;}
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len = dx.hypot(dy);

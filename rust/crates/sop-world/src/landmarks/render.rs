@@ -15,8 +15,7 @@ impl Outcome {
             .and_then(|n| n.checked_add(mesh.render_roles.len() * size_of::<render_roles::Range>()))
             .and_then(|n| {
                 n.checked_add(
-                    self.replacements
-                        .iter()
+                    self.sites()
                         .map(|p| p.parents.len())
                         .sum::<usize>()
                         * 16
@@ -32,7 +31,7 @@ impl Outcome {
         parents: usize,
         passages: Option<&crate::passages::Prepared>,
     ) -> Result<()> {
-        if self.replacements.is_empty() {
+        if self.is_empty() {
             return Ok(());
         }
         mesh.validate_materials()?;

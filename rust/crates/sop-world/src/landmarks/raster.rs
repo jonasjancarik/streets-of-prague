@@ -4,7 +4,7 @@
 use super::*;
 impl Outcome {
     pub(crate) fn raster_preparation_bound(&self, world: &crate::bounded::World) -> Result<usize> {
-        if self.replacements.is_empty() {
+        if self.is_empty() {
             return Ok(0);
         }
         let b = world.bounds;
@@ -18,7 +18,7 @@ impl Outcome {
             .context("landmark complete raster allocation envelope")
     }
     pub(crate) fn raster_cells(&self, world: &crate::bounded::World) -> Result<Vec<usize>> {
-        if self.replacements.is_empty() {
+        if self.is_empty() {
             return Ok(Vec::new());
         }
         let b = world.bounds;
@@ -45,8 +45,9 @@ impl Outcome {
         );
         let mut mask = vec![false; count];
         let mut work = 0usize;
-        for source in &self.replacements {
+        for source in self.sites() {
             let model = &source.model;
+            if model.floor.is_some(){continue;}
             for ids in &model.triangles {
                 let p = ids.map(|i| model.positions[i as usize]);
                 let lo = std::array::from_fn::<_, 3, _>(|k| {

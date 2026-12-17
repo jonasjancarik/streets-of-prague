@@ -196,6 +196,11 @@ pub(crate) fn paint_detail(
         )?
         .red;
     }
+    if let Some(o)=outlines {
+        let floors=o.landmarks.sites().filter_map(|s|s.model.floor.as_deref());
+        red=outlines::fill(geo,red,Paint::Black,floors.clone().flat_map(|f|&f.pavement),scratch,cancelled)?;
+        red=outlines::fill(geo,red,Paint::White,floors.flat_map(|f|&f.walls),scratch,cancelled)?;
+    }
     for (row, pixels) in cells.chunks_exact_mut(width).zip(red.rchunks_exact(width)) {
         ensure!(!cancelled(), "detail grid fold cancelled");
         for (cell, &value) in row.iter_mut().zip(pixels) {

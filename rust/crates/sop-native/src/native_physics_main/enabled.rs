@@ -1820,7 +1820,7 @@ impl State {
         status["bench_wait"]=(self.benches_enabled && (self.benches_wait || !self.scene.as_deref().is_some_and(Scene::benches_current))).into();
         status["resident_cook_shape_credit_wait"]=serde_json::json!(self.pending.as_ref().is_some_and(|p|p.finished.is_some()));
         status["supplementary_shape_credit_bytes"]=serde_json::json!(self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes));
-        status["landmark_source_homes"] = serde_json::json!(self.landmark_required);
+        status["landmark_source_homes"] = serde_json::json!(self.landmark_required.as_slice());
         status["bin_support_wait"]=serde_json::to_value(self.bin_support).expect("serializable tile identifier");
         status
     }

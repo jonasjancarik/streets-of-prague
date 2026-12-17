@@ -1,0 +1,30 @@
+// Extract the pinned placement records through the same module as tiles.ts.
+// No browser or user save is loaded. Source's projection and tile ownership
+// are evaluated against the installed Prague index, verified at native load.
+import {writeFileSync} from 'node:fs';
+import './offline-city.mjs';
+import {readFileSync,existsSync} from 'node:fs';
+import {registerHooks} from 'node:module';
+import ts from 'typescript';
+const text=readFileSync('src/customLandmark.ts','utf8');
+const read=f=>JSON.parse(readFileSync(f,'utf8'));
+const index=read('public/data/praha_now/index.json');
+const survey=read('public/data/praha_now/landmarks.json');
+registerHooks({load(url,c,next){
+ if(!url.endsWith('customLandmark.ts?placements'))return next(url,c);
+ const source=text.split('\n').filter(l=>l.startsWith('import ')&&(/\.json|proj4|roadSurfaces/.test(l))).join('\n')+'\n'+text.slice(text.indexOf('const models ='),text.indexOf('export function customLandmark'))+'\nexport { models, placedSites, portals,customFloors };';
+ return {shortCircuit:true,format:'module',source:ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};
+}});
+const {models,placedSites,portals,customFloors,withCastleLandmarks}=await import('../src/customLandmark.ts?placements');
+const all=withCastleLandmarks(survey,index);
+const placed=withCastleLandmarks([],index);
+const roster=[...models].map(([name,{file,origin,axis,elevation,tube}])=>{
+  if(!existsSync('public/'+file))throw Error(file);
+  return {name,file,origin,axis,elevation,tube,floor:customFloors.has(name)};
+});
+const out=JSON.stringify({bbox:index.bbox_wgs84,origin:index.origin,tile:index.tile,models:roster,placed})+'\n';
+const path='rust/assets/landmark-sites-e0af0444.json';
+if(process.argv.includes('--check')){
+  if(readFileSync(path,'utf8').replaceAll('\r\n','\n')!==out)throw Error('Landmark catalogue is stale');
+}else writeFileSync(path,out);
+console.log({models:roster.length,sites:all.length,additional:all.length-survey.length,shared:all.filter(s=>s.tiles.length>1).length,bytes:Buffer.byteLength(out)});

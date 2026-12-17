@@ -20,6 +20,6 @@ fn lm_roof(color:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  var color=textureSample(landmark_atlas,landmark_sampler,input.landmark_uv).rgb;
  if landmark_style.value.x==2u&&landmark_roof_weather.y<.5{color=lm_roof(color,input.world);}
  if(input.world.y>landmark_cut.value.y&&distance(input.world.xz,landmark_cut.value.xz)<landmark_cut.value.w){discard;}
- var normal=normalize(input.normal);if landmark_style.value.y!=0u&&!front{normal=-normal;}
- return source_apply_fog(vec4(source_lambert(color,normal,input.world),1.),input.view_depth);
+ var normal=normalize(input.normal);if input.color.g>.5&&!front{normal=-normal;}
+ return source_apply_fog(vec4(source_lambert(color,normal,input.world),input.color.r),input.view_depth);
 }

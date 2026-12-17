@@ -29,9 +29,9 @@ pub fn shader() -> Result<String> {
     source = source
         .replace(
             "@location(2) color: vec3<f32>)",
-            "@location(2) landmark_uv:vec2<f32>)",
+            "@location(2) landmark_uv:vec2<f32>,@builtin(instance_index) landmark_part:u32)",
         )
-        .replace("out.color = color;out.world=position;out.wear_local=vec3(0.);out.wear_original=color;", "out.color = vec3(1.);out.world=position;out.wear_local=vec3(0.);out.wear_original=vec3(1.);")
+        .replace("out.color = color;out.world=position;out.wear_local=vec3(0.);out.wear_original=color;", "out.color = vec3(1.-f32(landmark_part&127u)*.01,f32(landmark_part>>7u),1.);out.world=position;out.wear_local=vec3(0.);out.wear_original=vec3(1.);")
         .replace(
             "out.view_depth=out.clip.w;return out;",
             "out.landmark_uv=landmark_uv;out.view_depth=out.clip.w;return out;",

@@ -35,6 +35,7 @@ struct Landmark {
     tiles: Vec<String>,
     polygons: Vec<Polygon>,
     solid: Option<bool>,
+    face:Option<[f64;3]>,
 }
 pub struct LandmarkEntry {
     pub name:String,
@@ -42,9 +43,15 @@ pub struct LandmarkEntry {
     pub file:Option<String>,
     pub plain:bool,
     solid:bool,
+    pub face:Option<[f64;3]>,
+    pub placed:bool,
     divadlo:bool,
     pub tiles: Vec<TileId>,
     pub polygons: Vec<Polygon>,
+}
+impl LandmarkEntry{
+    pub fn applies(&self,tile:&crate::TileMetadata)->bool{self.face.is_none_or(|face|crate::landmark_sites::face(&tile.step_lines,face))}
+    pub fn shared(&self)->bool{self.home.is_some()&&self.tiles.len()>1&&(self.placed||crate::landmarks::coupled_neighbor(self).is_some())}
 }
 struct Hus {
     tiles: Vec<TileId>,
@@ -53,6 +60,10 @@ struct Hus {
 impl TileSources {
     pub async fn fetch(source: &impl AssetSource) -> Result<Self> {
         let mut result=Self::decode(source.read_optional("landmarks.json").await?.as_deref())?;
+        if !result.solid.is_empty(){
+            let index=source.read("index.json").await?;
+            result.extend_sites(&index)?;
+        }
         let raw=source.read_optional("traffic-signs.json").await?;
         result.paint_turns=Some(if let Some(bytes)=raw.as_deref(){
             // Decode once: original UTF16 turns remain the paint input; the
@@ -69,6 +80,22 @@ impl TileSources {
         }else{Vec::new()});
         result.road_signs_known=true;
         Ok(result)
+    }
+    fn extend_sites(&mut self,raw:&[u8])->Result<()>{
+        #[derive(Deserialize)]
+        struct Grid{bbox_wgs84:Option<[f64;4]>,origin:[f64;2],tile:f64}
+        #[derive(Deserialize)]
+        struct Sites<'a>{bbox:[f64;4],origin:[f64;2],tile:f64,#[serde(borrow)]placed:&'a serde_json::value::RawValue}
+        let grid:Grid=serde_json::from_slice(raw)?;
+        let sites:Sites<'_>=serde_json::from_slice(crate::landmark_sites::DATA)?;
+        if grid.bbox_wgs84!=Some(sites.bbox)||grid.origin!=sites.origin||grid.tile!=sites.tile{return Ok(())}
+        let mut extra=Self::decode(Some(sites.placed.get().as_bytes()))?;
+        extra.solid.retain(|p|!self.solid.iter().any(|s|s.name==p.name));
+        for p in &mut extra.solid{p.placed=true;}
+        self.solid.append(&mut extra.solid);
+        for p in &mut self.solid{p.placed=crate::landmark_sites::model(&p.name).is_some();}
+        self.manifest_digest=crate::asset_hash::sha256(&[self.manifest_digest,crate::asset_hash::sha256(crate::landmark_sites::DATA)].concat());
+        Ok(())
     }
     /// None is a positively absent optional manifest, never an arbitrary error.
     pub fn decode(bytes: Option<&[u8]>) -> Result<Self> {
@@ -183,6 +210,7 @@ impl TileSources {
                     home,
                     file:record.file,
                     plain:record.plain,
+                    face:record.face,placed:false,
                     solid:record.solid==Some(true),
                     tiles,
                     polygons: record.polygons,

@@ -1,6 +1,6 @@
 //! Authored static landmark atlases. World-space source vertices, original UVs
 //! and normals share the established camera, cutaway, Lambert light and fog.
-crate::antialiasing::visit::fields!(Ready; pipeline, double_pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; pipeline, double_pipeline, glass, double_glass; owner,samples=>{owner.samples=samples;});
 pub(crate) mod filtering;
 use anyhow::{Context, Result, ensure};
 use sop_world::{bounded::World, landmarks::Replacement, streaming::Ticket};
@@ -47,6 +47,8 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     pipeline: crate::antialiasing::Pipeline,
+    glass: crate::antialiasing::Pipeline,
+    double_glass: crate::antialiasing::Pipeline,
     double_pipeline: crate::antialiasing::Pipeline,
     layout: wgpu::BindGroupLayout,
     cut: wgpu::Buffer,
@@ -74,7 +76,7 @@ pub(crate) struct GpuImage {
 }
 impl GpuModel {
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
- if !self.visible(matrix){return;}let Some(source)=self.source.upgrade()else{return;};pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);for part in &source.model.primitives{pass.set_pipeline(kit.landmark(part.double_sided()));pass.draw_indexed(part.first_triangle*3..(part.first_triangle+part.triangles)*3,0,0..1);stats.sun_shadow_landmark_draws+=1;stats.sun_shadow_triangles+=u64::from(part.triangles);}
+ if !self.visible(matrix){return;}let Some(source)=self.source.upgrade()else{return;};pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);for part in &source.model.primitives{if part.opacity()<100{continue;}pass.set_pipeline(kit.landmark(part.double_sided()));pass.draw_indexed(part.first_triangle*3..(part.first_triangle+part.triangles)*3,0,0..1);stats.sun_shadow_landmark_draws+=1;stats.sun_shadow_triangles+=u64::from(part.triangles);}
  }
  pub(crate) fn bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes
@@ -159,40 +161,43 @@ impl Ready {
     pub(crate) fn draw<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
-        models: impl Iterator<Item = &'a GpuModel>,
+        models: impl Iterator<Item = &'a GpuModel> + Clone,
         main:crate::source_scene::MainView<'_>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        for model in models {
+        for transparent in [false,true] {
+        for model in models.clone() {
             if !model.visible(*main.matrix) {
-                stats.landmark_culled += 1;
+                if transparent {continue;} stats.landmark_culled += 1;
                 continue;
             }
             let Some(source) = model.source.upgrade() else {
                 continue;
             };
             if main.hidden(model.bounds) {
-                stats.landmark_culled+=1;
+                if transparent {continue;} stats.landmark_culled += 1;
                 stats.omitted_street_part(source.model.primitives.iter().map(|p|u64::from(p.triangles)).sum());
                 continue;
             }
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
             for part in &source.model.primitives {
-                pass.set_pipeline(if part.double_sided() {
-                    &self.double_pipeline
-                } else {
-                    &self.pipeline
+                if (part.opacity()<100)!=transparent {continue;}
+                let first = 100-part.opacity() + 128*u32::from(part.double_sided());
+                pass.set_pipeline(match (transparent,part.double_sided()) {
+                    (false,false)=> &self.pipeline, (false,true)=> &self.double_pipeline,
+                    (true,false)=> &self.glass, (true,true)=> &self.double_glass,
                 });
                 pass.set_bind_group(1, &model.images[part.texture as usize].bind, &[]);
                 pass.draw_indexed(
                     part.first_triangle * 3..(part.first_triangle + part.triangles) * 3,
                     0,
-                    0..1,
+                    first..first+1,
                 );
                 stats.landmark_draws += 1;
                 stats.landmark_triangles += u64::from(part.triangles);
                 stats.triangles += u64::from(part.triangles);
+            }
             }
         }
     }
@@ -321,7 +326,7 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
-        let make_pipeline = |cull_mode| {
+        let make_pipeline = |cull_mode, transparent:bool| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("authored landmark opaque HDR"),
                     layout: Some(&pipeline_layout),
@@ -341,7 +346,7 @@ impl crate::Renderer {
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
-                            blend: None,
+                            blend: transparent.then_some(wgpu::BlendState::ALPHA_BLENDING),
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                     }),
@@ -351,7 +356,7 @@ impl crate::Renderer {
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
+                        depth_write_enabled: Some(!transparent),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
                         bias: Default::default(),
@@ -365,8 +370,8 @@ impl crate::Renderer {
                 })
         };
         use crate::antialiasing::street_variants;
-        let ([pipeline, double_pipeline], workers) = street_variants::prepare(
-            self, |slot| make_pipeline((slot == 0).then_some(wgpu::Face::Back)), street_variants::pop,
+        let ([pipeline, double_pipeline, glass, double_glass], workers) = street_variants::prepare(
+            self, |slot| make_pipeline((slot % 2 == 0).then_some(wgpu::Face::Back),slot>=2), street_variants::pop,
         );
         let submission = self.queue.submit([]);
         let validation = validation.pop();
@@ -391,6 +396,7 @@ impl crate::Renderer {
                 samples,
                 pipeline,
                 double_pipeline,
+                glass, double_glass,
                 layout,
                 cut,
                 sampler,

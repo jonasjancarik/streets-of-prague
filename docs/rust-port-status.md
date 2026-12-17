@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1043 Stream authored landmarks and their walking floors across tile boundaries (17 Dec 2026)
+
+The e0af0444 catalogue adds 104 sites to the 19 survey records. Authored placements, portal face tests, home render and physical ownership, per-tile parent exclusions, floor paint, surveyed wall replacements, curved treads and straight flights now use the loaded assets. Shared image primitives retain independent culling and transparency. The catalogue check passed and an offline transformed-vertex comparison found no model outside its declared tile family. Strict Windows and Wasm checks and native, world and renderer test compilation passed. Runtime coverage, shader validation and full geography remain open.
+
 ## R1042 Admit surveyed tram beds through the shared road surface pipeline (17 Dec 2026)
 
 Accept the five e0af0444 pavement and carriageway bed keys in R1 and rendering. Higher grass and gravel stay at pavement elevation. Asphalt beneath surveyed setts, seasonal grass and gravel undergoes the same ordered subtraction as contact. Keep old all-gravel maps, fit granite borders and omit rails crossing the kerb or cut by the tile. The new material uses the existing seasonal land shader. Strict Windows, Wasm and affected test compilation passed. Regenerated production maps and surface evidence remain outstanding.

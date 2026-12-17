@@ -173,6 +173,7 @@ impl Streaming {
             },
             |m| m.model.bounds,
         );
+        if !bounds[0][0].is_finite(){return Ok(false)}
         let walker_support = walker.is_some_and(|p| {
             p[0] >= bounds[0][0] - 0.5
                 && p[0] <= bounds[1][0] + 0.5
@@ -194,10 +195,11 @@ impl Streaming {
         if let Some(sources) = self.sources.as_ref() {
             for entry in sources
                 .all_landmark_entries()?
-                .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some())
+                .filter(|e|e.shared())
             {
                 if self.landmark_supports(entry, Some(physics), walker)? {
                     let home = entry.home.context("authored actual home")?;
+                    if homes[..count].contains(&home){continue}
                     ensure!(count < homes.len(), "all admitted authored source homes");
                     homes[count] = home;
                     count += 1;

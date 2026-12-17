@@ -28,13 +28,16 @@ struct NeighborInput {
 pub struct Outcome {
     pub attempted: bool,
     pub replacements: Vec<Arc<Replacement>>,
+    pub adjacent:Vec<Arc<Replacement>>,
     pub errors: Vec<(String, String)>,
 }
 impl Outcome {
+    // All participating tiles own their local IPR masks, height queries
+    // and standing cells. Only the home uploads or emits Rapier faces.
+    pub fn sites(&self)->impl Iterator<Item=&Arc<Replacement>> + Clone{self.replacements.iter().chain(&self.adjacent)}
+    pub fn is_empty(&self)->bool{self.replacements.is_empty()&&self.adjacent.is_empty()}
     pub fn parents(&self) -> Vec<u32> {
-        let mut out = self
-            .replacements
-            .iter()
+        let mut out = self.sites()
             .flat_map(|p| p.parents.iter().copied())
             .collect::<Vec<_>>();
         out.sort_unstable();
@@ -42,16 +45,14 @@ impl Outcome {
         out
     }
     pub fn excludes(&self, parent: u32) -> bool {
-        self.replacements.iter().any(|p| p.excludes(parent))
+        self.sites().any(|p| p.excludes(parent))
     }
     pub fn excludes_solid(&self, row: u32) -> bool {
-        self.replacements
-            .iter()
+        self.sites()
             .any(|p| p.solids.binary_search(&row).is_ok())
     }
     pub(crate) fn partial_solid_work(&self, tile: TileId, row: u32) -> usize {
-        self.replacements
-            .iter()
+        self.sites()
             .filter(|p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
             .flat_map(|p| p.footprints.iter())
             .flat_map(|p| p.iter())
@@ -59,8 +60,7 @@ impl Outcome {
             .sum()
     }
     pub(crate) fn excludes_solid_cell(&self, tile: TileId, row: u32, point: [f64; 2]) -> bool {
-        self.replacements
-            .iter()
+        self.sites()
             .filter(|p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
             .any(|p| {
                 p.footprints
@@ -69,8 +69,7 @@ impl Outcome {
             })
     }
     pub fn excludes_house(&self, row: u32) -> bool {
-        self.replacements
-            .iter()
+        self.sites()
             .any(|p| p.houses.binary_search(&row).is_ok())
     }
     pub fn gpu_bytes(&self) -> usize {
@@ -92,11 +91,9 @@ impl Outcome {
         self.replacements.iter().map(|p|p.model.gpu_bytes()).sum()
     }
     pub fn retained_bytes(&self) -> usize {
-        self.replacements.capacity() * size_of::<Arc<Replacement>>()
+        (self.replacements.capacity()+self.adjacent.capacity()) * size_of::<Arc<Replacement>>()
             + self.replacements.len() * PAGE_ALLOWANCE
-            + self
-                .replacements
-                .iter()
+            + self.sites()
                 .map(|p| p.retained_bytes() + 2 * size_of::<usize>())
                 .sum::<usize>()
             + self.errors.capacity() * size_of::<(String, String)>()
@@ -171,7 +168,7 @@ impl Inputs {
     pub fn without_ipr(self) -> Outcome {
         Outcome {
             attempted: true,
-            replacements: Vec::new(),
+            replacements: Vec::new(),adjacent:Vec::new(),
             errors: self
                 .files
                 .into_iter()
@@ -221,7 +218,7 @@ impl Inputs {
     ) -> Result<Self> {
         let mut files = Vec::new();
         let mut encoded = 0usize;
-        for entry in context.landmark_entries(id)?.filter(|e| e.home == Some(id)) {
+        for entry in context.landmark_entries(id)?.filter(|e| e.home == Some(id)||e.placed) {
             ensure!(
                 files.len() < MAX_REPLACEMENTS,
                 "all landmark offers exceed bounded map family"
@@ -238,7 +235,7 @@ impl Inputs {
                             && Arc::ptr_eq(&d.world().index, index)
                     })
                 });
-            let input = if entry.tiles.as_slice() != [id] && !coupled {
+            let input = if entry.tiles.as_slice() != [id] && !coupled && !entry.placed {
                 Input::Refused("complete multi-tile landmark ownership pending".into())
             } else if let Some(old) = previous
                 .iter()
@@ -332,7 +329,7 @@ impl Inputs {
     ) -> Result<()> {
         for entry in context
             .landmark_entries(id)?
-            .filter(|e| e.home == Some(id) && e.tiles.len() > 1)
+            .filter(|e| !e.placed && e.home == Some(id) && e.tiles.len() > 1)
         {
             if !self
                 .files
@@ -461,6 +458,7 @@ impl Inputs {
         let mut neighbors = self.neighbors;
         let alias = self.alias;
         for named in self.files {
+            if context.landmark_entries(TileId(tile.i,tile.j)).is_ok_and(|mut rows|rows.any(|e|e.name==named.name&&!e.applies(tile))){continue}
             let prepared = (|| -> Result<Arc<Replacement>> {
                 let entry = context
                     .landmark_entries(TileId(tile.i, tile.j))?
@@ -513,7 +511,7 @@ impl Inputs {
                 );
                 let mut replacement =
                     Replacement::prepare(index, entry, tile, raw, metadata, model)?;
-                if entry.tiles.len() > 1 && !alias {
+                if entry.tiles.len() > 1 && !alias && !entry.placed {
                     ensure!(
                         neighbors.len() == 1,
                         "complete multi-tile landmark donor preparation pending"
@@ -555,6 +553,7 @@ impl Inputs {
                 Ok(Arc::new(replacement))
             })();
             match prepared {
+                Ok(p) if p.tile!=p.home&&!alias=>out.adjacent.push(p),
                 Ok(p) => out.replacements.push(p),
                 Err(e) => out.errors.push((named.name, short(e))),
             }

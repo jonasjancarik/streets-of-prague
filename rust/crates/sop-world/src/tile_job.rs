@@ -892,7 +892,11 @@ impl TileBytes {
         } else if matches!(&self.facades, Ok(Some(_))) {
             facade_error = Some("facade cache supplied for a tile without IPR".into());
         }
-        if let Some(input)=self.landmarks.take(){landmarks=input.without_ipr();}
+        if let Some(input)=self.landmarks.take(){
+            let live=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),levels.iter().map(crate::levels::Level::retained_bytes).sum()])?.checked_sub(input.held_bytes()).context("landmark site input ownership")?;
+            landmarks=input.prepare(&index,sources.as_ref().context("landmark manifest")?,&tile,&[],&decoded_metadata,live,worker_bytes,coverage);
+            building_triangles+=landmarks.replacements.iter().map(|r|r.model.triangles.len()).sum::<usize>();
+        }
         // Only the nested alias needed the prior home as a height provider.
         // Validate that precise reciprocal pair before returning to the
         // adjacent-only inputs of the new home. Keep the full donor loan.
@@ -991,7 +995,7 @@ impl TileBytes {
             )
         };
         world.install_carriageway(carriageway);
-        let landmark_start=if !world.landmarks.replacements.is_empty(){Some(if let Some(span)=ipr_span{span.shell_start(&world.mesh)?}else{shell_start.context("landmark original IPR append location")?})}else{None};
+        let landmark_start=if !world.landmarks.is_empty()&&world.tiles[0].metadata.ipr.is_some(){Some(if let Some(span)=ipr_span{span.shell_start(&world.mesh)?}else{shell_start.context("landmark original IPR append location")?})}else{None};
         let passage_start=if world.passages.prepared.is_some(){if let Some(span)=ipr_span{Some(span.shell_start(&world.mesh)?)}else{shell_start}}else{None};
         // Authenticate the ordinary append before any fine policy mutation.
         // R1 already supplies the same captured-source render span.
@@ -1330,7 +1334,7 @@ impl TileBytes {
             let positions=triangles.checked_mul(18).and_then(|n|n.checked_add(11)).context("chimney authenticated input envelope")?&!3;
             let raw_limit=positions.checked_add(triangles.checked_mul(4).context("chimney material envelope")?).context("chimney decoded envelope")?;
             ensure!(raw_limit<=crate::MAX_ASSET_BYTES,"chimney authenticated decoded input limit");
-            let parent_count=world.landmarks.replacements.iter().try_fold(0usize,|n,p|n.checked_add(p.parents.len()).context("chimney hidden parent envelope"))?;
+            let parent_count=world.landmarks.sites().try_fold(0usize,|n,p|n.checked_add(p.parents.len()).context("chimney hidden parent envelope"))?;
             // Same48MiB input category covers decoder state. Pay conservative
             // Vec growth for the already-authenticated IPR length and hidden
             // parent copy BEFORE either allocation; actual capacities follow.

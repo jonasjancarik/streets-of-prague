@@ -509,57 +509,8 @@ pub fn custom_placement(
     projection: &LocalProjection,
     ipr_ref: f64,
 ) -> Result<Option<(&'static str, Matrix)>> {
-    let (file, elevation, origin, axis) = match name {
-        "divadlo" => (
-            "national-theatre.glb",
-            190.,
-            [14.41348669212441, 50.081278066926764],
-            [14.414883831157802, 50.08127868567036],
-        ),
-        "fantova" => (
-            "fantova.glb",
-            209.9,
-            [14.43529471573, 50.08317749706],
-            [14.43470698854, 50.08236187463],
-        ),
-        "hus" => (
-            "jan-hus.glb",
-            192.12,
-            [14.4211398634, 50.0877093323],
-            [14.4224351617, 50.0880465985],
-        ),
-        "radnice" => (
-            "old-town-radnice.glb",
-            192.,
-            [14.42067656461, 50.08705286057],
-            [14.42193634864, 50.08744180013],
-        ),
-        "tyn" => (
-            "old-town-tyn.glb",
-            192.,
-            [14.42256235754, 50.08769188768],
-            [14.42297981213, 50.08683391475],
-        ),
-        "mikulas" => (
-            "old-town-mikulas.glb",
-            192.,
-            [14.41990722522, 50.08791563107],
-            [14.42127965138, 50.08808462488],
-        ),
-        "mikulas-ms" => (
-            "mala-strana-nicholas.glb",
-            197.,
-            [14.40327891847233, 50.08795284763178],
-            [14.404_676_251_292_2, 50.08795358928965],
-        ),
-        "sloup" => (
-            "old-town-sloup.glb",
-            192.,
-            [14.42130505449, 50.08737675359],
-            [14.42260032244, 50.08771402386],
-        ),
-        _ => return Ok(None),
-    };
+    let Some(site)=crate::landmark_sites::model(name) else{return Ok(None)};
+    let (file,elevation,origin,axis)=(site.file,site.elevation,site.origin,site.axis);
     ensure!(ipr_ref.is_finite(), "invalid landmark elevation reference");
     let [x, y] = projection.to_local(origin[0], origin[1])?;
     let [ex, ey] = projection.to_local(axis[0], axis[1])?;

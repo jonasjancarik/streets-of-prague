@@ -476,7 +476,7 @@ impl World {
         let render_profile=pavement_budget.as_ref().and_then(|b|b.as_ref().ok()).map_or(crate::ground_work::Profile::Shared,|b|b.ground_work);
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
-        let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(Iterator::count));
+        let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(|rows|rows.filter(|e|e.applies(&tiles[0].metadata)).count()));
         let source_osm_expected=tiles[0].metadata.buildings.iter().enumerate().any(|(i,b)|b.own&&(tiles[0].metadata.ipr.is_none()||b.no_ipr)&&!surfaces.landmarks.excludes_house(i as u32)&&!surfaces.osm_excluded_rows.contains(&(i as u32)));
         let mut world = Self {
             osm_buildings:None,
@@ -556,7 +556,7 @@ impl World {
             // INPUT_BYTES bounds the still-live fetched/decoded caller inputs;
             // retained already includes the old lookup during replacement.
             ensure!(retained.checked_add(captured).and_then(|n|n.checked_add(crate::tile_job::physics_budget::INPUT_BYTES)).and_then(|n|n.checked_add(bound)).is_some_and(|n|n<=crate::tile_job::physics_budget::WORKER_BYTES),"same passage roof worker envelope");
-            let raw=surfaces.ipr_source.as_deref().context("passage roof original IPR")?;world.roofs=if world.landmarks.replacements.is_empty(){crate::roof_surface::RoofSurface::ipr_passages(raw,p)?}else{crate::roof_surface::RoofSurface::ipr_passages_filtered(raw,p,&world.landmarks.parents())?};
+            let raw=surfaces.ipr_source.as_deref().context("passage roof original IPR")?;world.roofs=if world.landmarks.is_empty(){crate::roof_surface::RoofSurface::ipr_passages(raw,p)?}else{crate::roof_surface::RoofSurface::ipr_passages_filtered(raw,p,&world.landmarks.parents())?};
         }
         if source_ground {
             let mut excluded=surfaces.osm_excluded_rows;
@@ -789,7 +789,7 @@ impl World {
             if let Some(o) = &outlines {
                 // Only partially replaced solids require point-wise ownership.
                 // All other polygons retain Canvas coverage until passage paint.
-                if o.surveyed() && !world.landmarks.replacements.is_empty() {
+                if o.surveyed() && !world.landmarks.is_empty() {
                     let id = crate::streaming::TileId(m.i, m.j);
                     polys.extend(m.solid.iter().enumerate()
                         .filter(|(row,_)| !world.landmarks.excludes_solid(*row as u32)
@@ -805,7 +805,7 @@ impl World {
                         .map(|(_,b)| (&b.rings,None)),
                 );
             } else {
-                polys.extend(m.solid.iter().enumerate().filter(|(row,_)|!world.landmarks.replacements.iter().any(|p|p.tile==crate::streaming::TileId(m.i,m.j)&&p.solids.binary_search(&(*row as u32)).is_ok())).map(|(row,p)|(p,Some((crate::streaming::TileId(m.i,m.j),row as u32)))));
+                polys.extend(m.solid.iter().enumerate().filter(|(row,_)|!world.landmarks.sites().any(|p|p.tile==crate::streaming::TileId(m.i,m.j)&&p.solids.binary_search(&(*row as u32)).is_ok())).map(|(row,p)|(p,Some((crate::streaming::TileId(m.i,m.j),row as u32)))));
             }
             polys.extend(m.areas.get("water").into_iter().flatten().map(|p|(p,None)));
             if perimeter || world.levels.is_empty() {
@@ -880,7 +880,7 @@ impl World {
                 let stats = crate::tile_grid::paint_detail(geo, &mut world.cells, outlines.as_ref(), walls,
                     &tile.metadata.sheds, passages, available, &|| source_cancel.is_some_and(|f| f()))?;
                 if let Some(o) = outlines.as_ref()
-                    && (!tile.metadata.fences.is_empty() || !world.landmarks.replacements.is_empty())
+                    && (!tile.metadata.fences.is_empty() || !world.landmarks.is_empty())
                 {
                     let words = world.cells.len().div_ceil(64);
                     let spare = available.checked_sub(words * size_of::<u64>())
@@ -892,7 +892,7 @@ impl World {
                     // the worker's outlines. Repaint only when a model owns
                     // cells, using the same walls, sheds and black passages.
                     let mut original = Vec::new();
-                    let source = if world.landmarks.replacements.is_empty() {
+                    let source = if world.landmarks.is_empty() {
                         &world.cells
                     } else {
                         let scratch = spare.checked_sub(world.cells.len())
@@ -922,7 +922,7 @@ impl World {
                 }
             }
         }
-        if !world.landmarks.replacements.is_empty(){
+        if !world.landmarks.is_empty(){
             let budget=surfaces.pavement_budget.as_ref().context("landmark raster requires actual Source-worker credit")?.as_ref().map_err(|e|anyhow::anyhow!("landmark raster worker: {e:?}"))?;
             let live=crate::streaming::checked_bytes([world.retained_bytes()?,budget.external_bytes,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),world.landmarks.raster_preparation_bound(&world)?])?;
             ensure!(budget.phase_limit<=crate::tile_job::physics_budget::WORKER_BYTES&&live<=budget.phase_limit,"landmark raster same actual Source-worker phase");
@@ -1058,7 +1058,7 @@ impl World {
         if !perimeter {
             for tile in &world.tiles {
                 let walls = crate::steps::garden_walls_with_source(
-                    &tile.metadata.walls,
+                    &tile.metadata.walls, Some(&world.landmarks),
                     |x, y| {
                         if captured_kerbs {
                             world.capture_height(x, y)
@@ -1694,14 +1694,14 @@ impl World {
         if tile.ipr.is_some()&&self.source_ipr_digest.is_none(){return R::MissingIpr;}
         if self.source_osm_expected&&self.osm_buildings.as_ref().is_none_or(|p|!p.belongs(self)){return R::MissingOsm;}
         let Some(expected)=self.source_landmarks_expected else{return R::MissingInputs;};
-        if !self.landmarks.errors.is_empty()||expected>0&&(!self.landmarks.attempted||self.landmarks.replacements.len()!=expected){return R::MissingLandmark;}
+        if !self.landmarks.errors.is_empty()||expected>0&&(!self.landmarks.attempted||self.landmarks.sites().count()!=expected){return R::MissingLandmark;}
         if self.source_shelters_expected&&self.shelters.as_ref().is_none_or(|p|!p.owns(self)){return R::MissingShelter;}
         R::Ready
     }
     /// Roofs belonging to this world, including faces extending into a neighbour.
     /// The streaming host combines the source 3x3 home-tile neighbourhood.
     pub fn rooftop_owned(&self, x: f64, y: f64) -> f64 {
-        self.roofs.at(x,y).max(self.shelters.as_ref().map_or(f64::NEG_INFINITY,|s|s.roof_at(x,y))).max(self.landmarks.replacements.iter().map(|p|p.model.roofs.at(x,y)).fold(f64::NEG_INFINITY,f64::max))
+        self.roofs.at(x,y).max(self.shelters.as_ref().map_or(f64::NEG_INFINITY,|s|s.roof_at(x,y))).max(self.landmarks.sites().map(|p|p.model.roofs.at(x,y)).fold(f64::NEG_INFINITY,f64::max))
     }
     pub fn water_at(&self, x: f64, y: f64) -> Option<bool> {
         self.tiles.iter().zip(&self.water).find_map(|(t, w)| {
@@ -1713,10 +1713,12 @@ impl World {
     /// their shared outline. This precedes the road/structure height wrappers.
     pub fn ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         let h = self.base_ground_on(x, y, side);
-        h - self
+        let h = h - self
             .kerbs
             .as_ref()
-            .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
+            .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN));
+        if side.unwrap_or(0)!=0 || !h.is_finite(){return h}
+        self.landmarks.sites().filter_map(|s|s.model.floor.as_deref()).fold(h,|h,f|f.height(x,y,h))
     }
     fn base_ground_on(&self,x:f64,y:f64,side:Option<u8>)->f64{
         let h=weather_projection::base(self.perimeter,&self.grades,||&self.tiles[0].metadata.magistrala,
