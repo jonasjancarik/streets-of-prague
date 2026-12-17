@@ -31,6 +31,10 @@ impl Default for Effects {
         }
     }
 }
+/// Source looseFurniture.step scales the actual impact by the falling mass.
+pub(super) fn heard(speed: f64, mass: f64) -> f64 {
+    speed * (mass / 300.).sqrt().clamp(0.3, 1.)
+}
 fn serial(b: &Backend, p: &Prop) -> u64 {
     b.world.bodies[p.body.body].user_data as u64
 }
@@ -228,6 +232,12 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn landing_sound_limits_light_and_heavy_masses() {
+        assert_eq!(super::heard(10., 3.), 3.);
+        assert_eq!(super::heard(10., 75.), 5.);
+        assert_eq!(super::heard(10., 600.), 10.);
+    }
     use super::super::{
         PropSource,
         actors::{Inputs, Primitive, Snapshot, TramKey},

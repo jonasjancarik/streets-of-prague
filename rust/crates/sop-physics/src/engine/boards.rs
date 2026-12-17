@@ -8,6 +8,7 @@ pub const TOUGH: f64 = 1.2;
 pub const GIVE: f64 = 0.02;
 pub struct Knock {
     source: Weak<Board>,
+    pub(super) landing: bool,
     pub speed: f64,
     pub mass: f64,
     pub point: [f64; 3],
@@ -31,6 +32,12 @@ impl Default for Batch {
     }
 }
 impl Batch {
+    pub(super) fn take_landing(&mut self, prop: &Prop) -> Option<Knock> {
+        let PropSource::Board(source) = &prop.source else { return None };
+        self.records.iter_mut().find(|r| r.as_ref().is_some_and(|k|
+            k.landing && k.source.ptr_eq(source)
+        ))?.take()
+    }
     pub fn sequence(&self) -> Option<u64> {
         self.sequence
     }
@@ -44,7 +51,10 @@ pub(super) fn landing(b:&Backend,batch:&mut Batch,p:&mut Prop,motion:prop_impact
     if let Some(hit)=benches::prop_landing(b,p,motion)? && hit.closing>2.5 {
         p.heard_step=Some(step);
         let point=b.world.bodies[p.body.body].translation().to_array();
-        emit(batch,p,hit.closing*(MASS/300.).sqrt().clamp(0.3,1.),MASS,point,None)?;
+        emit(batch,p,super::loose_effects::heard(hit.closing,MASS),MASS,point,None)?;
+        let PropSource::Board(source)=&p.source else {return Err(Error::ForeignSource)};
+        let record=batch.records.iter_mut().flatten().find(|k|k.source.ptr_eq(source)).ok_or(Error::ForeignSource)?;
+        record.landing=true;
     }
     Ok(())
 }
@@ -88,6 +98,7 @@ pub(super) fn emit(
         .find(|r| r.is_none())
         .ok_or(Error::Limit)?;
     *slot = Some(Knock {
+        landing:false,
         source: source.clone(),
         speed,
         mass,

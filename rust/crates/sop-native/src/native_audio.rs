@@ -587,8 +587,41 @@ impl Events {
         let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
         // Source looseFurniture.step spills on a hard landing before the
         // crash listener, also when the sound is below CRASH_MIN.
-        for r in batch.records().filter(|r|r.rule.landing()) {
-            let at=[r.point[0],-r.point[2]];
+        use crate::native_physics::prop_impacts::{Falling,Landing};
+        for event in batch.landings() {
+            let r = match event {
+                Landing::Furniture(r) => r,
+                Landing::Extra(hit) => {
+                    let epoch=self.epoch;
+                    let point=hit.point;
+                    let speed=hit.speed;
+                    let output=sound.as_deref_mut();
+                    match &hit.source {
+                        Falling::Board(board) => self.board_knock(stamp.1,board,speed,hit.mass,point,listener,output)?,
+                        Falling::Lamp(lamp) => self.lamp_post_knock(audio::crash::LampKey{
+                            epoch,recipe:lamp.key().recipe,
+                        },speed,point,listener,output)?,
+                        Falling::Wire(pole) => {
+                            let k=pole.key();
+                            self.wire_pole_knock(audio::crash::PoleKey{
+                                epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],ordinal:k.ordinal,digest:k.source_digest,
+                            },speed,point,listener,output)?;
+                        }
+                        Falling::Sign(post) => {
+                            if post.fixed() {return Err("fixed gantry cannot fall");}
+                            let k=post.key();
+                            self.sign_post_knock(audio::crash::SignInput{
+                                key:audio::crash::SignKey{epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],
+                                    mesh:post.mesh(),part:post.part(),digest:k.source},
+                                speed,mass:hit.mass,x:point[0],y:-point[2],
+                            },listener,output)?;
+                        }
+                    }
+                    emit(ImpactSource::Prop,[point[0],-point[2]],speed,!matches!(&hit.source,Falling::Board(_)));
+                    continue;
+                }
+            };
+            let at=r.effect_at;
             if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill,r.furniture.is_some_and(|f| f.bottles())),at,r.closing_speed,false);}
             if let Some(n)=r.notice {
                 emit(ImpactSource::Prop,at,n.speed,!matches!(furniture_sound(r.furniture),audio::CrashKind::Timber|audio::CrashKind::Bottles));

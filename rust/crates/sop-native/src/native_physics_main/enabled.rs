@@ -581,7 +581,7 @@ impl State {
     }
     pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::prop_impacts::Batch>{
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 prop owner absent");
-        self.scene.as_deref_mut().context("R2 prop Scene absent")?.take_r2_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 prop receipt: {e:?}"))
+        self.scene.as_deref_mut().context("R2 prop Scene absent")?.take_ordered_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 prop receipt: {e:?}"))
     }
     pub fn take_r2_npc_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::npc_prop_impacts::Batch>{
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 NPC prop owner absent");

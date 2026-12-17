@@ -1226,7 +1226,7 @@ impl Scene {
                 let prop = &mut self.props[i];
                 if let Some(hit) = super::benches::landing(&self.backend, prop, props[i])
                     .map_err(|e| e.at("furniture landing"))? {
-                    r.prop_effects.furniture_landing(prop, hit, self.steps)?;
+                    r.prop_effects.furniture_landing(&self.backend, prop, hit, self.steps)?;
                 }
             }
             for(i,prop)in self.props.iter_mut().enumerate(){super::wire_poles::landing(&self.backend,&mut self.pole_events,prop,props[i],self.steps)?;}

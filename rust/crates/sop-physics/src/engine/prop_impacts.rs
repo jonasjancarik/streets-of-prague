@@ -14,6 +14,7 @@ pub const CAPACITY: usize = 3 * PROP_CAPACITY;
 pub(super) fn records_bytes(props: usize) -> usize {
     // Live receipts and one independently owned exact-length drain.
     2 * 3 * props * std::mem::size_of::<Option<Receipt>>()
+        + props.min(EXTRA_LIMIT) * size_of::<(usize, ExtraLanding)>()
 }
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +51,8 @@ pub struct Receipt {
     pub first_fixed_response: bool,
     pub spill: u8,
     pub point: [f64; 3],
+    /// Body centre for loose landings, solver point for direct impacts.
+    pub effect_at: [f64; 2],
     pub normal: [f64; 3],
     pub impulse_to_prop: [f64; 3],
     pub closing_speed: f64,
@@ -59,8 +62,27 @@ pub struct Receipt {
     pub heard: f64,
     pub notice: Option<Notice>,
 }
+const EXTRA_LIMIT: usize = super::boards::CAPACITY + super::lamp_posts::CAPACITY
+    + super::wire_poles::CAPACITY + super::sign_posts::CAPACITY;
+pub struct ExtraLanding {
+    pub source: Falling,
+    pub point: [f64;3],
+    pub speed: f64,
+    pub mass: f64,
+}
+pub enum Falling {
+    Board(std::sync::Arc<sop_world::building_close::Board>),
+    Lamp(std::sync::Arc<crate::native_lamp_post_source::Lamp>),
+    Wire(std::sync::Arc<sop_world::native_wire_poles::Pole>),
+    Sign(std::sync::Arc<sop_world::traffic_signs::post::Post>),
+}
+pub enum Landing<'a> {
+    Furniture(&'a Receipt),
+    Extra(&'a ExtraLanding),
+}
 /// Private construction, no Clone: a drained step cannot replay on GPU recovery.
 pub struct Batch {
+    extra: Vec<(usize, ExtraLanding)>,
     epoch: u64,
     sequence: u64,
     records: Box<[Option<Receipt>]>,
@@ -68,6 +90,21 @@ pub struct Batch {
     owned:Option<sop_core::city_identity::CityActorId>,
 }
 impl Batch {
+    // Each extra is inserted before the next ordinary landing. Both streams
+    // are already ordered by the same detachment serial, independent of tile.
+    pub fn landings(&self) -> impl Iterator<Item=Landing<'_>> {
+        let mut ordinary = self.records().filter(|r| r.rule.landing());
+        let mut extra = self.extra.iter().peekable();
+        let mut consumed = 0;
+        std::iter::from_fn(move || {
+            if extra.peek().is_some_and(|(index,_)| *index == consumed) {
+                return extra.next().map(|(_,hit)| Landing::Extra(hit));
+            }
+            let hit = ordinary.next()?;
+            consumed += 1;
+            Some(Landing::Furniture(hit))
+        })
+    }
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -298,12 +335,13 @@ fn bin_spill_budget_obeys_detachment_landing_thresholds_and_caps() {
     assert_eq!(spill_count(&mut 0,50.,true),120);
 }
 impl Effects {
-    pub(super) fn furniture_landing(&mut self,prop:&mut Prop,hit:Solved,sequence:u64)->Result<(),Error>{
+    pub(super) fn furniture_landing(&mut self,backend:&super::Backend,prop:&mut Prop,hit:Solved,sequence:u64)->Result<(),Error>{
         if !(prop.is_bench()||matches!(prop.source,super::PropSource::Bin(_)))||!prop.detached||hit.closing<=2.5||prop.heard_step.is_some_and(|s|(sequence-s)as f64*super::DT<=0.25){return Ok(())}
         prop.heard_step=Some(sequence);
         let mass=prop.mass();
-        let heard=hit.closing*(mass/300.).sqrt().clamp(0.3,1.);
-        let receipt=Receipt{furniture:prop.furniture_family(),body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:if prop.is_bench(){Rule::BenchLanding}else{Rule::BinLanding},spill:bin_spill(prop,hit.closing,true),first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass})};
+        let heard=super::loose_effects::heard(hit.closing,mass);
+        let centre=backend.world.bodies[prop.body.body].translation();
+        let receipt=Receipt{effect_at:[centre.x,-centre.z],furniture:prop.furniture_family(),body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:if prop.is_bench(){Rule::BenchLanding}else{Rule::BinLanding},spill:bin_spill(prop,hit.closing,true),first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass})};
         let slot=self.len;
         if slot>=self.records.len(){return Err(Error::Limit);}
         self.len+=1;
@@ -347,6 +385,7 @@ impl Effects {
         }
         self.pending = false;
         Ok(Batch {
+            extra:Vec::new(),
             epoch,
             sequence,
             records: self.records[..self.len].into(),
@@ -478,6 +517,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
             rule,
             first_fixed_response: fallback,
             spill: fixing.map_or(0,|v|bin_spill(prop,v,false)),
+            effect_at: [hit.point.x,-hit.point.z],
             point: hit.point.to_array(),
             normal: hit.normal.to_array(),
             impulse_to_prop: hit.impulse.to_array(),
@@ -524,6 +564,7 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
         },
         first_fixed_response: false,
         spill: 0,
+        effect_at: [80., -206.],
         point: [80., 12., 206.],
         normal: [1., 0., 0.],
         impulse_to_prop: [150., 0., 0.],
@@ -539,6 +580,7 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
         }),
     });
     Batch {
+        extra:Vec::new(),
         epoch,
         sequence,
         records,
@@ -731,4 +773,57 @@ pub(super) fn exercise_pair_fixture(
     assert_eq!(r.spill, 7);
     assert!(r.damage > 0. && prop.pending_fixing.is_none());
     assert!(apply_contact(&mut b, &mut prop, None, &mut car, chassis, am, bm, 1).unwrap().is_none());
+}
+
+impl super::Scene {
+    /// Transfer the exact falling pieces once. Retain the original family
+    /// queues for contact and detachment sounds, and for standalone callers.
+    pub fn take_ordered_prop_impacts(&mut self, epoch:u64)->Result<Batch,Error> {
+        use super::PropSource;
+        let mut batch=self.take_r2_prop_impacts(epoch)?;
+        let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;
+        let order=r.loose.release_order();
+        let count=self.board_events.records().filter(|k|k.landing).count()
+            +self.sign_events.records().filter(|k|k.kind==super::sign_posts::Kind::Landing).count()
+            +self.lamp_events.records().filter(|k|k.kind==super::lamp_posts::Kind::Landing).count()
+            +self.pole_events.records().filter(|k|k.kind==super::wire_poles::Kind::Landing).count();
+        if count==0 {return Ok(batch);}
+        if count>EXTRA_LIMIT || count>self.props.len(){return Err(Error::Limit);}
+        batch.extra.try_reserve_exact(count).map_err(|_|Error::Limit)?;
+        if batch.extra.capacity()>count {return Err(Error::Limit);}
+        let mut ordinary=batch.records[..batch.len].iter().flatten().filter(|k| k.rule.landing()).peekable();
+        let mut index=0;
+        for i in order {
+            let p=&self.props[i];
+            if p.heard_step!=Some(self.steps){continue;}
+            let hit=match &p.source {
+                PropSource::Board(..)=>self.board_events.take_landing(p).map(|hit| {
+                    let source=Falling::Board(hit.source().ok_or(Error::ForeignSource)?);
+                    Ok::<_,Error>(ExtraLanding{source,point:hit.point,speed:hit.speed,mass:hit.mass})
+                }).transpose()?,
+                PropSource::Lamp(..)=>self.lamp_events.take_landing(p).map(|hit| {
+                    let source=Falling::Lamp(hit.source().ok_or(Error::ForeignSource)?);
+                    Ok::<_,Error>(ExtraLanding{source,point:hit.point,speed:hit.speed,mass:hit.mass})
+                }).transpose()?,
+                PropSource::Sign(..)=>self.sign_events.take_landing(p).map(|hit| {
+                    let source=Falling::Sign(hit.source().ok_or(Error::ForeignSource)?);
+                    Ok::<_,Error>(ExtraLanding{source,point:hit.point,speed:hit.speed,mass:hit.mass})
+                }).transpose()?,
+                PropSource::Pole(..)=>self.pole_events.take_landing(p).map(|hit| {
+                    let source=Falling::Wire(hit.source().ok_or(Error::ForeignSource)?);
+                    Ok::<_,Error>(ExtraLanding{source,point:hit.point,speed:hit.speed,mass:hit.mass})
+                }).transpose()?,
+                PropSource::Bin(..)|PropSource::Bench(..)=>{
+                    if ordinary.peek().is_some_and(|k|Some(k.row)==p.row && k.home==p.home && k.source_digest==p.digest) {
+                        ordinary.next();
+                        index+=1;
+                    }
+                    None
+                }
+            };
+            if let Some(hit)=hit {batch.extra.push((index,hit));}
+        }
+        if ordinary.next().is_some() || batch.extra.len()!=count {return Err(Error::ForeignSource);}
+        Ok(batch)
+    }
 }

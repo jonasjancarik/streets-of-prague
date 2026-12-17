@@ -47,6 +47,12 @@ impl Default for Batch {
     }
 }
 impl Batch {
+    pub(super) fn take_landing(&mut self, prop: &Prop) -> Option<Knock> {
+        let PropSource::Sign(source, _) = &prop.source else { return None };
+        self.records.iter_mut().find(|r| r.as_ref().is_some_and(|k|
+            k.kind == Kind::Landing && k.source.ptr_eq(source)
+        ))?.take()
+    }
     pub fn sequence(&self) -> Option<u64> {
         self.sequence
     }
@@ -698,19 +704,17 @@ pub(super) fn landing(
         return Ok(());
     };
     let post=of(prop).ok_or(Error::ForeignSource)?;
-    let signal=post.signal_id().is_some();
-    let threshold=if signal {2.5} else {1.5};
-    if hit.closing > threshold
+    if hit.closing > 2.5
         && prop.heard_step.is_none_or(|s| (sequence - s) as f64 * DT > 0.25)
     {
         prop.heard_step = Some(sequence);
-        let speed=if signal {hit.closing*(post.mass()/300.).sqrt().clamp(0.3,1.)} else {hit.closing};
+        let speed=super::loose_effects::heard(hit.closing,post.mass());
         events.emit(
             prop,
             Kind::Landing,
             speed,
             post.mass(),
-            hit.point.to_array(),
+            backend.world.bodies[prop.body.body].translation().to_array(),
             None,
         )?;
     }

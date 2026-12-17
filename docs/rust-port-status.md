@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R925 Merge mapped post and board landings into release order (17 Dec 2026)
+
+Native R2 now transfers solved lamp, wire, sign and board landings into the same release order as bins and benches, retaining their models through the deferred listener. Source mass scaling, threshold, cooldown and body-centred effects apply after city contacts and before fires. The solved contact point remains available separately. Strict native and wasm checks passed and native and physics test code compiled. Recheck mixed landings, debris order, spill RNG, streaming retirement and audio timing. No gameplay qualification.
+
 ## R924 Deliver loose furniture landings after city contacts (17 Dec 2026)
 
 The R2 production host retains one scene-stamped furniture batch through held city prefixes. Detached bins, recycling containers and bench-family landings consume gameplay draws in release order after tram and person contacts, before Fires and before loose pairs. Profiles without an initialized city step still finish the same receipt. Stale and duplicate finishes fail. Strict native and wasm passed, native and physics test code compiled. Recheck mixed crash audio and particle order. Other post and board batches still have separate listeners.

@@ -1046,13 +1046,15 @@ mod tests {
             effects.begin();
             if let Some(hit) = landing(&scene.backend, &scene.props[0], motion).unwrap() {
                 effects
-                    .furniture_landing(&mut scene.props[0], hit, 1000 + n)
+                    .furniture_landing(&scene.backend, &mut scene.props[0], hit, 1000 + n)
                     .unwrap();
             }
             effects.finish();
             let batch = effects.take(1, 1000 + n).unwrap();
             for r in batch.records() {
                 assert!(r.rule.landing());
+                let c=scene.backend.world.bodies[scene.props[0].body.body].translation();
+                assert_eq!(r.effect_at,[c.x,-c.z]);
                 assert_eq!(r.notice.unwrap().mass, MASS);
                 floor = Some(*r);
             }
