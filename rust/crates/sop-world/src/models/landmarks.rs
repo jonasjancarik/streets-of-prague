@@ -115,6 +115,7 @@ pub struct Prepared {
     pub textures: Vec<Texture>,
     pub primitives: Vec<Primitive>,
     pub(crate) floor: Option<Box<crate::landmark_sites::Floor>>,
+    pub dial: Option<Box<Dial>>,
     pub roofs: LandmarkRoofs,
     pub bounds: [[f64; 3]; 2],
     pub preparation_bytes: usize,
@@ -243,18 +244,22 @@ impl Prepared {
             .as_array()
             .context("landmark primitives")?;
         ensure!(
-            !pieces.is_empty()
-                && pieces.len() <= MAX_TEXTURES,
+            !pieces.is_empty() && pieces.len() <= MAX_TEXTURES,
             "whole landmark bounded material profile"
         );
-        let finish = json["meshes"][0]["extras"].get("finishView").map(|v| -> Result<&[u8]> {
-            let view=&json["bufferViews"][number(v)?];
-            ensure!(number(&view["buffer"])?==0,"landmark finish buffer");
-            let offset=view.get("byteOffset").map(number).transpose()?.unwrap_or(0);
-            let len=number(&view["byteLength"])?;
-            bin.get(offset..offset.checked_add(len).context("finish length")?).context("landmark finish view")
-        }).transpose()?;
-        let scale=vector(node,"scale",[1.;3])?[0]*64.;
+        let finish = json["meshes"][0]["extras"]
+            .get("finishView")
+            .map(|v| -> Result<&[u8]> {
+                let view = &json["bufferViews"][number(v)?];
+                ensure!(number(&view["buffer"])? == 0, "landmark finish buffer");
+                let offset = view.get("byteOffset").map(number).transpose()?.unwrap_or(0);
+                let len = number(&view["byteLength"])?;
+                bin.get(offset..offset.checked_add(len).context("finish length")?)
+                    .context("landmark finish view")
+            })
+            .transpose()?;
+        let scale = vector(node, "scale", [1.; 3])?[0] * 64.;
+        let glass = crate::landmark_sites::model(name).and_then(|m| m.glass.as_ref());
         let mut total_v = 0usize;
         let mut total_t = 0usize;
         for p in pieces {
@@ -376,13 +381,35 @@ impl Prepared {
                 vertices.push(Attributes {
                     normal: n.as_vec3().to_array(),
                     uv: tex.map(|v| v as f32),
-                    finish: if let (Some(data),Some(n))=(finish.filter(|d|d.len()==pos.count),normal.as_ref()){
-                        let [x,y,z]=std::array::from_fn(|k|pos.component(i,k));
-                        let [nx,ny,nz]=std::array::from_fn(|k|n.component(i,k));
-                        let (u,v)=if ny.abs()>0.8{(x,-z)}else{((nz*x-nx*z)/nx.hypot(nz),y)};
-                        let pack=|f:f64| (f*scale+0.5).floor() as i64 as i16;
-                        [pack(u),pack(v),i16::from(data[i]>>5)*4096,i16::from(data[i]&31)*1024]
-                    }else{[0;4]},
+                    finish: {
+                        let mut data = if let (Some(data), Some(n)) =
+                            (finish.filter(|d| d.len() == pos.count), normal.as_ref())
+                        {
+                            let [x, y, z] = std::array::from_fn(|k| pos.component(i, k));
+                            let [nx, ny, nz] = std::array::from_fn(|k| n.component(i, k));
+                            let (u, v) = if ny.abs() > 0.8 {
+                                (x, -z)
+                            } else {
+                                ((nz * x - nx * z) / nx.hypot(nz), y)
+                            };
+                            let pack = |f: f64| (f * scale + 0.5).floor() as i64 as i16;
+                            [
+                                pack(u),
+                                pack(v),
+                                i16::from(data[i] >> 5) * 4096,
+                                i16::from(data[i] & 31) * 1024,
+                            ]
+                        } else {
+                            [0; 4]
+                        };
+                        // Use the unused low bits of the two integer finish channels.
+                        if let Some(glass) = glass {
+                            let [strength, street] = glass.classify(tex);
+                            data[2] |= strength;
+                            data[3] |= street;
+                        }
+                        data
+                    },
                 });
             }
             let ix = p
@@ -415,10 +442,15 @@ impl Prepared {
             let material_id = number(&p["material"])?;
             let material = &json["materials"][material_id];
             let factors = &material["pbrMetallicRoughness"];
-            let [r,g,b,a]=vector(factors,"baseColorFactor",[1.;4])?;
+            let [r, g, b, a] = vector(factors, "baseColorFactor", [1.; 4])?;
             let blend = style == Style::Authored && material["alphaMode"] == "BLEND";
-            ensure!([r,g,b]==[1.;3] && ((blend && a>0. && a<1.) || (a==1. && material.get("alphaMode").is_none_or(|v|v=="OPAQUE"))), "landmark white atlas factor");
-            let transparency = ((1.-a)*100.).round() as u32;
+            ensure!(
+                [r, g, b] == [1.; 3]
+                    && ((blend && a > 0. && a < 1.)
+                        || (a == 1. && material.get("alphaMode").is_none_or(|v| v == "OPAQUE"))),
+                "landmark white atlas factor"
+            );
+            let transparency = ((1. - a) * 100.).round() as u32;
             let map = &factors["baseColorTexture"];
             ensure!(
                 map.get("texCoord").is_none_or(|v| v == 0) && map.get("extensions").is_none(),
@@ -473,7 +505,8 @@ impl Prepared {
                 at
             };
             let side = material["doubleSided"].as_bool().unwrap_or(false);
-            let material = material_id as u32 | transparency << 8 | if side { DOUBLE_SIDED } else { 0 };
+            let material =
+                material_id as u32 | transparency << 8 | if side { DOUBLE_SIDED } else { 0 };
             primitives.push(Primitive {
                 first_triangle: first as u32,
                 triangles: (triangles.len() - first) as u32,
@@ -490,10 +523,15 @@ impl Prepared {
             map: Arc::downgrade(index),
             vertices,
             triangles,
+            dial: Dial::decode(node, world, scale / 64., &positions)?,
             positions,
             textures,
             primitives,
-            floor: if style==Style::Authored {crate::landmark_sites::Floor::decode(name,node,scene)?}else{None},
+            floor: if style == Style::Authored {
+                crate::landmark_sites::Floor::decode(name, node, scene)?
+            } else {
+                None
+            },
             roofs,
             bounds,
             preparation_bytes: envelope,
@@ -604,7 +642,8 @@ impl Prepared {
                 .iter()
                 .map(|t| t.jpeg.capacity() + t.rgb8.as_ref().map_or(0, Vec::capacity))
                 .sum::<usize>()
-            + self.floor.as_ref().map_or(0,|f|f.bytes())
+            + usize::from(self.dial.is_some()) * size_of::<Dial>()
+            + self.floor.as_ref().map_or(0, |f| f.bytes())
             + self.roofs.retained_bytes()
             - size_of::<LandmarkRoofs>()
             + 2 * size_of::<usize>()
@@ -617,11 +656,13 @@ impl Prepared {
     }
     /// Cumulative upload work: retained allocations, every level0 copy, mip uniform.
     pub fn upload_bytes(&self) -> usize {
-        self.gpu_bytes() + self.textures.iter().map(Texture::rgba_bytes).sum::<usize>() + upload_budget::MIP_UNIFORM_BYTES
+        self.gpu_bytes()
+            + self.textures.iter().map(Texture::rgba_bytes).sum::<usize>()
+            + upload_budget::MIP_UNIFORM_BYTES
     }
     /// All retained resources plus the maximum actually outstanding stripe.
-    pub fn bounded_upload_bytes(&self)->Result<usize>{
-        upload_budget::admission_bytes(self.gpu_bytes(),self.textures.iter().map(|t|t.size))
+    pub fn bounded_upload_bytes(&self) -> Result<usize> {
+        upload_budget::admission_bytes(self.gpu_bytes(), self.textures.iter().map(|t| t.size))
             .context("landmark bounded aligned stripe invoice")
     }
 }
@@ -690,4 +731,79 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
         at += size;
     }
     anyhow::bail!("landmark JPEG frame missing")
+}
+#[derive(serde::Deserialize)]
+struct Hand {
+    first: usize,
+    count: usize,
+    period: f64,
+    pivot: [f64; 3],
+    right: [f64; 2],
+}
+pub struct Dial {
+    hands: [Hand; 8],
+    matrix: landmark_roofs::Matrix,
+    scale: f64,
+    offsets: [[f64; 2]; 64],
+}
+impl Dial {
+    fn decode(
+        node: &Value,
+        matrix: landmark_roofs::Matrix,
+        scale: f64,
+        positions: &[[f64; 3]],
+    ) -> Result<Option<Box<Self>>> {
+        let Some(rows) = node["extras"].get("clockHands") else {
+            return Ok(None);
+        };
+        let hands: [Hand; 8] = serde::Deserialize::deserialize(rows)?;
+        let mut offsets = [[0.; 2]; 64];
+        let inv = glam::DMat4::from_cols_array(&matrix).inverse();
+        for (i, h) in hands.iter().enumerate() {
+            ensure!(
+                scale > 0.
+                    && h.count == 8
+                    && h.first
+                        == positions
+                            .len()
+                            .checked_sub(64 - i * 8)
+                            .context("clock hand suffix")?
+                    && matches!(h.period, 60. | 720.),
+                "Jindrisska dial ranges"
+            );
+            let [x, y, z] = h.pivot.map(|v| v / scale);
+            let [dx, dz] = h.right;
+            for j in 0..8 {
+                let [a, b, c] = inv
+                    .transform_point3(glam::DVec3::from_array(positions[h.first + j]))
+                    .to_array();
+                offsets[i * 8 + j] = [(a - x) * dx + (c - z) * dz, b - y];
+            }
+        }
+        Ok(Some(Box::new(Self {
+            hands,
+            matrix,
+            scale,
+            offsets,
+        })))
+    }
+    pub fn vertices(&self, model: &Prepared, minute: u32) -> (usize, [Vertex; 64]) {
+        let first = self.hands[0].first;
+        let result = std::array::from_fn(|i| {
+            let h = &self.hands[i / 8];
+            let (s, c) = (f64::from(minute) * std::f64::consts::TAU / h.period).sin_cos();
+            let [u, v] = self.offsets[i];
+            let across = c * u + s * v;
+            let [x, y, z] = h.pivot.map(|p| p / self.scale);
+            let [dx, dz] = h.right;
+            let local = [x + dx * across, y - s * u + c * v, z + dz * across]
+                .map(|p| (p * 32767. + 0.5).floor() / 32767.);
+            let mut vert = model
+                .display_vertex(first + i)
+                .expect("validated dial hand suffix");
+            vert.position = landmark_roofs::transform(self.matrix, local).map(|p| p as f32);
+            vert
+        });
+        (first, result)
+    }
 }

@@ -60,6 +60,7 @@ pub(crate) struct GpuModel {
     pub ticket: Ticket,
     source: Weak<Replacement>,
     world: Weak<World>,
+    minute: std::sync::atomic::AtomicU32,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
@@ -76,6 +77,18 @@ pub(crate) struct GpuImage {
     bind: wgpu::BindGroup,
 }
 impl GpuModel {
+    pub(crate) fn update_dial(&self,queue:&wgpu::Queue,minute:u32,stats:&mut crate::diagnostics::DrawStats){
+        use std::sync::atomic::Ordering;
+        if self.minute.load(Ordering::Relaxed)==minute{return;}
+        if let Some(source)=self.source.upgrade() && let Some(dial)=&source.model.dial {
+            let (start,vertices)=dial.vertices(&source.model,minute);
+            let bytes=bytemuck::cast_slice(&vertices);
+            queue.write_buffer(&self.vertices,(start*40) as u64,bytes);
+            stats.upload_bytes+=bytes.len() as u64;
+            stats.upload_calls+=1;
+        }
+        self.minute.store(minute,Ordering::Relaxed);
+    }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
  if !self.visible(matrix){return;}let Some(source)=self.source.upgrade()else{return;};pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);for part in &source.model.primitives{if part.opacity()<100{continue;}pass.set_pipeline(kit.landmark(part.double_sided()));pass.draw_indexed(part.first_triangle*3..(part.first_triangle+part.triangles)*3,0,0..1);stats.sun_shadow_landmark_draws+=1;stats.sun_shadow_triangles+=u64::from(part.triangles);}
  }
@@ -322,12 +335,7 @@ impl crate::Renderer {
             anisotropy_clamp: self.texture_filtering.authored(4),
             ..Default::default()
         });
-        let empty = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("landmark unused group2"),
-                entries: &[],
-            });
+        let environment=self.car_environment()?;
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -335,7 +343,7 @@ impl crate::Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&layout),
-                    Some(&empty),
+                    Some(&environment.layout),
                     Some(&shared.layout),
                 ],
                 immediate_size: 0,
@@ -344,7 +352,7 @@ impl crate::Renderer {
                 label: Some("authored static landmark Lambert atlas"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Snorm16x4];
+        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Sint16x4];
         let make_pipeline = |cull_mode, transparent:bool| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("authored landmark opaque HDR"),
@@ -680,7 +688,7 @@ impl crate::Renderer {
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("private landmark vertices"),
             size: vertex_bytes as u64,
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: true,
         });
         let indices = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -764,6 +772,7 @@ impl crate::Renderer {
             ticket,
             source: Arc::downgrade(source),
             world: Arc::downgrade(world),
+            minute: std::sync::atomic::AtomicU32::new(u32::MAX),
             vertices,
             indices,
             count: u32::try_from(model.triangles.len() * 3)?,

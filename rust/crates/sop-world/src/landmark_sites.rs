@@ -11,6 +11,7 @@ pub(crate) struct Model<'a> {
     pub axis: [f64; 2],
     pub elevation: f64,
     pub floor: bool,
+    pub glass: Option<Glass>,
 }
 #[derive(Deserialize)]
 struct Models<'a> {
@@ -147,5 +148,22 @@ impl Floor {
                 .sum::<usize>()
             + self.tops.capacity() * size_of::<(f64, Polygon)>()
             + self.tops.iter().map(|(_, r)| lines(r)).sum::<usize>()
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Glass {
+    panes: Vec<[i32; 4]>,
+    street: i16,
+    strength: i16,
+}
+impl Glass {
+    pub fn classify(&self, uv: [f64; 2]) -> [i16; 2] {
+        let [x, y] = uv.map(|v| (v * 65535. + 0.5).floor() as i32);
+        let hit = self
+            .panes
+            .iter()
+            .any(|&[a, b, c, d]| x >= a - 1 && x <= c + 1 && y >= b - 1 && y <= d + 1);
+        [if hit { self.strength } else { 0 }, self.street]
     }
 }

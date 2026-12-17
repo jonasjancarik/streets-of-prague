@@ -29,12 +29,12 @@ pub fn shader() -> Result<String> {
     source = source
         .replace(
             "@location(2) color: vec3<f32>)",
-            "@location(2) landmark_uv:vec2<f32>,@location(3) finish:vec4<f32>,@builtin(instance_index) landmark_part:u32)",
+            "@location(2) landmark_uv:vec2<f32>,@location(3) finish:vec4<i32>,@builtin(instance_index) landmark_part:u32)",
         )
-        .replace("out.color = color;out.world=position;out.wear_local=vec3(0.);out.wear_original=color;", "out.color = vec3(1.-f32(landmark_part&127u)*.01,f32(landmark_part>>7u),1.);out.world=position;out.wear_local=vec3(0.);out.wear_original=vec3(1.);")
+        .replace("out.color = color;out.world=position;out.wear_local=vec3(0.);out.wear_original=color;", "out.color = vec3(1.-f32(landmark_part&127u)*.01,f32(landmark_part>>7u),1.);out.world=position;out.wear_local=vec3(f32(finish.z&127)*.01,f32(finish.w&7),0.);out.wear_original=vec3(1.);")
         .replace(
             "out.view_depth=out.clip.w;return out;",
-            "out.landmark_uv=landmark_uv;out.finish=finish;out.view_depth=out.clip.w;return out;",
+            "out.landmark_uv=landmark_uv;out.finish=vec4<f32>(vec4<i32>(finish.xy,finish.z&28672,finish.w&31744))/32767.;out.view_depth=out.clip.w;return out;",
         );
     source.push_str(crate::native_windows::ROOF_TILES);
     source.push_str(include_str!("../../../../shaders/native_landmarks.wgsl"));

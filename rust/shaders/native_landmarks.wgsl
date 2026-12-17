@@ -1,3 +1,26 @@
+@group(2) @binding(8) var<uniform> lm_environment:vec4<f32>;
+@group(2) @binding(9) var lm_strips:texture_2d<f32>;
+@group(2) @binding(10) var lm_sampler:sampler;
+fn lm_glass(uv:vec2<f32>,world:vec3<f32>,n:vec3<f32>)->vec3<f32>{
+ if uv.x<=0.{return vec3(0.);}
+ let eye=normalize(camera.eye.xyz-world);
+ let ray=reflect(-eye,n);
+ let day=dot(light.sky_ref.rgb,vec3(.3,.59,.11));
+ let haze=mix(light.sky_ref.rgb,vec3(day),.64);
+ let sky=mix(haze*8.,light.sky_ref.rgb*3.2,smoothstep(.05,.85,ray.y));
+ var glaze=mix(light.street_ref.rgb,sky,smoothstep(-.12,.14,ray.y));
+ let v=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);
+ if lm_environment.x>.5&&v>=0.&&v<=1.{
+  let at=vec2(atan2(ray.z,ray.x)/6.2831853+.5,1.-(uv.y+clamp(v,.01,.99))/7.);
+  let strip=textureSampleLevel(lm_strips,lm_sampler,at,2.);
+  glaze=mix(glaze,strip.rgb*dot(light.street_ref.rgb,vec3(.3,.59,.11))*18.,strip.a);
+ }
+ let sunward=dot(ray.xz,light.sun.xz)/max(length(ray.xz)*length(light.sun.xz),.001);
+ let silver=smoothstep(.59,.97,sunward)*smoothstep(-.42,-.02,ray.y);
+ glaze+=vec3(1.,.99,.94)*day*24.*silver*smoothstep(.003,.018,day);
+ let slant=1.-clamp(abs(dot(eye,n)),0.,1.);
+ return glaze*uv.x*(.46+.74*slant*slant);
+}
 @group(1) @binding(5) var landmark_detail:texture_2d<f32>;
 fn landmark_finish(s:vec4<f32>, world:vec3<f32>, n:vec3<f32>)->f32{
  let k=floor(s.z*8.+.5);
@@ -45,5 +68,5 @@ fn lm_roof(color:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  if(input.world.y>landmark_cut.value.y&&distance(input.world.xz,landmark_cut.value.xz)<landmark_cut.value.w){discard;}
  var normal=normalize(input.normal);if input.color.g>.5&&!front{normal=-normal;}
  color*=landmark_finish(input.finish,input.world,normal);
- return source_apply_fog(vec4(source_lambert(color,normal,input.world),input.color.r),input.view_depth);
+ return source_apply_fog(vec4(source_lambert(color,normal,input.world)+lm_glass(input.wear_local.xy,input.world,normal),input.color.r),input.view_depth);
 }

@@ -83,7 +83,7 @@ impl crate::Renderer {
   // No fallible operation or allocation follows the current-owner transfer.
   for ((gpu,source),mut images) in self.pages[&old].landmarks.iter().zip(&world.landmarks.replacements).zip(images){
    for image in &gpu.images{images.push(GpuImage{texture:image.texture.clone(),style:image.style.clone(),bind:image.bind.clone()});}
-   models.push(GpuModel{upload:None,shared:Some(owner.clone()),ticket:next,source:Arc::downgrade(source),world:Arc::downgrade(world),vertices:gpu.vertices.clone(),indices:gpu.indices.clone(),count:gpu.count,images,bounds:gpu.bounds,texture_bytes:gpu.texture_bytes});
+   models.push(GpuModel{upload:None,shared:Some(owner.clone()),ticket:next,source:Arc::downgrade(source),world:Arc::downgrade(world),minute:std::sync::atomic::AtomicU32::new(u32::MAX),vertices:gpu.vertices.clone(),indices:gpu.indices.clone(),count:gpu.count,images,bounds:gpu.bounds,texture_bytes:gpu.texture_bytes});
   }
   self.pages.get_mut(&next).unwrap().landmarks=models;
   Ok(true)

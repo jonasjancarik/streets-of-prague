@@ -18,9 +18,22 @@ registerHooks({load(url,c,next){
 const {models,placedSites,portals,customFloors,withCastleLandmarks}=await import('../src/customLandmark.ts?placements');
 const all=withCastleLandmarks(survey,index);
 const placed=withCastleLandmarks([],index);
+const glass=readFileSync('src/landmarkGlass.ts','utf8');
+const kinds=readFileSync('src/reflections.ts','utf8').match(/export const KINDS = (\[.*?\])/)[1];
+const classification=glass.slice(glass.indexOf('const modern'),glass.indexOf('// Existing models'));
+const {modern,streets,KINDS}=await import('data:text/javascript,'+encodeURIComponent(ts.transpileModule(classification+'\nexport {modern,streets};export const KINDS='+kinds+';', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText));
+const legacy=read('assets/landmark-glass.json');
+function glassData(file) {
+ const name=file.split('/').pop().slice(0,-4),raw=readFileSync(existsSync('public/e0af0444/'+file)?'public/e0af0444/'+file:'public/'+file);
+ const data=JSON.parse(raw.toString('utf8',20,20+raw.readUInt32LE(12))).nodes[0].extras??{};
+ const panes=data.glassPanes??(data.glassUV?[data.glassUV.map(v=>Math.round(v*65535))]:legacy[name]);
+ if(!panes?.length)return {};
+ const street=Math.max(0,KINDS.findIndex(k=>streets[k]?.includes(name)));
+ return {glass:{panes,street,strength:data.glassUV?100:modern.has(name)?56:14}};
+}
 const roster=[...models].map(([name,{file,origin,axis,elevation,tube}])=>{
   if(!existsSync('public/'+file))throw Error(file);
-  return {name,file,origin,axis,elevation,tube,floor:customFloors.has(name)};
+  return {name,file,origin,axis,elevation,tube,floor:customFloors.has(name),...glassData(file)};
 });
 const out=JSON.stringify({bbox:index.bbox_wgs84,origin:index.origin,tile:index.tile,models:roster,placed})+'\n';
 const path='rust/assets/landmark-sites-e0af0444.json';

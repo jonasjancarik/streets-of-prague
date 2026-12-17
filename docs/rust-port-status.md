@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1045 Reflect the city in landmark panes and animate tower clocks (17 Dec 2026)
+
+111 authored landmark pane sets now use Source UV selection and street kinds. Strength and district occupy unused bits in the finish channels, with the live car environment supplying strip mips and the current sky, street and sun lighting. The eight Jindrisska hands rotate from their original offsets once per game minute on the same display and shadow buffer. Catalogue regeneration, strict Windows and Wasm checks and native/world/render test compilation passed. Device validation remains outstanding.
+
 ## R1044 Apply Source landmark finish and surface relief (17 Dec 2026)
 
 Decoded 114 authored finish views and transformed facade tangent and height coordinates at the same quantization as the Source. The renderer now uses the linear landmark detail mip chain, material wear, ambient occlusion and glazing response. Updated vertex stride, shadow passes, filtering transactions, atlas billing and upload planner admission to match the model decoder. Strict Windows, Wasm and native/world/render test compilation passed. Shader and run-time behavior remain unverified.

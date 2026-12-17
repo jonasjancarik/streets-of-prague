@@ -50,6 +50,7 @@ impl LightingUniform {
     /// Same 128-byte ABI: this audited padding word had no shader consumers.
     /// Native/browser High constructors stay zero; no family or binding grows.
     pub fn with_look(mut self,on:bool)->Self{self.sun_direction[3]=f32::from(!on);self}
+    pub(crate) fn dial_minute(&self)->u32{(self.sky_ref[3]*60.).floor() as u32%720}
     pub fn look(&self)->bool{self.sun_direction[3]==0.}
     pub fn bytes(&self) -> &[u8] {
         bytemuck::bytes_of(self)
