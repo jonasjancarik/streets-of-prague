@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 #[derive(Clone, Copy)]
 pub struct Frame {
     pub picture: Picture,
+    pub rail: Option<sop_core::rail_ride::View>,
     pub ground: f64,
 }
 #[repr(C)]
@@ -27,6 +28,7 @@ struct Packed {
     base: [f32; 4],
     models: [[[f32; 4]; 4]; TRAIN],
     flags: [u32; 4],
+    portals: [[f32; 4]; sop_core::rail_ride::TUNNELS],
 }
 fn pack(source: &PreparedMetroRide, frame: Frame) -> Result<Packed> {
     let f = frame.picture;
@@ -51,7 +53,28 @@ fn pack(source: &PreparedMetroRide, frame: Frame) -> Result<Packed> {
         "Metro finite picture"
     );
     let mut models = [glam::Mat4::IDENTITY.to_cols_array_2d(); TRAIN];
-    if f.train.is_some() {
+    ensure!(source.network().lines()[f.line].rail.is_some()==frame.rail.is_some(), "rail picture mismatch");
+    let mut visible = 0u32;
+    let mut open = 0u32;
+    let mut portals = [[0.;4];sop_core::rail_ride::TUNNELS];
+    let deep = frame.rail.is_none_or(|v|v.deep);
+    if let Some(view) = frame.rail {
+        for (pair, [a,b]) in portals.iter_mut().zip(view.portals) {
+            ensure!(a.abs()<=1e6 && b.abs()<=1e6, "rail portal");
+            *pair = [a as f32,b as f32,0.,0.];
+        }
+        for (i,pose) in view.cars.into_iter().enumerate() {
+            let Some(p)=pose else {continue};
+            if !deep && !p.open {continue}
+            ensure!(p.position.into_iter().all(|v|v.abs()<=1e7) && p.angle.is_finite() && p.pitch.is_finite(),"rail pose");
+            visible |= 1<<i;
+            open |= u32::from(p.open)<<i;
+            models[i]=(glam::DMat4::from_translation(glam::DVec3::from_array(p.position))
+                *glam::DMat4::from_rotation_y(p.angle)*glam::DMat4::from_rotation_z(p.pitch))
+                .as_mat4().to_cols_array_2d();
+        }
+    } else if f.train.is_some() {
+        visible=(1<<TRAIN)-1;
         for (i, m) in models.iter_mut().enumerate() {
             let p = f.car(&source.network().lines()[f.line].track, i)?;
             *m = (glam::DMat4::from_translation(glam::dvec3(
@@ -67,7 +90,8 @@ fn pack(source: &PreparedMetroRide, frame: Frame) -> Result<Packed> {
         dig: [f.x as f32, -f.y as f32, HOLE as f32, 0.],
         base: [(frame.ground - DEPTH) as f32, 0., 0., 0.],
         models,
-        flags: [u32::from(f.train.is_some()), 0, 0, 0],
+        flags: [visible, u32::from(frame.rail.is_some()), open, u32::from(deep)],
+        portals,
     })
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -82,7 +106,8 @@ struct Mesh {
     count: u32,
 }
 struct Line {
-    tunnels: Mesh,
+    tunnels: Option<Mesh>,
+    rail: bool,
     train: Mesh,
 }
 /// Exact same retained virtual-train picture, prepared without a host borrow.
@@ -109,6 +134,8 @@ pub struct ReadyMetroRide {
     tunnel: crate::antialiasing::Pipeline,
     train: crate::antialiasing::Pipeline,
     earth_pipeline: crate::antialiasing::Pipeline,
+    visible: u32,
+    deep: bool,
     status: Status,
     acknowledged:wgpu::Queue,
 }
@@ -160,20 +187,42 @@ impl ReadyMetroRide {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.empty, &[]);
         p.set_bind_group(3, shared, &[]);
-        p.set_pipeline(&self.earth_pipeline);
-        p.set_vertex_buffer(0, self.earth.buffer.slice(..));
-        p.draw(0..self.earth.count, 0..1);
-        p.set_pipeline(&self.tunnel);
-        p.set_vertex_buffer(0, self.lines[line].tunnels.buffer.slice(..));
-        p.draw(0..self.lines[line].tunnels.count, 0..1);
-        let mut triangles = u64::from(self.earth.count + self.lines[line].tunnels.count) / 3;
-        let mut draws = 2;
-        if self.status.train_instances > 0 {
-            p.set_pipeline(&self.train);
-            p.set_vertex_buffer(0, self.lines[line].train.buffer.slice(..));
-            p.draw(0..self.lines[line].train.count, 0..TRAIN as u32);
-            triangles += u64::from(self.lines[line].train.count) * TRAIN as u64 / 3;
+        let mut triangles = 0;
+        let mut draws = 0;
+        let geometry = &self.lines[line];
+        if self.deep {
+            p.set_pipeline(&self.earth_pipeline);
+            p.set_vertex_buffer(0, self.earth.buffer.slice(..));
+            p.draw(0..self.earth.count, 0..1);
+            triangles += u64::from(self.earth.count)/3;
             draws += 1;
+            if let Some(t) = &geometry.tunnels {
+                p.set_pipeline(&self.tunnel);
+                p.set_vertex_buffer(0, t.buffer.slice(..));
+                p.draw(0..t.count, 0..1);
+                triangles += u64::from(t.count)/3;
+                draws += 1;
+            }
+        }
+        if self.visible != 0 {
+            p.set_pipeline(&self.train);
+            p.set_vertex_buffer(0, geometry.train.buffer.slice(..));
+            if geometry.rail {
+                let mut start = 0;
+                for (i,boxes) in (0u32..).zip([9,8,9]) {
+                    let end = start+36*boxes;
+                    if self.visible & (1<<i) != 0 {
+                        p.draw(start..end,i..i+1);
+                        triangles += u64::from(end-start)/3;
+                        draws += 1;
+                    }
+                    start = end;
+                }
+            } else {
+                p.draw(0..geometry.train.count, 0..TRAIN as u32);
+                triangles += u64::from(geometry.train.count) * TRAIN as u64 / 3;
+                draws += 1;
+            }
         }
         stats.actor_draws += draws;
         stats.metro_ride_draws += draws;
@@ -274,7 +323,8 @@ async fn prepare(context:crate::metro_prepare::Preparation,source:&PreparedMetro
             .lines()
             .iter()
             .map(|l| Line {
-                tunnels: mesh(&l.tunnels),
+                tunnels: (!l.tunnels.is_empty()).then(||mesh(&l.tunnels)),
+                rail: l.train.len()==sop_world::models::metro_ride::RAIL_VERTICES,
                 train: mesh(&l.train),
             })
             .collect::<Vec<_>>();
@@ -338,7 +388,7 @@ async fn prepare(context:crate::metro_prepare::Preparation,source:&PreparedMetro
             |slot| {
                 let (vs, fs, earth) = [
                     ("vs_tunnel", "fs_tunnel", false),
-                    ("vs_train", "fs_tunnel", false),
+                    ("vs_train", "fs_train", false),
                     ("vs_earth", "fs_earth", true),
                 ][slot];
                 pipeline(&context.device, &module, &layout, vs, fs, scene.samples, earth)
@@ -363,12 +413,12 @@ async fn prepare(context:crate::metro_prepare::Preparation,source:&PreparedMetro
             + earth.buffer.size()
             + lines
                 .iter()
-                .map(|l| l.tunnels.buffer.size() + l.train.buffer.size())
+                .map(|l| l.tunnels.as_ref().map_or(0,|t|t.buffer.size()) + l.train.buffer.size())
                 .sum::<u64>();
         let vertices = earth.count as usize
             + lines
                 .iter()
-                .map(|l| (l.tunnels.count + l.train.count) as usize)
+                .map(|l| (l.tunnels.as_ref().map_or(0,|t|t.count) + l.train.count) as usize)
                 .sum::<usize>();
         Ok(ReadyMetroRide {
             asset: source.identity(),
@@ -384,6 +434,8 @@ async fn prepare(context:crate::metro_prepare::Preparation,source:&PreparedMetro
             tunnel,
             train,
             earth_pipeline,
+            visible: 0,
+            deep: false,
             status: Status {
                 gpu_bytes: bytes,
                 vertices,
@@ -445,9 +497,9 @@ impl Renderer {
             }
         }
         bank.status.line = frame.map(|f| f.picture.line);
-        bank.status.train_instances = frame
-            .filter(|f| f.picture.train.is_some())
-            .map_or(0, |_| TRAIN);
+        bank.visible = packed.map_or(0,|p|p.flags[0]);
+        bank.deep = packed.is_some_and(|p|p.flags[3]!=0);
+        bank.status.train_instances = bank.visible.count_ones() as usize;
         Ok(())
     }
     pub fn clear_metro_ride(&mut self) {
@@ -476,6 +528,6 @@ mod tests {
         )
         .validate(&m)
         .unwrap();
-        assert_eq!(std::mem::size_of::<super::Packed>(), 368);
+        assert_eq!(std::mem::size_of::<super::Packed>(), 432);
     }
 }

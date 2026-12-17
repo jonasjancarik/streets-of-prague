@@ -514,7 +514,9 @@ impl AvatarController {
             + self.gaits.iter().map(|&i| self.weights[i]).sum::<f64>()
             + self.weights[self.umbrella])
             .min(1.);
-        if self.self_actor && !self.mounted && input.seat.is_none() {
+        if let Some(seat) = input.seat {
+            self.corrections.sit(source, &mut self.evaluator, root, seat.seat, 1. - seat.standing_weight())?;
+        } else if self.self_actor && !self.mounted {
             self.corrections.apply(
                 source,
                 &mut self.evaluator,

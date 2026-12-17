@@ -28,7 +28,7 @@ pub(super) fn boarding_hint<'a, 'b>(
         let (is_tram, scale) = board?;
         let prompt = foot?;
         let wait = match prompt {
-            FootPrompt::Metro(_) => false,
+            FootPrompt::Metro(_) | FootPrompt::Train(_) => false,
             FootPrompt::Car | FootPrompt::Cycle | FootPrompt::Helicopter => true,
             _ => return None,
         };

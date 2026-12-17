@@ -13,13 +13,13 @@ pub struct Textures {
     sampler: wgpu::Sampler,
     no_flip: wgpu::Buffer,
 }
-pub fn retained_bytes() -> u64 {
+pub fn retained_bytes(source: &PreparedMetroMarkers) -> u64 {
     let sum = |w: u32, h: u32, n: u64| {
         (0..(32 - w.max(h).leading_zeros()))
             .map(|l| u64::from((w >> l).max(1)) * u64::from((h >> l).max(1)) * 4 * n)
             .sum::<u64>()
     };
-    sum(256, 656, 28) + sum(64, 64, 3)
+    sum(256, 656, (source.generic().len() as u64 + 8) * 2) + sum(64, 64, source.icons().len() as u64)
 }
 pub fn prepare(
     device: &wgpu::Device,
@@ -75,9 +75,9 @@ pub fn prepare(
 
     let textures = std::array::from_fn(|group| {
         let (w, h, n) = if group == 2 {
-            (64, 64, 3)
+            (64, 64, source.icons().len() as u32)
         } else {
-            (256, 656, 14)
+            (256, 656, source.generic().len() as u32 + 8)
         };
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some("retained metro Canvas array"),
@@ -103,7 +103,7 @@ pub fn prepare(
     let out = Textures {
         textures,
         views,
-        bytes: retained_bytes(),
+        bytes: retained_bytes(source),
         layout,
         pipeline,
         sampler,

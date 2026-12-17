@@ -2655,6 +2655,7 @@ impl Renderer {
                     &mut pass,
                     &mut stats,
                     {let p=source.avatar.as_ref().context("Source detailed avatar pipeline absent")?;[&p[0],&p[1]]},
+                    self.detailed_avatar.as_ref().unwrap().first_person,
                 );
             }
             pass.set_bind_group(2, &source.empty, &[]);

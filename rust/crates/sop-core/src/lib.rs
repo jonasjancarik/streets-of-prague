@@ -32,6 +32,7 @@ pub mod indicators;
 pub mod money;
 pub mod mission_car;
 pub mod metro_trip;
+pub mod rail_ride;
 pub mod network;
 pub mod physical;
 pub mod play;

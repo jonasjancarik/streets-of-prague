@@ -5,7 +5,7 @@ use anyhow::{ensure, Result};
 use std::{mem::size_of, ops::Range, sync::Arc};
 pub const MAX_ENTRANCES: usize = 4096;
 pub const MAX_STATIONS: usize = 512;
-pub const MAX_LINES: usize = 16;
+pub const MAX_LINES: usize = sop_core::metro_trip::MAX_LINES;
 pub const PREPARATION_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BYTES:usize=PREPARATION_BYTES;
 const MAX_JSON: usize = 1024 * 1024;
@@ -31,6 +31,7 @@ pub struct Station {
     pub routes: Vec<Route>,
     pub entrances: Range<usize>,
     pub on_map: bool,
+    pub train: bool,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Entrance {
@@ -90,7 +91,7 @@ impl Catalogue {
                 nodes: 100_000,
                 lines: MAX_LINES,
             },
-        )?;
+        )?.with_praha_rail(&index)?;
         let coverage = Coverage::new(&index);
         let mut lines = Vec::new();
         let mut stations: Vec<Station> = Vec::new();
@@ -149,6 +150,7 @@ impl Catalogue {
                         routes: Vec::new(),
                         entrances: start..end,
                         on_map,
+                        train: raw["kind"] == "train",
                     });
                     stations.len() - 1
                 };

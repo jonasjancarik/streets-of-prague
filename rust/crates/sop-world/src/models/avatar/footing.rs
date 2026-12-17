@@ -203,9 +203,21 @@ impl Leg {
         {
             return;
         }
+        self.solve(c, ankle, DVec3::new(x, ankle.y + self.offset, z));
+    }
+    fn sit(&mut self, c: &mut Context<'_>, seat: DMat4, inverse: DMat4, weight: f64) {
+        let ankle = c.position(self.foot);
+        let mut target = inverse.transform_point3(ankle);
+        let toe = inverse.transform_point3(c.position(self.toe));
+        let lift = (-0.12 - target.y.min(toe.y)).max(0.);
+        if lift < 0.001 { return; }
+        target.y += lift * weight;
+        self.sole_normal = DVec3::Y;
+        self.solve(c, ankle, seat.transform_point3(target));
+    }
+    fn solve(&mut self, c: &mut Context<'_>, ankle: DVec3, target: DVec3) {
         let hip = c.position(self.thigh);
         let knee = c.position(self.shin);
-        let target = DVec3::new(x, ankle.y + self.offset, z);
         let mut axis = target - hip;
         let distance = axis.length();
         let upper = hip.distance(knee);
@@ -319,6 +331,20 @@ impl AvatarCorrections {
             leg.reset(e);
         }
         e.refresh(source);
+        Ok(())
+    }
+    // Input seat validated by the controller. Keep shoes inside the cabin
+    // using the car's frame even when its roof is on the road.
+    pub(super) fn sit(&mut self, source: &AvatarSource, evaluator: &mut AvatarEvaluator,
+        root: DMat4, seat: DMat4, weight: f64) -> Result<()> {
+        self.check(source, evaluator)?;
+        if weight < 0.01 { return Ok(()); }
+        let mut c = Context { source, evaluator, root };
+        let inverse = seat.inverse();
+        for leg in &mut self.legs {
+            leg.sit(&mut c, seat, inverse, weight);
+        }
+        c.evaluator.refresh(source);
         Ok(())
     }
     pub fn apply(

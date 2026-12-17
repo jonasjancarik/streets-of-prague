@@ -101,6 +101,22 @@ impl TramDocument {
     }
 }
 impl MetroDocument {
+    /// Only attach data prepared in the same local transverse Mercator frame.
+    pub(crate) fn with_praha_rail(mut self, index: &crate::MapIndex) -> Result<Self, DecodeError> {
+        if index.area != "praha" || index.bbox_wgs84 != Some([14.2244, 49.9419, 14.7068, 50.1774])
+            || self.lines().iter().any(|line| line["kind"] == "train") {
+            return Ok(self);
+        }
+        let mut rail = parse_metro(include_bytes!("../../../assets/praha-trains-e0af0444.json"),
+            Limits { bytes: 128 * 1024, depth: 32, nodes: 16384, lines: 16 })?;
+        if rail.lines().len() + self.lines().len() > sop_core::metro_trip::MAX_LINES {
+            return Err(DecodeError::Resource("rail lines"));
+        }
+        self.raw["lines"].as_array_mut().unwrap().append(rail.raw["lines"].as_array_mut().unwrap());
+        self.raw["transfers"] = rail.raw["transfers"].take();
+        Ok(self)
+    }
+
     pub fn raw(&self) -> &Value {
         &self.raw
     }

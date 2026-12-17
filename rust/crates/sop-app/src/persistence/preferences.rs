@@ -293,7 +293,7 @@ impl Preferences {
             tab,
             minimap: read(store, "minimap").as_deref() != Some("off"),
             help_folded: read(store, "help-folded").as_deref() == Some("1"),
-            crash_slow_mo: read(store, "crashSlowMo").as_deref() == Some("on"),
+            crash_slow_mo: read(store, "crashSlowMo").as_deref() != Some("off"),
             motion_blur: read(store, "motionBlur").as_deref() != Some("off"),
             character: crate::character::saved(read(store, "character").as_deref()),
             graphics: super::graphics::GraphicsPrefs::load(store),

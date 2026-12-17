@@ -65,6 +65,7 @@ pub enum Action {
     Water,
     Shoot,
     BailOut,
+    Train,
 }
 impl Action {
     fn text(self, cs: bool) -> &'static str {
@@ -73,6 +74,7 @@ impl Action {
             Self::Exit => ("GET OUT", "VYSTOUPIT"),
             Self::Ride => ("GET ON", "NASEDNOUT"),
             Self::Metro => ("METRO", "METRO"),
+            Self::Train => ("TRAIN", "VLAK"),
             Self::TakeBag => ("PICK UP BAG", "ZVEDNOUT TAŠKU"),
             Self::PutBag => ("PUT DOWN BAG", "POLOŽIT TAŠKU"),
             Self::TakeParcel => ("TAKE PARCEL", "PŘEVZÍT ZÁSILKU"),

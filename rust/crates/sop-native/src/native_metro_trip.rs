@@ -51,15 +51,19 @@ struct Watch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Note {
     Closed(u8),
+    TrainClosed(u8),
     Ticket,
     Preparing,
 }
 impl Note {
-    fn closed(schedule:&sop_core::timetables::HourlySchedule,clock:&sop_core::clock::Clock)->Self{
-        Self::Closed(schedule.metro_opens(clock).unwrap_or(4.) as u8)
+    fn closed(line:&sop_core::metro_trip::Line,clock:&sop_core::clock::Clock)->Self{
+        let h=line.schedule.metro_opens(clock).unwrap_or(4.) as u8;
+        if line.rail.is_some(){ Self::TrainClosed(h) } else {Self::Closed(h)}
     }
     fn label(self,cs:bool)->String{
         match (self,cs) {
+            (Self::TrainClosed(h),true)=>format!("Odsud teď vlaky nejezdí. První odjíždějí po {h}:00"),
+            (Self::TrainClosed(h),false)=>format!("No trains run from here now. The first leave after {h}:00"),
             (Self::Closed(h),true)=>format!("Metro teď nejezdí. První vlaky vyjíždějí po {h}:00"),
             (Self::Closed(h),false)=>format!("Metro closed. First trains leave after {h}:00"),
             (Self::Ticket,true)=>"Pro tuto cestu je potřeba platná jízdenka".into(),
@@ -147,17 +151,17 @@ impl State {
             }
             Phase::Pick=>{
                 let p=self.prepared.as_ref()?;
-                let lines=p.network.lines();
+                let lines=p.network.tabs();
                 if row==first {
-                    return tab_at(col,k.pad,k.tab,lines.iter().map(|l|l.reference.chars().count())).map(Hit::Tab);
+                    return tab_at(col,k.pad,k.tab,(0..lines.len()).map(|i|p.network.tab_label(i,k.lang==Lang::Cs).chars().count())).map(Hit::Tab);
                 }
-                let stops=&lines.get(k.tab)?.stops;
+                let stops=&lines.get(k.tab)?.stations;
                 let range=station_window(stops.len(),k.sel,k.room.saturating_sub(first+3));
                 if row+2==self.rows.len() && range.len()<stops.len() {
                     return match col {0..=2=>Some(Hit::Page(false)),4..=6=>Some(Hit::Page(true)),_=>None};
                 }
                 let i=range.into_iter().nth(row.checked_sub(first+1)?)?;
-                let station=p.network.stations().iter().position(|t|t.name==stops[i].name)?;
+                let station=stops[i];
                 (Some(station)!=self.from && p.catalogue.stations()[station].on_map).then_some(Hit::Go(i))
             }
             Phase::Ride if row+2==self.rows.len()=>Some(Hit::Skip),
@@ -172,7 +176,7 @@ impl State {
             Hit::Back=>Some(Key::Back),
             Hit::Fare(i)=>[Key::Ticket1,Key::Ticket2,Key::Ticket3,Key::Ticket4,Key::Without].get(i).copied(),
             Hit::Tab(i)=>{
-                self.prepared.as_ref()?.network.lines().get(i)?;
+                self.prepared.as_ref()?.network.tabs().get(i)?;
                 self.tab=i;
                 self.sel=0;
                 self.row_key=None;
@@ -181,7 +185,7 @@ impl State {
             Hit::Page(next)=>{
                 let k=self.row_key?;
                 if k.phase!=Some(Phase::Pick) || k.tab!=self.tab || k.sel!=self.sel {return None;}
-                let count=self.prepared.as_ref()?.network.lines().get(self.tab)?.stops.len();
+                let count=self.prepared.as_ref()?.network.tabs().get(self.tab)?.stations.len();
                 let first=1+usize::from(k.note.is_some())+usize::from(k.failed_ticket.is_some())+usize::from(k.hold.is_some());
                 let visible=station_window(count,k.sel,k.room.saturating_sub(first+3));
                 // Page by one visible list. Preserve the centred window even at
@@ -195,7 +199,7 @@ impl State {
                 None
             }
             Hit::Go(i)=>{
-                self.prepared.as_ref()?.network.lines().get(self.tab)?.stops.get(i)?;
+                self.prepared.as_ref()?.network.tabs().get(self.tab)?.stations.get(i)?;
                 self.sel=i;
                 self.row_key=None;
                 Some(Key::Confirm)
@@ -296,8 +300,7 @@ impl State {
     pub(crate) fn selected_track_start(&self)->Result<Option<[f64;2]>>{
         if self.phase!=Some(Phase::Pick){return Ok(None);}
         let data=self.prepared.as_ref().context("Metro actual selected book")?;
-        let stop=&data.network.lines()[self.tab].stops[self.sel];
-        let dest=data.network.stations().iter().position(|s|s.name==stop.name).context("Metro canonical selected station")?;
+        let dest=data.network.tabs()[self.tab].stations[self.sel];
         if Some(dest)==self.from||!data.catalogue.stations()[dest].on_map{return Ok(None);}
         let Some(plan)=data.network.plan(self.from.context("Metro actual origin")?,dest)?else{return Ok(None)};
         let first=plan.legs().next().context("Metro actual first leg")?;
@@ -483,15 +486,16 @@ impl State {
             .all(|r| p.network.lines()[r.line].schedule.per_hour(&progress.clock) == Some(0.));
         self.from = Some(station);
         self.to = None;
-        self.tab = first.line;
-        self.sel = first.stop;
+        let line = p.network.lines()[first.line].rail.is_none().then_some(first.line);
+        self.tab = p.network.tabs().iter().position(|tab|tab.line == line).context("service tab")?;
+        self.sel = p.network.tabs()[self.tab].stations.iter().position(|&id|id == station).context("origin station")?;
         self.choice = 1;
         self.phase = Some(if !valid && !shut {
             Phase::Ticket
         } else {
             Phase::Pick
         });
-        self.note = shut.then(||Note::closed(&p.network.lines()[first.line].schedule,&progress.clock));
+        self.note = shut.then(||Note::closed(&p.network.lines()[first.line],&progress.clock));
         self.failed_ticket = None;
         self.watch = Some(Watch {
             xy: here,
@@ -537,19 +541,19 @@ impl State {
                     Key::Back => self.close(),
                     Key::Left => {
                         self.tab =
-                            (self.tab + p.network.lines().len() - 1) % p.network.lines().len();
-                        self.sel = self.sel.min(p.network.lines()[self.tab].stops.len() - 1);
+                            (self.tab + p.network.tabs().len() - 1) % p.network.tabs().len();
+                        self.sel = self.sel.min(p.network.tabs()[self.tab].stations.len() - 1);
                     }
                     Key::Right => {
-                        self.tab = (self.tab + 1) % p.network.lines().len();
-                        self.sel = self.sel.min(p.network.lines()[self.tab].stops.len() - 1);
+                        self.tab = (self.tab + 1) % p.network.tabs().len();
+                        self.sel = self.sel.min(p.network.tabs()[self.tab].stations.len() - 1);
                     }
                     Key::Up => {
-                        let n = p.network.lines()[self.tab].stops.len();
+                        let n = p.network.tabs()[self.tab].stations.len();
                         self.sel = (self.sel + n - 1) % n;
                     }
                     Key::Down => {
-                        let n = p.network.lines()[self.tab].stops.len();
+                        let n = p.network.tabs()[self.tab].stations.len();
                         self.sel = (self.sel + 1) % n;
                     }
                     Key::Confirm => self.go(progress, ground, ready, random)?,
@@ -558,7 +562,9 @@ impl State {
             }
             Phase::Ride => {
                 if matches!(key, Key::Confirm) && !repeat {
-                    self.trip.as_mut().unwrap().skip(&mut progress.clock);
+                    let trip = self.trip.as_mut().unwrap();
+                    trip.skip(&mut progress.clock);
+                    trip.sample_rail(ground,self.ground.context("Metro terrain")?,0.)?;
                     self.skips += 1;
                     self.begin_arrival()?;
                 }
@@ -592,24 +598,18 @@ impl State {
         random: &mut dyn FnMut() -> f64,
     ) -> Result<()> {
         let data = self.prepared.as_ref().unwrap();
-        let stop = &data.network.lines()[self.tab].stops[self.sel];
-        let dest = data
-            .network
-            .stations()
-            .iter()
-            .position(|s| s.name == stop.name)
-            .unwrap();
+        let dest = data.network.tabs()[self.tab].stations[self.sel];
         if Some(dest) == self.from || !data.catalogue.stations()[dest].on_map {
             return Ok(());
         }
-        let plan = data
-            .network
-            .plan(self.from.unwrap(), dest)?
-            .context("Metro connection unavailable")?;
-        if let Some(leg)=plan.legs().find(|l|data.network.lines()[l.line].schedule.per_hour(&p.clock)==Some(0.)){
-            self.note=Some(Note::closed(&data.network.lines()[leg.line].schedule,&p.clock));
+        let origin = self.from.context("Metro origin")?;
+        let Some(plan) = data.network.plan_at(origin, dest, &p.clock, true)? else {
+            if let Some(closed) = data.network.plan_at(origin, dest, &p.clock, false)?
+                && let Some(leg) = closed.legs().find(|l| data.network.lines()[l.line].schedule.per_hour(&p.clock) == Some(0.)) {
+                self.note = Some(Note::closed(&data.network.lines()[leg.line], &p.clock));
+            }
             return Ok(());
-        }
+        };
         ready
             .context("Metro render resources are preparing")?
             .check(&data.geometry)?;
@@ -622,7 +622,7 @@ impl State {
         }
         let h = world.terrain_height(at.x, at.y);
         ensure!(h.is_finite(), "Metro actual terrain invalid");
-        let trip = Trip::begin(
+        let mut trip = Trip::begin(
             data.network.clone(),
             self.from.unwrap(),
             dest,
@@ -630,6 +630,7 @@ impl State {
             random,
         )?
         .context("Metro trip unavailable")?;
+        trip.sample_rail(world,h,0.)?;
         self.ground = Some(h);
         self.to = Some(dest);
         self.trip = Some(Box::new(trip));
@@ -665,6 +666,7 @@ impl State {
                 let old = self.ground.context("Metro retained ground absent")?;
                 self.ground = Some(old + (h - old) * (dt * 3.).min(1.));
             }
+            trip.sample_rail(world,self.ground.context("Metro retained terrain")?,dt)?;
             if u.arrived {
                 self.begin_arrival()?;
             }
@@ -720,13 +722,18 @@ impl State {
         self.note = None;
         self.row_key = None;
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn quiet(&self) -> bool {
+        self.active() && self.trip.as_ref().and_then(|t|t.rail_view()).is_none_or(|v|v.deep)
+    }
     pub fn frame(&self) -> Result<Option<Frame>> {
         let Some(t) = &self.trip else {
             return Ok(None);
         };
         Ok(Some(Frame {
             picture: t.picture()?,
-            ground: self.ground.context("Metro genuine ground unavailable")?,
+            rail: t.rail_view(),
+            ground: t.rail_view().filter(|v|!v.deep).map(|v|v.height).or(self.ground).context("Metro genuine ground unavailable")?,
         }))
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -844,8 +851,9 @@ impl State {
         let p = self.prepared.as_ref().unwrap();
         self.rows.clear();
         self.rows.push(format!(
-            "{}Metro - {}",
+            "{}{} - {}",
             if matches!(self.phase,Some(Phase::Ticket|Phase::Pick)){"[X] "}else{""},
+            if p.catalogue.stations()[self.from.unwrap()].train {if cs {"Vlak"}else{"Train"}}else{"Metro"},
             p.catalogue.stations()[self.from.unwrap()].name
         ));
         if let Some(note) = self.note {
@@ -910,24 +918,20 @@ impl State {
                 self.rows.push(format!(
                     "{}: {}",
                     if pad { "DPAD/LS < >" } else { "A/D" },
-                    p.network
-                        .lines()
-                        .iter()
-                        .enumerate()
-                        .map(|(i, l)| if i == self.tab {
-                            format!("[{}]", l.reference)
-                        } else {
-                            l.reference.clone()
-                        })
+                    (0..p.network.tabs().len()).map(|i| {
+                        let label = p.network.tab_label(i,cs);
+                        if i==self.tab {format!("[{label}]")}else{label.to_owned()}
+                    })
                         .collect::<Vec<_>>()
                         .join("  ")
                 ));
                 let origin=&p.network.stations()[self.from.unwrap()];
-                let stops=&p.network.lines()[self.tab].stops;
-                if !origin.routes.iter().any(|r|r.line==self.tab)
-                    && let Some(s)=stops.iter().find(|s|origin.routes.iter().any(|r|
-                        p.network.lines()[r.line].stops.iter().any(|t|t.name==s.name)))
-                {
+                let selected = &p.network.tabs()[self.tab];
+                let stops = &selected.stations;
+                if let Some(line) = selected.line
+                    && !origin.routes.iter().any(|r| r.line == line)
+                    && let Some(s) = stops.iter().map(|&id|&p.network.stations()[id]).find(|s|
+                        origin.routes.iter().any(|r|s.routes.iter().any(|t|t.line==r.line))) {
                     let tab=self.rows.last_mut().unwrap();
                     tab.push_str(if cs{"   Přestup: "}else{"   Change at "});
                     tab.push_str(&s.name);
@@ -935,15 +939,17 @@ impl State {
                 let range=station_window(stops.len(),self.sel,room.saturating_sub(self.rows.len()+2));
                 let paged=!cfg!(target_arch="wasm32") && range.len()<stops.len();
                 for i in range {
-                    let s=&stops[i];
-                    let station=p.network.stations().iter().position(|t|t.name==s.name).unwrap();
+                    let station=stops[i];
+                    let s=&p.network.stations()[station];
                     let routes=&p.network.stations()[station].routes;
                     let note=if Some(station)==self.from{
                         if cs{" (zde)"}else{" (here)"}.to_owned()
                     }else if !p.catalogue.stations()[station].on_map{
                         if cs{" (mimo mapu)"}else{" (off map)"}.to_owned()
+                    }else if selected.line.is_none(){
+                        format!("   {}",p.network.train_note(station))
                     }else if routes.len()>1{
-                        let others=routes.iter().filter(|r|r.line!=self.tab)
+                        let others=routes.iter().filter(|r|Some(r.line)!=selected.line)
                             .map(|r|p.network.lines()[r.line].reference.as_str()).collect::<Vec<_>>().join(", ");
                         format!("   {} {others}",if cs{"Přestup na"}else{"Change for"})
                     }else{String::new()};
@@ -973,15 +979,19 @@ impl State {
                 let a=step.leg.from;
                 let b=step.leg.to;
                 let forward=b>a;
-                let towards=if forward{line.stops.last().unwrap()}else{&line.stops[0]};
+                let towards=line.rail.as_ref().map(|r|&r.towards[usize::from(forward)]).unwrap_or_else(|| if forward{&line.stops.last().unwrap().name}else{&line.stops[0].name});
                 let arriving=self.phase==Some(Phase::Arriving);
                 let dest=&p.network.stations()[self.to.unwrap()].name;
-                self.rows.push(format!("{} {} {}   {percent}%",line.reference,if cs{"směr"}else{"to"},towards.name));
+                self.rows.push(format!("{} {} {}   {percent}%",line.reference,if cs{"směr"}else{"to"},towards));
                 let status=if arriving {
                     format!("{} {dest}",if cs{"Příjezd:"}else{"Arriving:"})
                 }else{match step.kind {
                     Kind::Wait=>format!("{} {} min",if cs{"Příští vlak za"}else{"Next train in"},
                         ((step.to-t.elapsed())/60.).round().max(1.)),
+                    Kind::Change if step.leg.then > 0. && step.a==b =>
+                        format!("{} {dest}",if cs{"Pěšky do"}else{"Walk to"}),
+                    Kind::Change if step.leg.walk > 0. =>
+                        format!("{} {}",if cs{"Pěšky do"}else{"Walk to"},line.stops[a].name),
                     Kind::Change=>format!("{} {} - {}",if cs{"Přestup na linku"}else{"Changing to line"},
                         line.reference,line.stops[a].name),
                     Kind::Ride=>format!("{} {}",match (step.b==b,cs){
@@ -1071,11 +1081,23 @@ mod fare_tests {
         let net=&data.network;
         let night=sop_core::clock::Clock{t:3600.,linked_time:false};
         for line in net.lines(){
-            let note=Note::closed(&line.schedule,&night);
+            let note=Note::closed(line,&night);
+            if line.rail.is_some() {
+                assert!(matches!(note, Note::TrainClosed(h) if f64::from(h)==line.schedule.metro_opens(&night).unwrap_or(4.)));
+                continue;
+            }
             assert!(note.label(true).ends_with("4:00"));
             assert!(note.label(false).ends_with("4:00"));
         }
         let station=|name:&str|net.stations().iter().position(|s|s.name==name).unwrap();
+        assert_eq!(net.tabs().last().unwrap().stations.len(),14);
+        let noon=sop_core::clock::Clock{t:43200.,linked_time:false};
+        let eden=station("Praha-Eden");
+        let main=station("Praha hlavní nádraží");
+        let direct=net.plan_at(eden,main,&noon,true).unwrap().unwrap();
+        assert!(direct.legs().any(|leg|net.lines()[leg.line].rail.is_some()));
+        let inter=net.plan_at(eden,station("Muzeum"),&noon,true).unwrap().unwrap();
+        assert!(inter.legs().any(|leg|leg.walk>0. || leg.then>0.));
         let from=station("Malostranská");
         let to=station("Staroměstská");
         let mut state=State{prepared:Some(data.clone()),from:Some(from),phase:Some(Phase::Ticket),..Default::default()};

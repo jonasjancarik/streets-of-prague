@@ -99,6 +99,7 @@ activities! {
     Run => "ran from the inspector",
     MetroEntrance => "went down into the metro",
     MetroArrival => "travelled by metro",
+    TrainArrival => "travelled by train",
     Settings => "opened the settings",
     Loaded => "loaded a saved game",
     New => "started a new game from the settings",

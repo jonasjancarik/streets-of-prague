@@ -161,7 +161,7 @@ impl Frame {
             let mut printed = source.generic_for(s.station)? as u32;
             if street && s.detail {
                 if let Some(slot) = loaded.iter().position(|v| *v == Some(s.station)) {
-                    printed = 6 + slot as u32;
+                    printed = source.generic().len() as u32 + slot as u32;
                     status.detailed += 1;
                 } else {
                     status.pending_detail += 1;
@@ -251,22 +251,22 @@ fn plan_with_entries(source:&PreparedMetroMarkers,limits:&wgpu::Limits,shared:&[
             && limits.max_uniform_buffers_per_shader_stage >= uniforms
             && limits.max_inter_stage_shader_variables >= 8
             && limits.max_texture_dimension_2d >= 1024
-            && limits.max_texture_array_layers >= 14,
+            && limits.max_texture_array_layers >= source.generic().len() as u32 + 8,
         "metro-marker material/array/pose limits unsupported"
     );
     let buffers =
         (source.vertices().len() * 48 + source.indices().len() * 4 + size_of::<GpuData>() + 36)
             as u64;
-    let textures = mips::retained_bytes();
+    let textures = mips::retained_bytes(source);
     ensure!(
-        buffers + textures <= 32 * 1024 * 1024,
+        buffers + textures <= 48 * 1024 * 1024,
         "metro-marker retained GPU byte bound"
     );
     Ok(PreparationPlan {
         retained_buffers: buffers,
         retained_textures: textures,
-        uploaded_base_bytes: 6 * 2 * 256 * 656 * 4 + 3 * 64 * 64 * 4,
-        mip_passes: 6 * 2 * 9 + 3 * 6,
+        uploaded_base_bytes: source.generic().len() as u64 * 2 * 256 * 656 * 4 + source.icons().len() as u64 * 64 * 64 * 4,
+        mip_passes: source.generic().len() as u32 * 2 * 9 + source.icons().len() as u32 * 6,
         temporary_uniform_bytes: crate::building_plaster_mips::NO_FLIP_BYTES,
     })
 }
@@ -831,7 +831,7 @@ impl Renderer {
                 label: Some("cold metro station texture upload"),
             });
         bank.textures
-            .upload_pair(&self.device,&self.queue,&mut encoder, 6 + slot as u32, picture);
+            .upload_pair(&self.device,&self.queue,&mut encoder, source.generic().len() as u32 + slot as u32, picture);
         self.queue.submit([encoder.finish()]);
         self.metro_markers.as_mut().unwrap().loaded[slot] = picture.station();
         Ok(())

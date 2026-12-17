@@ -108,6 +108,7 @@ pub(super) fn buttons(
                     Some(FootPrompt::Cycle) => Some(Action::Ride),
                     Some(FootPrompt::TakeBag) => Some(Action::TakeBag),
                     Some(FootPrompt::PutBag) => Some(Action::PutBag),
+                    Some(FootPrompt::Train(_)) => Some(Action::Train),
                     Some(FootPrompt::Metro(_)) => Some(Action::Metro),
                     _ => None,
                 }

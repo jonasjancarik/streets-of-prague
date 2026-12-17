@@ -71,10 +71,11 @@ impl App {
         );
         let dt = self.cutaway.phase.map_or(0., |old| (phase - old).max(0.));
         let observation = if let Some(frame) = self.metro_trip.frame()? {
-            Some(Observation {
+            let floor = frame.rail.map_or(frame.ground - sop_core::metro_trip::DEPTH, |v| v.height);
+            frame.rail.is_none_or(|v|v.deep).then_some(Observation {
                 centre: [frame.picture.x, frame.picture.y],
-                floor: frame.ground - sop_core::metro_trip::DEPTH,
-                depth: sop_core::metro_trip::DEPTH,
+                floor,
+                depth: (frame.ground - floor).max(0.),
                 covered: true,
                 buried: true,
                 metro_radius: Some(sop_core::metro_trip::HOLE),

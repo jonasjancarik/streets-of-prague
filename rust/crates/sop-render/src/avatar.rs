@@ -319,6 +319,7 @@ impl Streams {
     }
 }
 struct MaterialDraw {
+    head: bool,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
     indices: Range<u32>,
@@ -343,6 +344,7 @@ pub struct ReadyAvatar {
     _sampler: wgpu::Sampler,
     texture_bytes: u64,
     phone_visible: bool,
+    pub(super) first_person: bool,
     #[cfg(not(target_arch="wasm32"))]
     staged_pose:std::sync::Mutex<Option<sop_world::models::avatar::AvatarUniform>>,
     /// CPU RGBA upload payload (authored chains plus four-byte neutral normal).
@@ -378,7 +380,7 @@ impl ReadyAvatar {
         self.buffer_bytes() + self.texture_bytes()
     }
     pub(super) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        self.draw_with(pass, stats, &self.pipelines);
+        self.draw_with_refs(pass,stats,[&self.pipelines[0],&self.pipelines[1]], self.first_person);
     }
     pub(super) fn draw_with<'a>(
         &'a self,
@@ -386,12 +388,14 @@ impl ReadyAvatar {
         stats: &mut DrawStats,
         pipelines: &'a [wgpu::RenderPipeline; 2],
     ) {
-        self.draw_with_refs(pass,stats,[&pipelines[0],&pipelines[1]]);
+        // Lamp and sun shadows retain every part of the figure.
+        self.draw_with_refs(pass,stats,[&pipelines[0],&pipelines[1]],false);
     }
-    pub(super) fn draw_with_refs<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats,pipelines:[&'a wgpu::RenderPipeline;2]){
+    pub(super) fn draw_with_refs<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats,pipelines:[&'a wgpu::RenderPipeline;2], hide_head:bool){
         pass.set_bind_group(1, &self.pose_bind, &[]);
         pass.set_pipeline(pipelines[0]);
         for m in &self.materials[..self.materials.len() - 1] {
+            if hide_head && m.head { continue; }
             pass.set_bind_group(2, &m.bind, &[]);
             self.body.draw(pass, m.indices.clone());
             stats.actor_draws += 1;
@@ -528,6 +532,10 @@ impl Renderer {
                 ],
             });
             materials.push(MaterialDraw {
+                head: s.draws.get(i).is_some_and(|d| {
+                    let name = &s.materials[d.material].name;
+                    ["_head", "_opacity", "_glasses"].iter().any(|suffix|name.ends_with(suffix))
+                }),
                 uniform,
                 bind,
                 indices,
@@ -763,6 +771,7 @@ impl Renderer {
             _sampler: sampler,
             texture_bytes,
             phone_visible: false,
+            first_person: false,
             #[cfg(not(target_arch="wasm32"))]
             staged_pose:std::sync::Mutex::new(None),
             preparation_chain_bytes: texture_bytes,
@@ -819,6 +828,9 @@ impl Renderer {
             upload.1 += 1;
         }
         Ok(())
+    }
+    pub fn first_person_avatar(&mut self, active:bool) {
+        if let Some(actor)=self.detailed_avatar.as_mut(){ actor.first_person=active; }
     }
     pub fn detailed_avatar_visible(&mut self, visible: bool) -> Result<()> {
         ensure!(

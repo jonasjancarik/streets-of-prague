@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{mem::size_of, sync::Arc};
 pub type Error = NetworkError;
-pub const MAX_LINES: usize = 16;
+pub const MAX_LINES: usize = 32;
 pub const MAX_STOPS: usize = 512;
 pub const MAX_POINTS: usize = 16_384;
 pub const MAX_STEPS: usize = 128;
@@ -119,7 +119,14 @@ pub struct Stop {
     pub distance: f64,
 }
 #[derive(Debug)]
+pub struct Rail {
+    pub tunnels: Vec<[f64; 2]>,
+    pub refs: Vec<String>,
+    pub towards: [String; 2],
+}
+#[derive(Debug)]
 pub struct Line {
+    pub rail: Option<Rail>,
     pub reference: String,
     pub colour: u32,
     pub stops: Vec<Stop>,
@@ -135,8 +142,14 @@ pub struct Route {
 pub struct Station {
     pub name: String,
     pub routes: Vec<Route>,
+    pub walks: Vec<(usize, f64)>,
+}
+pub struct Tab {
+    pub line: Option<usize>,
+    pub stations: Vec<usize>,
 }
 pub struct Network {
+    tabs: Vec<Tab>,
     lines: Vec<Line>,
     stations: Vec<Station>,
     budget: GraphBudget,
@@ -148,9 +161,11 @@ pub struct Leg {
     pub line: usize,
     pub from: usize,
     pub to: usize,
+    pub walk: f64,
+    pub then: f64,
 }
 pub struct Plan {
-    legs: [Option<Leg>; 2],
+    legs: [Option<Leg>; MAX_STEPS],
 }
 impl Plan {
     pub fn legs(&self) -> impl Iterator<Item = Leg> + '_ {
@@ -161,6 +176,10 @@ impl Network {
     /// Cold caller reserves its encoded/typed staging before constructing Lines.
     /// This takes ownership and charges actual retained capacities before publish.
     pub fn prepare(budget: &GraphBudget, lines: Vec<Line>) -> Result<Self, Error> {
+        Self::with_transfers(budget, lines, &[])
+    }
+    pub fn with_transfers(budget: &GraphBudget, lines: Vec<Line>, transfers: &[(&str, &str, f64)]) -> Result<Self, Error> {
+        if transfers.len() > MAX_STOPS { return Err(Error::Limit("rail interchanges")); }
         if lines.is_empty() || lines.len() > MAX_LINES || lines.capacity() > MAX_LINES {
             return Err(Error::Limit("Metro lines"));
         }
@@ -171,6 +190,12 @@ impl Network {
                 .checked_add(l.stops.len())
                 .ok_or(Error::Limit("Metro stops"))?;
             points += l.track.points.len();
+            if let Some(rail) = &l.rail
+                && (rail.tunnels.len() > crate::rail_ride::TUNNELS || rail.tunnels.capacity() > MAX_STOPS || rail.refs.capacity() > MAX_LINES
+                    || rail.towards.iter().chain(&rail.refs).any(|s| s.capacity() > 256 || s.chars().any(char::is_control))
+                    || rail.tunnels.iter().any(|&[a,b]| !a.is_finite() || !b.is_finite() || b < a)) {
+                return Err(Error::Invalid("rail service profile"));
+            }
             if count > MAX_STOPS
                 || points > MAX_POINTS
                 || l.stops.is_empty()
@@ -213,6 +238,7 @@ impl Network {
                     stations.push(Station {
                         name: s.name.clone(),
                         routes: Vec::new(),
+                        walks: Vec::new(),
                     });
                     stations.len() - 1
                 };
@@ -223,13 +249,51 @@ impl Network {
                 stations[i].routes.push(Route { line, stop });
             }
         }
+        for &(train, metro, seconds) in transfers {
+            if !seconds.is_finite() || seconds <= 0. || seconds > 86400. { return Err(Error::Invalid("rail walk")); }
+            let find = |name| stations.iter().position(|v| v.name == name);
+            if let (Some(a), Some(b)) = (find(train), find(metro)) {
+                for (i,j) in [(a,b),(b,a)] {
+                    stations[i].walks.try_reserve_exact(1).map_err(|_|Error::Limit("rail walk"))?;
+                    stations[i].walks.push((j,seconds));
+                }
+            }
+        }
+        let mut tabs = Vec::with_capacity(lines.len());
+        let mut train = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            if l.rail.is_none() {
+                let mut ids = Vec::with_capacity(l.stops.len());
+                for stop in &l.stops {
+                    ids.push(stations.iter().position(|s| s.name == stop.name).ok_or(Error::Invalid("Metro tab"))?);
+                }
+                tabs.push(Tab {line: Some(i), stations: ids});
+            }
+        }
+        for (i,s) in stations.iter().enumerate() {
+            if lines[s.routes[0].line].rail.is_some() { train.push(i); }
+        }
+        if !train.is_empty() {
+            // Primary Czech order for the surveyed inner-ring station names.
+            train.sort_by_cached_key(|&id| {
+                let name = &stations[id].name;
+                name.strip_prefix("Praha-").or_else(|| name.strip_prefix("Praha ")).unwrap_or(name)
+                    .to_lowercase().replace('ý',"y").replace('á',"a").replace('í',"i").replace('ě',"e")
+            });
+            tabs.push(Tab { line: None, stations: train });
+        }
         let bytes = size_of::<Self>()
+            + tabs.capacity() * size_of::<Tab>()
+            + tabs.iter().map(|t| t.stations.capacity() * size_of::<usize>()).sum::<usize>()
             + 2 * size_of::<usize>()
             + lines.capacity() * size_of::<Line>()
             + lines
                 .iter()
                 .map(|l| {
                     l.reference.capacity()
+                        + l.rail.as_ref().map_or(0, |rail| rail.tunnels.capacity() * size_of::<[f64;2]>()
+                            + rail.refs.capacity() * size_of::<String>()
+                            + rail.refs.iter().chain(&rail.towards).map(String::capacity).sum::<usize>())
                         + l.track.bytes()
                         + l.stops.capacity() * size_of::<Stop>()
                         + l.stops.iter().map(|s| s.name.capacity()).sum::<usize>()
@@ -238,17 +302,47 @@ impl Network {
             + stations.capacity() * size_of::<Station>()
             + stations
                 .iter()
-                .map(|s| s.name.capacity() + s.routes.capacity() * size_of::<Route>())
+                .map(|s| s.name.capacity() + s.walks.capacity() * size_of::<(usize, f64)>() + s.routes.capacity() * size_of::<Route>())
                 .sum::<usize>();
         let memory = budget.reserve_memory(bytes)?;
         drop(staging);
         Ok(Self {
+            tabs,
             lines,
             stations,
             budget: budget.clone(),
             bytes,
             _memory: memory,
         })
+    }
+    pub fn tabs(&self) -> &[Tab] { &self.tabs }
+    pub fn tab_label(&self, index: usize, cs: bool) -> &str {
+        match self.tabs[index].line {
+            Some(line) => &self.lines[line].reference,
+            None if cs => "Vlaky",
+            None => "Trains",
+        }
+    }
+    pub fn train_note(&self, id: usize) -> String {
+        let station = &self.stations[id];
+        let mut refs = Vec::new();
+        for route in &station.routes {
+            if let Some(rail) = &self.lines[route.line].rail {
+                for r in &rail.refs {
+                    if !refs.contains(&r.as_str()) { refs.push(r.as_str()); }
+                }
+            }
+        }
+        let mut metro = Vec::new();
+        for &(to,_) in &station.walks {
+            for route in &self.stations[to].routes {
+                let r = self.lines[route.line].reference.as_str();
+                if !metro.contains(&r) { metro.push(r); }
+            }
+        }
+        let mut text = refs.join(" · ");
+        if !metro.is_empty() { text.push_str(" — Metro "); text.push_str(&metro.join(", ")); }
+        text
     }
     pub fn lines(&self) -> &[Line] {
         &self.lines
@@ -262,72 +356,112 @@ impl Network {
     pub fn retained_bytes(&self) -> usize {
         self.bytes
     }
+    /// Compatibility entry for cold catalogue callers without a live clock.
     pub fn plan(&self, from: usize, to: usize) -> Result<Option<Plan>, Error> {
-        let (Some(a), Some(b)) = (self.stations.get(from), self.stations.get(to)) else {
-            return Ok(None);
-        };
-        if from == to {
+        self.plan_at(from, to, &Clock { t: 43200., linked_time: false }, false)
+    }
+
+    /// Source metro.ts. Keep the first enqueue for ties, including adjacent
+    /// stops in reverse/forward order and walks in feed order.
+    pub fn plan_at(&self, from: usize, to: usize, clock: &Clock, open: bool) -> Result<Option<Plan>, Error> {
+        if from == to || from >= self.stations.len() || to >= self.stations.len() {
             return Ok(None);
         }
-        let mut left = 100_000usize;
-        let mut charge = || {
-            if left == 0 {
-                return Err(Error::Limit("Metro plan work"));
+        #[derive(Clone, Copy)]
+        struct Node {
+            station: usize,
+            route: Option<Route>,
+            cost: f64,
+            order: usize,
+            previous: Option<usize>,
+            walk: f64,
+            done: bool,
+        }
+        let count = self.stations.len() + self.lines.iter().map(|l| l.stops.len()).sum::<usize>();
+        let _scratch = self.budget.reserve_memory(count * (size_of::<Node>() + size_of::<usize>()))?;
+        let mut nodes = Vec::with_capacity(count);
+        let mut offsets = [0; MAX_LINES];
+        for station in 0..self.stations.len() {
+            nodes.push(Node { station, route: None, cost: f64::INFINITY, order: 0, previous: None, walk: 0., done: false });
+        }
+        for (line, l) in self.lines.iter().enumerate() {
+            offsets[line] = nodes.len();
+            for (stop, s) in l.stops.iter().enumerate() {
+                let station = self.stations.iter().position(|v| v.name == s.name).ok_or(Error::Invalid("unknown stop"))?;
+                nodes.push(Node { route: Some(Route { line, stop }), ..nodes[station] });
             }
-            left -= 1;
-            Ok(())
-        };
-        for x in &a.routes {
-            for y in &b.routes {
-                charge()?;
-                if x.line == y.line {
-                    return Ok(Some(Plan {
-                        legs: [
-                            Some(Leg {
-                                line: x.line,
-                                from: x.stop,
-                                to: y.stop,
-                            }),
-                            None,
-                        ],
-                    }));
+        }
+        nodes[from].cost = 0.;
+        let mut order = 0;
+        loop {
+            let Some((id, &node)) = nodes.iter().enumerate()
+                .filter(|(_, n)| !n.done && n.cost.is_finite())
+                .min_by(|(_, a), (_, b)| a.cost.total_cmp(&b.cost).then(a.order.cmp(&b.order)))
+            else { return Ok(None); };
+            if id == to { break; }
+            nodes[id].done = true;
+            let mut push = |index: usize, cost: f64, walk: f64| {
+                let target = &mut nodes[index];
+                if !target.done && cost < target.cost {
+                    order += 1;
+                    target.cost = cost;
+                    target.previous = Some(id);
+                    target.order = order;
+                    target.walk = walk;
                 }
-            }
-        }
-        for x in &a.routes {
-            for y in &b.routes {
-                let first = &self.lines[x.line];
-                let second = &self.lines[y.line];
-                // Source first intersection in the first line's actual stop order.
-                for (i, s) in first.stops.iter().enumerate() {
-                    let mut hit = None;
-                    for (j, t) in second.stops.iter().enumerate() {
-                        charge()?;
-                        if s.name == t.name {
-                            hit = Some(j);
-                            break;
+            };
+            if let Some(Route {line,stop}) = node.route {
+                push(node.station, node.cost, 0.);
+                let stops = &self.lines[line].stops;
+                for j in [stop.wrapping_sub(1), stop+1] {
+                    if let Some(next) = stops.get(j) {
+                        push(offsets[line]+j, node.cost + (next.time-stops[stop].time).abs(), 0.);
+                    }
+                }
+            } else {
+                for &Route {line,stop} in &self.stations[id].routes {
+                    let rate = self.lines[line].schedule.per_hour(clock).ok_or(Error::Invalid("Metro clock"))?;
+                    if !open || rate != 0. {
+                        push(offsets[line]+stop, node.cost + 1800./rate.max(0.5) + if node.previous.is_some() {180.} else {0.}, 0.);
+                    }
+                }
+                if node.walk == 0. {
+                    for &(dest, seconds) in &self.stations[id].walks {
+                        if dest != to || node.previous.is_some() {
+                            push(dest, node.cost + seconds, seconds);
                         }
                     }
-                    if let Some(j) = hit {
-                        return Ok(Some(Plan {
-                            legs: [
-                                Some(Leg {
-                                    line: x.line,
-                                    from: x.stop,
-                                    to: i,
-                                }),
-                                Some(Leg {
-                                    line: y.line,
-                                    from: j,
-                                    to: y.stop,
-                                }),
-                            ],
-                        }));
-                    }
                 }
             }
         }
-        Ok(None)
+        let mut chain = Vec::with_capacity(count);
+        let mut cursor = Some(to);
+        while let Some(i) = cursor {
+            chain.push(i);
+            cursor = nodes[i].previous;
+        }
+        let mut plan = Plan { legs: [None; MAX_STEPS] };
+        let mut n: usize = 0;
+        let mut walk = 0.;
+        let mut previous = None;
+        for i in chain.into_iter().rev() {
+            let node = nodes[i];
+            if node.walk > 0. { walk = node.walk; }
+            if let Some(Route {line,stop}) = node.route {
+                if previous == Some(line) {
+                    plan.legs[n-1].as_mut().unwrap().to = stop;
+                } else {
+                    if n == MAX_STEPS { return Err(Error::Limit("Metro legs")); }
+                    plan.legs[n] = Some(Leg {line, from: stop, to: stop, walk, then: 0.});
+                    n += 1;
+                    walk = 0.;
+                }
+            }
+            previous = node.route.map(|r| r.line);
+        }
+        if n == 0 { return Ok(None); }
+        plan.legs[n-1].as_mut().unwrap().then = walk;
+        Ok(Some(plan))
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -382,6 +516,7 @@ impl Picture {
     }
 }
 pub struct Trip {
+    rail: Option<crate::rail_ride::Ride>,
     network: Arc<Network>,
     steps: Vec<Step>,
     total: f64,
@@ -411,10 +546,10 @@ impl Trip {
         clock: &Clock,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Option<Self>, Error> {
-        let Some(plan) = network.plan(from, to)? else {
+        let Some(plan) = network.plan_at(from, to, clock, true)? else {
             return Ok(None);
         };
-        let mut rates = [0.; 2];
+        let mut rates = [0.; MAX_STEPS];
         let mut len = 0;
         for (n, leg) in plan.legs().enumerate() {
             let rate = network.lines[leg.line]
@@ -425,7 +560,7 @@ impl Trip {
                 return Err(Error::Invalid("Metro line closed"));
             }
             rates[n] = rate;
-            len += leg.to.abs_diff(leg.from) + 1 + usize::from(n > 0);
+            len += leg.to.abs_diff(leg.from) + 1 + usize::from(n > 0 || leg.walk > 0.) + usize::from(leg.then > 0.);
         }
         if len > MAX_STEPS {
             return Err(Error::Limit("Metro trip steps"));
@@ -437,18 +572,20 @@ impl Trip {
         steps
             .try_reserve_exact(len)
             .map_err(|_| Error::Limit("Metro trip allocation"))?;
+        let rail = plan.legs().any(|leg|network.lines[leg.line].rail.is_some())
+            .then(||crate::rail_ride::Ride::new(&network)).transpose()?;
         let mut t = 0.;
         for (n, leg) in plan.legs().enumerate() {
             let line = &network.lines[leg.line];
-            if n > 0 {
+            if n > 0 || leg.walk > 0. {
                 let start = t;
-                t += 180.;
+                t += (if n > 0 { 180. } else { 0. }) + leg.walk;
                 steps.push(Step {
                     kind: Kind::Change,
                     leg,
                     from: start,
                     to: t,
-                    real: 1.6,
+                    real: 1.6 * if leg.walk > 0. { 1.5 } else { 1. },
                     a: leg.from,
                     b: leg.from,
                 });
@@ -488,8 +625,14 @@ impl Trip {
                 });
                 a = b;
             }
+            if leg.then > 0. {
+                let start = t;
+                t += leg.then;
+                steps.push(Step {kind: Kind::Change, leg, from: start, to: t, real: 1.6 * 1.5, a: leg.to, b: leg.to});
+            }
         }
         Ok(Some(Self {
+            rail,
             network,
             steps,
             total: t,
@@ -503,6 +646,21 @@ impl Trip {
             to,
             _memory: memory,
         }))
+    }
+    pub fn by_train(&self) -> bool {
+        self.rail.is_some()
+    }
+    pub fn sample_rail(&mut self, world: &impl crate::play::Ground, ground: f64, dt: f64) -> Result<(),Error> {
+        if self.rail.is_some() {
+            let picture=self.picture()?;
+            if let Some(ride)=self.rail.as_mut(){
+                ride.sample(&self.network.lines[picture.line],picture,world,ground,dt)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn rail_view(&self) -> Option<crate::rail_ride::View> {
+        self.rail.as_ref().and_then(|r|r.view)
     }
     pub fn phase(&self) -> Phase {
         self.phase
@@ -535,7 +693,7 @@ impl Trip {
         self.to
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + self.steps.capacity() * size_of::<Step>()
+        size_of::<Self>() + self.steps.capacity() * size_of::<Step>() + self.rail.as_ref().map_or(0, |r|r.retained_bytes())
     }
     pub fn picture(&self) -> Result<Picture, Error> {
         let s = &self.steps[self.k.min(self.steps.len() - 1)];
@@ -685,6 +843,7 @@ mod tests {
             Network::prepare(
                 &b,
                 vec![Line {
+                    rail: None,
                     reference: "A".into(),
                     colour: 0x00a650,
                     track: Track::new(vec![[0., 0.], [100., 0.]]).unwrap(),

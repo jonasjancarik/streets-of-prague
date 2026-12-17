@@ -8,11 +8,15 @@ use std::{io::Read, mem::size_of, ops::Range, sync::Arc};
 mod descriptor {
     include!("metro_markers_descriptor.rs");
 }
+mod rail_descriptor {
+    include!("rail_markers_descriptor.rs");
+}
+const RAIL_CACHE: &[u8] = include_bytes!("../../../../assets/rail-markers-v1.bin");
 const CACHE: &[u8] = include_bytes!("../../../../assets/metro-markers-v1.bin");
 pub const GENERIC_PRINTS: usize = 6;
 pub const DETAIL_SLOTS: usize = 8;
 pub const PRINT_LAYERS: usize = GENERIC_PRINTS + DETAIL_SLOTS;
-pub const MAX_CPU_BYTES: usize = 24 * 1024 * 1024;
+pub const MAX_CPU_BYTES: usize = 40 * 1024 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -117,6 +121,7 @@ impl Print {
     }
 }
 struct Bank {
+    cache: &'static [u8],
     identity: ModelIdentity,
     meta: Meta,
     payload: usize,
@@ -136,7 +141,7 @@ fn hash(text: &str) -> Result<[u8; 32]> {
     }
     Ok(out)
 }
-fn decode(meta: &Meta, payload: usize, id: usize) -> Result<Texture> {
+fn decode(cache: &[u8], meta: &Meta, payload: usize, id: usize) -> Result<Texture> {
     let t = meta.textures.get(id).context("metro image id")?;
     ensure!(
         matches!((t.width, t.height), (256, 656) | (64, 64)),
@@ -146,7 +151,7 @@ fn decode(meta: &Meta, payload: usize, id: usize) -> Result<Texture> {
         .checked_add(t.offset)
         .context("metro image overflow")?;
     let end = start.checked_add(t.bytes).context("metro image overflow")?;
-    let encoded = CACHE.get(start..end).context("metro image range")?;
+    let encoded = cache.get(start..end).context("metro image range")?;
     let size = t.width as usize * t.height as usize * 4;
     // The immutable encoded slice already implements BufRead. Keep the same
     // decoder/checks without read::ZlibDecoder's redundant32KiB input buffer.
@@ -167,6 +172,7 @@ fn decode(meta: &Meta, payload: usize, id: usize) -> Result<Texture> {
     })
 }
 fn picture(
+    cache: &[u8],
     meta: &Meta,
     payload: usize,
     owner: ModelIdentity,
@@ -179,34 +185,40 @@ fn picture(
         station,
         generic,
         textures: [
-            decode(meta, payload, ids[0])?,
-            decode(meta, payload, ids[1])?,
+            decode(cache, meta, payload, ids[0])?,
+            decode(cache, meta, payload, ids[1])?,
         ],
     })))
 }
 impl PreparedMetroMarkers {
     pub fn canonical(catalogue: &Catalogue) -> Result<Self> {
+        let (cache, cache_digest, print_digest, generics, icon_count) =
+            if catalogue.print_hash() == rail_descriptor::PRINT_SHA256 {
+                (RAIL_CACHE, rail_descriptor::CACHE_SHA256, rail_descriptor::PRINT_SHA256, 18, 4)
+            } else {
+                (CACHE, descriptor::CACHE_SHA256, descriptor::PRINT_SHA256, GENERIC_PRINTS, 3)
+            };
         ensure!(
-            catalogue.print_hash() == descriptor::PRINT_SHA256,
+            catalogue.print_hash() == print_digest,
             "metro catalogue print profile unavailable"
         );
         ensure!(
-            CACHE.len() <= 4 * 1024 * 1024
-                && CACHE.len() > 44
-                && sha256(CACHE) == descriptor::CACHE_SHA256
-                && &CACHE[..8] == b"SOPMETR1",
+            cache.len() <= 4 * 1024 * 1024
+                && cache.len() > 44
+                && sha256(cache) == cache_digest
+                && &cache[..8] == b"SOPMETR1",
             "metro canonical asset identity"
         );
-        let n = u32::from_le_bytes(CACHE[8..12].try_into().unwrap()) as usize;
+        let n = u32::from_le_bytes(cache[8..12].try_into().unwrap()) as usize;
         ensure!(
-            n <= 256 * 1024 && 12 + n < CACHE.len() - 32,
+            n <= 256 * 1024 && 12 + n < cache.len() - 32,
             "metro metadata bounds"
         );
         ensure!(
-            sha256(&CACHE[..CACHE.len() - 32]) == CACHE[CACHE.len() - 32..],
+            sha256(&cache[..cache.len() - 32]) == cache[cache.len() - 32..],
             "metro payload hash"
         );
-        let meta: Meta = serde_json::from_slice(&CACHE[12..12 + n])?;
+        let meta: Meta = serde_json::from_slice(&cache[12..12 + n])?;
         ensure!(
             meta.version == 1
                 && hash(&meta.print_sha256)? == catalogue.print_hash()
@@ -214,14 +226,14 @@ impl PreparedMetroMarkers {
                 && meta.indices == 918
                 && meta.geometry_bytes == 29208
                 && meta.ranges.len() == 4
-                && meta.generic.len() == 6
+                && meta.generic.len() == generics
                 && meta.detail.len() == catalogue.stations().len()
-                && meta.icons.len() == 3
-                && meta.textures.len() == 129,
+                && meta.icons.len() == icon_count
+                && meta.textures.len() == 2 * (generics + meta.detail.len()) + icon_count,
             "metro canonical source counts"
         );
         let payload = 12 + n;
-        let geometry = &CACHE[payload..payload + meta.geometry_bytes];
+        let geometry = &cache[payload..payload + meta.geometry_bytes];
         let split = meta.vertices * 48;
         let vertices: Vec<Vertex> = geometry[..split]
             .as_chunks::<48>()
@@ -263,20 +275,21 @@ impl PreparedMetroMarkers {
             .generic
             .iter()
             .enumerate()
-            .map(|(i, g)| picture(&meta, payload, identity.clone(), None, i, g.images))
+            .map(|(i, g)| picture(cache, &meta, payload, identity.clone(), None, i, g.images))
             .collect::<Result<Vec<_>>>()?;
         let icons = meta
             .icons
             .iter()
-            .map(|i| decode(&meta, payload, i.image))
+            .map(|i| decode(cache, &meta, payload, i.image))
             .collect::<Result<Vec<_>>>()?;
         for (i, d) in meta.detail.iter().enumerate() {
             ensure!(
-                d.station == i && d.generic < GENERIC_PRINTS && d.icon < 3,
+                d.station == i && d.generic < generics && d.icon < icon_count,
                 "metro station mapping"
             );
         }
         let out = Self(Arc::new(Bank {
+            cache,
             identity,
             meta,
             payload,
@@ -294,7 +307,7 @@ impl PreparedMetroMarkers {
     }
     pub fn check_catalogue(&self, catalogue: &Catalogue) -> Result<()> {
         ensure!(
-            catalogue.print_hash() == descriptor::PRINT_SHA256,
+            catalogue.print_hash() == hash(&self.0.meta.print_sha256)?,
             "metro catalogue mismatch"
         );
         Ok(())
@@ -307,6 +320,7 @@ impl PreparedMetroMarkers {
             .get(station)
             .context("metro station id")?;
         picture(
+            self.0.cache,
             &self.0.meta,
             self.0.payload,
             self.identity(),
@@ -360,7 +374,7 @@ impl PreparedMetroMarkers {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Bank>()
             + 16
-            + CACHE.len()
+            + self.0.cache.len()
             + self.0.meta.print_sha256.capacity()
             + self.0.vertices.capacity() * 48
             + self.0.indices.capacity() * 4

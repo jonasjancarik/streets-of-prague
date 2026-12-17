@@ -201,9 +201,11 @@ pub enum FootPrompt {
     PutBag,
     Overturned(bool),
     Metro(Text<22>),
+    Train(Text<22>),
 }
 
 impl FootPrompt {
+    pub fn train(station:&str)->Self { Self::Train(Text::new(station)) }
     pub fn metro(station: &str) -> Self {
         Self::Metro(Text::new(station))
     }
@@ -220,12 +222,13 @@ impl FootPrompt {
             Self::TakeBag => t("E PICK UP BAG", "E ZVEDNOUT TAŠKU"),
             Self::PutBag => t("E PUT DOWN BAG", "E POLOŽIT TAŠKU"),
             Self::Metro(_) => "E METRO ",
+            Self::Train(_) => t("E TRAIN ", "E VLAK "),
         }
     }
 
     pub(crate) fn write(self, row: &mut String, lang: Lang) {
         row.push_str(self.label(lang));
-        if let Self::Metro(station) = self {
+        if let Self::Metro(station) | Self::Train(station) = self {
             write!(row, "{station}").unwrap();
         }
     }
@@ -234,7 +237,7 @@ impl FootPrompt {
     /// derive the range from the offer itself, never a translated separator.
     pub fn action_cells(self, lang: Lang) -> usize {
         self.label(lang).chars().count() + match self {
-            Self::Metro(station) => station.len,
+            Self::Metro(station) | Self::Train(station) => station.len,
             _ => 0,
         }
     }
@@ -463,6 +466,7 @@ impl State {
             match (k.flight,k.offer) {
                 (Some(false),_)=>self.picture[1].push_str(t("TAP JUMP TO OPEN YOUR PARACHUTE","KLEPNUTÍM NA SKOK OTEVŘEŠ PADÁK")),
                 (_,Some(FootPrompt::Overturned(false)))=>self.picture[1].push_str(t("OVERTURNED","PŘEVRÁCENO")),
+                (_,Some(FootPrompt::Train(station)))=>write!(self.picture[1],"{} {station}",t("TRAIN","VLAK")).unwrap(),
                 (_,Some(FootPrompt::Metro(station)))=>write!(self.picture[1],"METRO {station}").unwrap(),
                 _=>{}
             }

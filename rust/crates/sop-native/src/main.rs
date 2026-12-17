@@ -1672,8 +1672,8 @@ impl App {
         }
         if game.walker_support.level==Some(sop_core::support::ROOFTOP){return None;}
         if let Some(i)=self.nearby_metro_station() {
-            let name=&self.metro.as_ref()?.prepared().catalogue.stations().get(i)?.name;
-            return self.metro_trip_ready().then(|| Prompt::metro(name));
+            let station=self.metro.as_ref()?.prepared().catalogue.stations().get(i)?;
+            return self.metro_trip_ready().then(|| if station.train {Prompt::train(&station.name)} else {Prompt::metro(&station.name)});
         }
         if !self.ordinary_vehicles() && !self.street_services(){return None;}
         let bag_ready=||self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())
@@ -3259,7 +3259,7 @@ impl App {
                         }
                         sound.begin_epoch(self.audio_events.epoch());
                         let online = sound.output_online();
-                        sound.sync_source_state(self.audio_gate(online), self.metro_trip.active());
+                        sound.sync_source_state(self.audio_gate(online), self.metro_trip.quiet());
                         let state = if online { ContextState::Running } else { ContextState::NotRunning };
                         self.audio_clock
                             .created(f64::from(audio::CONTEXT_SAMPLE_RATE), state)
@@ -3289,7 +3289,7 @@ impl App {
                     let running = request == ContextRequest::Resume && sound.output_online();
                     // The native software callback clock is applied synchronously;
                     // this does not claim an OS device-interruption notification.
-                    sound.sync_source_state(self.audio_gate(running), self.metro_trip.active());
+                    sound.sync_source_state(self.audio_gate(running), self.metro_trip.quiet());
                     assert!(self.audio_clock.observe(if running {
                         ContextState::Running
                     } else {
@@ -3386,7 +3386,7 @@ impl App {
                 // The module has already attempted the ordered master command.
                 // Apply actual software-context and producer flags without an
                 // extra master/quiet target, including after a reported Full.
-                sound.sync_source_state(self.audio_gate(running), self.metro_trip.active());
+                sound.sync_source_state(self.audio_gate(running), self.metro_trip.quiet());
                 if receipt.context != ContextRequest::None {
                     anyhow::ensure!(
                         self.audio_clock.observe(if running {
@@ -3780,9 +3780,9 @@ impl App {
         }
         if let Some(sound) = &self.sound {
             sound.update(&self.game, self.input);
-            sound.set_state(self.audio_gate(self.audio_clock.running()), self.metro_trip.active());
+            sound.set_state(self.audio_gate(self.audio_clock.running()), self.metro_trip.quiet());
         }
-        let streaming = !self.metro_trip.active()
+        let streaming = !self.metro_trip.quiet()
             && self.audio_clock.running()
             && self.audio_clock.on()
             && !self.options.mute
@@ -10382,6 +10382,7 @@ impl App {
             else if self.metro_trip.active() || self.missions.as_ref().is_some_and(|m| m.dialog_active()) {None}
             else {self.car_areas.title()};
         gpu.renderer.district_title(district_title);
+        gpu.renderer.first_person_avatar(self.game.view==View::Eye && !self.game.driving && !self.photo.active());
         gpu.renderer.cinema_bars(self.crash_camera.bars(camera_dt,self.game.driving&&self.game.view!=View::Overhead&&!self.photo.active()));
         gpu.renderer.source_page_view_with_overhead(page_view, overhead);
         if self.streaming.is_some() {

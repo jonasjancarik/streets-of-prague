@@ -26,7 +26,7 @@ pub fn decode(catalogue:&Arc<Catalogue>,raw:&[u8],budget:&GraphBudget,cancel:&im
                 nodes: PARSE_NODES,
                 lines: sop_core::metro_trip::MAX_LINES,
             },
-        )?;
+        )?.with_praha_rail(catalogue.index())?;
         let mut lines = Vec::new();
         lines.try_reserve_exact(doc.lines().len())?;
         for (i, raw) in doc.lines().iter().enumerate() {
@@ -69,7 +69,15 @@ pub fn decode(catalogue:&Arc<Catalogue>,raw:&[u8],budget:&GraphBudget,cancel:&im
                 colour.len() == 7 && colour.starts_with('#'),
                 "Metro colour profile"
             );
+            let rail = if raw["kind"] == "train" {
+                Some(sop_core::metro_trip::Rail {
+                    tunnels: serde_json::from_value(raw["tunnels"].clone())?,
+                    refs: serde_json::from_value(raw["refs"].clone())?,
+                    towards: serde_json::from_value(raw["towards"].clone())?,
+                })
+            } else { None };
             lines.push(Line {
+                rail,
                 reference: raw["ref"].as_str().unwrap().into(),
                 colour: u32::from_str_radix(&colour[1..], 16)?,
                 stops,
@@ -77,7 +85,17 @@ pub fn decode(catalogue:&Arc<Catalogue>,raw:&[u8],budget:&GraphBudget,cancel:&im
                 schedule: doc.timetable(i)?,
             });
         }
-        let network = Arc::new(Network::prepare(budget, lines)?);
+        let mut changes = Vec::new();
+        if let Some(list) = doc.raw()["transfers"].as_array() {
+            ensure!(list.len() <= sop_core::metro_trip::MAX_STOPS, "rail transfer count");
+            changes.try_reserve_exact(list.len())?;
+            for walk in list {
+                changes.push((walk["train"].as_str().context("rail interchange")?,
+                    walk["metro"].as_str().context("Metro interchange")?,
+                    walk["s"].as_f64().context("interchange duration")?));
+            }
+        }
+        let network = Arc::new(Network::with_transfers(budget, lines, &changes)?);
         ensure!(
             network.stations().len() == catalogue.stations().len()
                 && network

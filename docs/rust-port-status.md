@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1001 Integrate Prague PID rail journeys and upstream player view changes (17 Dec 2026)
+
+Pinned e0af0444 rail data joins the matching Prague catalogue. Connected 16 services and 11 walking changes to the timetable planner, tickets, destination controls, clock, skip, arrival, police and travel statistics. Generated 71 station prints. Native and shared ride rendering use sampled track profiles, articulated carriage poses, portal heights and tunnel cutaways. Surface sound follows ride visibility. Player eye view hides head materials while retaining shadows. Seat-space foot correction follows driver exits and crash slow motion defaults on unless explicitly disabled. Strict Windows and Wasm checks and six-crate test compilation passed. Revalidate Metro and rail routing, terrain residency, HUD and inspector journeys, shader visibility, player views and settings. Cached PID has no Praha-Zlichov service. No runtime or qualification claim.
+
 ## R1000 Adopt shared survey builders and prepare real inner-ring rail data (17 Dec 2026)
 
 Reconciled the shared map pipeline and credits at e0af0444, keeping the prior shell CLI as a forwarding entry to build_map.py. Skipped the unrelated marking experiment and temporary copy. Parsed 108 Python files. Ran only build_trains.py with isolated output, existing PID archive 20ea60ef, OSM 2a9a095e and local DI survey. Praha bbox matches R995. Output 710b6237 contains 16 timetable patterns, 14 stations and 11 Metro transfers. Builder reported no service to Praha-Zlichov. No invented services. Inputs recorded in .codex-attachments/r997-reconcile/rail-inputs.json. Native rail integration next. Existing map and evidence untouched. Full survey regeneration and geography verification require separate space for the new production data.

@@ -42,6 +42,15 @@ fn specs(
 ) -> Result<()> {
     let l = &network.lines()[line];
     let track = &l.track;
+    if let Some(rail) = &l.rail {
+        for &[a,b] in &rail.tunnels {
+            add(9., 0., -0.4, a,b,colour(0x7f7b74))?;
+            for w in [-4.5,4.5] {add(0.5,w,3.,a,b,colour(0x4b4843))?;}
+            add(3.,0.,-0.3,a,b,colour(0x524e49))?;
+            for r in [-0.72,0.72] {add(0.3,r,0.15,a,b,colour(0xaaa7a0))?;}
+        }
+        return Ok(());
+    }
     for s in [-TUBE, TUBE] {
         add(5.6, s, 0., 0., track.length(), colour(0x7f7b74))?;
         for w in [-2.9, 2.9] {
@@ -95,7 +104,9 @@ fn strip(
     from: f64,
     to: f64,
     colour: [f32; 3],
+    portal: Option<usize>,
 ) -> Result<()> {
+    let mut previous_d = from;
     let mut previous: Option<[[f32; 3]; 2]> = None;
     for d in std::iter::once(from)
         .chain(
@@ -114,14 +125,21 @@ fn strip(
             [b.x as f32, y as f32, -b.y as f32],
         ];
         if let Some(p) = previous {
-            for position in [p[0], now[0], p[1], p[1], now[0], now[1]] {
+            for (k,position) in [p[0], now[0], p[1], p[1], now[0], now[1]].into_iter().enumerate() {
+                // All strip normals are up. The railway shader uses X and Z
+                // for the portal pair and distance fraction before restoring up.
+                let normal = portal.map_or([0.,1.,0.], |id| {
+                    let along = if matches!(k,0|2|3) {previous_d} else {d};
+                    [id as f32,1.,((along-from)/(to-from).max(f64::EPSILON)) as f32]
+                });
                 out.push(Vertex {
                     position,
-                    normal: [0., 1., 0.],
+                    normal,
                     colour,
                 });
             }
         }
+        previous_d = d;
         previous = Some(now);
     }
     Ok(())
@@ -177,6 +195,27 @@ fn box_part(out: &mut Vec<Vertex>, l: f64, h: f64, w: f64, y: f64, colour: [f32;
         }
     }
 }
+pub const RAIL_VERTICES: usize = (9+8+9)*36;
+fn rail_cars(out: &mut Vec<Vertex>) {
+    use sop_core::rail_ride::CAR as L;
+    for cab in [1.,0.,-1.] {
+        let mut part = |l,h,w,y,x:f64,c| {
+            let start=out.len();
+            box_part(out,l,h,w,y,colour(c));
+            for v in &mut out[start..] {v.position[0]+=x as f32;}
+        };
+        part(L-0.8,4.1,2.82,2.45,0.,0xe9ecee);
+        part(L-0.76,0.5,2.86,0.95,0.,0x1f4f9c);
+        for y in [1.85,3.35] {part(L-4.4,0.7,2.86,y,0.,0x22282e);}
+        part(L-1.6,0.2,2.6,4.58,0.,0x7b8186);
+        for x in [L/4.,-L/4.] {part(3.2,0.45,1.7,4.85,x,0xa9aeb2);}
+        if cab == 0. {part(2.6,0.35,1.5,4.85,0.,0x22282e);}
+        else {
+            part(0.5,1.5,2.6,3.4,cab*(L/2.-0.55),0x22282e);
+            part(1.6,0.22,2.4,4.6,cab*(L/2.-1.3),0x22282e);
+        }
+    }
+}
 impl PreparedMetroRide {
     pub fn prepare(network: Arc<Network>) -> Result<Self> {
         let mut count = 0usize;
@@ -189,7 +228,7 @@ impl PreparedMetroRide {
             })?;
         }
         let vertices = count
-            .checked_add(network.lines().len() * 144 + 72 * 3)
+            .checked_add(network.lines().iter().map(|l| if l.rail.is_some(){RAIL_VERTICES}else{144}).sum::<usize>() + 72 * 3)
             .context("Metro geometry overflow")?;
         let bytes = size_of::<Self>()
             + 2 * size_of::<usize>()
@@ -222,6 +261,7 @@ impl PreparedMetroRide {
                     from,
                     to,
                     c,
+                    network.lines()[line].rail.as_ref().and_then(|r| r.tunnels.iter().position(|v| *v == [from,to])),
                 )
             })?;
             ensure!(
@@ -229,6 +269,13 @@ impl PreparedMetroRide {
                 "Metro exact strip allocation"
             );
             let mut train = Vec::new();
+            if network.lines()[line].rail.is_some() {
+                train.try_reserve_exact(RAIL_VERTICES)?;
+                rail_cars(&mut train);
+                ensure!(train.len()==RAIL_VERTICES && train.capacity()==RAIL_VERTICES,"rail body count");
+                lines.push(LineGeometry {tunnels,train});
+                continue;
+            }
             train.try_reserve_exact(144)?;
             box_part(&mut train, CAR - 1., 2.9, 2.7, 1.95, colour(0xd6d9db));
             box_part(

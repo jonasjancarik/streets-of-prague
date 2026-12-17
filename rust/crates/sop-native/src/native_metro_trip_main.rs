@@ -300,6 +300,7 @@ impl App {
             .as_ref()
             .context("Metro graph owner absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let by_train = self.metro_trip.trip.as_ref().is_some_and(|t|t.by_train());
         let result = (|| -> Result<bool> {
             if let Some(station) = self.metro_trip.tick_after_wallet(&mut self.progress, &world, dt)? {
                 self.ticket_notice.metro_station(station);
@@ -340,8 +341,8 @@ impl App {
                         self.overhead_zoom.cut_centre(self.scene_epoch,[w.x,w.y],Some(z))?;
                     }
                     self.street.clear();
-                    if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
-                    self.statistics.did(crate::native_statistics::Event::MetroArrival);
+                    if !by_train && let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
+                    self.statistics.did(if by_train {crate::native_statistics::Event::TrainArrival} else {crate::native_statistics::Event::MetroArrival});
                     self.ticket_notice.metro_station(self.metro_trip.destination_name()?);
                     let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;
                     if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.transit_random.check()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}
