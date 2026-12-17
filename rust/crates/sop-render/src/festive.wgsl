@@ -7,11 +7,17 @@ fn fir_noise(p:vec2<f32>)->f32{
  let alpha=textureSample(timber,grain,i.uv).a;
  if i.season.x==1. && alpha<.32 {discard;}
 }
-@fragment fn fs_umbrella(i:Out)->@location(0) vec4<f32>{
+@fragment fn fs_umbrella(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
  let kind=i.season.x;let dark=i.season.y;let snow=i.season.z;
  let texel=textureSample(timber,grain,i.uv);
  let bump=textureSample(bump_map,grain,i.uv).xyz*2.-1.;
  let px=dpdx(i.world);let py=dpdy(i.world);let u=dpdx(i.uv);let v=dpdy(i.uv);
+ if kind>=7.{
+   if kind==7. && texel.a<.4{discard;}
+   let paint=select(i.colour.rgb,i.colour.rgb*texel.rgb,kind==7.);
+   let facing=normalize(select(-i.normal,i.normal,front));
+   return source_apply_fog(vec4(source_lambert(paint,facing,i.world),1.),i.depth);
+ }
  if kind==6.{return vec4(i.colour.rgb*.13*dark,1.);}
  if kind==5.{
    let day=vec3(.456411,.434154,.332452);

@@ -49,6 +49,12 @@ impl App {
         if self.options.source_atmosphere && self.bin_source.is_some()
             && let (Some(stream),Some(gpu))=(&mut self.streaming,&self.gpu)
         {
+            if let Some(camera)=self.camera {
+                let plants=||stream.cache.residents().filter(|r|stream.cache.playable(r.ticket.tile))
+                    .filter_map(|r|r.payload.as_ref()?.world.standing.as_ref())
+                    .flat_map(|t|t.instances.perennials.iter());
+                gpu.renderer.stage_park_beds(self.progress.season_day,camera.eye,plants)?;
+            }
             let mut markets=std::mem::take(&mut stream.markets);
             markets.update(stream,dt,self.progress.clock.day(),self.progress.clock.hour(),self.progress.season_day,street);
             let anchors = std::array::from_fn(|i| {

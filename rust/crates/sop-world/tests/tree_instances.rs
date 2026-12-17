@@ -68,6 +68,7 @@ struct Case {
     big: usize,
     shrubs: usize,
     conifers: usize,
+    perennials: Vec<u32>,
     matrices: Vec<u32>,
     colours: Vec<u32>,
     yearly: Vec<u32>,
@@ -133,7 +134,7 @@ fn load() -> Golden {
     const CAP: usize = 64 * 1024 * 1024;
     let mut bytes = Vec::new();
     flate2::read::GzDecoder::new(
-        &include_bytes!("../../../tests/fixtures/tree-instances.json.gz")[..],
+        &include_bytes!("../../../tests/fixtures/tree-instances-e0af0444.json.gz")[..],
     )
     .take(CAP as u64 + 1)
     .read_to_end(&mut bytes)
@@ -172,13 +173,13 @@ fn same(
 #[test]
 fn complete_actual_source_tree_pipeline_matches_ordered_queries_and_float32_bits() {
     let fixture = load();
-    assert_eq!(fixture.browser, "158.0.8127.89");
+    assert_eq!(fixture.browser, "158.0.8127.108");
     assert_eq!(fixture.cases.len(), 43);
     assert_eq!(fixture.boundaries.len(), 3);
     let main_count: usize = fixture.cases.iter().map(|c| c.count).sum();
     let main_queries: usize = fixture.cases.iter().map(|c| c.queries.len()).sum();
-    assert_eq!(main_count, 11_789);
-    assert_eq!(main_queries, 23_578);
+    assert_eq!(main_count, 12_324);
+    assert_eq!(main_queries, 33_978);
     let mut total = 0;
     let mut queries = 0;
     let mut failures = Vec::new();
@@ -232,16 +233,18 @@ fn complete_actual_source_tree_pipeline_matches_ordered_queries_and_float32_bits
         };
         let previous_work = prepared.as_ref().map_or(0, |p| p.work)
             + canopy.as_ref().map_or(0, DecodedCanopy::work);
-        match tree_instances::prepare(
+        match tree_instances::prepare_mapped(
             input,
             &mut environment,
             Limits {
                 work: Limits::default().work - previous_work,
                 ..Default::default()
             },
+            case.land_input.as_ref(), &[],
         ) {
             Err(error) => failures.push(format!("{}: {error:?}, {}", case.name, environment.error)),
             Ok(instances) => {
+                same(instances.perennials.iter().flat_map(|p|p.pose),&case.perennials,&format!("{} perennials",case.name),&mut failures);
                 if environment.at != case.queries.len() {
                     failures.push(format!(
                         "{}: {} queries != {}",

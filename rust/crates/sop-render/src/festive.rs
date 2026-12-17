@@ -7,11 +7,13 @@ use std::sync::Mutex;
 use wgpu::BufferUsages as Usage;
 #[path="festive_lights.rs"]
 mod lights;
+#[path="park_perennials.rs"]
+mod park;
 pub use lights::Anchor;
 const MAX: usize = 279;
 const POSES:usize=MAX+lights::BULBS;
-pub const CPU: usize = lights::CPU + GEOMETRY_BYTES + 40 * 1024 * 1024;
-pub const GPU: usize = GEOMETRY_BYTES + 26 * 1024 * 1024 + POSES * 80 + 12 * 44;
+pub const CPU: usize = park::CPU + lights::CPU + GEOMETRY_BYTES + 40 * 1024 * 1024;
+pub const GPU: usize = park::GPU + GEOMETRY_BYTES + 26 * 1024 * 1024 + POSES * 80 + 12 * 44;
 pub type Locations = [[Option<[f32; 3]>; 13]; 4];
 pub struct Assets {
     catalogue: Catalogue,
@@ -59,9 +61,10 @@ pub fn load() -> Result<Assets> {
         images,
     })
 }
-crate::antialiasing::visit::fields!(Bank;lit,glow);
+crate::antialiasing::visit::fields!(Bank;lit,glow,plants);
 pub(super) struct Bank {
     lit: crate::antialiasing::Pipeline,
+    plants: crate::antialiasing::Pipeline,
     glow: crate::antialiasing::Pipeline,
     shadow: wgpu::RenderPipeline,
     bulb: wgpu::Buffer,
@@ -73,6 +76,7 @@ pub(super) struct Bank {
     upload: Mutex<Upload>,
 }
 struct Upload {
+    beds:park::Beds,
     lights:lights::Lights,
     instances: Vec<Instance>,
     draws: Vec<[u32; 3]>,
@@ -106,6 +110,7 @@ impl Renderer {
         let code = shader(kit.vertex_instances)?;
         let mut instances = Vec::new();
         instances.try_reserve_exact(POSES)?;
+        let beds=park::Beds::new(&self.device)?;
         let lights=lights::Lights::new(&assets.catalogue,&assets.data)?;
         let mut draws = Vec::new();
         draws.try_reserve_exact(MAX)?;
@@ -121,7 +126,7 @@ impl Renderer {
         let layout = kit.pipeline.get_bind_group_layout(1);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Christmas locations"),
-            size: (POSES * 80) as u64,
+            size: ((POSES + park::CAP) * 80) as u64,
             usage: Usage::COPY_DST
                 | if kit.vertex_instances {
                     Usage::VERTEX
@@ -242,12 +247,13 @@ impl Renderer {
             kit.vertex_instances,
             Surface::Festive,
         );
+        let (plants,_,plant_workers)=self.canopy_pipelines(&pl,&module,samples,kit.vertex_instances,Surface::Tent);
         let (glow, _, extra) =
             self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, Surface::Glow);
         let validation = validation.pop();
         let oom = oom.pop();
         let (v, o) = (validation.await, oom.await);
-        for w in workers.into_iter().chain(extra) {
+        for w in workers.into_iter().chain(extra).chain(plant_workers) {
             w.await?;
         }
         ensure!(
@@ -258,6 +264,7 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         self.umbrellas.as_mut().unwrap().festive = Some(Bank {
             lit,
+            plants,
             shadow,
             glow,
             mesh: mesh?,
@@ -267,6 +274,7 @@ impl Renderer {
             materials,
             catalogue: assets.catalogue,
             upload: Mutex::new(Upload {
+                beds,
                 lights,
                 instances,
                 draws,
@@ -326,17 +334,18 @@ impl Renderer {
             return (0, 0);
         };
         let mut u = b.upload.lock().unwrap();
+        let (park_bytes,park_writes)=u.beds.flush(&self.queue,&b.buffer);
         if !u.dirty {
-            return (0, 0);
+            return (park_bytes,park_writes);
         }
         u.dirty = false;
         if u.instances.is_empty() {
-            return (0, 0);
+            return (park_bytes,park_writes);
         }
         let (bytes,writes)=u.lights.flush(&self.queue,&b.mesh);
         let data = bytemuck::cast_slice(&u.instances);
         self.queue.write_buffer(&b.buffer, 0, data);
-        (bytes+data.len() as u64, writes+1)
+        (park_bytes+bytes+data.len() as u64, park_writes+writes+1)
     }
 }
 impl Ready {
@@ -346,6 +355,7 @@ impl Ready {
         stats: &mut DrawStats,
         shadow: bool,
     ) {
+        if !shadow{self.draw_park_beds(pass,stats);}
         let Some(b) = &self.festive else { return };
         let u = b.upload.lock().unwrap();
         if u.dirty || u.instances.is_empty() {

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1022 Plant sloped seasonal park beds beside mapped walks (17 Dec 2026)
+
+Source path sweeps now query actual grass, polygons, gradients and height. The renderer groups the two plant varieties by seasonal leaves and blooms with 24 m colony origins, distance hysteresis, slope orientation and double-sided lighting. Source mesh check reproduced 109824 bytes. Separate e0af0444 reference includes 12324 trees, 1866 perennials and 33978 queries in 43 cases plus boundaries. Strict Windows native and Wasm checks and native/world/render test compilation passed. Comparison execution and GPU views remain deferred.
+
 ## R1021 Restore park shrub borders and track clearance (17 Dec 2026)
 
 Mapped walking paths now receive seeded flowering shrub borders and smaller neighbouring shrubs. Survey shrub areas select the first 500 stable scores when oversubscribed and scale stands to the edges. Actual rail, tram and funicular lines exclude encroaching crowns and on-track surveyed trunks before grouping, with finite bridge room preserved. Strict native and Wasm checks and native/world test compilation passed. The old tree oracle predates these RNG and query changes. Refresh alongside the low plant layer before comparing counts and clearance.

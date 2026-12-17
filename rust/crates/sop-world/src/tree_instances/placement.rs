@@ -213,6 +213,45 @@ struct Context<'a, 'b> {
     real: Spatial,
     budget: &'a mut Budget,
 }
+struct Border<'a,E> {
+    parks:&'a [crate::bounded::Polygon],
+    environment:&'a mut E,
+    plants:&'a mut Vec<super::Plant>,
+    occupied:std::collections::BTreeSet<i64>,
+    cells:BTreeMap<(i32,i32),[f32;3]>,
+}
+impl<E:super::Environment> Border<'_,E>{
+    fn plant(&mut self,ctx:&mut Context<'_,'_>,x:f64,y:f64,scale:f64,g:&mut Random)->Result<(),Error>{
+        if ctx.at(x,y)?!=PARK{return Ok(());}
+        let mut inside=false;
+        for park in self.parks{
+            for ring in park{ctx.budget.take(ring.len())?;}
+            if crate::bounded::in_polygon(park,x,y){inside=true;break;}
+        }
+        if !inside{return Ok(());}
+        let reach=0.94*scale;
+        for k in 0..8{
+            let a=f64::from(k)*std::f64::consts::FRAC_PI_4;
+            if ctx.at(x+a.cos()*reach,y+a.sin()*reach)?!=PARK{return Ok(());}
+        }
+        let key=(x/0.85).floor() as i64*65536+(y/0.85).floor() as i64;
+        if self.occupied.contains(&key){return Ok(());}
+        let east=(self.environment.height(x+reach,y)?-self.environment.height(x-reach,y)?)/(2.*reach);
+        let north=(self.environment.height(x,y+reach)?-self.environment.height(x,y-reach)?)/(2.*reach);
+        if hypot2(east,north)>0.7{return Ok(());}
+        ctx.budget.bytes(96)?;
+        self.occupied.insert(key);
+        let kind=if value_noise(x,y,8.,0x7ab5)?+0.14*g.next_unit()>0.57 {1.}else{0.};
+        let pose=[x,self.environment.height(x,y)?,y,g.next_unit()*std::f64::consts::TAU,scale,kind,east,north].map(|v|v as f32);
+        if !pose.iter().all(|v|v.is_finite()){return Err(Error::Height);}
+        let cell=((pose[0]/24.).floor() as i32,(pose[2]/24.).floor() as i32);
+        let origin=match self.cells.entry(cell) {
+            Entry::Occupied(o)=>*o.get(),
+            Entry::Vacant(v)=>{ctx.budget.bytes(144)?;*v.insert([pose[0],pose[1],-pose[2]])}
+        };
+        ctx.budget.push(self.plants,super::Plant{pose,origin},ctx.budget.limits.cells)
+    }
+}
 impl Context<'_, '_> {
     fn at(&mut self, x: f64, y: f64) -> Result<u8, Error> {
         self.budget.take(1)?;
@@ -565,7 +604,7 @@ impl Context<'_, '_> {
         }
         Ok(true)
     }
-    fn gardens(&mut self,land:Option<&crate::tree_land::Input>) -> Result<(), Error> {
+    fn gardens(&mut self,land:Option<&crate::tree_land::Input>,environment:&mut impl super::Environment,plants:&mut Vec<super::Plant>) -> Result<(), Error> {
         let geo = self.raster.geo();
         let min = [-geo.origin[0], -geo.origin[1]];
         let max = [geo.size[0] - geo.origin[0], geo.size[1] - geo.origin[1]];
@@ -647,11 +686,13 @@ impl Context<'_, '_> {
             }
         }
         if let Some(land)=land && let Some(parks)=land.areas.get("park") && !parks.is_empty() {
+            let mut border=Border{parks,environment,plants,occupied:Default::default(),cells:Default::default()};
             for kind in ["path","dirt","pavement"] {
                 let Some((_,rings))=land.roads.iter().find(|(k,_)|k==kind) else{continue};
                 for polygon in rings {
                     let Some(rim)=polygon.first() else{continue};
                     let mut carry=1.5;
+                    let mut cover=0.65;
                     for i in 0..rim.len(){
                         let [x,y]=rim[i];
                         let [ex,ey]=rim[(i+1)%rim.len()];
@@ -659,6 +700,25 @@ impl Context<'_, '_> {
                         if length==0.{continue;}
                         let ux=(ex-x)/length;
                         let uy=(ey-y)/length;
+                        while cover<length{
+                            self.budget.take(1)?;
+                            let px=x+cover*ux;
+                            let py=y+cover*uy;
+                            let drift=value_noise(px,py,15.,0x7d13)?;
+                            cover+=if drift>0.49{0.95}else{1.65};
+                            if drift<0.34{continue;}
+                            let seed=((px*16.).floor() as i32).wrapping_mul(19349663)^((py*16.).floor() as i32).wrapping_mul(83492791);
+                            let mut g=Random::new(seed as u32);
+                            for side in [-1.,1.]{
+                                let depth=1.18+0.72*g.next_unit();
+                                border.plant(self,px-side*uy*depth,py+side*ux*depth,0.87+g.next_unit()*0.43,&mut g)?;
+                                if drift>0.52{
+                                    let back=depth+0.65+g.next_unit()*0.75;
+                                    border.plant(self,px+ux*0.47-side*uy*back,py+uy*0.47+side*ux*back,0.87+g.next_unit()*0.48,&mut g)?;
+                                }
+                            }
+                        }
+                        cover-=length;
                         while carry<length {
                             self.budget.take(1)?;
                             let px=x+carry*ux;
@@ -757,7 +817,7 @@ impl Context<'_, '_> {
         Ok(())
     }
 }
-pub(super) fn place(input: &Input<'_>, land:Option<&crate::tree_land::Input>, budget: &mut Budget) -> Result<(Vec<Tree>, Random), Error> {
+pub(super) fn place(input: &Input<'_>, land:Option<&crate::tree_land::Input>, environment:&mut impl super::Environment,plants:&mut Vec<super::Plant>, budget: &mut Budget) -> Result<(Vec<Tree>, Random), Error> {
     if input.trees.len() > budget.limits.trees || input.shrubs.len() > budget.limits.trees {
         return Err(Error::Limit);
     }
@@ -871,7 +931,7 @@ pub(super) fn place(input: &Input<'_>, land:Option<&crate::tree_land::Input>, bu
     }
     ctx.budget.take(ctx.trees.len())?;
     ctx.trees.retain(|t| !t.neighbor);
-    ctx.gardens(land)?;
+    ctx.gardens(land,environment,plants)?;
     if input.canopy.is_some() {
         ctx.canopy_trees()?;
     }

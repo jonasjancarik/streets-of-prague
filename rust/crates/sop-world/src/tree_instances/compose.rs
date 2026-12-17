@@ -145,6 +145,7 @@ pub(super) fn compose(
     mut random: Random,
     environment: &mut impl Environment,
     budget: &mut Budget,
+    perennials:Vec<super::Plant>,
 ) -> Result<Instances, Error> {
     let n = trees.len();
     let mut grouped = budget.vector(n)?;
@@ -159,6 +160,7 @@ pub(super) fn compose(
         }
     }
     let mut output = Instances {
+        perennials,
         matrices: budget.vector(n)?,
         colours: budget.vector(n)?,
         yearly: budget.vector(n)?,

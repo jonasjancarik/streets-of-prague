@@ -25,7 +25,13 @@ pub trait Environment {
     fn room(&mut self, x: f64, y: f64) -> Result<Room, Error>;
     fn height(&mut self, x: f64, y: f64) -> Result<f64, Error>;
 }
+#[derive(Clone,Copy,Debug)]
+pub struct Plant{
+    pub pose:[f32;8],
+    pub origin:[f32;3],
+}
 pub struct Instances {
+    pub perennials:Vec<Plant>,
     pub matrices: Vec<[f32; 16]>,
     pub colours: Vec<[f32; 3]>,
     pub yearly: Vec<f32>,
@@ -40,7 +46,7 @@ impl Instances {
         self.matrices.len()
     }
     pub fn retained_bytes(&self) -> usize {
-        self.matrices.capacity() * 64
+        self.perennials.capacity()*std::mem::size_of::<Plant>() + self.matrices.capacity() * 64
             + self.colours.capacity() * 12
             + self.yearly.capacity() * 4
             + self.outlines.capacity() * 32
@@ -61,7 +67,7 @@ pub fn prepare(
 ) -> Result<Instances, Error> {
     prepare_mapped(input,environment,limits,None,&[])
 }
-pub(crate) fn prepare_mapped(input:Input<'_>,environment:&mut impl Environment,limits:Limits,land:Option<&crate::tree_land::Input>,tracks:&[crate::static_tram::Rail])->Result<Instances,Error>{
+pub fn prepare_mapped(input:Input<'_>,environment:&mut impl Environment,limits:Limits,land:Option<&crate::tree_land::Input>,tracks:&[crate::static_tram::Rail])->Result<Instances,Error>{
     valid_limits(limits)?;
     if input.trees.len() > limits.trees || input.shrubs.len() > limits.trees {
         return Err(Error::Limit);
@@ -95,7 +101,8 @@ pub(crate) fn prepare_mapped(input:Input<'_>,environment:&mut impl Environment,l
             .ok_or(Error::Limit)?;
     }
     budget.bytes(bytes)?;
-    let (mut trees, random) = placement::place(&input, land, &mut budget)?;
+    let mut perennials=Vec::new();
+    let (mut trees, random) = placement::place(&input, land, environment,&mut perennials,&mut budget)?;
     if !tracks.is_empty(){
         let mut kept=0;
         for i in 0..trees.len(){
@@ -108,7 +115,7 @@ pub(crate) fn prepare_mapped(input:Input<'_>,environment:&mut impl Environment,l
         }
         trees.truncate(kept);
     }
-    compose::compose(trees, random, environment, &mut budget)
+    compose::compose(trees, random, environment, &mut budget,perennials)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

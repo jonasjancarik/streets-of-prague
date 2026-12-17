@@ -6832,7 +6832,7 @@ impl App {
         };
         let formed_sedan_source = self.formed_sedan_source.clone();
         let formed_coupe_source = self.formed_coupe_source.clone();
-        let prepare_festive=self.streaming.as_ref().is_some_and(|s|!s.markets.festive.is_empty());
+        let prepare_festive=self.streaming.as_ref().is_some_and(|s|!s.markets.festive.is_empty() || !s.index().is_source_anywhere());
         let prepare_terraces=self.terraces.places()>0 || (source_atmosphere && self.bin_source.is_some() && self.streaming.as_ref().is_some_and(|s|!s.index().is_source_anywhere()));
         let bin_source = self.bin_source.clone();
         let signal_head_source = self.signal_head_source.clone();
