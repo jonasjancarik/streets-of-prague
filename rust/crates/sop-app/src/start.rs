@@ -198,6 +198,8 @@ pub enum Saved {
     Found(Box<[Card; 2]>),
     /// Source `unreadable('auto')`: kept on disk, said so, not dropped.
     Lost,
+    /// Host storage or map identity could not be read. No absence inferred.
+    Unavailable,
 }
 /// Why Continue did not start (host's actual read/admission outcome).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -1145,12 +1147,8 @@ impl Screen {
                 push_hud(line, text);
             }
         }
-        if matches!(self.saved, Saved::Lost) {
-            // Source wording, wrapped onto two HUD rows.
-            let (a, b) = wrap(
-                t("The saved game from an earlier version can’t be opened."),
-                WIDTH,
-            );
+        if let Some(message) = self.save_warning() {
+            let (a, b) = wrap(message, WIDTH);
             push_hud(&mut lines[3], a);
             push_hud(&mut lines[4], b);
         }
@@ -1212,6 +1210,15 @@ impl Screen {
         self.lines = lines;
         &self.lines
     }
+    fn save_warning(&self) -> Option<&'static str> {
+        if self.phase != Phase::Choosing { return None; }
+        match self.saved {
+            Saved::Lost => Some(text(self.lang, "The saved game from an earlier version can’t be opened.")),
+            Saved::Unavailable => Some(text(self.lang, "COULD NOT READ THE SAVE")),
+            _ => None,
+        }
+    }
+
     /// The same screen, localized and structured with Source's exact strings,
     /// for hosts that present it as widgets (browser) and for status.
     pub fn items(&self, ready: bool) -> Items {
@@ -1225,8 +1232,7 @@ impl Screen {
             phase: self.phase,
             resuming: self.resuming,
             card: if beta.is_some(){None}else{self.card()},
-            lost: matches!(self.saved, Saved::Lost)
-                .then(|| t("The saved game from an earlier version can’t be opened.")),
+            lost: self.save_warning(),
             items: visible[..n]
                 .iter()
                 .enumerate()

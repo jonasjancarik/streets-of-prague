@@ -137,7 +137,10 @@ impl Formatting {
         if value.abs() >= 1e15 {
             return format!("{value:.2e} Kč");
         }
-        let digits = format!("{:.0}", if value == 0. { 0. } else { value.abs() });
+        format!("{} Kč", self.grouped(value))
+    }
+    fn grouped(&self, value: f64) -> String {
+        let digits = format!("{:.0}", value.abs());
         let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 6);
         if value < 0. {
             out.push('-');
@@ -148,7 +151,6 @@ impl Formatting {
             }
             out.push(c);
         }
-        out.push_str(" Kč");
         out
     }
     fn age(&self, at: f64) -> String {
@@ -156,20 +158,32 @@ impl Formatting {
         if !min.is_finite() {
             return self.t("Age unavailable", "Stáří nedostupné").into();
         }
+        // save.ts ago uses Intl.RelativeTimeFormat with numeric:auto.
+        // Round minutes first, then choose the unit before rounding again.
         if min < 1. {
-            return self.t("now", "teď").into();
+            return self.t("now", "nyní").into();
         }
-        let (n, en, cs) = if min < 60. {
-            (min, "min", "min")
+        let (n, singular, plural, cs) = if min < 60. {
+            (min, "minute", "minutes", if min == 1. { "minutou" } else { "minutami" })
         } else if min < 1440. {
-            (js_round(min / 60.), "h", "h")
+            let hours = js_round(min / 60.);
+            (hours, "hour", "hours", if hours == 1. { "hodinou" } else { "hodinami" })
         } else {
-            (js_round(min / 1440.), "d", "d")
+            let days = js_round(min / 1440.);
+            if days == 1. {
+                return self.t("yesterday", "včera").into();
+            }
+            if days == 2. && self.lang == Lang::Cs {
+                return "předevčírem".into();
+            }
+            (days, "day", "days", "dny")
         };
+        let digits = if n < 1e9 { self.grouped(n) } else { compact(n) };
         if self.lang == Lang::Cs {
-            format!("před {} {cs}", compact(n))
+            format!("před {digits} {cs}")
         } else {
-            format!("{} {en} ago", compact(n))
+            let unit = if n == 1. { singular } else { plural };
+            format!("{digits} {unit} ago")
         }
     }
 }
@@ -222,6 +236,25 @@ mod tests {
     use sop_app::persistence::{self, FileStorage, SavePatch};
 
     #[test]
+    fn save_age_uses_source_rounding_and_relative_day_names() {
+        for (minutes, en, cs) in [
+            (-1., "now", "nyní"),
+            (0.5, "1 minute ago", "před 1 minutou"),
+            (59.5, "1 hour ago", "před 1 hodinou"),
+            (90., "2 hours ago", "před 2 hodinami"),
+            (1439., "24 hours ago", "před 24 hodinami"),
+            (1440., "yesterday", "včera"),
+            (2160., "2 days ago", "předevčírem"),
+            (1_440_000., "1,000 days ago", "před 1 000 dny"),
+        ] {
+            for (lang, expected) in [(Lang::En, en), (Lang::Cs, cs)] {
+                let f = Formatting { lang, now: 0., zone: None };
+                assert_eq!(f.age(-minutes * 60_000.), expected);
+            }
+        }
+    }
+
+    #[test]
     fn source_clock_money_age_and_prague_dst_with_read_only_ticket_week_wrap() {
         let root = root();
         let mut store = FileStorage::open(&root).unwrap();
@@ -258,7 +291,7 @@ mod tests {
         let s = f.describe(&data);
         assert!(s.czech);
         assert_eq!(s.place, "Malostranské náměstí");
-        assert_eq!(s.facts, "00:00 | 12 346 Kč | před 2 min");
+        assert_eq!(s.facts, "00:00 | 12 346 Kč | před 2 minutami");
         assert_eq!(s.vehicle, "sedan - Schade|Avanta|1.4 T");
         assert_eq!(s.condition, "Zdraví 100% | Jízdenka 30 min");
         assert_eq!(persistence::encode(&data).unwrap(), raw);

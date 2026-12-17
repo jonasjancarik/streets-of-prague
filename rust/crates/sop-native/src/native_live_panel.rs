@@ -94,16 +94,17 @@ impl Reader {
     pub fn start_choices(&mut self, rows:&[String], choices:std::ops::Range<usize>)->Option<&str>{
         if rows.len()!=sop_app::start::ROWS || choices.is_empty() || choices.len()>3
             || choices.start<7 || choices.end>rows.len()-3 {return None;}
-        let mut lines=["";10];
-        lines[9]=&rows[5];
-        lines[0]=&rows[0];
-        lines[1]=&rows[choices.start-1];
-        for (dst,s) in lines[2..5].iter_mut().zip(&rows[choices.clone()]){*dst=s;}
-        lines[5]=rows[6..rows.len()-3].iter().enumerate()
+        // The title, Continue card or storage warning and the link
+        // result remain visible even while a row of choices is expanded.
+        let mut lines = [""; 14];
+        for (dst,s) in lines[..6].iter_mut().zip(&rows[..6]) { *dst=s; }
+        lines[6]=&rows[choices.start-1];
+        for (dst,s) in lines[7..10].iter_mut().zip(&rows[choices.clone()]){*dst=s;}
+        lines[10]=rows[6..rows.len()-3].iter().enumerate()
             .find_map(|(i,s)|if !choices.contains(&(i+6)) && i+7!=choices.start {
                 s.strip_prefix(" - ")
             } else {None}).unwrap_or("");
-        for (dst,s) in lines[6..].iter_mut().zip(&rows[rows.len()-3..]){*dst=s;}
+        for (dst,s) in lines[11..].iter_mut().zip(&rows[rows.len()-3..]){*dst=s;}
         self.read(Owner::StartChoices,&[],&lines)
     }
 
@@ -378,7 +379,7 @@ impl Reader {
                 Panel::Start => {
                     add(row(0));
                     add(focused(6..17));
-                    for i in [3, 4, 5, 17, 18, 19, 20, 21] {
+                    for i in [1, 2, 3, 4, 5, 17, 18, 19, 20, 21] {
                         add(row(i));
                     }
                 }
@@ -503,12 +504,14 @@ mod tests {
         let mut r=Reader::default();
         let mut rows=vec![String::new();sop_app::start::ROWS];
         rows[0]="Ulice Prahy".into();
+        rows[3]="COULD NOT READ THE SAVE".into();
         rows[13]=" - Grafika".into();
         rows[14]=" [Auto]   Nejvyšší   Vysoká ".into();
         rows[15]=" Střední  Nízká      Nejnižší ".into();
         rows[16]=" Vlastní ".into();
         rows[17]=" Zvuk".into();
         let first=r.start_choices(&rows,14..17).unwrap();
+        assert!(first.contains("COULD NOT READ THE SAVE"));
         assert!(first.contains("Nejvyšší") && first.contains("Vlastní") && !first.contains("Zvuk"));
         assert!(r.start_choices(&rows,14..17).is_none());
         rows[17]=" - Zvuk".into();

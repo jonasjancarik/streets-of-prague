@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R975 Differentiate unreadable autosaves and restore Source save age text (17 Dec 2026)
+
+One startup slot read now produces the Continue card, incompatible warning or distinct unavailable warning. Do not treat unreadable bytes, failed storage, missing map identity or task failure as an absent slot. The warning no longer overlays the starting card. Narrate save cards and warnings across expanded and normal controls. Shared catalog, start and transfer summaries use Source minute rounding and English/Czech relative dates. Strict Windows and Wasm checks and native/app test compilation passed. Verify actual damaged profiles, paste/import, narration and localized width.
+
 ## R974 Recover unsupported save slots on Unix volumes without hard links (17 Dec 2026)
 
 On Linux and macOS, unsupported hard links now permit the same bounded opaque backup as Windows. Verify the Unix source handle and path identity around the copy and retain exclusive publication. Fail closed on denied access, quota, oversized copy or missing exclusive publication. New Unix staging files use owner-only permissions. Windows and Wasm checks and native/app test compilation passed. Unix targets absent locally. Verify on real no-link and network volumes, collision, interruption and low storage.

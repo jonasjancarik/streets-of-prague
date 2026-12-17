@@ -17,15 +17,24 @@ pub(super) struct PreparedOpen {
 /// the saved-games card text (save.ts describe) in both languages. No write,
 /// no restore qualification, no directory creation for an absent profile.
 pub(super) fn read_card(root: &std::path::Path, area: &str) -> Saved {
-    use sop_app::persistence::{self, FileStorage, preferences::Lang};
-    if !root.is_dir() {
-        return Saved::None;
+    use sop_app::persistence::{self, Check, FileStorage, Storage, preferences::Lang};
+    match std::fs::metadata(root) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Saved::None,
+        _ => return Saved::Unavailable,
     }
     let Ok(store) = FileStorage::open(root) else {
-        return Saved::None;
+        return Saved::Unavailable;
     };
-    match persistence::read_save(&store, "auto", area) {
-        Some(data) => {
+    // One read owns both classification and presentation. A second read
+    // could see a replacement slot and suppress its Continue card.
+    let raw = match store.get_item(&persistence::key("auto")) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return Saved::None,
+        Err(_) => return Saved::Unavailable,
+    };
+    match persistence::check(&raw, area) {
+        Check::Ok(data) => {
             let look = start::SavedLook::from_save(&data);
             let card = |lang| {
                 let s = saves::catalog::summary::Formatting::with_language(lang).describe(&data);
@@ -37,8 +46,8 @@ pub(super) fn read_card(root: &std::path::Path, area: &str) -> Saved {
             };
             Saved::Found(Box::new([card(Lang::En), card(Lang::Cs)]))
         }
-        None if persistence::unreadable(&store, "auto", area) => Saved::Lost,
-        None => Saved::None,
+        Check::Unreadable => Saved::Lost,
+        Check::OtherArea => Saved::None,
     }
 }
 
@@ -138,10 +147,10 @@ impl App {
                 {
                     Ok(index) => tokio::task::spawn_blocking(move || read_card(&root, &index.area))
                         .await
-                        .unwrap_or(Saved::None),
+                        .unwrap_or(Saved::Unavailable),
                     Err(error) => {
                         tracing::warn!(%error, "start screen map area unavailable");
-                        Saved::None
+                        Saved::Unavailable
                     }
                 };
                 let _ = proxy.send_event(Event::StartSaveRead(serial,epoch,saved));
@@ -500,6 +509,7 @@ impl App {
                 Saved::None => "none",
                 Saved::Found(_) => "found",
                 Saved::Lost => "lost",
+                Saved::Unavailable => "unavailable",
             },
             "notice": s.notice(),
             "selected": s.selected(),

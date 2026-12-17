@@ -487,6 +487,16 @@ fn reading_slot_holds_the_button_and_failed_continue_offers_a_new_game() {
 }
 
 #[test]
+fn inaccessible_auto_is_distinct_from_absent_or_incompatible_data() {
+    let mut s = open(Saved::Unavailable, ALL);
+    assert_eq!(s.rows(true)[3], "COULD NOT READ THE SAVE");
+    assert!(!s.items(true).resuming);
+    s.set_language(Lang::Cs);
+    assert_eq!(s.items(true).lost, Some("Uloženou hru se nepodařilo přečíst"));
+    assert_eq!(s.rows(true)[3], "Uloženou hru se nepodařilo přečíst");
+}
+
+#[test]
 fn lost_save_is_said_and_language_toggles_through_the_host() {
     let mut s = open(Saved::Lost, ALL);
     let rows = s.rows(true).to_vec();
