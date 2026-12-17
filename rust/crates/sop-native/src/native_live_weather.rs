@@ -177,7 +177,6 @@ async fn report() -> (Option<Kind>, bool) {
         .connect_timeout(Duration::from_secs(source::TIMEOUT_SECONDS))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never());
-    #[cfg(windows)]
     let builder = builder.dns_resolver(std::sync::Arc::new(crate::audio::weather_dns()));
     let Ok(client) = builder.build() else {
         return (None, false);

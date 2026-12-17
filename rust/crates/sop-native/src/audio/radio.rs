@@ -29,7 +29,12 @@ mod tests;
 mod transport;
 #[cfg(windows)]
 #[path = "radio/windows_dns.rs"]
-pub(super) mod windows_dns;
+pub(super) mod host_dns;
+#[cfg(any(not(windows), test))]
+#[path = "radio/unix_dns.rs"]
+pub(super) mod unix_dns;
+#[cfg(not(windows))]
+pub(super) use unix_dns as host_dns;
 use sop_app::sound::radio as source;
 const RATE: f64 = 44100.;
 const STATIC_SLOTS: usize = 8;

@@ -1,5 +1,5 @@
 //! Bounded anonymous HTTP1 byte feed. Owned-loopback tests preserve their narrow
-//! profile; live source stations use cancellable Windows DNS and normal TLS.
+//! profile; live source stations use cancellable host DNS and normal TLS.
 use super::media::{
     Push,
     ports::{EncodedProducer, InputEnd},
@@ -39,7 +39,6 @@ pub enum Reason {
     Client,
     Jobs,
     Counter,
-    Platform,
     Dns,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +86,7 @@ struct Shared {
     endpoints: [Option<SocketAddr>; 4],
     active: AtomicU8,
     live: bool,
-    #[cfg(windows)]
-    dns: Option<Arc<super::windows_dns::Resolver>>,
+    dns: Option<Arc<super::host_dns::Resolver>>,
 }
 pub struct Pool(Arc<Shared>);
 struct Permit(Arc<Shared>);
@@ -123,27 +121,20 @@ impl Pool {
             endpoints: slots,
             active: AtomicU8::new(0),
             live: false,
-            #[cfg(windows)]
             dns: None,
         })))
     }
     /// Only actual source station URLs initiate live requests. Redirects remain
     /// HTTPS and anonymous, with source CORS checks and a five-hop cap.
-    #[cfg(windows)]
     pub fn stations() -> Result<Self, Outcome> {
         Ok(Self(Arc::new(Shared {
             endpoints: [None; 4],
             active: AtomicU8::new(0),
             live: true,
-            dns: Some(Arc::new(super::windows_dns::Resolver::new())),
+            dns: Some(Arc::new(super::host_dns::Resolver::new())),
         })))
     }
-    #[cfg(not(windows))]
-    pub fn stations() -> Result<Self, Outcome> {
-        Err(Outcome::Unsupported(Reason::Platform))
-    }
-    #[cfg(windows)]
-    pub fn dns_stats(&self) -> Option<super::windows_dns::Stats> {
+    pub fn dns_stats(&self) -> Option<super::host_dns::Stats> {
         self.0.dns.as_ref().map(|r| r.stats())
     }
     pub fn prepare(
@@ -273,7 +264,6 @@ impl Job {
             .no_proxy()
             .pool_max_idle_per_host(0)
             .connect_timeout(self.timing.connect);
-        #[cfg(windows)]
         let builder = if let Some(dns) = &self.permit.0.dns {
             builder.dns_resolver(dns.clone())
         } else {
@@ -447,17 +437,16 @@ impl Job {
     }
 }
 pub(super) fn network_error(error: &reqwest::Error, phase: Phase) -> Outcome {
-    #[cfg(windows)]
     {
         let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
         for _ in 0..16 {
             let Some(current) = cause else {
                 break;
             };
-            if current.is::<super::windows_dns::Capacity>()
+            if current.is::<super::host_dns::Capacity>()
                 || current.downcast_ref::<std::io::Error>().is_some_and(|e| {
                     e.get_ref()
-                        .is_some_and(|v| v.is::<super::windows_dns::Capacity>())
+                        .is_some_and(|v| v.is::<super::host_dns::Capacity>())
                 })
             {
                 return Outcome::Limit(Reason::Dns);

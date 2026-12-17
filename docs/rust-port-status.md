@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R942 Enable cancellable station lookups on Linux and macOS (17 Dec 2026)
+
+Live stations and weather use bounded system address lookup helpers on Linux and macOS. Cancellation kills and reaps each helper before reusing its slot. Windows keeps its existing resolver. Strict Windows native and test compilation passed including portable helper code. Real Unix targets, playback, timeout and shutdown remain unverified.
+
 ## R941 Stream live geographic cameras without pausing the player (17 Dec 2026)
 
 A streamed --camera accepts latitude,longitude,[altitude,]height,tilt,heading as well as existing diagnostic modes. Project against the selected survey, reject unindexed terrain, hold the eye and target independently, and apply terrain-relative north-up or fixed survey altitude with Source tilt and level rules. Live pictures use the free lens, model and weather selection and wheel zoom while simulation continues. Explicit player view, Photo entry and scene reset release the link. Retains the native photo target-circle residency policy. Full remote view and extreme tilt residency remain unverified. Native strict and test compilation passed.

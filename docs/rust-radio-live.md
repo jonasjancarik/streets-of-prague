@@ -52,12 +52,21 @@ inline query/cancel completion, asymmetric IPv4/IPv6 byte order, record freeing
 and dropping a request/runtime before its OS callback. They make no external DNS
 or station request. Actual station playback is a later connected receipt.
 
+## Linux and macOS resolver
+
+Live radio and weather share two simultaneous system lookups. Each uses a
+short-lived copy of the running executable in resolver mode before host setup.
+Only the ASCII hostname crosses stdin. The bounded binary reply retains system
+address order and IPv6 scope for up to 16 addresses per family. Dropping the
+request or reaching the ten-second lookup limit kills and reaps the helper
+before releasing its slot. A failed reap keeps the slot reserved. Real-host
+cancellation, resolver behavior and playback still need verification.
+
 ## Promoted feed and callback handoff
 
 The live HTTP pool now accepts only exact source station URLs at initial entry.
 Redirects stay anonymous HTTPS on port 443, with the existing five-hop/URL/header/
-chunk caps and CORS checks. It uses the cancellable Windows resolver; other
-platforms explicitly refuse live construction. Existing owned-loopback behavior
+chunk caps and CORS checks. It uses the host resolver described above. Existing owned-loopback behavior
 is retained. Source-observed MP3 `text/plain`, `audio/mp3` and octet-stream bodies
 are additionally admitted by the live body profile, with actual MPEG decoding
 still required. An explicit valid ICY interval uses the existing bounded deframer;

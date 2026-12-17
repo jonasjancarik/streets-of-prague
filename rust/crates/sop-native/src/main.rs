@@ -14996,6 +14996,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     Ok(Some((event_loop, Box::new(app))))
 }
 fn main() -> Result<()> {
+    #[cfg(not(windows))]
+    if let Some(result) = audio::resolver_helper() {
+        return result.map_err(Into::into);
+    }
     if std::env::args_os().skip(1).any(|s|s=="--version"){println!("Streets of Prague Native {}",native_build_identity::VERSION);return Ok(());}
     if std::env::args_os().skip(1).any(|s|s=="--build-identity"){println!("{}",native_build_identity::json());return Ok(());}
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };

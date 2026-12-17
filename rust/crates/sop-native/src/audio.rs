@@ -86,9 +86,13 @@ pub(crate) mod traffic_test_support {
 )]
 mod oneshot;
 mod radio;
-#[cfg(windows)]
+#[cfg(not(windows))]
+pub(crate) fn resolver_helper() -> Option<std::io::Result<()>> {
+    radio::host_dns::helper()
+}
+
 pub(crate) fn weather_dns() -> impl reqwest::dns::Resolve {
-    radio::windows_dns::Resolver::new()
+    radio::host_dns::Resolver::new()
 }
 #[cfg(test)]
 pub(crate) mod radio_test_support {

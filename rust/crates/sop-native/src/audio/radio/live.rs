@@ -209,14 +209,11 @@ impl Session {
     }
     pub fn status(&self) -> Status {
         let c = self.source.controller();
-        #[cfg(windows)]
         let dns = self
             .workers
             .dns_stats()
             .map(|s| (s.pending, s.refused))
             .unwrap_or_default();
-        #[cfg(not(windows))]
-        let dns = (0, 0);
         Status {
             context: c.context(),
             on: c.station().is_some(),

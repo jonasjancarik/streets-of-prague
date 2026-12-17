@@ -275,8 +275,7 @@ impl Pool {
     pub fn test_target(&mut self, index: usize, url: String) {
         self.targets[index] = Some(url);
     }
-    #[cfg(windows)]
-    pub fn dns_stats(&self) -> Option<super::windows_dns::Stats> {
+    pub fn dns_stats(&self) -> Option<super::host_dns::Stats> {
         self.http.dns_stats()
     }
     pub fn shutdown(mut self) -> Shutdown {
