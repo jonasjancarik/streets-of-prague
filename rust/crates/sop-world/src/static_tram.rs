@@ -2,6 +2,7 @@
 //! No tram movement,
 //! support rewrite, rigid contact or railway/funicular substitution.
 mod decks;
+mod formed;
 mod survey;
 mod finish;
 mod geometry;
@@ -71,6 +72,11 @@ pub enum Kind {
     SurveyGrass,
     SurveyBallast,
     SurveyBase,
+    Tie,
+    RailFoot,
+    CrossingPanel,
+    RailHead,
+    SurveyRail,
 }
 impl Kind {
     pub fn railway(self) -> bool {
@@ -94,6 +100,7 @@ pub struct Part {
     pub top_only: bool,
 }
 impl Part {
+    fn direct(&self)->bool{self.level!=0||!matches!(self.kind,Kind::Rail|Kind::Trambed)}
     pub fn bytes(&self) -> usize {
         self.vertices.len() * 16
             + (self.indices.len() * 2).div_ceil(4) * 4
@@ -156,22 +163,22 @@ impl Prepared {
             + self.parts.len() * PAGE_PART_ALLOWANCE
     }
     pub fn upload_parts(&self) -> usize {
-        self.parts.iter().filter(|p| p.level != 0).count()
+        self.parts.iter().filter(|p| p.direct()).count()
     }
     pub fn upload_part(&self, at: usize) -> Result<&Part> {
         self.parts
             .iter()
-            .filter(|p| p.level != 0)
+            .filter(|p| p.direct())
             .nth(at)
             .context("static tram deck upload part")
     }
     pub fn upload_part_bytes(&self, at: usize) -> Result<usize> {
         let p = self.upload_part(at)?;
         let mut n = p.bytes();
-        if !self
+        if p.level!=0 && !self
             .parts
             .iter()
-            .filter(|p| p.level != 0)
+            .filter(|p| p.direct())
             .take(at)
             .any(|q| q.level == p.level)
         {
@@ -187,7 +194,7 @@ impl Prepared {
     pub fn gpu_bytes(&self) -> usize {
         self.parts
             .iter()
-            .filter(|p| p.level != 0)
+            .filter(|p| p.direct())
             .map(Part::bytes)
             .sum::<usize>()
             + self.stats.mask_bytes
@@ -253,7 +260,7 @@ impl Meter<'_> {
     fn output_limit(&self) -> usize {
         // The extra capacity can only come from the already admitted worker.
         // Its retained result transfers at cost into the same shared tile cache.
-        let hard = if self.native() { 2 * OUTPUT_BYTES } else { OUTPUT_BYTES };
+        let hard = if self.native() { self.budget.preparation_bytes } else { OUTPUT_BYTES };
         hard.min(self.budget.retained_bytes)
     }
     fn work(&mut self, n: u64) -> Result<()> {
@@ -353,15 +360,24 @@ pub(crate) fn prepare_with_profile(
         parts: Vec::new(),
         stats: Stats::default(),
     };
-    if !lines.is_empty() {
-        let g = geometry::ribbons(&lines, &[[-0.648, -0.792], [0.648, 0.792]], true, &mut m)?;
+    let gravel=t.roads.get("bed_gravel").or_else(||t.roads.get("trambed")).map_or(&[][..],Vec::as_slice);
+    let raised=t.roads.get("raised_gravel").map_or(&[][..],Vec::as_slice);
+    let [ballasted,inset]=formed::split(&world.tram_parts.down,gravel,raised,&mut m)?;
+    m.external_bytes=[&ballasted,&inset].iter().map(|lines|lines.capacity()*size_of::<Vec<[f64;2]>>()+lines.iter().map(|l|l.capacity()*16).sum::<usize>()).sum();
+    m.phase(out.retained_bytes())?;
+    if !inset.is_empty() {
+        let ground=inset.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let g = geometry::ribbons(&ground, &[[-0.648, -0.792], [0.648, 0.792]], true, &mut m)?;
         finish::append(&mut out, world, g, Kind::Rail, None, -919, &mut m)?;
     }
-    if let Some(polys) = t.roads.get("trambed").filter(|p| !p.is_empty()) {
+    formed::append(&ballasted,world,&mut out,&mut m,false,-917)?;
+    drop((ballasted,inset));
+    m.external_bytes=0;
+    for polys in [gravel,raised].into_iter().filter(|p|!p.is_empty()){
         let g = geometry::polygons(polys, &mut m)?;
         finish::append(&mut out, world, g, Kind::Trambed, None, -927, &mut m)?;
     }
-    decks::prepare(&mut out, world, &lines, &mut m)?;
+    decks::prepare(&mut out, world, &mut m)?;
     out.parts.sort_by_key(|p| p.order);
     let mut mask_levels = Vec::new();
     for p in &out.parts {
@@ -376,7 +392,7 @@ pub(crate) fn prepare_with_profile(
             upload += mask.cells.len() + 16;
             mask_levels.push(p.level);
         }
-        if p.level != 0 && m.native() {
+        if p.direct() && m.native() {
             ensure!(upload <= crate::models::landmarks::upload_budget::FRAME_BYTES,
                 "static tram deck part exceeds a complete upload frame");
         }

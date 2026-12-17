@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
+mod tram_parts;
 pub mod built_up;
 pub mod utility_covers;
 pub mod street_ironwork;

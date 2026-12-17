@@ -1,0 +1,241 @@
+//! ground.ts formedRailway. Rigid rails have actual side walls and a clean
+//! running surface. Projecting these triangles as decals would flatten them.
+use super::*;
+use crate::{
+    bounded::{Polygon, in_polygon},
+    source_math::hypot2,
+};
+type P = [f64; 2];
+type Line = Vec<P>;
+const HALF_GAUGE: f64 = (1.435 + 0.072) / 2.;
+const SPACING: f64 = 0.6;
+pub(super) fn split(
+    lines: &[Line],
+    gravel: &[Polygon],
+    raised: &[Polygon],
+    m: &mut Meter<'_>,
+) -> Result<[Vec<Line>; 2]> {
+    let mut out = [Vec::new(), Vec::new()];
+    for line in lines {
+        let mut state: Option<usize> = None;
+        let mut cur = vec![line[0]];
+        for pair in line.windows(2) {
+            let [x, y] = pair[0];
+            let (dx, dy) = (pair[1][0] - x, pair[1][1] - y);
+            let n = (hypot2(dx, dy) / 0.5).ceil().max(1.) as usize;
+            m.work(n as u64)?;
+            for k in 1..=n {
+                let at = |s: f64| [x + dx * s / n as f64, y + dy * s / n as f64];
+                let [u, v] = at(k as f64 - 0.5);
+                let current =
+                    usize::from(!gravel.iter().chain(raised).any(|p| in_polygon(p, u, v)));
+                if let Some(old) = state
+                    && old != current
+                {
+                    let cut = at((k - 1) as f64);
+                    if cur.last() != Some(&cut) {
+                        cur.push(cut)
+                    }
+                    if cur.len() > 1 {
+                        out[old].push(cur)
+                    }
+                    cur = vec![cut]
+                }
+                state = Some(current);
+            }
+            cur.push(pair[1]);
+        }
+        if let Some(i) = state
+            && cur.len() > 1
+        {
+            out[i].push(cur)
+        }
+    }
+    Ok(out)
+}
+
+fn begin(kind: Kind, order: i32) -> Part {
+    Part {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+        hold: None,
+        bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
+        kind,
+        charles_setts: 0,
+        level: 0,
+        order,
+        top_only: false,
+    }
+}
+fn flush(out: &mut Prepared, part: &mut Part, m: &mut Meter<'_>) -> Result<()> {
+    if part.indices.is_empty() {
+        return Ok(());
+    }
+    m.stats.vertices += part.vertices.len();
+    m.stats.indices += part.indices.len();
+    let next = begin(part.kind, part.order);
+    out.parts.push(std::mem::replace(part, next));
+    ensure!(
+        out.retained_bytes() <= m.output_limit(),
+        "formed railway output"
+    );
+    m.phase(out.retained_bytes())
+}
+
+pub(super) fn append(
+    lines: &[Line],
+    world: &World,
+    out: &mut Prepared,
+    m: &mut Meter<'_>,
+    roads: bool,
+    order: i32,
+) -> Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let mut parts = [
+        Kind::Tie,
+        Kind::RailFoot,
+        Kind::CrossingPanel,
+        Kind::RailHead,
+    ]
+    .map(|kind| begin(kind, order + kind as i32 - Kind::Tie as i32));
+    let streets = &world.tiles[0].metadata.drive;
+    for line in lines {
+        let mut next = SPACING / 2.;
+        for p in line.windows(2) {
+            let [x, y] = p[0];
+            let [u, v] = p[1];
+            let len = hypot2(u - x, v - y);
+            if len < 0.001 {
+                continue;
+            }
+            let (dx, dy) = ((u - x) / len, (v - y) / len);
+            let h = world.deck_terrain(x, y);
+            let grade = (world.deck_terrain(u, v) - h) / len;
+            ensure!((h + grade).is_finite(), "formed rail height");
+            let at = |s: f64, t: f64, z: f64| {
+                [x + dx * s - dy * t, h + grade * s + z, -y - dy * s - dx * t]
+            };
+            let strip = |a, b, l, r, z| [at(a, l, z), at(a, r, z), at(b, r, z), at(b, l, z)];
+            let mut quad = |i: usize, ps: [[f64; 3]; 4], normal: [f64; 3]| -> Result<()> {
+                m.work(1)?;
+                if parts[i].vertices.len() >= 65536 {
+                    flush(out, &mut parts[i], m)?
+                }
+                let part = &mut parts[i];
+                if part.vertices.len() == part.vertices.capacity()
+                    || part.indices.len() == part.indices.capacity()
+                {
+                    part.vertices.try_reserve_exact(1024)?;
+                    part.indices.try_reserve_exact(1536)?;
+                    m.phase(
+                        out.retained_bytes()
+                            + parts.iter().map(Part::retained_bytes).sum::<usize>(),
+                    )?;
+                }
+                let part = &mut parts[i];
+                let start = part.vertices.len() as u16;
+                let sub = |p: [f64; 3]| [p[0] - ps[0][0], p[1] - ps[0][1], p[2] - ps[0][2]];
+                let [a, b, c] = sub(ps[1]);
+                let [d, e, f] = sub(ps[2]);
+                let facing = (b * f - c * e) * normal[0]
+                    + (c * d - a * f) * normal[1]
+                    + (a * e - b * d) * normal[2];
+                for p in ps {
+                    let position = p.map(|v| v as f32);
+                    for (j, &z) in position.iter().enumerate() {
+                        part.bounds[0][j] = part.bounds[0][j].min(z);
+                        part.bounds[1][j] = part.bounds[1][j].max(z)
+                    }
+                    part.vertices.push(Vertex {
+                        position,
+                        coordinate: 0.,
+                    });
+                }
+                let idx = if facing < 0. {
+                    [0, 2, 1, 0, 3, 2]
+                } else {
+                    [0, 1, 2, 0, 2, 3]
+                };
+                part.indices.extend(idx.map(|i| start + i));
+                Ok(())
+            };
+            let up = [0., 1., 0.];
+            for t in [-HALF_GAUGE, HALF_GAUGE] {
+                quad(1, strip(-0.01, len + 0.01, t - 0.08, t + 0.08, 0.047), up)?;
+                for side in [-1., 1.] {
+                    let o = t + side * 0.036;
+                    quad(
+                        1,
+                        [
+                            at(0., o, 0.),
+                            at(len, o, 0.),
+                            at(len, o, 0.125),
+                            at(0., o, 0.125),
+                        ],
+                        [-dy * side, 0., -dx * side],
+                    )?;
+                }
+                quad(3, strip(-0.01, len + 0.01, t - 0.036, t + 0.036, 0.125), up)?;
+            }
+            while next < len {
+                let (a, b) = (next - 0.13, next + 0.13);
+                let crossing = roads
+                    && streets.iter().any(|e| {
+                        !e.bridge
+                            && !e.tunnel
+                            && e.pts.windows(2).any(|q| {
+                                sop_core::network::seg_dist(
+                                    x + dx * next,
+                                    y + dy * next,
+                                    q[0],
+                                    q[1],
+                                ) < e.width.unwrap_or_default() / 2. + 0.24
+                            })
+                    });
+                if crossing {
+                    for (l, r) in [(-1.6, -0.81), (-0.65, 0.65), (0.81, 1.6)] {
+                        quad(
+                            2,
+                            strip(next - SPACING / 2., next + SPACING / 2., l, r, 0.095),
+                            up,
+                        )?
+                    }
+                } else {
+                    quad(0, strip(a, b, -1.25, 1.25, 0.04), up)?;
+                    for side in [-1., 1.] {
+                        let s = if side < 0. { a } else { b };
+                        quad(
+                            0,
+                            [
+                                at(s, -1.25, -0.035),
+                                at(s, 1.25, -0.035),
+                                at(s, 1.25, 0.04),
+                                at(s, -1.25, 0.04),
+                            ],
+                            [dx * side, 0., -dy * side],
+                        )?;
+                        quad(
+                            1,
+                            strip(
+                                a + 0.02,
+                                b - 0.02,
+                                side * HALF_GAUGE - 0.16,
+                                side * HALF_GAUGE + 0.16,
+                                0.055,
+                            ),
+                            up,
+                        )?;
+                    }
+                }
+                next += SPACING;
+            }
+            next -= len;
+        }
+    }
+    for p in &mut parts {
+        flush(out, p, m)?
+    }
+    Ok(())
+}

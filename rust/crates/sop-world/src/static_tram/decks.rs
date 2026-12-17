@@ -158,85 +158,12 @@ pub(super) fn off_others(
 pub(super) fn prepare(
     out: &mut Prepared,
     world: &Arc<World>,
-    all_trams: &[&[Point]],
     m: &mut Meter<'_>,
 ) -> Result<()> {
     let t = &world.tiles[0].metadata;
     ensure!(t.structures.len() <= 64, "static tram declared level bound");
-    let mut tracks = vec![Vec::<Vec<Point>>::new(); t.structures.len()];
-    if let Some(deck) = &t.deck_rails {
-        for r in deck {
-            let i = t
-                .structures
-                .iter()
-                .position(|s| s.level == r.level)
-                .context("static tram deck level absent")?;
-            ensure!(
-                t.structures[i].kind == crate::levels::Kind::Bridge,
-                "static tram deck is not bridge"
-            );
-            tracks[i].push(r.pts.clone());
-            m.stats.deck_spans += 1;
-        }
-    } else {
-        for pts in all_trams {
-            if pts.len() < 2 {
-                continue;
-            }
-            let mut sampled = Vec::new();
-            for pair in pts.windows(2) {
-                let a = pair[0];
-                let b = pair[1];
-                let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 4.).ceil().max(1.) as usize;
-                ensure!(n <= 32768, "static tram level samples");
-                for k in 0..n {
-                    sampled.push([
-                        a[0] + (b[0] - a[0]) * k as f64 / n as f64,
-                        a[1] + (b[1] - a[1]) * k as f64 / n as f64,
-                    ]);
-                }
-            }
-            sampled.push(*pts.last().unwrap());
-            let mut run = Vec::new();
-            let mut previous = None;
-            for pair in sampled.windows(2) {
-                let mid = [
-                    (pair[0][0] + pair[1][0]) / 2.,
-                    (pair[0][1] + pair[1][1]) / 2.,
-                ];
-                let mut best = None;
-                for (i, s) in t.structures.iter().enumerate() {
-                    m.work(1)?;
-                    if s.kind == crate::levels::Kind::Bridge
-                        && world
-                            .declared_level(i)
-                            .is_some_and(|(l, _)| l.mask.at(mid[0], mid[1]))
-                        && best.is_none_or(|b: usize| s.level < t.structures[b].level)
-                    {
-                        best = Some(i)
-                    }
-                }
-                if previous != best {
-                    if let Some(i) = previous {
-                        tracks[i].push(std::mem::take(&mut run));
-                        m.stats.deck_spans += 1;
-                    }
-                    run.clear();
-                    if best.is_some() {
-                        run.push(pair[0])
-                    }
-                    previous = best;
-                }
-                if best.is_some() {
-                    run.push(pair[1])
-                }
-            }
-            if let Some(i) = previous {
-                tracks[i].push(run);
-                m.stats.deck_spans += 1;
-            }
-        }
-    }
+    let tracks=&world.tram_parts.decks;
+    m.stats.deck_spans=tracks.iter().map(Vec::len).sum();
     if !t
         .structures
         .iter()
@@ -264,15 +191,7 @@ pub(super) fn prepare(
     }
     let (level_lines, work) = world.tram_level_lines((m.work_limit() - m.stats.work) as usize)?;
     m.work(work as u64)?;
-    let scratch = tracks.capacity() * size_of::<Vec<Vec<Point>>>()
-        + tracks
-            .iter()
-            .map(|t| {
-                t.capacity() * size_of::<Vec<Point>>()
-                    + t.iter().map(|l| l.capacity() * 16).sum::<usize>()
-            })
-            .sum::<usize>()
-        + level_lines.capacity() * size_of::<roads::LevelLine>()
+    let scratch = level_lines.capacity() * size_of::<roads::LevelLine>()
         + level_lines
             .iter()
             .map(|l| l.pts.capacity() * 16)
@@ -387,7 +306,8 @@ pub(super) fn prepare(
             }
         }
         let g = geometry::ribbons(&trams, &[[-0.648, -0.792], [0.648, 0.792]], true, m)?;
-        finish::append(out, world, g, Kind::Rail, Some(i), order, m)?;
+        let rail=if structure.deck_surface.as_ref().is_some_and(|s|!s.ballast.is_empty()){Kind::SurveyRail}else{Kind::Rail};
+        finish::append(out, world, g, rail, Some(i), order, m)?;
         order += 1;
         if !trains.is_empty() {
             super::railway::layers(&trains,t.station.is_some(),m,|g,kind,m|{

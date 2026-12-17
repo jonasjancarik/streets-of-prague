@@ -21,9 +21,9 @@ fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
  let p=vec2(i.world.x,-i.world.z);let w=asphalt_frame.weather;let paved=id==20u||id>=22u;
  var c=c0*source_ground_relief(p);var wet=w.x;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}var shine=0.;let ripple=tram_detail(p,.12);
  if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);var gloss=1.;if(id==18u){gloss=tram_band(i.lay,.483,.865,.01)*1.5+.8;}shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&ripple*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*ripple*puddle;}}}
- if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}
+ if(w.y>.01&&id!=17u){let edge=road_fbm2(p*.3+vec2(9.))*.6;let lie=select(1.,.15+.85*w.z,paved);let cover=smoothstep(edge,edge+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}
  var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
- c=source_dig_colour(c,i.world,i.source_ground!=0u);var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);if(id==12u||id==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ c=source_dig_colour(c,i.world,i.source_ground==1u);var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);if(id==12u||id==13u||i.source_ground==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_tram_rail(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_profile(tram_linear(vec3(58.,59.,61.)/255.),i.lay),18u,front);}
 @fragment fn fs_tram_kerb(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_granite(tram_linear(vec3(171.,167.,158.)/255.),vec2(i.world.x,-i.world.z),i.lay,i.world.y),20u,front);}
@@ -37,10 +37,10 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
     // and one retain the original deck and projected street semantics.
     let tag=i.source_ground;
     var material=i;
-    if(tag>=2u){material.source_ground=0u;}
+    if(tag>=2u){material.source_ground=select(0u,1u,tag>=9u);}
     let p=vec2(i.world.x,-i.world.z);
     let d=1.-smoothstep(.01,.035,length(fwidth(p)));
-    let c=tram_linear(select(vec3(153.,148.,138.),vec3(93.,87.,80.),tag==4u)/255.);
+    let c=tram_linear(select(select(vec3(153.,148.,138.),vec3(108.,98.,88.),tag==1u),vec3(93.,87.,80.),tag==4u)/255.);
     var g=c;
     if(d>0.){let s=tram_stones(p*22.);g=c*(s.y*.3+.84)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}
     g=mix(c*(road_noise(p*4.)*.1+.93),g,d)*(road_fbm(p*.35)*.16+.9)*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));
@@ -48,7 +48,12 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
     if(tag==5u){g=tram_linear(vec3(139.,129.,117.)/255.);}
     if(tag==6u){g=tram_linear(vec3(196.,190.,177.)/255.);}
     if(tag==7u){g=tram_linear(vec3(110.,138.,78.)/255.)*(.82+.32*road_fbm(p*.18));g=mix(g,g*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);g*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*tram_detail(p,.45);}
-    let lit=tram_lit(material,g,select(11u,select(12u,13u,tag==8u),tag>=7u),front);
+    var id=select(11u,select(12u,13u,tag==8u),tag==7u||tag==8u);
+    if(tag==9u){g=tram_linear(vec3(131.,125.,118.)/255.);}
+    if(tag==10u){g=tram_linear(vec3(73.,62.,56.)/255.);}
+    if(tag==11u){g=tram_linear(vec3(73.,71.,70.)/255.);id=23u;}
+    if(tag==12u){g=tram_linear(vec3(170.,169.,164.)/255.);id=17u;}
+    let lit=tram_lit(material,g,id,front);
     // Keep derivative evaluation uniform. The native two-sided variant
     // must not show railway paint through the underside of a bridge.
     if(tag>=2u && tag<=6u && !front){discard;}

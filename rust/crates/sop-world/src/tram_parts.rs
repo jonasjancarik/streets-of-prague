@@ -1,0 +1,234 @@
+//! Source ground.ts splitTrams and tramTips. Adjacent runs share endpoints
+//! only within their original polyline. Coincident unrelated tracks do not join.
+use crate::{
+    bounded::{Polygon, World, in_polygon},
+    source_math::hypot2,
+};
+use anyhow::{Result, ensure};
+type P = [f64; 2];
+type Line = Vec<P>;
+#[derive(Default)]
+pub(crate) struct Parts {
+    pub down: Vec<Line>,
+    pub decks: Vec<Vec<Line>>,
+    tips: Vec<[f64; 3]>,
+}
+impl Parts {
+    pub fn no_tips(&self) -> bool {
+        self.tips.is_empty()
+    }
+    pub fn bytes(&self) -> usize {
+        let lines = |v: &Vec<Line>| {
+            v.capacity() * size_of::<Line>()
+                + v.iter()
+                    .map(|l| l.capacity() * size_of::<P>())
+                    .sum::<usize>()
+        };
+        lines(&self.down)
+            + self.decks.capacity() * size_of::<Vec<Line>>()
+            + self.decks.iter().map(lines).sum::<usize>()
+            + self.tips.capacity() * size_of::<[f64; 3]>()
+    }
+    pub fn sample(&self, x: f64, y: f64, side: Option<u8>, z: f64) -> f64 {
+        if side.unwrap_or_default() != 0 {
+            return z;
+        }
+        let (mut sum, mut total, mut best) = (0., 0., 0_f64);
+        for &[a, b, h] in &self.tips {
+            if (x - a).abs() > 4. || (y - b).abs() > 4. {
+                continue;
+            }
+            let w = 1_f64
+                .min((4. - hypot2(x - a, y - b)) / 1.5)
+                .min(2.5 - (h - z).abs());
+            if w <= 0. {
+                continue;
+            }
+            sum += w * h;
+            total += w;
+            best = best.max(w);
+        }
+        if total > 0. {
+            z + best * (sum / total - z)
+        } else {
+            z
+        }
+    }
+}
+fn hit(a: P, b: P, c: P, d: P) -> Option<P> {
+    let (rx, ry, sx, sy) = (b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]);
+    let den = rx * sy - ry * sx;
+    if den.abs() < 1e-9 {
+        return None;
+    }
+    let t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den;
+    let u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+    ((0. ..=1.).contains(&t) && (0. ..=1.).contains(&u)).then_some([a[0] + rx * t, a[1] + ry * t])
+}
+fn snap(p: P, inside: P, outside: P, bed: &[Polygon]) -> P {
+    let (mut best, mut point) = (2.1, p);
+    for r in bed.iter().flatten() {
+        for (i, &a) in r.iter().enumerate() {
+            let b = r[(i + 1) % r.len()];
+            if let Some(q) = hit(p, inside, a, b).or_else(|| hit(p, outside, a, b)) {
+                let d = hypot2(q[0] - p[0], q[1] - p[1]);
+                if d < best {
+                    best = d;
+                    point = q
+                }
+            }
+        }
+    }
+    point
+}
+fn aligned(a: P, b: P, x: f64, y: f64, track: &[P]) -> bool {
+    track.windows(2).any(|s| {
+        let (dx, dy) = (s[1][0] - s[0][0], s[1][1] - s[0][1]);
+        let (u, v) = (b[0] - a[0], b[1] - a[1]);
+        sop_core::network::seg_dist(x, y, s[0], s[1]) <= 0.5
+            && (dx * u + dy * v).abs() > 0.9 * hypot2(u, v) * hypot2(dx, dy)
+    })
+}
+pub(crate) fn prepare(w: &World) -> Result<Parts> {
+    let t = &w.tiles[0].metadata;
+    let mut out = Parts {
+        decks: vec![Vec::new(); w.levels.len()],
+        ..Default::default()
+    };
+    let decks = t
+        .deck_rails
+        .iter()
+        .flatten()
+        .filter_map(|r| {
+            Some((
+                t.structures.iter().position(|s| s.level == r.level)?,
+                r.pts.as_slice(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    let bed = |i: usize| {
+        t.structures[i]
+            .deck_surface
+            .as_ref()
+            .map_or(&[][..], |s| s.ballast.as_slice())
+    };
+    let work = decks.iter().map(|(_, l)| l.len()).sum::<usize>();
+    ensure!(work <= 32768, "tram approach input");
+    let mut count = 0;
+    let mut joins = vec![Vec::new(); w.levels.len()];
+    for r in t
+        .rails
+        .iter()
+        .flatten()
+        .filter(|r| r.kind == "tram" && r.pts.len() >= 2)
+    {
+        let mut pts = Vec::new();
+        for pair in r.pts.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let n = (hypot2(b[0] - a[0], b[1] - a[1]) / 4.).ceil().max(1.) as usize;
+            ensure!(n <= 32768, "tram sample count");
+            count += n;
+            ensure!(
+                count <= 131072 && count.saturating_mul(work) <= 64_000_000,
+                "tram deck intersections"
+            );
+            for k in 0..n {
+                pts.push([
+                    a[0] + (b[0] - a[0]) * k as f64 / n as f64,
+                    a[1] + (b[1] - a[1]) * k as f64 / n as f64,
+                ])
+            }
+        }
+        pts.push(*r.pts.last().unwrap());
+        let mut runs = Vec::<(Option<usize>, usize, usize)>::new();
+        for (i, pair) in pts.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            let (x, y) = ((a[0] + b[0]) / 2., (a[1] + b[1]) / 2.);
+            let level = if t.deck_rails.is_some() {
+                decks
+                    .iter()
+                    .find(|(_, l)| aligned(a, b, x, y, l))
+                    .map(|r| r.0)
+            } else {
+                w.levels
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, l)| {
+                        t.structures[*i].kind == crate::levels::Kind::Bridge && l.mask.at(x, y)
+                    })
+                    .min_by_key(|(i, _)| t.structures[*i].level)
+                    .map(|p| p.0)
+            };
+            if let Some(last) = runs.last_mut()
+                && last.0 == level
+            {
+                last.2 = i + 1
+            } else {
+                runs.push((level, i, i + 1))
+            }
+        }
+        for (k, &(level, start, end)) in runs.iter().enumerate() {
+            let Some(i) = level else { continue };
+            if t.deck_rails.is_none() || bed(i).is_empty() {
+                continue;
+            }
+            for (j, inner, other) in [
+                (start, start + 1, k.checked_sub(1)),
+                (end, end - 1, Some(k + 1)),
+            ] {
+                if other
+                    .and_then(|idx| runs.get(idx))
+                    .is_some_and(|r| r.0.is_none())
+                {
+                    pts[j] = snap(pts[j], pts[inner], pts[2 * j - inner], bed(i));
+                    joins[i].push((pts[j], out.decks[i].len(), j - start));
+                }
+            }
+            out.decks[i].push(pts[start..=end].to_vec());
+        }
+        for (level, start, end) in runs {
+            match level {
+                None => out.down.push(pts[start..=end].to_vec()),
+                Some(i) if t.deck_rails.is_none() => out.decks[i].push(pts[start..=end].to_vec()),
+                _ => {}
+            }
+        }
+    }
+    for (i, line) in decks {
+        if bed(i).is_empty() {
+            out.decks[i].push(line.to_vec())
+        }
+    }
+    for (i, v) in joins.iter().enumerate() {
+        for &([x, y], run, j) in v {
+            let q = out.decks[i][run][if j == 0 { 1 } else { j - 1 }];
+            let h = w.declared_level_sample(i, x, y).unwrap_or(f64::NAN);
+            if bed(i)
+                .iter()
+                .any(|poly| in_polygon(poly, (x + q[0]) / 2., (y + q[1]) / 2.))
+                && (w.ground(x, y) - h).abs() < 1.
+            {
+                out.tips.push([x, y, h + 0.06]);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn surveyed_join_keeps_the_valley_and_explicit_side() {
+        let p = Parts {
+            tips: vec![[1., 2., 8.06]],
+            ..Default::default()
+        };
+        assert_eq!(p.sample(1., 2., None, 8.), 8.06);
+        assert_eq!(p.sample(1., 2., None, 3.), 3.);
+        assert_eq!(p.sample(1., 2., Some(1), 8.), 8.);
+        assert_eq!(p.sample(5., 2., None, 8.), 8.);
+        let bed = vec![vec![vec![[1., 0.], [8., 0.], [8., 4.], [1., 4.]]]];
+        assert_eq!(snap([0., 2.], [3., 2.], [-3., 2.], &bed), [1., 2.]);
+    }
+}

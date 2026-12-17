@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1040 Separate inset trams from surveyed spans and raised rails (17 Dec 2026)
+
+R1039–40. Split tram lines on aligned mapped tracks or legacy bridge masks. Snap shared endpoints to ballast boundaries and apply weighted approach heights after kerbs and landings to ground and physical sampling. The real tile page now uploads three-dimensional sleepers, feet, vertical webs and snow-free heads independently from projected inset rails and gravel. Surveyed rail ribbons retain the tunnel cut without coarse cell clipping. Split upload batches retain u16 indices and debit actual worker and cache room. Strict Windows and Wasm checks and native, world and renderer test compilation passed. Existing tram projection and surface receipts need revalidation. Initial R995 shader and Uncovered findings remain open.
+
 ## R1038 Fit the Rokytka cycle crossing and surveyed deck finishes (17 Dec 2026)
 
 R1037–38 against e0af0444. The A26 crossing replaces just its polygons on both Prague tiles, including the shared tram level. Source approach, rail, bicycle and arrow meshes feed production drawing and appropriate physical faces. Walking, tree and road masks use the fitted span. Shared deck sides classify track openings, path rails, buried faces and exposed banks. Tapered asphalt and recessed concrete use the same end offsets while contact stays on the riding surface. Surveyed pieces omit covered bases, join staggered ballast and draw exact outlines for pavement, road, grass and gravel. Windows and Wasm strict checks and Windows native, world and render test compilation passed. The two-tile Source counts are a fixture, not runtime evidence. Recheck bridge geometry, contact and renderer evidence after stabilization.

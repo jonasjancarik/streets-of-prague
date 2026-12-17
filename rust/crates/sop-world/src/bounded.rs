@@ -164,6 +164,7 @@ pub struct World {
     tin: Option<crate::tin::Tin>,
     pub(crate) levels: Vec<crate::levels::Level>,
     pub(crate) landings: Vec<crate::path_bridges::Landing>,
+    pub(crate) tram_parts:crate::tram_parts::Parts,
     pub(crate) deck_ends:Vec<crate::bridge_ends::Ends>,
     pub(crate) landing_rails:Vec<[[f64;3];2]>,
     grades: crate::levels::Grades,
@@ -529,6 +530,7 @@ impl World {
             tin: surfaces.tin,
             levels: surfaces.levels,
             landings: Vec::new(),
+            tram_parts:Default::default(),
             deck_ends:Vec::new(),
             landing_rails: Vec::new(),
             grades,
@@ -543,7 +545,7 @@ impl World {
         if !world.perimeter && world.underpass.is_none() && !world.tiles[0].metadata.path_bridges.is_empty() {
             world.landings=crate::path_bridges::prepare(&world)?;
         }
-        if !world.perimeter{world.deck_ends=crate::bridge_ends::prepare(&world)?}
+        if !world.perimeter{world.tram_parts=crate::tram_parts::prepare(&world)?;world.deck_ends=crate::bridge_ends::prepare(&world)?}
         let mut passage_state=std::mem::take(&mut world.passages);
         passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),passage_coverage);world.passages=passage_state;
         ensure!(world.passages.prepared.as_ref().is_none_or(|p|p.edits.iter().all(|e|!world.landmarks.excludes(e.parent))),"whole landmark and passage original-parent ownership overlap");
@@ -1723,10 +1725,11 @@ impl World {
         self.landing_base(x,y,side,h)
     }
     fn landing_base(&self,x:f64,y:f64,side:Option<u8>,h:f64)->f64{
-        if self.landings.is_empty(){return h}
+        if self.landings.is_empty()&&self.tram_parts.no_tips(){return h}
         // Consumers apply their own kerb term after the shared terrain sample.
         let depth=self.tram_depth(x,y,false);
-        crate::path_bridges::sample(&self.landings,x,y,side,h-depth)+depth
+        let z=crate::path_bridges::sample(&self.landings,x,y,side,h-depth);
+        self.tram_parts.sample(x,y,side,z)+depth
     }
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
@@ -2285,6 +2288,7 @@ impl World {
             self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
             self.grades.retained_bytes(),
             self.landing_rails.capacity()*48,
+            self.tram_parts.bytes(),
             self.deck_ends.capacity()*size_of::<crate::bridge_ends::Ends>()+self.deck_ends.iter().map(crate::bridge_ends::Ends::bytes).sum::<usize>(),
             self.landings.capacity()*std::mem::size_of::<crate::path_bridges::Landing>(),
             self.underpass.as_deref().map_or(0,crate::bridge_walk::Fit::retained_bytes),

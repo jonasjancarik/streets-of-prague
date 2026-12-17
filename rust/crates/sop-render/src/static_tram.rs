@@ -39,11 +39,14 @@ fn instance(kind:Kind,level:i32)->u32 {
         Kind::StationSteel=>6,
         Kind::SurveyGrass=>7,
         Kind::SurveyBallast=>8,
+        Kind::Tie=>9,Kind::RailFoot=>10,Kind::CrossingPanel=>11,Kind::RailHead=>12,
+        Kind::SurveyRail=>13,
         _=>u32::from(level==0),
     }
 }
 fn slot(kind:Kind,top_only:bool)->usize {
-    if matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast){return slot(Kind::Trambed,false)}
+    if kind==Kind::SurveyRail{return slot(Kind::Rail,false)}
+    if matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast|Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead){return slot(Kind::Trambed,false)}
     if kind==Kind::SurveyBase{return slot(Kind::SurveyPavement,false)}
     if kind.railway() {
         debug_assert!(top_only);
@@ -257,8 +260,8 @@ impl Ready {
         stats.static_tram_paint_draws += u64::from(part.kind == Kind::Paint);
         stats.static_tram_double_draws += u64::from(!part.top_only);
         stats.static_tram_top_only_draws += u64::from(part.top_only);
-        stats.static_tram_rail_draws += u64::from(part.kind == Kind::Rail);
-        stats.surface_standard_draws += u64::from(matches!(part.kind, Kind::Rail | Kind::DeckKerb));
+        stats.static_tram_rail_draws += u64::from(matches!(part.kind,Kind::Rail|Kind::SurveyRail));
+        stats.surface_standard_draws += u64::from(matches!(part.kind, Kind::Rail | Kind::SurveyRail | Kind::DeckKerb));
         stats.static_tram_indices += u64::from(part.count);
         stats.static_tram_deck_draws += u64::from(part.level != 0);
         stats.triangles += u64::from(part.count) / 3;
@@ -290,11 +293,11 @@ impl Ready {
                 }
             }
             for part in &page.trams {
-                let mask = page
+                let mask = if part.level==0{&self.ground}else{page
                     .tram_masks
                     .iter()
                     .find(|m| m.level == part.level)
-                    .expect("sealed actual tram deck mask");
+                    .expect("sealed actual tram deck mask")};
                 self.draw_part(p, part, mask, view, stats);
             }
         }

@@ -241,11 +241,7 @@ pub(crate) fn prepare(w: &World) -> Result<Vec<Ends>> {
                 stone: stone.contains(&s.level),
             };
             paths.streets.extend(
-                t.deck_rails
-                    .iter()
-                    .flatten()
-                    .filter(|r| r.level == s.level)
-                    .map(|r| (r.pts.as_slice(), 3.5)),
+                w.tram_parts.decks[i].iter().map(|line|(line.as_slice(),3.5)),
             );
             if paths.streets.is_empty()
                 && paths.survey.is_none()
