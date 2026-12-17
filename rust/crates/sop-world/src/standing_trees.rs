@@ -580,7 +580,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         + canopy
             .as_ref()
             .map_or(0, tree_instances::DecodedCanopy::work);
-    let instances = tree_instances::prepare(
+    let instances = tree_instances::prepare_mapped(
         tree_instances::Input {
             raster: &raster,
             trees: &d.trees,
@@ -594,6 +594,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
             work: MAX_WORK.checked_sub(prior).context("standing work")?,
             ..Default::default()
         },
+        Some(&input),world.tiles[0].metadata.rails.as_deref().unwrap_or_default(),
     )?;
     let occupancy = NativeKnownTrunks::prepare(geo, &instances.matrices)?;
     let count = instances.count();

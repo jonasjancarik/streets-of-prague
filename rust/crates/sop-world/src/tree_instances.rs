@@ -59,6 +59,9 @@ pub fn prepare(
     environment: &mut impl Environment,
     limits: Limits,
 ) -> Result<Instances, Error> {
+    prepare_mapped(input,environment,limits,None,&[])
+}
+pub(crate) fn prepare_mapped(input:Input<'_>,environment:&mut impl Environment,limits:Limits,land:Option<&crate::tree_land::Input>,tracks:&[crate::static_tram::Rail])->Result<Instances,Error>{
     valid_limits(limits)?;
     if input.trees.len() > limits.trees || input.shrubs.len() > limits.trees {
         return Err(Error::Limit);
@@ -92,7 +95,19 @@ pub fn prepare(
             .ok_or(Error::Limit)?;
     }
     budget.bytes(bytes)?;
-    let (trees, random) = placement::place(&input, &mut budget)?;
+    let (mut trees, random) = placement::place(&input, land, &mut budget)?;
+    if !tracks.is_empty(){
+        let mut kept=0;
+        for i in 0..trees.len(){
+            let t=trees[i];
+            budget.take(1)?;
+            if matches!(environment.room(t.x,t.y)?,Room::NoDeck) &&
+                on_track(&t,i<input.trees.len(),tracks,&mut budget)? {continue;}
+            trees[kept]=t;
+            kept+=1;
+        }
+        trees.truncate(kept);
+    }
     compose::compose(trees, random, environment, &mut budget)
 }
 
@@ -386,4 +401,19 @@ impl DecodedCanopy {
             v => v as i8 - 1,
         })
     }
+}
+
+fn on_track(t:&Tree,listed:bool,tracks:&[crate::static_tram::Rail],budget:&mut Budget)->Result<bool,Error>{
+    for track in tracks {
+        budget.take(1)?;
+        let (clear,on)=match track.kind.as_str(){
+            "rail"=>(3.5,2.2),"tram"=>(2.2,1.4),"funicular"=>(1.8,1.2),_=>continue,
+        };
+        let limit=if listed||t.radius<=0.{on}else{clear+0.5*t.radius};
+        for pair in track.pts.windows(2){
+            budget.take(1)?;
+            if sop_core::network::seg_dist(t.x,t.y,pair[0],pair[1])<limit{return Ok(true);}
+        }
+    }
+    Ok(false)
 }

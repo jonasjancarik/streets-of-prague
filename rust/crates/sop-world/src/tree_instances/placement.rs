@@ -18,6 +18,7 @@ pub(super) struct Tree {
     pub kind: u8,
     pub tall: f64,
     pub neighbor: bool,
+    pub flowering:bool,
     pub birch: bool,
     pub evergreen: bool,
     pub measured: Option<f64>,
@@ -33,6 +34,7 @@ impl Tree {
             kind,
             tall: 1.,
             neighbor: false,
+            flowering:false,
             birch: false,
             evergreen: false,
             measured: None,
@@ -555,7 +557,15 @@ impl Context<'_, '_> {
         }
         Ok(true)
     }
-    fn gardens(&mut self) -> Result<(), Error> {
+    fn park_clear(&mut self, near:&Spatial,x:f64,y:f64,r:f64,apart:f64)->Result<bool,Error>{
+        if self.at(x,y)?!=PARK || self.standing(x,y)?==0 || near.covered(&self.trees,x,y,r,apart,1,self.budget)? {return Ok(false);}
+        for k in 0..8 {
+            let a=f64::from(k)*std::f64::consts::FRAC_PI_4;
+            if self.at(x+a.cos()*(r+0.8),y+a.sin()*(r+0.8))?!=PARK {return Ok(false);}
+        }
+        Ok(true)
+    }
+    fn gardens(&mut self,land:Option<&crate::tree_land::Input>) -> Result<(), Error> {
         let geo = self.raster.geo();
         let min = [-geo.origin[0], -geo.origin[1]];
         let max = [geo.size[0] - geo.origin[0], geo.size[1] - geo.origin[1]];
@@ -602,10 +612,29 @@ impl Context<'_, '_> {
                         };
                         self.push(t.band(band, g.next_unit()))?;
                     } else {
-                        if g.next_unit() > 0.1 {
+                        let park=self.at(x,y)?==PARK;
+                        if g.next_unit() > if park{0.24}else{0.1} {
                             continue;
                         }
                         let rad = 0.8 + g.next_unit() * 0.9;
+                        if park {
+                            if value_noise(x,y,16.,0x593a)?<0.58 || !near.covered(&self.trees,x,y,rad,1.8,1,self.budget)? || !self.park_clear(&near,x,y,rad,0.65)?{continue;}
+                            self.push(Tree::new(x,y,rad,SHRUB))?;
+                            near.index(self.trees.len()-1,&self.trees,self.budget)?;
+                            let mut angle=g.next_unit()*std::f64::consts::TAU;
+                            for _ in 0..2{
+                                let small=rad*(0.52+0.27*g.next_unit());
+                                let distance=(rad+small)*(0.46+0.15*g.next_unit());
+                                let bx=x+angle.cos()*distance;
+                                let by=y+angle.sin()*distance;
+                                if self.park_clear(&near,bx,by,small,0.42)? {
+                                    self.push(Tree::new(bx,by,small,SHRUB))?;
+                                    near.index(self.trees.len()-1,&self.trees,self.budget)?;
+                                }
+                                angle+=0.8+g.next_unit()*2.1;
+                            }
+                            continue;
+                        }
                         if !self.clear(x, y, rad + 0.3, 1.)?
                             || near.covered(&self.trees, x, y, rad, 0.7, 1, self.budget)?
                         {
@@ -614,6 +643,50 @@ impl Context<'_, '_> {
                         self.push(Tree::new(x, y, rad, SHRUB))?;
                     }
                     near.index(self.trees.len() - 1, &self.trees, self.budget)?;
+                }
+            }
+        }
+        if let Some(land)=land && let Some(parks)=land.areas.get("park") && !parks.is_empty() {
+            for kind in ["path","dirt","pavement"] {
+                let Some((_,rings))=land.roads.iter().find(|(k,_)|k==kind) else{continue};
+                for polygon in rings {
+                    let Some(rim)=polygon.first() else{continue};
+                    let mut carry=1.5;
+                    for i in 0..rim.len(){
+                        let [x,y]=rim[i];
+                        let [ex,ey]=rim[(i+1)%rim.len()];
+                        let length=hypot2(ex-x,ey-y);
+                        if length==0.{continue;}
+                        let ux=(ex-x)/length;
+                        let uy=(ey-y)/length;
+                        while carry<length {
+                            self.budget.take(1)?;
+                            let px=x+carry*ux;
+                            let py=y+carry*uy;
+                            let patch=value_noise(px,py,19.,0x7d13)?;
+                            carry+=(3.2-(patch-0.62)*9.).max(1.35);
+                            if patch<0.62{continue;}
+                            let mut g=Random::new(lattice_seed((px*8.).floor() as i32,(py*8.).floor() as i32,0));
+                            let inset=2.15+1.1*value_noise(px,py,7.,0x3e1f)?+g.next_unit()*0.65;
+                            for side in [-1.,1.]{
+                                let bx=px-side*uy*inset;
+                                let by=py+side*ux*inset;
+                                let radius=0.58+0.65*g.next_unit();
+                                if !self.park_clear(&near,bx,by,radius,0.65)?{continue;}
+                                let mut inside=false;
+                                for park in parks {
+                                    for ring in park{self.budget.take(ring.len())?;}
+                                    if crate::bounded::in_polygon(park,bx,by){inside=true;break;}
+                                }
+                                if !inside{continue;}
+                                let mut t=Tree::new(bx,by,radius,SHRUB);
+                                t.flowering=patch>0.68;
+                                self.push(t)?;
+                                near.index(self.trees.len()-1,&self.trees,self.budget)?;
+                            }
+                        }
+                        carry-=length;
+                    }
                 }
             }
         }
@@ -684,7 +757,7 @@ impl Context<'_, '_> {
         Ok(())
     }
 }
-pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>, Random), Error> {
+pub(super) fn place(input: &Input<'_>, land:Option<&crate::tree_land::Input>, budget: &mut Budget) -> Result<(Vec<Tree>, Random), Error> {
     if input.trees.len() > budget.limits.trees || input.shrubs.len() > budget.limits.trees {
         return Err(Error::Limit);
     }
@@ -798,7 +871,7 @@ pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>
     }
     ctx.budget.take(ctx.trees.len())?;
     ctx.trees.retain(|t| !t.neighbor);
-    ctx.gardens()?;
+    ctx.gardens(land)?;
     if input.canopy.is_some() {
         ctx.canopy_trees()?;
     }
@@ -820,28 +893,57 @@ pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>
             }
             ctx.budget.take(1)?;
             let mut g = Random::new(lattice_seed(i as i32, j as i32, 0x3e71));
-            let x = (i as f64 + 0.2 + g.next_unit() * 0.6) * step;
-            let y = (j as f64 + 0.2 + g.next_unit() * 0.6) * step;
-            if ctx.at(x, y)? == SHRUBBERY {
+            let x = (i as f64 + 0.12 + g.next_unit() * 0.76) * step;
+            let y = (j as f64 + 0.12 + g.next_unit() * 0.76) * step;
+            if x>=min[0] && x<max[0] && y>=min[1] && y<max[1] && ctx.at(x, y)? == SHRUBBERY {
+                let found_index=found.len();
                 ctx.budget.push(
                     &mut found,
-                    [x, y, 1.1 + g.next_unit() * 0.6, g.next_unit()],
+                    (x,y,g.next_unit(),found_index),
                     maximum,
                 )?;
             }
         }
     }
-    let keep = (500. / found.len().max(1) as f64).min(1.);
-    let grow = (1. / keep.sqrt()).min(1.8);
-    for [x, y, rad, pick] in found {
-        ctx.budget.take(1)?;
-        if pick < keep {
-            ctx.push(Tree::new(x, y, rad * grow, SHRUB))?;
+    let grow=(found.len() as f64/500.).max(1.).sqrt().min(1.8);
+    if found.len()>500 {
+        ctx.budget.take(found.len()*found.len().ilog2() as usize)?;
+        found.sort_unstable_by(|a,b|a.2.total_cmp(&b.2).then(a.3.cmp(&b.3)));
+        found.truncate(500);
+    }
+    for (x,y,_,_) in found {
+        let mut radius=(1.+value_noise(x,y,8.,0xb051)?)*grow;
+        for k in 0..8{
+            let a=f64::from(k)*std::f64::consts::FRAC_PI_4;
+            let mut reach=0.75;
+            while reach<radius {
+                if !matches!(ctx.at(x+a.cos()*reach,y+a.sin()*reach)?,SHRUBBERY|255){
+                    radius=reach;
+                    break;
+                }
+                reach+=0.5;
+            }
         }
+        ctx.push(Tree::new(x,y,radius,SHRUB))?;
     }
     for &[x, y] in input.shrubs {
         let rad = 0.9 + ctx.random.next_unit() * 0.7;
         ctx.push(Tree::new(x, y, rad, SHRUB))?;
     }
     Ok((ctx.trees, ctx.random))
+}
+
+#[cfg(test)]
+mod track_tests {
+    use super::*;
+    #[test]
+    fn track_width_depends_on_kind_and_survey_origin() {
+        let mut budget=Budget::new(Limits::default());
+        let tree=Tree::new(0.,2.,2.,1);
+        for (kind,listed) in [("rail",true),("tram",false),("funicular",false)] {
+            let rails=[crate::static_tram::Rail{kind:kind.into(),pts:vec![[-10.,0.],[10.,0.]]}];
+            assert_eq!(super::super::on_track(&tree,true,&rails,&mut budget),Ok(listed));
+            assert_eq!(super::super::on_track(&tree,false,&rails,&mut budget),Ok(true));
+        }
+    }
 }

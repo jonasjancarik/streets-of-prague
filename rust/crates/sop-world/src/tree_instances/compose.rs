@@ -193,6 +193,7 @@ pub(super) fn compose(
         };
         let above = if kind == CONIFER { 1.4 } else { 0.75 };
         if kind == SHRUB {
+            if tree.flowering{deep*=0.72;}
             if let Some(top)=measured {deep=top.max(0.1)/((above+0.37)*radius);}
             h=0.37*deep*radius;
         } else if let Some(measured) = measured {
@@ -246,7 +247,7 @@ pub(super) fn compose(
             colour = photo_tint(colour, photo);
         }
         let mut own = Random::new(lattice_seed_year(x, y));
-        let year = if tree.birch { 1.75 } else if kind == CONIFER || tree.evergreen || own.next_unit() < [0., 0., 0., 0.4][kind as usize] {
+        let year = if tree.flowering {2.+own.next_unit()*0.98} else if tree.birch { 1.75 } else if kind == CONIFER || tree.evergreen || own.next_unit() < [0., 0., 0., 0.4][kind as usize] {
             1.
         } else {
             (if kind == 2 { 2. } else { 0. }) + own.next_unit() * 0.98
