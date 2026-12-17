@@ -14,6 +14,7 @@ use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 const WALLS: usize = building_close::MAX_SOURCE_WALLS;
 use sop_app::persistence::graphics::{CloseFacades,Street};
 mod selection;
@@ -51,7 +52,8 @@ const METADATA_BYTES:usize=plates::BYTES+40*std::mem::size_of::<Group<'static>>(
     +6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()
     +4*std::mem::size_of::<usize>())
     +2*std::mem::size_of::<Option<CloseFacades>>()+std::mem::size_of::<Option<Street>>()
-    +std::mem::size_of::<Option<(Ticket, usize)>>();
+    +std::mem::size_of::<Option<(Ticket, usize)>>()
+    +24*std::mem::size_of::<Attempt>();
 const _:()=assert!(METADATA_BYTES<JOB_BYTES);
 struct Capped<'a>(
     &'a TrackedAssets,
@@ -96,6 +98,25 @@ impl AssetSource for Capped<'_> {
         Ok(bytes)
     }
 }
+// streetFacades.ts retries a failed wall after five real seconds without
+// requiring another camera move. Neither an in-flight nor a published wall
+// may be scheduled twice. The row owns no worker credit while waiting.
+#[derive(Clone, Copy)]
+enum Attempt {
+    Ready,
+    Started,
+    Retry(Instant),
+}
+impl Attempt {
+    fn due(self, now: Instant) -> bool {
+        match self {
+            Self::Ready => true,
+            Self::Started => false,
+            Self::Retry(failed) => now.saturating_duration_since(failed) >= Duration::from_secs(5),
+        }
+    }
+}
+
 struct Row {
     source_none: bool,
     summary: Option<Box<Summary>>,
@@ -103,7 +124,7 @@ struct Row {
     source: Weak<Source>,
     world: Weak<World>,
     wanted: bool,
-    attempted: bool,
+    attempt: Attempt,
     visible: bool,
     plate_mask: u8,
     // Source's stable sort retains the earlier offer on an exact tie.
@@ -305,6 +326,9 @@ impl State {
         };
         let pending = self.pending.remove(i);
         if pending.cancel.load(Ordering::Acquire) {
+            if let Some(row) = self.rows.iter_mut().find(|r| r.key == finished.key && r.current(cache)) {
+                row.attempt = Attempt::Ready;
+            }
             return Ok(false);
         }
         let Some(row) = self
@@ -323,10 +347,11 @@ impl State {
                 if !row.wanted{return Ok(false);}
                 let source=row.source.upgrade().context("close empty current Source disappeared")?;
                 let p=cache.resident(row.key.ticket.tile).and_then(|r|r.payload.as_ref()).context("close empty current page")?;
-                if outcome::publish_empty(&none,&source,&row.key,&p.world.index,row.wanted,&||pending.cancel.load(Ordering::Acquire),&mut self.last_eye)?{row.source_none=true;}
+                if outcome::publish_empty(&none,&source,&row.key,&p.world.index,row.wanted,&||pending.cancel.load(Ordering::Acquire),&mut self.last_eye)?{row.source_none=true;row.error=None;}
                 return Ok(false);
             }
             Err(e) => {
+                row.attempt = Attempt::Retry(Instant::now());
                 row.error = Some(e);
                 return Ok(false);
             }
@@ -355,7 +380,7 @@ impl State {
         let mut next = p.close.iter().cloned().collect::<Vec<_>>();
         ensure!(next.len() < WALLS, "close optional bank full");
         let cpu = complete.retained_bytes + 2 * std::mem::size_of::<usize>() + 64;
-        row.summary = Some(Box::new(Summary::new(&complete)));
+        let summary = Box::new(Summary::new(&complete));
         ensure!(cpu <= JOB_BYTES, "close retained optional job bound");
         // The inner builder has joined and dropped its guard. The optional
         // lane retains only a Weak slot token; a real remaining strong owner
@@ -369,6 +394,7 @@ impl State {
             }
         };
         if !cache.add_fine_cpu_from_permit(row.key.ticket, cpu,&mut permit) {
+            row.attempt = Attempt::Retry(Instant::now());
             row.error = Some("shared CPU budget".into());
             // This unpublished output still belongs to the actual worker.
             drop(complete);
@@ -388,12 +414,14 @@ impl State {
                 return Err(e);
             }
         }
+        row.summary = Some(summary);
+        row.error = None;
         row.cpu = cpu;
         shades.reconcile(cache, renderer)?;
         Ok(true)
     }
     /// Canonical Source tier interest, keep+8m, refresh on3m motion or real
-    /// source residency change. No timer, per-frame geometry build or fake route.
+    /// source residency change. Failed workers retry independently of selection.
     #[allow(clippy::too_many_arguments)]
     pub fn advance(
         &mut self,
@@ -533,7 +561,7 @@ impl State {
                         source: Arc::downgrade(&source),
                         world: Arc::downgrade(&world),
                         wanted: true,
-                        attempted: existing.is_some(),
+                        attempt: if existing.is_some() {Attempt::Started} else {Attempt::Ready},
                         visible: false,
                         plate_mask: 0,
                         plate_order: None,
@@ -928,10 +956,11 @@ impl State {
             let gpu=renderer.prepare_frontage_boards(&draws)?;
             if physics.retain_boards(epoch,&retained,walker)?{if let Some(gpu)=gpu{renderer.publish_frontage_boards(gpu);}self.boards.retain(|b|retained.iter().any(|o|boards::same(o,&b.source)));}
         }
+        let now = Instant::now();
         if let Some(row) = self
             .rows
             .iter_mut()
-            .find(|r| r.wanted && !r.attempted && r.current(cache))
+            .find(|r| r.wanted && r.attempt.due(now) && r.current(cache))
         {
             // Street plates can read any of the nine junction tiles, even
             // when the wall itself is on the surveyed side of the join.
@@ -957,6 +986,8 @@ impl State {
                 .unwrap();
             let pin = p.ground_world_pin_bytes();
             if pin + row.source.upgrade().map_or(JOB_BYTES, |s| s.bytes) > JOB_BYTES / 2 {
+                row.attempt = Attempt::Retry(now);
+                row.error = Some("actual close input pins exceed optional phase".into());
                 self.backpressure = Some("actual close input pins exceed optional phase");
                 return Ok(());
             }
@@ -964,7 +995,7 @@ impl State {
             let source = row.source.upgrade().unwrap();
             let world = p.world.clone();
             let key = row.key.clone();
-            row.attempted = true;
+            row.attempt = Attempt::Started;
             let cancel = Arc::new(AtomicBool::new(false));
             self.pending.push(Pending {
                 key: key.clone(),
@@ -1026,7 +1057,7 @@ impl State {
         self.rows.iter().filter(|r|r.current(cache)).find_map(|r|r.error.as_deref())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"error":self.first_error(cache),"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"published_street_keys":self.live_plates,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"gpu_wait":self.gpu_wait,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"street_mask":r.plate_mask,"attempted":r.attempted,"cpu_bytes":r.cpu,"source_none":r.source_none,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.first_error(cache),"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"published_street_keys":self.live_plates,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"gpu_wait":self.gpu_wait,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"street_mask":r.plate_mask,"attempted":!matches!(r.attempt,Attempt::Ready),"retry_wait":matches!(r.attempt,Attempt::Retry(_)),"cpu_bytes":r.cpu,"source_none":r.source_none,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {
@@ -1038,6 +1069,15 @@ impl Drop for State {
 #[cfg(test)]
 mod quality_tests{
     use super::*;
+    #[test]
+    fn only_failed_or_cancelled_rows_become_schedulable_again() {
+        let start = Instant::now();
+        let retry = Attempt::Retry(start);
+        assert!(Attempt::Ready.due(start));
+        assert!(!retry.due(start + Duration::from_millis(4999)));
+        assert!(retry.due(start + Duration::from_secs(5)));
+        assert!(!Attempt::Started.due(start + Duration::from_secs(60)));
+    }
     #[test]
     fn source_max_close_metadata_pays_current_candidate_and_held_group_envelope(){
         assert_eq!(WALLS,54);assert_eq!(FLIGHTS,16);assert_eq!(sop_render::close_facades::MAX_GROUPS,70);

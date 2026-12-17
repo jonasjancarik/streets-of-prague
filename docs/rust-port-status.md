@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R982 Retry failed close facade workers while the street stays in view (17 Dec 2026)
+
+Restore streetFacades.ts five-second retry after failed wall preparation. Cancellation releases the matching current row for rescheduling. Keep real errors visible until successful publication or a certified empty result, preserve the scripted fault latch and publish summaries only with charged output. A refused wall yields to other selected walls. Native strict and test compilation passed including a clock-boundary regression. Verify device recovery, a failed then restored address input and stationary close streets.
+
 ## R981 Pin release lockfile bytes across Windows and Unix source checkouts (17 Dec 2026)
 
 Fresh checkouts now preserve the exact LF Cargo lock and street form report plus binary body banks. Both release planners verify the bounded lock bytes against the regular tracked Git blob before building so a filtered checkout cannot fail only after compilation when the source companion authenticates SHA-256. Added a CRLF fixture. Node syntax and diff checks passed and current lock bytes match Git. Release and packaging remain deferred.
