@@ -90,9 +90,9 @@ removal; it cannot delete `auto` or preferences and does not touch live state.
 
 One bounded FileStorage key snapshot replaces repeated directory scans: at most
 16,384 directory entries, 4,096 keys and 1 MiB of decoded key bytes. The source
-listing admits at most 128 manual values and 32 MiB aggregate raw JSON. Other-area
+listing scans up to 4,096 manual values one at a time within 32 MiB aggregate raw JSON. Other-area
 and unreadable values still consume those work/resource budgets. Refusal retains
-any already processed source entries and marks the list incomplete; key-snapshot
+processed entries, continues past individual read and size errors and marks the list incomplete. A key-snapshot
 failure returns no entries with an explicit issue. These are enumeration/input
 bounds, not a process-heap guarantee: lossless decoding scratch and a just-read
 value up to FileStorage's existing 16 MiB cap are separate transient costs.

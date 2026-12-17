@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R976 Stream manual save summaries across large and partially unreadable profiles (17 Dec 2026)
+
+The native catalog processes one slot at a time through the 4096-key snapshot. FileStorage checks the remaining 32 MiB aggregate and per-value limits before allocation, including malformed text. A failed file no longer hides all following slots. Keep stable Source timestamp order and explicit partial results. Added regression coverage for late slots, damaged text and oversized entries. Strict native and Wasm checks and native/app test compilation passed. Verify large profiles and menu recovery during stabilization.
+
 ## R975 Differentiate unreadable autosaves and restore Source save age text (17 Dec 2026)
 
 One startup slot read now produces the Continue card, incompatible warning or distinct unavailable warning. Do not treat unreadable bytes, failed storage, missing map identity or task failure as an absent slot. The warning no longer overlays the starting card. Narrate save cards and warnings across expanded and normal controls. Shared catalog, start and transfer summaries use Source minute rounding and English/Czech relative dates. Strict Windows and Wasm checks and native/app test compilation passed. Verify actual damaged profiles, paste/import, narration and localized width.

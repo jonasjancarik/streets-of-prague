@@ -434,6 +434,31 @@ impl FileStorage {
         keys.sort();
         Ok(keys)
     }
+    /// Read one slot within a worker's aggregate input allowance. Reject a
+    /// size overrun before allocating, charge even failed reads, and keep
+    /// invalid UTF-8 distinct from a device error for catalogue purposes.
+    pub fn read_slot_bytes(&self, key: &str, remaining: &mut usize) -> io::Result<Option<Vec<u8>>> {
+        let path = self.path(key);
+        if !Self::regular(&path)? {
+            return Ok(None);
+        }
+        let mut file = Self::open_regular(&path, false)?;
+        let len = file.metadata()?.len();
+        if len > self.max_bytes.min(*remaining) as u64 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let len = len as usize;
+        *remaining -= len;
+        let mut raw = Vec::new();
+        raw.try_reserve_exact(len).map_err(|_| io::ErrorKind::OutOfMemory)?;
+        raw.resize(len, 0);
+        file.read_exact(&mut raw)?;
+        if file.metadata()?.len() != len as u64 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Some(raw))
+    }
+
     fn regular(path: &Path) -> io::Result<bool> {
         match fs::symlink_metadata(path) {
             Ok(m) if m.file_type().is_file() => Ok(true),
@@ -550,27 +575,10 @@ impl Storage for FileStorage {
         Ok(self.keys()?.get(index).cloned())
     }
     fn get_item(&self, key: &str) -> io::Result<Option<String>> {
-        let path = self.path(key);
-        if !Self::regular(&path)? {
-            return Ok(None);
-        }
-        let file = Self::open_regular(&path, false)?;
-        if file.metadata()?.len() > self.max_bytes as u64 {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "save exceeds configured storage byte limit",
-            ));
-        }
-        let mut text = String::new();
-        file.take(self.max_bytes as u64 + 1)
-            .read_to_string(&mut text)?;
-        if text.len() > self.max_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "save exceeds configured storage byte limit",
-            ));
-        }
-        Ok(Some(text))
+        let mut remaining = self.max_bytes;
+        self.read_slot_bytes(key, &mut remaining)?
+            .map(|raw| String::from_utf8(raw).map_err(|_| io::ErrorKind::InvalidData.into()))
+            .transpose()
     }
     fn set_item(&mut self, key: &str, value: &str) -> io::Result<()> {
         self.publish(key, value, Publication::Replace, write_and_sync)

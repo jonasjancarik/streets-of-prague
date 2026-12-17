@@ -1,7 +1,7 @@
 //! Worker-only source manual-save listing. The event thread receives summaries,
 //! never opaque save payloads. Partial source enumeration is visibly incomplete.
 use sop_app::persistence::{self, FileStorage, Storage};
-use std::{cell::Cell, io, path::Path};
+use std::{io, path::Path};
 #[path = "../native_ui_language.rs"]
 pub mod language;
 #[path = "catalog_summary.rs"]
@@ -10,7 +10,7 @@ pub mod summary;
 pub const MAX_KEYS: usize = 4096;
 pub const MAX_KEY_BYTES: usize = 1024 * 1024;
 pub const MAX_DIRECTORY_ENTRIES: usize = 16384;
-pub const MAX_MANUAL: usize = 128;
+pub const MAX_MANUAL: usize = MAX_KEYS;
 pub const MAX_RAW_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -97,8 +97,8 @@ fn read_inner(root: &Path, area: &str, current: Option<language::Lang>) -> Catal
         summarize(&store, keys, area, MAX_MANUAL, MAX_RAW_BYTES)
     }
 }
-fn summarize<S: Storage<Error = io::Error>>(
-    store: &S,
+fn summarize(
+    store: &FileStorage,
     keys: Vec<String>,
     area: &str,
     max_manual: usize,
@@ -107,107 +107,80 @@ fn summarize<S: Storage<Error = io::Error>>(
     let formatting = summary::Formatting::read(store);
     summarize_formatted(store, keys, area, max_manual, max_raw, formatting)
 }
-fn summarize_formatted<S: Storage<Error = io::Error>>(
-    store: &S,
+fn summarize_formatted(
+    store: &FileStorage,
     keys: Vec<String>,
     area: &str,
     max_manual: usize,
     max_raw: usize,
     formatting: summary::Formatting,
 ) -> Catalog {
-    let view = View {
-        store,
-        keys,
-        count: Cell::new(0),
-        bytes: Cell::new(0),
-        issue: Cell::new(None),
-        max_manual,
-        max_raw,
-    };
-    let entries = persistence::list_saves(&view, area)
+    // Source listSaves filters by area and performs a stable descending
+    // sort by the *payload* timestamp. Keep only the display fields across
+    // iterations. Never retain one decoded SaveData per manual slot.
+    let mut entries = Vec::new();
+    let mut remaining = max_raw;
+    let mut incomplete = None;
+    for (index, key) in keys
         .into_iter()
-        .map(|entry| {
-            let mut summary = Entry {
-                slot: entry.slot,
-                readable: entry.data.is_some(),
-                at: 0.,
-                clock: 0.,
-                money: 0.,
-                in_car: false,
-                summary: None,
-            };
-            if let Some(data) = entry.data {
-                summary.at = data.at();
-                summary.clock = data.clock();
-                // These fields are source-validated scalars, not a Value view of
-                // the document (unknown lone-surrogate strings remain opaque).
-                summary.money = data
+        .filter(|k| k.starts_with("save:hand:"))
+        .enumerate()
+    {
+        if index >= max_manual {
+            incomplete.get_or_insert(Issue::Resource);
+            break;
+        }
+        let bytes = match store.read_slot_bytes(&key, &mut remaining) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue, // removed since the directory snapshot
+            Err(e) => {
+                incomplete.get_or_insert_with(|| issue(&e));
+                if e.kind() == io::ErrorKind::OutOfMemory {
+                    break;
+                }
+                continue;
+            }
+        };
+        let checked = std::str::from_utf8(&bytes).map_or(persistence::Check::Unreadable, |s| {
+            persistence::check(s, area)
+        });
+        drop(bytes);
+        let mut entry = Entry {
+            slot: key["save:".len()..].to_owned(),
+            readable: false,
+            at: 0.,
+            clock: 0.,
+            money: 0.,
+            in_car: false,
+            summary: None,
+        };
+        match checked {
+            persistence::Check::OtherArea => continue,
+            persistence::Check::Unreadable => {}
+            persistence::Check::Ok(data) => {
+                entry.readable = true;
+                entry.at = data.at();
+                entry.clock = data.clock();
+                entry.money = data
                     .field_value(&["money"])
                     .unwrap()
                     .unwrap()
                     .as_f64()
                     .unwrap();
-                summary.in_car = data
+                entry.in_car = data
                     .field_raw(&["car"])
                     .unwrap()
                     .is_some_and(|v| v.get().trim() != "null");
-                summary.summary = Some(formatting.describe(&data));
+                entry.summary = Some(formatting.describe(&data));
             }
-            summary
-        })
-        .collect();
+        }
+        entries.push(entry);
+    }
+    entries.sort_by(|a, b| b.at.partial_cmp(&a.at).expect("validated finite save time"));
     Catalog {
         entries,
         language: Some(formatting.language()),
-        issue: view.issue.get(),
-    }
-}
-struct View<'a, S> {
-    store: &'a S,
-    keys: Vec<String>,
-    count: Cell<usize>,
-    bytes: Cell<usize>,
-    issue: Cell<Option<Issue>>,
-    max_manual: usize,
-    max_raw: usize,
-}
-impl<S: Storage<Error = io::Error>> Storage for View<'_, S> {
-    type Error = io::Error;
-    fn length(&self) -> io::Result<usize> {
-        Ok(self.keys.len())
-    }
-    fn key(&self, index: usize) -> io::Result<Option<String>> {
-        Ok(self.keys.get(index).cloned())
-    }
-    fn get_item(&self, key: &str) -> io::Result<Option<String>> {
-        if self.count.get() >= self.max_manual {
-            self.issue.set(Some(Issue::Resource));
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "manual save count limit",
-            ));
-        }
-        self.count.set(self.count.get() + 1);
-        let raw = self
-            .store
-            .get_item(key)
-            .inspect_err(|e| self.issue.set(Some(issue(e))))?;
-        let bytes = raw.as_ref().map_or(0, String::len);
-        if bytes > self.max_raw.saturating_sub(self.bytes.get()) {
-            self.issue.set(Some(Issue::Resource));
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "manual save payload limit",
-            ));
-        }
-        self.bytes.set(self.bytes.get() + bytes);
-        Ok(raw)
-    }
-    fn set_item(&mut self, _: &str, _: &str) -> io::Result<()> {
-        unreachable!("read-only catalog")
-    }
-    fn remove_item(&mut self, _: &str) -> io::Result<()> {
-        unreachable!("read-only catalog")
+        issue: incomplete,
     }
 }
 /// Worker-only deletion of an exact listed manual slot. No auto/preference key

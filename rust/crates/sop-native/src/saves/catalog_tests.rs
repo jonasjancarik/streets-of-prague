@@ -95,6 +95,38 @@ fn explicit_session_language_survives_actual_preference_write_refusal_and_catalo
     assert_eq!(failed.issue, Some(Issue::Read));
 }
 #[test]
+fn large_profiles_keep_newest_slots_and_charge_broken_text_once() {
+    let dir = root();
+    let mut store = FileStorage::open(&dir).unwrap();
+    // Only three real files are needed to exercise a late key, damaged
+    // bytes and refusal of a large entry ahead of a readable one.
+    let good = put(&mut store, "hand:9", 90., "praha", true);
+    let broken = "save:hand:1";
+    store.set_item(broken, "bad").unwrap();
+    let name = format!(
+        "kv-{}.json",
+        broken
+            .bytes()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let path = dir.join(name);
+    assert!(path.is_file());
+    std::fs::write(&path, [0xff, 0xfe]).unwrap();
+    store
+        .set_item("save:hand:2", &"x".repeat(good.len() + 1))
+        .unwrap();
+    let mut keys: Vec<String> = (0..129).map(|i| format!("save:hand:gone{i}")).collect();
+    keys.extend([broken.into(), "save:hand:2".into(), "save:hand:9".into()]);
+    let list = summarize(&store, keys, "praha", MAX_MANUAL, good.len() + 2);
+    assert_eq!(list.issue, Some(Issue::Resource));
+    assert_eq!(list.entries.len(), 2);
+    assert_eq!(list.entries[0].slot, "hand:9");
+    assert!(!list.entries[1].readable);
+    assert_eq!(std::fs::read(path).unwrap(), [0xff, 0xfe]);
+}
+
+#[test]
 fn partial_resource_and_actual_io_failures_are_not_empty_success() {
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();
