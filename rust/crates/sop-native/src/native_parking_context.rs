@@ -204,6 +204,14 @@ impl DepartureContext<'_>{
         if self.ground.grid_at(a[0],a[1])!=0||self.ground.grid_at(b[0],b[1])!=0{return Ok(Clearance::Blocked("Source solid ground sides"));}
         let mut covered=false;let radius=half+0.2;
         let probe=Probe::departure(p,radius);
+        let sections=self.stream.has_section_fences();
+        if sections {
+            match self.ground.crowd_fence(p[0],p[1],radius,0.,&|_,_|true) {
+                Ok(true)=>return Ok(Clearance::Blocked("Source pavement fence")),
+                Err(_)=>return Ok(Clearance::Pending),
+                Ok(false)=>{}
+            }
+        }
         #[cfg(feature="rapier-physics")]
         {
             let mut board=false;
@@ -225,7 +233,7 @@ impl DepartureContext<'_>{
             if prepared.world.standing.is_none() || !self.lamps.parking_recipe_ready(source,&prepared.world){return Ok(Clearance::Pending);}
             let page=Page::from_prepared(self.stream.index(),resident.ticket,prepared)?;let Some(wire)=self.stream.parking_wire_receipt(resident.ticket)else{return Ok(Clearance::Pending);};
             if p[0]>=bounds[0]&&p[0]<bounds[2]&&p[1]>=bounds[1]&&p[1]<bounds[3]{covered=true;}
-            if prepared.world.pavement_fences_blocked(p[0],p[1],radius){return Ok(Clearance::Blocked("Source pavement fence"));}
+            if !sections && prepared.world.pavement_fences_blocked(p[0],p[1],radius){return Ok(Clearance::Blocked("Source pavement fence"));}
             let context=Sources{epoch:self.epoch,page,lamps:self.lamps,lamp_source:source,#[cfg(feature="rapier-physics")]wires:&self.stream.wire_poles,#[cfg(feature="rapier-physics")]physics:self.physics,#[cfg(feature="rapier-physics")]stream:self.stream,wire_receipt:wire,signals:self.signals,stops:self.stops};
             let mut blocked=false;
             if !context.visit_live(probe,|_|{blocked=true;Ok(())})?{return Ok(Clearance::Pending);}

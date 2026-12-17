@@ -158,6 +158,10 @@ impl Field {
 }
 
 impl super::Streaming {
+    pub(crate) fn has_section_fences(&self) -> bool {
+        self.mapped_fences_request == sop_world::mapped_fences::Request::Requested
+    }
+
     pub(super) fn standing_fence(
         &self,
         x: f64,
@@ -231,6 +235,21 @@ mod tests {
         let post = row(home, [1., 1., 1., 1.], 1., Kind::GuardRail);
         assert!(hit(post, 1., 1., 0.));
         assert!(Query::new(f64::NAN, 0., 0., 0.).is_err());
+    }
+
+    #[test]
+    fn bank_and_departure_see_sections_owned_beyond_the_probe_tiles() {
+        let home = TileId(-1, 0);
+        // A railing from the western tile continues past the seam. Even
+        // the westernmost terrain probe lies in the eastern tile.
+        let rail = row(home, [-0.4, 1., 1.8, 1.], 0.9, Kind::Chain);
+        for (x, radius) in [(1., 0.3), (1.7, 1.1)] {
+            let q = Query::new(x, 1.1, radius, 0.).unwrap();
+            assert!(x - radius - 0.4 > 0.);
+            assert!(q.indexed(&[rail], &|_, _| true));
+            assert!(q.scalar(&rail.section));
+            assert!(!q.standing(&[rail], &|_, _| true, &|_| false));
+        }
     }
 
     #[test]

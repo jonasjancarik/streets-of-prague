@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R926 Use live section ownership for boat banks and pavement departures (17 Dec 2026)
+
+Streamed mooring, boarding and landing probes now search the Source midpoint cells across installed tile boundaries after the existing five terrain checks. Pavement departure clearance uses the same live section ordinals, including fallen sections, alongside independent post coverage. Bounded and non-section profiles retain their previous world query. Native strict and test code checks passed, including compilation of a neighbouring-owner regression. Repeat boat bank and pavement journeys around seams and after a fall or reload.
+
 ## R925 Merge mapped post and board landings into release order (17 Dec 2026)
 
 Native R2 now transfers solved lamp, wire, sign and board landings into the same release order as bins and benches, retaining their models through the deferred listener. Source mass scaling, threshold, cooldown and body-centred effects apply after city contacts and before fires. The solved contact point remains available separately. Strict native and wasm checks passed and native and physics test code compiled. Recheck mixed landings, debris order, spill RNG, streaming retirement and audio timing. No gameplay qualification.

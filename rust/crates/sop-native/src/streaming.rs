@@ -2881,7 +2881,21 @@ impl sop_core::boats::Waters for BoatWaters<'_,'_>{
  fn terrain_at(&self,x:f64,y:f64,water:bool)->f64{if !self.ground.ready(x,y){return f64::NAN}
  if water{self.ground.water_height(x,y)}else{self.ground.terrain_height(x,y)}}
  fn cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{self.ground.cell_at(x,y,level,z)}
- fn fences_block(&self,x:f64,y:f64,r:f64,up:f64)->bool{sop_world::models::boats::WaterView{world:|x,y|self.ground.boat_world(x,y)}.fences_block(x,y,r,up)}
+ fn fences_block(&self,x:f64,y:f64,r:f64,up:f64)->bool{
+     if let GroundView::Stream(stream)=self.ground
+         && stream.has_section_fences()
+     {
+         // Keep WaterView's coverage gate. A section can project beyond
+         // its owning tile, so the five samples cannot select its owner.
+         let d=r+0.4;
+         if [[x,y],[x-d,y-d],[x+d,y-d],[x+d,y+d],[x-d,y+d]]
+             .into_iter().any(|[a,b]|stream.world(a,b).is_none()){
+             return true;
+         }
+         return stream.standing_fence(x,y,r,up,&|_,_|true).unwrap_or(true);
+     }
+     sop_world::models::boats::WaterView{world:|x,y|self.ground.boat_world(x,y)}.fences_block(x,y,r,up)
+ }
 }
 
 /// Recurring selected-sign overlap is UNUSED paid quota, not current GPU storage.
