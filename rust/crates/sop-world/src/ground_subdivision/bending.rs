@@ -24,6 +24,12 @@ struct Cached {
     side: Option<Side>,
     values: Option<[f64; 3]>,
 }
+#[derive(Clone, Copy)]
+pub(super) enum Probe {
+    Surface,
+    Shoulder,
+    Bank(f64),
+}
 pub(super) struct Bender<'a, P> {
     pub(super) source: &'a mut P,
     pub(super) settings: BendSettings<'a>,
@@ -83,6 +89,16 @@ impl<'a, P: BendSource> Bender<'a, P> {
         j: usize,
         b: &mut Budget,
     ) -> Result<bool, Error<P::Error>> {
+        self.probe(p, i, j, b, Probe::Surface)
+    }
+    pub(super) fn probe(
+        &mut self,
+        p: &[[f64; 3]],
+        i: usize,
+        j: usize,
+        b: &mut Budget,
+        probe: Probe,
+    ) -> Result<bool, Error<P::Error>> {
         let key = i.min(j) as u64 * 4_194_304 + i.max(j) as u64;
         if !self.said.entries.is_empty() {
             let at = self.said.slot(key, b)?;
@@ -96,19 +112,33 @@ impl<'a, P: BendSource> Bender<'a, P> {
             .side
             .expect("source of(i) already cached side");
         let (ax, ay, bx, by) = (p[i][0], -p[i][2], p[j][0], -p[j][2]);
+        if matches!(probe, Probe::Shoulder) && (a[0] - z[0]).abs() <= 0.2 {
+            return Ok(false);
+        }
         let mut bent = false;
-        for t in [0.5, 0.25, 0.75] {
-            b.take(1)?;
-            let h = self
-                .source
-                .heights(ax + (bx - ax) * t, ay + (by - ay) * t, side)
-                .map_err(Error::Refine)?;
-            if (h[0] - (a[0] + (z[0] - a[0]) * t)).abs() > 0.03
-                || (h[1] - (a[1] + (z[1] - a[1]) * t)).abs() > 0.03
-                || (h[2] - (a[2] + (z[2] - a[2]) * t)).abs() > 0.03
-            {
-                bent = true;
-                break;
+        if let Probe::Bank(tolerance) = probe {
+            if Some(side) == self.cache[j].side {
+                b.take(1)?;
+                let h = self
+                    .source
+                    .heights((ax + bx) / 2., (ay + by) / 2., side)
+                    .map_err(Error::Refine)?;
+                bent = (h[0] - (a[0] + z[0]) / 2.).abs() > tolerance;
+            }
+        } else {
+            for t in [0.5, 0.25, 0.75] {
+                b.take(1)?;
+                let h = self
+                    .source
+                    .heights(ax + (bx - ax) * t, ay + (by - ay) * t, side)
+                    .map_err(Error::Refine)?;
+                if (h[0] - (a[0] + (z[0] - a[0]) * t)).abs() > 0.03
+                    || (h[1] - (a[1] + (z[1] - a[1]) * t)).abs() > 0.03
+                    || (h[2] - (a[2] + (z[2] - a[2]) * t)).abs() > 0.03
+                {
+                    bent = true;
+                    break;
+                }
             }
         }
         if self.said.len * 2 >= self.said.entries.len() {

@@ -152,6 +152,7 @@ impl Tin {
         let x = self.file.r#box[0] + p[0];
         let y = self.file.r#box[1] + p[1];
         let h = self.height(v,label,label)-reference;
+        let h=self.fit.as_ref().map_or(h,|f|f.at(self,x,y,Some(label),reference,h));
         [x,y,crate::bridge_walk::after_grade(underpass,[x,y],Some(label),reference,h)]
     }
 }

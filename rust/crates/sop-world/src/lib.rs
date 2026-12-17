@@ -89,6 +89,7 @@ pub mod steps;
 pub mod streaming;
 pub mod surveyed_stairs;
 pub mod terrain;
+mod terrain_fit;
 pub mod festive;
 pub mod terraces;
 pub mod terrain_cut;

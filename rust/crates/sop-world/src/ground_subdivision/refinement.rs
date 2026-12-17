@@ -22,6 +22,10 @@ pub struct RefinementSettings<'a> {
     pub raster: Option<Raster<'a>>,
 }
 pub trait RefinementSource: BendSource {
+    /// Fitted terminal, abutment and steep-cell class at the edge midpoint.
+    fn terrain_detail(&self, _x: f64, _y: f64) -> Option<(bool, bool, u8)> {
+        None
+    }
     /// Unlike bender, raster refinement forwards an omitted side when sideOf is
     /// absent. Certified NaN/Infinity remain numeric and are cached like JS ??=.
     fn height(&mut self, x: f64, y: f64, side: Option<Side>) -> Result<f64, Self::Error>;
@@ -236,6 +240,43 @@ impl<P: RefinementSource> Refinement<'_, P> {
         {
             return Ok(true);
         }
+        use super::bending::Probe;
+        let fine = self.settings.bend.fine;
+        let detail = if self.settings.afloat {
+            None
+        } else {
+            self.bend
+                .source
+                .terrain_detail((p[a][0] + p[z][0]) / 2., -(p[a][2] + p[z][2]) / 2.)
+        };
+        if let Some((point, join, steep)) = detail {
+            if point && d2 > 0.25 {
+                return Ok(true);
+            }
+            if steep >= 2 && d2 <= fine * fine && d2 > 0.25 {
+                return self.bend.probe(p, a, z, b, Probe::Bank(0.04));
+            }
+            if d2 > fine * fine || self.road(p, a, z, d2, b)? {
+                return self.bend.bent(p, a, z, b);
+            }
+            if d2 > 0.25
+                && self.bend.road(p, a, z, f64::INFINITY, b)?
+                && self.bend.probe(p, a, z, b, Probe::Shoulder)?
+            {
+                return Ok(true);
+            }
+            let threshold = if fine > 2. { 1. } else { 0.25 };
+            if d2 > threshold && (join || steep > 0) {
+                return self.bend.probe(
+                    p,
+                    a,
+                    z,
+                    b,
+                    Probe::Bank(if !join && d2 <= 1. { 0.3 } else { 0.12 }),
+                );
+            }
+            return Ok(false);
+        }
         if self.settings.bend.flat > self.settings.bend.fine {
             Ok((d2 > self.settings.bend.fine * self.settings.bend.fine
                 || self.road(p, a, z, d2, b)?)
@@ -254,16 +295,27 @@ pub fn prepare_refined<P: RefinementSource>(
     source: &mut P,
     limits: Limits,
 ) -> Result<Prepared, Error<P::Error>> {
-    prepare_refined_mode(g,settings,source,limits,false)
+    prepare_refined_mode(g, settings, source, limits, false)
 }
 /// Render-only adapter over the same Source kernel. Memoizes only all-false
 /// faces whose endpoint/provider caches are immutable; cut/conform are separate
 /// and must still process every face. Default/physical callers keep their path.
 #[doc(hidden)]
-pub fn prepare_refined_render<P:RefinementSource>(g:Geometry,settings:RefinementSettings<'_>,source:&mut P,limits:Limits)->Result<Prepared,Error<P::Error>>{
-    prepare_refined_mode(g,settings,source,limits,true)
+pub fn prepare_refined_render<P: RefinementSource>(
+    g: Geometry,
+    settings: RefinementSettings<'_>,
+    source: &mut P,
+    limits: Limits,
+) -> Result<Prepared, Error<P::Error>> {
+    prepare_refined_mode(g, settings, source, limits, true)
 }
-fn prepare_refined_mode<P:RefinementSource>(g:Geometry,settings:RefinementSettings<'_>,source:&mut P,limits:Limits,cache_settled:bool)->Result<Prepared,Error<P::Error>>{
+fn prepare_refined_mode<P: RefinementSource>(
+    g: Geometry,
+    settings: RefinementSettings<'_>,
+    source: &mut P,
+    limits: Limits,
+    cache_settled: bool,
+) -> Result<Prepared, Error<P::Error>> {
     let s = settings.bend;
     if !s.fine.is_finite()
         || s.fine <= 0.

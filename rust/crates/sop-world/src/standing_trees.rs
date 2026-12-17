@@ -487,6 +487,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         d.bounds == world.bounds && d.trees.len() <= MAX_TREES && d.shrubs.len() <= MAX_TREES,
         "standing source/world identity"
     );
+    world.fit_trees(&mut d.trees)?;
     // vegetation.ts trims only merged, low, over-wide survey crowns.
     // Keep the measured height, outline and the mapped trunk unchanged.
     let mut trimming=0u64;

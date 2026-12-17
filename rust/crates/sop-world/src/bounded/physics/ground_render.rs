@@ -133,7 +133,9 @@ impl GroundPicture {
 struct Source<'a> { world:&'a World, sides:Option<crate::steps::Sides<'a>>, cancel:Option<&'a dyn Fn()->bool> }
 impl Source<'_>{fn h(&self,x:f64,y:f64,side:Side)->Result<f64>{ensure!(!self.cancel.is_some_and(|f|f()),"ground render cancelled");let h=self.world.tram_ground(x,y,match side{Side::Label(n)=>Some(n),_=>None});ensure!(h.is_finite(),"ground render authenticated height absent");Ok(h)}}
 impl g::BendSource for Source<'_>{type Error=anyhow::Error;fn side(&mut self,x:f64,y:f64)->Result<u8>{Ok(self.sides.as_ref().map_or(0,|s|s.at(x,y)))}fn heights(&mut self,x:f64,y:f64,s:Side)->Result<[f64;3]>{let v=[self.h(x,y,s)?,self.world.tram_depth(x,y,true),self.world.tram_depth(x,y,false)];ensure!(v.iter().all(|v|v.is_finite()),"ground render authenticated kerb absent");Ok(v)}}
-impl g::RefinementSource for Source<'_>{fn height(&mut self,x:f64,y:f64,s:Option<Side>)->Result<f64>{self.h(x,y,s.unwrap_or(Side::False))}}
+impl g::RefinementSource for Source<'_>{
+    fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{self.world.terrain_detail(x,y)}
+    fn height(&mut self,x:f64,y:f64,s:Option<Side>)->Result<f64>{self.h(x,y,s.unwrap_or(Side::False))}}
 impl g::CutSource for Source<'_>{type Error=anyhow::Error;fn label(&mut self,x:f64,y:f64)->Result<u8>{g::BendSource::side(self,x,y)}}
 fn kernel<T,E:std::fmt::Debug>(r:std::result::Result<T,g::Error<E>>)->Result<T>{r.map_err(|e|anyhow::anyhow!("ground render Source finish: {e:?}"))}
 // Exact Source magistrala.ts gradeBoxes insertion order/union; not road polygons.

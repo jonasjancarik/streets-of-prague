@@ -748,7 +748,7 @@ impl TileBytes {
                 self.id, remaining, &cancelled)?;
             checked_bytes([other, inputs.held_bytes()])?
         } else { captured_input };
-        let tin = if source_render {
+        let mut tin = if source_render {
             physics_budget::tin(self.tin.as_deref(),&tile,&index,self.ground_work)?
                 .map(|raw| {
                     let peak=checked_bytes([captured_input,raw.capacity(),physics_budget::TIN_BUILD_BYTES,self.facade_staging_bytes])?;
@@ -767,7 +767,7 @@ impl TileBytes {
             None
         };
         let mut ramp_bytes=0;
-        let levels = self
+        let mut grids = self
             .levels
             .as_ref()
             .map(|bytes| {
@@ -783,15 +783,22 @@ impl TileBytes {
                 if let Some(p) = &index.bridge_preview {
                     p.patch_grid(&index, &tile, None, Some(decoded))?;
                 }
-                let walk=crate::bridge_walk::deck_for_tile(&tile).map_err(|e|anyhow::anyhow!("deck landing: {e:?}"))?;
                 crate::levels::decode(
                     decoded,
                     &index.terrain,
                     tile.structures.len(),
                     index.reference(),
                     [tile.r#box[0], tile.r#box[1]],
-                )?
-                .into_iter()
+                )
+            })
+            .transpose()?
+            .unwrap_or_default();
+        drop(captured_levels);
+        if let Some(tin)=&mut tin && let Some(data)=crate::terrain_fit::Survey::decode(&decoded_metadata)?{
+            ramp_bytes=data.apply(tin,&mut tile,&mut grids)?;
+        }
+        let walk=crate::bridge_walk::deck_for_tile(&tile).map_err(|e|anyhow::anyhow!("deck landing: {e:?}"))?;
+        let levels=grids.into_iter()
                 .zip(&mut tile.structures)
                 .map(|(grid, s)| {
                     if let Some(ramp)=walk.as_ref().and_then(|fit|fit.deck_ramp(s.level,&grid,index.reference())).or_else(||crate::path_bridges::motol(&tile.path_bridges,s.level)){
@@ -802,11 +809,7 @@ impl TileBytes {
                     }
                     crate::levels::Level::new(grid, s, tile.r#box)
                 })
-                .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
-        drop(captured_levels);
+                .collect::<Result<Vec<_>>>()?;
         let captured_input=checked_bytes([captured_input,ramp_bytes])?;
         if source_render {
             let model_pins=self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::retained_model_bytes);

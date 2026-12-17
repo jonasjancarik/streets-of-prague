@@ -350,7 +350,7 @@ impl World {
     #[allow(clippy::too_many_arguments)]
     fn build(
         index: Arc<MapIndex>,
-        tiles: Vec<Tile>,
+        mut tiles: Vec<Tile>,
         mesh: Mesh,
         counts: (usize, usize),
         bounds: [f64; 4],
@@ -394,6 +394,12 @@ impl World {
                 })
                 .collect::<Result<Vec<_>>>()?
         };
+        // The lattice fallback retains its original terrace index. Fitted banks
+        // supply additional wall boundaries to the geometry and collision stages.
+        let fit=surfaces.tin.as_ref().and_then(|t|t.fit.as_deref());
+        if let Some(bank)=fit.and_then(|f|f.terrace()){
+            tiles[0].metadata.terraces.get_or_insert_default().push(crate::terrain::Terrace{label:bank.label,h:bank.h,polys:bank.polys.clone()});
+        }
         if let Some(fits) = &surfaces.survey {
             ensure!(!perimeter && tiles.len() == 1 && fits.owns_source()
                 && fits.reference() == index.reference(), "road survey owner or datum");
@@ -455,7 +461,7 @@ impl World {
                 "R1 source capture declared levels/tunnel polygon bound"
             );
             Some(crate::physics_source::kerbs::Prepared::with_gutter(
-                &tiles[0].metadata,
+                &tiles[0].metadata,fit.map_or(&[],|f|f.footprint.as_slice()),
                 || source_cancel.is_some_and(|f|f()),
                 (cfg!(not(target_arch="wasm32"))&&markings_requested).then_some(&mut gutter_edges),
             )?)
@@ -1720,6 +1726,13 @@ impl World {
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
     /// before the road/kerb/grade wrappers. Read-only; the ground_relief bake.
+    pub(crate) fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{
+        self.tin.as_ref()?.fit.as_ref()?.detail(x,y)
+    }
+    pub(crate) fn fit_trees(&self,trees:&mut [Vec<f64>])->Result<()>{
+        if let Some(fit)=self.tin.as_ref().and_then(|t|t.fit.as_ref()){fit.trim(trees)?}
+        Ok(())
+    }
     pub(crate) fn relief_sample(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         if let Some(tin) = &self.tin
             && let Some(h) = tin.sample(x, y, side, self.index.reference())

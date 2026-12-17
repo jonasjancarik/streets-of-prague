@@ -33,9 +33,9 @@ impl Prepared {
     /// Source tiles.ts recipe. Required roads/areas presence and effective data
     /// selection must be checked before passing this actual decoded tile.
     pub fn prepare(tile: &TileMetadata, cancelled: impl Fn() -> bool) -> Result<Self, Error> {
-        Self::with_gutter(tile,cancelled,None)
+        Self::with_gutter(tile,&[],cancelled,None)
     }
-    pub(crate) fn with_gutter(tile:&TileMetadata,cancelled:impl Fn()->bool,mut gutter:Option<&mut Vec<u8>>)->Result<Self,Error>{
+    pub(crate) fn with_gutter(tile:&TileMetadata,rail:&[crate::bounded::Polygon],cancelled:impl Fn()->bool,mut gutter:Option<&mut Vec<u8>>)->Result<Self,Error>{
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -44,10 +44,7 @@ impl Prepared {
         if tile.structures.len() > 4096 {
             return Err(Error::Limit);
         }
-        let structures = tile
-            .structures
-            .iter()
-            .map(|s| s.polys.as_slice())
+        let structures = std::iter::once(rail).filter(|p|!p.is_empty()).chain(tile.structures.iter().map(|s|s.polys.as_slice()))
             .collect::<Vec<_>>();
         let raster = kerb_raster::prepare_recipe(
             kerb_raster::Recipe {

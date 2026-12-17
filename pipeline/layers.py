@@ -616,6 +616,9 @@ def survey_lanes(out, keys):
             result = json.loads(worker.stdout.readline())
             rows = result["rows"]
             tile["nativePaint"] = result["nativePaint"]
+            tile.pop("nativeTerrain", None)
+            if "nativeTerrain" in result:
+                tile["nativeTerrain"] = result["nativeTerrain"]
             if len(rows) != len(drive):
                 raise ValueError(f"{key}: incomplete lane survey")
             for edge, row in zip(drive, rows):

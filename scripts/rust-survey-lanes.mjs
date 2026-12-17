@@ -10,6 +10,8 @@ const { tramStreets } = await import('../src/tramLanes.ts');
 const { paintIndex } = await import('../src/map/signs.ts');
 const dir = process.argv[2];
 const json=name=>existsSync(join(dir,name))?JSON.parse(readFileSync(join(dir,name),'utf8')):{};
+const {terrainPrinter}=await import('./rust-terrain-fit.mjs');
+const terrain=terrainPrinter(dir,json('index.json'));
 const tags=json('traffic-signs.json'), paint=paintIndex(tags.paint??[]);
 const {streetPrinter}=await import('./rust-street-paint.mjs');
 const print=streetPrinter(tags,json('signals.json'),json('lines.json'),paint);
@@ -57,7 +59,7 @@ function lanes(i,j,drive) {
       middle:e.middle,offset:e.laneOffset,width:c?.width,kerbs:c?.kerbs,stretches:e.stretches,
       center:c?.pts,speed:e.speed,levels:e.laneLevels}};
   });
-  return {rows,nativePaint};
+  return {rows,nativePaint,nativeTerrain:terrain(i+'_'+j)};
 }
 for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
   const {i,j,drive}=JSON.parse(line);

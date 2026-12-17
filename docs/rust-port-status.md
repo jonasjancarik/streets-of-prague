@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1036 Apply surveyed road grades, retaining banks and bridge approaches (17 Dec 2026)
+
+Pinned Source assembly now fits each declared TIN against its lattice, deck grids and full street survey. The Rust worker repairs the measured wall vertices and deck profiles, installs portal and joint aprons, prepares indexed section and bank queries, and applies cuttings, grades, rail beds, stairs, landings, flyovers, slab caps and tram joints in the shared terrain sampler. Contact and display receive fitted stair flights. Ground subdivision checks short banks, lawn slopes, approaches and wall ends. Two isolated assemblies of nine real Prague tiles produced identical terrain records with one fitted flight and 1800 steep-cell runs. This is data preparation only. A complete map rebuild is outstanding. Check seams, sampled heights, retained size and contacts against the new data. The R995 water failure remains separate.
+
 ## R1035 Fit bridge terminals and open surveyed path landings (17 Dec 2026)
 
 R1034 joins both Charles Bridge banks to real deck heights. R1035 consumes whole path terminals, the Motol hospital ramp and raised station canopies. The shared samples preserve lower crossings. Step pieces resolve overlapping outlines independently and admit transverse landings with permanent metal rails along exposed edges. Deck ramps now blend feathered approaches against measured grids. Tests cover water, lower paths and the western abutment. Fresh path data required outside existing walk joins. Revalidate bridge openings, garden walls and foot access with physical readback.

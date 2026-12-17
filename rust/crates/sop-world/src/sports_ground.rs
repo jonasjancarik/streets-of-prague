@@ -132,7 +132,8 @@ impl g::BendSource for Source<'_> {
         ])
     }
 }
-impl g::RefinementSource for Source<'_> {
+impl g::RefinementSource for Source<'_>{
+    fn terrain_detail(&self,x:f64,y:f64)->Option<(bool,bool,u8)>{self.world.terrain_detail(x,y)}
     fn height(&mut self, x: f64, y: f64, s: Option<Side>) -> Result<f64> {
         Source::height(self, x, y, s.unwrap_or(Side::False))
     }

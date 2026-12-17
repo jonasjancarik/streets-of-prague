@@ -21,6 +21,7 @@ pub struct File {
     pub segs: Vec<[u32; 4]>,
 }
 pub struct Tin {
+    pub(crate) fit:Option<Box<crate::terrain_fit::Fit>>,
     pub file: File,
     pub triangles: Vec<[u32; 3]>,
     pub labels: Vec<u8>,
@@ -457,6 +458,7 @@ impl File {
             }
         }
         Ok(Tin {
+            fit:None,
             file: self,
             triangles,
             labels: labels.into_iter().map(Option::unwrap).collect(),
@@ -469,7 +471,7 @@ impl File {
 }
 impl Tin {
     pub fn retained_bytes(&self) -> usize {
-        self.file.xy.capacity() * 16
+        self.fit.as_ref().map_or(0,|f|f.retained_bytes()) + self.file.xy.capacity() * 16
             + self.file.h.capacity() * std::mem::size_of::<Vec<(u8, f64)>>()
             + self
                 .file
@@ -691,9 +693,13 @@ impl Tin {
             return None;
         }
         self.find(x - self.file.r#box[0], y - self.file.r#box[1], None)
-            .map(|(t, _)| self.labels[t])
+            .map(|(t, _)| match (&self.fit,self.labels[t]){(Some(f),0)=>f.label(x,y),(_,label)=>label})
     }
     pub fn sample(&self, x: f64, y: f64, side: Option<u8>, reference: f64) -> Option<f64> {
+        let h=self.raw_sample(x,y,side,reference)?;
+        Some(self.fit.as_ref().map_or(h,|f|f.at(self,x,y,side,reference,h)))
+    }
+    pub(crate) fn raw_sample(&self,x:f64,y:f64,side:Option<u8>,reference:f64)->Option<f64>{
         if !x.is_finite() || !y.is_finite() {
             return None;
         }
