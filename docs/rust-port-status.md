@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1050 Match raised granite kerb tops and faces at terrain bends (17 Dec 2026)
+
+Use the same bounded midpoint refinement as ground edges, preserving parent segment identity, stair clipping and the single R1 collector. Emit level caps, two face normals and signed edge distance into the granite pipeline for wear, chips, grain and tyre scuffs. The existing coarse footprint remains the lower layer exclusion. Revalidate physical seams and render witnesses.
+
 ## R1049 Occlude gaps at flush bridge ends with Source depth curtains (17 Dec 2026)
 
 Sample each flush end every half metre against the slab profile. Submit depth-only faces through the static tram renderer with the bridge cutaway rule. Leave physical contacts unchanged.

@@ -15,6 +15,7 @@ pub use bending::{BendSettings, BendSource, prepare_bent};
 pub use conform::{Conformed, conform};
 pub use cutting::{Cut, CutSource, prepare_cut, prepare_cut_controlled};
 pub use packing::{Arrays, DrapeSource, pack_draped};
+pub(crate) use refinement::kerb_samples;
 pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined, prepare_refined_render};
 pub use step_index::{IndexLimits, NearSteps, StepIndex, StepSegment};
 #[derive(Clone, Copy)]

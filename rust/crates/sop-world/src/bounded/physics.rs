@@ -798,6 +798,34 @@ impl World {
         let raw_kerb=crate::pavement_laying::mesh_bytes(&out.kerb);
         let surface_picture=kerb_picture.remaining(raw_kerb)?.capped(kerb_phase.bytes().checked_sub(raw_kerb.checked_add(witness.bytes()).context("kerb witness seed siblings")?).context("kerb witness seed phase")?);
         let (mut stair_mask, scans) = coverage_prepared(std::iter::empty(),stairs,None,cancel,work_limit-work,None,profile)?;
+        let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
+        if k.raster.is_some() && !k.lines.is_empty() {
+            let free=std::cell::Cell::new(kerb_phase.bytes().saturating_sub(raw_kerb+witness.bytes()));
+            ground_render::stones(self,k,picture,&mut grade_cache,cancel,||free.get(),&mut render_work,work_limit,|face,held|{
+                let mut publish=|t:[[f64;3];3]|->Result<()>{
+                    if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb,Provenance::Kerb,0,Role::Solid,t)?;}
+                    witness.set_feature(if witness_enabled{face.feature}else{0});
+                    kerb_picture.render_witness(profile,&mut out.kerb,t,granite,face.cap,Kind::Kerb,&mut witness,kerb_phase.bytes(),held,cancel)?;
+                    if coordinates{
+                        for (i,v) in out.kerb.vertices.iter_mut().rev().take(3).enumerate(){
+                            let j=2-i;
+                            let uv=if face.cap&&t!=face.t{
+                                [kerb_render::along(face.t,face.uv.map(|p|p[0]),t[j])?,kerb_render::along(face.t,face.uv.map(|p|p[1]),t[j])?]
+                            }else{face.uv[j]};
+                            v.normal=face.normal;
+                            v.uv=uv.map(|u|u as f32);
+                            ensure!(v.uv.iter().all(|u|u.is_finite()),"raised kerb coordinate");
+                        }
+                    }
+                    free.set(kerb_phase.bytes().saturating_sub(crate::pavement_laying::mesh_bytes(&out.kerb)+witness.bytes()));
+                    Ok(())
+                };
+                if face.cap && !stairs.is_empty(){
+                    stair_mask.clip_source_with_origin(&[face.t],cancel,|_,t|publish(t))
+                }else{publish(face.t)}
+            })?;
+            work+=scans+stair_mask.work();
+        }else{
         let mut input = Vec::new();let mut origins=Vec::new();
         for (origin,&t) in tops.iter().enumerate() {
             surface_picture.surface(self,t.map(|p| [p[0], p[1]]),0.,cut,cancel,&mut render_work,&mut |t| {
@@ -806,7 +834,7 @@ impl World {
                 Ok(())
             })?;
         }
-        let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
+
         let mut seeds=Vec::new();let mut seed_origins=Vec::new();
         stair_mask.clip_source_with_origin(&input, cancel, |ordinal,t| {
             if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
@@ -843,6 +871,7 @@ impl World {
                 Ok(())
             },
         )?;
+        }
         if let Some(c)=c{c.complete(Kind::Kerb)?;}
         out.mask_work=work;out.refine_work=render_work;
         if !out.kerb.vertices.is_empty(){out.kerb.materials.try_reserve_exact(1)?;out.kerb.materials.push(crate::MaterialRange{vertices:0..out.kerb.vertices.len(),family:crate::MaterialFamily::KerbStone});}

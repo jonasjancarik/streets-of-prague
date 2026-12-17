@@ -378,3 +378,83 @@ fn prepare_refined_mode<P: RefinementSource>(
         |_| Ok(()),
     )
 }
+
+/// ground.ts kerbSamples. Keep the parent segment for the contact witness,
+/// even when a bend introduces several new cap and face pairs.
+pub(crate) struct KerbSamples {
+    pub points: Vec<[f64; 2]>,
+    pub parents: Vec<usize>,
+    pub work: u64,
+}
+pub(crate) fn kerb_samples<P: RefinementSource>(
+    line: &[[f64; 2]],
+    s: BendSettings<'_>,
+    source: &mut P,
+    limits: Limits,
+) -> Result<KerbSamples, Error<P::Error>> {
+    if line.len() < 2 || line.len() > limits.vertices {
+        return Err(Error::Invalid);
+    }
+    let mut budget = Budget {
+        limits,
+        bytes: 0,
+        peak: 0,
+        work: 0,
+        cancel: None,
+    };
+    let mut state = Refinement {
+        bend: Bender::new(source, s),
+        settings: RefinementSettings {
+            bend: s,
+            afloat: false,
+            raster: None,
+        },
+        step_sides: Vec::new(),
+        raster_samples: Vec::new(),
+        decisions: Midpoints {
+            entries: Vec::new(),
+            len: 0,
+        },
+        sums: Vec::new(),
+    };
+    let mut xyz = Vec::new();
+    let mut points = Vec::new();
+    let mut parents = Vec::new();
+    budget.reserve(&mut xyz, line.len(), limits.vertices)?;
+    xyz.extend(line.iter().map(|&[x, y]| [x, 0., -y]));
+    budget.reserve(&mut points, line.len(), limits.vertices)?;
+    points.push(line[0]);
+    let max2 = s.fine.max(s.flat).powi(2);
+    for j in 1..line.len() {
+        let mut stack = [(0usize, 0usize, 0u8); 13];
+        stack[0] = (j - 1, j, 0);
+        let mut n = 1;
+        while n > 0 {
+            budget.take(1)?;
+            n -= 1;
+            let (a, b, pass) = stack[n];
+            let [x, _, z] = xyz[a];
+            let [u, _, v] = xyz[b];
+            let d2 = (u - x).powi(2) + (v - z).powi(2);
+            if pass < 12 && (d2 > max2 || state.refine(&xyz, a, b, d2, &mut budget)?) {
+                let mid = xyz.len();
+                budget.reserve(&mut xyz, mid + 1, limits.vertices)?;
+                xyz.push([(x + u) / 2., 0., (z + v) / 2.]);
+                stack[n] = (mid, b, pass + 1);
+                stack[n + 1] = (a, mid, pass + 1);
+                n += 2;
+            } else {
+                let next = points.len();
+                budget.reserve(&mut points, next + 1, limits.vertices)?;
+                budget.reserve(&mut parents, next, limits.vertices)?;
+                points.push([u, -v]);
+                parents.push(j - 1);
+            }
+        }
+    }
+    Ok(KerbSamples {
+        points,
+        parents,
+        work: budget.work,
+    })
+}

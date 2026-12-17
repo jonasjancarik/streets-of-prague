@@ -316,3 +316,6 @@ mod upper_bounds_tests{
         }
     }
 }
+
+mod raised;
+pub(super) use raised::stones;
