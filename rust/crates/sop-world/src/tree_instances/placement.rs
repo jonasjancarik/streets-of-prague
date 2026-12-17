@@ -18,6 +18,8 @@ pub(super) struct Tree {
     pub kind: u8,
     pub tall: f64,
     pub neighbor: bool,
+    pub birch: bool,
+    pub evergreen: bool,
     pub measured: Option<f64>,
     pub photo: Option<[f64; 3]>,
     pub outline: Option<[f64; 8]>,
@@ -31,6 +33,8 @@ impl Tree {
             kind,
             tall: 1.,
             neighbor: false,
+            birch: false,
+            evergreen: false,
             measured: None,
             photo: None,
             outline: None,
@@ -717,6 +721,8 @@ pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>
         let k = t.get(2).copied();
         let kind = if k == Some(1.) {
             CONIFER
+        } else if k == Some(3.) {
+            SHRUB
         } else if k == Some(2.) {
             2
         } else {
@@ -729,7 +735,7 @@ pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>
             tree = Tree::new(
                 x,
                 y,
-                radius.clamp(1.5, if kind == 1 { 9. } else { 5. }),
+                radius.clamp(if kind==SHRUB {0.25}else{1.5}, if kind == 1 { 9. } else { 5. }),
                 kind,
             );
             tree.measured = Some(top);
@@ -739,6 +745,8 @@ pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>
             if t.len() == 16 {
                 tree.photo = Some(t[13..16].try_into().unwrap());
             }
+        } else if kind == SHRUB {
+            tree=Tree::new(x,y,0.9+ctx.random.next_unit()*0.7,SHRUB);
         } else if top.is_some() && radius == Some(0.) {
             tree = Tree::new(
                 x,
@@ -754,6 +762,8 @@ pub(super) fn place(input: &Input<'_>, budget: &mut Budget) -> Result<(Vec<Tree>
         } else {
             tree = Tree::new(x, y, 3. + ctx.random.next_unit() * 2.5, 1);
         }
+        tree.birch=k==Some(4.);
+        tree.evergreen=k==Some(3.);
         ctx.push(tree)?;
         ctx.real
             .index(ctx.trees.len() - 1, &ctx.trees, ctx.budget)?;

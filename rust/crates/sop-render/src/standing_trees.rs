@@ -11,7 +11,7 @@ const FRAME_BYTES:usize=std::mem::size_of::<[f32;32]>();
 mod fine_leaves;
 pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
 /// Complete immutable model, images and pose bank, unchanged by the leaf chip.
-pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+699_708+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
+pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+900984+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 /// Cold image+geometry Queue staging (5,502,868B), including the temporary
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
 pub const GPU_QUEUE_BYTES:u64=(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
@@ -29,7 +29,7 @@ pub fn shader() -> Result<String> {
         .context("standing shared light prefix")?;
     let actual=fine_leaves::shader(include_str!("../../../shaders/standing_trees.wgsl"))?;
     let at=actual.find("@fragment fn fs_tree(").context("actual Source tree fragment")?;let end=actual[at..].find(" c*=1.-frame.weather.y").context("actual Source leaf alpha closure")?+at;
-    let alpha=actual[at..end].replace("@fragment fn fs_tree(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>","@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)").replace("if(frame.cut.w>0.&&i.world.y>frame.cut.y&&distance(i.world.xz,frame.cut.xz)<frame.cut.w){discard;}","");
+    let alpha=actual[at..end].replace("||i.part.y< -1.5","").replace("@fragment fn fs_tree(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>","@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)").replace("if(frame.cut.w>0.&&i.world.y>frame.cut.y&&distance(i.world.xz,frame.cut.xz)<frame.cut.w){discard;}","");
     Ok(format!(
         "{}\n{}\n{alpha}}}",
         &s[..prefix_at],

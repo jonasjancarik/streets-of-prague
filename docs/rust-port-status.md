@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1020 Adopt detailed broadleaf, shrub and birch geometry (17 Dec 2026)
+
+Generated the 10 Source shapes and four lower wood tessellations from e0af0444. Native render bindings and exact GPU accounting use the new banks. Survey types distinguish evergreen shrubs and deciduous birches. Added low crown kerb trims, measured shrub roots, spray fit, bark, droop, seasonal flowers, twig thinning and shadow masks. Strict native and Wasm checks and native/world/render test compilation passed. Track exclusion and park scattering follow separately. Revalidate tree fixtures, shade and silhouettes at all distances.
+
 ## R1019 Light resident Wenceslas crowns and project Christmas pools (17 Dec 2026)
 
 The authenticated Prague tree bank retains the RNG position after Source bulbs. Each Wenceslas tile generation selects broadleaf crowns from actual standing matrices, scatters instanced tetrahedra, and continues the same random stream for fence boards. Tree pools at all four markets follow resident ground. GPU writes and memory are charged. Generator check reproduced the mesh. Strict Windows native and Wasm checks and native/world/render test compilation passed. Other map projections still use the Prague decorative seed. Recheck refinement, removal, recovery, sloped streets and night views in stabilization.

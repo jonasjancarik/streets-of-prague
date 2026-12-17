@@ -482,11 +482,34 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
                 + 2 * size_of::<AtomicU64>(),
         )
         .context("standing source ownership budget")?;
-    let d: Source = serde_json::from_slice(raw).context("standing Source metadata")?;
+    let mut d: Source = serde_json::from_slice(raw).context("standing Source metadata")?;
     ensure!(
         d.bounds == world.bounds && d.trees.len() <= MAX_TREES && d.shrubs.len() <= MAX_TREES,
         "standing source/world identity"
     );
+    // vegetation.ts trims only merged, low, over-wide survey crowns.
+    // Keep the measured height, outline and the mapped trunk unchanged.
+    let mut trimming=0u64;
+    for tree in &mut d.trees {
+        let [x,y,k,top,radius,..]=tree.as_mut_slice() else {continue};
+        if matches!(*k,1. | 2. | 3.) || *top>40. || *radius<=0. {continue;}
+        let mut r=radius.clamp(1.5,9.);
+        if r<=*top || r<=3. {continue;}
+        for edge in &world.tiles[0].metadata.drive {
+            if edge.tunnel {continue;}
+            trimming+=edge.pts.len() as u64+1;
+            ensure!(trimming<=MAX_WORK,"standing crown road work");
+            for span in crate::roads::by_level(edge){
+                if span.level.is_some_and(|l|l<0){continue;}
+                for pair in span.pts.windows(2){
+                    let Some((a,b,_))=crate::roads::clip_segment(pair[0],pair[1],d.bounds) else{continue};
+                    let gap=sop_core::network::seg_dist(*x,*y,a,b)-edge.width.context("survey crown road width")?*0.5;
+                    r=r.min(1.5f64.max(0.6 * *top).max(0.85*gap));
+                }
+            }
+        }
+        *radius=r;
+    }
     let geo = crate::raster::Geo {
         size: [d.bounds[2] - d.bounds[0], d.bounds[3] - d.bounds[1]],
         origin: [-d.bounds[0], -d.bounds[1]],
@@ -553,7 +576,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         })
         .transpose()?;
     let raster = land.raster()?;
-    let prior = land.work
+    let prior = land.work + trimming
         + canopy
             .as_ref()
             .map_or(0, tree_instances::DecodedCanopy::work);

@@ -2,8 +2,8 @@ use anyhow::Result;
 #[test]
 fn canonical_source_tree_shapes_images_and_shader() -> Result<()> {
     let bank = sop_world::models::standing_trees::PreparedTrees::prepare()?;
-    assert_eq!(bank.vertices().len(), 5869);
-    assert_eq!(bank.indices().len(), 16464);
+    assert_eq!(bank.vertices().len(), 7602);
+    assert_eq!(bank.indices().len(), 19992);
     assert_eq!(bank.parts().len(), 10);
     assert!(bank.retained_bytes() < 1024 * 1024);
     let public = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
