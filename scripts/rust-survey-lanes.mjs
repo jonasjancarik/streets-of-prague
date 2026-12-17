@@ -66,7 +66,11 @@ async function lanes(i,j,drive) {
   return {rows,nativePaint,nativeTerrain,nativeNearbyTrams:nearbyTrams(own,tiles),nativeCourt:garden(i+'_'+j)};
 }
 const {closeDeckMasks}=await import('./rust-deck-paint.mjs');
-try{for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
+try{
+if(process.argv[3]==='--stage'){
+  const {stage}=await import('./rust-stage-city-survey.mjs');
+  await stage(dir,process.argv[4],lanes);
+}else for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
   const {i,j,drive}=JSON.parse(line);
   process.stdout.write(JSON.stringify(await lanes(i,j,drive))+'\n');
 }

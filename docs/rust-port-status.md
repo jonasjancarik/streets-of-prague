@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1083 Stage native surveys beside the delivered city (17 Dec 2026)
+
+Added --stage to rust-survey-lanes.mjs for isolated assembly against an existing map. The worker projects traffic, technical parking, native paint, fitted terrain, tram neighbours and courtyard geometry from the original surveys. It preserves binary companions and the original index, requires distinct input and output and excludes stale passage banks. Static Prague preparation in progress. This is separate from fresh geography acquisition. Node syntax checks passed. Over 5000 tiles staged so far. No runtime qualification.
+
 ## R1082 Carry surveyed sett joints through native surface paint (17 Dec 2026)
 
 Matched e0af0444 surface markings to indexed road and area setts within 1.5 m vertically, preferring containment then corners under 0.7 m away. The render-only up axis encodes the angle after physics capture. The native paint entry restores unit normals and shades from the retained sett scan or distant block joints. Filter transactions preserve the scan. Separate deck markings still lack cross-layer angle lookup. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
