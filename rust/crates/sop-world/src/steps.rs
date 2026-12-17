@@ -326,6 +326,28 @@ fn quad(
     }
     Ok(())
 }
+// Source map/wallPanels.ts. Station runs continuously across survey
+// segments, including the reversed face and the returns at both ends.
+fn stone_panel(
+    mesh: &mut Mesh,
+    ps: [[f64; 3]; 4],
+    normal: [f64; 3],
+    station: [f64; 2],
+    cap: bool,
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
+    let start = mesh.vertices.len();
+    quad(mesh, ps, normal, [1.; 3], emit)?;
+    let [u, v] = station.map(|s| s / 5.8);
+    let foot = |h: f64| if cap { 0.9015 } else { (0.8805 - 0.3455 * h.max(0.) / 2.2).max(0.035) };
+    let top = if cap { 0.989 } else { 0.8805 };
+    let uv = [[u, foot(ps[3][2]-ps[0][2])], [v, foot(ps[2][2]-ps[1][2])], [v,top], [u,top]];
+    for (vertex,i) in mesh.vertices[start..].iter_mut().zip([0,1,2,0,2,3]) {
+        vertex.uv = uv[i].map(|x| x as f32);
+    }
+    Ok(())
+}
+
 pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
     parapets_with_source(edges, &mut |_| Ok(()))
 }
@@ -334,8 +356,7 @@ pub(crate) fn parapets_with_source(
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Mesh> {
     let mut mesh = Mesh::default();
-    // parapetArrays shares wallMesh's material, unlike the retaining faces.
-    let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
+    let mut station = 0.;
     for e in edges {
         if !e.parapet || e.railing {
             continue;
@@ -351,53 +372,29 @@ pub(crate) fn parapets_with_source(
         let bi = [b[0] + e.nx * 0.4, b[1] + e.ny * 0.4];
         let (a0, a1, b0, b1) = (ha - 0.1, ha + 0.9, hb - 0.1, hb + 0.9);
         let p = |p: [f64; 2], h| [p[0], p[1], h];
-        quad(
-            &mut mesh,
-            [p(a, a0), p(b, b0), p(b, b1), p(a, a1)],
-            [-e.nx, -e.ny, 0.],
-            color,
-            emit,
-        )?;
-        quad(
-            &mut mesh,
-            [p(bi, b0), p(ai, a0), p(ai, a1), p(bi, b1)],
-            [e.nx, e.ny, 0.],
-            color,
-            emit,
-        )?;
-        quad(
-            &mut mesh,
-            [p(a, a1), p(b, b1), p(bi, b1), p(ai, a1)],
-            [0., 0., 1.],
-            color,
-            emit,
-        )?;
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let len = if len == 0. { 1. } else { len };
-        let tx = (b[0] - a[0]) / len;
-        let ty = (b[1] - a[1]) / len;
+        if e.first { station = 0.; }
+        let start = station;
+        station += (b[0]-a[0]).hypot(b[1]-a[1]);
+        let (u,v) = if flip { (station,start) } else { (start,station) };
+        stone_panel(&mut mesh, [p(a,a0),p(b,b0),p(b,b1),p(a,a1)],
+            [-e.nx,-e.ny,0.], [u,v], false, emit)?;
+        stone_panel(&mut mesh, [p(bi,b0),p(ai,a0),p(ai,a1),p(bi,b1)],
+            [e.nx,e.ny,0.], [v,u], false, emit)?;
+        stone_panel(&mut mesh, [p(a,a1),p(b,b1),p(bi,b1),p(ai,a1)],
+            [0.,0.,1.], [u,v], true, emit)?;
         if first {
-            quad(
-                &mut mesh,
-                [p(ai, a0), p(a, a0), p(a, a1), p(ai, a1)],
-                [-tx, -ty, 0.],
-                color,
-                emit,
-            )?;
+            stone_panel(&mut mesh, [p(ai,a0),p(a,a0),p(a,a1),p(ai,a1)],
+                [-e.ny,e.nx,0.], [u-0.4,u], false, emit)?;
         }
         if last {
-            quad(
-                &mut mesh,
-                [p(b, b0), p(bi, b0), p(bi, b1), p(b, b1)],
-                [tx, ty, 0.],
-                color,
-                emit,
-            )?;
+            stone_panel(&mut mesh, [p(b,b0),p(bi,b0),p(bi,b1),p(b,b1)],
+                [e.ny,-e.nx,0.], [v,v+0.4], false, emit)?;
         }
     }
     if !mesh.vertices.is_empty() {
         mesh.double_sided.push(0..mesh.vertices.len());
     }
+    crate::render_roles::mark(&mut mesh, crate::render_roles::Role::StonePanel)?;
     Ok(mesh)
 }
 /// map/buildings.ts wallArrays: surveyed/ordinary/city wall strips. Decode the
@@ -415,7 +412,6 @@ pub(crate) fn garden_walls_with_source(
     emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Mesh> {
     let mut mesh = Mesh::default();
-    let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
     for w in walls {
         let big = matches!(w.kind.as_str(), "city_wall" | "castle_wall");
         let hw = if big {
@@ -427,6 +423,7 @@ pub(crate) fn garden_walls_with_source(
         };
         let h = w.h.unwrap_or(if big { 5. } else { 2.6 });
         ensure!(h.is_finite(), "invalid garden wall height");
+        let mut station = 0.;
         for pair in w.pts.windows(2) {
             let [a, b] = [pair[0], pair[1]];
             if landmarks.is_some_and(|l| l.replaces_wall(&w.kind, a, b)) {
@@ -442,41 +439,51 @@ pub(crate) fn garden_walls_with_source(
             let len = if len == 0. { 1. } else { len };
             let nx = dy / len * hw;
             let ny = -dx / len * hw;
-            let l1 = [a[0] - nx, a[1] - ny];
-            let l2 = [b[0] - nx, b[1] - ny];
-            let r1 = [a[0] + nx, a[1] + ny];
-            let r2 = [b[0] + nx, b[1] + ny];
-            let at = |p: [f64; 2], z: f64| {
-                let x = p[0] as f32 as f64;
-                let y = p[1] as f32 as f64;
-                [x, y, ((z as f32 as f64) + height(x, y)) as f32 as f64]
+            let n = (len / 3.).ceil() as usize;
+            let section = |t: f64| -> Result<_> {
+                let x = a[0]+dx*t;
+                let y = a[1]+dy*t;
+                let left = height(x-nx,y-ny);
+                let right = height(x+nx,y+ny);
+                ensure!(left.is_finite() && right.is_finite(), "invalid wall foundation");
+                let top = left.max(right)+h;
+                Ok((station+len*t, [
+                    [x-nx,y-ny,left-0.1], [x+nx,y+ny,right-0.1],
+                    [x-nx,y-ny,top], [x+nx,y+ny,top],
+                ]))
             };
-            quad(
-                &mut mesh,
-                [at(r1, 0.), at(r2, 0.), at(r2, h), at(r1, h)],
-                [nx / hw, ny / hw, 0.],
-                color,
-                emit,
-            )?;
-            quad(
-                &mut mesh,
-                [at(l2, 0.), at(l1, 0.), at(l1, h), at(l2, h)],
-                [-nx / hw, -ny / hw, 0.],
-                color,
-                emit,
-            )?;
-            quad(
-                &mut mesh,
-                [at(r1, h), at(r2, h), at(l2, h), at(l1, h)],
-                [0., 0., 1.],
-                color,
-                emit,
-            )?;
+            let (s0,first) = section(0.)?;
+            let (s1,last) = section(1.)?;
+            // Keep only two sections live. A bent segment is resampled
+            // in order so capture and presentation emit identical triangles.
+            let mut bent = false;
+            for j in 1..n {
+                let t = j as f64 / n as f64;
+                let (_,mid) = section(t)?;
+                if (0..3).any(|k| (mid[k][2]-(first[k][2]*(1.-t)+last[k][2]*t)).abs()>0.06) {
+                    bent = true;
+                    break;
+                }
+            }
+            let count = if bent { n } else { 1 };
+            let (mut u,mut prev) = (s0,first);
+            for j in 1..=count {
+                let (v,next) = if j == count { (s1,last) } else { section(j as f64/n as f64)? };
+                stone_panel(&mut mesh,[prev[1],next[1],next[3],prev[3]],
+                    [nx/hw,ny/hw,0.],[u,v],false,emit)?;
+                stone_panel(&mut mesh,[next[0],prev[0],prev[2],next[2]],
+                    [-nx/hw,-ny/hw,0.],[v,u],false,emit)?;
+                stone_panel(&mut mesh,[prev[3],next[3],next[2],prev[2]],
+                    [0.,0.,1.],[u,v],true,emit)?;
+                (u,prev) = (v,next);
+            }
+            station = s1;
         }
     }
     if !mesh.vertices.is_empty() {
         mesh.double_sided.push(0..mesh.vertices.len());
     }
+    crate::render_roles::mark(&mut mesh, crate::render_roles::Role::StonePanel)?;
     Ok(mesh)
 }
 

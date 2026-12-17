@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1076 Follow surveyed foundations and level sandstone coping (17 Dec 2026)
+
+Ported both-foot sampling and the six-centimetre bend decision at three-metre intervals from map/buildings.ts. The R1 triangle callback and visible mesh share the same foundation and level crest. Added continuous station, coping and end UVs to parapets and walls and a double-sided land pass using the pinned sandstone canvas. Exported Source positions, normals and UVs for the existing cases. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1075 Load the named Prague shop survey and matching frontage prints (17 Dec 2026)
 
 Regenerated shops with the pinned pipeline and cached Prague streets 2615772b and POIs 5ac66cbe. Matched all 11244 ray coordinates and order, 10420 named rows and 6989 closing times. Generated and checked 9461 distinct Source prints. The new staging command installed the local-only print set and e18f6092 supplement alongside unchanged ae7579c5 shops.json. Native local and HTTP optional catalogue reads select it only for the matching legacy digest. Fresh named maps use their own files. Strict Windows and native test compilation passed. No runtime qualification.

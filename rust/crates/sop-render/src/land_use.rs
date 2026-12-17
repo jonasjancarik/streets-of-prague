@@ -136,7 +136,7 @@ pub(crate) struct Ready {
     street_depth:[crate::antialiasing::Pipeline;2],
     overhead_depth:crate::antialiasing::Pipeline,
     road:crate::antialiasing::Pipeline,
-    walls:[crate::antialiasing::Pipeline;3],
+    walls:[crate::antialiasing::Pipeline;4],
     reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
@@ -185,7 +185,7 @@ pub(crate) enum Stage<'a> {
     Late(&'a wgpu::BindGroup,bool,Phase),
 }
 #[derive(Clone,Copy)]
-pub(crate) enum Wall { Behind, Back, Face }
+pub(crate) enum Wall { Behind, Back, Face, Panel }
 impl Ready {
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
@@ -219,9 +219,11 @@ impl Ready {
         pass.set_pipeline(&self.walls[phase as usize]);
         pass.set_bind_group(1,&self.binds[0],&[]);
         let depth=matches!(phase,Wall::Behind);
+        use sop_world::render_roles::Role;
+        let role=if matches!(phase,Wall::Panel){Role::StonePanel}else{Role::StepWall};
         for page in pages.values().filter(|p|p.renderable()&&p.land_source){
             for c in &page.chunks {
-                if c.role!=sop_world::render_roles::Role::StepWall || !c.visibility.visible(view.0,view.1){continue;}
+                if c.role!=role || !c.visibility.visible(view.0,view.1){continue;}
                 let mut bounds=c.bounds;
                 let behind=u32::from(depth&&page.land.last().is_none_or(|p|p.layer!=sop_world::land_use::TUNNEL_DEPTH));
                 if behind!=0 {
@@ -615,6 +617,7 @@ impl crate::Renderer {
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let build = |road:bool,base: bool, double: bool, picture: bool, depth:bool, wall:Option<Wall>| {
             let vertex=if road{"vs_land_road"}else{match (wall,base,depth){
+                (Some(Wall::Panel),_,_)=>"vs_wall_panel",
                 (Some(_),_,_)=>"vs_step_wall",
                 (_,true,true)=>"vs_street_depth",
                 (_,true,false)=>"vs_land_base",
@@ -622,6 +625,7 @@ impl crate::Renderer {
             }};
             let fragment=match wall {
                 Some(Wall::Back)=>"fs_wall_back",
+                Some(Wall::Panel)=>"fs_wall_panel",
                 Some(Wall::Face)=>"fs_step_wall",
                 _ if depth=>"fs_ground_depth",
                 _ if base && picture=>"fs_land_reveal",
@@ -685,7 +689,7 @@ impl crate::Renderer {
         use crate::antialiasing::street_variants;
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
-        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth, behind, back, face, road], workers) =
+        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth, behind, back, face, panel, road], workers) =
             street_variants::prepare(self, |slot| match slot {
                 0 => build(false,true, false, false, false, None),
                 1 => build(false,true, true, false, false, None),
@@ -698,6 +702,7 @@ impl crate::Renderer {
                 8 => build(false,true,true,false,true,Some(Wall::Behind)),
                 9 => build(false,true,false,false,true,Some(Wall::Back)),
                 10 => build(false,true,false,false,false,Some(Wall::Face)),
+                11 => build(false,true,true,false,false,Some(Wall::Panel)),
                 _ => build(true,false,true,false,false,None),
             }, street_variants::pop);
         let base = [front, double];
@@ -721,7 +726,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face],road,reveal_base,picture_base,
+            base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face,panel],road,reveal_base,picture_base,
             pipeline,
             binds,
             season,

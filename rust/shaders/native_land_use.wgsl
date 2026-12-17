@@ -123,6 +123,23 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=roa
 @group(1) @binding(7) var quay_map:texture_2d<f32>;
 @group(1) @binding(8) var concrete_map:texture_2d<f32>;
 @group(1) @binding(9) var quay_sampler:sampler;
+@vertex fn vs_wall_panel(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@location(3) uv:vec2<f32>)->Output{
+    var o:Output;
+    o.world=position;
+    o.normal=normal;
+    o.color=colour;
+    o.wear_local=vec3(uv.x,1.-uv.y,0.);
+    o.lay=0.;
+    o.clip=camera.view_projection*vec4(position,1.);
+    o.view_depth=o.clip.w;
+    return o;
+}
+@fragment fn fs_wall_panel(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+    let stone=textureSample(quay_map,quay_sampler,i.wear_local.xy).rgb;
+    let n=normalize(select(-i.normal,i.normal,front));
+    let lit=source_ground_lit(stone,n,i.world,0.);
+    return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+}
 @vertex fn vs_step_wall(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) behind:u32)->Output{
     var o:Output;
     let bottom=uv.x<0.;

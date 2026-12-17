@@ -24,7 +24,6 @@ struct Case {
     curve: f64,
     door: Option<f64>,
     edges: Vec<Edge>,
-    parapets: Vec<f32>,
     faces: Vec<f32>,
     fills: Vec<f32>,
     solid: Vec<usize>,
@@ -44,13 +43,19 @@ struct Golden {
     cases: Vec<Case>,
     topology: Vec<Topology>,
     garden_walls: Vec<Garden>,
-    wall_color: [f32; 3],
     quay_color: [f32; 3],
 }
 #[derive(Deserialize)]
 struct Garden {
     walls: Vec<sop_world::bounded::Barrier>,
-    vertices: Vec<f32>,
+}
+#[derive(Deserialize)]
+struct Panels {
+    parapets: Vec<Vec<f32>>,
+    gardens: Vec<Vec<f32>>,
+}
+fn panel_stream(mesh: &Mesh) -> Vec<f32> {
+    mesh.vertices.iter().flat_map(|v| v.position.into_iter().chain(v.normal).chain(v.uv)).collect()
 }
 fn floats(mesh: &Mesh) -> Vec<f32> {
     mesh.vertices
@@ -111,7 +116,12 @@ fn source_edges_collision_parapets_and_wall_faces() {
         &unpack(include_bytes!("../../../tests/fixtures/steps.json.gz")).unwrap(),
     )
     .unwrap();
-    for c in g.cases {
+    let panels: Panels = serde_json::from_slice(
+        &unpack(include_bytes!("../../../tests/fixtures/wall-panels-e0af0444.json.gz")).unwrap(),
+    ).unwrap();
+    assert_eq!(panels.parapets.len(), g.cases.len());
+    assert_eq!(panels.gardens.len(), g.garden_walls.len());
+    for (c, expected) in g.cases.into_iter().zip(panels.parapets) {
         let raw = |x: f64, y: f64, side: Option<u8>| {
             c.height
                 .get(side.unwrap_or(0) as usize)
@@ -194,9 +204,9 @@ fn source_edges_collision_parapets_and_wall_faces() {
             c.name
         );
         let parapets = steps::parapets(&edges).unwrap();
-        check(&floats(&parapets), &c.parapets, &c.name);
+        check(&panel_stream(&parapets), &expected, &c.name);
         for v in &parapets.vertices {
-            check(&v.color, &g.wall_color, "parapet material");
+            check(&v.color, &[1.; 3], "parapet material");
         }
         let walls = steps::walls(
             &sides,
@@ -238,15 +248,15 @@ fn source_edges_collision_parapets_and_wall_faces() {
             t.shortened
         );
     }
-    for wall in g.garden_walls {
+    for (wall, expected) in g.garden_walls.into_iter().zip(panels.gardens) {
         let mesh = steps::garden_walls(&wall.walls, |x, y| {
             (if x < 0. { 3. } else { 8. }) + 0.02 * x + 0.01 * y + 0.003 * x * x
         })
         .unwrap();
-        check(&floats(&mesh), &wall.vertices, "garden wall strips");
+        check(&panel_stream(&mesh), &expected, "garden wall strips");
         assert!(!mesh.double_sided.is_empty());
         for v in &mesh.vertices {
-            check(&v.color, &g.wall_color, "garden wall material");
+            check(&v.color, &[1.; 3], "garden wall material");
         }
     }
 }

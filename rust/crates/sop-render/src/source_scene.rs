@@ -2249,6 +2249,7 @@ impl Renderer {
                     if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
                     pass.set_bind_group(2,ground_bind.context("land wall ground mirror")?,&[]);
                     kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Face);
+                    kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Panel);
                     if !self.ground_picture_street {kit.draw_overhead_depth(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1, &source.empty, &[]);
@@ -2294,7 +2295,7 @@ impl Renderer {
                     for chunk in page.primary_chunks(split.then_some(phase)) {
                         use sop_world::render_roles::Role;
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
-                        if land_use.is_some()&&page.land_source&&matches!(chunk.role,Role::GroundBase|Role::StepWall|Role::GroundCourtPaint){continue;}
+                        if land_use.is_some()&&page.land_source&&matches!(chunk.role,Role::GroundBase|Role::StepWall|Role::StonePanel|Role::GroundCourtPaint){continue;}
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility
