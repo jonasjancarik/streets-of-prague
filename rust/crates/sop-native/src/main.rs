@@ -3912,6 +3912,11 @@ impl App {
             || self.streaming.as_ref().and_then(|s| s.country_place(place_point)));
     }
     fn finish_spatial_frame(&mut self, real_dt: f64) -> Result<()> {
+        // Source guns.ts runs after the complete simulation loop, including
+        // Metro frames with zero street steps. A held credit never gets here.
+        if let Some(police)=&mut self.police.owner{
+            police.tracers.update(if self.game.paused {0.}else{real_dt})?;
+        }
         if self.started.is_some() && self.streaming.is_some() && real_dt > 0.
             && self.ambience.finish_frame(real_dt)? && self.options.player_helicopters
         {
@@ -4423,7 +4428,6 @@ impl App {
     fn finish_world_city_tail(&mut self,dt:f64)->Result<bool>{
         let _cpu_phase = native_cpu_phase("city_tail");
         if self.progress.health.dead()&&self.boats.active(){self.boats.reset_scene(self.scene_epoch); }
-        if !self.game.paused&&let Some(police)=&mut self.police.owner{police.tracers.update(dt)?;}
 
         if !self.police.inspector_updated&&!self.game.paused{self.inspector_step(dt,false)?;}
         #[cfg(feature="rapier-physics")]

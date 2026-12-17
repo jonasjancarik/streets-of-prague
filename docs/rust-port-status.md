@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R933 Advance shot pictures on the unscaled completed frame (17 Dec 2026)
+
+Source guns.ts publishes the last streak before retiring it. Retain the final picture in the same 24 slots and compact before the next fire or update. The native host now advances effects once per completed frame, including Metro and after a retained ride, independently of accelerated world substeps. Both bounded lifecycle CPU tests passed, including expiry and slot reuse. Strict native and wasm passed and native/core tests typechecked. Recheck visible flashes, fast travel and pauses.
+
 ## R932 Honor Source developer health decisions before fatal recovery (17 Dec 2026)
 
 Hidden --developer-controls enables F6 to restore health without clearing flash or quiet timers, F7 to toggle Source testkit.unhurt and F8 to toggle the existing overhead heading mode. The switch is session-only. Fatal aircraft, driver and police-shot admissions use the same health gate as live injury callbacks, preserving actual impacts, fall, knock, damage and contact authority. Changes are blocked during retained city work and death recovery. Ordinary profiles remain unchanged. Strict native and wasm passed and the native/world test targets typechecked. Verify physical outcomes, opt-in counts and recovery transitions in stabilization.

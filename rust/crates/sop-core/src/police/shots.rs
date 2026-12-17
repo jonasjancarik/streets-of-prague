@@ -86,8 +86,11 @@ pub fn car_shot(
 pub const TRACERS: usize = 24;
 #[derive(Clone, Copy, Debug)]
 struct Trace { shot: Shot, length: f64, age: f64 }
+impl Trace {
+    fn active(self)->bool{ self.age<0.06 || self.age*160.-2.4<self.length }
+}
 #[derive(Default)]
-pub struct Tracers { traces: [Option<Trace>;TRACERS], len: usize }
+pub struct Tracers { traces: [Option<Trace>;TRACERS], visible: usize, active: usize }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct TracePicture {
     pub head:[f64;3],pub heading:f64,pub streak:f64,
@@ -98,22 +101,39 @@ impl Tracers {
         if shot.from.into_iter().chain(shot.to).any(|v|!v.is_finite()) {
             return Err(NetworkError::Invalid("police tracer coordinates"));
         }
-        if self.len==TRACERS { self.traces.copy_within(1..TRACERS,0);self.len-=1; }
+        self.retire();
+        if self.visible==TRACERS { self.traces.copy_within(1..TRACERS,0);self.visible-=1; }
         let length=shot.from.into_iter().zip(shot.to).map(|(a,b)|(b-a).powi(2)).sum::<f64>().sqrt();
-        self.traces[self.len]=Some(Trace{shot,length:if length==0.{1.}else{length},age:0.});
-        self.len+=1;Ok(())
+        self.traces[self.visible]=Some(Trace{shot,length:if length==0.{1.}else{length},age:0.});
+        self.visible+=1;
+        self.active=self.visible;
+        Ok(())
+    }
+    // guns.ts writes instances BEFORE filtering expired shots. Keep that
+    // last short streak through redraws, then reuse its slot on the next
+    // fire/update. No second instance array or change to the 24-shot cap.
+    fn retire(&mut self){
+        if self.visible==self.active{return}
+        let mut next=0;
+        for i in 0..self.visible{
+            let t=self.traces[i].unwrap();
+            if t.active(){self.traces[next]=Some(t);next+=1;}
+        }
+        self.traces[next..self.visible].fill(None);
+        self.visible=next;
     }
     pub fn update(&mut self,dt:f64)->Result<(),NetworkError>{
-        if !dt.is_finite()||dt<0.||dt>0.05{return Err(NetworkError::Invalid("police tracer step"));}
-        let mut next=0;
-        for i in 0..self.len{
-            let mut t=self.traces[i].unwrap();t.age+=dt;
-            if t.age<0.06||t.age*160.-2.4<t.length{self.traces[next]=Some(t);next+=1;}
+        if !(0. ..=0.25).contains(&dt){return Err(NetworkError::Invalid("police tracer frame"));}
+        self.retire();
+        self.active=0;
+        for t in self.traces[..self.visible].iter_mut().flatten(){
+            t.age+=dt;
+            self.active+=usize::from(t.active());
         }
-        self.traces[next..self.len].fill(None);self.len=next;Ok(())
+        Ok(())
     }
     pub fn pictures(&self)->impl Iterator<Item=TracePicture>+'_ {
-        self.traces[..self.len].iter().map(|t|{
+        self.traces[..self.visible].iter().map(|t|{
             let t=t.unwrap();let head=t.length.min(t.age*160.);let tail=(head-2.4).max(0.);
             let share=head/t.length;
             TracePicture{head:std::array::from_fn(|i|t.shot.from[i]+(t.shot.to[i]-t.shot.from[i])*share),
@@ -121,8 +141,8 @@ impl Tracers {
                 muzzle:t.shot.from,flash:if t.age<0.06{1.-t.age/0.06}else{0.}}
         })
     }
-    pub fn len(&self)->usize{self.len}
-    pub fn is_empty(&self)->bool{self.len==0}
+    pub fn len(&self)->usize{self.active}
+    pub fn is_empty(&self)->bool{self.active==0}
 }
 pub fn shot(frame: ShotFrame, random: &mut impl FnMut() -> f64) -> Result<Shot, NetworkError> {
     if !(3..=5).contains(&frame.stars)
@@ -260,6 +280,22 @@ mod tests {
             GunDifficulty::from_source(Some("foreign")),
             GunDifficulty::Normal
         );
+    }
+    #[test]
+    fn last_streak_is_drawn_before_expiry_and_never_occupies_a_new_shot_slot(){
+        let mut traces=Tracers::default();
+        let short=Shot{from:[0.;3],to:[1.,0.,0.],hit:false};
+        traces.fire(short).unwrap();
+        traces.update(0.04).unwrap();
+        assert_eq!(traces.len(),1);
+        traces.update(0.04).unwrap();
+        assert!(traces.is_empty());
+        assert_eq!(traces.pictures().next().unwrap().streak,1.);
+        traces.fire(short).unwrap();
+        assert_eq!(traces.pictures().count(),1);
+        traces.update(0.08).unwrap();
+        traces.update(0.).unwrap();
+        assert_eq!(traces.pictures().count(),0);
     }
     #[test]
     fn source_visible_tracer_lifecycle_is_bounded_and_pause_does_not_advance_it(){
