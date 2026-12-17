@@ -289,6 +289,7 @@ impl crate::Renderer {
                     cache: None,
                 })
         }, street_variants::pop);
+        let paint = ground.with_paint_setts(&self.device,self.texture_filtering,Some(&sv));
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -302,6 +303,9 @@ impl crate::Renderer {
             validation.is_none() && oom.is_none(),
             "setts prepare {validation:?} {oom:?}"
         );
+        let ground = self.native_asphalt.as_mut().context("setts paint owner")?;
+        ground.bind = paint;
+        ground.paint_setts = Some(sv);
         self.native_setts = Some(Ready {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),

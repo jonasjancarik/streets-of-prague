@@ -10,7 +10,7 @@ fn tram_linear(c:vec3<f32>)->vec3<f32>{return select(c/12.92,pow((c+vec3(.055))/
 fn tram_output(position:vec3<f32>,coordinate:f32,instance:u32)->Output{var o:Output;o.world=position;o.normal=vec3(0.,1.,0.);o.color=vec3(1.);o.clip=camera.view_projection*vec4(position,1.);o.view_depth=o.clip.w;o.lay=coordinate;o.source_ground=instance;return o;}
 fn tram_normal(p:vec3<f32>,front:bool)->vec3<f32>{let n=cross(dpdx(p),dpdy(p));let up=normalize(select(n,-n,n.y<0.));return select(-up,up,front);}
 @vertex fn vs_static_tram(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@builtin(instance_index) instance:u32)->Output{return tram_output(position,coordinate,instance);}
-@vertex fn vs_deck_paint(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@location(2) hold:vec3<f32>,@builtin(instance_index) instance:u32)->Output{let depth=(camera.view_projection*vec4(position,1.)).w;let grow=max(1.,tram_frame.held.y*tram_frame.held.x*depth/hold.z)-1.;let world=position+vec3(hold.x,0.,hold.y)*grow;var o=tram_output(world,coordinate,instance);o.paint_hold=hold;return o;}
+@vertex fn vs_deck_paint(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@location(2) hold:vec3<f32>,@builtin(instance_index) instance:u32)->Output{let depth=(camera.view_projection*vec4(position,1.)).w;let grow=max(1.,tram_frame.held.y*tram_frame.held.x*depth/hold.z)-1.;let world=position+vec3(hold.x,0.,hold.y)*grow;var o=tram_output(world,coordinate,instance);o.paint_hold=vec4(hold,0.);return o;}
 fn tram_band(u:f32,a:f32,b:f32,w:f32)->f32{return smoothstep(a-w,a+w,u)-smoothstep(b-w,b+w,u);}
 fn tram_profile(base:vec3<f32>,u:f32,p:vec2<f32>)->vec3<f32>{
  let footprint=fwidth(u);

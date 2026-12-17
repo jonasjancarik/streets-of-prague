@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1082 Carry surveyed sett joints through native surface paint (17 Dec 2026)
+
+Matched e0af0444 surface markings to indexed road and area setts within 1.5 m vertically, preferring containment then corners under 0.7 m away. The render-only up axis encodes the angle after physics capture. The native paint entry restores unit normals and shades from the retained sett scan or distant block joints. Filter transactions preserve the scan. Separate deck markings still lack cross-layer angle lookup. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1081 Apply grooved rail finishes and neighbourhood road paint wear (17 Dec 2026)
 
 Source railProfile now shades the keeper, groove, polished running head and bitumen with the shared street relief setting in direct and projected tram draws. Surface and deck markings share section age, grit, aggregate, tyre streaks and edge loss from the original held strip dimensions. Paint over setts still needs the surveyed laying and scan. Strict Windows and Wasm checks and native and render test compilation passed. No runtime qualification.

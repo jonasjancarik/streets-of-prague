@@ -6,12 +6,19 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
  let sy=length(vec3(camera.view_projection[0].y,camera.view_projection[1].y,camera.view_projection[2].y));
  let pixel=abs(clip.w)*2./max(sy*asphalt_frame.eye.w,1e-6);
  let p=position+vec3(offset.x,0.,offset.y)*(max(1.,1.6*pixel/width)-1.);
- o.paint_hold=vec3(offset,select(width,0.,width==1.));o.world=p;o.normal=normal;o.color=colour;o.clip=camera.view_projection*vec4(p,1.);o.view_depth=o.clip.w;return o;
+ o.paint_hold=vec4(offset,select(width,0.,width==1.),0.);o.world=p;o.normal=normal;o.color=colour;o.clip=camera.view_projection*vec4(p,1.);o.view_depth=o.clip.w;return o;
 }
 // Direct indexed draws retain their order and original 44-byte vertices.
 @vertex fn vs_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>,@builtin(instance_index) kind:u32)->Output{
- let width=array<f32,8>(.12,.5,.13,.15,1.,.32,.30,.078)[kind];
- return paint_vertex(p,n,c,select(offset,vec2(0.),kind==4u),width);
+ let family=kind%8u;
+ let width=array<f32,8>(.12,.5,.13,.15,1.,.32,.30,.078)[family];
+ var o=paint_vertex(p,n,c,select(offset,vec2(0.),family==4u),width);
+ // Surveyed paint carries 10 + angle along its up axis.
+ if(n.y>2.){
+   o.normal=vec3(0.,1.,0.);
+   if(kind<8u){o.paint_hold.w=n.y;}
+ }
+ return o;
 }
 @vertex fn vs_court(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.12);}
 @vertex fn vs_zebra(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.5);}
@@ -21,6 +28,7 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
 @vertex fn vs_hatch(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.32);}
 @vertex fn vs_taper(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.30);}
 @vertex fn vs_cycle(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.078);}
+@group(1) @binding(5) var paint_stone:texture_2d<f32>;
 // Source pPaint uses the original metre offsets, even on strips widened for distance.
 // Defer edge discard until after all derivative-dependent lighting and texture reads.
 fn paint_colour(i:Output)->vec4<f32>{
@@ -35,6 +43,22 @@ fn paint_colour(i:Output)->vec4<f32>{
  let specks=smoothstep(.86,.95,road_noise(p*61.+vec2(7.)))*near;
  c=mix(c,vec3(.3,.3,.29),clamp(wear*.72+chips*.7,0.,.85));c*=1.-specks*.35;
  c=mix(i.color,c,age);
+ let laid=step(9.,i.paint_hold.w);
+ let turn=i.paint_hold.w-10.;
+ let axes=vec2(cos(turn),-sin(turn));
+ let stones_uv=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
+ let joints=vec3(.11,.105,.1);
+ if(asphalt_frame.control.y>.5){
+   let stones=textureSample(paint_stone,asphalt_sampler,stones_uv/2.5).r;
+   c*=1.+(stones-.5)*.9*laid;
+   c=mix(c,joints,(1.-smoothstep(.33,.43,stones))*.9*laid);
+ }else{
+   let row=floor(stones_uv.y/.14);
+   let f=fract(stones_uv/vec2(.17,.14)+vec2(fract(row*.5),0.));
+   let e=min(f,vec2(1.)-f)*vec2(.17,.14);
+   let d=1.-smoothstep(.034,.119,pixel);
+   c=mix(c,joints,(1.-smoothstep(.004,.02,min(e.x,e.y)))*.9*d*laid);
+ }
  if(asphalt_frame.control.y*asphalt_frame.control.w>.5){
    let mid=1.-smoothstep(.04,.14,pixel);
    let stone=textureSample(asphalt_scan,asphalt_sampler,p*1.4/4.).r;

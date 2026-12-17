@@ -430,7 +430,7 @@ impl crate::Renderer {
     }
     pub async fn prepare_static_tram(&mut self, samples: u32) -> Result<()> {
         crate::source_shaders::require_world_extension(&self.device)?;
-        ensure!(self.device.limits().max_inter_stage_shader_variables>=10,"Source tram World/wear/lay + flat ground discriminator");
+        ensure!(self.device.limits().max_inter_stage_shader_variables>=11,"Source tram World/wear/lay, paint and projection");
         ensure!(self.static_tram.is_none(), "tram bank already prepared");
         let shared = self
             .shared_atmosphere

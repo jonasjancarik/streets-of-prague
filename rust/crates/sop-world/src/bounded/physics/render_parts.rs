@@ -3,6 +3,8 @@
 //! This output MUST accompany the scratch World until the final ChunkArc commit.
 use super::*;
 mod border;
+#[cfg(not(target_arch="wasm32"))]
+mod paint_laying;
 mod junction;
 /// Snapshot of the real cold Source caller, after clipping/kerb scratch drops.
 /// Metadata/container estimates stay conservative; shared model data is billed once.
@@ -231,6 +233,11 @@ impl RenderParts {
                 self.chunks.len(),
                 self.reference.vertices.len() / 3
             );
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        if profile == crate::ground_work::Profile::NativeFullCityCache49 {
+            let scratch = budget.checked_sub(self.retained_bytes()).context("paint laying worker credit")?;
+            paint_laying::apply(&mut self.chunks, scratch, cancel)?;
         }
         Ok(self.chunks)
     }

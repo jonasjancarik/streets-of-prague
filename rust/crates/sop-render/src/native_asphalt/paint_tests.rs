@@ -11,7 +11,7 @@ fn dx12_paint_widths_match_specialized_draws() {
     let errors = d.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut code = String::from(
         r#"
- struct Output { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) color:vec3<f32>, @location(3) view_depth:f32, @location(10) paint_hold:vec3<f32> }
+ struct Output { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) color:vec3<f32>, @location(3) view_depth:f32, @location(10) paint_hold:vec4<f32> }
  struct Camera {view_projection:mat4x4<f32>}
  struct Frame {eye:vec4<f32>}
  const camera=Camera(mat4x4<f32>(vec4(1.,0.,0.,0.),vec4(0.,1.,0.,0.),vec4(0.,0.,1.,0.),vec4(0.,0.,0.,1.)));

@@ -68,7 +68,7 @@ pub fn shader() -> Result<String> {
     // Locations 6-9 belong to laying, ground and projected rail data.
     let output = s.find("struct Output").context("paint World output")?;
     let end = output + s[output..].find("};").context("paint World output end")?;
-    s.insert_str(end, "@location(10) paint_hold:vec3<f32>,");
+    s.insert_str(end, "@location(10) paint_hold:vec4<f32>,");
     let at = s.find("@fragment").context("asphalt World vertex seam")?;
     // The ground mirror hook (plain: the sky only) precedes the ground code;
     // materials whose group 2 is the ground mirror swap it (source_mirror).
@@ -123,6 +123,7 @@ pub(crate) struct Ready {
     pub(crate) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     _textures: [wgpu::Texture; 2],
+    pub(super) paint_setts: Option<wgpu::TextureView>,
 }
 impl Ready {
     pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
@@ -154,7 +155,7 @@ impl Ready {
         let (slot, instance) = material_slot(family);
         pass.set_pipeline(&self.pipeline[slot + usize::from(double)]);
         pass.set_bind_group(1, &self.bind, &[]);
-        instance
+        if COMBINED && slot==6 && self.paint_setts.is_none() { instance+8 } else { instance }
     }
 }
 impl crate::Renderer {
@@ -183,7 +184,7 @@ impl crate::Renderer {
         ensure!(
             limits.max_texture_dimension_2d >= assets::WIDTH
                 && limits.max_bind_groups >= 4
-                && limits.max_sampled_textures_per_shader_stage >= 7
+                && limits.max_sampled_textures_per_shader_stage >= 8
                 && limits.max_samplers_per_shader_stage >= 4,
             "asphalt resource limits"
         );
@@ -258,6 +259,16 @@ impl crate::Renderer {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ];
         let layout = self
             .device
@@ -316,6 +327,12 @@ impl crate::Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(&noise),
+                },
+                // Unused until the sett scan is published. The paint vertex
+                // entry disables sampling for asphalt-only renderers.
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&sv),
                 },
             ],
         });
@@ -432,6 +449,7 @@ impl crate::Renderer {
             bind,layout,
             uniform,
             _textures: [scan, grit],
+            paint_setts: None,
         });
         self.source_generation = generation;
         Ok(())
