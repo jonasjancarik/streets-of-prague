@@ -5859,11 +5859,15 @@ impl App {
         if !fires_resume&&!population_resume&&self.options.rapier_r2 {
             let stamp=self.physics.r2_contacts_stamp()?;
             if self.r2_person_stamp!=Some(stamp){
-                let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),Some(traffic),bodies.game_mut(),&mut random)?;
+                let impact=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),Some(traffic),bodies.game_mut(),&mut random)?;
                 self.r2_person_stamp=Some(stamp);
-                if hurt>0.{
+                if let Some(hit)=impact{
+                    let hurt=hit.damage();
                     hurt_player(&mut self.ticket_notice,hurt,&mut bodies,self.city_crowd.as_mut(),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
                     self.camera_shake=self.camera_shake.max(0.6);
+                    native_audio::person_crash(hit.crash(),self.scene_epoch,hatch_key,
+                        native_player_air_main::listener(&self.player_air,bodies.game(),self.camera,foreground_key),
+                        self.sound.as_mut(),&mut self.person_crashes,&mut self.last_person_crash);
                 }
             }
         }
@@ -5894,39 +5898,10 @@ impl App {
                         hurt_player(&mut self.ticket_notice,points,&mut bodies,Some(crowd),traffic,motion,&mut self.physics,self.police.inspector.as_mut(),self.missions.as_mut(),self.parking.live.as_deref_mut(),self.fire.fires.as_deref_mut(),self.fire.sources.as_deref_mut(),&mut random)?;
                     }
                     native_person_contacts::Event::Shake { amount } => self.camera_shake = amount,
-                    native_person_contacts::Event::PersonCrash {
-                        car,
-                        point,
-                        speed,
-                        mass,
-                    } => {
-                        self.person_crashes = self.person_crashes.saturating_add(1);
-                        if let Some(sound) = &mut self.sound {
-                            let listener =
-                                native_player_air_main::listener(&self.player_air,bodies.game(), self.camera, foreground_key);
-                            let a = match car {
-                                native_motion::Key::Foreground => hatch_key,
-                                native_motion::Key::City(id) => id.encoded(),
-                            };
-                            self.last_person_crash = Some(sound.crash(
-                                audio::CrashInput {
-                                    a,
-                                    b: Some((u64::from(self.scene_epoch) << 32) | 1),
-                                    speed,
-                                    kind: audio::CrashKind::Person,
-                                    x: point[0],
-                                    y: point[1],
-                                    mass,
-                                },
-                                audio::CrashListener {
-                                    x: listener.x,
-                                    y: listener.y,
-                                    occupied: listener.occupied.map(|c| c.key),
-                                    right: listener.right,
-                                },
-                            ));
-                        }
-                    }
+                    crash @ native_person_contacts::Event::PersonCrash { .. } =>
+                        native_audio::person_crash(crash,self.scene_epoch,hatch_key,
+                            native_player_air_main::listener(&self.player_air,bodies.game(),self.camera,foreground_key),
+                            self.sound.as_mut(),&mut self.person_crashes,&mut self.last_person_crash),
                 }
             }
             crowd.refresh(&world)?;

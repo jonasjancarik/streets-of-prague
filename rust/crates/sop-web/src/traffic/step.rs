@@ -572,7 +572,7 @@ impl City {
                 .scene
                 .r2_contacts_stamp()
                 .map_err(|e| anyhow::anyhow!("actual person effect stamp: {e:?}"))?;
-            let hurt = crate::native_rigid_person_effects::apply(
+            let impact = crate::native_rigid_person_effects::apply(
                 stamp,
                 || physics.scene.r2_contacts(),
                 Some(&mut self.crowd),
@@ -580,7 +580,7 @@ impl City {
                 game,
                 &mut || random.draw(),
             )?;
-            crate::recovery::hurt_city(recovery,game,progress,hurt,&mut self.wanted,&mut||random.draw())?;
+            if let Some(hit)=impact {crate::recovery::hurt_city(recovery,game,progress,hit.damage(),&mut self.wanted,&mut||random.draw())?;}
             {
                 let police=self.wanted.police_mut().context("same Police person contacts owner")?;
                 let environment=crate::police::Environment{world,index:&mvp.world.index,coverage:&self.coverage,ids:&self.ids,scene:None,scope:None,signals:&police.signals,tracks:&assets.police.tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
@@ -589,6 +589,10 @@ impl City {
                 let mut contact_owner=crate::native_police::ContactOwner{inspector:police.inspector.as_deref_mut(),bodies:&mut bodies,environment:&environment,traffic:&self.runtime.traffic,navigation:&self.roads,coverage:&self.coverage,dim:scope.dim};
                 crate::native_police::rigid_effects::apply(stamp,||physics.scene.r2_contacts(),&mut contact_owner,&mut self.people,&self.crowd,&owner.motion,world,&mut||random.draw())?;
                 self.people.step_owner(&mut self.crowd,&mut contact_owner,&self.runtime.traffic,&owner.motion,world,1./60.,pending.updated,&mut||random.draw())?;
+            }
+            if let Some(hit)=impact {
+                self.people.event(sop_app::road_people::Event::Shake{amount:0.6})?;
+                self.people.event(hit.crash())?;
             }
             // These are the shared semantic contacts delivered by this exact
             // once-only Source contact phase, before it is sealed complete.

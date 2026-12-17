@@ -813,7 +813,7 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
     }
     if app.r2_person_stamp != Some(stamp) {
         let mut random = || app.random.draw();
-        let hurt = person_contacts(
+        let impact = person_contacts(
             &app.physics,
             app.city_crowd.as_mut(),
             app.city_traffic.as_ref(),
@@ -821,8 +821,11 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
             &mut random,
         )?;
         app.r2_person_stamp = Some(stamp);
-        if hurt > 0. {
-            app.hurt_on_foot(hurt)?;
+        if let Some(hit)=impact {
+            app.hurt_on_foot(hit.damage())?;
+            crate::native_audio::person_crash(hit.crash(),app.scene_epoch,app.hatch_key(),
+                crate::native_player_air_main::listener(&app.player_air,&app.game,app.camera,app.car_key()),
+                app.sound.as_mut(),&mut app.person_crashes,&mut app.last_person_crash);
             app.camera_shake=app.camera_shake.max(0.6);
         }
     }
@@ -875,8 +878,8 @@ pub fn person_contacts(
     traffic: Option<&crate::native_traffic::NativeTraffic>,
     game: &mut Game,
     random: &mut dyn FnMut() -> f64,
-) -> Result<f64> {
-    if physics.r2_contacts().next().is_none() { return Ok(0.); }
+) -> Result<Option<crate::native_rigid_person_effects::WalkerImpact>> {
+    if physics.r2_contacts().next().is_none() { return Ok(None); }
     crate::native_rigid_person_effects::apply(physics.r2_contacts_stamp()?,||physics.r2_contacts(),crowd,traffic,game,random)
 }
 #[allow(clippy::too_many_arguments)]

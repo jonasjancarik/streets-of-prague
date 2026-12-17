@@ -368,7 +368,7 @@ impl NativePersonContacts {
         self.records.mutation(m)?;
         Ok(())
     }
-    fn event(&mut self, e: Event) -> Result<(), NetworkError> {
+    pub(crate) fn event(&mut self, e: Event) -> Result<(), NetworkError> {
         self.record()?;
         self.records.event(e)?;
         Ok(())

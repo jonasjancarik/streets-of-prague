@@ -1278,3 +1278,27 @@ pub(crate) enum ImpactSource {
     Prop,
     Spill(u32,u8,bool),
 }
+
+/// One Source crash per knock, whether the contact came from a Rapier
+/// receipt or the ordinary crowd pass. Keep the existing per-pair keys.
+pub(super) fn person_crash(
+    event: crate::native_person_contacts::Event,
+    epoch:u32,
+    hatch_key:u64,
+    listener:audio::PassingListener,
+    sound:Option<&mut audio::Sound>,
+    count:&mut u64,
+    last:&mut Option<audio::CrashSubmission>,
+) {
+    let crate::native_person_contacts::Event::PersonCrash{car,point,speed,mass}=event else{return;};
+    *count=count.saturating_add(1);
+    let Some(sound)=sound else{return;};
+    let a=match car {
+        crate::native_motion::Key::Foreground=>hatch_key,
+        crate::native_motion::Key::City(id)=>id.encoded(),
+    };
+    *last=Some(sound.crash(
+        audio::CrashInput{a,b:Some((u64::from(epoch)<<32)|1),speed,kind:audio::CrashKind::Person,x:point[0],y:point[1],mass},
+        audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right},
+    ));
+}

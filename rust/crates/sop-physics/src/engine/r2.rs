@@ -1152,9 +1152,9 @@ impl Scene {
             if !self.backend.finite() {
                 return Err(Error::BackendAt("nonfinite solved world"));
             }
-            for i in 0..n{let (source,body,motion,_,_)=dynamic[i].unwrap();
+            for i in 0..n{let (source,body,motion,car_mass,_)=dynamic[i].unwrap();
                 // Presolve motion, not post-solve velocity, owns impact evidence.
-                let (v,w)=motion.components();let pairs=r.proxies.after_from(&self.backend,source,body.collider,v,w).map_err(|e|e.at("actor contact readback"))?;
+                let (v,w)=motion.components();let pairs=r.proxies.after_from(&self.backend,source,body.collider,v,w,car_mass).map_err(|e|e.at("actor contact readback"))?;
                 for peer in dynamic.iter().take(n).skip(i+1).flatten(){if !pairs.may_contain(peer.1.collider){continue;}r.proxies.dynamic_pair_from(&self.backend,source,peer.0.ok_or(Error::ForeignSource)?,body,peer.1,motion,peer.2,peer.3)?;}
             }
             if r.proxies.contacts().any(|c|!r.contact_budget.contains(c.source,c.key)){return Err(Error::BackendAt("unreserved sparse contact pair"));}

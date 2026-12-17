@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R963 Use presolve vehicle speed for pedestrian consequences (17 Dec 2026)
+
+Source main.ts bump tests car.speed and uses car.vx/vy. Preserve point velocity, relative closing speed and solver impulse separately. Person receipts now include actual planar car velocity and mass, charged by the retained record size (+768 KiB at 32,768 slots). Civilian leaps, service knocks, walker injury and crash strength use vehicle speed with existing one-witness delivery. A stationary vehicle cannot turn a running pedestrian into an impact. Walker knocks now also reach the person crash mixer through native normal and fallback paths and the shared event consumer. Strict Windows and Wasm checks and native/physics test compilation passed. Recheck parked, glancing, multi-car and high-speed contacts, damage, haptics, crime and spatial audio. Previous effects evidence for these paths needs revalidation.
+
 ## R962 Require all production inputs on the full play launcher (17 Dec 2026)
 
 The full-city and country catalogue validator now checks that play itself selects all 18 flags, all eight required preparations and every catalogue entry. Full Praha assembly, verification and candidate input selection require the authenticated combined metadata for 3,102 bus and 620 tram signs. The bus-only reader remains available in previews. Updated input documentation to 165 files and 64,976,750 bytes. Existing launchers, packages and players are untouched. Node syntax checks, current in-memory catalogue validation and four rejection invariants passed. Older bus-only Praha receipts cannot establish combined coverage. Assembly, archive checks, clean-host launches and platform qualification remain deferred.

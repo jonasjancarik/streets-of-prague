@@ -21,10 +21,10 @@ pub(crate) fn apply<'c,H:crate::native_motion::HostBodies,E:crate::native_police
             continue;
         };
         if read()
-            .any(|o| o.key == c.key && o.closing_speed > c.closing_speed)
+            .any(|o| o.key == c.key && o.car_speed() > c.car_speed())
             || read()
                 .take(index)
-                .any(|o| o.key == c.key && o.closing_speed == c.closing_speed)
+                .any(|o| o.key == c.key && o.car_speed() == c.car_speed())
         {
             continue;
         }
@@ -51,8 +51,8 @@ pub(crate) fn apply<'c,H:crate::native_motion::HostBodies,E:crate::native_police
             anyhow::bail!("R2 external-person actual car owner absent");
         };
         let mut capsule = sop_core::person_contact::Capsule::from_car(actual, height)?;
-        capsule.velocity = [c.hatch_velocity[0], -c.hatch_velocity[2]];
-        capsule.speed = c.closing_speed;
+        capsule.velocity = c.car_velocity;
+        capsule.speed = c.car_speed();
         contacts.rigid_external(
             owner,
             crowd,
@@ -62,7 +62,7 @@ pub(crate) fn apply<'c,H:crate::native_motion::HostBodies,E:crate::native_police
                 car,
                 velocity: capsule.velocity,
                 normal: [c.normal[0], -c.normal[2]],
-                speed: c.closing_speed,
+                speed: c.car_speed(),
                 capsule,
             },
             random,

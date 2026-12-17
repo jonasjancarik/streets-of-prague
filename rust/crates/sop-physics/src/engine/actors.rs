@@ -428,8 +428,17 @@ pub struct Contact {
     pub impulse: [f64; 3],
     pub closing_speed: f64,
     pub mass: f64,
+    /// Source bump() uses car.vx/vy, not wheel spin, point velocity or
+    /// the other person's motion. Preserve both solver witnesses below.
+    pub car_velocity: [f64; 2],
+    pub car_mass: f64,
     pub hatch_velocity: [f64; 3],
     pub other_velocity:[f64;3],
+}
+impl Contact {
+    pub fn car_speed(&self) -> f64 {
+        self.car_velocity[0].hypot(self.car_velocity[1])
+    }
 }
 pub(super) struct Proxies {
     // Slots retain their exact order and holes. The unoccupied suffix is
@@ -646,12 +655,14 @@ impl Proxies {
         before_velocity: Vector,
         before_omega: Vector,
     ) -> Result<(), Error> {
-        self.after_from(b,None,collider,before_velocity,before_omega).map(|_|())
+        let body=b.world.colliders[collider].parent().ok_or(Error::Invalid)?;
+        self.after_from(b,None,collider,before_velocity,before_omega,b.world.bodies[body].mass()).map(|_|())
     }
     pub fn after_from(
         &mut self,b:&Backend,source:Option<CityActorId>,collider:ColliderHandle,
-        before_velocity:Vector,before_omega:Vector,
+        before_velocity:Vector,before_omega:Vector,car_mass:f64,
     )->Result<super::backend::Candidates,Error>{
+        if !car_mass.is_finite() || car_mass <= 0. {return Err(Error::Invalid);}
         let candidates=b.contact_candidates(collider);
         for slot in self.slots[..self.used_end].iter().flatten() {
             if !candidates.may_contain(slot.body.collider){continue;}
@@ -731,6 +742,7 @@ impl Proxies {
                     impulse: impulse.to_array(),
                     closing_speed: closing,
                     mass: slot.source.mass,
+                    car_velocity: [before_velocity.x,-before_velocity.z],car_mass,
                     hatch_velocity: hatch_velocity.to_array(),
                     other_velocity:(peer_velocity/total).to_array(),
                 });
@@ -754,6 +766,7 @@ impl Proxies {
             if self.len==CONTACT_CAPACITY{return Err(Error::Limit);}
             self.contacts[self.len]=Some(Contact{source,already_solved:true,key:Key::Car(Some(other)),
                 point:c.point.to_array(),normal:c.normal.to_array(),impulse:c.impulse.to_array(),
+                car_velocity:[am.components().0.x,-am.components().0.z],car_mass:b.world.bodies[a.body].mass(),
                 closing_speed:c.closing,mass,hatch_velocity:c.incoming.to_array(),other_velocity:c.other_incoming.to_array()});
             self.len+=1;
         }Ok(())
@@ -1052,7 +1065,7 @@ mod tests {
                 input.push(Snapshot{key:Key::Funicular(RailKey::for_prepared_car(1,id,part).unwrap()),primitive:Primitive::Box{half,offset},matrix:matrix.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.}).unwrap();
             }
         }
-        assert_eq!(input.len(),4);assert_eq!(std::mem::size_of::<Key>(),20);assert_eq!(std::mem::size_of::<Option<Contact>>(),176);
+        assert_eq!(input.len(),4);assert_eq!(std::mem::size_of::<Key>(),20);assert_eq!(std::mem::size_of::<Option<Contact>>(),200);
         let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
         let first=input.iter().next().unwrap();let m=glam::DMat4::from_cols_array_2d(&first.matrix);let(_,q,_)=m.to_scale_rotation_translation();
         let position=m.transform_point3(glam::dvec3(0.,1.4,3.));let velocity=q*glam::dvec3(0.,0.,-6.);
