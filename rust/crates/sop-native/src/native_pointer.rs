@@ -39,6 +39,7 @@ impl Target {
             Corner::Sound => KeyCode::KeyM,
             Corner::Fullscreen => KeyCode::NumpadEnter,
             Corner::Feedback => KeyCode::F1,
+            Corner::Credits => KeyCode::KeyC,
         };
         Self {panel:Panel::None, item:None, key, witness:u64::from(epoch)}
     }
@@ -346,7 +347,7 @@ impl State {
         if self.panel!=Panel::None {return;}
         if self.corners() != corners && self.corners().is_some() {
             let corner = |t:Target| t.panel==Panel::None && t.item.is_none()
-                && matches!(t.key,KeyCode::KeyP|KeyCode::KeyM|KeyCode::NumpadEnter|KeyCode::F1);
+                && matches!(t.key,KeyCode::KeyP|KeyCode::KeyM|KeyCode::NumpadEnter|KeyCode::F1|KeyCode::KeyC);
             if self.pressed.is_some_and(corner) { self.pressed=None; }
             if matches!(self.capture,Capture::Touch(_,t) if corner(t)) { self.capture=Capture::None; }
         }
@@ -580,7 +581,7 @@ impl App {
         let g=&self.gpu.as_ref()?.config;
         if (g.width,g.height)!=(size.width,size.height) {return None;}
         Some(Corners {size:[size.width,size.height],scale:w.scale_factor(),touch:self.street_touch.enabled(),
-            cs:self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,fit:Default::default(),
+            cs:self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,attribution:Default::default(),fit:Default::default(),
             fullscreen:w.fullscreen().is_some(),sound:self.audio_clock.on()})
     }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
@@ -1047,10 +1048,10 @@ impl App {
                             Corner::Settings=>self.pause_action(PauseMenuAction::Toggle,event_loop)?,
                             Corner::Sound=>self.toggle_street_sound(),
                             Corner::Fullscreen=>self.toggle_fullscreen(),
-                            Corner::Feedback=>{
+                            Corner::Feedback | Corner::Credits=>{
                                 use sop_app::mvp::ControlsHelpAction;
                                 self.controls_help_action(ControlsHelpAction::Toggle)?;
-                                self.controls_help_action(ControlsHelpAction::Services)?;
+                                self.controls_help_action(if button == Corner::Credits { ControlsHelpAction::Credits } else { ControlsHelpAction::Services })?;
                             }
                         }
                     } else if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
@@ -1374,10 +1375,10 @@ mod tests {
     use super::*;
     #[test]
     fn corner_commits_only_the_same_icon_owner_and_layout() {
-        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,fit:Default::default()};
+        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,attribution:Default::default(),fit:Default::default()};
         let mut p=State::default();
         p.publish_corners(Some(c));
-        for action in [Corner::Settings,Corner::Fullscreen,Corner::Feedback,Corner::Sound] {
+        for action in [Corner::Settings,Corner::Fullscreen,Corner::Feedback,Corner::Sound,Corner::Credits] {
             let t=Target::corner(action,42);
             p.pressed=Some(t);
             assert_eq!(p.release(Some(Target::corner(action,43))),None);

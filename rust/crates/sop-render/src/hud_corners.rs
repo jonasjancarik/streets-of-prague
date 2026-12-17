@@ -9,6 +9,7 @@ pub enum Command {
     Sound,
     Fullscreen,
     Feedback,
+    Credits,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -17,10 +18,12 @@ pub enum Fit {
     Label,
     Icons,
     Compact,
+    CreditsOnly,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Corners {
+    pub attribution: Attribution,
     pub cs: bool,
     pub fit: Fit,
     pub size: [u32; 2],
@@ -30,10 +33,129 @@ pub struct Corners {
     pub sound: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Attribution {
+    #[default]
+    Hidden,
+    Full,
+    Short,
+    Touch,
+}
+
 impl Corners {
+    fn credit_text(self) -> &'static str {
+        match (self.attribution, self.cs) {
+            (Attribution::Hidden, _) => "",
+            (Attribution::Full, false) => {
+                "Map data © OpenStreetMap contributors, IPR Praha, PID and TSK Praha · Credits and privacy"
+            }
+            (Attribution::Full, true) => {
+                "Data map © přispěvatelé OpenStreetMap, IPR Praha, PID a TSK Praha · Poděkování a soukromí"
+            }
+            (_, false) => "© Credits",
+            (_, true) => "© Poděkování",
+        }
+    }
+
+    fn credit_rect(self) -> Option<Rect> {
+        let [w, h] = self.size.map(|x| f64::from(x) / self.scale);
+        let cells = self.credit_text().chars().count() as f64;
+        match self.attribution {
+            Attribution::Hidden => None,
+            Attribution::Touch => {
+                let r = self
+                    .boxes()
+                    .map(|(_, rect)| rect.0 - 6.)
+                    .fold(w - 12., f64::min);
+                Some(Rect(r - 10. * cells - 18., 12., r, 54.))
+            }
+            _ => Some(Rect(12., h - 26., 24. + 8. * cells, h - 8.)),
+        }
+    }
+
+    fn with_attribution(
+        self,
+        hud: &State,
+        touch: Option<(Layout, Buttons)>,
+        room: usize,
+    ) -> Option<Self> {
+        if !hud.valid
+            || hud.extent != (self.size[0], self.size[1])
+            || !(0.5..=8.).contains(&self.scale)
+        {
+            return None;
+        }
+        let [w, h] = self.size.map(|x| f64::from(x) / self.scale);
+        let choices = if self.touch {
+            [Attribution::Touch, Attribution::Short]
+        } else {
+            [Attribution::Full, Attribution::Short]
+        };
+        for attribution in choices {
+            let c = Self {
+                attribution,
+                ..self
+            };
+            let Some(Rect(l, t, r, b)) = c.credit_rect() else {
+                continue;
+            };
+            if l < 8.
+                || t < 8.
+                || r > w - 8.
+                || b > h - 4.
+                || c.vertex_bound() > room
+                || (attribution == Attribution::Full && r > w - 330.)
+            {
+                continue;
+            }
+            let overlaps = |other: Rect| {
+                l <= other.2 + 3. && r + 3. >= other.0 && t <= other.3 + 3. && b + 3. >= other.1
+            };
+            if c.boxes().any(|(_, other)| overlaps(other)) {
+                continue;
+            }
+            if hud.lines[..hud.count].iter().enumerate().any(|(i, line)| {
+                let [x, y] = hud
+                    .dock
+                    .map_or([16, 12 + 20 * i as u32], |d| d.origin(hud.extent, i));
+                let x = f64::from(x);
+                let y = f64::from(y);
+                overlaps(Rect(
+                    (x - 4.) / c.scale,
+                    (y - 3.) / c.scale,
+                    (x + 4. + 12. * line.chars().count() as f64) / c.scale,
+                    (y + 19.) / c.scale,
+                ))
+            }) {
+                continue;
+            }
+            if let Some((layout, buttons)) = touch {
+                let ratio = layout.scale / c.scale;
+                let busy =
+                    |Rect(x, y, u, v)| overlaps(Rect(x * ratio, y * ratio, u * ratio, v * ratio));
+                let [x, y] = layout.centre;
+                let a = layout.radius;
+                if layout.size != c.size
+                    || (!layout.passenger && busy(Rect(x - a, y - a, x + a, y + a)))
+                    || layout.buttons(buttons).any(|(_, r)| busy(r))
+                    || (layout.pedals
+                        && [layout.gas, layout.brake, layout.hand]
+                            .into_iter()
+                            .any(busy))
+                    || layout.toggle.is_some_and(busy)
+                {
+                    continue;
+                }
+            }
+            return Some(c);
+        }
+        (self.fit != Fit::CreditsOnly).then_some(self)
+    }
+
     pub fn matches_request(self, request: Self) -> bool {
         Self {
             fit: request.fit,
+            attribution: request.attribution,
             ..self
         } == request
     }
@@ -48,7 +170,17 @@ impl Corners {
         } else {
             0
         };
-        (47 + extra) * 6
+        let credit = if self.attribution == Attribution::Hidden {
+            0
+        } else {
+            3 + self.credit_text().chars().count() * 45
+        };
+        let buttons = if self.fit == Fit::CreditsOnly {
+            0
+        } else {
+            47 + extra
+        };
+        (buttons + credit) * 6
     }
     fn fitted(self, hud: &State, touch: Option<(Layout, Buttons)>, room: usize) -> Option<Self> {
         [Fit::Label, Fit::Icons, Fit::Compact]
@@ -66,6 +198,7 @@ impl Corners {
             Command::Feedback,
         ]
         .into_iter()
+        .take(if self.fit == Fit::CreditsOnly { 0 } else { 4 })
         .enumerate()
         .map(move |(i, k)| {
             let (col, row) = if self.fit == Fit::Compact {
@@ -85,6 +218,7 @@ impl Corners {
     }
     pub fn hit(self, pixel: Point) -> Option<Command> {
         self.boxes()
+            .chain(self.credit_rect().map(|r| (Command::Credits, r)))
             .find(|(_, r)| r.contains(pixel.map(|x| x / self.scale)))
             .map(|(k, _)| k)
     }
@@ -103,14 +237,13 @@ impl Corners {
         if left < 12. || self.size[1] as f64 / self.scale < bottom + 12. {
             return false;
         }
-        if hud.lines[..hud.count]
-            .iter()
-            .enumerate()
-            .any(|(i, line)| {
-                let [x,y]=hud.dock.map_or([16,12+20*i as u32],|d|d.origin(hud.extent,i));
-                f64::from(y-2)<bottom*self.scale && f64::from(x+2)+12.*line.chars().count() as f64>edge
-            })
-        {
+        if hud.lines[..hud.count].iter().enumerate().any(|(i, line)| {
+            let [x, y] = hud
+                .dock
+                .map_or([16, 12 + 20 * i as u32], |d| d.origin(hud.extent, i));
+            f64::from(y - 2) < bottom * self.scale
+                && f64::from(x + 2) + 12. * line.chars().count() as f64 > edge
+        }) {
             return false;
         }
         if let Some((l, b)) = touch
@@ -164,6 +297,7 @@ impl Paint<'_> {
         };
         let mut line = |x, y, u, v| self.stroke(at(x, y), at(u, v), 1.75, ink);
         match key {
+            Command::Credits => self.caption(rect, c.credit_text(), PAPER),
             Command::Settings => {
                 for (y, x) in [(7., 16.), (17., 10.)] {
                     line(3., y, x - 3., y);
@@ -249,7 +383,14 @@ impl crate::Renderer {
         if start < s.vertices.len() {
             return None;
         }
-        let c = c.fitted(s, touch, MAX_VERTICES.checked_sub(start)?)?;
+        let room = MAX_VERTICES.checked_sub(start)?;
+        let c = c
+            .fitted(s, touch, room)
+            .unwrap_or(Corners {
+                fit: Fit::CreditsOnly,
+                ..c
+            })
+            .with_attribution(s, touch, room)?;
         let base = s.vertices.len();
         let mut p = Paint {
             out: &mut s.vertices,
@@ -257,6 +398,9 @@ impl crate::Renderer {
         };
         for (k, r) in c.boxes() {
             p.corner(r, k, c);
+        }
+        if let Some(rect) = c.credit_rect() {
+            p.corner(rect, Command::Credits, c);
         }
         let ink = &s.vertices[base..];
         self.queue.write_buffer(
@@ -278,6 +422,48 @@ impl crate::Renderer {
 mod tests {
     use super::*;
     #[test]
+    fn credit_hit_uses_only_the_published_language_size_and_fit() {
+        let mut hud = State::new();
+        for cs in [false, true] {
+            for (width, touch, expected) in [
+                (1280, false, Attribution::Full),
+                (720, false, Attribution::Short),
+                (960, true, Attribution::Touch),
+            ] {
+                let c = Corners {
+                    cs,
+                    touch,
+                    scale: 1.5,
+                    size: [width * 3 / 2, 960],
+                    fullscreen: false,
+                    sound: true,
+                    fit: Fit::Icons,
+                    attribution: Attribution::Hidden,
+                };
+                hud.update(&["A".into()], c.size[0], c.size[1]).unwrap();
+                let actual = c.with_attribution(&hud, None, MAX_VERTICES).unwrap();
+                assert_eq!(actual.attribution, expected);
+                assert!(actual.matches_request(c));
+                let r = actual.credit_rect().unwrap();
+                let p = [(r.0 + r.2) * 0.75, (r.1 + r.3) * 0.75];
+                assert_eq!(actual.hit(p), Some(Command::Credits));
+                assert_eq!(c.hit(p), None);
+                let mut vertices = Vec::new();
+                Paint {
+                    out: &mut vertices,
+                    scale: c.size.map(|x| 3. / x as f64),
+                }
+                .corner(r, Command::Credits, actual);
+                assert!(
+                    vertices.len() > 18
+                        && vertices.len() <= actual.vertex_bound() - c.vertex_bound()
+                );
+                assert_eq!(c.with_attribution(&hud, None, c.vertex_bound()), Some(c));
+            }
+        }
+    }
+
+    #[test]
     fn feedback_label_fits_before_icons_and_compact_controls() {
         let mut hud = State::new();
         for cs in [false, true] {
@@ -288,6 +474,7 @@ mod tests {
                 (400, false, 18, Fit::Compact),
             ] {
                 let c = Corners {
+                    attribution: Attribution::Hidden,
                     size: [width, 400],
                     scale: 1.,
                     touch,
@@ -326,6 +513,7 @@ mod tests {
                 for sound in [false, true] {
                     for fullscreen in [false, true] {
                         let c = Corners {
+                            attribution: Attribution::Hidden,
                             cs: false,
                             fit: Fit::Icons,
                             size,

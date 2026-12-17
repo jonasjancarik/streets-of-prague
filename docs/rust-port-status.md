@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R970 Publish clickable map credits with street HUD geometry (17 Dec 2026)
+
+Publish the localized map attribution at bottom left and compact touch credits near the corner controls. Use the submitted fitting decision for pointer and touch hits, stale press cancellation and accessibility labels. Fall back to short text or F1 credits when controls leave no room. Strict Windows and Wasm checks and native/render/world test compilation passed with existing test warnings. Check layout and readability at pedestrian, TPV and overhead scales, narrow touch, and restore.
+
 ## R969 Expose native privacy details from credits and services (17 Dec 2026)
 
 Bilingual privacy panel covers online requests, opt-in anonymous statistics, diagnostic attachment contents, hosted newsletter and contact. Keyboard D, L3, touch and pointer routes return to the originating panel with pause ownership preserved. Added TSK Praha attribution. Strict Windows and Wasm checks and native/app test compilation passed. Verify narration, modal routing and language changes. No hosted submissions.

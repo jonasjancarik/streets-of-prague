@@ -229,6 +229,7 @@ impl MapCue {
 fn corner_label(c: sop_render::street_touch::corners::Corners, point: [f64;2], cs:bool) -> Option<&'static str> {
     use sop_render::street_touch::corners::Command;
     let (en,cz)=match c.hit(point)? {
+        Command::Credits=>("Map credits and privacy","Poděkování a soukromí"),
         Command::Feedback=>("Feedback and web services","Připomínky a webové služby"),
         Command::Settings=>("Pause and settings","Pauza a nastavení"),
         Command::Sound if c.sound=>("Sound on (M)","Zvuk zapnutý (M)"),
@@ -457,7 +458,7 @@ mod tests {
     #[test]
     fn street_names_follow_only_the_rendered_icon_and_live_state() {
         use sop_render::street_touch::corners::Corners;
-        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,fit:Default::default()};
+        let c=Corners{size:[960,640],scale:1.,touch:false,fullscreen:false,sound:true,cs:false,attribution:Default::default(),fit:Default::default()};
         assert_eq!(corner_label(c,[720.,30.],false),Some("Feedback and web services"));
         assert_eq!(corner_label(c,[930.,30.],true),Some("Pauza a nastavení"));
         assert_eq!(corner_label(c,[888.,30.],false),Some("Sound on (M)"));
