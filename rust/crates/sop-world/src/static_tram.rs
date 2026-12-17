@@ -378,10 +378,13 @@ pub(crate) fn prepare_with_profile(
     formed::append(&ballasted,world,&mut out,&mut m,false,-917)?;
     drop((ballasted,inset));
     m.external_bytes=0;
-    for polys in [gravel,raised].into_iter().filter(|p|!p.is_empty()){
+    if !gravel.is_empty(){
+        let polys=gravel;
         let g = geometry::polygons(polys, &mut m)?;
         finish::append(&mut out, world, g, Kind::Trambed, None, -927, &mut m)?;
     }
+    let green=t.roads.get("bed_grass").map_or(&[][..],Vec::as_slice);
+    formed::kerbs(gravel,green,world,&mut out,&mut m)?;
     let runs=rail_runs::runs(world,&mut m)?;
     m.external_bytes=runs.bytes();
     m.phase(out.retained_bytes())?;

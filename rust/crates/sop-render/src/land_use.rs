@@ -154,7 +154,7 @@ pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub(crate) fn road_slot(family:sop_world::MaterialFamily)->Option<usize>{
     use sop_world::MaterialFamily::*;
-    match family {Dirt=>Some(0),PathMosaic=>Some(1),TramBallast=>Some(2),_=>None}
+    match family {Dirt=>Some(0),PathMosaic=>Some(1),TramBallast=>Some(2),BedLawn=>Some(3),_=>None}
 }
 const BRIDGE_SHADOW:usize=sop_world::land_use::ROAD_FINISHES.len();
 const ROAD_COUNT:usize=BRIDGE_SHADOW+1;

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1042 Admit surveyed tram beds through the shared road surface pipeline (17 Dec 2026)
+
+Accept the five e0af0444 pavement and carriageway bed keys in R1 and rendering. Higher grass and gravel stay at pavement elevation. Asphalt beneath surveyed setts, seasonal grass and gravel undergoes the same ordered subtraction as contact. Keep old all-gravel maps, fit granite borders and omit rails crossing the kerb or cut by the tile. The new material uses the existing seasonal land shader. Strict Windows, Wasm and affected test compilation passed. Regenerated production maps and surface evidence remain outstanding.
+
 ## R1041 Carry railway grades through switches and tunnel approaches (17 Dec 2026)
 
 Ported the e0af0444 rail profile, two-end joins, switch heights, cross-tile reach, grade envelopes, raised spans, mouth cuts, bed formation, road panels and rail continuations into production ground, level and page preparation. The step between ties is now 0.6 m and running heads use the surveyed gauge. Refreshed geometry fixtures from the pinned Source before draping, including 55,448 station sleeper triangles across the 14 preview tiles. Strict Windows and Wasm checks plus native, renderer and world test compilation passed. The fixture calculations did not run Rust tests. Recheck old station, bridge and tram evidence and observe actual portal clipping, weather, shadow and contact alignment on rebuilt geography.

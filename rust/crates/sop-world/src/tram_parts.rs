@@ -55,7 +55,7 @@ impl Parts {
         }
     }
 }
-fn hit(a: P, b: P, c: P, d: P) -> Option<P> {
+pub(crate) fn hit(a: P, b: P, c: P, d: P) -> Option<P> {
     let (rx, ry, sx, sy) = (b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]);
     let den = rx * sy - ry * sx;
     if den.abs() < 1e-9 {

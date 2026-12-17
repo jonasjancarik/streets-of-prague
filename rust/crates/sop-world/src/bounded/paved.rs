@@ -51,6 +51,8 @@ const ROADS: &[&str] = &[
     "sett",
     "road",
     "trambed",
+    "raised_grass",
+    "raised_gravel",
 ];
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

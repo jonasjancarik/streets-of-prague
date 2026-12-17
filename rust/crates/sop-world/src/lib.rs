@@ -559,6 +559,7 @@ pub enum MaterialFamily {
     Dirt,
     PathMosaic,
     TramBallast,
+    BedLawn,
     /// Flat bridge asphalt only where Source has no separate level slabs.
     LegacyBridge,
     /// Actual Source passage finish0..24;25 is the lit portal surround.
@@ -577,7 +578,7 @@ pub enum MaterialFamily {
     KerbStone,
 }
 const _:()=assert!(std::mem::size_of::<MaterialFamily>()==2);
-impl MaterialFamily{pub fn index(self)->usize{match self{Self::Dirt=>30,Self::PathMosaic=>31,Self::TramBallast=>32,Self::LegacyBridge=>33,Self::KerbStone=>29,Self::GraniteTread=>28,Self::HatchPaint=>50,Self::TaperPaint=>51,Self::CyclePaint=>52,Self::LanePaint=>25,Self::ParkingPaint=>26,Self::ArrowPaint=>27,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(25)=>19,Self::Passage(finish @ 0..=8)=>10+usize::from(finish),Self::Passage(finish)=>25+usize::from(finish)}}}
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::Dirt=>30,Self::PathMosaic=>31,Self::TramBallast=>32,Self::BedLawn=>53,Self::LegacyBridge=>33,Self::KerbStone=>29,Self::GraniteTread=>28,Self::HatchPaint=>50,Self::TaperPaint=>51,Self::CyclePaint=>52,Self::LanePaint=>25,Self::ParkingPaint=>26,Self::ArrowPaint=>27,Self::ZebraPaint=>22,Self::TactileStuds=>23,Self::TactileRibs=>24,Self::CourtPaint=>21,Self::CharlesStone=>20,Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(25)=>19,Self::Passage(finish @ 0..=8)=>10+usize::from(finish),Self::Passage(finish)=>25+usize::from(finish)}}}
 
 #[derive(Debug)]
 pub struct MaterialRange {

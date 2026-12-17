@@ -531,16 +531,21 @@ impl World {
         let tile = &self.tiles[0].metadata;
         // Source ground.layers order. A nonempty unimplemented family is an
         // explicit refusal, never a silently absent physical surface.
-        const ORDER: [&str; 9] = [
+        const ORDER: [&str; 14] = [
             "parking",
             "dirt",
             "path",
             "pavement_asphalt",
             "pavement",
+            "raised_grass",
+            "raised_gravel",
             "sett",
             "road",
             "bridge",
             "trambed",
+            "bed_sett",
+            "bed_grass",
+            "bed_gravel",
         ];
         ensure!(
             tile.roads.iter().all(|(name, p)| p.is_empty()
@@ -572,7 +577,10 @@ impl World {
                 tile.roads.get(name)
             };
             for p in ps.into_iter().flatten() {
-                ordered.push((name, p));
+                // The survey labels what lies on a single bed. The later
+                // pieces subtract from the asphalt before contact capture.
+                let layer=if name=="trambed"&&tile.roads.contains_key("bed_gravel"){"bed_asphalt"}else{name};
+                ordered.push((layer, p));
             }
         }
         ensure!(ordered.len() <= 4096, "R1 ground polygon count");
@@ -687,7 +695,7 @@ impl World {
             polygon(p, &mut |t| {
                 surface_picture.surface(self,t,0.,cut,cancel,&mut render_work,&mut |mut t| {
                     ensure!(!cancelled(), "R1 road capture cancelled");
-                    if !quality&&matches!(*name, "parking" | "sett" | "road" | "trambed") {
+                    if !quality&&matches!(*name, "parking" | "sett" | "road" | "trambed" | "bed_sett" | "bed_grass" | "bed_gravel" | "bed_asphalt") {
                         for p in &mut t {
                             p[2] -= k
                                 .raster
@@ -723,8 +731,8 @@ impl World {
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let prepare_work=mask.work();
             let color = match *name {
-                "road" => [98,98,100].map(crate::linear),
-                "sett" => [138,132,122].map(crate::linear),
+                "road"|"bed_asphalt" => [98,98,100].map(crate::linear),
+                "sett"|"bed_sett" => [138,132,122].map(crate::linear),
                 "pavement" => [0.43,0.42,0.39],
                 "pavement_asphalt" => [146,144,140].map(crate::linear),
                 "parking"=>[106,105,104].map(crate::linear),
@@ -773,12 +781,12 @@ impl World {
                 continue;
             }
             road_picture.capped(road_phase.bytes().checked_sub(witness.bytes()).context("road witness kernel phase")?).finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t,held|{
-                if matches!(*name,"parking"|"sett"|"road"|"trambed"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
+                if matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
                 road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
             })?;
-            if (crate::land_use::road_finish(name).is_some()||matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking"|"bridge")) && out.road.vertices.len() > render_first {
+            if (crate::land_use::road_finish(name).is_some()||matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"bed_sett"|"bed_asphalt"|"parking"|"bridge")) && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
-                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::land_use::road_finish(name).map_or(match *name {"bridge"=>crate::MaterialFamily::LegacyBridge,"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family)});
+                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::land_use::road_finish(name).map_or(match *name {"bridge"=>crate::MaterialFamily::LegacyBridge,"pavement"=>crate::MaterialFamily::Pavement,"sett"|"bed_sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family)});
             }
             work += scans + mask_work;
         }

@@ -315,3 +315,59 @@ pub(super) fn lifted(
     }
     Ok(())
 }
+
+pub(super) fn kerbs(
+    gravel: &[Polygon],
+    green: &[Polygon],
+    w: &World,
+    out: &mut Prepared,
+    m: &mut Meter<'_>,
+) -> Result<()> {
+    let bounds = w.tiles[0].metadata.r#box;
+    let border = |a: P, b: P| {
+        bounds
+            .iter()
+            .enumerate()
+            .any(|(i, &v)| (a[i % 2] - v).abs() < 0.05 && (b[i % 2] - v).abs() < 0.05)
+    };
+    let mut runs = Vec::<Line>::new();
+    let tracks = &w.tram_parts.down;
+    let work = tracks.iter().map(|l| l.len() as u64).sum::<u64>();
+    for ring in gravel.iter().chain(green).flatten() {
+        let mut line = Vec::new();
+        for (i, &a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            m.work(1 + work)?;
+            let across = tracks.iter().any(|l| {
+                l.windows(2)
+                    .any(|s| crate::tram_parts::hit(a, b, s[0], s[1]).is_some())
+            });
+            if border(a, b) || across || a == b {
+                if line.len() > 1 {
+                    runs.push(std::mem::take(&mut line))
+                }
+                continue;
+            }
+            if line.is_empty() {
+                line.push(a)
+            }
+            line.push(b)
+        }
+        if line.len() > 1 {
+            runs.push(line)
+        }
+    }
+    if runs.is_empty() {
+        return Ok(());
+    }
+    let refs = runs.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let prior = m.external_bytes;
+    m.external_bytes += refs.capacity() * size_of::<&[P]>()
+        + runs.capacity() * size_of::<Line>()
+        + runs.iter().map(|l| l.capacity() * 16).sum::<usize>();
+    m.phase(out.retained_bytes())?;
+    let g = geometry::ribbons(&refs, &[[-0.125, 0.125]], false, m)?;
+    finish::append(out, w, g, Kind::DeckKerb, None, -926, m)?;
+    m.external_bytes = prior;
+    Ok(())
+}

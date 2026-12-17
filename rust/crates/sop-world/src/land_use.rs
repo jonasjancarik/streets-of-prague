@@ -53,15 +53,16 @@ macro_rules! spec {
     };
 }
 /// General road meshes use these finishes without duplicating land geometry.
-pub const ROAD_FINISHES:[Spec;3]=[
+pub const ROAD_FINISHES:[Spec;4]=[
     spec!("dirt",8,[191,168,126],0),
     spec!("path",3,[216,203,182],0),
-    spec!("trambed",11,[153,148,138],0),
+    spec!("trambed",11,[108,98,88],0),
+    spec!("bed_grass",14,[110,138,78],1),
 ];
 pub fn road_finish(name:&str)->Option<(crate::MaterialFamily,[f32;3])>{
     use crate::MaterialFamily::*;
     let (family,index)=match name {
-        "dirt"=>(Dirt,0),"path"=>(PathMosaic,1),"trambed"=>(TramBallast,2),_=>return None,
+        "dirt"=>(Dirt,0),"path"=>(PathMosaic,1),"trambed"|"raised_gravel"|"bed_gravel"=>(TramBallast,2),"raised_grass"|"bed_grass"=>(BedLawn,3),_=>return None,
     };
     Some((family,ROAD_FINISHES[index].colour()))
 }
