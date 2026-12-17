@@ -65,3 +65,5 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
 }
 
 @fragment fn fs_deck_paint(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let p=vec2(i.world.x,-i.world.z);var c=tram_linear(vec3(239.,237.,228.)/255.);c*=vec3(.93,.92,.88)*(.88+.14*road_fbm(p*.35));let wear=smoothstep(.5,.8,road_fbm(p*1.1+vec2(13.))*.7+road_noise(p*4.3)*.3);let near=tram_detail(p,.04);let flaky=smoothstep(.45,.7,road_fbm(p*2.3+vec2(5.)));let chips=smoothstep(.55,.7,road_noise(p*34.))*flaky*near;let specks=smoothstep(.86,.95,road_noise(p*61.+vec2(7.)))*near;c=mix(c,vec3(.3,.3,.29),clamp(wear*.72+chips*.7,0.,.85))*(1.-specks*.35);if(asphalt_frame.control.z>.5){for(var j=0;j<2;j++){let g=textureSample(asphalt_grit,asphalt_noise_sampler,(p+vec2(f32(j)*41.))/512.).rg;c*=(1.-g.x*.22)*(1.-g.y*.12*tram_detail(p,.6));}}return tram_lit(i,c,22u,front);}
+
+@fragment fn fs_end_curtain(i:Output)->@location(0) vec4<f32>{tram_cut(i.world);return vec4(0.);}

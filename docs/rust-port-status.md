@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1049 Occlude gaps at flush bridge ends with Source depth curtains (17 Dec 2026)
+
+Sample each flush end every half metre against the slab profile. Submit depth-only faces through the static tram renderer with the bridge cutaway rule. Leave physical contacts unchanged.
+
 ## R1048 Carry surveyed street paint and slip lanes onto bridge decks (17 Dec 2026)
 
 Source lane assembly now uses the original deckForks, deckSides, alignDividedPaint, roadPaint and clipped straight asphalt. Restores approach links, flared slip ribbons, widening bars, simultaneous fork edits and divided slab lift. Unassigned spans use the Source CPU Canvas level mask via the existing Playwright Chrome dependency. Rust consumes the ordered deck geometry and paint with real native height, subdivision, masks and retention. Legacy streets also use surveyed kerbs. Two repeat nine-tile preparations and a legacy mask sample succeeded. Strict Windows, Wasm and native/world test compilation passed. The new data requires regenerated geography and device verification.

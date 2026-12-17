@@ -82,7 +82,7 @@ pub enum Kind {
     RailHead,
     SurveyRail,
     LiftDeck, LiftBed, LiftTies, LiftHead,
-    GroundBed, GroundTies, GroundHead, ServiceBed, FormationBed, MouthFloor,
+    GroundBed, GroundTies, GroundHead, ServiceBed, FormationBed, MouthFloor, EndCurtain,
 }
 impl Kind {
     pub fn railway(self) -> bool {

@@ -16,7 +16,7 @@ pub use overlay::Upload;
 const SIDES: [bool; 1] = [false];
 #[cfg(target_arch="wasm32")]
 const SIDES: [bool; 2] = [false,true];
-const FAMILIES: [(Kind, &str); 8] = [
+const FAMILIES: [(Kind, &str); 9] = [
     (Kind::Rail, "fs_tram_rail"),
     (Kind::Trambed, "fs_tram_gravel"),
     (Kind::DeckMosaic, "fs_tram_mosaic"),
@@ -25,6 +25,7 @@ const FAMILIES: [(Kind, &str); 8] = [
     (Kind::SurveyPavement, "fs_tram_survey_pavement"),
     (Kind::SurveyRoad, "fs_tram_survey_road"),
     (Kind::Paint, "fs_deck_paint"),
+    (Kind::EndCurtain,"fs_end_curtain"),
 ];
 
 pub(crate) const PIPELINE_COUNT: usize = FAMILIES.len() * SIDES.len();
@@ -48,6 +49,7 @@ fn instance(kind:Kind,level:i32)->u32 {
     }
 }
 fn slot(kind:Kind,top_only:bool)->usize {
+    if kind==Kind::EndCurtain{return 8*SIDES.len()+usize::from(top_only)}
     if kind==Kind::SurveyRail{return slot(Kind::Rail,false)}
     if instance(kind,0)>=14||matches!(kind,Kind::SurveyGrass|Kind::SurveyBallast|Kind::Tie|Kind::RailFoot|Kind::CrossingPanel|Kind::RailHead){return slot(Kind::Trambed,false)}
     if kind==Kind::SurveyBase{return slot(Kind::SurveyPavement,false)}
@@ -539,11 +541,11 @@ impl crate::Renderer {
                             targets: &[Some(wgpu::ColorTargetState {
                                 format: crate::source_scene::SCENE_FORMAT,
                                 blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
+                                write_mask: if kind==Kind::EndCurtain{wgpu::ColorWrites::empty()}else{wgpu::ColorWrites::ALL},
                             })],
                         }),
                         primitive: wgpu::PrimitiveState {
-                            cull_mode: if top_only {
+                            cull_mode: if top_only || kind==Kind::EndCurtain {
                                 Some(wgpu::Face::Back)
                             } else {
                                 None
@@ -552,14 +554,14 @@ impl crate::Renderer {
                         },
                         depth_stencil: Some(wgpu::DepthStencilState {
                             format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: Some(false),
+                            depth_write_enabled: Some(kind==Kind::EndCurtain),
                             depth_compare: Some(wgpu::CompareFunction::LessEqual),
                             stencil: Default::default(),
-                            bias: wgpu::DepthBiasState {
+                            bias: if kind==Kind::EndCurtain{Default::default()}else{wgpu::DepthBiasState {
                                 constant: -8,
                                 slope_scale: -2.,
                                 clamp: 0.,
-                            },
+                            }},
                         }),
                         multisample: wgpu::MultisampleState {
                             count: samples,

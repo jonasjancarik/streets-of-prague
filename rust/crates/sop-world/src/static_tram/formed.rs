@@ -371,3 +371,61 @@ pub(super) fn kerbs(
     m.external_bytes = prior;
     Ok(())
 }
+
+// Source deckSlab end curtain. This is purely a depth occluder. The driving
+// surface and its contact owner are unchanged.
+pub(super) fn curtains(
+    out: &mut Prepared,
+    world: &Arc<World>,
+    deck: usize,
+    m: &mut Meter<'_>,
+) -> Result<()> {
+    let Some(ends) = world.deck_ends.get(deck) else {
+        return Ok(());
+    };
+    let level = world.tiles[0].metadata.structures[deck].level;
+    let terrain = |x, y| world.deck_terrain(x, y);
+    let height = |x, y| {
+        let h = world.declared_level_sample(deck, x, y).unwrap_or(f64::NAN);
+        if h.is_nan() { terrain(x, y) } else { h }
+    };
+    let mut parts = std::array::from_fn(|_| begin(Kind::EndCurtain, -600));
+    let first = out.parts.len();
+    for (side, treatment) in &ends.sides {
+        if !matches!(treatment, crate::bridge_ends::Treatment::Flush) {
+            continue;
+        }
+        let [ox, oy] = side.out;
+        let [ax, ay] = side.a;
+        let dx = side.b[0] - ax;
+        let dy = side.b[1] - ay;
+        let n = (hypot2(dx, dy) / 0.5).ceil().max(1.) as usize;
+        ensure!(n <= 65536, "bridge curtain segment bound");
+        let at = |i: usize| -> Result<_> {
+            let u = i as f64 / n as f64;
+            let (x, y) = (ax + dx * u, ay + dy * u);
+            let h = height(x, y);
+            ensure!(h.is_finite(), "bridge curtain height");
+            let t = terrain(x + ox * 0.5, y + oy * 0.5);
+            let offset = crate::bridge_ends::end_height(&terrain, x, y, side.out, h, t);
+            let top = h + offset - 0.002;
+            let (lift, off) = ends.meet(x, y, &height, &terrain);
+            let low = (top - 0.01).min(h + off - 0.45 * (1. - lift) - 0.1);
+            Ok(([x, low, -y], [x, top, -y], offset != 0. || t == h))
+        };
+        let mut a = at(0)?;
+        for i in 1..=n {
+            m.work(ends.flush_count() as u64 + 1)?;
+            let b = at(i)?;
+            if a.2 && b.2 {
+                write(&mut parts, 0, [a.0, b.0, b.1, a.1], [ox, 0., -oy], out, m)?;
+            }
+            a = b;
+        }
+    }
+    flush(out, &mut parts[0], m)?;
+    for part in &mut out.parts[first..] {
+        part.level = level;
+    }
+    Ok(())
+}

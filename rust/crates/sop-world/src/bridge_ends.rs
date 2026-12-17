@@ -28,6 +28,25 @@ fn gap(t: f64, h: f64) -> f64 {
         0.
     }
 }
+pub(crate) fn end_height(
+    terrain: &dyn Fn(f64, f64) -> f64,
+    x: f64,
+    y: f64,
+    n: P,
+    h: f64,
+    t: f64,
+) -> f64 {
+    if gap(t, h) == 0. {
+        return 0.;
+    }
+    let [u, v] = outside([x, y], n, 0.03);
+    let at = terrain(u, v);
+    if (at - h).abs() < 0.3 {
+        at - 0.015 - h
+    } else {
+        0.
+    }
+}
 fn outside(p: P, n: P, d: f64) -> P {
     [p[0] + n[0] * d, p[1] + n[1] * d]
 }
@@ -161,6 +180,9 @@ impl Ends {
         self.sides.capacity() * size_of::<(Side, Treatment)>()
             + self.flush.capacity() * size_of::<usize>()
     }
+    pub(crate) fn flush_count(&self) -> usize {
+        self.flush.len()
+    }
     pub(crate) fn meet(
         &self,
         x: f64,
@@ -185,13 +207,7 @@ impl Ends {
         let h = height(p[0], p[1]);
         let [a, b] = outside(p, s.out, 0.5);
         let lift = best / 3.;
-        let [c, d] = outside(p, s.out, 0.03);
-        let at = terrain(c, d);
-        let offset = if gap(terrain(a, b), h) != 0. && (at - h).abs() < 0.3 {
-            at - 0.015 - h
-        } else {
-            0.
-        };
+        let offset = end_height(terrain, p[0], p[1], s.out, h, terrain(a, b));
         (lift, offset * (1. - lift))
     }
 }
@@ -241,7 +257,9 @@ pub(crate) fn prepare(w: &World) -> Result<Vec<Ends>> {
                 stone: stone.contains(&s.level),
             };
             paths.streets.extend(
-                w.tram_parts.decks[i].iter().map(|line|(line.as_slice(),3.5)),
+                w.tram_parts.decks[i]
+                    .iter()
+                    .map(|line| (line.as_slice(), 3.5)),
             );
             if paths.streets.is_empty()
                 && paths.survey.is_none()

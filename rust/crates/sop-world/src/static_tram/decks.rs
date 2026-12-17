@@ -232,6 +232,7 @@ pub(super) fn prepare(
             .filter(|r|r.level==t.structures[i].level)
             .map(|r|r.pts.as_slice()).collect::<Vec<_>>();
         m.stats.decks += 1;
+        super::formed::curtains(out,world,i,m)?;
         let trams = trams.iter().map(Vec::as_slice).collect::<Vec<_>>();
         let mut edges = Vec::new();
         for line in level_lines.iter().filter(|e| e.level == i) {
