@@ -107,11 +107,18 @@ fn actual_source_shrub_and_conifer_rules_keep_counted_grid_and_retained_pose() {
         assert!(standing.breakable_broadleaf(ordinal).is_none());
         if let Some((_, _, flat)) = rule {
             let runtime = standing.runtime_bytes();
+            let grid = standing.occupancy_revision();
             assert!(standing.snap(ordinal, 0.6));
             assert!(!standing.snap(ordinal, 0.6));
             assert_eq!(standing.occupancy.contributions(x, y), count - 1);
             let angle = std::f64::consts::FRAC_PI_2 - 0.06;
+            assert_eq!(standing.occupancy_revision(), grid + 1);
+            let revision = standing.revision();
             assert!(standing.set_fall_angle(ordinal, angle));
+            assert_eq!(standing.revision(), revision + 1);
+            assert!(standing.set_fall_angle(ordinal, angle));
+            assert_eq!(standing.revision(), revision + 1);
+            assert_eq!(standing.occupancy_revision(), grid + 1);
             assert_eq!(standing.instances.matrices[ordinal], original);
             assert_eq!(standing.runtime_bytes(), runtime);
             let pose = standing.matrix(ordinal).unwrap();

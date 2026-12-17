@@ -1558,6 +1558,10 @@ impl Scene {
             let Some(time) = &mut s.fall_s else {
                 continue;
             };
+            // The final pose is held by the tile until its Source is retired.
+            if *time >= 1.2 {
+                continue;
+            }
             if let Some(handle) = s.collider.take() {
                 // Rapier's removal pass wakes the islands touching this
                 // collider before the next solve, including lost support.

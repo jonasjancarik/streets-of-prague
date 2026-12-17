@@ -79,7 +79,7 @@ impl<'a> Page<'a> {
             source_digest: prepared.source_digest,
             receipt,
             ticket,
-            tree_revision: standing.revision(),
+            tree_revision: standing.occupancy_revision(),
             pristine:None,
         })
     }
@@ -104,7 +104,7 @@ impl<'a> Page<'a> {
         self.world
             .standing
             .as_ref()
-            .is_some_and(|s| s.revision() == self.tree_revision)
+            .is_some_and(|s| s.occupancy_revision() == self.tree_revision)
     }
     pub fn contains(self, point: [f64; 2]) -> bool {
         let b = self.receipt.bounds();
@@ -396,7 +396,7 @@ impl Stamp {
                 .world
                 .standing
                 .as_ref()
-                .is_some_and(|s| s.revision() == self.tree_revision)
+                .is_some_and(|s| s.occupancy_revision() == self.tree_revision)
             && prepared.world.shelters.as_ref().map(|s| s.revision()) == self.shelter_revision&&prepared.world.traffic_sign_revision()==self.sign_revision))
     }
 }

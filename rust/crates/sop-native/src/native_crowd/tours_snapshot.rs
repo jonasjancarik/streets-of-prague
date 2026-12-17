@@ -36,7 +36,7 @@ impl<W> Page<W> {
 }
 fn revisions(w: &World) -> [Option<u64>; 4] {
     [
-        w.standing.as_ref().map(|s| s.revision()),
+        w.standing.as_ref().map(|s| s.occupancy_revision()),
         w.shelters.as_ref().map(|s| s.revision()),
         w.traffic_signs.get().map(|s| s.occupancy.revision()),
         w.fence_sections.get().map(|s| s.count() as u64),

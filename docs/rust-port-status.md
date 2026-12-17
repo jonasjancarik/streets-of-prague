@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R988 Keep tree collapse animation independent of street occupancy (17 Dec 2026)
+
+Source trunk release invalidates parking, grass and tour grids once. Render matrices retain their own revision through the fall. Repeated terminal poses no longer republish or invalidate pending work. Added two-revision checks and corrected the R2 tree status. Strict native and Wasm checks and native/world/physics test compilation passed. Actual falls and streaming remain unverified.
+
 ## R985-R987 Fund R2 contacts and admit frontage boards through physical and GPU retirement (17 Dec 2026)
 
 R985 supports up to 64 authored boards within the same 160 native props across wall admission, standing posts, crash cooldowns and Rapier. R986 prepays replacement CPU and GPU board banks and retains old credits until submitted draws retire. R987 corrected a real reservation failure after contact growth. Shared engine records measure 19,944,145 bytes and native 20,261,585 on x64. Reserve 21 MiB engine and 22 MiB native aggregate, 146 and 214 MiB total respectively. R1 and shape budgets unchanged. Historical receipt ceilings remain distinct. Recheck full native and shared memory, mixed furniture contacts, cold recovery and device replacement. Strict native and Wasm checks, native/world/physics/render test compilation, two focused CPU accounting tests and profile validator passed. No gameplay qualification.

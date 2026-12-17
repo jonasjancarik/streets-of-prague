@@ -112,6 +112,7 @@ pub struct Prepared {
     pub stats: Stats,
     falls: Vec<Fall>,
     revision: AtomicU64,
+    occupancy_revision: AtomicU64,
     recipe: [u8; 32],
 }
 impl Prepared {
@@ -127,8 +128,12 @@ impl Prepared {
         self.falls.capacity() * size_of::<Fall>()
             + self.occupancy.remaining.capacity() * size_of::<AtomicU16>()
             + size_of::<Vec<Fall>>()
-            + size_of::<AtomicU64>()
+            + 2 * size_of::<AtomicU64>()
             + size_of::<Vec<AtomicU16>>()
+    }
+    /// Grid consumers depend on released trunks, independent of crown animation.
+    pub fn occupancy_revision(&self) -> u64 {
+        self.occupancy_revision.load(Ordering::Acquire)
     }
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
@@ -196,6 +201,7 @@ impl Prepared {
             return false;
         }
         self.occupancy.release(&self.instances.matrices[i]);
+        self.occupancy_revision.fetch_add(1, Ordering::Release);
         self.revision.fetch_add(1, Ordering::Release);
         true
     }
@@ -206,10 +212,10 @@ impl Prepared {
         {
             return false;
         }
-        self.falls[i]
-            .angle
-            .store(angle.to_bits(), Ordering::Release);
-        self.revision.fetch_add(1, Ordering::Release);
+        let bits = angle.to_bits();
+        if self.falls[i].angle.swap(bits, Ordering::AcqRel) != bits {
+            self.revision.fetch_add(1, Ordering::Release);
+        }
         true
     }
     pub fn matrix(&self, i: usize) -> Option<[f32; 16]> {
@@ -473,7 +479,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
                 + MAX_TREES * size_of::<Fall>()
                 + size_of::<Vec<Fall>>()
                 + size_of::<Vec<AtomicU16>>()
-                + size_of::<AtomicU64>(),
+                + 2 * size_of::<AtomicU64>(),
         )
         .context("standing source ownership budget")?;
     let d: Source = serde_json::from_slice(raw).context("standing Source metadata")?;
@@ -606,6 +612,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         occupancy,
         falls,
         revision: AtomicU64::new(0),
+        occupancy_revision: AtomicU64::new(0),
         recipe: crate::asset_hash::sha256(raw),
     };
     result.stats.cpu_bytes = result.retained_bytes();

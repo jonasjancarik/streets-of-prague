@@ -203,7 +203,7 @@ impl State {
             sources[count] = Some(Source {
                 ticket: r.ticket,
                 world: Arc::downgrade(&p.world),
-                trees: p.world.standing.as_ref().map_or(0, |s| s.revision()),
+                trees: p.world.standing.as_ref().map_or(0, |s| s.occupancy_revision()),
                 signs: p.world.traffic_sign_revision(),
                 shelters: p.world.shelters.as_ref().map(|s| s.revision()),
                 furniture: stream.benches.published_fixings(r.ticket),
