@@ -15,6 +15,7 @@ use sop_world::{
 use std::{mem::size_of, sync::Arc};
 mod gpu;
 mod paving;
+mod street;
 pub(crate) mod bench_materials;
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,7 @@ pub use textures::CanonicalBinAtlas;
 pub const MAX_INSTANCES: usize = 1024;
 pub const MAX_TILES: usize = 64;
 const MAX_CANDIDATES: usize = 65536;
-pub const OWNED_GPU_BYTES: u64 = 179184 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
+pub const OWNED_GPU_BYTES: u64 = street::BUFFER+street::TEXTURES+179184 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
 #[derive(Clone, Copy)]
 pub struct TileView<'a> {
     pub ticket: Ticket,
@@ -39,6 +40,8 @@ pub struct Status {
     pub rows: [u32; 8],
     pub paving_candidates:[usize;2],
     pub paving_visible:[usize;2],
+    pub street_visible:usize,
+    street_rows:[[u32;22];2],
     pub fixed_candidates:[usize;3],
     pub fixed_visible:[usize;3],
     pub rigid_candidates: usize,
@@ -280,6 +283,7 @@ impl Frame {
                 .cloned();
         }
         self.prepare_paving(clip,&mut status)?;
+        self.prepare_street(clip,&mut status)?;
         Ok((camera, status, [wear, f32::from(street), 0., 0.]))
     }
     fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
@@ -303,6 +307,7 @@ pub struct ReadyBins {
     profile: SourceProfile,
     samples: u32,
     vertices: [wgpu::Buffer; 2],
+    street_bank:street::Bank,
     paving: [wgpu::Buffer;4],
     poses: wgpu::Buffer,
     options: wgpu::Buffer,
@@ -328,10 +333,10 @@ impl ReadyBins {
         self.frame.status
     }
     pub fn retained_gpu_bytes(&self) -> u64 {
-        self.buffer_bytes() + crate::texture_resolution::rgba_texture_bytes(&self._texture)
+        self.buffer_bytes() + self.street_bank.texture_bytes() + crate::texture_resolution::rgba_texture_bytes(&self._texture)
     }
     fn buffer_bytes(&self) -> u64 {
-        self.vertices.iter().chain(&self.paving).map(wgpu::Buffer::size).sum::<u64>()
+        street::BUFFER+self.vertices.iter().chain(&self.paving).map(wgpu::Buffer::size).sum::<u64>()
             + self.poses.size()
             + self.options.size()
     }
@@ -370,6 +375,7 @@ impl ReadyBins {
             return;
         }
         let index = usize::from(!self.frame.status.street);
+        self.draw_street(p,stats,index,false);
         p.set_pipeline(&self.pipelines[index]);
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
@@ -388,6 +394,7 @@ impl ReadyBins {
             return;
         }
         let index = usize::from(!self.frame.status.street);
+        self.draw_street(p,stats,index,true);
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[index]));
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
@@ -457,7 +464,7 @@ impl Renderer {
     pub fn retained_furniture_bin_texture_bytes(&self) -> u64 {
         self.furniture_bins
             .as_ref()
-            .map_or(0, |r|crate::texture_resolution::rgba_texture_bytes(&r._texture))
+            .map_or(0, |r|r.street_bank.texture_bytes()+crate::texture_resolution::rgba_texture_bytes(&r._texture))
     }
     pub fn retained_furniture_bin_cpu_bytes(&self) -> usize {
         self.furniture_bins
@@ -472,7 +479,7 @@ impl Renderer {
         wear: f32,
         tiles: impl IntoIterator<Item = TileView<'a>>,
     ) -> Result<Status> {
-        self.update_furniture_bins_with_rigid(camera, aspect, street, wear, tiles, &[])
+        self.update_furniture_bins_with_rigid(camera, aspect, street, wear, tiles, &[], [0.,0.])
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update_furniture_bins_with_rigid<'a>(
@@ -483,6 +490,7 @@ impl Renderer {
         wear: f32,
         tiles: impl IntoIterator<Item = TileView<'a>>,
         rigid: &[RigidPose<'_>],
+        [seconds,dark]:[f64;2],
     ) -> Result<Status> {
         self.furniture_bins
             .as_ref()
@@ -490,7 +498,7 @@ impl Renderer {
             .check(self)?;
         let bank = self.furniture_bins.as_mut().unwrap();
         let pages = &self.pages;
-        let (camera, status, options) = bank.frame.prepare_with_rigid(
+        let (camera, status, mut options) = bank.frame.prepare_with_rigid(
             camera,
             aspect,
             street,
@@ -501,6 +509,9 @@ impl Renderer {
             rigid,
         )?;
         self.device_loss.check_owner(&self.lighting_owner)?;
+        ensure!(seconds.is_finite() && dark.is_finite(),"street furniture lighting and time");
+        options[2]=dark as f32;
+        let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {
             self.queue
                 .write_buffer(&bank.poses, 0, bytemuck::cast_slice(&bank.frame.next));
@@ -515,8 +526,8 @@ impl Renderer {
         }
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
-            u.0 += ((bank.frame.next.len()+bank.frame.paving.len()) * 64) as u64 + if dirty { 16 } else { 0 };
-            u.1 += u64::from(!bank.frame.next.is_empty()) + u64::from(!bank.frame.paving.is_empty())+u64::from(dirty);
+            u.0 += clock_upload.0+((bank.frame.next.len()+bank.frame.paving.len()) * 64) as u64 + if dirty { 16 } else { 0 };
+            u.1 += clock_upload.1+u64::from(!bank.frame.next.is_empty()) + u64::from(!bank.frame.paving.is_empty())+u64::from(dirty);
         }
         bank.frame.publish(camera, status, options);
         Ok(status)

@@ -9,7 +9,8 @@ pub use placement::{
 };
 pub(crate) use zones::prepare_complete_indexed;
 pub use zones::{CompleteInput, PreparedZones, ZoneError, prepare_complete_enabled, prepare_zones};
-pub const KINDS: usize = 20;
+pub mod models;
+pub const KINDS: usize = 43;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
@@ -33,6 +34,29 @@ pub enum Kind {
     PosterCase,
     DrinkingFountain,
     TreeGrate,
+    Billboard,
+    DoubleBillboard,
+    DogBags,
+    BookBooth,
+    LitBillboard,
+    LitDoubleBillboard,
+    ClockTwo,
+    ClockThree,
+    ClockFour,
+    TicketMachine,
+    TouchTicketMachine,
+    Newsstand,
+    ZBox,
+    AlzaBox,
+    TextileContainer,
+    PublicTable,
+    PublicChair,
+    OccupiedPublicChair,
+    Swing,
+    SpringRider,
+    Slide,
+    Sandpit,
+    BoatRider,
 }
 impl TryFrom<u8> for Kind {
     type Error = Error;
@@ -58,6 +82,29 @@ impl TryFrom<u8> for Kind {
             17 => Self::PosterCase,
             18 => Self::DrinkingFountain,
             19 => Self::TreeGrate,
+            20 => Self::Billboard,
+            21 => Self::DoubleBillboard,
+            22 => Self::DogBags,
+            23 => Self::BookBooth,
+            24 => Self::LitBillboard,
+            25 => Self::LitDoubleBillboard,
+            26 => Self::ClockTwo,
+            27 => Self::ClockThree,
+            28 => Self::ClockFour,
+            29 => Self::TicketMachine,
+            30 => Self::TouchTicketMachine,
+            31 => Self::Newsstand,
+            32 => Self::ZBox,
+            33 => Self::AlzaBox,
+            34 => Self::TextileContainer,
+            35 => Self::PublicTable,
+            36 => Self::PublicChair,
+            37 => Self::OccupiedPublicChair,
+            38 => Self::Swing,
+            39 => Self::SpringRider,
+            40 => Self::Slide,
+            41 => Self::Sandpit,
+            42 => Self::BoatRider,
             _ => return Err(Error::Invalid),
         })
     }
@@ -84,13 +131,17 @@ pub const SIZE: [[f64; 2]; KINDS] = [
     [0.62, 0.1],
     [0.2, 0.2],
     [0.6, 0.6],
+    [0.46,0.40],[0.46,0.40],[0.17,0.10],[0.47,0.44],[0.46,0.40],[0.46,0.40],
+    [0.15,0.15],[0.15,0.15],[0.15,0.15],[0.32,0.23],[0.34,0.25],[1.60,1.02],
+    [1.50,0.34],[1.84,0.39],[0.57,0.55],[0.31,0.31],[0.23,0.26],[0.26,0.43],
+    [1.47,0.92],[0.65,0.22],[1.65,0.38],[1.475,1.205],[0.70,0.26],
 ];
 impl Kind {
     pub fn size(self) -> [f64; 2] {
         SIZE[self as usize]
     }
     pub fn flat(self) -> bool {
-        matches!(self, Self::Stolperstein | Self::TreeGrate)
+        matches!(self, Self::Stolperstein | Self::TreeGrate | Self::Sandpit)
     }
     pub fn knockable(self) -> bool {
         matches!(
@@ -120,6 +171,7 @@ pub struct Spot {
     pub y: f64,
     pub z: f64,
     pub angle: f64,
+    pub size: Option<[f64;2]>,
     pub slope: Option<[f64; 2]>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -386,6 +438,13 @@ fn pack(spots: &[Spot], b: &mut Budget) -> Result<[Vec<[f32; 16]>; KINDS], Error
             -p.y,
             1.,
         ];
+        if let Some([w,d]) = p.size {
+            let [hx,hz] = p.kind.size();
+            m[0] *= w/hx;
+            m[2] *= w/hx;
+            m[8] *= d/hz;
+            m[10] *= d/hz;
+        }
         if let Some([east, north]) = p.slope {
             m[1] = east * m[0] - north * m[2];
             m[9] = east * m[8] - north * m[10];
@@ -404,4 +463,13 @@ pub fn source_disabled(limits: Limits) -> Result<Output, Error> {
         matrices,
         work: b.work,
     })
+}
+
+pub fn street_vertices()->anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes=Vec::with_capacity(models::BYTES+1);
+    flate2::read::GzDecoder::new(&include_bytes!("../../../assets/street-furniture-v1.bin.gz")[..])
+        .take(models::BYTES as u64+1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len()==models::BYTES && crate::asset_hash::sha256(&bytes)==models::HASH,"street furniture source identity");
+    Ok(bytes)
 }

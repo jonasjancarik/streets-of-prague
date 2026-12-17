@@ -2,7 +2,7 @@ use super::*;
 use wgpu::util::DeviceExt;
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     ensure!(
-        l.max_buffer_size >= paving::POSE_BYTES.max(175296)
+        l.max_buffer_size >= paving::POSE_BYTES.max(street::BUFFER)
             && l.max_storage_buffer_binding_size >= paving::POSE_BYTES
             && l.max_storage_buffers_per_shader_stage >= 1
             && l.max_uniform_buffers_per_shader_stage >= 4
@@ -10,7 +10,7 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
             && l.max_vertex_attributes >= 4
             && l.max_bind_groups >= 4
             && l.max_bindings_per_bind_group >= 8
-            && l.max_texture_dimension_2d >= 512
+            && l.max_texture_dimension_2d >= 2048
             && l.max_sampled_textures_per_shader_stage >= 5
             && l.max_samplers_per_shader_stage >= 3,
         "bin geometry/material/binding limits"
@@ -182,6 +182,7 @@ impl Renderer {
                 },
             ],
         });
+        let street_bank=street::Bank::upload(self,&material_layout,&sampler)?;
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -290,6 +291,7 @@ impl Renderer {
             samples: scene.sample_count(),
             vertices,
             paving,
+            street_bank,
             poses,
             options,
             pose_bind,
@@ -300,7 +302,7 @@ impl Renderer {
             frame: Frame::new(),
         };
         ensure!(
-            ready.retained_gpu_bytes() == OWNED_GPU_BYTES-textures::GPU_BYTES+crate::texture_resolution::rgba_texture_bytes(&ready._texture),
+            ready.retained_gpu_bytes() == OWNED_GPU_BYTES-street::TEXTURES+ready.street_bank.texture_bytes()-textures::GPU_BYTES+crate::texture_resolution::rgba_texture_bytes(&ready._texture),
             "bin exact logical GPU bytes"
         );
         ready.check(self)?;

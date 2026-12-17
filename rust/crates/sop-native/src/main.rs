@@ -8586,6 +8586,7 @@ impl App {
             1.,
             tiles,
             rigid,
+            [self.progress.clock.t,self.lighting_state.map_or_else(||f64::from(self.progress.clock.night()),|s|s.dark)],
         )).and_then(std::convert::identity);
         // This core result contains actual epoch/owner/render faults. The
         // surrounding signs/poles/benches aggregate also uses Err for loading

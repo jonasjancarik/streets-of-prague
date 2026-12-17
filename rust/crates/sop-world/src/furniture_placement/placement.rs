@@ -56,6 +56,8 @@ pub struct Input<'a> {
 /// Ok(NaN/Inf) certifies an actual source numeric sample and retains the source
 /// finite guards. Missing data is ALWAYS Err(Unready); never encode it as NaN.
 pub trait Height {
+    fn size(&self,_ordinal:usize)->Option<[f64;2]>{None}
+    fn blocked(&self,_x:f64,_y:f64,_play:bool)->bool{false}
     fn sample(&mut self, x: f64, y: f64) -> Result<f64, Error>;
 }
 impl<F: FnMut(f64, f64) -> Result<f64, Error>> Height for F {
@@ -302,7 +304,7 @@ fn validate_trees(trees:&[Vec<f64>],b:&mut Budget)->Result<(),Error>{
     Ok(())
 }
 fn mapped_kind(value: f32) -> Result<Kind, Error> {
-    if !value.is_finite() || value.fract() != 0. || !(0. ..20.).contains(&value) {
+    if !value.is_finite() || value.fract() != 0. || !(0. ..super::KINDS as f32).contains(&value) {
         return Err(Error::Invalid);
     }
     Kind::try_from(value as u8)
@@ -597,7 +599,7 @@ fn infer(input: &Input<'_>, height: &mut impl Height, b: &mut Budget) -> Result<
                         y,
                         z,
                         angle,
-                        slope: None,
+                        size: None, slope: None,
                     },
                     b.limits.spots,
                 )?;
@@ -616,14 +618,19 @@ fn mapped(
 ) -> Result<Vec<Spot>, Error> {
     let inside = Polys::new(buildings.iter().map(|p| &p.rings), b)?;
     let mut out = Vec::new();
-    for (ordinal,row) in rows.iter().enumerate() {
+    // Test cabinet door clearance after every other surveyed item.
+    for cabinets in [false,true] {
+    'item: for (ordinal,row) in rows.iter().enumerate() {
         b.take(1)?;
         let mut kind = mapped_kind(row[0])?;
         let mut x = row[1] as f64;
         let mut y = row[2] as f64;
         let mut angle = row[3] as f64;
         let mut best: Option<(f64, f64, f64, f64)> = None;
-        if kind == Kind::PostBox {
+        let cabinet=matches!(kind,Kind::ZBox|Kind::AlzaBox|Kind::TextileContainer);
+        if cabinet!=cabinets {continue;}
+        if cabinet && (inside.contains(x,y,b)? || on_road.contains(x,y,b)?) {continue;}
+        if matches!(kind, Kind::PostBox|Kind::ZBox|Kind::AlzaBox) {
             for building in buildings {
                 for ring in &building.rings {
                     for i in 0..ring.len() {
@@ -652,17 +659,79 @@ fn mapped(
                 }
             }
         }
-        if let Some((px, py, _, wall_angle)) = best {
+        if let Some((px, py, distance, wall_angle)) = best {
             let backwards =
                 inside.contains(px + wall_angle.sin() * 0.3, py - wall_angle.cos() * 0.3, b)?;
             angle = wall_angle + if backwards { std::f64::consts::PI } else { 0. };
+            if cabinet {
+                let offset = kind.size()[1]+0.10;
+                if distance<offset {
+                    x = px+angle.sin()*offset;
+                    y = py-angle.cos()*offset;
+                }
+            } else {
             x = px + angle.sin() * 0.13;
             y = py - angle.cos() * 0.13;
             kind = Kind::WallPostBox;
+            }
         } else if inside.contains(x, y, b)? || on_road.contains(x, y, b)? {
             continue;
         }
+        let (s,c)=angle.sin_cos();
+        if matches!(kind,Kind::Billboard|Kind::DoubleBillboard|Kind::LitBillboard|Kind::LitDoubleBillboard){
+            let mut u=-2.6;
+            while u<=2.61 {
+                if inside.contains(x+c*u,y+s*u,b)? || on_road.contains(x+c*u,y+s*u,b)? {continue 'item;}
+                u+=0.65;
+            }
+        }
         let z = sample(height, x, y, b)?;
+        let mut slope=None;
+        let size=height.size(ordinal);
+        let [hx,hz]=size.unwrap_or_else(||kind.size());
+        if cabinet {
+            if !z.is_finite(){continue;}
+            let n=(2.*hx/0.4).ceil() as usize;
+            for k in 0..=n {
+                for v in [-hz,0.,hz,hz+0.45] {
+                    let u=hx*(2.*k as f64/n as f64-1.);
+                    let (px,py)=(x+c*u+s*v,y+s*u-c*v);
+                    if on_road.contains(px,py,b)? || inside.contains(px,py,b)? || height.blocked(px,py,false)
+                        || !(0. ..0.24).contains(&(sample(height,px,py,b)?-z).abs()) {continue 'item;}
+                }
+            }
+            for o in &out {
+                let o:&Spot=o;
+                b.take(1)?;
+                if o.kind.flat(){continue;}
+                let (dx,dy)=(o.x-x,o.y-y);
+                let [ox,oz]=o.size.unwrap_or_else(||o.kind.size());
+                if dx.abs()+dy.abs()>2.*(hx+hz+ox+oz){continue;}
+                let (sa,ca)=(o.angle-angle).sin_cos();
+                if (dx*c+dy*s).abs()<hx+ox*ca.abs()+oz*sa.abs() && (dx*s-dy*c).abs()<hz+ox*sa.abs()+oz*ca.abs(){continue 'item;}
+            }
+        } else if matches!(kind,Kind::Swing|Kind::SpringRider|Kind::Slide|Kind::Sandpit|Kind::BoatRider){
+            if kind==Kind::Sandpit {
+                let e=sample(height,x+0.5,y,b)?-sample(height,x-0.5,y,b)?;
+                let n=sample(height,x,y+0.5,b)?-sample(height,x,y-0.5,b)?;
+                if !(0. ..0.15).contains(&hypot2(e,n)){continue;}
+                slope=Some([e,n]);
+            }
+            if !z.is_finite(){continue;}
+            let [nx,nz]=[hx,hz].map(|h|(2.*h/0.45).ceil() as usize);
+            for j in 0..=nx {
+                for k in 0..=nz {
+                    let u=hx*(2.*j as f64/nx as f64-1.);
+                    let v=hz*(2.*k as f64/nz as f64-1.);
+                    let (dx,dy)=(c*u+s*v,s*u-c*v);
+                    let (px,py)=(x+dx,y+dy);
+                    let expected=z+slope.map_or(0.,|[e,n]|e*dx+n*dy);
+                    let limit=if slope.is_some(){0.09}else{0.21};
+                    if inside.contains(px,py,b)? || on_road.contains(px,py,b)? || height.blocked(px,py,true)
+                        || !(0. ..limit).contains(&(sample(height,px,py,b)?-expected).abs()){continue 'item;}
+                }
+            }
+        }
         accepted(ordinal);
         b.push(
             &mut out,
@@ -672,11 +741,11 @@ fn mapped(
                 y,
                 z,
                 angle,
-                slope: None,
+                size, slope,
             },
             b.limits.spots,
         )?;
-    }
+    }}
     Ok(out)
 }
 const GREEN: &[&str] = &[
@@ -801,7 +870,7 @@ fn grates(
                 y,
                 z,
                 angle: angle.unwrap_or(0.),
-                slope: Some(slope),
+                size: None, slope: Some(slope),
             },
             b.limits.spots,
         )?;
@@ -925,6 +994,20 @@ pub fn prepare_mapped_only(
 mod mapped_stage_tests {
     use super::*;
     #[test]
+    fn traced_sandpit_scales_before_shear_and_lockers_yield_to_other_survey_rows(){
+        struct Site;
+        impl Height for Site{
+            fn sample(&mut self,x:f64,_:f64)->Result<f64,Error>{Ok(x*0.1)}
+            fn size(&self,i:usize)->Option<[f64;2]>{(i==2).then_some([2.95,1.205])}
+        }
+        let rows=[[32.,0.,0.,0.],[1.,0.,0.,0.],[41.,10.,0.,0.],[33.,20.,0.,0.]];
+        let (output,ids)=prepare_mapped_only(&rows,&[],&[],&mut Site,Limits::default()).unwrap().into_indexed();
+        assert_eq!(ids,[1,2,3]);
+        let m=output.matrices[Kind::Sandpit as usize][0];
+        assert_eq!([m[0],m[1],m[10]],[2.,0.2,1.]);
+    }
+
+    #[test]
     fn holes_roads_duplicates_height_order_and_failure_are_preserved() {
         let outer = vec![[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
         let hole = vec![[2., 2.], [4., 2.], [4., 4.], [2., 4.]];
@@ -1006,7 +1089,7 @@ mod source_components {
                 y: self.y,
                 z: self.z,
                 angle: self.angle,
-                slope: None,
+                size: None, slope: None,
             }
         }
     }

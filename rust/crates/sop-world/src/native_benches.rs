@@ -139,6 +139,13 @@ pub fn prepare(
 ) -> Result<Receipt> {
     Ok(crate::native_bins::prepare(world,json,sources,catalogue,digest,cancelled)?.1)
 }
+pub(super) fn standing_extra(kind:crate::furniture_placement::Kind, size:Option<[f64;2]>)->usize {
+    if kind.flat(){return 0;}
+    let [x,y]=size.unwrap_or_else(||kind.size());
+    let r=((x.hypot(y)+0.35)*2.).ceil() as usize;
+    ((2*r+1).pow(2)).saturating_sub(49)
+}
+pub(super) fn extra_bytes(n:usize)->usize{n*size_of::<StandingCell>()}
 pub(crate) fn standing_reservation(n:usize)->usize {
     n*49*size_of::<StandingCell>()
 }
@@ -163,13 +170,14 @@ pub(crate) fn stamp(
     let count = instances.len() + fixed.clone().count() + bins.clone().count();
     ensure!(count == spots.iter().filter(|p| !p.kind.flat()).count(), "incomplete parking furniture raster");
     let mut cells = Vec::new();
-    cells.try_reserve_exact(count * 49)?;
+    let capacity=count*49+spots.iter().map(|p|standing_extra(p.kind,p.size)).sum::<usize>();
+    cells.try_reserve_exact(capacity)?;
     let benches = instances.iter().map(|p| (p.row, p.spot, p.family.kind().size()));
     for (owner, [px, py, _, a], [hx, hy]) in benches.chain(
         fixed.map(|p| (u32::MAX, p.spot, p.kind.size()))
     ).chain(bins.zip(source.instances()).map(|(p,bin)| (bin.row,[p.x,p.y,p.z,p.angle],p.kind.size()))) {
         let radius = ((hx.hypot(hy) + 0.35) * 2.).ceil() as isize;
-        ensure!(radius <= 3, "standing cell reservation");
+        ensure!(radius <= 9, "standing cell reservation");
         let (c, s) = (a.cos(), a.sin());
         let [u, v] = geo.px(px, py);
         for j in -radius..=radius {
@@ -191,7 +199,7 @@ pub(crate) fn stamp(
         }
     }
     cells.sort_unstable_by_key(|v| (v.cell, v.row));
-    ensure!(cells.capacity()*size_of::<StandingCell>()<=standing_reservation(count),"bench standing-cell preparation overlap");
+    ensure!(cells.capacity()<=capacity,"bench standing-cell preparation overlap");
     Ok(Receipt {
         world: Arc::downgrade(source.world()),
         catalogue: source.catalogue().clone(),
@@ -201,7 +209,7 @@ pub(crate) fn stamp(
         geo,
         instances,
         cells,
-        work: count as u64 * 49,
+        work: capacity as u64,
         staging_bytes: source.staging_bytes(),
     })
 }

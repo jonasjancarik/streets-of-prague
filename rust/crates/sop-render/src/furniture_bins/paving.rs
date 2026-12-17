@@ -24,7 +24,7 @@ const BOUNDS: [[[f32; 3]; 2]; 5] = [
 ];
 impl Status {
     pub(super) fn has_fixed_furniture(&self) -> bool {
-        self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
+        self.street_visible!=0 || self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
     }
 }
 const STREET: usize = (72 + 1236) * 44;

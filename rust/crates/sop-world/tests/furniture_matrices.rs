@@ -49,6 +49,7 @@ impl SourceSpot {
             y: self.y.value(),
             z: self.z.value(),
             angle: self.angle.value(),
+            size: None,
             slope: self.slope.as_ref().map(|s| s.each_ref().map(Number::value)),
         }
     }
@@ -69,6 +70,7 @@ fn all_twenty_source_buckets_rotation_shear_and_nonfinite_cpu_bits() {
         let spots: Vec<_> = case.spots.iter().map(SourceSpot::spot).collect();
         let matrices = furniture_placement::furniture_matrices(&spots, Limits::default()).unwrap();
         assert_eq!(case.matrices.len(), 20);
+        assert!(matrices[20..].iter().all(Vec::is_empty));
         for (kind, (actual, expected)) in matrices.iter().zip(&case.matrices).enumerate() {
             assert_eq!(
                 actual
@@ -98,16 +100,16 @@ fn all_twenty_source_buckets_rotation_shear_and_nonfinite_cpu_bits() {
 }
 #[test]
 fn kind_tables_source_disabled_and_matrix_limits_are_explicit() {
-    for kind in 0..20 {
+    for kind in 0..43 {
         let k = Kind::try_from(kind).unwrap();
         assert!(k.size().iter().all(|v| *v > 0.));
-        assert_eq!(k.flat(), [14, 19].contains(&kind));
+        assert_eq!(k.flat(), [14, 19, 41].contains(&kind));
         assert_eq!(
             k.knockable(),
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 17].contains(&kind)
         );
     }
-    assert!(matches!(Kind::try_from(20), Err(Error::Invalid)));
+    assert!(matches!(Kind::try_from(43), Err(Error::Invalid)));
     let empty = furniture_placement::source_disabled(Limits::default()).unwrap();
     assert!(empty.spots.is_empty());
     assert!(empty.matrices.iter().all(Vec::is_empty));
@@ -118,6 +120,7 @@ fn kind_tables_source_disabled_and_matrix_limits_are_explicit() {
         y: 2.,
         z: 0.,
         angle: 0.,
+        size: None,
         slope: None,
     };
     for limits in [

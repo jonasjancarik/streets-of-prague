@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1025 Place and draw surveyed street furniture, clocks, lockers and playgrounds (17 Dec 2026)
+
+Imported all 23 additional e0af0444 model kinds and their overhead forms, with 65,076 authenticated vertices including the six billboard campaigns. Integrated survey sizes, two-pass cabinet clearance, play area sampling, scaled sloping sandpits, permanent occupancy and Rapier shapes, culling, shadows, day and night print materials, spring rider paint and minute-driven hands. The existing map still needs a fresh survey. Dedicated kiosk and public seating site selection, existing poster and column print changes and shelter panels remain separate. Generator check, Windows and Wasm strict checks and native/world/render test compilation passed. Shader, contact and visual verification remain open.
+
 ## R1024 Share surveyed barrier heights between the mesh and physical capture (17 Dec 2026)
 
 One line profile drives panel geometry, Rapier triangles, the grid and standing section ordinals. It samples authored levels, checks the top of retaining walls, follows nearby support from each end of a guard rail and shifts hedge incursions only where Source street polygons and verge rise agree. Unsupported spans follow Source exclusion before any geometry or body is built. Strict native and Wasm checks and native/world/physics test compilation passed. Recovered underpass upper surfaces and permanent stair landing rails depend on remaining terrain work. Revalidate contact, breakage and prior fence evidence.

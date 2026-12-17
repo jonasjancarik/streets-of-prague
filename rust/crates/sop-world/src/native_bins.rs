@@ -15,7 +15,7 @@ mod rigid;
 mod inference;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
-const MAX_ROWS: usize = 65536;
+const MAX_ROWS: usize = 131072;
 // The source survey authenticates ALL lamp rows, independently of the furniture
 // catalogue count. Praha has168136 lamps but only63946 furniture points.
 const MAX_SURVEY_ROWS: usize = 262_144;
@@ -30,6 +30,7 @@ struct Row {
     x: f32,
     y: f32,
     angle: f32,
+    size:Option<[f64;2]>,
 }
 pub struct Catalogue {
     index: Arc<MapIndex>,
@@ -43,7 +44,13 @@ pub struct Catalogue {
 #[derive(Deserialize)]
 struct RawCatalogue {
     kinds: Vec<String>,
-    points: Vec<[f64; 4]>,
+    points: Vec<SurveyRow>,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SurveyRow {
+    Point([f64;4]),
+    Sized([f64;6]),
 }
 pub(crate) fn json_preflight(bytes: &[u8], cap: usize) -> Result<()> {
     ensure!(bytes.len() <= cap, "bin JSON byte cap");
@@ -78,7 +85,28 @@ fn mapped_kind(name:&str)->Option<furniture::Kind>{
         "paper"=>Paper, "plastic"=>Plastic, "cartons"=>Cartons, "metal"=>Metal,
         "stolperstein"=>Stolperstein, "bench"=>Bench, "cabinet"=>Cabinet,
         "advertising column"=>AdvertisingColumn, "poster case"=>PosterCase,
-        "drinking fountain"=>DrinkingFountain, _=>return None,
+        "drinking fountain"=>DrinkingFountain,
+        "billboard"=>Billboard,
+        "double billboard"=>DoubleBillboard,
+        "dog bags"=>DogBags,
+        "book booth"=>BookBooth,
+        "lit billboard"=>LitBillboard,
+        "lit double billboard"=>LitDoubleBillboard,
+        "two-faced clock"=>ClockTwo,
+        "three-faced clock"=>ClockThree,
+        "four-faced clock"=>ClockFour,
+        "ticket machine"=>TicketMachine,
+        "touch ticket machine"=>TouchTicketMachine,
+        "newsstand"=>Newsstand,
+        "Z-BOX"=>ZBox,
+        "AlzaBox"=>AlzaBox,
+        "textile container"=>TextileContainer,
+        "swing"=>Swing,
+        "spring rider"=>SpringRider,
+        "slide"=>Slide,
+        "sandpit"=>Sandpit,
+        "boat spring rider"=>BoatRider,
+        _=>return None,
     })
 }
 impl Catalogue {
@@ -141,7 +169,11 @@ impl Catalogue {
         rows.try_reserve_exact(raw.points.len())?;
         let mut counts=[0;furniture::KINDS];
         let kinds:Vec<_>=raw.kinds.iter().map(|name|mapped_kind(name)).collect();
-        for (i, [x, y, kind, degrees]) in raw.points.into_iter().enumerate() {
+        for (i, row) in raw.points.into_iter().enumerate() {
+            let ([x,y,kind,degrees],dims)=match row{
+                SurveyRow::Point(p)=>(p,None),
+                SurveyRow::Sized([x,y,k,a,w,d])=>([x,y,k,a],Some([w,d])),
+            };
             ensure!(
                 [x, y, kind, degrees].into_iter().all(f64::is_finite)
                     && x.abs() <= 1e6
@@ -156,6 +188,7 @@ impl Catalogue {
                 rows.push(Row {
                     kind,
                     index: i as u32,
+                    size:dims.filter(|p|kind==furniture::Kind::Sandpit && p.iter().all(|v|(0.9..=10.).contains(v))).map(|p|p.map(|v|v*0.5)),
                     x: x as f32,
                     y: y as f32,
                     angle: ((if degrees == 0. { 0. } else { degrees }) * std::f64::consts::PI
@@ -182,7 +215,7 @@ impl Catalogue {
         self.counts[furniture::Kind::Bin as usize]
     }
     pub fn mapped_benches(&self)->usize { self.counts[furniture::Kind::Bench as usize] }
-    pub fn mapped_counts(&self)->&[usize;furniture::KINDS]{&self.counts}
+    pub fn mapped_counts(&self)->&[usize]{&self.counts}
     pub fn source_hash(&self) -> [u8; 32] {
         self.hash
     }
@@ -237,6 +270,7 @@ impl MappedInstance {
             WallPostBox => Some([0.8999999761581421, 1.39803147315979]),
             AdvertisingColumn => Some([0., 3.559999942779541]),
             DrinkingFountain => Some([0., 1.065000057220459]),
+            k if k as usize>=20 && !k.flat()=>Some(furniture::models::BOUNDS[k as usize-20].map(|p|p[1])),
             _ => None,
         }
     }
@@ -365,17 +399,42 @@ pub(crate) fn prepare(
     let [x0, y0, x1, y1] = raw.r#box;
     let west=catalogue.rows.partition_point(|r| f64::from(r.x)<x0);
     let east=catalogue.rows.partition_point(|r| f64::from(r.x)<x1);
-    let candidates=||catalogue.rows[west..east].iter().filter(|r| f64::from(r.y)>=y0 && f64::from(r.y)<y1);
+    let candidates=||catalogue.rows[west..east].iter().filter(|r| r.kind!=furniture::Kind::Newsstand && f64::from(r.y)>=y0 && f64::from(r.y)<y1);
     let count=candidates().count();
     let reserve=json.len()*16+solid_bytes+count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
-        +crate::native_benches::standing_reservation(count);
+        +crate::native_benches::standing_reservation(count)
+        +crate::native_benches::extra_bytes(candidates().map(|r|crate::native_benches::standing_extra(r.kind,r.size)).sum());
     ensure!(reserve<MAX_PREP,"mapped furniture preparation overlap");
     let mut selected=Vec::new();
     selected.try_reserve_exact(count)?;
     selected.extend(candidates().copied());
     selected.sort_unstable_by_key(|r|r.index);
     let rows: Vec<_> = selected.iter().map(|r| [r.kind as u8 as f32,r.x,r.y,r.angle]).collect();
-    let mut height = |x, y| {
+    let hides:Vec<_>=context.shelter_hides(tile)?.collect();
+    let lamps=&catalogue.lamps;
+    let lamps=&lamps[lamps.partition_point(|p|f64::from(p[0])<x0-4.)..lamps.partition_point(|p|f64::from(p[0])<x1+4.)];
+    let blocked=|x:f64,y:f64,play:bool|{
+        let hit=|p:&Polygon|crate::bounded::in_polygon(p,x,y);
+        world.placement_raw(x,y,0)==255 ||
+        meta.buildings.iter().any(|b|hit(&b.rings)) || hides.iter().any(|p|hit(p)) ||
+        meta.roads.get("trambed").into_iter().flatten().any(hit) ||
+        meta.areas.get("water").into_iter().flatten().any(hit) ||
+        lamps.iter().any(|p|(f64::from(p[0])-x).hypot(f64::from(p[1])-y)<0.33) ||
+        raw.trees.iter().any(|p|p.len()>=2 && (p[0]-x).hypot(p[1]-y)<0.43) ||
+        (play && (["pool","parking"].into_iter().flat_map(|k|meta.areas.get(k).into_iter().flatten()).any(hit)
+            || meta.structures.iter().flat_map(|s|&s.polys).any(hit)))
+    };
+    struct Survey<'a>{
+        rows:&'a [Row],
+        ground:&'a dyn Fn(f64,f64)->Result<f64,furniture::Error>,
+        obstructed:&'a dyn Fn(f64,f64,bool)->bool,
+    }
+    impl furniture::Height for Survey<'_>{
+        fn sample(&mut self,x:f64,y:f64)->Result<f64,furniture::Error>{(self.ground)(x,y)}
+        fn size(&self,i:usize)->Option<[f64;2]>{self.rows[i].size}
+        fn blocked(&self,x:f64,y:f64,play:bool)->bool{(self.obstructed)(x,y,play)}
+    }
+    let ground = |x, y| {
         if cancelled() {
             return Err(furniture::Error::Unready);
         }
@@ -386,6 +445,7 @@ pub(crate) fn prepare(
             Err(furniture::Error::Unready)
         }
     };
+    let mut height=Survey{rows:&selected,ground:&ground,obstructed:&blocked};
     ensure!(raw.trees.len()<=crate::standing_trees::MAX_TREES,"tree grate survey bound");
     let complete=world.standing_request==crate::standing_trees::Request::Requested && !world.index.is_source_anywhere();
     let (out,ordinals,grates,staging_bytes)=if complete{
