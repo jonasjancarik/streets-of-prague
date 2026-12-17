@@ -174,7 +174,7 @@ impl Prepared {
             "lamp canonical encoded source identity"
         );
         ensure!(
-            descriptor::RAW_BYTES <= 2 * 1024 * 1024
+            descriptor::RAW_BYTES <= 3 * 1024 * 1024
                 && descriptor::RAW_BYTES * 2 + 65536 + encoded.len() <= PREPARATION_BYTES,
             "lamp cold decode overlap"
         );
@@ -195,8 +195,8 @@ impl Prepared {
         ensure!(
             metadata.format == 1
                 && metadata.three == "187"
-                && metadata.parts.len() == 11
-                && metadata.source.len() == 4
+                && metadata.parts.len() == CLOSE_PARTS.len()
+                && metadata.source.len() == 8
                 && metadata.palette.len() == 5
                 && metadata.parapet == 1.,
             "lamp actual source profile"
@@ -210,15 +210,15 @@ impl Prepared {
             "lamp actual close materials"
         );
         let mut meshes = Vec::new();
-        meshes.try_reserve_exact(11)?;
+        meshes.try_reserve_exact(CLOSE_PARTS.len())?;
         let mut offset = 0;
-        let mut seen = [[false; 2]; 7];
+        let mut seen = [[false; 2]; 8];
         for (part_index, info) in metadata.parts.iter().enumerate() {
             ensure!(
                 info.close == CLOSE_PARTS[part_index]
-                    && info.model < 7
+                    && info.model < 8
                     && info.vertices > 0
-                    && info.vertices <= 8192
+                    && info.vertices <= 16384
                     && info.vertices.is_multiple_of(3)
                     && info.stride == if info.close { 44 } else { 36 }
                     && info.offset == offset
@@ -278,7 +278,11 @@ impl Prepared {
                     && info.glows.iter().flatten().all(|v| v.is_finite()),
                 "lamp actual bounds/glows"
             );
-            if info.close {
+            if info.close && matches!(info.model, 0 | 4 | 5 | 7) {
+                ensure!(info.groups.len() == 1 && info.groups[0].start == 0
+                    && info.groups[0].material == 0 && info.groups[0].count as usize == info.vertices,
+                    "lamp complete electric housing and optics");
+            } else if info.close {
                 ensure!(
                     info.groups.len() == 2
                         && info.groups[0].start == 0
@@ -303,7 +307,7 @@ impl Prepared {
                 && seen
                     .iter()
                     .enumerate()
-                    .all(|(m, s)| s[0] && s[1] == [1, 2, 3, 6].contains(&m)),
+                    .all(|(m, s)| s[0] == (m < 7) && s[1]),
             "lamp complete canonical inventory"
         );
         Ok(Self {
@@ -319,10 +323,11 @@ mod tests {
     #[test]
     fn actual_source_inventory_materials_and_tamper() -> Result<()> {
         let p = Prepared::prepare()?;
-        assert_eq!(p.gpu_bytes(), 1136400);
-        assert!(p.retained_bytes() < 2 * 1024 * 1024);
+        assert_eq!(p.gpu_bytes(), 2253120);
+        assert!(p.retained_bytes() < 3 * 1024 * 1024);
         assert_eq!(p.mesh(1, true).unwrap().info.groups[1].count, 72);
-        assert!(p.mesh(0, true).is_none());
+        assert_eq!(p.mesh(0, true).unwrap().info.vertices, 4344);
+        assert_eq!(p.mesh(7, true).unwrap().info.vertices, 3528);
         let id = p.identity();
         assert!(id.same(&p.identity()));
         assert!(!id.same(&Prepared::prepare()?.identity()));

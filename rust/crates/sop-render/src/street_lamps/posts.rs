@@ -16,7 +16,7 @@ struct Frame {
     buffer: wgpu::Buffer,
     bind: wgpu::BindGroup,
     rows: [Option<Post>; POST_CAPACITY],
-    ranges: [Range<u32>; 11],
+    ranges: [Range<u32>; sop_world::models::street_lamps::CLOSE_PARTS.len()],
     len: usize,
     uploaded: Mutex<[[[f32; 4]; 4]; POST_CAPACITY]>,
 }

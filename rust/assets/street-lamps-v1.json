@@ -1,19 +1,23 @@
 {
   "format": 1,
-  "scope": "actual Source seven overview plus four close lamp models; no placements/lights/physics claim",
+  "scope": "actual Source seven overview plus eight close lamp models; no placements/lights/physics claim",
   "source": {
-    "src/lampmodels.ts": "53a362ff27def02d509422f11ff3d2103ff70d175ead5fac9e7b274f9b2b0655",
-    "src/lamps.ts": "f0780940a738b076ac9ac1ff902c824b5c9d01c74276ccbee167a2a940047ee0",
-    "src/closeLanterns.ts": "77f6bd74a0aba46d84bae8f62b3ff929ed30b591445172b7d741efb87f1ba30e",
-    "src/ground.ts": "6b6211484d2336c299579b075381bad30f84a688cb6654a9e72b10eff9c619d7"
+    "src/lampmodels.ts": "0ce9cb8936c88aa7dc1320d22deeddff6a5bf044665789ac45737278082e0d2b",
+    "src/lamps.ts": "296f806064d59a4e608b489902a34fdd9fd16a4437890df2bf7996b9fce2e580",
+    "src/closeLanterns.ts": "fe7452b36a14affcdaad3be3a0d8213c504433f759173605f5ee74138b1a2e67",
+    "src/ground.ts": "2facc9921d2e3c86e394132ebe23cbf4530bb743be118ce3d9b2b1bfc4c42ee2",
+    "src/electricLampModels.ts": "c9b08f67963dda29e9578613d8ec36cc4106c43d86612ab5446e5990bd78b4e9",
+    "src/lampGeometry.ts": "09d629e6405d6f1b96c09b85977c6aff037232c546fbfd6b55e9df05a6132ae9",
+    "src/wear.ts": "97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d",
+    "src/zinc.ts": "e98c216284b4ff0f38e643c3f371c580d7f7161d6cb6c8af77d182c68077dc61"
   },
-  "generator_sha256": "e07d1ccc80f2d5ade2754cbde34339616201a6301e26195b6bdd4e87d889c2d8",
+  "generator_sha256": "79334cbf0d8e08142e49e7c7615cffde69f5924b8af63898d54202fab70f7b48",
   "three": "187",
-  "raw_bytes": 1142187,
-  "raw_sha256": "065695be1061d69e9c93aefbe4dd418347c62223cd91380b497771a5fd2c5296",
-  "encoded_bytes": 104312,
-  "encoded_sha256": "704a0516d1f1eeb5711f1f0a572369eb4b530d5cdcea436c1011795647bd672a",
-  "geometry_bytes": 1136400,
+  "raw_bytes": 2260708,
+  "raw_sha256": "9ba3b2da9945e57ccab50eec0db40178b96734d5626342cd5988774704c6d1cf",
+  "encoded_bytes": 199327,
+  "encoded_sha256": "bf0acff534fae22473d696aa5124b0994f0223ebf3d3e5091d8784db8f0c4d2b",
+  "geometry_bytes": 2253120,
   "parts": [
     {
       "name": "Arm",
@@ -30,6 +34,54 @@
           2,
           7.860000133514404,
           0.22500000894069672
+        ]
+      ]
+    },
+    {
+      "name": "ArmClose",
+      "vertices": 4344,
+      "stride": 44,
+      "groups": [
+        {
+          "start": 0,
+          "count": 4344,
+          "material": 0
+        }
+      ],
+      "bounds": [
+        [
+          -0.11601642519235611,
+          0,
+          -0.18708659708499908
+        ],
+        [
+          2.0739998817443848,
+          7.800000190734863,
+          0.18708659708499908
+        ]
+      ]
+    },
+    {
+      "name": "ArmSodium",
+      "vertices": 3528,
+      "stride": 44,
+      "groups": [
+        {
+          "start": 0,
+          "count": 3528,
+          "material": 0
+        }
+      ],
+      "bounds": [
+        [
+          -0.11601642519235611,
+          0,
+          -0.1899999976158142
+        ],
+        [
+          2.028613567352295,
+          7.828000068664551,
+          0.1899999976158142
         ]
       ]
     },
@@ -53,28 +105,28 @@
     },
     {
       "name": "GasPairClose",
-      "vertices": 7692,
+      "vertices": 12516,
       "stride": 44,
       "groups": [
         {
           "start": 0,
-          "count": 7620,
+          "count": 12444,
           "material": 0
         },
         {
-          "start": 7620,
+          "start": 12444,
           "count": 72,
           "material": 1
         }
       ],
       "bounds": [
         [
-          -0.23999999463558197,
-          1.7881393032936899e-9,
+          -0.2199999988079071,
+          0,
           -0.832800030708313
         ],
         [
-          0.23999999463558197,
+          0.2199999988079071,
           4.402400016784668,
           0.832800030708313
         ]
@@ -100,28 +152,28 @@
     },
     {
       "name": "GasSingleClose",
-      "vertices": 4140,
+      "vertices": 6636,
       "stride": 44,
       "groups": [
         {
           "start": 0,
-          "count": 4104,
+          "count": 6600,
           "material": 0
         },
         {
-          "start": 4104,
+          "start": 6600,
           "count": 36,
           "material": 1
         }
       ],
       "bounds": [
         [
-          -0.23999999463558197,
-          1.7881393032936899e-9,
+          -0.2199999988079071,
+          0,
           -0.25220000743865967
         ],
         [
-          0.23999999463558197,
+          0.2199999988079071,
           4.270100116729736,
           0.25220000743865967
         ]
@@ -147,16 +199,16 @@
     },
     {
       "name": "WallClose",
-      "vertices": 3360,
+      "vertices": 4920,
       "stride": 44,
       "groups": [
         {
           "start": 0,
-          "count": 3324,
+          "count": 4884,
           "material": 0
         },
         {
-          "start": 3324,
+          "start": 4884,
           "count": 36,
           "material": 1
         }
@@ -164,7 +216,7 @@
       "bounds": [
         [
           -3.7252903539730653e-10,
-          3.9279720783233643,
+          3.890000104904175,
           -0.23280000686645508
         ],
         [
@@ -193,6 +245,30 @@
       ]
     },
     {
+      "name": "GlobeClose",
+      "vertices": 4080,
+      "stride": 44,
+      "groups": [
+        {
+          "start": 0,
+          "count": 4080,
+          "material": 0
+        }
+      ],
+      "bounds": [
+        [
+          -0.26940596103668213,
+          0,
+          -0.26940596103668213
+        ],
+        [
+          0.26940596103668213,
+          5.7789998054504395,
+          0.26940596103668213
+        ]
+      ]
+    },
+    {
       "name": "Hung",
       "vertices": 228,
       "stride": 36,
@@ -207,6 +283,30 @@
           0.3233592212200165,
           6.650000095367432,
           0.3400000035762787
+        ]
+      ]
+    },
+    {
+      "name": "HungClose",
+      "vertices": 1836,
+      "stride": 44,
+      "groups": [
+        {
+          "start": 0,
+          "count": 1836,
+          "material": 0
+        }
+      ],
+      "bounds": [
+        [
+          -0.3210473358631134,
+          6.188000202178955,
+          -0.32600000500679016
+        ],
+        [
+          0.3210473358631134,
+          6.433000087738037,
+          0.32600000500679016
         ]
       ]
     },
@@ -230,16 +330,16 @@
     },
     {
       "name": "ParapetClose",
-      "vertices": 3684,
+      "vertices": 6396,
       "stride": 44,
       "groups": [
         {
           "start": 0,
-          "count": 3648,
+          "count": 6360,
           "material": 0
         },
         {
-          "start": 3648,
+          "start": 6360,
           "count": 36,
           "material": 1
         }

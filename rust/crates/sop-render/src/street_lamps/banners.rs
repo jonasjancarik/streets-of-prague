@@ -198,7 +198,7 @@ impl Banners {
         &self,
         refs: &[Banner],
         source: &Prepared,
-        counts: [u32; 11],
+        counts: [u32; sop_world::models::street_lamps::CLOSE_PARTS.len()],
         models: usize,
     ) -> Result<()> {
         ensure!(
@@ -206,7 +206,7 @@ impl Banners {
             "complete Source banner family capacity"
         );
         let mut start = 0u32;
-        let ranges: [Range<u32>; 11] = counts.map(|n| {
+        let ranges: [Range<u32>; sop_world::models::street_lamps::CLOSE_PARTS.len()] = counts.map(|n| {
             let a = start;
             start += n;
             a..start
@@ -214,8 +214,8 @@ impl Banners {
         for row in refs {
             ensure!(
                 row.design < 4
-                    && (row.part as usize) < 11
-                    && source.meshes()[row.part as usize].info.model == 0
+                    && (row.part as usize) < ranges.len()
+                    && matches!(source.meshes()[row.part as usize].info.model, 0 | 7)
                     && (row.matrix as usize) < models
                     && ranges[row.part as usize].contains(&row.matrix),
                 "Source banner exact arm model matrix ownership"

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1073 Render close electric and sodium street fixtures (17 Dec 2026)
+
+Regenerated the seven overview and eight close e0af0444 meshes, including distinct sodium arms. Selected shape and masked emission from the same seeded colour as the halo. Preserved transparent gas panes, banner references and independent fallen bodies. Updated the smoke input fingerprint. Offline exporter reproduced the bank. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1072 Apply screen steering and manual tram aim in rotating views (17 Dec 2026)
 
 Merged stick and pedal intent before wheel steering, preserving north-up reverse hysteresis and manual tram heading. Restored opt-in navigation glows via Shift+F8 and suppressed them in street views. Strict Windows and Wasm checks and native and app test compilation passed. No runtime qualification.

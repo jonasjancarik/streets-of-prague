@@ -163,11 +163,11 @@ pub struct State {
     position_serial: u64,
     positions_initialized: bool,
     placed: Vec<Placed>,
-    parts: [Vec<PartRow>; 11],
+    parts: [Vec<PartRow>; sop_world::models::street_lamps::CLOSE_PARTS.len()],
     pub models: Vec<Model>,
     pub pools: Vec<Pool>,
     pub glows: Vec<Glow>,
-    pub counts: [u32; 11],
+    pub counts: [u32; sop_world::models::street_lamps::CLOSE_PARTS.len()],
     pub banners:Vec<sop_world::models::lamp_banners::Banner>,
     pub input: Option<Input>,
     pub status: Status,
@@ -251,6 +251,17 @@ fn matrix(p: Placed) -> Model {
         ],
     }
 }
+// The last row of an affine transform is implicit on the GPU. Use its
+// three spare words only for close electric optics, never for physics.
+fn visible_model(source: &Prepared, p: Placed, close: bool) -> Model {
+    let mut out = matrix(p);
+    if close && matches!(model(p.row), Some(0 | 4 | 5)) {
+        for (axis, component) in out.matrix.iter_mut().zip(colour(source, p.row)) {
+            axis[3] = component;
+        }
+    }
+    out
+}
 impl State {
     /// Source offscreen() uses the smoothed map centre, even when the
     /// rendered chase or cockpit eye is elsewhere. Lamp reach adds 10m.
@@ -297,7 +308,7 @@ impl State {
             models: Vec::new(),
             pools: Vec::new(),
             glows: Vec::new(),
-            counts: [0; 11],
+            counts: [0; sop_world::models::street_lamps::CLOSE_PARTS.len()],
             banners:Vec::new(),
             input: None,
             status: Status::default(),
@@ -307,7 +318,7 @@ impl State {
         })
     }
     pub fn new() -> Result<Self> {
-        let mut parts: [Vec<PartRow>; 11] = std::array::from_fn(|_| Vec::new());
+        let mut parts: [Vec<PartRow>; sop_world::models::street_lamps::CLOSE_PARTS.len()] = std::array::from_fn(|_| Vec::new());
         for (i, p) in parts.iter_mut().enumerate() {
             *p = reserve(if sop_world::models::street_lamps::CLOSE_PARTS[i] {
                 20
@@ -338,7 +349,7 @@ impl State {
             models: reserve(28080)?,
             pools: reserve(6000)?,
             glows: reserve(8000)?,
-            counts: [0; 11],
+            counts: [0; sop_world::models::street_lamps::CLOSE_PARTS.len()],
             banners:reserve(sop_world::models::lamp_banners::CAPACITY)?,
             input: None,
             status: Status::default(),
@@ -683,7 +694,7 @@ impl State {
                 .merge_near(&mut self.near, view.point, view.radius * 1.25 + 40.);
             // Existing actual Source tests compare the old materialized bank
             // bit-for-bit. Production retains only the compact ordinal recipe.
-            #[cfg(test)] let mut reference:[Vec<Model>;11]=std::array::from_fn(|_|Vec::new());
+            #[cfg(test)] let mut reference:[Vec<Model>; sop_world::models::street_lamps::CLOSE_PARTS.len()]=std::array::from_fn(|_|Vec::new());
             let mut work = 0;
             let mut pending = 0;
             let mut close = 0;
@@ -802,22 +813,25 @@ impl State {
                             <= 40.
                         && close < 20
                         && source.models.mesh(m, true).is_some();
+                    let c = colour(&source.models, *row);
+                    let shape = if detailed && m == 0 && c == source.models.metadata().palette["SODIUM"].map(|v| v as f32) {
+                        7
+                    } else { m };
                     let part = source
                         .models
                         .meshes()
                         .iter()
-                        .position(|p| p.info.model == m && p.info.close == detailed)
+                        .position(|p| p.info.model == shape && p.info.close == detailed)
                         .context("lamp actual canonical model")?;
                     ensure!(
                         self.parts[part].len() < if detailed { 20 } else { 4000 },
                         "lamp Source model cap"
                     );
                     let local=self.parts[part].len()as u32;
-                    #[cfg(test)] reference[part].push(matrix(placed));
+                    #[cfg(test)] reference[part].push(visible_model(&source.models,placed,detailed));
                     self.parts[part].push(PartRow{placed:u16::try_from(self.placed.len()-1).context("lamp same-gather placed ordinal")?,ground:placed.z});
                     if scale==1.&&m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
                     close += usize::from(detailed);
-                    let c = colour(&source.models, *row);
                     let (si, co) = placed.angle.sin_cos();
                     let info = &source.models.mesh(m, false).unwrap().info;
                     for g in &info.glows {
@@ -839,12 +853,12 @@ impl State {
                     }
                 }
             }
-            let mut offsets=[0u32;11];let mut first=0;for(i,part)in self.parts.iter().enumerate(){offsets[i]=first;first+=part.len()as u32;}for row in &mut self.banners{row.matrix+=offsets[row.part as usize];}
-            for (p, n) in self.parts.iter().zip(&mut self.counts) {
+            let mut offsets=[0u32; sop_world::models::street_lamps::CLOSE_PARTS.len()];let mut first=0;for(i,part)in self.parts.iter().enumerate(){offsets[i]=first;first+=part.len()as u32;}for row in &mut self.banners{row.matrix+=offsets[row.part as usize];}
+            for ((p, n), mesh) in self.parts.iter().zip(&mut self.counts).zip(source.models.meshes()) {
                 *n = p.len() as u32;
                 for row in p{
                     let placed=*self.placed.get(usize::from(row.placed)).context("lamp part current placed ordinal")?;
-                    self.models.push(matrix(Placed{z:row.ground,..placed}));
+                    self.models.push(visible_model(&source.models,Placed{z:row.ground,..placed},mesh.info.close));
                 }
             }
             #[cfg(test)] {
