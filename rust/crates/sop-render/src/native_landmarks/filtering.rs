@@ -77,6 +77,7 @@ impl crate::Renderer {
                         binding: 4,
                         resource: windows.roof_weather.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::TextureView(&kit.detail)},
                 ],
             }));
         }

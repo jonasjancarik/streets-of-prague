@@ -53,6 +53,7 @@ pub(crate) struct Ready {
     layout: wgpu::BindGroupLayout,
     cut: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    detail: wgpu::TextureView,
 }
 pub(crate) struct GpuModel {
     upload: Option<Box<upload::Upload>>,
@@ -239,10 +240,18 @@ impl crate::Renderer {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
             self.adapter.get_downlevel_capabilities().flags,
         )?;
+        use wgpu::util::DeviceExt;
+        ensure!(self.device.limits().max_inter_stage_shader_variables>=8,"landmark finish varyings");
         let code = shader::shader()?;
+        let pixels=finish_pixels()?;
         self.poll_device_loss()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let detail=self.device.create_texture_with_data(&self.queue,&wgpu::TextureDescriptor{
+            label:Some("Source landmark detail"),size:wgpu::Extent3d{width:512,height:512,depth_or_array_layers:1},
+            mip_level_count:10,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Rgba8Unorm,
+            usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]
+        },wgpu::util::TextureDataOrder::LayerMajor,&pixels).create_view(&Default::default());
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -250,6 +259,16 @@ impl crate::Renderer {
                 entries: &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -325,7 +344,7 @@ impl crate::Renderer {
                 label: Some("authored static landmark Lambert atlas"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
+        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Snorm16x4];
         let make_pipeline = |cull_mode, transparent:bool| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("authored landmark opaque HDR"),
@@ -335,7 +354,7 @@ impl crate::Renderer {
                         entry_point: Some("vs_main"),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: 32,
+                            array_stride: 40,
                             step_mode: wgpu::VertexStepMode::Vertex,
                             attributes: &attrs,
                         })],
@@ -400,6 +419,7 @@ impl crate::Renderer {
                 layout,
                 cut,
                 sampler,
+                detail,
             })
         })
     }
@@ -466,10 +486,11 @@ impl crate::Renderer {
         }
     }
     pub fn landmark_texture_bytes(&self) -> u64 {
+        let detail=if self.native_landmarks.is_some(){DETAIL_BYTES as u64}else{0};
         #[cfg(not(target_arch="wasm32"))]
-        {self.pages.values().flat_map(|p|&p.landmarks).filter(|m|m.shared.is_none()).map(GpuModel::texture_bytes).sum::<u64>()+self.shared_landmark_bytes().1}
+        {detail+self.pages.values().flat_map(|p|&p.landmarks).filter(|m|m.shared.is_none()).map(GpuModel::texture_bytes).sum::<u64>()+self.shared_landmark_bytes().1}
         #[cfg(target_arch="wasm32")]
-        {self.pages.values().flat_map(|p|&p.landmarks).map(GpuModel::texture_bytes).sum()}
+        {detail+self.pages.values().flat_map(|p|&p.landmarks).map(GpuModel::texture_bytes).sum::<u64>()}
     }
     pub fn expect_tile_landmarks(&mut self, ticket: Ticket, world: &Arc<World>) -> Result<()> {
         let n = world.landmarks.replacements.len();
@@ -646,7 +667,7 @@ impl crate::Renderer {
                 .all(|n| n <= self.device.limits().max_texture_dimension_2d),
             "landmark actual texture limits"
         );
-        let vertex_bytes = model.vertices.len() * 32;
+        let vertex_bytes = model.vertices.len() * 40;
         let index_bytes = model.triangles.len() * 12;
         ensure!(
             vertex_bytes > 0
@@ -721,6 +742,7 @@ impl crate::Renderer {
                         binding: 4,
                         resource: windows.roof_weather.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::TextureView(&kit.detail)},
                 ],
             });
             images.push(GpuImage {
@@ -752,3 +774,30 @@ impl crate::Renderer {
     }
 }
 const _: () = assert!(std::mem::size_of::<GpuModel>() <= PAGE_ALLOWANCE);
+
+const DETAIL_BYTES:usize=4*(512*512*4-1)/3;
+fn finish_pixels()->Result<Vec<u8>>{
+    let mut image=image::load_from_memory_with_format(include_bytes!("../../../../public/landmark-detail.png"),image::ImageFormat::Png)?.into_rgba8();
+    ensure!(image.dimensions()==(512,512),"landmark finish dimensions");
+    // Match TextureLoader's flipped rows and linear mip generation.
+    image::imageops::flip_vertical_in_place(&mut image);
+    let mut pixels=Vec::new();
+    pixels.try_reserve_exact(DETAIL_BYTES)?;
+    pixels.extend_from_slice(image.as_raw());
+    for i in 1..=9{
+        let side=512>>i;
+        image=image::RgbaImage::new(side,side);
+        let start=pixels.len()-(side*side*16) as usize;
+        let width=(side*8) as usize;
+        for (y,row) in image.rows_mut().enumerate(){
+            for (x,p) in row.enumerate(){
+                for c in 0..4{
+                    let a=start+2*y*width+x*8+c;
+                    p[c]=(([a,a+4,a+width,a+4+width].map(|i|u16::from(pixels[i])).iter().sum::<u16>()+2)/4) as u8;
+                }
+            }
+        }
+        pixels.extend_from_slice(image.as_raw());
+    }
+    Ok(pixels)
+}

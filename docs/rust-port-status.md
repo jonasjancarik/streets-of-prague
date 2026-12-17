@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1044 Apply Source landmark finish and surface relief (17 Dec 2026)
+
+Decoded 114 authored finish views and transformed facade tangent and height coordinates at the same quantization as the Source. The renderer now uses the linear landmark detail mip chain, material wear, ambient occlusion and glazing response. Updated vertex stride, shadow passes, filtering transactions, atlas billing and upload planner admission to match the model decoder. Strict Windows, Wasm and native/world/render test compilation passed. Shader and run-time behavior remain unverified.
+
 ## R1043 Stream authored landmarks and their walking floors across tile boundaries (17 Dec 2026)
 
 The e0af0444 catalogue adds 104 sites to the 19 survey records. Authored placements, portal face tests, home render and physical ownership, per-tile parent exclusions, floor paint, surveyed wall replacements, curved treads and straight flights now use the loaded assets. Shared image primitives retain independent culling and transparency. The catalogue check passed and an offline transformed-vertex comparison found no model outside its declared tile family. Strict Windows and Wasm checks and native, world and renderer test compilation passed. Runtime coverage, shader validation and full geography remain open.

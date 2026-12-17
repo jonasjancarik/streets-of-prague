@@ -141,14 +141,14 @@ pub(super) fn advance(
                 Part::Vertices { first, count } => {
                     let mut mapped = gpu
                         .vertices
-                        .get_mapped_range_mut((first * 32) as u64..((first + count) * 32) as u64)
+                        .get_mapped_range_mut((first * 40) as u64..((first + count) * 40) as u64)
                         .context("landmark bounded vertex mapping")?;
                     for i in 0..count {
                         let v = model
                             .display_vertex(first + i)
                             .context("landmark authentic upload vertex")?;
                         mapped
-                            .slice(i * 32..(i + 1) * 32)
+                            .slice(i * 40..(i + 1) * 40)
                             .copy_from_slice(bytemuck::bytes_of(&v));
                     }
                     drop(mapped);

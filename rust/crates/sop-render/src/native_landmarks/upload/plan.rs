@@ -46,7 +46,7 @@ pub(super) struct Plan {
 impl Plan {
     pub fn new(vertices: usize, index_bytes: usize, sizes: &[[u32; 2]]) -> Option<Self> {
         if vertices == 0
-            || vertices > 200000
+            || vertices > sop_world::models::landmarks::MAX_VERTICES
             || index_bytes == 0
             || index_bytes > 200000 * 12
             || !index_bytes.is_multiple_of(12)
@@ -96,13 +96,13 @@ impl Plan {
             });
         }
         if self.vertex < self.vertices {
-            let count = (budget / 32).min(self.vertices - self.vertex);
+            let count = (budget / 40).min(self.vertices - self.vertex);
             return (count > 0).then_some(Step {
                 part: Part::Vertices {
                     first: self.vertex,
                     count,
                 },
-                bytes: count * 32,
+                bytes: count * 40,
             });
         }
         if self.index < self.index_bytes {
@@ -304,7 +304,7 @@ mod tests {
         assert!(
             drive(
                 Plan::new(1728, 1383 * 12, &[[4096, 4096]]).unwrap(),
-                156659272
+                156659272 + 1728 * 8
             ) > 32
         );
     }
@@ -363,7 +363,7 @@ mod tests {
             }
         }
         assert_eq!((image, row), (6, 512));
-        assert_eq!(p.debited, 38243936);
+        assert_eq!(p.debited, 38243936 + 42879 * 8);
     }
     #[test]
     fn aligned_stripe_peak_survives_tiny_large_and_partial_row_budgets(){

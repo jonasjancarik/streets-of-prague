@@ -51,8 +51,9 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    pub finish: [i16; 4],
 }
-const _: () = assert!(size_of::<Vertex>() == 32);
+const _: () = assert!(size_of::<Vertex>() == 40);
 /// Positions already exist as authoritative f64 source data. Retain the other
 /// immutable display attributes once and downcast positions only at upload.
 #[repr(C)]
@@ -60,8 +61,9 @@ const _: () = assert!(size_of::<Vertex>() == 32);
 pub struct Attributes {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    pub finish: [i16; 4],
 }
-const _: () = assert!(size_of::<Attributes>() == 20);
+const _: () = assert!(size_of::<Attributes>() == 28);
 pub struct Texture {
     pub jpeg: Vec<u8>,
     /// Cold, portable atlas decoding. Geometry-only preparation is insufficient
@@ -245,6 +247,14 @@ impl Prepared {
                 && pieces.len() <= MAX_TEXTURES,
             "whole landmark bounded material profile"
         );
+        let finish = json["meshes"][0]["extras"].get("finishView").map(|v| -> Result<&[u8]> {
+            let view=&json["bufferViews"][number(v)?];
+            ensure!(number(&view["buffer"])?==0,"landmark finish buffer");
+            let offset=view.get("byteOffset").map(number).transpose()?.unwrap_or(0);
+            let len=number(&view["byteLength"])?;
+            bin.get(offset..offset.checked_add(len).context("finish length")?).context("landmark finish view")
+        }).transpose()?;
+        let scale=vector(node,"scale",[1.;3])?[0]*64.;
         let mut total_v = 0usize;
         let mut total_t = 0usize;
         for p in pieces {
@@ -366,6 +376,13 @@ impl Prepared {
                 vertices.push(Attributes {
                     normal: n.as_vec3().to_array(),
                     uv: tex.map(|v| v as f32),
+                    finish: if let (Some(data),Some(n))=(finish.filter(|d|d.len()==pos.count),normal.as_ref()){
+                        let [x,y,z]=std::array::from_fn(|k|pos.component(i,k));
+                        let [nx,ny,nz]=std::array::from_fn(|k|n.component(i,k));
+                        let (u,v)=if ny.abs()>0.8{(x,-z)}else{((nz*x-nx*z)/nx.hypot(nz),y)};
+                        let pack=|f:f64| (f*scale+0.5).floor() as i64 as i16;
+                        [pack(u),pack(v),i16::from(data[i]>>5)*4096,i16::from(data[i]&31)*1024]
+                    }else{[0;4]},
                 });
             }
             let ix = p
@@ -496,6 +513,7 @@ impl Prepared {
             position: self.positions.get(at)?.map(|v| v as f32),
             normal: attributes.normal,
             uv: attributes.uv,
+            finish: attributes.finish,
         })
     }
     /// Sequential real JPEG decode, charging all earlier retained images.

@@ -1,3 +1,26 @@
+@group(1) @binding(5) var landmark_detail:texture_2d<f32>;
+fn landmark_finish(s:vec4<f32>, world:vec3<f32>, n:vec3<f32>)->f32{
+ let k=floor(s.z*8.+.5);
+ let metres=s.xy*512.;
+ var rate=vec2(.24);
+ if k==3.{rate=vec2(.68,1.22);}
+ if k==4.{rate=vec2(1.,.42);}
+ if k==5.{rate=vec2(.5,2.);}
+ if k==7.{rate=vec2(.86,.64);}
+ let grain=textureSample(landmark_detail,landmark_sampler,metres*rate).rgb-vec3(.5);
+ let wear=textureSample(landmark_detail,landmark_sampler,metres*vec2(.119,.073)).r-.5;
+ var finish=1.;
+ if k==1.||k==6.{finish+=grain.r*select(.95,1.28,k==1.)+wear*.72;}
+ if k==2.||k==3.||k==7.{finish+=grain.g*1.62+wear*.55;}
+ if k==4.{finish+=grain.b*1.72+wear*.48;}
+ if k==5.{
+  let eye=normalize(camera.eye.xyz-world);
+  let ray=reflect(-eye,n);
+  let grazing=1.-clamp(abs(dot(eye,n)),0.,1.);
+  finish+=grain.b*.64+.48*grazing*grazing+.31*smoothstep(.05,.46,ray.y)+1.15*smoothstep(.89,1.,dot(ray,light.sun.xyz));
+ }
+ return max(.28,finish)*(1.-s.w*select(.34,.15,k==0.));
+}
 @group(1) @binding(0) var landmark_atlas:texture_2d<f32>;
 @group(1) @binding(1) var landmark_sampler:sampler;
 struct LandmarkCut {value:vec4<f32>};
@@ -21,5 +44,6 @@ fn lm_roof(color:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  if landmark_style.value.x==2u&&landmark_roof_weather.y<.5{color=lm_roof(color,input.world);}
  if(input.world.y>landmark_cut.value.y&&distance(input.world.xz,landmark_cut.value.xz)<landmark_cut.value.w){discard;}
  var normal=normalize(input.normal);if input.color.g>.5&&!front{normal=-normal;}
+ color*=landmark_finish(input.finish,input.world,normal);
  return source_apply_fog(vec4(source_lambert(color,normal,input.world),input.color.r),input.view_depth);
 }
