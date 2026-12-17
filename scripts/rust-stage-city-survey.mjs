@@ -76,7 +76,7 @@ export async function stage(dir, target, survey) {
       const name=join(sub,entry.name), path=join(out,name);
       if(entry.isSymbolicLink())throw Error('Unexpected survey link '+name);
       if(entry.isDirectory()){mkdirSync(path,{recursive:true});copy(name);continue;}
-      if(!entry.isFile()||name==='index.json'||name.endsWith('.passages.json.gz'))continue;
+      if(!entry.isFile()||name==='index.json'||name.endsWith('.passages.json.gz')||name.endsWith('.passages.bin.gz'))continue;
       if(sub==='tiles' && keys.has(entry.name.slice(0,-5))&&entry.name.endsWith('.json'))continue;
       const source=join(root,name);
       if(++copied%128===0)guard(out);

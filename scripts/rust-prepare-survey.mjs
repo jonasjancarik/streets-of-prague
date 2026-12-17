@@ -28,6 +28,7 @@ function stage(dir){
     const name=dir+entry.name,path=join(out,name);
     if(entry.isDirectory()){fs.mkdirSync(path);stage(name+'/');continue;}
     assert(entry.isFile(),name);
+    if(name.endsWith('.passages.bin.gz'))continue;
     if(name.endsWith('.passages.json.gz')){pending.add(name);continue;}
     const key=/^tiles\/(\d+_\d+)\.json$/.exec(name)?.[1];
     let bytes=fs.readFileSync(join(source,name));
@@ -53,6 +54,34 @@ for(const name of pending){
   const decode=bytes=>JSON.parse(gunzipSync(bytes,{maxOutputLength:32*1024*1024}));
   const bytes=fs.readFileSync(join(prepared??out,name));
   const old=decode(fs.readFileSync(join(source,name))),current=decode(bytes);
+  if(current.format==='source_passages_v5'){
+    const descriptor=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages/streamed.rs'),'utf8');
+    assert(descriptor.includes('const UPSTREAM_DIGEST: &str = "'+current.source_digest+'";'));
+    const sources=Object.entries(current.source_hashes).sort(([a],[b])=>a.localeCompare(b));
+    assert.equal(sha(JSON.stringify(sources)),current.source_digest);
+    for(const [key,digest] of sources){
+      const raw=fs.readFileSync(join(root,key));
+      assert.equal(sha(key.endsWith('.glb')?raw:raw.toString('utf8').replaceAll('\r\n','\n')),digest);
+    }
+    for(const [key,expected] of Object.entries(current.input_hashes))assert.equal(sha(fs.readFileSync(join(out,key))),expected);
+    assert.deepEqual(current.raw_passages,old.raw_passages);
+    assert.deepEqual(current.tile,old.tile);
+    assert.equal(current.ipr_triangles,old.ipr_triangles);
+    if(prepared){
+      // v5 includes neighbouring wall hits. Recreate these exact staged
+      // dependencies independently before accepting a supplied bank.
+      execFileSync(process.execPath,[join(root,'scripts/rust-prepare-passages.mjs'),'--data',out,'--out',out,'--tile',current.tile.join('_')],{stdio:'inherit'});
+      assert.deepEqual(decode(fs.readFileSync(join(out,name))),current);
+    }
+    if(current.packed){
+      const binary=name.replace('.json.gz','.bin.gz');
+      assert.equal(sha(fs.readFileSync(join(out,binary))),current.packed.digest);
+      if(prepared)assert.equal(sha(fs.readFileSync(join(prepared,binary))),current.packed.digest);
+      files++;
+    }
+    hashes[name]=sha(fs.readFileSync(join(out,name)));files++;
+    continue;
+  }
   if(current.format==='source_passages_v3'){
     const canonical=decode(fs.readFileSync(join(root,'rust/assets/passages-e0af0444',name)));
     const descriptor=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages/upstream.rs'),'utf8');

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1092 Refresh authentic city utility and paid parking layers in isolation (17 Dec 2026)
+
+Share monthly section clipping with build_tiles and feed technical lots into own-tile paint while keeping raw neighbours for tram stops. The isolated e0af0444 stage processed 313483 utility marks, 20409 clipped bay polygons and 25568 projected lots using the August occupancy survey and 16927 public technical records. Remeasured all 14595 tiles. Passage regeneration in progress. Added v5 survey authentication and a six-page opt-in Rust consumer test. Delivered geography unchanged. Node syntax passed and six staged tiles passed the focused Rust consumer test before final passage regeneration. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1091 Measure tyre surfaces relative to the surveyed street middle (17 Dec 2026)
 
 Both graph and allocation-free street receipt queries follow the measured driving path and subtract the lane displacement relative to the carriageway middle. Shared unsurveyed streets resolve the same reverse direction used at graph admission. Added a strict tyre boundary fixture for both consumers. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

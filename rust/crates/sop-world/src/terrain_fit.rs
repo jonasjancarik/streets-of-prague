@@ -372,6 +372,43 @@ impl Survey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Opt in with an isolated --stage output and selected i_j keys. Keep
+    // generated city pages out of the crate and ordinary unit tests.
+    #[test]
+    #[ignore = "requires SOP_SURVEY_DIR and SOP_SURVEY_KEYS"]
+    fn staged_city_consumers_agree() -> Result<()> {
+        use crate::{MapIndex, passages::Prepared, streaming::TileId};
+        use std::{fs, path::PathBuf, sync::Arc};
+        let root = PathBuf::from(std::env::var("SOP_SURVEY_DIR")?);
+        let index = Arc::new(MapIndex::decode(&fs::read(root.join("index.json"))?)?);
+        let keys = std::env::var("SOP_SURVEY_KEYS")?;
+        for key in keys.split(',') {
+            let (i, j) = key.split_once('_').context("expected i_j")?;
+            let id = TileId(i.parse()?, j.parse()?);
+            let dir = root.join("tiles");
+            let check = || -> Result<()> {
+                let bytes = fs::read(dir.join(format!("{key}.json")))?;
+                let tile = TileMetadata::decode_original(&bytes, &index, id.0, id.1)?;
+                ensure!(tile.native_paint.is_some(), "missing street survey");
+                if let Some(survey) = Survey::decode(&bytes)? {
+                    ensure!(survey.fit.bounds == tile.r#box, "terrain survey bounds");
+                }
+                let parking = tile.prepare_parking_inputs(index.clone(), &bytes)?;
+                if tile.sections.iter().any(|s| s.bays.is_some()) {
+                    let lots = parking.inputs().effective_lots().map(|lot| lot.rings);
+                    ensure!(lots.eq(tile.areas["parking"].iter()), "technical parking mismatch");
+                }
+                if parking.inputs().passages.as_ref().is_some_and(|p| !p.is_empty()) {
+                    let bank = fs::read(dir.join(format!("{key}.passages.json.gz")))?;
+                    Prepared::decode(&bank, &index, id)?;
+                }
+                Ok(())
+            };
+            check().with_context(|| format!("survey tile {key}"))?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn cut_and_landing_retain_distinct_sides() -> Result<()> {
         let fit: Fit = serde_json::from_str(

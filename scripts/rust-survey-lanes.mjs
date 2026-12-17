@@ -9,6 +9,7 @@ const { DriveGraph } = await import('../src/network.ts');
 const { measureStreets, bedStreets } = await import('../src/laneMiddle.ts');
 const { tramStreets } = await import('../src/tramLanes.ts');
 const { paintIndex } = await import('../src/map/signs.ts');
+const { Zones, technicalParking } = await import('../src/parking.ts');
 const dir = process.argv[2];
 const json=name=>existsSync(join(dir,name))?JSON.parse(readFileSync(join(dir,name),'utf8')):{};
 const {terrainPrinter}=await import('./rust-terrain-fit.mjs');
@@ -24,9 +25,14 @@ function read(i,j) {
   const path = join(dir, 'tiles',key + '.json');
   if (cache.has(key)) return cache.get(key);
   if (!existsSync(path)) return;
-  const {roads, sections, rails, structures, deckRails, box, areas, crossings} = JSON.parse(readFileSync(path,'utf8'));
+  const {roads, sections, rails, structures, deckRails, box, areas, crossings, lots, technicalLots} = JSON.parse(readFileSync(path,'utf8'));
+  const zone={sections,lots,areas:{parking:areas?.parking??[]}};
+  // Tiles.tramPaint fetches raw neighbours, but its own tile has already
+  // passed through technicalParking, as have arrows and ground markings.
+  const projected=sections?.some(s=>'bays' in s)
+    ? technicalLots ?? technicalParking(zone,new Zones(zone)).lots : undefined;
   const part = {box,structures,deckRails,asphalt:roads?.road??[],pavements:[...(roads?.pavement??[]),...(roads?.pavement_asphalt??[])],
-    crossings:crossings??[],parking:areas?.parking??[],roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
+    crossings:crossings??[],parking:zone.areas.parking,projected,roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
     beds:roads?.trambed ?? [], bays:(sections ?? []).flatMap(s=>s.bays??[]),
     trams:(rails??[]).filter(r=>r.kind==='tram').map(r=>r.pts)};
   if (cache.size >= 24) cache.delete(cache.keys().next().value);
@@ -55,7 +61,8 @@ async function lanes(i,j,drive) {
   const edges=new DriveGraph().add(drive,measured,beds,trams);
   const own=read(i,j);
   const nativeTerrain=terrain(i+'_'+j);
-  const nativePaint=await print(own,tiles.filter(t=>t!==own),edges,nativeTerrain?.fit);
+  const ground=own.projected?{...own,parking:own.projected.map(l=>l.rings)}:own;
+  const nativePaint=await print(ground,tiles.filter(t=>t!==own),edges,nativeTerrain?.fit);
   const rows=edges.map(e=>{
     const c=e.carriageway;
     if(!c && !beds.get(e.id)) return {split:e.split,lanes:e.lanes};

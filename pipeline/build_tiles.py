@@ -298,10 +298,10 @@ def setup():
                                                   "location", "indoor", "level", "layer"])]
 
 
-def load_sections(area):
+def load_sections(area, directory=OUT):
     """Paid-parking sections (meta, polygons, the section's whole area), if built."""
     sections = []
-    parking = OUT / f"{area}_parking.json"
+    parking = directory / f"{area}_parking.json"
     if parking.exists():
         for sec in json.loads(parking.read_text(encoding="utf-8"))["sections"]:
             polys = [Polygon(r[0], r[1:]) for r in sec["polys"]]
@@ -311,6 +311,29 @@ def load_sections(area):
                 meta["bays"] = sec["bays"]
             sections.append((meta, polys, full))
     return sections
+
+
+def parking_index(secs):
+    polys = [p for _, ps, _ in secs for p in ps]
+    owner = [n for n, (_, ps, _) in enumerate(secs) for _ in ps]
+    return (secs, STRtree(polys), owner)
+
+
+def parking_tile(index, bx):
+    """Clip the monthly counts and technical strips as one layer."""
+    secs, stree, owner = index
+    found = []
+    for n in sorted({owner[k] for k in stree.query(bx)}):
+        sec_meta, polys, full = secs[n]
+        parts = [q for p in polys for q in _polys(p.intersection(bx))]
+        a = sum(q.area for q in parts)
+        if a > 1:
+            detail = {}
+            if "bays" in sec_meta:
+                detail["bays"] = [_rings(q) for r in sec_meta["bays"]
+                                  for q in _polys(Polygon(r[0], r[1:]).buffer(0).intersection(bx))]
+            found.append({**sec_meta, **detail, "share": round(a / full, 4), "polys": [_rings(q) for q in parts]})
+    return found
 
 
 _sections = None  # per worker: (sections, STRtree over all their polygons, polygon → section)
@@ -469,24 +492,10 @@ def build_chunk(job):
         # Paid-parking sections clipped to the tile, with the share of each section's
         # spaces that falls inside it.
         if _sections is None:
-            secs = load_sections(area)
-            polys = [p for _, ps, _ in secs for p in ps]
-            owner = [n for n, (_, ps, _) in enumerate(secs) for _ in ps]
-            _sections = (secs, STRtree(polys), owner)
-        secs, stree, owner = _sections
+            _sections = parking_index(load_sections(area))
         layer = {}
         for (i, j), bx in boxes.items():
-            found = []
-            for n in sorted({owner[k] for k in stree.query(bx)}):
-                sec_meta, polys, full = secs[n]
-                parts = [q for p in polys for q in _polys(p.intersection(bx))]
-                a = sum(q.area for q in parts)
-                if a > 1:
-                    detail = {}
-                    if "bays" in sec_meta:
-                        detail["bays"] = [_rings(q) for r in sec_meta["bays"]
-                                          for q in _polys(Polygon(r[0], r[1:]).buffer(0).intersection(bx))]
-                    found.append({**sec_meta, **detail, "share": round(a / full, 4), "polys": [_rings(q) for q in parts]})
+            found = parking_tile(_sections, bx)
             if found:
                 layer[f"{i}_{j}"] = {"sections": found}
         out["parking"] = {"tiles": layer}
