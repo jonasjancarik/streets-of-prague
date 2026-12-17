@@ -43,7 +43,7 @@ impl Free {
             .all(f64::is_finite)
             || self.x.abs() > 10_000_000.
             || self.y.abs() > 10_000_000.
-            || !(5. ..=1500.).contains(&self.height)
+            || (self.height <= 0. || self.height > 1500.)
             || !(0. ..=75.).contains(&self.tilt)
         {
             return Err(Error::Invalid);
@@ -63,7 +63,7 @@ impl Free {
                 .all(f64::is_finite)
             || self.x.abs() > 10_000_000.
             || self.y.abs() > 10_000_000.
-            || !(5. ..=1500.).contains(&self.height)
+            || (self.height <= 0. || self.height > 1500.)
             || !(0. ..=75.).contains(&self.tilt)
         {
             return Err(Error::Invalid);
@@ -118,7 +118,15 @@ struct Session {
     hidden: bool,
     selected: usize,
 }
+#[derive(Clone, Copy)]
+struct Linked {
+    epoch:u32,
+    wanted:Free,
+    altitude:Option<f64>,
+    shown:Option<Free>,
+}
 pub struct State {
+    linked:Option<Linked>,
     session: Option<Session>,
     returning: Option<u32>,
     rows: [String; 8],
@@ -126,6 +134,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            linked:None,
             session: None,
             returning: None,
             rows: std::array::from_fn(|_| String::with_capacity(96)),
@@ -231,6 +240,19 @@ impl State {
         }
         Ok(true)
     }
+    pub(super) fn link(&mut self,epoch:u32,wanted:Free,altitude:Option<f64>)->Result<(),Error>{
+        if self.active() || epoch==0 || altitude.is_some_and(|v|!v.is_finite()) {return Err(Error::Invalid);}
+        wanted.eye_xy()?;
+        self.returning=None;
+        self.linked=Some(Linked{epoch,wanted,altitude,shown:None});
+        Ok(())
+    }
+    pub(super) fn free(&self)->bool { self.active() || self.linked.is_some() }
+    pub(super) fn release_link(&mut self){
+        if let Some(link)=self.linked.take() && link.shown.is_some() {
+            self.returning=Some(link.epoch);
+        }
+    }
     pub fn active(&self) -> bool {
         self.session.is_some()
     }
@@ -250,12 +272,16 @@ impl State {
         self.session.map(|s| s.wanted)
     }
     pub fn picture(&self) -> Option<Free> {
-        self.session.and_then(|s| s.picture)
+        self.session.and_then(|s| s.picture).or_else(||self.linked.and_then(|l|l.shown))
     }
     /// Only the current scene may request either retained Photo interest. Both
     /// persist while active: dropping terrain after readiness would make a far
     /// tilted target repeatedly retire/reload outside the eye's radius2.
     pub fn streaming(&self, epoch: u32) -> Result<Option<StreamInterest>, Error> {
+        if let Some(link)=self.linked {
+            if link.epoch!=epoch{return Err(Error::Stale);}
+            return Ok(Some(StreamInterest{epoch,eye:link.wanted.eye_xy()?,terrain:[link.wanted.x,link.wanted.y]}));
+        }
         let Some(s) = self.session else {
             return Ok(None);
         };
@@ -301,6 +327,7 @@ impl State {
             return Err(Error::Invalid);
         }
         self.returning=None;
+        self.linked=None;
         self.session = Some(Session {
             epoch,
             rewind_seconds: now % 60.,
@@ -342,6 +369,7 @@ impl State {
     /// Successful whole-scene commit only. Imported scene values stay authoritative;
     /// a failed candidate must keep this owner intact instead of calling reset.
     pub fn reset_on_commit(&mut self) {
+        self.linked=None;
         self.session = None;
         self.returning=None;
     }
@@ -377,6 +405,11 @@ impl State {
     pub fn wheel(&mut self, epoch: u32, delta_y: f64) -> Result<(), Error> {
         if !delta_y.is_finite() {
             return Err(Error::Invalid);
+        }
+        if let Some(link)=self.linked.as_mut() {
+            if link.epoch!=epoch{return Err(Error::Stale);}
+            link.wanted.height=(link.wanted.height*(delta_y*0.0012).exp()).clamp(5.,1500.);
+            return Ok(());
         }
         let s = self.session(epoch)?;
         s.wanted.height = (s.wanted.height * (delta_y * 0.0012).exp()).clamp(5., 1500.);
@@ -438,6 +471,15 @@ impl State {
         epoch: u32,
         mut terrain: impl FnMut(f64, f64) -> Option<f64>,
     ) -> Result<Option<Camera>, Error> {
+        if let Some(link)=self.linked.as_mut() {
+            if link.epoch!=epoch{return Err(Error::Stale);}
+            let c=link.wanted;
+            let Some(ground)=terrain(c.x,c.y) else{return Ok(None)};
+            let mut view=c.frame(link.altitude.unwrap_or(ground))?;
+            if link.altitude.is_none(){view.up=[0.,0.,-1.];}
+            link.shown=Some(c);
+            return Ok(Some(view));
+        }
         let s = self.session(epoch)?;
         let c = s.wanted;
         let Some(height) = terrain(c.x, c.y) else {
@@ -449,4 +491,28 @@ impl State {
         s.waiting = false;
         Ok(Some(frame))
     }
+}
+
+#[test]
+fn live_link_keeps_eye_and_target_while_the_town_runs() {
+    let mut state=State::default();
+    let camera=Free{x:10.,y:100.,height:2.,tilt:60.,heading:90.};
+    state.link(4,camera,None).unwrap();
+    assert!(state.free() && !state.active());
+    assert_eq!(state.original_paused(),None);
+    assert!(state.frame(4,|_,_|None).unwrap().is_none());
+    assert!(state.picture().is_none());
+    let demand=state.streaming(4).unwrap().unwrap();
+    assert_eq!(demand.terrain,[10.,100.]);
+    let frame=state.frame(4,|_,_|Some(7.)).unwrap().unwrap();
+    assert_eq!(frame.up,[0.,0.,-1.]);
+    assert_eq!(frame.eye,[demand.eye[0],9.,-demand.eye[1]]);
+    state.link(4,camera,Some(12.)).unwrap();
+    let fixed=state.frame(4,|_,_|Some(7.)).unwrap().unwrap();
+    assert_eq!(fixed.target,[10.,12.,-100.]);
+    assert_eq!(fixed.up,[0.,1.,0.]);
+    assert_eq!(state.streaming(5),Err(Error::Stale));
+    state.release_link();
+    assert!(!state.free() && state.returning(4));
+    assert!(state.streaming(4).unwrap().is_none());
 }

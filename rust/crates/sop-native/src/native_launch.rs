@@ -39,6 +39,8 @@ pub(super) struct Launch {
 /// launch arguments only. A later in-game load owns all of its own state.
 #[derive(clap::Args, Debug, Default)]
 pub(super) struct Situation {
+    #[arg(skip)]
+    pub(super) shot: Option<crate::native_start_location::Shot>,
     /// TYPE[,KMH]. Walk to the vehicle to board. Optional speed uses the pedals.
     #[cfg(feature="rapier-physics")]
     #[arg(long, requires="stream", value_parser=vehicle_request)]
@@ -81,7 +83,7 @@ impl crate::App {
     pub(super) fn apply_launch_situation(&mut self) -> Result<()> {
         let s = &self.options.situation;
         let vehicle=self.awaiting_launch_vehicle();
-        if (!vehicle && s.health.is_none() && s.stars.is_none() && s.look.is_none() && s.zoom.is_none())
+        if (!vehicle && s.shot.is_none() && s.health.is_none() && s.stars.is_none() && s.look.is_none() && s.zoom.is_none())
             || self.start.holds() || self.startup_pending() || self.game.paused || self.menu_loading
             || self.suspended || self.occluded || self.exit_requested
             || self.city_continuation.is_some() || self.fixed_frame_held() {
@@ -144,6 +146,16 @@ impl crate::App {
             self.game.orbit_yaw = yaw.to_radians();
             self.game.orbit_pitch = pitch.to_radians();
             self.game.camera.fresh = true;
+        }
+        if let Some(shot)=s.shot {
+            let map=self.streaming.as_ref().ok_or_else(||anyhow::anyhow!("camera map unavailable"))?.index();
+            if let Some((view,altitude))=shot.resolve(map)? {
+                self.photo.link(self.scene_epoch,view,altitude)?;
+                self.native_follow.select_view(&mut self.game,crate::View::Overhead);
+                self.release_look();
+            } else {
+                tracing::warn!("camera link outside indexed streets");
+            }
         }
         Ok(())
     }

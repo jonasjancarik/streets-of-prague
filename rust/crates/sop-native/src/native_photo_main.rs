@@ -29,7 +29,7 @@ impl Surface<'_> {
         let epoch=self.epoch;
         // main.ts still eases height before free overrides camPos. A Photo
         // drag awaiting its terrain must not pull the last picture off axis.
-        if self.photo.active() && let Some((centre,_))=self.zoom.viewpoint(epoch) {
+        if self.photo.free() && let Some((centre,_))=self.zoom.viewpoint(epoch) {
             let ground=self.zoom.view_ground(epoch);
             return self.zoom.advance_scene(epoch,subject,centre,[0.;2],dt,|_,_|ground);
         }
@@ -124,7 +124,7 @@ impl App {
     // Source distinguishes the actual lens (sky, trees, grass, blur)
     // from the models selected around the ground point below it.
     fn models_above(&self) -> Option<sop_render::source_viewpoint::View> {
-        if self.game.view != View::Overhead || self.photo.active()
+        if self.game.view != View::Overhead || self.photo.free()
             || !self.audio_preferences.graphics().above() {
             return None;
         }

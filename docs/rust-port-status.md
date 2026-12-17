@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R941 Stream live geographic cameras without pausing the player (17 Dec 2026)
+
+A streamed --camera accepts latitude,longitude,[altitude,]height,tilt,heading as well as existing diagnostic modes. Project against the selected survey, reject unindexed terrain, hold the eye and target independently, and apply terrain-relative north-up or fixed survey altitude with Source tilt and level rules. Live pictures use the free lens, model and weather selection and wheel zoom while simulation continues. Explicit player view, Photo entry and scene reset release the link. Retains the native photo target-circle residency policy. Full remote view and extreme tilt residency remain unverified. Native strict and test compilation passed.
+
 ## R940 Connect launch dialogue and release an existing seat before vehicle placement (17 Dec 2026)
 
 --dialog plays the two Source lines and objective through the existing mission HUD, input and portrait lifetime. Added verified Marek and policewoman descriptors to the one-speaker texture path. A preview owns no job or rewards. A combined --mission waits for dismissal to avoid overwriting the preview. --car from a driving save now requests one normal exit and waits for the physical cabin animation before placement. A scene change cancels it. Strict native and WebAssembly checks plus native/render test compilation passed. Verify launch combinations, portrait changes, narrow layouts, accessibility and cabin handoff in play.

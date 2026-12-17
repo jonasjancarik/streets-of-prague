@@ -498,8 +498,8 @@ struct Options {
     geocoding_endpoint:Option<String>,
     #[arg(long, default_value = "2_1")]
     tile: String,
-    /// tile, top (normal 100 m overhead), or eye (1.6 m pedestrian)
-    #[arg(long, default_value="tile", value_parser=["tile","top","eye"])]
+    /// tile, top, eye, or a live latitude,longitude,[altitude,]height,tilt,heading camera.
+    #[arg(long, default_value="tile", allow_negative_numbers=true)]
     camera: String,
     /// Map east,north start or diagnostic camera; streamed resume uses its saved location.
     #[arg(long, value_delimiter = ',')]
@@ -3629,6 +3629,7 @@ impl App {
     // Only explicit player choices write playerView. Scripted captures and
     // temporary Photo/ride cameras must leave the startup preference alone.
     fn select_player_view(&mut self, view: View) {
+        self.photo.release_link();
         self.native_follow.select_view(&mut self.game, view);
         self.settings_receipt = Some(self.audio_preferences.set_view(
             sop_app::persistence::preferences::SourceView::from_native(view)));
@@ -9219,7 +9220,7 @@ impl App {
             if self.pointer_panel()!=native_pointer::Panel::None || self.occluded || self.suspended {return Ok(false);}
         } else if !self.overhead_input_available() { return Ok(false); }
         self.pad.keyboard_used();
-        if self.photo.active() {
+        if self.photo.free() {
             self.photo.wheel(self.scene_epoch,delta_y).map_err(|_|native_overhead_zoom::Error::Input)?;
             self.refresh(0.);return Ok(true);
         }
@@ -9816,7 +9817,7 @@ impl App {
         let watching=self.approaching();
         if metro_watch || self.player_air.active(){self.waiting_view=Default::default();}
         let turning=self.options.heading_up && self.game.view==View::Overhead && !metro_watch
-            && !self.player_air.active() && !self.photo.active();
+            && !self.player_air.active() && !self.photo.free();
         let driving_subject=if turning {Subject::CentredDrive} else {Subject::Drive};
         if metro_watch || watching.is_some() || self.waiting_view.platform.is_some(){
             self.photo.end_return();
@@ -9870,11 +9871,11 @@ impl App {
             }
         };
         self.overhead_zoom_error=overhead.err();
-        if self.overhead_zoom_error.is_some() && self.game.view==View::Overhead && !self.photo.active(){
+        if self.overhead_zoom_error.is_some() && self.game.view==View::Overhead && !self.photo.free(){
             self.camera=previous_camera;
             return;
         }
-        if self.photo.active() {
+        if self.photo.free() {
             match self.photo.frame(self.scene_epoch, |x,y|world.ready(x,y).then(||world.ground(x,y))) {
                 Ok(Some(camera))=>{
                     if self.overhead_zoom.viewpoint(self.scene_epoch).is_some()
@@ -9942,14 +9943,14 @@ impl App {
         if self.camera.is_none() {
             return;
         }
-        if !self.photo.active() && (self.game.view==View::Overhead || metro_watch) {
+        if !self.photo.free() && (self.game.view==View::Overhead || metro_watch) {
             let nose=self.game.driving.then_some(self.game.car.h);
             match self.compass.advance(turning,nose,camera_dt) {
                 Ok(up)=>self.camera.as_mut().unwrap().up=up,
                 Err(error)=>{self.overhead_zoom_error=Some(error);self.camera=previous_camera;return;}
             }
         }
-        let shake_view=(self.game.view==View::Overhead || metro_watch) && !self.photo.active();
+        let shake_view=(self.game.view==View::Overhead || metro_watch) && !self.photo.free();
         Self::camera_shake_step(camera_dt,&mut self.camera_shake,&mut self.camera_jitter,
             &mut self.camera_random,None);
         if self.game.driving && self.render_life_size() && self.crash_camera.pending_cut() {
@@ -14258,6 +14259,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         )
         .init();
     let mut options = Options::parse();
+    options.situation.shot=native_start_location::Shot::parse(&options.camera)
+        .map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(options.situation.shot.is_none() || options.stream,"a geographic camera requires --stream");
     options.resolve_road_physics(cfg!(feature="rapier-physics"))?;
     anyhow::ensure!(!options.player_helicopters || options.rapier_r2 && options.stream, "--player-helicopters requires the streamed Rapier R2 foundation");
     sop_core::crowd::population::Settings::new(options.crowd_factor.unwrap_or(1.),options.crowd_room)?;

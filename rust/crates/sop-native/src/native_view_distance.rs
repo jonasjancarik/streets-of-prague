@@ -53,7 +53,7 @@ impl App {
     }
     pub(super) fn source_overhead_history(&self)->Result<Option<sop_render::OverheadHistory>>{
         if !self.options.rapier_r2||!self.options.source_atmosphere||self.game.view!=sop_core::play::View::Overhead
-            ||self.photo.active()||self.menu_loading||self.menu_candidate.is_some()||self.pending_restore.is_some()||self.cold_startup.is_some(){return Ok(None);}
+            ||self.photo.free()||self.menu_loading||self.menu_candidate.is_some()||self.pending_restore.is_some()||self.cold_startup.is_some(){return Ok(None);}
         let (Some(camera),Some(gpu),Some(stream))=(self.camera,&self.gpu,&self.streaming)else{return Ok(None);};
         // A rotating overhead camera uses the same circular coverage as north-up.
         // Keep the accepted centre separate from the final lens shake.

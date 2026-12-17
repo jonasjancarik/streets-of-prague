@@ -193,3 +193,57 @@ fn source_locations_use_lon_lat_and_the_active_projection() -> Result<()> {
     }
     Ok(())
 }
+
+/// Source ?camera=lat,lon,[altitude,]height,tilt,heading.
+/// The short form looks at the terrain and uses north as camera up.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shot {
+    point: Point,
+    altitude: Option<f64>,
+    height: f64,
+    tilt: f64,
+    heading: f64,
+}
+impl Shot {
+    pub(super) fn parse(text: &str) -> Result<Option<Self>, String> {
+        if matches!(text,"tile"|"eye"|"top") { return Ok(None); }
+        let mut fields = [0.;6];
+        let mut count=0;
+        for value in text.split(',') {
+            let number=sop_core::money::number_from_string(value.trim());
+            if count==fields.len() || !number.is_finite() {
+                return Err("expected latitude,longitude,[altitude,]height,tilt,heading".into());
+            }
+            fields[count]=number;
+            count+=1;
+        }
+        let (altitude,height,tilt,heading)=match count {
+            5=>(None,fields[2],fields[3],fields[4]),
+            6=>(Some(fields[2]),fields[3],fields[4],fields[5]),
+            _=>return Err("expected tile, eye, top or a five/six-number camera".into()),
+        };
+        if height<=0. || height>1500. || fields[0].abs()>90. || fields[1].abs()>180. {
+            return Err("geographic camera position or height outside range".into());
+        }
+        Ok(Some(Self {point:Point([fields[1],fields[0]]),altitude,height,tilt:tilt.clamp(0.,75.),heading}))
+    }
+    pub(super) fn resolve(self,map:&MapIndex)->Result<Option<(crate::native_photo::Free,Option<f64>)>>{
+        let Some([x,y])=self.point.surveyed(map,true)? else {return Ok(None)};
+        let view=crate::native_photo::Free{x,y,height:self.height,tilt:self.tilt,heading:self.heading};
+        Ok(Some((view,self.altitude.map(|a|a-map.reference()))))
+    }
+}
+
+#[test]
+fn link_preserves_coordinate_order_and_distinguishes_fixed_altitude() {
+    let free=Shot::parse("50,14,2,79,90").unwrap().unwrap();
+    assert_eq!(free.point.0,[14.,50.]);
+    assert_eq!(free.altitude,None);
+    assert_eq!(free.tilt,75.);
+    let fixed=Shot::parse("50,14,221,4,0,45").unwrap().unwrap();
+    assert_eq!(fixed.altitude,Some(221.));
+    assert_eq!(fixed.height,4.);
+    assert!(Shot::parse("eye").unwrap().is_none());
+    assert!(Shot::parse("50,14,0,70,10").is_err());
+    assert!(Shot::parse("50,14,120,NaN,10").is_err());
+}
