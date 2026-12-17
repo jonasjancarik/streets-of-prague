@@ -245,3 +245,4 @@ if __name__ == "__main__":
     data = refresh_displays(area, json.loads(path.read_text(encoding="utf-8"))) if "--refresh-displays" in sys.argv else shops(area)
     path.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     print("wrote", path, path.stat().st_size, "bytes")
+    subprocess.run(["node", str(Path(__file__).resolve().parents[1] / "scripts" / "rust-generate-shop-fronts.mjs"), str(path)], check=True)

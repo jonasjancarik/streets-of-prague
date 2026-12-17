@@ -217,6 +217,7 @@ impl Inputs {
         struct Shops {
             trades:Vec<String>,
             shops: Vec<Vec<f64>>,
+            #[serde(default)] names:Vec<String>,
         }
         #[derive(serde::Deserialize)]
         struct Furniture {
@@ -239,13 +240,25 @@ impl Inputs {
                     let data=serde_json::from_slice::<Shops>(&raw)?;
                     let valid = |trade:f64| trade>=0. && trade.fract()==0. && trade < data.trades.len() as f64;
                     rays.try_reserve_exact(data.shops.iter().filter(|r|r.len()>=5 && valid(r[4])).count())?;
-                    for r in data.shops {
+                    let names=data.names.iter().map(|n|n.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+                    let mut keys=std::collections::BTreeMap::new();
+                    for (ordinal,r) in data.shops.into_iter().enumerate() {
                         // Source mappedFrontages.read only emits a ray for
                         // an actual entry of the trade array.
                         if !(5..=7).contains(&r.len()) || !valid(r[4]) { continue; }
                         let name=&data.trades[r[4] as usize];
                         let [stock,word]=crate::building_close::tables().trades.get(name).copied().unwrap_or([-1,-1]);
-                        rays.push([r[0], r[1], r[2], r[3], 10.,f64::from(stock),f64::from(word)]);
+                        // Same first-occurrence key as the offline Source printer. Low six
+                        // bits are the word. The whole code must survive the f32 wall stream.
+                        let mut code=word;
+                        if let Some(&n)=r.get(5) && n>=0. && n.fract()==0.
+                            && let Some(label)=names.get(n as usize).filter(|s|!s.is_empty()){
+                            ensure!(ordinal<262143,"shop print identity exceeds exact wall representation");
+                            let closes=r.get(6).copied().unwrap_or(-1.);
+                            let id=*keys.entry((label.as_str(),word,closes.to_bits())).or_insert(ordinal as i32+1);
+                            code=id*64+if word<0{63}else{word};
+                        }
+                        rays.push([r[0], r[1], r[2], r[3], 10.,f64::from(stock),f64::from(code)]);
                     }
                 } else {
                     let plaques=serde_json::from_slice::<Furniture>(&raw)?.plaques;

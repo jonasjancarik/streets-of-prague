@@ -44,7 +44,8 @@ impl ReadyNativeShopSigns {
                     resource: wgpu::BindingResource::TextureView(&mask),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 12,
+                    binding:13,resource:wgpu::BindingResource::TextureView(&display.front_view)},
+                wgpu::BindGroupEntry{binding: 12,
                     resource: wgpu::BindingResource::Sampler(&mask_sampler),
                 },
             ],

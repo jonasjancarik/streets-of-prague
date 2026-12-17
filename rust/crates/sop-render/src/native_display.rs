@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
-pub const WGSL: &str = include_str!("../../../shaders/native_display.wgsl");
+pub const WGSL: &str = concat!(include_str!("../../../shaders/native_display.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"));
 pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
 pub const FRAME_UPLOAD_BYTES: u64 = 32;
 #[derive(Clone, Copy, Debug)]
@@ -66,9 +66,9 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_stone::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= 5120
-            && l.max_bindings_per_bind_group >= 8
+            && l.max_bindings_per_bind_group >= 14
             && l.max_samplers_per_shader_stage >= 6
-            && l.max_sampled_textures_per_shader_stage >= 9,
+            && l.max_sampled_textures_per_shader_stage >= 11,
         "source display aggregate limits"
     );
     Ok(())
@@ -98,7 +98,12 @@ pub(crate) fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     }
     e
 }
+mod fronts;
+pub use fronts::GPU_BYTES as FRONT_BYTES;
 pub(crate) struct ReadyNativeDisplay {
+    fronts:wgpu::Texture,
+    pub(crate) vinyl:wgpu::Texture,
+    pub(crate) front_view:wgpu::TextureView,
     pub(crate) token: Arc<()>,
     owner: Arc<()>,
     shared: Arc<()>,
@@ -123,7 +128,7 @@ impl ReadyNativeDisplay {
         shared_layout: &wgpu::BindGroupLayout,
         shared: &Arc<()>,
         stone: &ReadyNativeStone,
-        _assets: &CanonicalDisplayTextures,
+        mask:&crate::shop_signs::PreparedShopSigns,
         initial: &NativeDisplayFrame,
         shared_strips: Option<&wgpu::Texture>,
         filtering:crate::texture_filtering::Filtering,
@@ -151,9 +156,16 @@ impl ReadyNativeDisplay {
             contents: initial.uniform_bytes(),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        crate::building_plaster_mips::validate_format(adapter.get_texture_format_features(crate::native_shop_signs::MASK_FORMAT),adapter.get_downlevel_capabilities().flags)?;
+        let vinyl=crate::native_masonry::prepare_image(device,queue,mask.rgba(),crate::shop_signs::WIDTH,crate::shop_signs::HEIGHT);
+        let vinyl_view=vinyl.create_view(&Default::default());
+        let fronts=fronts::create(device,queue);
+        let front_view=fronts.create_view(&Default::default());
+        let mut layout_entries=entries();
+        let mut art=layout_entries[1];art.binding=13;layout_entries.push(art);art.binding=11;layout_entries.push(art);
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("retained source display material"),
-            entries: &entries(),
+            entries: &layout_entries,
         });
         let plaster = stone.plaster_view();
         let shop_view = shops.create_view(&Default::default());
@@ -169,7 +181,9 @@ impl ReadyNativeDisplay {
             layout: &material_layout,
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 0,
+                    binding:11,resource:wgpu::BindingResource::TextureView(&vinyl_view)},
+                wgpu::BindGroupEntry{binding: 13,resource:wgpu::BindingResource::TextureView(&front_view)},
+                wgpu::BindGroupEntry{binding: 0,
                     resource: frame.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
@@ -287,7 +301,7 @@ impl ReadyNativeDisplay {
             frame,
             material,
             pipeline,
-            _textures: [shops, strips],
+            _textures: [shops, strips],fronts,front_view,vinyl,
             strips_shared: shared_strips.is_some(),
         })
     }
@@ -336,6 +350,10 @@ impl crate::Renderer {
         assets: &CanonicalDisplayTextures,
         initial: &NativeDisplayFrame,
     ) -> Result<()> {
+        let mask=crate::shop_signs::PreparedShopSigns::embedded()?;
+        self.prepare_native_displays_mask(assets,initial,&mask).await
+    }
+    pub async fn prepare_native_displays_mask(&mut self,assets:&CanonicalDisplayTextures,initial:&NativeDisplayFrame,mask:&crate::shop_signs::PreparedShopSigns)->Result<()> {
         let generation = self.next_source_generation()?;
         ensure!(
             self.native_display.is_none(),
@@ -365,7 +383,7 @@ impl crate::Renderer {
             &atmosphere.layout,
             &atmosphere.token,
             stone,
-            assets,
+            mask,
             initial,
             self.car_environment
                 .as_ref()
@@ -389,7 +407,7 @@ impl crate::Renderer {
     pub fn retained_native_display_buffer_bytes(&self) -> u64 {
         if self.native_display.is_some() { 32 } else { 0 }
     }
-    pub fn retained_native_display_texture_bytes(&self)->u64{self.native_display.as_ref().map_or(0,|d|d._textures.iter().take(if d.strips_shared{1}else{2}).map(crate::texture_resolution::rgba_texture_bytes).sum())}
+    pub fn retained_native_display_texture_bytes(&self)->u64{self.native_display.as_ref().map_or(0,|d|crate::texture_resolution::rgba_texture_bytes(&d.fronts)+d._textures.iter().take(if d.strips_shared{1}else{2}).map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>())}
     pub fn retained_native_display_bytes(&self) -> u64 {
         self.retained_native_display_buffer_bytes() + self.retained_native_display_texture_bytes()
     }

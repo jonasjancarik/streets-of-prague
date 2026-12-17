@@ -354,13 +354,14 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
-    prepare_limited(source, key, PREPARATION_BYTES, &|| false)
+    prepare_limited(source, key, PREPARATION_BYTES, &|| false,&[])
 }
 pub(crate) fn prepare_limited(
     source: Arc<Source>,
     key: Key,
     limit: usize,
     cancelled: &impl Fn() -> bool,
+    prints:&[signs::Print],
 ) -> Result<Prepared> {
     ensure!(
         limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
@@ -398,6 +399,7 @@ pub(crate) fn prepare_limited(
     let ground = tables().f_ground[style];
     let storey = tables().f_storey[style]
         * (0.8 + (((f[3] - style as f64) * 1024.).floor() % 32.) * 0.45 / 31.);
+    let mut slots=[0i32;35];
     let mut displays = BTreeMap::<usize, (i32, i32)>::new();
     if bay >= 1.8 {
         for &[u, stock, word] in &w.shops {
@@ -419,7 +421,9 @@ pub(crate) fn prepare_limited(
                 if tables().f_door.contains(&layer) && !tables().shopfronts.contains(&layer) {
                     continue;
                 }
-                displays.insert(k as usize, (stock as i32, word as i32));
+                let (trade,slot)=signs::resolve(prints,word as i32);
+                slots[k as usize]=slot;
+                displays.insert(k as usize, (stock as i32, trade));
                 break;
             }
         }
@@ -594,7 +598,7 @@ pub(crate) fn prepare_limited(
                                 && (j.is_multiple_of(2)
                                     || !tables().shopfronts.contains(&module_at(j - 1, 0)))
                         },
-                        |m| m.1 >= 0,
+                        |m| m.1 >= 0 || slots[j]>0,
                     );
                 let room=mapped.or_else(||if shop{displays.get(&other).copied()}else{None});
                 let any=(pick(seed,group as f64,9.)*20.).floor() as usize;
@@ -604,6 +608,9 @@ pub(crate) fn prepare_limited(
                     _=>any,
                 };
                 let trade=mapped.map_or_else(||tables().stock_signs[stock],|m|m.1);
+                let own=if mapped.is_some(){slots[j]}else{0};
+                let lettering=if own>0{own*64+if trade<0{63}else{trade}}else{trade};
+                let room_slot=if mapped.is_some(){own}else if room.is_some(){slots.get(other).copied().unwrap_or_default()}else{0};
                 let furnishing = pick(seed, j as f64, 20. + row as f64);
                 let shape_key = layer * 4 + usize::from(row > 0) * 2 + usize::from(awning);
                 if let std::collections::btree_map::Entry::Vacant(e) = shapes.entry(shape_key) {
@@ -660,9 +667,9 @@ pub(crate) fn prepare_limited(
                     let value = if pane {
                         Some(furnishing)
                     } else if kind == 13 {
-                        Some(f64::from(trade))
+                        Some(f64::from(lettering))
                     } else if kind == 9 {
-                        Some((stock+1) as f64)
+                        Some((stock+1) as f64 + f64::from(room_slot*64))
                     } else {
                         None
                     };
@@ -685,7 +692,7 @@ pub(crate) fn prepare_limited(
                         face.ao,
                         face.kind,
                         face.paint,
-                        face.finish,
+                        if face.kind==13{Some(f64::from(lettering))}else{face.finish},
                         bay,
                     )?;
                     out.flight_tag = None;

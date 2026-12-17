@@ -7272,9 +7272,13 @@ impl App {
                                     if display_source.is_none() {
                                         display_source = Some(native_materials::early::displays(&assets::Assets::new(&material_assets)?,None,dimension).await?);
                                     }
-                                    renderer.prepare_native_displays(
+                                    if shop_signs_source.is_none(){
+                                        shop_signs_source=Some(tokio::task::spawn_blocking(||sop_render::shop_signs::PreparedShopSigns::embedded().map(Arc::new)).await??);
+                                    }
+                                    renderer.prepare_native_displays_mask(
                                         display_source.as_deref().context("canonical displays absent")?,
                                         packet.native_display_frame().context("initial display frame absent")?,
+                                        shop_signs_source.as_deref().context("shop print source absent")?,
                                     ).await
                                 }.await;
                                 if let Err(error) = displays {

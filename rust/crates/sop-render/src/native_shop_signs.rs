@@ -23,17 +23,17 @@ pub fn shader() -> String {
     format!(
         "{}\n{}",
         &source[..at],
-        include_str!("../../../shaders/native_shop_signs.wgsl")
+        concat!(include_str!("../../../shaders/native_shop_signs.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"))
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_windows::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= 2432
-            && l.max_bindings_per_bind_group >= 13
-            && l.max_sampled_textures_per_shader_stage >= 9
+            && l.max_bindings_per_bind_group >= 14
+            && l.max_sampled_textures_per_shader_stage >= 10
             && l.max_samplers_per_shader_stage >= 8
-            && l.max_non_sampler_bindings >= 15,
+            && l.max_non_sampler_bindings >= 16,
         "shop_signs aggregate resource caps"
     );
     Ok(())
@@ -55,7 +55,7 @@ fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     e.push(t);
     let mut s = e[2];
     s.binding = 12;
-    e.push(s);
+    e.push(s);t.binding=13;e.push(t);
     e
 }
 pub(crate) struct ReadyNativeShopSigns {
@@ -97,13 +97,8 @@ impl ReadyNativeShopSigns {
         )?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mask = crate::native_masonry::prepare_image(
-            device,
-            queue,
-            assets.rgba(),
-            shop_signs::WIDTH,
-            shop_signs::HEIGHT,
-        );
+        ensure!(assets.rgba().len()==shop_signs::BASE_BYTES,"canonical vinyl mask");
+        let mask=display.vinyl.clone();
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("retained source shop_signs material"),
             entries: &entries(),
@@ -173,7 +168,8 @@ impl ReadyNativeShopSigns {
                     resource: wgpu::BindingResource::TextureView(&mask_view),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 12,
+                    binding:13,resource:wgpu::BindingResource::TextureView(&display.front_view)},
+                wgpu::BindGroupEntry{binding: 12,
                     resource: wgpu::BindingResource::Sampler(&mask_sampler),
                 },
             ],
@@ -348,7 +344,7 @@ impl crate::Renderer {
         self.native_shop_signs.is_some()
     }
     pub fn retained_native_shop_signs_texture_bytes(&self) -> u64 {
-        if self.native_shop_signs.is_some() {
+        if self.native_display.is_some() {
             shop_signs::GPU_BYTES
         } else {
             0

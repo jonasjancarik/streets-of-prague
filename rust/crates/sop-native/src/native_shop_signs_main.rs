@@ -1,4 +1,4 @@
-//! Optional Source32-word artwork, retained across device recreation.
+//! Optional Source 38-word artwork, retained across device recreation.
 use crate::App;
 use anyhow::{Context, Result};
 use sop_render::{

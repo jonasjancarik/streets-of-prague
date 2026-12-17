@@ -48,7 +48,7 @@ pub(crate) const FRAME: usize = 4 * 1024 * 1024;
 /// Ground relief/sky-view atlas slots: the 9 resident pages and one spare.
 pub(crate) const RELIEF_CAPACITY: u32 = 10;
 const CPU: usize = 768 * 1024 * 1024 + sop_render::source_material_assets::STOCK_CPU_DELTA;
-const GPU: usize = 512 * 1024 * 1024 + sop_render::source_material_assets::STOCK_GPU_DELTA;
+const GPU: usize = 512 * 1024 * 1024 + sop_render::source_material_assets::STOCK_GPU_DELTA + (sop_render::native_display::FRONT_BYTES+sop_render::shop_signs::GPU_BYTES) as usize;
 const METADATA: usize = 256 * 1024;
 struct Cancel {
     flag: Arc<AtomicBool>,

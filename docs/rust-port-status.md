@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1029 Keep mapped shop lettering and window art live through wall replacement (17 Dec 2026)
+
+Source Canvas printer bakes five banners and seven levels per named trade and closing hour during shop data production. Close workers load checked pixels for 58 reusable name slots. Walls and published pages separately retain slots through retirement. Street glass and signs share the atlas and word mask through filtering and recovery, including shutters, glow, frosted bands, banners and stickers. Strict native and Wasm checks and test compilation passed. The old map has unnamed rows. Rebuild new shop data before verifying mapped names. Shader execution, visual equivalence, slot pressure and recovery remain unverified.
+
 ## R1028 Share twenty shop interiors across street and passage materials (17 Dec 2026)
 
 Rebuilt e0af0444 trade tables and 38 Czech word masks. Connected neighbouring stock, mapped vacancy rules, shelving scale, night lighting and the enlarged authenticated image to native displays and passage finishes. Both retain a single copy. Sequential recovery decodes the large facade first, with the fixed stock delta charged separately from portable page capacity. Strict native and Wasm checks and native, render and world test compilation passed. Recheck actual constrained recovery, shader validity, stock seams and passage lighting. Mapped names and window films follow.

@@ -49,7 +49,7 @@ const fn historical_metadata_bytes(walls:usize)->usize{ 2 * walls * std::mem::si
     + walls * std::mem::size_of::<Vec<StreetSummary>>()}
 // Preserve the complete historical24-wall invoice; pay every additional
 // Source Max selection/candidate row/Arc/draw envelope before allocation.
-const METADATA_BYTES:usize=plates::BYTES+40*std::mem::size_of::<Group<'static>>()+historical_metadata_bytes(WALLS)+(WALLS-24)*(
+const METADATA_BYTES:usize=building_close::signs::POOL_BYTES+plates::BYTES+40*std::mem::size_of::<Group<'static>>()+historical_metadata_bytes(WALLS)+(WALLS-24)*(
     std::mem::size_of::<Row>()+2*std::mem::size_of::<Interest>()
     +6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()
     +4*std::mem::size_of::<usize>())
@@ -263,6 +263,7 @@ pub struct Finished {
 }
 #[derive(Default)]
 pub struct State {
+    signs: building_close::signs::Pool,
     rows: Vec<Row>,
     pending: Vec<Pending>,
     kept: Vec<Kept>,
@@ -853,6 +854,13 @@ impl State {
                 self.backpressure = Some("shared close GPU overlap budget");
                 continue;
             };
+            let print_count=proposed.iter().map(|c|c.signs.len()).sum::<usize>();
+            let staging=if print_count>0{
+                // Pay for all seven copies, including the row alignment of small mips.
+                let Some(upload)=cache.reserve_temporary_gpu(print_count*(building_close::signs::BYTES+4096)) else{self.backpressure=Some("mapped shop staging");continue;};
+                let Some(meta)=cache.reserve_temporary_cpu(sop_render::PageRetirement::BYTES) else{self.backpressure=Some("mapped shop submission");continue;};
+                Some((upload,meta))
+            }else{None};
             let retirement = if old != 0 {
                 let Some(fence) = sop_render::PageRetirement::reserve(cache) else {
                     self.backpressure = Some("close retirement CPU credit");
@@ -883,7 +891,7 @@ impl State {
                     .facade_chunks,
                 &groups,
             ) {
-                Ok(p) => p.with_frontage_boards(board_gpu),
+                Ok(p) => p.with_frontage_boards(board_gpu).with_signs(self.signs.pin_page(proposed.iter().flat_map(|c|c.signs.iter()))),
                 Err(e) => {
                     self.backpressure = Some("complete material/page readiness");
                     tracing::debug!(%e,"close page remains coarse/current");
@@ -929,6 +937,7 @@ impl State {
             ensure!(cache.add_fine_gpu_from_claim(ticket,expected,&mut claim),
                 "close page lost its reserved generation");
             prepared.publish();
+            if let Some((upload,meta))=staging{renderer.publish_shop_prints(proposed.iter().flat_map(|c|c.signs.iter()),upload,meta);}
             if let Some(fence) = retirement {
                 fence.retire(renderer,cache,ticket,old)?;
             }
@@ -1021,6 +1030,7 @@ impl State {
                 cache.owns_temporary_cpu(&permit) && permit.bytes() >= required,
                 "close actual shared worker credit"
             );
+            let signs=self.signs.clone();
             let reserved = required - country_bytes;
             let scratch = assets.inner.country_scratch(cache, home);
             let world = p.world.clone();
@@ -1047,14 +1057,14 @@ impl State {
                                 crate::assets::dynamic_country::Credit::Worker(worker_guard.as_ref()),
                             )?.with_scratch(scratch.as_ref())?)
                         } else { None };
-                        let prepared = building_close::prepare_complete_reserved(
+                        let prepared = building_close::prepare_signed(
                             source,
                             worker_key,
                             &world,
                             &Capped(&assets, &cancel, country),
                             &|| cancel.load(Ordering::Acquire),
                             pin,
-                            reserved,
+                            reserved,Some(&signs),
                         ).await?;
                         ensure!(
                             prepared.peak_bytes <= reserved,

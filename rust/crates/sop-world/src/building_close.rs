@@ -17,11 +17,12 @@ pub const MAX_DOORSTEP_FLIGHTS: usize = 4 * MAX_SOURCE_WALLS + 16;
 /// Admission is still limited by the actual shared physical prop pool.
 pub const MAX_FRONTAGE_BOARDS: usize = 64;
 mod cell;
+pub mod signs;
 mod complete;
 mod flight;
 mod board;
 pub use board::{BOARD_TRIANGLES, BOARD_VERTICES, Board};
-pub use complete::{Complete, prepare_complete, prepare_complete_bounded, prepare_complete_reserved};
+pub use complete::{prepare_signed,Complete, prepare_complete, prepare_complete_bounded, prepare_complete_reserved};
 mod mask;
 pub use mask::{Mask, masked_indices};
 mod geometry;

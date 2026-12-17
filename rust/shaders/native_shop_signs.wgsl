@@ -4,11 +4,12 @@
 @fragment fn fs_shop_signs(input:Output)->@location(0) vec4<f32>{
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let bay=f.z/b;
  let u=clamp((.5-fract(f.x/bay))*1.55+.5,.004,.996);
- let v=(37.-floor(input.detail.w)+fract(input.detail.w))/38.;
+ let slot=floor(input.detail.w/64.);let word=modulo(floor(input.detail.w),64.);
+ let v=(37.-word+fract(input.detail.w))/38.;
  let ink=textureSample(sign_mask,sign_sampler,vec2(u,v)).r;
  let styles=array<u32,38>(0u,0u,0u,0u,3u,2u,1u,5u,4u,1u,6u,0u,0u,5u,0u,0u,0u,0u,0u,0u,0u,0u,1u,0u,2u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0u,0u);
  let colors=array(vec3(1.,.82,.58),vec3(1.,.16,.52),vec3(1.,.12,.07),vec3(.22,.48,1.),vec3(.18,1.,.42),vec3(1.,.58,.12),vec3(.25,1.,.5));
- let style=styles[min(37u,u32(floor(input.detail.w)))];
+ let style=styles[min(37u,u32(word))];
  let neon=style>0u&&style<6u;
  let tint=colors[style];
  let pos=vec2(u,v);
@@ -17,8 +18,18 @@
  let lettered=tint*(ink*1.5+glow*.22);
  let until=modulo(select(23.5,2.5,neon)-light.sky_ref.w,24.);
  let power=select(0.,light.control.z,until<18.&&f.y>1.5);
- let signage=select(lettered,tubes,neon)*power;
+ var signage=select(lettered,tubes,neon)*power;
  var wall=mix(input.color.rgb,vec3(.81,.72,.53),ink);
+ let at=vec2(u,fract(input.detail.w));let dx=dpdx(at);let dy=dpdy(at);
+ if(slot>.5){
+  let level=print_level(dx,dy,0.);
+  wall=print_sample(slot,at,0.,level);
+  if(f.y>1.5&&light.control.z>.001){
+   let lit=print_sample(slot,at,1.,level).r;
+   let halo=print_sample(slot,at,1.,print_level(dx,dy,3.5)).r;
+   signage=wall*(lit*2.2+halo)*(light.control.z*print_open(slot));
+  }
+ }
  wall=wall*(input.detail.y*mix(1.,.84,frame.parameters.x));
  let n=normalize(input.geometry_normal);let slope=(scan(f,input.detail).gb-vec2(.5))*(frame.parameters.y*.16);let tangent=vec3(n.z,0.,-n.x);
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
