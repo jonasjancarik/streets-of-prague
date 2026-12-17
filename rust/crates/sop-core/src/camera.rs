@@ -5,6 +5,7 @@ use crate::{
     play::{Game, Ground, View},
 };
 pub use eye::*;
+pub const WALK_CAMERA_HEIGHT: f64 = 90.;
 impl Game {
     pub fn camera(&mut self, ground: &impl Ground, dt: f64) -> Camera {
         let view = if self.driving {
@@ -35,7 +36,7 @@ impl Game {
         };
         if self.view == View::Overhead {
             return Camera {
-                eye: [x, z + 100., -y + 0.001],
+                eye: [x, z + WALK_CAMERA_HEIGHT, -y + 0.001],
                 target: [x, z, -y],
                 up: [0., 0., -1.],
                 fov: 55.,

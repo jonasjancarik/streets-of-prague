@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1063 Separate car and tram overhead camera lift (17 Dec 2026)
+
+Applied e0af0444 walking height 90m and car height 94m with capped 42m speed lift. Manual trams retain their independent spring target. Updated linked views, heading-up, cold lamp reach, shared core and photo/Metro regression cases. Strict Windows and Wasm checks and native/app/core test compilation passed before a test-only rounding tolerance adjustment. Original camera evidence remains historical. Recheck view radii, streaming, photo and handoffs.
+
 ## R1062 Separate the Zizkov tunnel portal from its buried lining (17 Dec 2026)
 
 Partitioned the supplied portal index by scaled triangle depth. Front geometry precedes coarse ground, the arch becomes two-sided inside, the tube disappears inside and the black end is overhead only. Shadows share visibility. Static inspection counted 1910 front, 1080 tube and 25 cap faces and supplied a regression test. Strict native and Wasm checks and native/world/render test compilation passed. Approach, bore exit and shadow views still need visual checks.

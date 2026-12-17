@@ -501,7 +501,7 @@ impl State {
             xy: here,
             ground: height,
             #[cfg(target_arch="wasm32")]
-            height: 100. * zoom,
+            height: sop_core::camera::WALK_CAMERA_HEIGHT * zoom,
         });
         self.ground = None;
         self.trip = None;
@@ -1216,7 +1216,7 @@ mod fare_tests {
             zoom.advance_scene(state.epoch,sop_app::overhead_zoom::Subject::Foot,platform,[0.;2],0.,|_,_|Some(12.)).unwrap();
             zoom.pad(1.75).unwrap();
             let first=state.camera(0.,&mut zoom,true).unwrap().unwrap();
-            assert_eq!((first.eye[1],first.fov,first.near),(112.,55.,0.2));
+            assert_eq!((first.eye[1],first.fov,first.near),(102.,55.,0.2));
             let mut notices=Vec::new();
             for _ in 0..4000 {
                 if let Some(name)=state.tick(&mut progress,&ReadyTrack,1./60.).unwrap(){

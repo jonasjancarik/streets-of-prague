@@ -387,7 +387,7 @@ mod controller_tests {
             let mut s=Surface{zoom:&mut zoom,epoch:1,photo:&mut photo,missing:&mut missing};
             s.follow(Subject::Drive(10.),[[7.,8.],[10.,0.]],dt,|_,_|panic!(),|_|panic!()).unwrap();
             // Preserve main.ts multiplication order, including rounding.
-            let h=if paused {100.}else{100.+(154.-100.)*(0.05*1.6)};
+            let h=if paused {90.}else{90.+(110.5-90.)*(0.05*1.6)};
             assert_eq!(zoom.viewpoint(1),Some(([0.;2],h)));
             assert_eq!(zoom.view_ground(1),Some(30.));
             assert_eq!(photo.frame(1,|_,_|Some(30.)).unwrap().unwrap().eye,shot.eye);
@@ -419,13 +419,13 @@ mod controller_tests {
         assert!(s.follow(Subject::Foot,motion,0.05,|_,_|None,|_|true).is_err());
         s.follow(Subject::Foot,motion,0.,|_,_|panic!(),|_|panic!()).unwrap();
         assert!((s.missing.unwrap()[0]-0.8*x).abs()<1e-10);
-        assert_eq!(s.zoom.viewpoint(1),Some(([x,-neg_y],100.)));
+        assert_eq!(s.zoom.viewpoint(1),Some(([x,-neg_y],90.)));
         s.follow(Subject::Foot,motion,0.05,|_,_|Some(10.),|_|true).unwrap();
         assert_eq!(*s.missing,None);
         assert_eq!(s.zoom.view_ground(1),Some(27.));
         assert!((s.zoom.viewpoint(1).unwrap().0[0]-0.8*x).abs()<1e-10);
         s.follow(Subject::Foot,motion,0.05,|x,_|(x==0.).then_some(10.),|_|false).unwrap();
-        assert_eq!(s.zoom.viewpoint(1),Some((actor,100.)));
+        assert_eq!(s.zoom.viewpoint(1),Some((actor,90.)));
         assert!(!s.photo.returning(1));
     }
 

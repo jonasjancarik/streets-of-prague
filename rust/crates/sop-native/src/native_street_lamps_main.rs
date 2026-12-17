@@ -188,7 +188,7 @@ impl App {
                 Actor {
                     point: [c.x, c.y],
                     velocity: [c.vx, c.vy],
-                    height: 120. + c.vx.hypot(c.vy) * 3.4,
+                    height: sop_app::overhead_zoom::car_height(c.speed()),
                     lead: 0.7,
                 }
             } else if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
@@ -212,7 +212,7 @@ impl App {
                 Actor {
                     point: [w.x, w.y],
                     velocity: [w.vx, w.vy],
-                    height: 100.,
+                    height: sop_core::camera::WALK_CAMERA_HEIGHT,
                     lead: 0.3,
                 }
             };

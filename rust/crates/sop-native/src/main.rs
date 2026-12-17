@@ -7711,7 +7711,7 @@ impl App {
             if mode == "top" {
                 camera.eye = [
                     camera.target[0],
-                    camera.target[1] + 100.0,
+                    camera.target[1] + sop_core::camera::WALK_CAMERA_HEIGHT,
                     camera.target[2] + 0.001,
                 ];
                 camera.up = [0.0, 0.0, -1.0];
@@ -9938,7 +9938,7 @@ impl App {
                         self.camera=previous_camera;
                         return;
                     };
-                    driving_subject(actual.speed)
+                    Subject::TramDriver{speed:actual.speed,centred:turning}
                 }else if let Some(o)=self.tram_service.owner.as_ref().filter(|o|o.active()){
                     Subject::Tram(o.ride.scale)
                 }else{Subject::Foot};

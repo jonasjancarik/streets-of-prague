@@ -24,7 +24,7 @@ fn camera_ground_is_read_only_until_a_supported_step_is_accepted() {
 
 fn camera() -> Camera {
     Camera {
-        eye: [12., 137.5, -8.999],
+        eye: [12., 127.5, -8.999],
         target: [12., 37.5, -9.],
         up: [0., 0., -1.],
         fov: 55.,
@@ -79,7 +79,7 @@ fn heading_up_matches_source_short_arc_pause_and_return_to_north() {
         let c=zoom.scene_frame().unwrap();
         assert_eq!(c.fov,38.);
         assert!((c.target[0]-2.*lead).abs()<1e-12);
-        assert!((zoom.height()-104.32).abs()<1e-12);
+        assert!((zoom.height()-91.64).abs()<1e-12);
     }
 }
 
@@ -90,16 +90,17 @@ fn continuous_source_camera_across_a_ride_flight_and_return_to_street() {
     let mut x=18.;
     let mut y=9.;
     let mut z=22.;
-    let mut height=100.;
+    let mut height=90.;
     assert!(zoom.scene_frame().is_err());
     for (subject,lead,wanted,actor_z,dt) in [
-        (Foot,0.3,100.,22.,0.04),
+        (Foot,0.3,90.,22.,0.04),
         (Tram(4.),0.5,161.,24.,0.05),
-        (Drive(15.),0.7,171.,23.,0.08),
-        (Foot,0.3,100.,25.,0.01),
+        (Drive(15.),0.7,118.75,23.,0.08),
+        (TramDriver{speed:15.,centred:true},0.1,171.,23.,0.08),
+        (Foot,0.3,90.,25.,0.01),
         (Helicopter{speed:24.,above_ground:62.},0.7,252.,21.,0.05),
-        (Foot,0.3,100.,78.,0.03),
-        (Foot,0.3,100.,12.,0.),
+        (Foot,0.3,90.,78.,0.03),
+        (Foot,0.3,90.,12.,0.),
     ] {
         zoom.advance_scene(9,subject,[18.,9.],[3.,-4.],dt,|_,_|Some(actor_z)).unwrap();
         x+=(18.+3.*lead-x)*dt*4.;
@@ -135,14 +136,15 @@ fn continuous_source_camera_across_a_ride_flight_and_return_to_street() {
 #[test]
 fn driving_interpolates_real_speed_and_uses_one_height_for_draw_and_radius() {
     let mut zoom = State::default();
-    let mut height = 100.;
+    let mut height = 90.;
     for (speed, dt, want) in [
-        (Some(0.), 1. / 60., 120.),
-        (Some(15.), 0.05, 171.),
-        (Some(22.), 0., 194.8),
-        (Some(15.), 1., 171.),
-        (Some(5.), 0.05, 137.),
-        (None, 0.05, 100.),
+        (Some(0.), 1. / 60., 94.),
+        (Some(15.), 0.05, 118.75),
+        (Some(22.), 0., 130.3),
+        (Some(15.), 1., 118.75),
+        (Some(5.), 0.05, 102.25),
+        (Some(42.), 0.05, 136.),
+        (None, 0.05, 90.),
     ] {
         let k: f64 = if want > height { 1.6 } else { 0.9 };
         height += (want - height) * (dt * k).min(1.);
@@ -154,7 +156,7 @@ fn driving_interpolates_real_speed_and_uses_one_height_for_draw_and_radius() {
         assert!((zoom.offscreen_radius(55., 1.5).unwrap() - radius).abs() < 1e-10);
     }
     let before = zoom.height();
-    for (speed, dt) in [(f64::MAX, 1.), (-1., 0.), (5., f64::NAN), (f64::NAN, 1.)] {
+    for (speed, dt) in [(f64::MAX, 1.), (f64::INFINITY, 1.), (-1., 0.), (5., f64::NAN), (f64::NAN, 1.)] {
         assert!(zoom.advance_drive(2, Some(speed), dt).is_err());
         assert_eq!(zoom.height(), before);
     }
@@ -162,9 +164,9 @@ fn driving_interpolates_real_speed_and_uses_one_height_for_draw_and_radius() {
     zoom.advance_drive(2, Some(10.), 0.).unwrap();
     assert_eq!(zoom.height(), before);
     zoom.advance_drive(2, Some(10.), 1.).unwrap();
-    assert_eq!(zoom.height(), 308.);
+    assert_eq!(zoom.height(), 221.);
     zoom.advance_drive(3, None, 0.).unwrap();
-    assert_eq!(zoom.height(), 200.);
+    assert_eq!(zoom.height(), 180.);
 }
 
 #[test]
@@ -202,15 +204,15 @@ fn source_input_clamps_preserve_actual_ground_and_default_projection_without_res
     zoom.wheel(100.).unwrap();
     assert!((zoom.factor() - (0.12f64).exp()).abs() < 1e-14);
     zoom.wheel(-100.).unwrap();
-    assert!((zoom.height() - 100.).abs() < 1e-12);
+    assert!((zoom.height() - 90.).abs() < 1e-12);
     zoom.wheel(f64::MAX).unwrap();
     assert_eq!(zoom.factor(), 4.);
     let far = zoom.frame(base).unwrap();
-    assert_eq!(far.eye[1], 437.5);
+    assert_eq!(far.eye[1], 397.5);
     assert_eq!(far.target, base.target);
     zoom.wheel(-f64::MAX).unwrap();
     assert_eq!(zoom.factor(), 0.5);
-    assert_eq!(zoom.frame(base).unwrap().eye[1], 87.5);
+    assert_eq!(zoom.frame(base).unwrap().eye[1], 82.5);
     for bad in [f64::NAN, f64::INFINITY] {
         assert!(zoom.wheel(bad).is_err());
         assert!(zoom.pad(bad).is_err());
@@ -228,7 +230,7 @@ fn source_input_clamps_preserve_actual_ground_and_default_projection_without_res
         let radius = State::default().offscreen_radius(55., aspect).unwrap();
         assert_eq!(
             radius,
-            100. * (55f64.to_radians() / 2.).tan() * 1f64.hypot(aspect) + 15.
+            90. * (55f64.to_radians() / 2.).tan() * 1f64.hypot(aspect) + 15.
         );
         assert!(State::default().offscreen_radius(55., aspect * 2.).unwrap() > radius);
     }

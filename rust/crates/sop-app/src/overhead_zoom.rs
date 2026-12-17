@@ -4,7 +4,12 @@ use sop_core::Camera;
 
 const MIN: f64 = 0.5;
 const MAX: f64 = 4.;
-const BASE: f64 = 100.;
+const BASE: f64 = sop_core::camera::WALK_CAMERA_HEIGHT;
+const CAR_HEIGHT:f64=94.;
+pub fn car_height(speed:f64)->f64{
+    let lift=speed*1.65;
+    if lift.is_finite() { CAR_HEIGHT + lift.min(42.) } else { lift }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Input,
@@ -51,9 +56,11 @@ fn ride_preserves_zoom_spring_and_cuts_only_at_the_two_station_boundaries() {
     z.advance_scene(5,Subject::Foot,[3.,5.],[0.;2],0.,|_,_|Some(20.)).unwrap();
     z.pad(2.).unwrap();
     z.advance_scene(5,Subject::Metro(150.),[10.,15.],[12.,-8.],0.,|_,_|Some(30.)).unwrap();
-    assert_eq!(z.viewpoint(5),Some(([3.,5.],100.)));
+    assert_eq!(z.viewpoint(5),Some(([3.,5.],90.)));
     z.advance_scene(5,Subject::Metro(150.),[10.,15.],[12.,-8.],0.1,|_,_|Some(30.)).unwrap();
-    assert_eq!(z.viewpoint(5),Some(([7.,8.2],132.)));
+    let (centre,height)=z.viewpoint(5).unwrap();
+    assert_eq!(centre,[7.,8.2]);
+    assert!((height-123.6).abs()<1e-12);
     assert_eq!(z.view_ground(5),Some(23.));
     assert!(z.cut_centre(6,[0.;2],None).is_err());
     assert!(z.cut_centre(5,[f64::NAN,1.],None).is_err());
@@ -61,7 +68,7 @@ fn ride_preserves_zoom_spring_and_cuts_only_at_the_two_station_boundaries() {
     assert_eq!(z.view_ground(5),Some(23.));
     z.cut_centre(5,[2102.,399.],Some(50.)).unwrap();
     z.advance_scene(5,Subject::Foot,[2102.,399.],[0.;2],0.,|_,_|Some(50.)).unwrap();
-    assert_eq!(z.scene_frame().unwrap().eye,[2102.,182.,-399.+0.001]);
+    assert_eq!(z.scene_frame().unwrap().eye,[2102.,173.6,-399.+0.001]);
 }
 
 pub fn overhead_axis([x,y,z]:[f64;3])->bool {
@@ -75,6 +82,7 @@ pub enum Subject {
     Foot,
     Drive(f64),
     CentredDrive(f64),
+    TramDriver { speed:f64, centred:bool },
     Tram(f64),
     Metro(f64),
     Helicopter { speed: f64, above_ground: f64 },
@@ -83,8 +91,10 @@ impl Subject {
     fn target(self, zoom: f64) -> Result<(f64, f64), Error> {
         let (height, lead) = match self {
             Self::Foot => (BASE * zoom, 0.3),
-            Self::Drive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.7),
-            Self::CentredDrive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.1),
+            Self::Drive(s) if s.is_finite() && s >= 0. => (car_height(s) * zoom, 0.7),
+            Self::CentredDrive(s) if s.is_finite() && s >= 0. => (car_height(s) * zoom, 0.1),
+            Self::TramDriver{speed,centred} if speed.is_finite() && speed>=0. =>
+                ((120. + speed * 3.4) * zoom, if centred {0.1} else {0.7}),
             Self::Tram(scale) if (1. ..=12.).contains(&scale) => ((125. + (scale - 1.) * 12.) * zoom, 0.5),
             Self::Metro(height) => (height * zoom, 0.25),
             Self::Helicopter { speed, above_ground } if speed.is_finite() && speed >= 0. =>
@@ -111,7 +121,7 @@ impl State {
     /// testkit.fromLink calls view(z) directly. The ordinary wheel limits
     /// apply on the next zoom input, not while restoring a shared view.
     pub fn linked_view(&mut self, epoch: u32, factor: f64, driving: bool) -> Result<(), Error> {
-        let height = if driving { 120. } else { BASE } * factor;
+        let height = if driving { CAR_HEIGHT } else { BASE } * factor;
         if !height.is_finite() || height <= 0. {
             return Err(Error::Input);
         }
@@ -220,7 +230,7 @@ impl State {
         }
         Ok(height)
     }
-    /// main.ts uses the actual car or manual tram speed even while viewing
+    /// main.ts uses the actual car speed even while viewing
     /// the street. Retain the same height for later visibility queries.
     pub fn advance_drive(&mut self, epoch: u32, speed: Option<f64>, dt: f64) -> Result<(), Error> {
         if !dt.is_finite() || dt < 0. || speed.is_some_and(|s| !s.is_finite() || s < 0.) {
@@ -233,7 +243,7 @@ impl State {
             return Ok(());
         }
         let current = previous.map_or(BASE * self.factor, |(_, h)| h);
-        let wanted = speed.map_or(BASE, |s| 120. + s * 3.4) * self.factor;
+        let wanted = speed.map_or(BASE, car_height) * self.factor;
         if !wanted.is_finite() {
             return Err(Error::Camera);
         }
@@ -350,7 +360,7 @@ impl State {
         Ok(camera)
     }
     /// Source passenger overhead height follows the actual shared ride scale.
-    /// Validate the genuine Core100m frame before applying that transit height;
+    /// Validate the genuine Core 90 m frame before applying that transit height;
     /// feeding a125m+ frame to `frame` would retain the previous street camera.
     #[cfg_attr(test, allow(dead_code, reason = "Other standalone carriers exclude the live passenger host"))]
     pub fn tram_frame(&self, camera: Camera, scale: f64) -> Result<Camera, Error> {
@@ -393,9 +403,9 @@ impl State {
 fn link_cuts_to_initial_car_height_before_the_speed_spring() {
     let mut zoom = State::default();
     zoom.linked_view(7, 1.25, true).unwrap();
-    assert_eq!(zoom.height(), 150.);
+    assert_eq!(zoom.height(), 117.5);
     assert!(zoom.linked_view(7, f64::MAX, false).is_err());
-    assert_eq!(zoom.height(), 150.);
+    assert_eq!(zoom.height(), 117.5);
     zoom.linked_view(8, 0.75, false).unwrap();
-    assert_eq!(zoom.height(), 75.);
+    assert_eq!(zoom.height(), 67.5);
 }
