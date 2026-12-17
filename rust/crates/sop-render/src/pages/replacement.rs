@@ -56,7 +56,7 @@ impl PreparedTileReplacement<'_> {
     pub fn publish(self) {
         let drawn=self.renderer.pages.get(&self.old).expect("checked old page").render_enabled;
         let next=self.renderer.pages.get_mut(&self.next).expect("checked page");
-        next.render_enabled=drawn;next.ready=true;
+        next.render_enabled=drawn;next.publish();
         self.renderer.publish_ground_relief(self.next);
         self.renderer.retire_tile(self.old);
     }
@@ -104,7 +104,7 @@ mod tests {
         );
         let page = Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            chunks: Vec::new(),
+            primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         };

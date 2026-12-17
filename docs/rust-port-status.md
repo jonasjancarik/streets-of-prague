@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R907 Order water, flat bridge shadows, rail beds and paint on published pages (17 Dec 2026)
+
+Water and shoreline now precede roads. Trambed and parking lines follow wear, then legacy flat bridges, station, rails, funicular, lane and arrow paint, zebras, covers, stairs, kerbs and wall shade. Flat bridges alone reuse finished GPU geometry at Source offset and opacity for their shadow. One-time stable phase links are charged in Page and GpuChunk and rebuilt on replacement, leaving immutable upload ordinals intact. Strict native and wasm, affected test compilation and the actual WGSL test passed. Recheck draw order, occlusion, page replacement, underground cuts and earlier ground evidence.
+
 ## R906 Apply Source launch graphics, water and clutter choices (17 Dec 2026)
 
 The host accepts --graphics, --water=on|off and --clutter=on|off before sizing textures, population and streaming. Preset and water are initial session values. Roof clutter remains a render and worker override across Auto, preset edits and device recovery, independent of stored preferences. Strict native and wasm checks, native/app test compilation and the focused preferences regression passed. Check actual launch, Auto transitions, device replacement and explicit edits in stabilization.

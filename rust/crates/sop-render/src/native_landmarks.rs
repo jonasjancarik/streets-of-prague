@@ -489,7 +489,7 @@ impl crate::Renderer {
             tram_expected: None,
             tram_source: false,
             tram_identity: None,
-            chunks: Vec::new(),
+            primary_heads: [0;4], chunks: Vec::new(),
             stone: Vec::new(),
             ready: false,render_enabled:None,
             water_chunks: None,

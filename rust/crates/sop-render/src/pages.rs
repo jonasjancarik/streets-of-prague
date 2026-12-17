@@ -48,6 +48,9 @@ pub(super) struct Page {
     pub tram_masks:Vec<crate::static_tram::Mask>,
     pub tram_expected:Option<usize>,pub tram_source:bool,
     pub tram_identity:Option<sop_world::static_tram::Identity>,
+    // One-based links leave the physical upload order and every external
+    // chunk ordinal intact. Zero terminates a phase (including empty pages).
+    pub(super) primary_heads:[usize;4],
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
@@ -67,6 +70,7 @@ pub(super) struct Page {
     pub(super) fallback_owner:Option<replacement::FallbackOwner>,
 }
 pub(super) struct GpuChunk {
+    primary_next:usize,
     storage: Storage,
     pub count: u32,
     pub double_sided: bool,
@@ -94,6 +98,50 @@ impl GpuChunk {
     }
 }
 impl Page {
+    /// Build stable Source draw chains once, after all prefixes have landed.
+    /// No sorting, allocations or duplicated draw scans on the frame path.
+    pub(super) fn publish(&mut self){
+        use sop_world::{MaterialFamily as M,render_roles::Role as R};
+        let mut heads=[0usize;10];
+        let mut tails=[0usize;10];
+        for (i,c) in self.chunks.iter_mut().enumerate().rev(){
+            let slot=match (c.material,c.role){
+                (M::TramBallast,_)=>1,
+                (_,R::RoadParkingPaint)=>2,
+                (M::LegacyBridge,_)=>3,
+                (_,R::RoadLanePaint)=>4,
+                (_,R::RoadArrowPaint)=>5,
+                (_,R::GroundRoadPaint)=>6,
+                (_,R::GroundUtility)=>7,
+                (_,R::GroundTread)=>8,
+                (_,R::GroundKerb)=>9,
+                _=>0,
+            };
+            c.primary_next=heads[slot];
+            if heads[slot]==0 {tails[slot]=i+1;}
+            heads[slot]=i+1;
+        }
+        for (phase,slots) in [0..1,1..3,3..4,4..10].into_iter().enumerate(){
+            let mut first=0;
+            for slot in slots.rev(){
+                if tails[slot]!=0{
+                    self.chunks[tails[slot]-1].primary_next=first;
+                    first=heads[slot];
+                }
+            }
+            self.primary_heads[phase]=first;
+        }
+        self.ready=true;
+    }
+    pub(super) fn primary_chunks(&self,phase:Option<usize>)->impl Iterator<Item=&GpuChunk>{
+        let mut next=phase.map_or(1,|i|self.primary_heads[i]);
+        std::iter::from_fn(move||{
+            let chunk=self.chunks.get(next.checked_sub(1)?)?;
+            next=if phase.is_some(){chunk.primary_next}else{next+1};
+            Some(chunk)
+        })
+    }
+
     pub(crate) fn renderable(&self)->bool{self.ready&&self.render_enabled.unwrap_or(true)}
     pub(crate) fn empty()->Self{Self::default()}
     pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
@@ -126,7 +174,7 @@ impl Page {
     }
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         self.check_commit(normal_chunks, stone_chunks)?;
-        self.ready = true;
+        self.publish();
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
@@ -210,8 +258,8 @@ impl Renderer {
         else {anyhow::ensure!(!page.ready&&page.chunks.is_empty(),"water owner must precede GPU chunks");page.water_chunks=Some(weak);}
         Ok(())
     }
-    pub fn world_material_chunks(&self) -> [usize; 33] {
-        let mut counts = [0; 33];
+    pub fn world_material_chunks(&self) -> [usize; 34] {
+        let mut counts = [0; 34];
         for c in self
             .pages
             .values()
@@ -431,11 +479,11 @@ impl Renderer {
         if poll { self.poll_device_loss()?; } else { self.device_loss.check_owner(&self.lighting_owner)?; }
         let page = self.pages.entry(ticket).or_insert(Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
+              primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         });
-        page.chunks.push(GpuChunk {
+        page.chunks.push(GpuChunk {primary_next:0,
             storage: Storage::Separate(vertices,indices),
             count: chunk.indices.len() as u32,
             bounds: chunk.bounds,
@@ -453,7 +501,7 @@ impl Renderer {
     }
     fn check_chunk_material(&self,chunk:&Chunk)->anyhow::Result<()>{
         anyhow::ensure!(
-            matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::Dirt|sop_world::MaterialFamily::PathMosaic|sop_world::MaterialFamily::TramBallast|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
+            matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::Dirt|sop_world::MaterialFamily::PathMosaic|sop_world::MaterialFamily::TramBallast|sop_world::MaterialFamily::LegacyBridge|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
             "prepare tunnel texture bindings before accepting textured chunks"
         );
         if let sop_world::MaterialFamily::Passage(finish)=chunk.material{anyhow::ensure!(finish<10&&self.native_passages_ready(),"complete passage material kit must be ready before tile publication");}
@@ -475,7 +523,7 @@ impl Renderer {
         let sizes=streams.map(|s|s.len());let n=prefix::count(&sizes,offset,limit)?;
         if offset==0{
             let page=self.pages.entry(ticket).or_default();anyhow::ensure!(page.chunks.len()==ordinal,"normal prefix Source ordinal");
-            page.chunks.push(GpuChunk{storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
+            page.chunks.push(GpuChunk {primary_next:0,storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
         }
         let c=self.pages.get_mut(&ticket).and_then(|p|p.chunks.get_mut(ordinal)).context("normal prefix exact page/chunk")?;
         anyhow::ensure!(c.written==offset&&c.sizes()==sizes&&c.material==chunk.material&&c.role==chunk.role&&c.count==chunk.indices.len() as u32&&c.bounds==chunk.bounds&&c.double_sided==chunk.double_sided&&c.visibility==chunk.visibility,"normal prefix immutable source mismatch");
@@ -504,7 +552,7 @@ impl Renderer {
             );
             assert!(self.ground_relief.as_ref().is_none_or(|a| a.ready_for(ticket).is_ok()), "requested ground relief requires its upload before commit");
             assert!(page.chunks.iter().all(|c|prefix::complete(&c.sizes(),c.written)),"incomplete Source page stream prefixes");
-            page.ready = true;
+            page.publish();
             self.publish_ground_relief(ticket);
         }
     }
@@ -556,7 +604,7 @@ impl Renderer {
             .entry(ticket)
             .or_insert(Page {
                 #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
+              primary_heads: [0;4], chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
                 ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             })
@@ -596,7 +644,7 @@ impl Renderer {
         if normal_chunks == 0 && stone_chunks == 0 {
             self.pages.entry(ticket).or_insert(Page {
                 #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
+              primary_heads: [0;4], chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
                 ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             });
@@ -627,7 +675,7 @@ mod tests {
     fn missing_either_primary_stream_cannot_commit_page() {
         let mut p = Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
+              primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         };

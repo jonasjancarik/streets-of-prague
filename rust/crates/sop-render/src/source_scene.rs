@@ -2232,6 +2232,8 @@ impl Renderer {
                     }
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
                     kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,crate::land_use::Stage::Early(asphalt.context("land requires asphalt")?.0));
+                    if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
+                    pass.set_bind_group(2,ground_bind.context("land wall ground mirror")?,&[]);
                     kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Face);
                     if !self.ground_picture_street {kit.draw_overhead_depth(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                     pass.set_pipeline(&source.world[0]);
@@ -2245,10 +2247,26 @@ impl Renderer {
                 // ground.ts: the joint gutter/oil shade lies on asphalt but
                 // under lane, parking and zebra paint on every visible page.
                 let split=cfg!(not(target_arch="wasm32"))&&land_use.is_some()&&ground_bind.is_some();
-                for painted in 0..=u8::from(split){
-                if painted!=0{
+                let bridges=split && self.pages.values().any(|page|page.renderable()&&page.primary_heads[2]!=0);
+                for phase in 0..=if split {3}else{0}{
+                if phase==2 && !bridges {continue;}
+                if phase!=0{
                     if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                        kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Wear));
+                        use crate::land_use::{Stage,Phase};
+                        match phase {
+                            1=>kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Stage::Late(ground,mirror.is_some(),Phase::Wear)),
+                            2=>{
+                                pass.set_bind_group(2,ground,&[]);
+                                kit.draw_bridge_shadows(&mut pass,&self.pages,main_view,self.world_view,&mut stats);
+                            }
+                            #[cfg(not(target_arch="wasm32"))]
+                            3=>{
+                                kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Stage::Late(ground,mirror.is_some(),Phase::Station));
+                                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
+                                kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Stage::Late(ground,mirror.is_some(),Phase::Funicular));
+                            }
+                            _=>unreachable!(),
+                        }
                     }
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1,&source.empty,&[]);
@@ -2259,9 +2277,8 @@ impl Renderer {
                 #[cfg(not(target_arch="wasm32"))]
                 let mut bound_geometry = None;
                 for page in self.pages.values().filter(|p|p.renderable()) {
-                    for chunk in &page.chunks {
+                    for chunk in page.primary_chunks(split.then_some(phase)) {
                         use sop_world::render_roles::Role;
-                        if split && (painted!=0)!=(chunk.material==sop_world::MaterialFamily::TramBallast||matches!(chunk.role,Role::GroundRoadPaint|Role::RoadLanePaint|Role::RoadParkingPaint|Role::RoadArrowPaint|Role::GroundUtility)){continue}
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
                         if land_use.is_some()&&page.land_source&&matches!(chunk.role,Role::GroundBase|Role::StepWall|Role::GroundCourtPaint){continue;}
                         stats.world_chunks += 1;
@@ -2296,9 +2313,9 @@ impl Renderer {
                             else if chunk.material==sop_world::MaterialFamily::CharlesStone&&packet.charles_stone.is_some_and(|i|i.street){self.charles_stone.as_ref().unwrap().bind(&mut pass,double,source.samples,ground_bind.context("Charles actual ground hook")?);}
                             else if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,double,chunk.material==sop_world::MaterialFamily::AreaSetts);}
-                            else if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint) && let Some((kit,_))=asphalt{
+                            else if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::LegacyBridge|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint) && let Some((kit,_))=asphalt{
                                 first_instance = kit.bind_for(&mut pass,double,chunk.material);
-                            } else if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::Dirt|sop_world::MaterialFamily::PathMosaic|sop_world::MaterialFamily::TramBallast|sop_world::MaterialFamily::AreaFlatLit) {
+                            } else if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::LegacyBridge|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::Dirt|sop_world::MaterialFamily::PathMosaic|sop_world::MaterialFamily::TramBallast|sop_world::MaterialFamily::AreaFlatLit) {
                                 pass.set_pipeline(if matches!(chunk.material,sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::AreaFlatLit){&source.area_world[usize::from(double)]}else{&source.world[usize::from(double)]});
                                 pass.set_bind_group(1, &source.empty, &[]);
                             } else {
@@ -2311,7 +2328,7 @@ impl Renderer {
                             }
                             // Source ground materials read the wet mirror at group 2; every
                             // other family here keeps its empty group 2.
-                            let ground_kit=road_finish.is_some()||(chunk.material==sop_world::MaterialFamily::CharlesStone&&packet.charles_stone.is_some_and(|i|i.street))||(chunk.material==sop_world::MaterialFamily::Pavement&&pavement.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&setts.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint)&&asphalt.is_some());
+                            let ground_kit=road_finish.is_some()||(chunk.material==sop_world::MaterialFamily::CharlesStone&&packet.charles_stone.is_some_and(|i|i.street))||(chunk.material==sop_world::MaterialFamily::Pavement&&pavement.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&setts.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::LegacyBridge|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint)&&asphalt.is_some());
                             match (ground_kit,ground_bind) {(true,Some(g))=>{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}_=>pass.set_bind_group(2,&source.empty,&[])}
                             material_state = state;
                         }
@@ -2332,7 +2349,7 @@ impl Renderer {
                         if chunk.material==sop_world::MaterialFamily::CharlesStone{if packet.charles_stone.is_some_and(|i|i.street){stats.charles_stone_draws+=1;stats.charles_stone_triangles+=u64::from(chunk.count/3);}else{stats.charles_stone_fallback_draws+=1;}}
                         if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                         if chunk.role==sop_world::render_roles::Role::MappedFence{stats.mapped_fence_fallback_draws+=1;}
-                        if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
+                        if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::LegacyBridge|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::Pavement{if pavement.is_some(){stats.world_pavement_draws+=1;}else{stats.world_pavement_fallback_draws+=1;}}
                         if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts){if setts.is_some(){stats.world_setts_draws+=1;}else{stats.world_setts_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::AreaFlatLit&&chunk.role!=sop_world::render_roles::Role::GroundUtility{stats.world_setts_fallback_draws+=1;}
@@ -2468,12 +2485,11 @@ impl Renderer {
                 if packet.charles_statues.0!=0{self.charles_statues.as_ref().unwrap().draw(&mut pass,crate::charles_statues::Pass{camera:&self.bind,atmosphere:&self.shared_atmosphere.as_ref().unwrap().bind,matrix:camera.view_projection,samples:source.samples,mask:packet.charles_statues.0,detail:packet.charles_statues.1},&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,source.samples,false,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-                if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
-                #[cfg(not(target_arch="wasm32"))]
-                if let (Some(kit),Some(ground))=(land_use,ground_bind){
-                    kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Station));
-                }
-                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
+
+
+
+                if land_use.is_none() && let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
+                if !split && let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
                 #[cfg(not(target_arch="wasm32"))]
                 if let (Some(kit),Some(ground))=(land_use,ground_bind){
                     kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Finish));

@@ -6,8 +6,10 @@ struct LandLayer{colour_alpha:vec4<f32>,properties:vec4<f32>};
 @vertex fn vs_land(@location(0) position:vec3<f32>,@location(1) lay:f32)->Output{var o:Output;o.world=position;o.normal=vec3(0.,1.,0.);o.color=land_layer.colour_alpha.rgb;o.clip=camera.view_projection*vec4(position,1.);o.view_depth=o.clip.w;o.lay=lay;return o;}
 @vertex fn vs_land_road(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@location(3) uv:vec2<f32>)->Output{
     var o:Output;
-    o.world=position;o.normal=normal;o.color=colour;
-    o.clip=camera.view_projection*vec4(position,1.);
+    let shadow=land_layer.properties.w>.5;
+    o.world=position+select(vec3(0.),vec3(3.,0.,3.5),shadow);
+    o.normal=normal;o.color=select(colour,land_layer.colour_alpha.rgb,shadow);
+    o.clip=camera.view_projection*vec4(o.world,1.);
     o.view_depth=o.clip.w;o.lay=uv.x;
     return o;
 }

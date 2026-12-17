@@ -156,7 +156,8 @@ pub(crate) fn road_slot(family:sop_world::MaterialFamily)->Option<usize>{
     use sop_world::MaterialFamily::*;
     match family {Dirt=>Some(0),PathMosaic=>Some(1),TramBallast=>Some(2),_=>None}
 }
-const ROAD_COUNT:usize=sop_world::land_use::ROAD_FINISHES.len();
+const BRIDGE_SHADOW:usize=sop_world::land_use::ROAD_FINISHES.len();
+const ROAD_COUNT:usize=BRIDGE_SHADOW+1;
 const LATE_COUNT:usize=ROAD_COUNT+sop_world::land_use::SPECS.len()-sop_world::land_use::EARLY_LAYERS+3+cfg!(not(target_arch="wasm32")) as usize;
 pub const LATE_LAYERS_CPU_BYTES:usize=2*LATE_COUNT*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>());
 pub const LATE_LAYERS_GPU_ALLOWANCE_BYTES:usize=3*32*LATE_COUNT;
@@ -169,6 +170,8 @@ pub(crate) enum Phase {
     Wear,
     #[cfg(not(target_arch="wasm32"))]
     Station,
+    #[cfg(not(target_arch="wasm32"))]
+    Funicular,
     #[cfg(not(target_arch="wasm32"))]
     Finish,
 }
@@ -247,6 +250,26 @@ impl Ready {
             }
         }
     }
+    // Legacy bridges only. The shadow is the same finished geometry offset
+    // in display space, including its original heights and tunnel visibility.
+    pub(crate) fn draw_bridge_shadows<'a>(
+        &'a self,p:&mut wgpu::RenderPass<'a>,
+        pages:&'a std::collections::BTreeMap<sop_world::streaming::Ticket,crate::pages::Page>,
+        main:crate::source_scene::MainView<'_>,view:(bool,bool),stats:&mut crate::diagnostics::DrawStats,
+    ){
+        self.bind_road(p,BRIDGE_SHADOW);
+        for c in pages.values().filter(|page|page.renderable()).flat_map(|page|page.primary_chunks(Some(2))) {
+            if !c.visibility.visible(view.0,view.1){continue;}
+            let mut bounds=c.bounds;
+            for corner in &mut bounds {corner[0]+=3.;corner[2]+=3.5;}
+            if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
+            p.set_vertex_buffer(0,c.vertices());
+            p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..c.count,0,0..1);
+            stats.world_draws+=1;
+            stats.triangles+=u64::from(c.count)/3;
+        }
+    }
     pub(crate) fn bind_road<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,slot:usize){
         p.set_pipeline(&self.road);
         p.set_bind_group(1,&self.binds[1+sop_world::land_use::SPECS.len()+slot],&[]);
@@ -272,7 +295,9 @@ impl Ready {
                 #[cfg(not(target_arch="wasm32"))]
                 Phase::Station => STATION..SPECS.len(),
                 #[cfg(not(target_arch="wasm32"))]
-                Phase::Finish => EARLY_LAYERS..STATION,
+                Phase::Finish => sop_world::land_use::WALL_SHADE..STATION,
+                #[cfg(not(target_arch="wasm32"))]
+                Phase::Funicular => EARLY_LAYERS..sop_world::land_use::STREET_WEAR,
                 Phase::Wear => EARLY_LAYERS..STATION,
             };
             // The late layers form a contiguous tail of each sorted bank.
@@ -512,6 +537,7 @@ impl crate::Renderer {
         for spec in std::iter::once(sop_world::land_use::BASE)
             .chain(sop_world::land_use::SPECS.iter().copied())
             .chain(sop_world::land_use::ROAD_FINISHES)
+            .chain([sop_world::land_use::Spec{name:"bridge_shadow",pattern:0,rgb:[0;3],alpha:0.28,season:0}])
         {
             let c = spec.colour();
             let data = [
@@ -522,7 +548,7 @@ impl crate::Renderer {
                 spec.pattern as f32,
                 spec.season as f32,
                 f32::from(spec.laid()),
-                0.,
+                f32::from(spec.name=="bridge_shadow"),
             ];
             let b = crate::buffer_upload::create(
                 &self.device,
@@ -695,7 +721,7 @@ impl crate::Renderer {
     ) -> Result<()> {
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            chunks: Vec::new(),
+            primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,
             land: Vec::new(),
             land_expected: None,

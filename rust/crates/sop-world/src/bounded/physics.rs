@@ -777,7 +777,7 @@ impl World {
             })?;
             if (crate::land_use::road_finish(name).is_some()||matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking"|"bridge")) && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
-                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::land_use::road_finish(name).map_or(match *name {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family)});
+                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::land_use::road_finish(name).map_or(match *name {"bridge"=>crate::MaterialFamily::LegacyBridge,"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt},|(family,_)|family)});
             }
             work += scans + mask_work;
         }

@@ -247,7 +247,7 @@ mod native {
                 let page = self.pages.entry(ticket).or_default();
                 let mut start = 0;
                 for (c, r) in run.iter().zip(layout(run, split, shared)) {
-                    page.chunks.push(GpuChunk {
+                    page.chunks.push(GpuChunk {primary_next:0,
                         storage: Storage::Run(b.clone(), r),
                         count: c.indices.len() as u32,
                         bounds: c.bounds,
