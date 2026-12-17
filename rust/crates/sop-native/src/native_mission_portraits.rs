@@ -337,20 +337,23 @@ fn rows(
     o.rows[0].push_str(line.name);
     let mut row = 2;
     let mut col = 0;
-    for word in line.text.split_whitespace() {
-        let n = word.chars().count();
-        ensure!(n <= cols, "mission word exceeds readable viewport");
-        if col > 0 && col + 1 + n > cols {
-            row += 1;
-            col = 0;
+    for paragraph in std::iter::once(line.text.as_str()).chain(line.objective) {
+        if col>0 { row+=2; col=0; }
+        for word in paragraph.split_whitespace() {
+            let n = word.chars().count();
+            ensure!(n <= cols, "mission word exceeds readable viewport");
+            if col > 0 && col + 1 + n > cols {
+                row += 1;
+                col = 0;
+            }
+            ensure!(row + 3 < ROWS, "mission text exceeds fixed HUD rows");
+            if col > 0 {
+                o.rows[row].push(' ');
+                col += 1;
+            }
+            o.rows[row].push_str(word);
+            col += n;
         }
-        ensure!(row + 3 < ROWS, "mission text exceeds fixed HUD rows");
-        if col > 0 {
-            o.rows[row].push(' ');
-            col += 1;
-        }
-        o.rows[row].push_str(word);
-        col += n;
     }
     row += 2;
     o.rows[row].push_str(footer);

@@ -18,8 +18,10 @@ pub enum Speaker {
     Mechanic,
     Barmaid,
     Bouncer,
+    Marek,
+    Policewoman,
 }
-pub const SPEAKERS: [Speaker; 8] = [
+pub const SPEAKERS: [Speaker; 10] = [
     Speaker::Courier,
     Speaker::Driver,
     Speaker::Paramedic,
@@ -28,6 +30,8 @@ pub const SPEAKERS: [Speaker; 8] = [
     Speaker::Mechanic,
     Speaker::Barmaid,
     Speaker::Bouncer,
+    Speaker::Marek,
+    Speaker::Policewoman,
 ];
 #[derive(Clone, Copy)]
 pub struct Descriptor {
@@ -38,7 +42,7 @@ pub struct Descriptor {
     pub encoded: usize,
     pub hash: [u8; 32],
 }
-const CAST: [Descriptor; 8] = [
+const CAST: [Descriptor; 10] = [
     Descriptor {
         id: "courier",
         path: "portraits/courier.webp",
@@ -103,6 +107,22 @@ const CAST: [Descriptor; 8] = [
         encoded: 102196,
         hash: digest(b"40d0d4eaebd9958cea4f9ff4aabf10fc57f1037ae2df11f05ceffaa4702fcfe8"),
     },
+    Descriptor {
+        id: "marek",
+        path: "portraits/marek.webp",
+        width: 520,
+        height: 904,
+        encoded: 89522,
+        hash: digest(b"196de3409f382397cd6ed563bc0c1a8199d5c52acfca6159095848303bba5679"),
+    },
+    Descriptor {
+        id: "policewoman",
+        path: "portraits/policewoman.webp",
+        width: 581,
+        height: 994,
+        encoded: 111630,
+        hash: digest(b"df0a46f0bad6ab175725b2c9e4f50b23d108420165cb37914cee74dbe50975ff"),
+    },
 ];
 const SKY: Descriptor = Descriptor {
     id: "hradcany",
@@ -156,9 +176,9 @@ pub const TEXTURE_BYTES: u64 = (PORTRAIT_EXTENT.0 as u64 * PORTRAIT_EXTENT.1 as 
     + SKY_EXTENT.0 as u64 * SKY_EXTENT.1 as u64)
     * 4;
 pub const GPU_BYTES: u64 = TEXTURE_BYTES + portraits::INSTANCE_BYTES;
-pub const ENCODED_BYTES: usize = 1_259_552;
-/// Qualified fixed-asset decoder/output/encoded/bleed envelope. The real nine-
-/// asset allocation regression peaks at21,612,689B (skyline+encoded); only one
+pub const ENCODED_BYTES: usize = 1_460_704;
+/// Qualified fixed-asset decoder/output/encoded/bleed envelope. The original nine-
+/// asset allocation regression peaked at 21,612,689B (skyline+encoded); only one
 /// image decodes at a time. This is a loan ceiling, not an allocator/driver RSS claim.
 pub const DECODE_PREPARATION_BYTES: usize = 32 * 1024 * 1024;
 pub struct Decoded {

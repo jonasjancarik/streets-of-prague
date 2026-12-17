@@ -61,6 +61,7 @@ pub struct Line {
     pub name: &'static str,
     /// Full prepared source text, including original punctuation.
     pub text: String,
+    pub objective: Option<&'static str>,
 }
 /// Prepare before the mission accepts the run. No gameplay or lease mutation.
 pub struct Prepared {
@@ -210,12 +211,18 @@ impl Prepared {
         };
         let lines: Vec<_> = lines
             .into_iter()
-            .map(|text| Line { who, name, text })
+            .map(|text| Line { who, name, text, objective: None })
             .collect();
+        Self::from_lines(lang, lines)
+    }
+    fn from_lines(lang: Lang, lines: Vec<Line>) -> Result<Self, Error> {
         let mut rows: Vec<_> = (0..lines.len()).map(|_| empty_rows()).collect();
         for (i, line) in lines.iter().enumerate() {
             rows[i][0].push_str(line.name);
             wrap(&line.text, &mut rows[i][2..12])?;
+            if let Some(objective) = line.objective {
+                wrap(objective, &mut rows[i][10..13])?;
+            }
             rows[i][13].push_str(footer(lang, i + 1 < lines.len()));
         }
         Ok(Self {
@@ -278,18 +285,35 @@ impl State {
         if prepared.run == 0 {
             return Err(Error::Invalid);
         }
-        let generation = self.generation.checked_add(1).ok_or(Error::Limit)?;
-        let lease = Lease {
-            owner: Arc::clone(&self.owner),
-            generation,
-            run: prepared.run,
-        };
+        let run = prepared.run;
+        self.activate(prepared);
+        Ok(Lease { owner: Arc::clone(&self.owner), generation: self.generation, run })
+    }
+    /// A preview owns a generation and portraits, never a job or its lease.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn preview(&mut self, lang: Lang) -> Result<(), Error> {
+        self.preflight_play()?;
+        let prepared=Prepared::from_lines(lang,vec![
+            Line {
+                who: "marek", name: "Marek",
+                text: "Come around the back. Don\u{2019}t use the main entrance. I\u{2019}ll be waiting by the tram stop.".into(),
+                objective: Some(if lang==Lang::Cs {"Nov\u{fd} \u{fa}kol  Meet Marek behind the block"} else {"New objective  Meet Marek behind the block"}),
+            },
+            Line {
+                who: "policewoman", name: "Officer Nov\u{e1}kov\u{e1}",
+                text: "You there. Seen a man in a green jacket come this way?".into(),
+                objective: None,
+            },
+        ])?;
+        self.activate(prepared);
+        Ok(())
+    }
+    fn activate(&mut self,prepared:Prepared) {
         self.lang = prepared.lang;
         self.prepared = Some(prepared);
-        self.generation = generation;
+        self.generation += 1;
         self.line = 0;
         self.completion = Completion::Pending;
-        Ok(lease)
     }
     /// Like source i18n: prepared line text stays fixed; next() gets the new footer.
     pub fn set_language(&mut self, lang: Lang) {
@@ -359,7 +383,7 @@ impl State {
     pub fn status(&self) -> Status {
         Status {
             active: self.active(),
-            run: self.prepared.as_ref().map(|p| p.run),
+            run: self.prepared.as_ref().map(|p| p.run).filter(|r|*r!=0),
             line: self.active().then_some(self.line + 1),
             portrait_ready: false,
         }
@@ -449,9 +473,27 @@ mod preflight_tests {
         assert_eq!(s.generation, u64::MAX);
         assert!(!s.active());
     }
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn preview_switches_speaker_without_a_job_or_stale_objective() {
+        let mut state=State::default();
+        state.preview(Lang::En).unwrap();
+        assert_eq!(state.status().run,None);
+        assert!(state.rows()[10].contains("Meet Marek"));
+        let first=state.picture_key().unwrap();
+        assert_eq!(first.who,"marek");
+        assert_eq!(state.preview(Lang::En),Err(Error::Busy));
+        assert!(state.handle(Key::Other) && state.picture_matches(&first));
+        assert!(state.handle(Key::Enter));
+        assert!(!state.picture_matches(&first));
+        assert_eq!(state.current_line().unwrap().who,"policewoman");
+        assert!(state.rows()[10].is_empty());
+        assert!(state.handle(Key::Space) && !state.active());
+        state.preflight_play().unwrap();
+    }
     #[test]
     fn portrait_line_identity_never_survives_advance_cancel_or_foreign_owner(){
-        let prepared=||Prepared{run:1,lang:Lang::En,lines:vec![Line{who:"courier",name:"Fofr",text:"First".into()},Line{who:"courier",name:"Fofr",text:"Second".into()}],rows:vec![empty_rows(),empty_rows()]};
+        let prepared=||Prepared{run:1,lang:Lang::En,lines:vec![Line{objective:None,who:"courier",name:"Fofr",text:"First".into()},Line{objective:None,who:"courier",name:"Fofr",text:"Second".into()}],rows:vec![empty_rows(),empty_rows()]};
         let mut state=State::default();let lease=state.play(prepared()).unwrap();let old=state.picture_key().unwrap();
         let mut other=State::default();let _foreign=other.play(prepared()).unwrap();assert!(!other.picture_matches(&old));
         assert!(state.picture_matches(&old));state.handle(Key::E);assert!(!state.picture_matches(&old));

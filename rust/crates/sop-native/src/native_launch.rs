@@ -43,6 +43,9 @@ pub(super) struct Situation {
     #[cfg(feature="rapier-physics")]
     #[arg(long, requires="stream", value_parser=vehicle_request)]
     car: Option<(&'static str, f64)>,
+    #[cfg(feature="rapier-physics")]
+    #[arg(skip)]
+    exit_epoch: Option<u32>,
     /// Initial player health after the chosen game has loaded.
     #[arg(long, requires="stream", allow_negative_numbers=true)]
     health: Option<String>,
@@ -69,17 +72,41 @@ fn numbers(value: Option<&str>) -> Option<[f64; 2]> {
 }
 
 impl crate::App {
+    pub(super) fn awaiting_launch_vehicle(&self) -> bool {
+        #[cfg(feature="rapier-physics")]
+        { self.options.situation.car.is_some() }
+        #[cfg(not(feature="rapier-physics"))]
+        { false }
+    }
     pub(super) fn apply_launch_situation(&mut self) -> Result<()> {
         let s = &self.options.situation;
-        #[cfg(feature="rapier-physics")]
-        let vehicle=s.car.is_some();
-        #[cfg(not(feature="rapier-physics"))]
-        let vehicle=false;
+        let vehicle=self.awaiting_launch_vehicle();
         if (!vehicle && s.health.is_none() && s.stars.is_none() && s.look.is_none() && s.zoom.is_none())
             || self.start.holds() || self.startup_pending() || self.game.paused || self.menu_loading
             || self.suspended || self.occluded || self.exit_requested
             || self.city_continuation.is_some() || self.fixed_frame_held() {
             return Ok(());
+        }
+        // Source kit.drive first relinquishes the previous seat. Request
+        // exactly one ordinary exit and let the existing door/return owner
+        // finish. A later scene must never inherit the old command.
+        #[cfg(feature="rapier-physics")]
+        if vehicle {
+            if s.exit_epoch.is_some_and(|epoch|epoch!=self.scene_epoch) {
+                self.options.situation=Situation::default();
+                return Ok(());
+            }
+            if self.game.boarding.active() || self.retained_r2_frame() {
+                return Ok(());
+            }
+            if self.game.driving && s.exit_epoch.is_none() {
+                self.options.situation.exit_epoch=Some(self.scene_epoch);
+                match self.interact_native() {
+                    Ok(true) if self.game.boarding.active()=>return Ok(()),
+                    Err(error)=>tracing::warn!(%error,"launch vehicle exit unavailable"),
+                    _=>{}
+                }
+            }
         }
         let s = std::mem::take(&mut self.options.situation);
         #[cfg(feature="rapier-physics")]

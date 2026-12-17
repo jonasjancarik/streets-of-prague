@@ -618,6 +618,12 @@ impl NativeMissionRuntime {
             .or(self.scheduler.fault())
             .or(self.passenger.fault())
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn preview_dialog(&mut self, epoch:u64) -> Result<(), Error> {
+        self.check(epoch)?;
+        if self.snapshot().state != State::Idle { return Err(Error::Unready("mission already active")); }
+        self.dialog.preview(self.lang).map_err(ui)
+    }
     pub fn dialog_active(&self) -> bool {
         self.dialog.active()
     }
@@ -1461,7 +1467,7 @@ impl NativeMissionRuntime {
         }));
         let current_line = self
             .current_line()
-            .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
+            .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text,"objective":v.objective}));
         serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done(),"wreck_done":self.wreck_done(),"getaway_done":self.getaway_done(),"ambulance_done":self.ambulance_done(),"fire_done":self.fire_done(),"tram_done":self.tram_done()},"plan":plan,"ambulance_hospitals":self.hospitals.as_ref().map(|h|serde_json::json!({"count":h.items().len(),"bytes":h.retained_bytes(),"reserved":HOSPITAL_BYTES})),"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"tram_vehicle":self.view.and_then(|v|v.tram),"tram_shift":self.plan().and_then(Plan::tram).map(|t|serde_json::json!({"served":t.served,"open":t.open.is_some(),"next":t.target().map(|p|&p.name)})),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"fire_job":self.fire_job.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }

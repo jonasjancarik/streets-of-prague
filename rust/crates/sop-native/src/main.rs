@@ -447,6 +447,9 @@ struct Options {
     /// Request a Source job once, when city life is ready.
     #[arg(long, requires_all=["stream","traffic","crowd"], value_parser=native_launch::mission)]
     mission: Option<sop_core::taxi_mission::Family>,
+    /// Show the two-line Source dialogue preview on entering the city.
+    #[arg(long, requires_all=["stream","traffic","crowd"])]
+    dialog: bool,
     #[command(flatten)]
     location: native_start_location::Location,
     /// Source language override for this launch (cs or en).
@@ -8597,12 +8600,19 @@ impl App {
     }
     fn launch_mission(&mut self) {
         use sop_core::taxi_mission::{Family, Key};
-        let Some(family) = self.options.mission else {return;};
+        if self.awaiting_launch_vehicle() || (!self.options.dialog && self.options.mission.is_none()) {return;}
         if self.start.holds() || self.startup_pending() || self.game.paused || self.menu_loading
             || self.suspended || self.occluded || self.exit_requested || self.city_continuation.is_some()
             || self.fixed_frame_held() || !self.mission_ready() {
             return;
         }
+        if std::mem::take(&mut self.options.dialog)
+            && let Some(runtime)=self.missions.as_mut()
+            && let Err(error)=runtime.preview_dialog(u64::from(self.scene_epoch)) {
+            tracing::warn!(%error,"launch dialogue unavailable");
+        }
+        if self.missions.as_ref().is_some_and(|m|m.dialog_active()) {return;}
+        let Some(family)=self.options.mission else {return;};
         match family {
             Family::Tour if self.mission_sights.is_none() && self.mission_sights_error.is_none() => return,
             Family::Courier if !self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())

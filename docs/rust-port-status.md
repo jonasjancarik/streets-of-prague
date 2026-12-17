@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R940 Connect launch dialogue and release an existing seat before vehicle placement (17 Dec 2026)
+
+--dialog plays the two Source lines and objective through the existing mission HUD, input and portrait lifetime. Added verified Marek and policewoman descriptors to the one-speaker texture path. A preview owns no job or rewards. A combined --mission waits for dismissal to avoid overwriting the preview. --car from a driving save now requests one normal exit and waits for the physical cabin animation before placement. A scene change cancels it. Strict native and WebAssembly checks plus native/render test compilation passed. Verify launch combinations, portrait changes, narrow layouts, accessibility and cabin handoff in play.
+
 ## R939 Use physical pedals for launch speed and moving road return (17 Dec 2026)
 
 --car TYPE[,KMH] accepts a signed target. The optional command waits for the selected lease and actual seated driver, yields to driver input or focus loss, and expires on a stall, exit, epoch change or 30 seconds. Back on road now applies the service brakes above 4 m/s before reassessing direction from readback. A changed deck cancels the command. No pose or velocity edits. Entry still requires walking to the door, launch while driving is unsupported, and inaccessible or overturned cars have no forced recovery. Native strict and test compilation passed. Verify handling, cancellation, receipt order and traction on actual streets.
