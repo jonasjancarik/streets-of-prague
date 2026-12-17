@@ -59,17 +59,18 @@ pub(super) struct Request {
     pub station: bool,
 }
 
+use crate::native_urgent::Urgent;
 impl Request {
     pub(super) async fn index(self, data: &TrackedAssets, capped: bool) -> Result<Arc<MapIndex>> {
         let mut index = if capped {
-            MapIndex::fetch_survey(&crate::native_physics_io::Capped(data), self.power).await?
+            MapIndex::fetch_survey(&Urgent(&crate::native_physics_io::Capped(data)), self.power).await?
         } else {
-            MapIndex::fetch_survey(data, self.power).await?
+            MapIndex::fetch_survey(&Urgent(data), self.power).await?
         };
         index.bridge_preview = self
             .resolve(&index, |path| async move {
                 let start = Instant::now();
-                let bytes = data.inner.read_bounded(path, FILE_LIMIT).await;
+                let bytes = crate::native_urgent::read(|| data.inner.read_bounded(path, FILE_LIMIT)).await;
                 data.trace.span(
                     format!("survey:{path}"),
                     start,
@@ -87,7 +88,7 @@ impl Request {
                 } else {
                     sop_world::MAX_ASSET_BYTES
                 };
-                let bytes = data.inner.read_bounded(path, limit).await;
+                let bytes = crate::native_urgent::read(|| data.inner.read_bounded(path, limit)).await;
                 data.trace.span(
                     format!("survey:{path}"),
                     start,
@@ -113,7 +114,7 @@ impl Request {
         if self.roads.roadprofiles && !self.roads.roadsurfaces && !index.built.is_empty() {
             let path = "road-profile.json";
             let start = Instant::now();
-            let bytes = data.inner.read_bounded(path, 2 * 1024 * 1024).await;
+            let bytes = crate::native_urgent::read(|| data.inner.read_bounded(path, 2 * 1024 * 1024)).await;
             data.trace.span(
                 format!("survey:{path}"),
                 start,

@@ -2,7 +2,7 @@
 //! loan. Only the exact failed ticket can return to normal admission.
 use super::{CPU_WORLDS, Cache, Duration, Instant, Readiness, Ticket};
 
-pub(super) fn transport(error: &anyhow::Error) -> bool {
+pub(crate) fn transport(error: &anyhow::Error) -> bool {
     error.chain().any(|e| {
         if let Some(http) = e.downcast_ref::<reqwest::Error>() {
             return http.is_connect()

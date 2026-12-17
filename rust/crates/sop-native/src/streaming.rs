@@ -1,5 +1,6 @@
 //! Native workers and bounded installation; shared cache owns readiness.
 mod download_retry;
+pub(crate) use download_retry::transport;
 mod passenger_ahead;
 mod photo;
 pub(crate) use passenger_ahead::PassengerAhead;

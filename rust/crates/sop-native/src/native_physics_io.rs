@@ -1,6 +1,7 @@
 //! R1 worker envelopes retain their reservation through event/stale completion.
 use crate::{Event, native_physics_main, profiling::TrackedAssets};
 use anyhow::Result;
+use crate::native_urgent::Urgent;
 use sop_world::{
     AssetSource,
     streaming::{TemporaryCpu, Ticket},
@@ -22,18 +23,21 @@ pub async fn load_seed(
     shell:sop_world::building_shell::Request,
     ground_work:sop_world::ground_work::Profile,
 ) -> Result<(sop_app::mvp::Mvp, PreparedTile)> {
+    let assets = &Urgent(assets);
+    let facades = facades.map(Urgent);
+    let facades = facades.as_ref();
     if data.inner.dynamic_country().is_some(){
         let home=sop_world::streaming::Coverage::new(&index).at(at).ok_or_else(||anyhow::anyhow!("initial position outside actual country domain"))?;
         // This is the existing one-home cold Source worker recipe, before
         // Streaming/actors exist; generation borrows up to one third before geometry starts.
         let scope=data.inner.scoped_country(index.clone(),home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
         let bounded=CountryCapped{scope:&scope,trace:&data.trace};
-        return sop_app::mvp::load_streamed_from_index(index,&bounded,assets,at,facades,true,requested,standing,shell,ground_work).await;
+        return sop_app::mvp::load_streamed_from_index(index,&Urgent(&bounded),assets,at,facades,true,requested,standing,shell,ground_work).await;
     }
     if requested {
         sop_app::mvp::load_streamed_from_index(
             index,
-            &Capped(data),
+            &Urgent(&Capped(data)),
             assets,
             at,
             facades,
@@ -43,7 +47,7 @@ pub async fn load_seed(
         )
         .await
     } else {
-        sop_app::mvp::load_streamed_from_index(index,data, assets, at, facades, true,false,standing,shell,ground_work).await
+        sop_app::mvp::load_streamed_from_index(index,&Urgent(data), assets, at, facades, true,false,standing,shell,ground_work).await
     }
 }
 impl AssetSource for Capped<'_> {

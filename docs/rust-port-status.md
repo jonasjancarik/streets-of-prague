@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R947 Retry urgent launch and navigation inputs without replaying gameplay (17 Dec 2026)
+
+Source loadAround waits 300 then 600 ms. Apply that schedule to failed transport reads for launch surveys, home seed inputs, assets and navigation metadata. Reuse the same graph reservation and cancellation flag, dropping per-attempt country scope before delay. Genuine optional absence returns immediately. The physical home must still be ready before play, so persistent required seed errors propagate. Strict native and test compilation passed. Packet loss, cancellation and repeated terminal failures remain untested.
+
 ## R946 Retry interrupted tile reads through ordinary admission (17 Dec 2026)
 
 Source two-second retry deadlines now follow accepted tile transport failures through ordinary and physics publication. Current tickets only, with bounded metadata and no retained workers. Capacity refusals and invalid geometry retain separate handling. Physical and country optional readers distinguish resolver errors from missing responses. Opt-in frame totals include failed tiles. Strict Windows native and test compilation passed including deadline and retirement cases. Verify interrupted transfers, warm and cold recovery and retries during travel. Initial seed and auxiliary providers still need separate review.

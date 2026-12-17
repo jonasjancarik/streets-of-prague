@@ -75,6 +75,7 @@ mod native_r2_police;
 #[cfg(feature="rapier-physics")]
 mod native_ridden_host;
 mod native_bridge_preview;
+mod native_urgent;
 mod native_physics_io;
 mod native_gpu_retirement;
 mod native_surface;

@@ -33,18 +33,20 @@ pub fn start(
     let proxy = proxy.clone();
     runtime.spawn(async move {
         let read_started = Instant::now();
-        let raw = if cancel.load(Ordering::Acquire) {
-            Ok(Vec::new())
-        } else {
-            if source.inner.dynamic_country().is_some(){
-                match source.inner.scoped_country(work.country_index(),work.tile(),cancel.clone(),crate::assets::dynamic_country::Credit::Metadata(work.country_generation_credit())){
-                    Ok(scope)=>scope.read_bounded(work.path(),work.read_limit()).await.map_err(bounded_error),
-                    Err(error)=>Err(bounded_error(error)),
-                }
-            }else{
-                source.inner.read_bounded(work.path(),work.read_limit()).await.map_err(bounded_error)
+        // Keep one reservation and cancellation identity through retries.
+        // Each attempt drops its country scope before the backoff.
+        let raw = crate::native_urgent::read(|| async {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(Vec::new());
             }
-        };
+            if source.inner.dynamic_country().is_some() {
+                let scope = source.inner.scoped_country(work.country_index(), work.tile(),
+                    cancel.clone(), crate::assets::dynamic_country::Credit::Metadata(work.country_generation_credit()))?;
+                scope.read_bounded(work.path(), work.read_limit()).await
+            } else {
+                source.inner.read_bounded(work.path(), work.read_limit()).await
+            }
+        }).await.map_err(bounded_error);
         let bytes = raw.as_ref().ok().map(Vec::len);
         source
             .trace
