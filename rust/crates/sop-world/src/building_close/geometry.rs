@@ -8,6 +8,7 @@ use crate::building_stone::{
 };
 use glam::DVec3;
 mod kit;
+mod displays;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +30,7 @@ impl Step {
     }
 }
 pub struct Prepared {
+    pub shop_mounts:Vec<displays::ShopMount>,
     pub key: Key,
     pub source: Arc<Source>,
     pub facade: PreparedFacade,
@@ -399,6 +401,7 @@ pub(crate) fn prepare_limited(
     let ground = tables().f_ground[style];
     let storey = tables().f_storey[style]
         * (0.8 + (((f[3] - style as f64) * 1024.).floor() % 32.) * 0.45 / 31.);
+    let mut stalls=Vec::new();
     let mut slots=[0i32;35];
     let mut displays = BTreeMap::<usize, (i32, i32)>::new();
     if bay >= 1.8 {
@@ -423,6 +426,7 @@ pub(crate) fn prepare_limited(
                 }
                 let (trade,slot)=signs::resolve(prints,word as i32);
                 slots[k as usize]=slot;
+                if matches!(trade,2|32){stalls.push((k as usize,trade));}
                 displays.insert(k as usize, (stock as i32, trade));
                 break;
             }
@@ -445,6 +449,7 @@ pub(crate) fn prepare_limited(
     let mut modeled = false;
     // Utility doors, mounted labels, and downpipes share the same Source masks.
     let auxiliaries = kit::wall(w, width, bay, bays, ground, storey, style, seed, &module_at)?;
+    let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&module_at,&mut out.meter)?;
     for src in w.input.as_chunks::<3>().0 {
         ensure!(!cancelled(), "close Source triangle preparation cancelled");
         let minx = src
@@ -812,7 +817,7 @@ pub(crate) fn prepare_limited(
             authored: *authored,
         })
         .collect();
-    let extras = out.board_faces.capacity() * size_of::<BoardFace>()
+    let extras = shop_mounts.capacity()*size_of::<displays::ShopMount>() + out.board_faces.capacity() * size_of::<BoardFace>()
         + out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
         + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
         + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
@@ -837,7 +842,7 @@ pub(crate) fn prepare_limited(
         flight_faces: out.flight_faces,
         flight_draws: out.flight_draws,
         flight_feet: out.flight_feet,
-        board_faces: out.board_faces,
+        board_faces: out.board_faces,shop_mounts,
     })
 }
 impl Prepared {
@@ -875,7 +880,7 @@ impl Prepared {
         Ok(out)
     }
     pub fn retained_aux_bytes(&self) -> usize {
-        self.board_faces.capacity() * size_of::<BoardFace>()
+        self.shop_mounts.capacity()*size_of::<displays::ShopMount>()+self.board_faces.capacity() * size_of::<BoardFace>()
             + self.steps.capacity() * size_of::<Step>()
             + self.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
             + self.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()

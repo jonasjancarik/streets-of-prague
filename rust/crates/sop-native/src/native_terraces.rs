@@ -65,6 +65,10 @@ impl App {
             });
             gpu.renderer.stage_festive(markets.locations,anchors,self.lighting_state.map_or(0.,|s|s.windows as f32),self.progress.weather.conditions().cover as f32)?;
             stream.markets=markets;
+            let open=(8.0..18.0).contains(&self.progress.clock.hour()) && self.lighting_state.is_some_and(|s|s.dark<0.1);
+            let mut rows=std::mem::take(&mut stream.markets.rows);
+            stream.close.shop_displays(stream,open,&mut rows);
+            stream.markets.rows=rows;
             #[cfg(feature="rapier-physics")]
             self.physics.sync_markets(u64::from(self.scene_epoch),&mut stream.markets.bodies)?;
             if self.terraces.places()==0{return gpu.renderer.stage_stalls(&stream.markets.rows);}

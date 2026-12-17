@@ -358,19 +358,19 @@ mod tests {
 }
 
 #[cfg(not(target_arch="wasm32"))]
-pub const MARKET_SIZE:usize=1_991_088;
+pub const MARKET_SIZE:usize=4_316_384;
 #[cfg(not(target_arch="wasm32"))]
-pub const STALL_VERTICES:[u32;8]=[456,456,456,456,4530,3414,7122,4530];
+pub const STALL_VERTICES:[u32;12]=[456,456,456,456,4530,3414,7122,4530,6876,6876,7632,7632];
 #[cfg(not(target_arch="wasm32"))]
 pub fn market_geometry()->Result<Vec<u8>> {
     use std::io::Read;
     let mut b=Vec::new();
     b.try_reserve_exact(MARKET_SIZE+1)?;
-    flate2::read::GzDecoder::new(&include_bytes!("../../../assets/market-stalls-v1.bin.gz")[..])
+    flate2::read::GzDecoder::new(&include_bytes!("../../../assets/market-stalls-v2.bin.gz")[..])
         .take((MARKET_SIZE+1) as u64).read_to_end(&mut b)?;
-    ensure!(b.len()==MARKET_SIZE && crate::asset_hash::sha256(&b)==[0x73,0x44,0x06,0xc5,0x50,0xb3,0xd0,0x9f,0x83,0xaa,0x37,0xed,0xa1,0xb1,0xe3,0xf1,0x3e,0x82,0x91,0x76,0x17,0x61,0xc0,0x5b,0x00,0x00,0x68,0x2b,0x59,0x2c,0x85,0x3e],
+    ensure!(b.len()==MARKET_SIZE && crate::asset_hash::sha256(&b)==[0xfd,0xd1,0x98,0x10,0x93,0x4e,0x28,0x59,0x60,0xe3,0x3d,0x04,0x4d,0x54,0x53,0x30,0x45,0x36,0x13,0xa5,0x4b,0xa3,0x61,0xb6,0xd5,0x50,0x65,0x0b,0x1e,0xa2,0xfc,0xe5],
         "Source market cards and geometry");
     ensure!(STALL_VERTICES.iter().enumerate().all(|(i,n)|b[4*i..4*i+4]==n.to_le_bytes())
-        && 32+512*512*4+44*STALL_VERTICES.iter().sum::<u32>() as usize==MARKET_SIZE,"market mesh ranges");
+        && 48+512*1024*4+44*STALL_VERTICES.iter().sum::<u32>() as usize==MARKET_SIZE,"market mesh ranges");
     Ok(b)
 }

@@ -8,6 +8,7 @@ use sop_core::play::Ground;
 use sop_render::umbrellas::terraces::Stall;
 use sop_world::{MapIndex, streaming::Ticket};
 const MAX: usize = 59;
+const STOCK:usize=sop_render::umbrellas::terraces::SHOP_DISPLAYS;
 const SAMPLES: usize = 25 * 7 + 2;
 struct Tent {
     x: f64,
@@ -30,7 +31,7 @@ pub struct Markets {
     pub locations: sop_render::umbrellas::festive::Locations,
     cells: Vec<(Ticket, usize)>,
 }
-pub const CPU: usize = size_of::<Markets>()
+pub const CPU: usize = size_of::<Markets>()+STOCK*size_of::<Stall>()
     + 4 * size_of::<sop_world::festive::Site>()
     + 37 * size_of::<[f64; 3]>()
     + WINTER * size_of::<(Ticket, usize)>()
@@ -61,7 +62,7 @@ impl Markets {
         }
         let projection = map.projection()?;
         m.tents.try_reserve_exact(MAX)?;
-        m.rows.try_reserve_exact(MAX)?;
+        m.rows.try_reserve_exact(MAX+STOCK)?;
         m.bodies.try_reserve_exact(MAX + 41)?;
         m.cells.try_reserve_exact(MAX * SAMPLES + WINTER)?;
         let mut id = 0;

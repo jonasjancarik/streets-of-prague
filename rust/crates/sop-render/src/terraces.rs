@@ -7,12 +7,13 @@ use sop_world::terraces::{CLOSE, FRAME_BYTES, GEOMETRY_BYTES, MOST, Table};
 use std::sync::Mutex;
 use wgpu::BufferUsages as Usage;
 
-const STALLS:usize=59;
+pub const SHOP_DISPLAYS:usize=35*sop_world::building_close::MAX_SOURCE_WALLS;
+const STALLS:usize=59+SHOP_DISPLAYS;
 const CAP: usize = MOST + CLOSE + STALLS;
 use sop_world::terraces::{MARKET_SIZE,STALL_VERTICES};
 #[derive(Clone,Copy,PartialEq)]
 pub struct Stall {pub pose:[f32;4],pub kind:usize}
-pub const GPU_BYTES: usize = GEOMETRY_BYTES + CAP * 80 + MARKET_SIZE - 32 - 512*512*4 + 1_398_100;
+pub const GPU_BYTES: usize = GEOMETRY_BYTES + CAP * 80 + MARKET_SIZE - 48 - 512*1024*4 + 2_796_204;
 pub const CPU_BYTES: usize =
     2 * MARKET_SIZE + 2 * GEOMETRY_BYTES + STALLS*size_of::<Stall>() + 256 * 1024 + MOST * size_of::<Table>() + CAP * 160 + size_of::<Bank>();
 crate::antialiasing::visit::fields!(Bank;wood,market);
@@ -31,7 +32,7 @@ pub(super) struct Bank {
 }
 struct Upload {
     previous_stalls:Vec<Stall>,
-    ends:[usize;8],
+    ends:[usize;12],
     previous: Vec<Table>,
     rows: Vec<Instance>,
     far: usize,
@@ -46,7 +47,7 @@ impl Upload {
         let mut previous_stalls=Vec::new();
         previous_stalls.try_reserve_exact(STALLS)?;
         Ok(Self {
-            previous_stalls,ends:[0;8],
+            previous_stalls,ends:[0;12],
             previous,
             rows,
             far: 0,
@@ -66,7 +67,7 @@ impl Upload {
             "Source terrace frame"
         );
         self.previous_stalls.clear();
-        self.ends=[0;8];
+        self.ends=[0;12];
         self.previous.clear();
         self.previous.extend_from_slice(tables);
         self.rows.clear();
@@ -166,8 +167,8 @@ impl Renderer {
         let material = bins.material_bind.clone();
         let atlas = bins.terrace_layout();
         let mut encoder=self.device.create_command_encoder(&Default::default());
-        let split=32+512*512*4;
-        let texture=crate::formed_sedan::upload_mips_levels(self,&mut encoder,&market_data[32..split],512,512,wgpu::TextureFormat::Rgba8UnormSrgb,10);
+        let split=48+512*1024*4;
+        let texture=crate::formed_sedan::upload_mips_levels(self,&mut encoder,&market_data[48..split],512,1024,wgpu::TextureFormat::Rgba8UnormSrgb,11);
         self.queue.submit([encoder.finish()]);
         let view=texture.create_view(&Default::default());
         let sampler=self.device.create_sampler(&crate::formed_sedan::textures::sampler(true));
@@ -255,11 +256,11 @@ impl Renderer {
         };
         let mut u=bank.upload.lock().unwrap();
         if u.previous_stalls==stalls{return Ok(());}
-        ensure!(stalls.len()<=STALLS && stalls.iter().all(|s|s.kind<8 && s.pose.into_iter().all(f32::is_finite)),"market stall frame");
+        ensure!(stalls.len()<=STALLS && stalls.iter().all(|s|s.kind<12 && s.pose.into_iter().all(f32::is_finite)),"market stall frame");
         let tables=u.previous.len()*2-u.far;
         u.rows.truncate(tables);
         u.previous_stalls.clear();u.previous_stalls.extend_from_slice(stalls);
-        for kind in 0..8 {
+        for kind in 0..12 {
             for stall in stalls.iter().filter(|s|s.kind==kind) {
                 let [x,y,z,a]=stall.pose;
                 let (s,c)=a.sin_cos();

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1030 Place florist buckets and greengrocer crates on surveyed pavements (17 Dec 2026)
+
+Generated four Source models and their original price cards with the existing market kit. Wall clipping now reserves door approaches and downpipes in mapped order. Visible wall publication checks the three ground samples and twelve pavement positions once and stages stock in the lit and shadow passes while shops are open. Strict Windows and Wasm checks and affected test compilation passed. Verify slopes and tile seams, card readability and the 08–18 daylight gate against regenerated data.
+
 ## R1029 Keep mapped shop lettering and window art live through wall replacement (17 Dec 2026)
 
 Source Canvas printer bakes five banners and seven levels per named trade and closing hour during shop data production. Close workers load checked pixels for 58 reusable name slots. Walls and published pages separately retain slots through retirement. Street glass and signs share the atlas and word mask through filtering and recovery, including shutters, glow, frosted bands, banners and stickers. Strict native and Wasm checks and test compilation passed. The old map has unnamed rows. Rebuild new shop data before verifying mapped names. Shader execution, visual equivalence, slot pressure and recovery remain unverified.

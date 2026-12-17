@@ -9,6 +9,7 @@ pub(super) struct Face {
     pub finish: Option<f64>,
 }
 pub(super) struct WallKit {
+    pub pipe:f64,
     pub faces: Vec<Face>,
     pub plates: Vec<f32>,
     pub plaques: Vec<f32>,
@@ -268,6 +269,7 @@ pub(super) fn wall(
     module: &impl Fn(usize, usize) -> usize,
 ) -> Result<WallKit> {
     let mut out = WallKit {
+        pipe:-1.,
         faces: Vec::new(),
         plates: Vec::new(),
         plaques: Vec::new(),
@@ -325,7 +327,7 @@ pub(super) fn wall(
             {
                 continue;
             }
-            pipe = u;
+            pipe = u;out.pipe=u;
             tube(
                 &mut out.faces,
                 u,

@@ -22,6 +22,7 @@ use selection::Interest;
 mod admission;
 mod plates;
 mod boards;
+mod displays;
 mod outcome;
 use outcome::Outcome;
 const FLIGHTS: usize = admission::FLIGHTS;
