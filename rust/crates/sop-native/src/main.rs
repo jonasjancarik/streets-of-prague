@@ -33,6 +33,7 @@ mod native_statistics;
 mod native_pistol;
 mod native_developer;
 mod native_picture_tune;
+mod native_driving_tune;
 mod native_web_services;
 mod native_visibility;
 mod native_loading;
@@ -1365,6 +1366,7 @@ struct App {
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
     visibility_loss: f64,
     /// Typed Source post controls (settings/UI owner writes; render reads).
+    driving_tune: native_driving_tune::Driving,
     picture_tune: native_picture_tune::Picture,
     post: native_post_main::PostState,
     /// Typed Source wet-street reflections (settings/UI owner writes).
@@ -4186,7 +4188,7 @@ impl App {
         let assist_body=self.car_key();
         let stick=ctl;
         let ctl=if let Some(stream)=&self.streaming {
-            self.lane_assist.filter_with_satnav(Some((&stream.navigation,&stream.coverage)),&self.game,assist_body,ctl,Some(&self.satnav))
+            self.lane_assist.filter_with_satnav(Some((&stream.navigation,&stream.coverage)),&self.game,assist_body,ctl,Some(&self.satnav),self.driving_tune.tune().radius)
         }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
         self.steer_guide.hold((self.scene_epoch,assist_body),stick,self.options.guide && was_driving && self.lane_assist.hint().is_none());
         let ctl=if self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)&& (self.player_vehicle.city_id().is_some_and(|id|self.stop_waiting.driven_doors_open(id))||self.game.car.door.is_some_and(|d|d[2]+d[3]>0.02)){Controls{throttle:0.,handbrake:true,..ctl}}else{ctl};
@@ -14711,6 +14713,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
     let mut post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
+    let driving_tune = if options.developer_controls {
+        native_driving_tune::Driving::load(audio_preferences.driving_controls().as_deref())
+    } else { Default::default() };
     let picture_tune = if options.developer_controls {
         let (saved, legacy) = audio_preferences.picture_controls();
         native_picture_tune::Picture::load(saved.as_deref(), legacy.as_deref())
@@ -14987,6 +14992,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         eye_error: None,
         lighting_state: None,
         visibility_loss: 0.,
+        driving_tune,
         picture_tune,
         post: post_state,
         reflections: reflection_state,

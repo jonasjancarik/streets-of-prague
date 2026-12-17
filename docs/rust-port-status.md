@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R959 Apply opt-in driving adjustments to player wheel commands (17 Dec 2026)
+
+With --developer-controls, Shift+F4 cycles eight physical driving settings. F4 returns to picture controls. Brackets change values, backslash resets one and Shift+backslash resets the group. Source dev-driving-2 profile, logarithmic steps, bilingual notices and opt-in event reach native input. Only occupied primary wheel commands receive tuning. Assist follows the new turning circle. Unattended and traffic wheels, retained baselines and Rapier movement authority stay intact. The browser caller keeps stock radius. Arcade-only turn and fade round-trip without physical controls. Extreme wet grip bottoms at zero, bicycle downhill limits request physical braking. Strict native and Wasm checks and native/core/physics test compilation passed. Verify damage, grip, high-speed braking, cycle balance, held ticks and transfers before relying on changed-path evidence.
+
 ## R958 Connect Source developer picture controls to live lighting and post (17 Dec 2026)
 
 With --developer-controls, F4 cycles brightness, mood, saturation, contrast, vignette and blur. Bracket keys adjust in Source increments. Backslash resets one value and Shift plus Backslash resets all. The native profile reads dev-picture and legacy dev-motion-blur, reports storage failure and leaves ordinary launches on the shipping defaults. Lighting, sky, Metro and post consume the same settings through device recovery. Strict native and Wasm checks and native/render/world test compilation passed with existing warnings. Profile, input and rendering still require live checks.

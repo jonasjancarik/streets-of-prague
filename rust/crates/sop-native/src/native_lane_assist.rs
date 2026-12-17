@@ -68,7 +68,7 @@ impl State {
         body: u64,
         controls: Controls,
     ) -> Controls {
-        self.filter_with_satnav(source, game, body, controls, None)
+        self.filter_with_satnav(source, game, body, controls, None, 1.)
     }
     pub fn filter_with_satnav(
         &mut self,
@@ -77,11 +77,12 @@ impl State {
         body: u64,
         controls: Controls,
         satnav: Option<&crate::native_satnav::State>,
+        radius_factor: f64,
     ) -> Controls {
         self.satnav_preference = source
             .zip(satnav)
             .is_some_and(|((nav, _), s)| s.preference_ready(nav));
-        let filtered = self.filter_inner(source, game, body, controls, satnav);
+        let filtered = self.filter_inner(source, game, body, controls, satnav, radius_factor);
         self.last = Some(Filtered {
             body,
             requested: controls,
@@ -96,6 +97,7 @@ impl State {
         body: u64,
         mut controls: Controls,
         satnav: Option<&crate::native_satnav::State>,
+        radius_factor: f64,
     ) -> Controls {
         if game.paused {
             return controls;
@@ -173,7 +175,10 @@ impl State {
             }
         }
         let car = &game.car;
-        let driver = Driver::from_car(car);
+        let mut driver = Driver::from_car(car);
+        if let lane_assist::Steering::Chassis { radius, .. } = &mut driver.steering {
+            *radius *= radius_factor;
+        }
         let r = self.resources.as_mut().unwrap();
         let mut hold = None;
         let result = r.core.steer_with_preference(

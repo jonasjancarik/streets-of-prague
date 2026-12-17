@@ -343,8 +343,18 @@ impl Hatch {
         let speed = body.linvel().dot(forward);
         let abs = speed.abs();
         let ctl = controls.unwrap_or_default();
+        // Per-step driver commands never change the chassis identity used
+        // by import, handoff, suspension and damage validation.
+        let tune = tires.driver;
+        let mut spec = self.spec;
+        spec.radius *= tune.radius;
+        spec.response *= tune.response;
+        spec.accel *= tune.accel;
+        spec.brake *= tune.brake;
+        spec.drag *= tune.drag;
+        spec.vmax *= tune.vmax;
         let wb = self.axles.front - self.axles.rear;
-        let available = (wb / self.spec.radius)
+        let available = (wb / spec.radius)
             .atan()
             .min(0.065 + (wb * 12. / (abs * abs + 1.)).atan());
         let wanted = ctl.steer.clamp(-1., 1.) * available;
@@ -354,7 +364,7 @@ impl Hatch {
                 - (-(if unwind {
                     11.
                 } else {
-                    (self.spec.response * 0.76).min(9.)
+                    (spec.response * 0.76).min(9.)
                 }) * FIXED_DT)
                     .exp());
         let input = ctl.throttle.clamp(-1., 1.);
@@ -387,21 +397,21 @@ impl Hatch {
             (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * FIXED_DT).exp());
         let reverse = self.gear < 0.;
         let max = if reverse {
-            (self.spec.vmax * self.spec.reverse).min(10.)
+            (spec.vmax * spec.reverse).min(10.)
         } else {
-            self.spec.vmax
+            spec.vmax
         };
         let pull = if brake > 0. { 0. } else { self.pedal }
-            * self.spec.accel
+            * spec.accel
             * if reverse { 0.31 } else { 0.7 }
             / (1. + abs / if reverse { 7. } else { 19. })
             * (1. - (abs / max).powi(4)).max(0.)
             * self.mass;
         let over = ctl.cap.map_or(0., |cap| (speed - cap).max(0.));
         self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
-        let braking = self.mass * (brake * self.spec.brake * 0.62).max((over * 2.).min(3.));
-        let engine = (1. - self.pedal.abs()) * self.spec.drag * 0.65 * self.mass;
-        let front = match self.spec.drive {
+        let braking = self.mass * (brake * spec.brake * 0.62).max((over * 2.).min(3.));
+        let engine = (1. - self.pedal.abs()) * spec.drag * 0.65 * self.mass;
+        let front = match spec.drive {
             Drive::Fwd => 1.,
             Drive::Rwd => 0.,
             Drive::Awd => 0.48,
@@ -419,7 +429,7 @@ impl Hatch {
             brake: std::array::from_fn(|i| {
                 ((braking + engine) / 4.
                     + if ctl.handbrake && i >= 2 {
-                        self.mass * self.spec.brake / 2.
+                        self.mass * spec.brake / 2.
                     } else {
                         0.
                     })
@@ -538,6 +548,18 @@ mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
     mod parking_approaches { include!("parking_approaches.rs"); }
+    #[test]
+    fn driver_adjustments_are_transient_and_exclude_unattended_wheels() {
+        let (_backend, hatch, car) = fixture();
+        let road = sop_core::vehicle::RoadConditions { wet: 1., snow: 1., street_snow: 1., driven: true };
+        let tune = sop_core::vehicle::DriverTune { weather: 10., grip: 0.1, ..Default::default() };
+        let idle = hatch.source_tire_targets(&car, road, false).unwrap();
+        let driven = hatch.source_tire_targets(&car, road, true).unwrap();
+        assert_eq!(idle.player(&car, tune).unwrap().friction_slip, idle.friction_slip);
+        assert_eq!(driven.player(&car, tune).unwrap().friction_slip, [0.; 4]);
+        assert!(driven.friction_slip.iter().all(|v| *v > 0.));
+        assert_eq!(hatch.source_tire_targets(&car, road, true).unwrap().player(&car, Default::default()).unwrap().friction_slip, driven.friction_slip);
+    }
     fn fixture() -> (Backend, Hatch, Car) {fixture_car(Car::new(0.,0.,0.))}
     fn fixture_car(c:Car) -> (Backend, Hatch, Car) { fixture_at(c, 0.) }
     fn fixture_at(c:Car, altitude:f64) -> (Backend, Hatch, Car) {

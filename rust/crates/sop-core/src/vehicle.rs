@@ -309,3 +309,30 @@ impl RoadConditions {
         }
     }
 }
+
+/// Source dev.ts driving multipliers consumed by the physical controllers.
+/// Radius and response multiply an already prepared four-wheel drivingSpec.
+/// Arcade-only fade and turn have no physical inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct DriverTune {
+    pub accel: f64,
+    pub vmax: f64,
+    pub brake: f64,
+    pub grip: f64,
+    pub radius: f64,
+    pub response: f64,
+    pub drag: f64,
+    pub weather: f64,
+}
+impl Default for DriverTune {
+    fn default() -> Self {
+        Self { accel: 1., vmax: 1., brake: 1., grip: 1., radius: 1., response: 1., drag: 1., weather: 1. }
+    }
+}
+impl DriverTune {
+    pub fn valid(self) -> bool {
+        [self.accel, self.vmax, self.brake, self.grip, self.radius, self.response, self.drag]
+            .into_iter().all(|v| (0.1..=10.).contains(&v))
+            && (0. ..=10.).contains(&self.weather)
+    }
+}

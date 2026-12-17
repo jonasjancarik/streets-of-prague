@@ -5,11 +5,39 @@ use rapier3d_f64::control::{DynamicRayCastVehicleController, WheelTuning};
 use sop_core::vehicle::{PhysicalSpec, RoadConditions};
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub(super) struct Targets {
+    pub driver: sop_core::vehicle::DriverTune,
     pub wheel_count:u8,
     pub conditions: RoadConditions,
     pub multiplier: f64,
     pub friction_slip: [f64; 4],
     pub side_friction_stiffness: [f64; 4],
+}
+impl Targets {
+    /// Only the two primary slots can hold player commands, never the rider
+    /// roster. Scale the already damage-adjusted wheels, not the retained
+    /// baseline. A negative wet coefficient cannot be a Rapier grip limit.
+    pub fn player(mut self, car: &sop_core::driving::Car, tune: sop_core::vehicle::DriverTune) -> Result<Self, Error> {
+        if !self.conditions.driven || tune == Default::default() { return Ok(self); }
+        let (weather, grip) = match car.kind() {
+            sop_core::driving::VehicleKind::FourWheel(_) => {
+                let spec = car.four_wheel().ok_or(Error::Invalid)?.physical_spec;
+                // Preserve the native dry baseline and use PhysicalHandling's
+                // actual limited coefficient for the change in grip.
+                let mu = |v: f64| (1.02 * v / 8.5).clamp(0.85, 1.1);
+                (spec.weather, mu(spec.grip * tune.grip) / mu(spec.grip))
+            }
+            sop_core::driving::VehicleKind::TwoWheel(kind) =>
+                (sop_core::two_wheel::profile(kind).spec().weather, tune.grip),
+        };
+        let road = self.conditions.multiplier_for_weather(weather * tune.weather).max(0.);
+        if self.multiplier <= 0. { return Err(Error::Invalid); }
+        let scale = grip * road / self.multiplier;
+        self.friction_slip = self.friction_slip.map(|v| v * scale);
+        self.multiplier = road;
+        self.driver = tune;
+        Tires::validate(self)?;
+        Ok(self)
+    }
 }
 pub(super) struct Tires {
     wheel_count:u8,
@@ -57,6 +85,7 @@ impl Tires {
         conditions.driven = driven; // actual post-boarding callback role, not prior view.
         let multiplier = conditions.multiplier_for_weather(weather);
         let out = Targets {
+            driver: Default::default(),
             wheel_count:self.wheel_count,
             conditions,
             multiplier,

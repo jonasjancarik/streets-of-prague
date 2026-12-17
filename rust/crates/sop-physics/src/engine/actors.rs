@@ -255,6 +255,7 @@ pub fn legacy_car_consumer_region(car:&sop_core::driving::Car)->Result<Option<[[
 // arithmetic on the combined full-ID union in usize.
 const _: () = assert!(PROXY_CAPACITY < u16::MAX as usize);
 pub struct Inputs {
+    pub(super) driver_tune: sop_core::vehicle::DriverTune,
     values: Box<[Option<Snapshot>; PROXY_CAPACITY]>,
     len: usize,
     cars: usize,
@@ -269,6 +270,7 @@ pub struct Inputs {
 impl Default for Inputs {
     fn default() -> Self {
         Self {
+            driver_tune: Default::default(),
             values: vec![None; PROXY_CAPACITY].into_boxed_slice().try_into().expect("fixed Source input bank length"),
             len: 0,
             cars: 0,
@@ -284,7 +286,12 @@ impl Default for Inputs {
 }
 impl Inputs {
     pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
-    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.flight=false;self.walking=false;self.namespace=None;}
+    pub fn driver_tuning(&mut self, tune: sop_core::vehicle::DriverTune) -> Result<(), Error> {
+        if !tune.valid() { return Err(Error::Invalid); }
+        self.driver_tune = tune;
+        Ok(())
+    }
+    pub fn clear(&mut self){self.driver_tune=Default::default();self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.flight=false;self.walking=false;self.namespace=None;}
     /// The actual Scene's primary allocation pool: cars and service people
     /// compete for these same leases. Secondary civilians stay independently
     /// bounded. Providers still authenticate actual body/person ownership;

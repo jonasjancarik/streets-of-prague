@@ -1994,7 +1994,7 @@ impl WebGame {
                             (Some(d),Some(city))=>{
                                 let body=source.physics.as_ref().and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).map_or(self.audio.hatch_key(),|id|id.encoded());
                                 let crate::directions::Directions{lane,satnav,..}=d;
-                                lane.filter_with_satnav(Some((&city.roads,&*source.coverage)),&self.game,body,controls,Some(&*satnav))
+                                lane.filter_with_satnav(Some((&city.roads,&*source.coverage)),&self.game,body,controls,Some(&*satnav),1.)
                             }
                             _=>controls,
                         };

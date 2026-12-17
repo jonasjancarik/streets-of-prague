@@ -542,7 +542,7 @@ impl Scene {
             .ok_or(Error::Invalid)?
             .physical_spec
             .accel
-            .abs();
+            .abs() * input.driver_tune.accel.max(1.);
         let extra = (car.speed() + 2.5 * peer + spin * d.length) * DT + 2. * accel * DT * DT + 0.05;
         if !extra.is_finite() || extra > 5. {
             return Err(Error::Limit);
@@ -1024,7 +1024,7 @@ impl Scene {
                     rider.bike.validate_import_controls(controls)?;rider.bike.tire_targets(&source.vehicle.car,road,controls.is_some())?;
                 }
             }
-            let tires=original.as_ref().map(|(car,ctl)|r.hatch.as_ref().unwrap().source_tire_targets(car,road,ctl.is_some())).transpose()?;
+            let tires=original.as_ref().map(|(car,ctl)|r.hatch.as_ref().unwrap().source_tire_targets(car,road,ctl.is_some())?.player(car, input.driver_tune)).transpose()?;
             let other_tires = owned
                 .as_ref()
                 .map(|(_, source, ctl)| {
@@ -1032,7 +1032,8 @@ impl Scene {
                         .as_ref()
                         .unwrap()
                         .hatch
-                        .tire_targets(source,road, ctl.is_some())
+                        .tire_targets(source,road, ctl.is_some())?
+                        .player(source, input.driver_tune)
                 })
                 .transpose()?;
             let chassis=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});

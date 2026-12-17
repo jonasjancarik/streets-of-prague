@@ -206,6 +206,7 @@ impl App {
         // fixed ticks. A full-bank rail envelope never creates a giant stack
         // temporary or allocates another input array every step.
         let mut input=self.r2_input.take().unwrap_or_default();input.clear();
+        input.driver_tuning(self.driving_tune.tune()).map_err(|e|anyhow::anyhow!("R2 driver tune {e:?}"))?;
         if let Some(ids)=&self.city_ids{
             if let Some(refuse)=&self.refuse.owner{ensure!(refuse.namespace().same_pool(ids),"R2 Refuse actual current namespace");}
             input.bind_city_namespace(ids).map_err(|e|anyhow::anyhow!("R2 actual city namespace: {e:?}"))?;

@@ -303,7 +303,13 @@ impl Bike {
             self.recovering = 120;
         }
         self.was_driven = controls.is_some();
-        let spec = self.profile.spec();
+        let tune = tires.driver;
+        let mut spec = self.profile.spec();
+        spec.radius *= tune.radius;
+        spec.accel *= tune.accel;
+        spec.vmax *= tune.vmax;
+        spec.brake *= tune.brake;
+        spec.drag *= tune.drag;
         let geometry=sop_world::models::cycles::wheel_geometry(self.profile.kind());
         let ride = self.profile.ride();
         // driveTune.ts BASE applies to the rider's radius, not the wheelbase.
@@ -312,17 +318,17 @@ impl Bike {
             .atan()
             .min(((geometry.front - geometry.rear) * 9.81 * ride.lean.tan() / (speed * speed + 1.)).atan());
         let wanted = ctl.steer.clamp(-1., 1.) * max_steer;
-        self.steer += (wanted - self.steer) * (1. - (-ride.rate * 3. * FIXED_DT).exp());
+        self.steer += (wanted - self.steer) * (1. - (-ride.rate * tune.response * 3. * FIXED_DT).exp());
         let input = ctl.throttle.clamp(-1., 1.);
         // Source twoWheel.ts lever timing and RIDE limits at default tuning.
         // Rapier alone resolves the requested impulses at the two ray contacts.
         let braking = input < 0. && speed > 0.3;
         let squeeze = (self.squeeze + if braking { FIXED_DT } else { -2. * FIXED_DT } / 0.3)
             .clamp(0., 1.);
-        let mu = ride.mu * tires.multiplier;
+        let mu = ride.mu * tune.grip * tires.multiplier;
         let lateral = (speed * omega.y).abs() / 9.81;
         let room = ((0.88 * mu).powi(2) - lateral * lateral).max(0.).sqrt() * 9.81;
-        let brake = squeeze * (ride.stop * 9.81).min(0.88 * mu * 9.81);
+        let brake = squeeze * (ride.stop * tune.brake * 9.81).min(0.88 * mu * 9.81);
         let back = if ctl.handbrake && speed.abs() > 0.3 {
             (0.35 * mu * 9.81).min(room)
         } else {
@@ -339,7 +345,7 @@ impl Bike {
         let drive = if backing {
             -((speed + 1.2) / FIXED_DT).clamp(0., 1.5)
         } else if bike {
-            (250. * gas / (spec.mass * speed.abs().max(1.))).min(spec.accel).min(room)
+            (250. * tune.accel * gas / (spec.mass * speed.abs().max(1.))).min(spec.accel).min(room)
         } else {
             (gas * spec.accel * (1. - (speed / spec.vmax).powi(2))).max(0.).min(room)
         };
@@ -357,7 +363,12 @@ impl Bike {
         // rolling friction on both wheels when coasting.
         let opposed = drive.max(0.).min(resistance).min(speed.max(0.) / FIXED_DT);
         let engine = (drive - opposed) * spec.mass;
-        let over = ctl.cap.map_or(0., |v| (speed - v).max(0.));
+        let mut over = ctl.cap.map_or(0., |v| (speed - v).max(0.));
+        if bike && riding {
+            // Source limits a fast descent to 2.2 times bicycle vmax.
+            // Request braking at the wheels and retain the solver readback.
+            over = over.max(speed - 2.2 * spec.vmax);
+        }
         self.braking = controls.is_some() && (braking || rolling_back || ctl.handbrake || over > 0.);
         let stopping = if ctl.handbrake && speed.abs() <= 0.3 {
             spec.brake // retain the parking hold
@@ -432,7 +443,7 @@ impl Bike {
                 .contact_pairs_with(self.collider())
                 .any(|p| p.has_any_active_contact());
         let by = ((speed.abs() - 1.5) / 4.).clamp(0., 1.);
-        let most = ride.lean.min((0.88 * ride.mu * tires.multiplier).atan());
+        let most = ride.lean.min((0.88 * ride.mu * tune.grip * tires.multiplier).atan());
         let direct = ctl.steer.clamp(-1., 1.) * speed / radius;
         if source_tip.is_some() && controls.is_none() {
             self.fall = Some(Fall::Over);
