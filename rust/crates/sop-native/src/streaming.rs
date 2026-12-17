@@ -1,6 +1,6 @@
 //! Native workers and bounded installation; shared cache owns readiness.
 mod download_retry;
-pub(crate) use download_retry::transport;
+pub(crate) use download_retry::{Attempts, transport};
 mod passenger_ahead;
 mod photo;
 pub(crate) use passenger_ahead::PassengerAhead;
@@ -1190,13 +1190,14 @@ impl Streaming {
                     let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;let scratch=scratch.as_ref();
                     async move {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?.with_scratch(scratch)?)}else{None};
-                    let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
+                    let attempts=crate::streaming::download_retry::Attempts::default();
+                let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,ticket.tile).await?}else{TileBytes::fetch(&attempts.input(&*source),&index,ticket.tile).await?};
                     bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
-                    if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell_reusing(&crate::native_physics_io::Capped(&source),&index,shell_request,map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
-                    if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
+                    if let Some(scope)=&country{bytes.fetch_shell(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,shell_request).await;}else if source_worker{bytes.fetch_shell_reusing(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,shell_request,map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}else{bytes.fetch_shell(&attempts.input(&*source),&index,shell_request).await;}
+                    if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,context,Default::default(),&check).await?;}}
                     // After the shell: its neighbour shapes are reused for the sky view.
-                    if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else if source_worker{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}else{bytes.fetch_ground_relief(&*source,&index).await;}
-                    if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&*cache,&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}).await;}else{bytes.fetch_facades(&*cache,&*source).await;}}
+                    if let Some(scope)=&country{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index).await;}else if source_worker{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::Capped(&source)),&index).await;}else{bytes.fetch_ground_relief(&attempts.input(&*source),&index).await;}
+                    if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace})).await;}else{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&*source)).await;}}
                     drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
                     let build_scope=map_scope.clone();

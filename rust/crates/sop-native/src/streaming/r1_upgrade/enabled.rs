@@ -1262,12 +1262,13 @@ impl Streaming {
         runtime.spawn(async move {
             let load = async {
                 let country=if source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),old.tile,work.cancel.clone(),crate::assets::dynamic_country::Credit::Worker(&work.permit))?.with_scratch(scratch.as_ref())?)}else{None};
-                let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,old.tile).await?}else{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,old.tile).await?};
-                if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else{bytes.fetch_shell_reusing(&crate::native_physics_io::Capped(&source),&index,shell_request,work.map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}
-                if let Some(context)=&sources&&context.traffic_sign_source().is_some(){let check=||work.cancel.load(Ordering::Acquire);if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
+                let attempts=crate::streaming::download_retry::Attempts::default();
+                let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,old.tile).await?}else{TileBytes::fetch(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,old.tile).await?};
+                if let Some(scope)=&country{bytes.fetch_shell(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,shell_request).await;}else{bytes.fetch_shell_reusing(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,shell_request,work.map_scope.as_ref().and_then(|s|s.shell_reuse())).await;}
+                if let Some(context)=&sources&&context.traffic_sign_source().is_some(){let check=||work.cancel.load(Ordering::Acquire);if let Some(scope)=&country{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,context,Default::default(),&check).await?;}}
                 // The replacement page keeps the Source relief/sky view of the page it replaces.
                 bytes=bytes.with_ground_relief_request(ground_relief_request);
-                if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}
+                if let Some(scope)=&country{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index).await;}else{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::Capped(&source)),&index).await;}
                 if let (Some(assets),Some(context))=(&landmark_assets,&sources){
                     // Retain only the authenticated immutable models through
                     // IO, never the whole birth World/geometry page. The same
@@ -1276,10 +1277,10 @@ impl Streaming {
                         let overlap=sop_world::streaming::checked_bytes([bytes.landmark_input_bytes()?,old_world.landmarks.retained_bytes(),16*1024*1024,index.retained_bytes()?,context.retained_bytes(),64*1024])?;
                         ensure!(overlap<=work.permit.bytes(),"landmark IO/model pins exceed actual Source-worker credit");
                         old_world.landmarks.replacements.clone()};
-                    bytes.fetch_landmarks_with_neighbors(&super::super::landmarks::Capped(assets),&super::super::landmarks::DataCapped::new(&source,context).with_country(country.as_ref()),&index,context,&previous,&work.neighbors).await?;
+                    bytes.fetch_landmarks_with_neighbors(&attempts.input(&super::super::landmarks::Capped(assets)),&attempts.input(&super::super::landmarks::DataCapped::new(&source,context).with_country(country.as_ref())),&index,context,&previous,&work.neighbors).await?;
                 }
                 if let Some(cache) = facades {
-                    if let Some(scope)=&country{bytes.fetch_facades(&*cache,&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}).await;}else{bytes.fetch_facades(&*cache,&*source).await;}
+                    if let Some(scope)=&country{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace})).await;}else{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&*source)).await;}
                 }
                 drop(country);
                 Ok::<_, anyhow::Error>(bytes)

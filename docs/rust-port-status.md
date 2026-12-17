@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R952 Recover transient auxiliary tile reads before conversion to diagnostics (17 Dec 2026)
+
+Each cold tile, R1 upgrade and fine-wire job now shares two bounded retry delays across the original input reads, before shell, passage, relief, sign or facade errors can become feature-local diagnostics. Absent resources and invalid geometry receive no extra attempts. Wire components charge successful bytes once and recheck cancellation. Exhaustion retains the existing host hold or diagnostic. Strict native and test compilation passed. Interrupted transfers remain unverified.
+
 ## R951 Restore driven tram pedestrian leaps and funicular contact order (17 Dec 2026)
 
 Civilian contact now checks the actual driven tram and approach velocity even when the pavement prevents displacement. The existing crowd leap consumes the reaction draw and starts flight before car contact. Funicular contact stops at the first cabin hit including a blocked push. Strict Windows native and Wasm checks and native/app test compilation passed. Held contacts and animation need runtime verification.

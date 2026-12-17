@@ -17,6 +17,7 @@ pub struct Bounded<'a> {
     capacity_limit: usize,
     cancelled: Arc<AtomicBool>,
     used: Mutex<Used>,
+    attempts: crate::streaming::Attempts,
 }
 #[derive(Default)]
 struct Used {
@@ -46,6 +47,7 @@ impl<'a> Bounded<'a> {
                 .ok_or_else(|| anyhow::anyhow!("wire encoded capacity overflow"))?,
             cancelled,
             used: Mutex::new(Used::default()),
+            attempts: Default::default(),
         })
     }
     pub fn with_country(mut self,country:Option<&'a crate::assets::dynamic_country::Scoped<'a>>)->Self{self.country=country;self}
@@ -85,7 +87,15 @@ impl AssetSource for Bounded<'_> {
             );
             used.reads += 1;
         }
-        let bytes = if let Some(country)=self.country{country.read_bounded(path,self.expected).await?}else{self.source.read(path).await?};
+        // Count encoded components once. A failed transfer retains no bytes.
+        let bytes = self.attempts.read(|| async {
+            self.check_cancelled()?;
+            if let Some(country) = self.country {
+                country.read_bounded(path, self.expected).await
+            } else {
+                self.source.read(path).await
+            }
+        }).await?;
         self.check_cancelled()?;
         let mut used = self.used.lock().unwrap();
         let length = used.bytes.checked_add(bytes.len());
