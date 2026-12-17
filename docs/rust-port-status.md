@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R922 Expose hosted news and source links on the native start screen (17 Dec 2026)
+
+Source newsletter and repository links are available from the standard bilingual start footer after the beta note. The published web link appears on a detected version difference. Keyboard, pointer, touch and controller use the fixed launcher with modal ownership, cooldown, localized guidance and a fallback address. The settings reader includes the version notice. Strict native and wasm passed, native and app tests typechecked. No external actions or runtime validation.
+
 ## R921 Separate permanent survey boundaries from missing startup support (17 Dec 2026)
 
 Cold native and shared map lookups distinguish absent survey cells from pending tile preparation. Exact spot links reject holes. Hatch and bike use the same physical sample proof and omitted starters consume paint without issuing an actor. The foot query guard covers every tracked sample through ring 60. A clear retained vehicle whose live support envelope leaves the survey still refuses explicitly. No change to live Rapier readiness. Strict native and wasm passed and native/app/core/world tests typechecked. Map-edge journeys deferred.

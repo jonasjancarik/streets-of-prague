@@ -915,3 +915,24 @@ fn linked_start_keeps_date_across_midnight_and_allows_explicit_season_changes() 
     s.input(Key::Right, TODAY);
     assert_eq!(s.press(TODAY+1.).season_day, TODAY+1.);
 }
+
+#[test]
+fn native_links_follow_current_language_and_published_version() {
+    use crate::credits::Destination::*;
+    let mut screen = open(Saved::Off, ALL);
+    assert!(!screen.offers_link(Newsletter));
+    screen.enable_native_links(false);
+    assert!(screen.offers_link(Source));
+    assert!(!screen.offers_link(PublishedGame));
+    assert!(screen.portrait_rows(true)[ROWS-1].contains("N NEWSLETTER"));
+    screen.published_web_differs(true);
+    screen.set_language(Lang::Cs);
+    assert!(screen.offers_link(PublishedGame));
+    assert!(screen.rows(true)[ROWS-1].ends_with("N NOVINKY  G GITHUB  B WEB"));
+    screen.report_link(Source,false);
+    assert!(screen.rows(true)[ITEM_ROW-1].ends_with("streets-of-prague"));
+    screen.input(Key::Down,TODAY);
+    assert!(!screen.rows(true)[ITEM_ROW-1].contains("github.com"));
+    screen.close();
+    assert!(!screen.offers_link(Newsletter));
+}

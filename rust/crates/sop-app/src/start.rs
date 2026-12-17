@@ -291,6 +291,8 @@ struct DisplayKey {
 pub struct Screen {
     software_graphics: bool,
     web_differs: bool,
+    native_links: bool,
+    link_result: Option<(crate::credits::Destination, bool)>,
     beta: beta::Beta,
     graphics: Option<(Preset, Tier)>,
     highlighted: Option<Preset>,
@@ -333,6 +335,8 @@ impl Default for Screen {
             beta: beta::Beta::Off,
             software_graphics: false,
             web_differs: false,
+            native_links: false,
+            link_result: None,
             graphics: None,
             expanded: None,
             highlighted: None,
@@ -392,6 +396,27 @@ impl Screen {
     pub fn software_graphics(&mut self, software: bool) {
         if self.software_graphics != software {
             self.software_graphics = software;
+            self.touch();
+        }
+    }
+    pub fn enable_native_links(&mut self, differs: bool) {
+        self.native_links = true;
+        self.web_differs = differs;
+        self.touch();
+    }
+    pub fn offers_link(&self, destination: crate::credits::Destination) -> bool {
+        use crate::credits::Destination::*;
+        self.native_links && self.open && self.phase == Phase::Choosing
+            && !self.graphics_pending() && self.beta_note().is_none() && !self.picker.is_open()
+            && match destination {
+                Newsletter | Source => true,
+                PublishedGame => self.web_differs,
+                _ => false,
+            }
+    }
+    pub fn report_link(&mut self, destination: crate::credits::Destination, opened: bool) {
+        if self.offers_link(destination) {
+            self.link_result = Some((destination, opened));
             self.touch();
         }
     }
@@ -676,6 +701,7 @@ impl Screen {
             return Action::Consumed;
         }
         if self.beta_note().is_some(){return self.beta_input(key,today);}
+        if self.link_result.take().is_some() { self.touch(); }
         self.expire_live(today);
         if self.expanded.take().is_some(){
             self.touch();
@@ -1068,7 +1094,20 @@ impl Screen {
         }
         // Row 5 lies between the three save-card lines and the controls,
         // outside the wordmark, picker, beta note and footer hit regions.
-        if self.software_graphics {
+        if let Some((destination, opened)) = self.link_result {
+            let line = &mut lines[ITEM_ROW - 1];
+            if opened {
+                push_hud(line, match (self.lang,destination) {
+                    (Lang::En,crate::credits::Destination::Newsletter) => "Choose News by email in your browser",
+                    (Lang::Cs,crate::credits::Destination::Newsletter) => "V prohlížeči zvol Novinky e-mailem",
+                    (Lang::En,_) => "Opening in your browser",
+                    (Lang::Cs,_) => "Otevírám v prohlížeči",
+                });
+            } else {
+                // Keep the address copyable in its original case.
+                line.push_str(destination.url().trim_start_matches("https://"));
+            }
+        } else if self.software_graphics {
             push_hud(&mut lines[ITEM_ROW - 1], match self.lang {
                 Lang::En => "Slow CPU rendering - update the graphics driver",
                 Lang::Cs => "Pomalé kreslení na CPU - aktualizuj ovladač GPU",
@@ -1143,6 +1182,13 @@ impl Screen {
             } else {
                 "L ENGLISH"
             });
+            if self.offers_link(crate::credits::Destination::Newsletter) {
+                lines[ROWS-1].push_str(match self.lang {
+                    Lang::En => "  N NEWSLETTER  G GITHUB",
+                    Lang::Cs => "  N NOVINKY  G GITHUB",
+                });
+                if self.web_differs { lines[ROWS-1].push_str("  B WEB"); }
+            }
         }
         debug_assert!(lines.iter().all(|l| l.chars().count() <= WIDTH));
         self.lines = lines;

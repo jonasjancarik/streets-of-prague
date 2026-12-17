@@ -404,6 +404,7 @@ impl Reader {
                     }
                 }
                 Panel::Settings => {
+                    add(row(0));
                     add(row(1));
                     add(focused(3..12));
                     for i in [12, 13, 14] {

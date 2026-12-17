@@ -383,6 +383,7 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
             "LEFT" | "VLEVO" => KeyCode::ArrowLeft,
             "RIGHT" | "VPRAVO" => KeyCode::ArrowRight,
             "L" => KeyCode::KeyL,
+            "G" if line.contains("  G GITHUB") => KeyCode::KeyG,
             "D" => KeyCode::KeyD,
             "R" => KeyCode::KeyR,
             "E" => KeyCode::KeyE,
@@ -452,6 +453,9 @@ impl App {
                 self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs,
             ).map(|(key, _)| key);
         }
+        if panel == Panel::Start && column >= line.chars().count() {
+            return None;
+        }
         if panel == Panel::Pause && self.pause_menu.pointer_vibration(row, column) {
             return Some(KeyCode::KeyV);
         }
@@ -511,7 +515,7 @@ impl App {
             Panel::Saves => self.saved_games.status().revision,
             Panel::Start => item
                 .and_then(|i| self.start.screen.pointer_identity(i))
-                .unwrap_or(u64::MAX),
+                .unwrap_or_else(||self.start.screen.revision()),
             Panel::Settings => self.settings_panel.page() as u64,
             Panel::MapSearch => self.navigation_map.search().map_or(0, |s| s.revision()),
             _ => 0,
@@ -1658,6 +1662,11 @@ mod tests {
         );
         assert_eq!(shortcut("B ZKONTROLOVAT A ODESLAT", 0), Some(KeyCode::KeyB));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
+        let line = "L ČEŠTINA  N NEWSLETTER  G GITHUB  B WEB";
+        for (word, key) in [("NEWSLETTER",KeyCode::KeyN),("GITHUB",KeyCode::KeyG),("WEB",KeyCode::KeyB)] {
+            let at = line[..line.find(word).unwrap()].chars().count();
+            assert_eq!(shortcut(line, at), Some(key));
+        }
         for line in ["R REFRESH - E EXPORT - I IMPORT OR DROP JSON", "R obnovit - E export - I import nebo vlož JSON"] {
             assert_eq!(shortcut(line, line.chars().count()-1), Some(KeyCode::KeyI));
             assert_eq!(shortcut(line, 16), Some(KeyCode::KeyE));

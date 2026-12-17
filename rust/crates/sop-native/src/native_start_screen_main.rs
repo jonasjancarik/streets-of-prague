@@ -119,6 +119,7 @@ impl App {
             if saving { Saved::Reading } else { Saved::Off },
         );
         self.options.launch.screen(&mut self.start.screen);
+        self.start.screen.enable_native_links(self.update_notice.differs());
         if !self.audio_preferences.beta_seen(){self.start.screen.offer_beta();}
         self.game.paused = true;
         self.sync_start_quality();
@@ -148,6 +149,13 @@ impl App {
         }
     }
     /// One start-screen key (keyboard, controller panel keys or test API).
+    pub(super) fn start_link(&mut self, destination: sop_app::credits::Destination) {
+        if !self.start_map_up() && self.start.screen.offers_link(destination) {
+            self.pointer.invalidate();
+            let result = self.source_links.open(destination);
+            self.start.screen.report_link(destination, result.is_ok());
+        }
+    }
     pub(super) fn start_screen_action(
         &mut self,
         action: sop_app::mvp::StartScreenAction,

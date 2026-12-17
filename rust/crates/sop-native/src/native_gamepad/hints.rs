@@ -277,6 +277,10 @@ impl Hints {
                     Context::Panel(_) => mapped.clone_from(source),
                     Context::Gameplay(first) if index < first => mapped.clone_from(source),
                     Context::Gameplay(_) => match source.as_str() {
+                        "L ČEŠTINA  N NEWSLETTER  G GITHUB" => "Y ČEŠTINA  LB NEWSLETTER  RB GITHUB".clone_into(mapped),
+                        "L ČEŠTINA  N NEWSLETTER  G GITHUB  B WEB" => "Y ČEŠTINA  LB NEWSLETTER  RB GITHUB  X WEB".clone_into(mapped),
+                        "L ENGLISH  N NOVINKY  G GITHUB" => "Y ENGLISH  LB NOVINKY  RB GITHUB".clone_into(mapped),
+                        "L ENGLISH  N NOVINKY  G GITHUB  B WEB" => "Y ENGLISH  LB NOVINKY  RB GITHUB  X WEB".clone_into(mapped),
                         "L ČEŠTINA" => "Y ČEŠTINA".clone_into(mapped),
                         "L ENGLISH" => "Y ENGLISH".clone_into(mapped),
                         "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT" => "DPAD/LS VÝBĚR - A POTVRDIT".clone_into(mapped),

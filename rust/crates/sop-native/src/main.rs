@@ -8766,6 +8766,15 @@ impl App {
                     KeyCode::Enter | KeyCode::Space => Some(A::Activate),
                     KeyCode::Escape | KeyCode::Backspace => Some(A::Back),
                     KeyCode::KeyL => Some(A::Language),
+                    KeyCode::KeyN | KeyCode::KeyG | KeyCode::KeyB => {
+                        use sop_app::credits::Destination;
+                        self.start_link(match key {
+                            KeyCode::KeyN => Destination::Newsletter,
+                            KeyCode::KeyG => Destination::Source,
+                            _ => Destination::PublishedGame,
+                        });
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(action) = action
@@ -9198,6 +9207,12 @@ impl App {
         // Panel presses are edge-triggered and cannot also confirm or move.
         let shortcut = frame.panel_shortcut().and_then(|button| match self.visible_panel(focused) {
             native_pointer::Panel::Start if button == 3 && !self.start.screen.picker_open() => Some(KeyCode::KeyL),
+            native_pointer::Panel::Start => match button {
+                4 => Some(KeyCode::KeyN),
+                5 => Some(KeyCode::KeyG),
+                2 => Some(KeyCode::KeyB),
+                _ => None,
+            },
             native_pointer::Panel::StartMap => native_satnav_main::pad_map_shortcut(button, true, false),
             native_pointer::Panel::MapSearch => native_satnav_main::pad_map_shortcut(button, false, true),
             native_pointer::Panel::None if self.navigation_map.active() =>
