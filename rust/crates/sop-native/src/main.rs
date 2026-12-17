@@ -10696,8 +10696,8 @@ impl App {
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad(),tap),gpu.config.width,gpu.config.height);}
-        } else if let Some(t)=&self.city_traffic && let Some((rows,label))=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
-            if label {gpu.renderer.stage_departures(sop_render::DepartureBadges::taxi(),rows.len());}
+        } else if let Some(t)=&self.city_traffic && let Some((rows,badges))=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,taxi_touch){
+            gpu.renderer.stage_departures(badges,rows.len());
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
                 if listening && (pointer_panel==native_pointer::Panel::Taxi ||

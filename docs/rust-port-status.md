@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R995 Restore transit destination contrast and taxi focus outlines (17 Dec 2026)
+
+Passenger stop and cab turn choices use the Source paper and ink selection. Taxi cursor and destination use separate ranges in the actual one or two column choice grid. Metro past rows fade, the current marker takes the line colour and the displayed terminus uses the accent. Marks stay aligned through mission and heading changes. Added a split-column regression. Strict Windows and Wasm checks plus native, app and render test compilation passed. Device contrast and gesture journeys remain open.
+
 ## R994 Display ride line colours and limit funicular speed to passengers (17 Dec 2026)
 
 Tram cab and passenger, bus passenger and Metro ride headers carry the actual line colour, with the Source yellow and dark lettering for taxi choices. Route cells stay anchored to the published card with concurrent jobs or optional headings. Funicular bystanders now see the balance without a speedometer. Added header placement regression coverage. Windows and Wasm strict checks and native, app and renderer test compilation passed. Ride transitions and device contrast await observation.

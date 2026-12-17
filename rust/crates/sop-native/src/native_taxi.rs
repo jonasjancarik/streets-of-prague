@@ -980,7 +980,7 @@ impl State {
         pad: bool,
         cs: bool,
         touch: bool,
-    ) -> Option<(&[String],bool)> {
+    ) -> Option<(&[String],sop_render::DepartureBadges)> {
         use std::fmt::Write;
         if !self.busy() && self.note_t <= 0. {
             return None;
@@ -994,11 +994,16 @@ impl State {
         match self.phase {
             Phase::Off => {
                 self.note.write(&mut self.rows[1], None, cs);
-                return Some((&self.rows[..2],false));
+                return Some((&self.rows[..2],Default::default()));
             }
             Phase::Menu => {
                 self.menu_rows(pad,cs,touch);
-                return Some((&self.rows[..4],true));
+                let mut marks=sop_render::DepartureBadges::taxi();
+                if self.cursor_visible && self.selected<3 {
+                    let row=self.selected+1;
+                    marks.cursor(row,0,self.rows[row].chars().count());
+                }
+                return Some((&self.rows[..4],marks));
             }
             _ => {}
         }
@@ -1019,7 +1024,14 @@ impl State {
                 sop_core::money::kc(f64::from(order.firm.fare(self.metres).ok()?),cs),
             );
             if !touch {let _=write!(self.rows[0],"   {enter} {}",if cs {"Vystoupit"}else{"Get out"});}
-            Some((self.destination_rows(pad,cs,a.source_state().jam,touch),true))
+            let mut marks=sop_render::DepartureBadges::taxi();
+            let half=self.places.len().div_ceil(2);
+            for i in 0..self.places.len(){
+                let (row,col)=(2+i%half,i/half*PLACE_COLUMN);
+                if self.dest==Some(i){marks.taxi_place(row,col,PLACE_COLUMN);}
+                if (self.cursor_visible||pad) && self.selected==i {marks.cursor(row,col,PLACE_COLUMN);}
+            }
+            Some((self.destination_rows(pad,cs,a.source_state().jam,touch),marks))
         } else {
             let dx = c.x - game.walker.x;
             let dy = c.y - game.walker.y;
@@ -1065,7 +1077,7 @@ impl State {
                     "Waiting at the kerb. Walk to the yellow marker"
                 });
             }
-            Some((&self.rows[..2],false))
+            Some((&self.rows[..2],Default::default()))
         }
     }
 }

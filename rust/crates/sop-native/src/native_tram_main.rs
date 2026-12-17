@@ -363,6 +363,7 @@ impl State {
                     for (i,turn) in [1,0,-1].into_iter().enumerate(){
                         if d.options.iter().any(|o|o.turn==turn){
                             let label=match (turn,cs){(1,true)=>"VLEVO",(0,true)=>"ROVNĚ",(_,true)=>"VPRAVO",(1,false)=>"LEFT",(0,false)=>"STRAIGHT",_=>"RIGHT"};
+                            if d.preference==turn{badges.select(4+i);}
                             let _=write!(self.rows[4+i],"{} [{label}]",if d.preference==turn{">"}else{" "});
                         }
                     }
@@ -409,6 +410,7 @@ impl State {
             self.rows[11].extend(line.headsign(o.service.front(v)).chars().take(56));
             for (i, h) in next[..n].iter().enumerate() {
                 self.rows[3 + i].push_str(if o.ride.destination == Some(*h) {
+                    badges.select(3+i);
                     "> "
                 } else {
                     "  "

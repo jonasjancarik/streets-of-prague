@@ -35,6 +35,7 @@ pub fn rows_with_badges<'a>(o:&crate::native_buses::State,traffic:&crate::native
             rows[1].extend(run.line.destination.chars().take(58));
             for (i, h) in o.ride.upcoming(traffic.core_traffic()).ok()?.enumerate() {
                 rows[3 + i].push_str(if o.ride.destination == Some(h) || (i==0 && o.ride.off) {
+                    badges.select(3+i);
                     "> "
                 } else {
                     "  "

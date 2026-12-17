@@ -477,8 +477,22 @@ fn build(
     let mut quad = |x, y, w, h, color| solid(out, (width,height), [x,y,w,h], color);
     for (row, line) in lines.iter().enumerate() {
         let [ox,oy]=plan.dock.map_or([16,12+20*row as u32],|d|d.origin((width,height),row));
+        let cells=line.as_ref().chars().count();
+        let mut choice=marks.departures.choice(lines.len()-1-row,cells);
+        if let Some((x,w))=choice.fill {
+            if w>0 && x.saturating_add(w)<=cells && expected+6<=MAX_VERTICES {
+                quad(ox as f32+12.*x as f32-2.,oy as f32-1.,12.*w as f32,20.,[0.8388,0.7758,0.6724]);
+                expected+=6;
+            }else{choice.fill=None;}
+        }
+        if let Some((x,w))=choice.cursor && w>0 && x.saturating_add(w)<=cells && expected+24<=MAX_VERTICES {
+            let (left,top,width)=(ox as f32+12.*x as f32-2.,oy as f32-1.,12.*w as f32);
+            for y in [top,top+18.]{quad(left,y,width,2.,departures::ACCENT);}
+            for x in [left,left+width-2.]{quad(x,top+2.,2.,16.,departures::ACCENT);}
+            expected+=24;
+        }
         let badge=marks.departures.row(lines.len()-1-row).filter(|b| expected+6<=MAX_VERTICES
-            && usize::from(b.start)+usize::from(b.count)<=line.as_ref().chars().count());
+            && usize::from(b.start)+usize::from(b.count)<=cells);
         if let Some(b)=badge {
             quad(ox as f32 + 12.*f32::from(b.start)-3., oy as f32-1., 12.*f32::from(b.count)+4.,20., b.backing());
             expected+=6;
@@ -493,6 +507,7 @@ fn build(
             } else {
                 marks.colour(lines.len()-1-row, col)
             };
+            ink=choice.ink(col,ink);
             if let Some(b)=badge {ink=b.ink(col,ink);}
             let mut left = ox as f32 + col as f32 * 6. * scale;
             let mut top = oy as f32 + 4.;

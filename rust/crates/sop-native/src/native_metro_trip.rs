@@ -794,6 +794,14 @@ impl State {
             let step=&t.steps()[t.watched_step().min(t.steps().len()-1)];
             let line=&p.network.lines()[step.leg.line];
             badges.metro(k.first(),&line.reference,line.colour);
+            let first=k.first()+2;
+            let current=step.a.abs_diff(step.leg.from);
+            let count=step.leg.to.abs_diff(step.leg.from)+1;
+            let range=station_window(count,current,k.room.saturating_sub(first+2));
+            if range.contains(&current){
+                let end=if range.end==count{first+range.len()-1}else{usize::MAX};
+                badges.stations(first,first+current-range.start,end);
+            }
         }
         Ok((&self.rows,badges))
     }
