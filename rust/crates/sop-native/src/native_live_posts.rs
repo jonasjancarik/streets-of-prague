@@ -61,7 +61,7 @@ impl Probe {
         for point in boards.into_iter().flatten() {
             let post = Post {
                 point,
-                radius: 0.32,
+                radius: sop_world::building_close::Board::POST_RADIUS,
             };
             if self.accepts(post, post.radius) {
                 add(post)?;

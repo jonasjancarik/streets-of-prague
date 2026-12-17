@@ -21,6 +21,12 @@ pub struct Board {
     world: Weak<World>,
 }
 impl Board {
+    /// signFalls.addBoards receives the pivot through a Float32Array.
+    pub const POST_RADIUS: f64 = 0.32;
+    pub fn post(&self) -> [f64; 3] {
+        let [x, y, z] = self.centre;
+        [x, y - self.half[1], z].map(|v| f64::from(v as f32))
+    }
     pub fn key(&self) -> &Key {
         &self.key
     }

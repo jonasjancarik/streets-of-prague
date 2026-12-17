@@ -6,6 +6,16 @@ pub const CAPACITY: usize = sop_world::building_close::MAX_FRONTAGE_BOARDS;
 pub const MASS: f64 = 8.;
 pub const TOUGH: f64 = 1.2;
 pub const GIVE: f64 = 0.02;
+
+// posts.near visits 8 m cells in x/y order, then each cell in insertion
+// order. Rapier prop rows retain that order within the board family.
+type KickOrder = [(i32, i32, usize); CAPACITY];
+fn kick_cell([x, _, z]: [f64; 3], walker: &sop_core::player::Walker) -> Option<(i32, i32)> {
+    let dx = x - walker.x;
+    let dy = -z - walker.y;
+    (dx.hypot(dy) < 0.35 + Board::POST_RADIUS && dx * walker.vx + dy * walker.vy > 0.)
+        .then(|| ((x / 8.).floor() as i32, (-z / 8.).floor() as i32))
+}
 pub struct Knock {
     source: Weak<Board>,
     pub(super) landing: bool,
@@ -132,6 +142,7 @@ impl Scene {
     /// layout delta are included in the aggregate Scene record check.
     pub fn board_record_capacity_bytes() -> usize {
         2 * std::mem::size_of::<Batch>() + std::mem::size_of::<Prepared>() + 32 * 16
+            + std::mem::size_of::<KickOrder>()
     }
     pub fn board_status(&self) -> serde_json::Value {
         serde_json::json!({"capacity":CAPACITY,"same_prop_pool":self.limits.props,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
@@ -156,8 +167,8 @@ impl Scene {
         let mut points=[None;CAPACITY];
         for (i,p) in self.props.iter().filter(|p| !p.detached && matches!(p.source,PropSource::Board(_))).enumerate(){
             let board=of(p).ok_or(Error::ForeignSource)?;
-            let [x,_,z]=board.centre();
-            *points.get_mut(i).ok_or(Error::Limit)?=Some([f64::from(x as f32),-f64::from(z as f32)]);
+            let [x,_,z]=board.post();
+            *points.get_mut(i).ok_or(Error::Limit)?=Some([x,-z]);
         }
         Ok(points)
     }
@@ -399,48 +410,56 @@ impl Scene {
         {
             return Ok(());
         }
-        for p in &mut self.props {
-            if !matches!(p.source,PropSource::Board(_)) || p.detached {
+        let mut order: KickOrder = [(0, 0, 0); CAPACITY];
+        let mut count = 0;
+        for (i, p) in self.props.iter().enumerate() {
+            if p.detached || !matches!(p.source, PropSource::Board(_)) {
                 continue;
             }
+            let board = of(p).ok_or(Error::ForeignSource)?;
+            if let Some((x, y)) = kick_cell(board.post(), walker) {
+                *order.get_mut(count).ok_or(Error::Limit)? = (x, y, i);
+                count += 1;
+            }
+        }
+        order[..count].sort_unstable();
+        for &(_, _, i) in &order[..count] {
+            let p = &mut self.props[i];
             let b = of(p).ok_or(Error::ForeignSource)?;
             let c = b.centre();
-            let dx = c[0] - walker.x;
-            let dy = -c[2] - walker.y;
-            if dx.hypot(dy) < 0.35 && dx * walker.vx + dy * walker.vy > 0. {
-                self.backend.detach(p.body);
-                p.detached = true;
-                p.heard_step=Some(self.steps);
-                // signFalls.start -> looseFurniture.launch authored initial blow.
-                let nx = walker.vx / speed;
-                let ny = walker.vy / speed;
-                let half = b.half();
-                let impulse = 1.15 * (speed * 0.7) / (1. / 1300. + 1. / MASS);
-                let at = [
-                    c[0] - nx * half[0] * 0.5,
-                    c[1] - half[1] + 0.5,
-                    c[2] + ny * half[2] * 0.5,
-                ];
-                self.backend.world.bodies[p.body.body].apply_impulse_at_point(
-                    rapier3d_f64::math::Vector::new(nx * impulse, impulse * 0.04, -ny * impulse),
-                    rapier3d_f64::math::Vector::from_array(at),
-                    true,
-                );
-                // The authored spin is a change of angular velocity. Apply the
-                // corresponding angular impulse to this same upright cuboid.
-                let spin = (draw() - 0.5) * (speed * 0.7) * 0.3;
-                let inertia = MASS * (half[0] * half[0] + half[2] * half[2]) / 3.;
-                self.backend.world.bodies[p.body.body].apply_torque_impulse(
-                    rapier3d_f64::math::Vector::new(0.,spin * inertia,0.),true);
-                emit(
-                    &mut self.board_events,
-                    p,
-                    speed * 0.5,
-                    12.,
-                    [c[0], c[1] - b.half()[1], c[2]],
-                    None,
-                )?;
-            }
+            let post = b.post();
+            self.backend.detach(p.body);
+            p.detached = true;
+            p.heard_step=Some(self.steps);
+            // signFalls.start -> looseFurniture.launch authored initial blow.
+            let nx = walker.vx / speed;
+            let ny = walker.vy / speed;
+            let half = b.half();
+            let impulse = 1.15 * (speed * 0.7) / (1. / 1300. + 1. / MASS);
+            let at = [
+                c[0] - nx * half[0] * 0.5,
+                post[1] + 0.5,
+                c[2] + ny * half[2] * 0.5,
+            ];
+            self.backend.world.bodies[p.body.body].apply_impulse_at_point(
+                rapier3d_f64::math::Vector::new(nx * impulse, impulse * 0.04, -ny * impulse),
+                rapier3d_f64::math::Vector::from_array(at),
+                true,
+            );
+            // The authored spin is a change of angular velocity. Apply the
+            // corresponding angular impulse to this same upright cuboid.
+            let spin = (draw() - 0.5) * (speed * 0.7) * 0.3;
+            let inertia = MASS * (half[0] * half[0] + half[2] * half[2]) / 3.;
+            self.backend.world.bodies[p.body.body].apply_torque_impulse(
+                rapier3d_f64::math::Vector::new(0.,spin * inertia,0.),true);
+            emit(
+                &mut self.board_events,
+                p,
+                speed * 0.5,
+                12.,
+                post,
+                None,
+            )?;
         }
         Ok(())
     }
@@ -484,10 +503,20 @@ pub(super) fn contact(
         }
         prop.pending_fixing = None;
         prop.heard_step = Some(sequence);
+        // posts.bump dents at the fixing and returns the reduced impact
+        // to the car. signFalls also emits its separate timber sound.
+        let post = of(prop).ok_or(Error::ForeignSource)?.post();
         car.damage += GIVE * 2. * super::r2::impact_scale(car);
-        car.knock_dent(hit.point.x, -hit.point.z, speed * GIVE, None)
+        car.knock_dent(post[0], -post[2], speed * GIVE, None)
             .map_err(|_| Error::Invalid)?;
-        emit(events, prop, speed * 0.5, 12., hit.point.to_array(), by)?;
+        emit(events, prop, speed * 0.5, 12., post, by)?;
+        return Ok(Some(sop_core::driving::motion::Impact {
+            speed: speed * GIVE,
+            kind: sop_core::driving::motion::ImpactKind::Post,
+            x: post[0],
+            y: -post[2],
+            mass: car.mass(),
+        }));
     } else if prop.detached {
         if hit.closing > 1.5
             && prop
@@ -514,11 +543,18 @@ pub(super) fn contact(
             .map_err(|_| Error::Invalid)?;
         }
     } else {
+        let post = of(prop).ok_or(Error::ForeignSource)?.post();
+        let tough = match car.kind() {
+            sop_core::driving::VehicleKind::FourWheel(_) => car.four_wheel().ok_or(Error::Invalid)?.toughness,
+            sop_core::driving::VehicleKind::TwoWheel(k) => sop_core::two_wheel::profile(k).spec().toughness,
+        };
+        car.damage += (hit.closing - tough).max(0.) * super::r2::impact_scale(car);
+        car.knock_dent(post[0], -post[2], hit.closing, None).map_err(|_| Error::Invalid)?;
         return Ok(Some(sop_core::driving::motion::Impact {
             speed: hit.closing,
-            kind: sop_core::driving::motion::ImpactKind::Wall,
-            x: hit.point.x,
-            y: -hit.point.z,
+            kind: sop_core::driving::motion::ImpactKind::Post,
+            x: post[0],
+            y: -post[2],
             mass: car.mass(),
         }));
     }
@@ -621,6 +657,12 @@ mod tests {
                 .unwrap()
         );
         scene.kick_boards(1, &walker, 1, true, &mut ||panic!("wrong level")).unwrap();
+        let mut walker = walker;
+        walker.x = board.post()[0] - 0.68;
+        scene.kick_boards(1, &walker, 0, true, &mut ||panic!("past post radius")).unwrap();
+        walker.x = board.post()[0] + 0.55;
+        scene.kick_boards(1, &walker, 0, true, &mut ||panic!("running away")).unwrap();
+        walker.x = board.post()[0] - 0.55;
         let mut draws=0;
         for _ in 0..2 {
             scene.kick_boards(1, &walker, 0, true, &mut ||{draws+=1;0.75}).unwrap();
@@ -634,6 +676,7 @@ mod tests {
         assert_ne!(scene.board_pose(1, board).unwrap().unwrap(), first);
         let receipt = scene.take_board_knocks(1).unwrap();
         assert_eq!(receipt.records().count(), 1);
+        assert_eq!(receipt.records().next().unwrap().point, board.post());
         assert!(Arc::ptr_eq(
             &receipt.records().next().unwrap().source().unwrap(),
             board
@@ -724,7 +767,7 @@ mod tests {
                 .take_board_knocks(1)
                 .unwrap()
                 .records()
-                .any(|r| r.mass == 12. && r.speed >= TOUGH * 0.5)
+                .any(|r| r.mass == 12. && r.speed >= TOUGH * 0.5 && r.point == board.post())
         );
         eprintln!(
             "Board Prop={} Source={} liveBatch={} drainedBatch={} BoardDescriptor={} baseShapes={} SceneRecords={}",

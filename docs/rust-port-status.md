@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R990 Restore the chalkboard running radius and car post impact (17 Dec 2026)
+
+Use signFalls Float32 post pivots and 0.32 m radius in the 0.35 m running query. Ordered 8 m cells drive the physical launch, spin draw and timber event. A solved car knock also participates in the maximum post impact with the Source give factor, without another body response. Preserve deck protection. Added edge and direction assertions. Strict native and Wasm checks and native/world/physics test compilation passed. Actual encounters unverified.
+
 ## R989 Use elapsed frame time for native tree falls (17 Dec 2026)
 
 Native live R2 samples elapsed time once per game frame. All accelerated solves share it for treeFalls.ts and posts.ts animation. Only a solved snap can start a fall and the same Rapier collider retires once. Scripted and untimed shared consumers retain deterministic ticks. Strict native and Wasm checks and native/world/physics test compilation passed including a clock regression. Runtime timing and turnover unverified.
