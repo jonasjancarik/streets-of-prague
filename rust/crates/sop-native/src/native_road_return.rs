@@ -15,6 +15,8 @@ pub(super) struct Return {
     best: f64,
     stalled: f64,
     elapsed: f64,
+    level: i32,
+    braking: bool,
     reverse: bool,
     stopping: bool,
 }
@@ -31,12 +33,7 @@ impl Return {
         body: u64,
     ) -> Option<Self> {
         let car = &game.car;
-        if !game.driving
-            || game.boarding.active()
-            || car.burnt == Some(true)
-            || car.speed() > 4.
-            || car.overturned()
-        {
+        if !game.driving || game.boarding.active() || car.burnt == Some(true) || car.overturned() {
             return None;
         }
         let at = [car.x, car.y];
@@ -87,6 +84,8 @@ impl Return {
             best,
             stalled: 0.,
             elapsed: 0.,
+            level,
+            braking: car.speed() > 4.,
             reverse,
             stopping: false,
         })
@@ -105,6 +104,7 @@ impl Return {
             || game.boarding.active()
             || c.burnt == Some(true)
             || c.overturned()
+            || self.level != game.car_support.level.unwrap_or(0)
             || input.handbrake
             || input.steer != 0.
             || input.throttle != 0.
@@ -117,6 +117,31 @@ impl Return {
         let dy = self.goal.y - c.y;
         let distance = dx.hypot(dy);
         self.elapsed += dt;
+        // Source zeros velocity at the chosen point. The physical driver
+        // must first shed speed at its current position. Opposite pedal
+        // engages the service brakes in both R2 chassis and cycle controls.
+        // Leave the steering neutral until the actual readback has settled.
+        if self.braking {
+            if self.elapsed > 15. {
+                return None;
+            }
+            if c.speed() > 0.4 {
+                let along = c.vx * c.h.cos() + c.vy * c.h.sin();
+                let sliding = along.abs() <= 0.35;
+                return Some(Controls {
+                    throttle: if sliding { 0. } else { -along.signum() },
+                    handbrake: sliding,
+                    ..Default::default()
+                });
+            }
+            if distance > 150. {
+                return None;
+            }
+            self.reverse = angle(dy.atan2(dx) - c.h).abs() > 1.75;
+            self.best = distance;
+            self.elapsed = 0.;
+            self.braking = false;
+        }
         if distance < self.best - 0.15 {
             self.best = distance;
             self.stalled = 0.;
@@ -174,6 +199,8 @@ fn road_return_yields_to_driver_and_stops_on_stall() {
         best: 5.,
         stalled: 0.,
         elapsed: 0.,
+        level: game.car_support.level.unwrap_or(0),
+        braking: false,
         reverse: false,
         stopping: false,
     };
@@ -197,4 +224,39 @@ fn road_return_yields_to_driver_and_stops_on_stall() {
     assert!(owner.step(&game, 7, input, 2.).is_none());
     game.car.vy = 1.;
     assert!(owner.step(&game, 7, input, 0.02).unwrap().handbrake);
+}
+
+#[test]
+fn moving_return_brakes_before_reassessing_the_original_goal() {
+    let mut game = Game::default();
+    game.driving = true;
+    game.car.h = 0.;
+    let mut owner = Return {
+        body: 11,
+        goal: PathPoint {
+            x: game.car.x + 5.,
+            y: game.car.y,
+            ang: 0.,
+        },
+        best: 5.,
+        stalled: 0.,
+        elapsed: 0.,
+        level: game.car_support.level.unwrap_or(0),
+        braking: true,
+        reverse: false,
+        stopping: false,
+    };
+    for speed in [13., -7.] {
+        game.car.vx = speed;
+        let command = owner.step(&game, 11, Controls::default(), 0.02).unwrap();
+        assert_eq!(command.throttle, -speed.signum());
+        assert_eq!(command.steer, 0.);
+        assert!(!command.handbrake);
+    }
+    game.car.vx = 0.;
+    game.car.x += 8.;
+    let command = owner.step(&game, 11, Controls::default(), 0.02).unwrap();
+    assert!(command.throttle < 0. && owner.reverse && !owner.braking);
+    game.car_support.level = Some(owner.level + 1);
+    assert!(owner.step(&game, 11, Controls::default(), 0.02).is_none());
 }

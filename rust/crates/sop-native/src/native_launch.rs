@@ -39,10 +39,10 @@ pub(super) struct Launch {
 /// launch arguments only. A later in-game load owns all of its own state.
 #[derive(clap::Args, Debug, Default)]
 pub(super) struct Situation {
-    /// Place the selected vehicle ahead on clear ground. Walk to it to board.
+    /// TYPE[,KMH]. Walk to the vehicle to board. Optional speed uses the pedals.
     #[cfg(feature="rapier-physics")]
-    #[arg(long, requires="stream", value_parser=clap::builder::PossibleValuesParser::new(sop_core::traffic::developer::MENU))]
-    car: Option<String>,
+    #[arg(long, requires="stream", value_parser=vehicle_request)]
+    car: Option<(&'static str, f64)>,
     /// Initial player health after the chosen game has loaded.
     #[arg(long, requires="stream", allow_negative_numbers=true)]
     health: Option<String>,
@@ -83,10 +83,17 @@ impl crate::App {
         }
         let s = std::mem::take(&mut self.options.situation);
         #[cfg(feature="rapier-physics")]
-        if let Some(name)=s.car.as_deref() {
+        if let Some((name,kmh))=s.car {
             match self.place_vehicle(name) {
-                Ok(true)=>{},
-                Ok(false)=>tracing::warn!(name,"no clear ground for launch vehicle"),
+                Ok(Some(id))=>{
+                    if kmh!=0. {
+                        self.launch_drive=Some(crate::native_developer::LaunchDrive::new(self.scene_epoch,id,kmh));
+                        self.ticket_notice.show(if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
+                            "Po nastoupení vozidlo zrychlí. Zrušte zatočením nebo brzdou."
+                        } else {"Vehicle will accelerate after boarding. Steer or brake to cancel."});
+                    }
+                }
+                Ok(None)=>tracing::warn!(name,"no clear ground for launch vehicle"),
                 Err(error)=>tracing::warn!(name,%error,"launch vehicle unavailable"),
             }
         }
@@ -240,4 +247,23 @@ fn source_situation_list_rejects_the_whole_nonfinite_tuple() {
     assert_eq!(numbers(Some(" ,12")), Some([0., 12.]));
     assert_eq!(numbers(Some("1,2,NaN")), None);
     assert_eq!(numbers(None), None);
+}
+
+#[cfg(feature="rapier-physics")]
+fn vehicle_request(raw:&str)->Result<(&'static str,f64),String> {
+    let (name,speed)=raw.split_once(',').unwrap_or((raw,"0"));
+    let name=sop_core::traffic::developer::MENU.into_iter().find(|k|*k==name)
+        .ok_or_else(||format!("unknown launch vehicle {name}"))?;
+    let speed=speed.trim().parse::<f64>().ok().filter(|v|v.is_finite())
+        .ok_or_else(||"launch speed must be finite km/h".to_owned())?;
+    Ok((name,speed))
+}
+#[cfg(all(test,feature="rapier-physics"))]
+#[test]
+fn launch_vehicle_speed_is_signed_and_opt_in(){
+    assert_eq!(vehicle_request("hatch").unwrap(),("hatch",0.));
+    assert_eq!(vehicle_request("bike,-5").unwrap(),("bike",-5.));
+    assert!(vehicle_request("truck,NaN").is_err());
+    assert!(vehicle_request("bus,2,7").is_err());
+    assert!(vehicle_request("missing,10").is_err());
 }

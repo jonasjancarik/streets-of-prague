@@ -88,10 +88,10 @@ impl App {
         }
         self.statistics.did(Event::DeveloperVehicle);
         let text = match self.place_vehicle(MENU[self.developer_vehicle]) {
-            Ok(true) if cs => "Vozidlo je na ulici. Nastupte u dve\u{159}\u{ed}.",
-            Ok(true) => "Vehicle placed. Approach the door to enter.",
-            Ok(false) if cs => "Nen\u{ed} tu voln\u{e9} m\u{ed}sto.",
-            Ok(false) => "No clear ground for a vehicle here.",
+            Ok(Some(_)) if cs => "Vozidlo je na ulici. Nastupte u dve\u{159}\u{ed}.",
+            Ok(Some(_)) => "Vehicle placed. Approach the door to enter.",
+            Ok(None) if cs => "Nen\u{ed} tu voln\u{e9} m\u{ed}sto.",
+            Ok(None) => "No clear ground for a vehicle here.",
             Err(error) => {
                 tracing::warn!(%error,"developer vehicle placement refused");
                 if cs {
@@ -104,7 +104,10 @@ impl App {
         self.ticket_notice.show(text);
     }
 
-    pub(super) fn place_vehicle(&mut self, name: &str) -> anyhow::Result<bool> {
+    pub(super) fn place_vehicle(
+        &mut self,
+        name: &str,
+    ) -> anyhow::Result<Option<sop_core::city_identity::CityActorId>> {
         use crate::{
             GroundView,
             native_mission_fetch::PlacementQueries,
@@ -240,15 +243,112 @@ impl App {
         )?;
         let Some(candidate) = candidate else {
             self.random = random;
-            return Ok(false);
+            return Ok(None);
         };
         let mut support = Support::default();
         support.track(&world, candidate.car().x, candidate.car().y);
         let vehicle = candidate.publish(permit, support)?;
+        let id = vehicle.id();
         motion
             .insert_source_loose(vehicle, ids, &world)
             .map_err(|e| anyhow!("vehicle publication {:?}", e.error))?;
         self.random = random;
-        Ok(true)
+        Ok(Some(id))
+    }
+}
+
+#[cfg(feature = "rapier-physics")]
+use crate::native_player_vehicle::ControlPhase;
+#[cfg(feature = "rapier-physics")]
+use sop_core::{city_identity::CityActorId, driving::Controls, play::Game};
+
+/// Physical equivalent of the optional testkit.push request. Never set
+/// velocity. Only the exact new lease can consume it, once, on first entry.
+#[cfg(feature = "rapier-physics")]
+pub(super) struct LaunchDrive {
+    epoch: u32,
+    id: CityActorId,
+    target: f64,
+    entered: bool,
+    elapsed: f64,
+    best: f64,
+    stalled: f64,
+}
+
+#[cfg(feature = "rapier-physics")]
+impl LaunchDrive {
+    pub(super) fn new(epoch: u32, id: CityActorId, kmh: f64) -> Self {
+        Self {
+            epoch,
+            id,
+            target: kmh / 3.6,
+            entered: false,
+            elapsed: 0.,
+            best: 0.,
+            stalled: 0.,
+        }
+    }
+}
+
+#[cfg(feature = "rapier-physics")]
+pub(super) fn launch_input(
+    slot: &mut Option<LaunchDrive>,
+    epoch: u32,
+    id: Option<CityActorId>,
+    phase: Option<ControlPhase>,
+    game: &Game,
+    input: Controls,
+    dt: f64,
+) -> Controls {
+    let Some(request) = slot.as_mut() else {
+        return input;
+    };
+    request.elapsed += dt;
+    if request.epoch != epoch
+        || request.elapsed > 30.
+        || id.is_some_and(|id| id != request.id)
+        || (id.is_none() && (request.entered || game.driving))
+        || phase == Some(ControlPhase::Exiting)
+    {
+        *slot = None;
+        return input;
+    }
+    if id.is_none() {
+        return input;
+    }
+    request.entered = true;
+    if input.throttle != 0.
+        || input.steer != 0.
+        || input.handbrake
+        || input.aim.is_some()
+        || input.run
+        || input.jump
+        || input.cap.is_some()
+        || game.car.burnt == Some(true)
+        || game.car.overturned()
+    {
+        *slot = None;
+        return input;
+    }
+    if phase != Some(ControlPhase::Seated) || !game.driving || game.boarding.active() {
+        return input;
+    }
+    let c = &game.car;
+    let sign = request.target.signum();
+    let speed = sign * (c.vx * c.h.cos() + c.vy * c.h.sin());
+    if speed > request.best + 0.1 {
+        request.stalled = 0.;
+        request.best = speed;
+    } else {
+        request.stalled += dt;
+    }
+    let left = request.target.abs() - speed;
+    if left <= 0.05 || request.stalled > 1.5 {
+        *slot = None;
+        return input;
+    }
+    Controls {
+        throttle: sign * (left * 0.65).clamp(0.1, 1.),
+        ..input
     }
 }

@@ -1176,6 +1176,8 @@ struct App {
     pistol: native_pistol::Trigger,
     #[cfg(feature="rapier-physics")]
     developer_vehicle: usize,
+    #[cfg(feature="rapier-physics")]
+    launch_drive: Option<native_developer::LaunchDrive>,
     statistics: native_statistics::Statistics,
     settings_panel: sop_app::settings::Panel,
     start: native_start_screen::Flow,
@@ -2204,6 +2206,8 @@ impl App {
         self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
+        #[cfg(feature="rapier-physics")]
+        { self.launch_drive = None; }
         self.exit_after_frame=None;
         self.scripted_pad_clock.complete();
         self.transit_card=None;
@@ -4099,6 +4103,8 @@ impl App {
         }else{
             let body=self.car_key();
             let input=self.street_touch.road_input(&self.game,body,self.input,dt);
+            let input=native_developer::launch_input(&mut self.launch_drive, self.scene_epoch,
+                self.player_vehicle.city_id(), self.player_vehicle.phase(), &self.game, input, dt);
             let ctl=self.recovery.before_arrest(&mut self.progress,input,dt);
             self.step_police_arrest(dt,false)?;
             let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
@@ -14740,6 +14746,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         pistol: native_pistol::Trigger::new(armed),
         #[cfg(feature="rapier-physics")]
         developer_vehicle: 0,
+        #[cfg(feature="rapier-physics")]
+        launch_drive: None,
         statistics: Default::default(),
         settings_panel: Default::default(),
         start: Default::default(),

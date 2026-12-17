@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R939 Use physical pedals for launch speed and moving road return (17 Dec 2026)
+
+--car TYPE[,KMH] accepts a signed target. The optional command waits for the selected lease and actual seated driver, yields to driver input or focus loss, and expires on a stall, exit, epoch change or 30 seconds. Back on road now applies the service brakes above 4 m/s before reassessing direction from readback. A changed deck cancels the command. No pose or velocity edits. Entry still requires walking to the door, launch while driving is unsupported, and inaccessible or overturned cars have no forced recovery. Native strict and test compilation passed. Verify handling, cancellation, receipt order and traction on actual streets.
+
 ## R938 Keep complete mission and landmark queries in paid CPU worlds (17 Dec 2026)
 
 Stream the exact 52m Fetch, Wreck and Fire search envelope alongside retained traffic consumers after proximity and existing-body selection. Stop remote Fire physics demand before the search is actionable. Landmark pairs, passage ground, final projection checks and image retirement distinguish CPU-only requirements from the 49 image and physics owners. The active cache still limits the union to 65 worlds and charges actual payloads. Strict native and WebAssembly checks and affected test compilation passed. The focused real-bank duplicate, mixed and overflow test passed. Recheck cold mission and passage boundaries and turnover under pressure.
