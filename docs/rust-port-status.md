@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R921 Separate permanent survey boundaries from missing startup support (17 Dec 2026)
+
+Cold native and shared map lookups distinguish absent survey cells from pending tile preparation. Exact spot links reject holes. Hatch and bike use the same physical sample proof and omitted starters consume paint without issuing an actor. The foot query guard covers every tracked sample through ring 60. A clear retained vehicle whose live support envelope leaves the survey still refuses explicitly. No change to live Rapier readiness. Strict native and wasm passed and native/app/core/world tests typechecked. Map-edge journeys deferred.
+
 ## R920 Slice dense startup street searches across cold polls (17 Dec 2026)
 
 Native startup pays for a deduplicated cohort of live road edges within actual graph limits. It advances 16,384 three-metre samples per poll and discards stale topology before any constructor runs. Shared scoring retains serial tie order, named street preference and the precise sample station. The synchronous browser caller keeps its original limits. Strict native and wasm passed, native and app tests typechecked. A focused CPU test passed across multiple slices, duplicate references and a stale revision. Production startup remains unverified.

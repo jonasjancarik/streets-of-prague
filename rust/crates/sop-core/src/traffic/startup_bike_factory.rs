@@ -21,8 +21,8 @@ impl StartupBike {
         CityVehicle::validate_restored_cycle(&car, &support, BIKE_PAINT[0])?;
         if car.kind() != VehicleKind::TwoWheel(crate::two_wheel::Kind::Bike)
             || car.share.is_some()
-            || support.level.is_none_or(|level|level<0||level==crate::support::ROOFTOP)
-            || support.height.is_none_or(|h| !h.is_finite())
+            || kept && support.level.is_none_or(|level|level<0||level==crate::support::ROOFTOP)
+            || kept && support.height.is_none_or(|h| !h.is_finite())
         {
             return Err(NetworkError::Invalid("startup Bike kind"));
         }
@@ -78,7 +78,7 @@ mod tests {
         let mut support = Support::default();
         assert!(support.restore_surface(3., 0., 0, 12.));
         let mut random = SessionRandom::default();
-        let prepared = StartupBike::prepare(&budget, &ids, car(), support.clone(), false).unwrap();
+        let prepared = StartupBike::prepare(&budget, &ids, car(), Support::default(), false).unwrap();
         assert_eq!(random.draws(), 0);
         assert_eq!(ids.available(), 4);
         assert!(

@@ -123,9 +123,12 @@ impl NativePlayerVehicle {
     pub fn from_source_startup_with_owned_at(game:&mut Game,car:Car,owned_at:Option<[f64;2]>,world:&impl sop_core::play::Ground)->Result<Self,Error>{
         if game.elapsed!=0.||game.driving||game.boarding.active()||game.car.external_motion.is_some()||game.car.physical.is_some()||owned_at.into_iter().flatten().any(|v|!v.is_finite())
             ||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch&&sop_core::traffic::CityVehicle::supported_player_four_wheel(&car)) {return Err(Error::InvalidGame);}
-        sop_core::play::native_car::readiness(&car,world,0.).map_err(|e|match e{sop_core::play::native_car::Error::Unready=>Error::Unready,_=>Error::InvalidGame})?;
-        let mut blocked=false;
-        for p in car.world_samples(){blocked|=sop_core::support::untracked_cell(world,p[0],p[1]).ok_or(Error::Unready)?!=0;}
+        use sop_core::play::native_car::{starter,Starter};
+        let blocked = match starter(&car,world).map_err(|_|Error::InvalidGame)? {
+            Starter::Clear => false,
+            Starter::Blocked => true,
+            Starter::Pending(_) => return Err(Error::Unready),
+        };
         let absent=blocked||owned_at.is_some_and(|p|(car.x-p[0]).hypot(car.y-p[1])<5.);
         let mut player=Self{original_absent:absent,original_omitted:absent,..Self::default()};
         game.car=car;game.car_support=Support::default();

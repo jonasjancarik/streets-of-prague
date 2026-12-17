@@ -228,6 +228,7 @@ impl State {
                 cell
             },|x,y|{
                 for [dx,dy] in [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]]{
+                    if world.outside_coverage(x+dx,y+dy){return Some(false);}
                     if !world.ready(x+dx,y+dy){
                         missing.set(Some([x+dx,y+dy]));
                         return None;

@@ -74,9 +74,9 @@ fn parse_place(value: &str) -> Result<Point, String> {
 
 impl Point {
     fn project(self, map: &MapIndex) -> Result<[f64; 2]> {
-        Ok(self.surveyed(map)?.unwrap_or([0.; 2]))
+        Ok(self.surveyed(map, false)?.unwrap_or([0.; 2]))
     }
-    fn surveyed(self, map: &MapIndex) -> Result<Option<[f64; 2]>> {
+    fn surveyed(self, map: &MapIndex, exact: bool) -> Result<Option<[f64; 2]>> {
         let bbox = map
             .bbox_wgs84
             .context("geographic start requires map bounds")?;
@@ -93,6 +93,17 @@ impl Point {
             ((local[0] + map.origin[0]) / map.tile).floor() as i32,
             ((local[1] + map.origin[1]) / map.tile).floor() as i32,
         );
+        // An exact link cannot wait for an unindexed hole or the trimmed
+        // portion of an outer tile. Ordinary street selection may start
+        // nearby and still choose a surveyed street.
+        if exact
+            && (!map.contains_tile(tile)
+                || !map
+                    .tile_bounds(tile)
+                    .is_some_and(|b| (0..2).all(|a| local[a] >= b[a] && local[a] < b[a + 2])))
+        {
+            return Ok(None);
+        }
         // main.ts hasAt includes country outside the survey rectangle.
         Ok((inside || map.contains_tile(tile)).then_some(local))
     }
@@ -116,7 +127,7 @@ impl Location {
             link: match self.spot {
                 Some(s) => Some(
                     s.point
-                        .surveyed(map.context("geographic situation index")?)?
+                        .surveyed(map.context("geographic situation index")?, true)?
                         .context("situation outside the selected map")?,
                 ),
                 None => self.start.map(project).transpose()?,
@@ -164,6 +175,14 @@ fn source_locations_use_lon_lat_and_the_active_projection() -> Result<()> {
     };
     assert_eq!(location.resolve(Some(&map))?.link, targets.link);
     assert_eq!(east.heading, Some(0.));
+    assert!(
+        Location {
+            spot: Some(parse_spot("50.08,14.419").unwrap()),
+            ..Default::default()
+        }
+        .resolve(Some(&map))
+        .is_err()
+    );
     assert_eq!(
         parse_spot("50,14,0").unwrap().heading,
         Some(std::f64::consts::FRAC_PI_2)

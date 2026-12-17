@@ -2592,6 +2592,9 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn outside_coverage(&self, x:f64, y:f64) -> bool {
+        match self { Self::Stream(w)=>w.outside_coverage(x,y), Self::Bounded(w)=>w.outside_coverage(x,y) }
+    }
     fn unloaded_tile(&self, x: f64, y: f64) -> bool {
         matches!(self, Self::Stream(w) if w.unloaded_tile(x, y))
     }
@@ -2714,6 +2717,9 @@ impl Streaming {
     }
 }
 impl Ground for Streaming {
+    fn outside_coverage(&self, x: f64, y: f64) -> bool {
+        x.is_finite() && y.is_finite() && self.coverage.at([x,y]).is_none()
+    }
     fn unloaded_tile(&self, x: f64, y: f64) -> bool {
         self.coverage.at([x, y]).is_some_and(|id| self.coverage.contains_tile(id) && self.cache.resident(id).is_none())
     }
@@ -2727,7 +2733,9 @@ impl Ground for Streaming {
         world.placement_raw(x,y,self.benches.crowd_cell(&self.cache,id,x,y))
     }
     fn placement_cell(&self,x:f64,y:f64)->Option<u8> {
-        let (id, world)=self.resident_world(x,y)?;
+        let Some((id, world)) = self.resident_world(x,y) else {
+            return self.outside_coverage(x,y).then_some(255);
+        };
         // Keep the cross-tile readiness barrier. Authored triangle deltas
         // affect physical contacts, not tiles.ts worker outlines.
         if matches!(self.landmark_base_cell_in(id,x,y), landmarks::BaseCell::Unready) {

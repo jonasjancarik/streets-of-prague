@@ -26,7 +26,7 @@ pub(super) fn prepare_starter(
         sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, p[0], p[1], p[2])
             .context("Source startup Bike profile")?;
     let mut support = sop_core::support::Support::default();
-    support.track(world, p[0], p[1]);
+    if stock.starter_kept() { support.track(world, p[0], p[1]); }
     let prepared = sop_core::traffic::StartupBike::prepare(
         nav.drive.budget(),
         ids,

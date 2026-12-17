@@ -23,6 +23,9 @@ pub trait Ground {
     }
     fn height(&self, x: f64, y: f64) -> f64;
     fn solid(&self, x: f64, y: f64) -> bool;
+    /// Only a definite exclusion from the active map counts. A missing
+    /// resident or a pending provider must continue to hold placement.
+    fn outside_coverage(&self, _x: f64, _y: f64) -> bool { false }
     /// A known tile outside current residency, distinct from pending
     /// preparation, failed support and a provider with unknown coverage.
     fn unloaded_tile(&self, _x: f64, _y: f64) -> bool { false }
@@ -88,6 +91,7 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     fn solid(&self, x: f64, y: f64) -> bool {
         (**self).solid(x, y)
     }
+    fn outside_coverage(&self, x:f64, y:f64)->bool { (**self).outside_coverage(x,y) }
     fn unloaded_tile(&self, x: f64, y: f64) -> bool {
         (**self).unloaded_tile(x, y)
     }

@@ -186,13 +186,15 @@ fn resolve_stock(
     );
     let mut out = Placement::default();
     let car = Car::new(s.pose[0], s.pose[1], s.pose[2]);
-    if !stock_ready(&car, world, &mut out.needed)? {
-        out.hold = Some("support");
-        return Ok(out);
-    }
-    let blocked = car
-        .world_samples()
-        .any(|p| sop_core::support::untracked_cell(world,p[0],p[1]).expect("preflighted Source stock cells") != 0);
+    let blocked = match native_car::starter(&car, world).map_err(|e| anyhow::anyhow!("startup car support: {e:?}"))? {
+        native_car::Starter::Pending(point) => {
+            out.needed = Some(point);
+            out.hold = Some("support");
+            return Ok(out);
+        }
+        native_car::Starter::Blocked => true,
+        native_car::Starter::Clear => false,
+    };
     out.omitted = if blocked {
         Some("source_world_samples_blocked")
     } else if owned_at.is_some_and(|target| (car.x - target[0]).hypot(car.y - target[1]) < 5.) {
@@ -203,7 +205,9 @@ fn resolve_stock(
     let queries = std::cell::Cell::new(0usize);
     let charge = |n| -> Result<()> {
         queries.set(queries.get() + n);
-        ensure!(queries.get() <= 60_000, "startup foot query bound");
+        // Eight probes at rings zero and one, then 6*r through 60.
+        // Each candidate can require five grid and five tracked probes.
+        ensure!(queries.get() <= 10 * (16 + 6 * (60 * 61 / 2 - 1)), "startup foot query bound");
         Ok(())
     };
     let mut needed = None;
@@ -230,6 +234,7 @@ fn resolve_stock(
             ensure!(support.height.is_some_and(f64::is_finite), "invalid start walking surface");
             for (dx, dy) in [(0.3, 0.), (-0.3, 0.), (0., 0.3), (0., -0.3)] {
                 if !world.ready(px + dx, py + dy) {
+                    if world.outside_coverage(px + dx, py + dy) { return Ok(false); }
                     missing_probe = Some([px + dx, py + dy]);
                     anyhow::bail!("startup walking footprint unavailable");
                 }
@@ -262,13 +267,15 @@ fn resolve_stock(
     ];
     let bike = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, pose[0], pose[1], pose[2])
         .context("invalid startup Bike pose")?;
-    if !stock_ready(&bike, world, &mut out.needed)? {
-        out.hold = Some("bike_support");
-        return Ok(out);
-    }
-    let blocked = bike
-        .world_samples()
-        .any(|p| sop_core::support::untracked_cell(world,p[0],p[1]).expect("preflighted Source starter cells") != 0);
+    let blocked = match native_car::starter(&bike, world).map_err(|e| anyhow::anyhow!("startup bike support: {e:?}"))? {
+        native_car::Starter::Pending(point) => {
+            out.needed = Some(point);
+            out.hold = Some("bike_support");
+            return Ok(out);
+        }
+        native_car::Starter::Blocked => true,
+        native_car::Starter::Clear => false,
+    };
     out.bike = Some(pose);
     out.bike_omitted = if blocked {
         Some("source_world_samples_blocked")
@@ -280,36 +287,6 @@ fn resolve_stock(
     out.hold = None;
     out.ready = true;
     Ok(out)
-}
-fn stock_ready(car: &Car, world: &impl Ground, needed: &mut Option<[f64; 2]>) -> Result<bool> {
-    match native_car::readiness(car, world, 0.) {
-        Err(native_car::Error::Unready) => {
-            let d = car.dimensions();
-            let r = (d.length / 2. + d.width / 2. + 2.5).max(8.);
-            *needed = [-r, 0., r]
-                .into_iter()
-                .flat_map(|dx| {
-                    [-r, 0., r]
-                        .into_iter()
-                        .map(move |dy| [car.x + dx, car.y + dy])
-                })
-                .find(|p| !world.ready(p[0], p[1]));
-            return Ok(false);
-        }
-        Err(e) => anyhow::bail!("startup stock support: {e:?}"),
-        Ok(()) => {}
-    }
-    for p in car.world_samples() {
-        if sop_core::support::untracked_cell(world,p[0],p[1]).is_none() {
-            *needed = Some(p);
-            return Ok(false);
-        }
-        ensure!(
-            world.height(p[0], p[1]).is_finite(),
-            "invalid startup stock height"
-        );
-    }
-    Ok(true)
 }
 #[cfg(test)]
 #[path="startup_tests.rs"]

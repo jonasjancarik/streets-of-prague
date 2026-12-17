@@ -32,6 +32,9 @@ impl CacheGround<'_> {
     }
 }
 impl Ground for CacheGround<'_> {
+    fn outside_coverage(&self, x: f64, y: f64) -> bool {
+        x.is_finite() && y.is_finite() && self.coverage.at([x,y]).is_none()
+    }
     fn unloaded_tile(&self, x: f64, y: f64) -> bool {
         self.coverage.at([x, y]).is_some_and(|id| self.coverage.contains_tile(id) && self.cache.resident(id).is_none())
     }
@@ -109,7 +112,10 @@ impl Ground for CacheGround<'_> {
         self.world(x, y).is_some_and(|w| w.has_levels(x, y))
     }
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
-        self.world(x, y)?.placement_cell(x, y)
+        match self.world(x,y) {
+            Some(w) => w.placement_cell(x,y),
+            None => self.outside_coverage(x,y).then_some(255),
+        }
     }
     fn base_cell(&self, x: f64, y: f64) -> u8 {
         self.world(x, y).map_or(255, |w| w.base_cell(x, y))

@@ -93,6 +93,37 @@ pub fn readiness_region(car: &Car, dt: f64) -> Result<[[f64; 2]; 2], Error> {
     let r = readiness_radius(car, dt)?;
     Ok([[car.x-r,car.y-r],[car.x+r,car.y+r]])
 }
+/// Cold Source worldSamples before admitting a starter. A permanently absent
+/// cell is a wall. It can never become ready by retaining more tiles.
+/// A retained body still requires exactly the live movement support envelope.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Starter {
+    Clear,
+    Blocked,
+    Pending([f64;2]),
+}
+pub fn starter(car:&Car, world:&impl Ground)->Result<Starter,Error> {
+    let radius=readiness_radius(car,0.)?;
+    for [x,y] in car.world_samples() {
+        match world.placement_cell(x,y) {
+            None => return Ok(Starter::Pending([x,y])),
+            Some(0) if world.height(x,y).is_finite() => {}
+            Some(0) => return Err(Error::Invalid),
+            Some(_) => return Ok(Starter::Blocked),
+        }
+    }
+    if world.outside_coverage(car.x,car.y) { return Ok(Starter::Blocked); }
+    for dx in [-radius,0.,radius] {
+        for dy in [-radius,0.,radius] {
+            let (x,y)=(car.x+dx,car.y+dy);
+            if !world.ready(x,y) {
+                if world.outside_coverage(x,y) { return Err(Error::Unsupported); }
+                return Ok(Starter::Pending([x,y]));
+            }
+        }
+    }
+    Ok(Starter::Clear)
+}
 pub fn readiness(car: &Car, world: &impl Ground, dt: f64) -> Result<(), Error> {
     let radius = readiness_radius(car, dt)?;
     if [-radius, 0., radius].into_iter().all(|dx| {
@@ -586,4 +617,26 @@ mod tests {
             assert!(restored.take_native_impacts().is_empty());
         }
     }
+}
+
+#[test]
+fn starter_distinguishes_survey_edge_from_unloaded_collision() {
+    struct Boundary(bool);
+    impl Ground for Boundary {
+        fn outside_coverage(&self, x:f64, _:f64)->bool { self.0 && x < 0. }
+        fn ready(&self, x:f64, _:f64)->bool { x >= 0. }
+        fn solid(&self, x:f64, _:f64)->bool { x < 0. }
+        fn height(&self, _:f64, _:f64)->f64 { 0. }
+        fn placement_cell(&self, x:f64, y:f64)->Option<u8> {
+            if self.outside_coverage(x,y) { Some(255) } else { self.ready(x,y).then_some(0) }
+        }
+    }
+    let car = Car::new(4.,0.,0.);
+    assert_eq!(starter(&car,&Boundary(true)), Err(Error::Unsupported));
+    assert_eq!(starter(&Car::new(9.,0.,0.),&Boundary(true)),Ok(Starter::Clear));
+    assert!(matches!(starter(&car,&Boundary(false)),Ok(Starter::Pending(_))));
+    assert_eq!(readiness(&car,&Boundary(true),0.),Err(Error::Unready));
+    let crossing = Car::new(0.5,0.,0.);
+    assert_eq!(starter(&crossing,&Boundary(true)),Ok(Starter::Blocked));
+    assert!(matches!(starter(&crossing,&Boundary(false)),Ok(Starter::Pending(_))));
 }
