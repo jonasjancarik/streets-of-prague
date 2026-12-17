@@ -89,9 +89,12 @@ pub struct View {
 impl Input {
     /// This family requests rain/snow only; mist has its own readiness contract.
     pub fn rain_snow_only(mut self)->Result<Self>{self.mist.origin(None)?;self.volume=None;Ok(self)}
-    pub fn with_local_mist(mut self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>)->Result<Self>{
+    pub fn with_local_mist(self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>)->Result<Self>{
+        self.with_volume(v,amount,sky,epoch,bank,crate::local_mist::Volume::SOURCE)
+    }
+    pub fn with_volume(mut self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>,volume:crate::local_mist::Volume)->Result<Self>{
         let camera=crate::CameraUniform::new(v.camera,v.aspect);
-        ensure!(self.view_projection==camera.view_projection&&self.eye==camera.eye&&self.extent==v.extent&&self.values[5][3]==v.time as f32,"local mist same weather camera/extent/time");self.volume=bank.map(|(token,count)|crate::local_mist::Input::new(v,amount,sky,epoch,token,count)).transpose()?;Ok(self)}
+        ensure!(self.view_projection==camera.view_projection&&self.eye==camera.eye&&self.extent==v.extent&&self.values[5][3]==v.time as f32,"local mist same weather camera/extent/time");self.volume=bank.map(|(token,count)|crate::local_mist::Input::new(v,amount,sky,epoch,token,count,volume)).transpose()?;Ok(self)}
     pub fn with_mist_origin(mut self, origin: Option<([f64; 3], f64)>) -> Result<Self> {
         self.mist.origin(origin)?;
         Ok(self)
@@ -142,6 +145,10 @@ impl Input {
         height: f64,
         point: [f64; 2],
     ) -> Result<Self> {
+        Self::at_centre_with_sheets(v,w,sky,height,point,crate::local_mist::Sheets::SOURCE)
+    }
+    pub fn at_centre_with_sheets(v:View,w:sop_core::weather::Conditions,sky:&crate::atmosphere::SourceSkyFrame,
+        height:f64,point:[f64;2],sheets:crate::local_mist::Sheets)->Result<Self>{
         ensure!(
             point.into_iter().all(|n| (n as f32).is_finite()) &&
             height.is_finite() && v.aspect.is_finite()&&v.aspect>0.&&v.extent.into_iter().all(|n| n > 0)
@@ -242,7 +249,7 @@ impl Input {
             view_projection: camera.view_projection,
             eye: camera.eye,
             extent: v.extent,
-            mist: crate::mist_sheets::Input::from_source(&v, w.mist, sky)?,
+            mist: crate::mist_sheets::Input::from_source(&v, w.mist, sky, sheets)?,
             values,
             rain: if exposed && w.rain > 0.01 {
                 if v.street { 3500 } else { RAIN }

@@ -19,7 +19,7 @@ fn source_particle_shader_and_complete_street_admission() -> Result<()> {
     let entries=sop_render::shared_atmosphere::layout_entries();
     for i in [8,9,10,11,15,16,17]{assert!(entries[i].visibility.contains(wgpu::ShaderStages::VERTEX_FRAGMENT));}
     for i in [12,13,14]{assert!(!entries[i].visibility.contains(wgpu::ShaderStages::VERTEX));}
-    assert_eq!(sop_render::precipitation::GPU_BUFFER_BYTES, 368240);
+    assert_eq!(sop_render::precipitation::GPU_BUFFER_BYTES, 368272);
     assert_eq!(sop_render::precipitation::GPU_TEXTURE_BYTES, 5184);
     Ok(())
 }
@@ -81,6 +81,12 @@ fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
             cover: [-36., -36., 72., ready],
         };
         let actual=view(true,1.);let base=Input::from_source(actual,w,&sky)?;
+        let mut thick=w;
+        thick.mist=1.;
+        for full in [2.,14.] {
+            let layers=sop_render::local_mist::Sheets{sheets:full,..sop_render::local_mist::Sheets::SOURCE};
+            assert_eq!(Input::at_centre_with_sheets(actual,thick,&sky,0.,[0.;2],layers)?.mist_sheets(),full as u32);
+        }
         let source_origin=([37.,4.25,-91.],123.);
         assert_eq!(base.with_mist_origin(Some(source_origin))?.mist_sheets(),base.mist_sheets());
         assert!(base.with_mist_origin(Some(([f64::NAN,0.,0.],123.))).is_err());

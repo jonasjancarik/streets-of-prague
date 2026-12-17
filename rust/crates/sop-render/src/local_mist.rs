@@ -57,6 +57,24 @@ impl std::fmt::Display for Mode {
         })
     }
 }
+/// Source localmist.ts per-frame parameters, independent of bank geometry.
+#[derive(Clone, Copy, Debug)]
+pub struct Volume {
+    pub density:f64, pub edge:f64, pub noise_size:f64, pub speed:f64, pub steps:f64,
+}
+impl Volume {
+    pub const SOURCE: Self = Self {density:0.28,edge:0.25,noise_size:8.,speed:0.35,steps:12.};
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Sheets {
+    pub most:f64, pub from:f64, pub soft:f64, pub bank_size:f64, pub wisp_size:f64,
+    pub fine_size:f64, pub bank_share:f64, pub wisp_share:f64, pub low:f64,
+    pub high:f64, pub thin:f64, pub sheets:f64, pub speed:f64,
+}
+impl Sheets {
+    pub const SOURCE: Self = Self {most:0.17,from:0.6,soft:0.16,bank_size:220.,wisp_size:36.,
+        fine_size:12.,bank_share:0.6,wisp_share:0.6,low:0.2,high:7.5,thin:0.01,sheets:7.,speed:1.};
+}
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Input {
     frame: [[f32; 4]; 8],
@@ -72,6 +90,7 @@ impl Input {
         epoch: u32,
         token: u64,
         count: u32,
+        tune: Volume,
     ) -> Result<Self> {
         ensure!(
             token > 0
@@ -91,8 +110,11 @@ impl Input {
             sky.atmosphere.haze[2] as f32,
             sky.lighting.exposure as f32,
         ];
-        frame[5] = [0.28, 0.25, 1. / 8., 0.35];
-        frame[6] = [amount as f32, 12., v.camera.near as f32, v.time as f32];
+        ensure!((0. ..=1.5).contains(&tune.density) && (0.05..=0.8).contains(&tune.edge)
+            && (2. ..=30.).contains(&tune.noise_size) && (0. ..=3.).contains(&tune.speed)
+            && (8. ..=16.).contains(&tune.steps), "mist volume controls");
+        frame[5] = [tune.density as f32, tune.edge as f32, (1. / tune.noise_size) as f32, tune.speed as f32];
+        frame[6] = [amount as f32, tune.steps.round() as f32, v.camera.near as f32, v.time as f32];
         frame[7] = [p[2][2] as f32, p[3][2] as f32, 0., 0.];
         ensure!(
             frame.iter().flatten().all(|n| n.is_finite()) && frame[4][3] != 0.,

@@ -6,7 +6,7 @@ use winit::keyboard::KeyCode;
 
 impl App {
     pub(super) fn developer_key(&mut self, key: KeyCode) -> bool {
-        if self.driving_key(key) || self.picture_key(key) { return true; }
+        if self.mist_key(key) || self.driving_key(key) || self.picture_key(key) { return true; }
         let vehicle = cfg!(feature = "rapier-physics") && matches!(key, KeyCode::F2 | KeyCode::F3);
         if !vehicle && !matches!(key, KeyCode::F6 | KeyCode::F7 | KeyCode::F8) {
             return false;

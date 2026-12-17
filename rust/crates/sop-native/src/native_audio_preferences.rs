@@ -346,6 +346,13 @@ where
     pub fn touch_stick(&self) -> bool { self.touch_stick }
     // Only the explicit developer launch can read this switch. Ordinary
     // sessions, including restores, never arm the player from a save.
+    pub(super) fn mist_controls(&self) -> Option<String> {
+        self.store.get_item("dev-mist").ok().flatten()
+    }
+    pub(super) fn save_mist_controls(&mut self, data: &str) -> Persistence {
+        let result = self.store.set_item("dev-mist", data);
+        self.persistence(if result.is_ok() { PersistenceOutcome::Stored } else { PersistenceOutcome::Failed })
+    }
     pub(super) fn driving_controls(&self) -> Option<String> {
         self.store.get_item("dev-driving-2").ok().flatten()
     }

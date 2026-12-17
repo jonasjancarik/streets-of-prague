@@ -34,6 +34,7 @@ mod native_pistol;
 mod native_developer;
 mod native_picture_tune;
 mod native_driving_tune;
+mod native_mist_tune;
 mod native_web_services;
 mod native_visibility;
 mod native_loading;
@@ -647,8 +648,8 @@ struct Options {
     #[arg(long,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:Option<u8>,
     /// Source beta local volume banks; default sheets remain available.
-    #[arg(long,default_value_t=sop_render::local_mist::Mode::Sheets)]
-    mist_mode:sop_render::local_mist::Mode,
+    #[arg(long)]
+    mist_mode:Option<sop_render::local_mist::Mode>,
     /// Explicit historical R1 foundation qualification; normal Source play uses R2.
     #[arg(long, requires="stream")]
     rapier_r1: bool,
@@ -1366,6 +1367,7 @@ struct App {
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
     visibility_loss: f64,
     /// Typed Source post controls (settings/UI owner writes; render reads).
+    mist_tune: native_mist_tune::Mist,
     driving_tune: native_driving_tune::Driving,
     picture_tune: native_picture_tune::Picture,
     post: native_post_main::PostState,
@@ -6709,7 +6711,7 @@ impl App {
                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.weather.borrow().time,
                             self.weather_view(camera).1,
-                            (self.graphics_settings.inputs().look, self.picture_tune.grade()), self.graphics_settings.inputs().view,
+                            (self.graphics_settings.inputs().look, self.picture_tune.grade(),self.mist_tune.haze()), self.graphics_settings.inputs().view,
                         )
                     })
                     .and_then(|sky| {
@@ -10369,7 +10371,7 @@ impl App {
                     render_life_size, show_sky,
                     self.weather.borrow().time,
                     weather_height.expect("refreshed actual camera"),
-                    (self.graphics_settings.inputs().look, self.picture_tune.grade()), self.graphics_settings.inputs().view,
+                    (self.graphics_settings.inputs().look, self.picture_tune.grade(),self.mist_tune.haze()), self.graphics_settings.inputs().view,
                 )
                 .expect("validated source atmosphere owners");
                 self.lighting_state = Some(sky.lighting);
@@ -14713,6 +14715,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
     let mut post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
+    let mist_saved=if options.developer_controls {audio_preferences.mist_controls()}else{None};
+    let mist_tune=native_mist_tune::Mist::load(mist_saved.as_deref(),options.mist_mode);
     let driving_tune = if options.developer_controls {
         native_driving_tune::Driving::load(audio_preferences.driving_controls().as_deref())
     } else { Default::default() };
@@ -14992,6 +14996,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         eye_error: None,
         lighting_state: None,
         visibility_loss: 0.,
+        mist_tune,
         driving_tune,
         picture_tune,
         post: post_state,

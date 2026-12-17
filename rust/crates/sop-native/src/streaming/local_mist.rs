@@ -54,7 +54,7 @@ pub(super) struct State {
     epoch: u32,
     current: Bank,
     candidate: Bank,
-    key: Option<Key>,
+    key: Option<(Key, local_mist::Banks)>,
     next: f64,
     token: u64,
     pub interest: Option<[[f64; 2]; 2]>,
@@ -83,7 +83,7 @@ impl State {
         stream: &Streaming,
         epoch: u32,
         point: [f64; 2],
-        radius: f64,
+        (radius, banks): (f64, local_mist::Banks),
         time: f64,
         renderer: &Renderer,
     ) -> Result<Option<(u64, u32)>> {
@@ -98,9 +98,9 @@ impl State {
             self.current.proofs.clear();
             self.next = 0.;
         }
-        let key = Key::from_source(point, radius)?;
-        self.interest = Some(key.query_bounds());
-        if self.key == Some(key)
+        let key = Key::for_banks(point, radius, banks)?;
+        self.interest = Some(key.bounds_for(banks));
+        if self.key == Some((key, banks))
             && time < self.next
             && self.current.current(&stream.cache)
             && self.token > 0
@@ -114,14 +114,14 @@ impl State {
             stream,
             proofs: &mut self.candidate.proofs,
         };
-        local_mist::prepare(key, &mut env, &mut self.candidate.vertices)?;
+        local_mist::prepare_banks(key, banks, &mut env, &mut self.candidate.vertices)?;
         ensure!(
             self.candidate.current(&stream.cache),
             "mist candidate Source changed before publication"
         );
         let token = renderer.stage_local_mist(epoch, &stream.index, &self.candidate.vertices)?;
         std::mem::swap(&mut self.current, &mut self.candidate);
-        self.key = Some(key);
+        self.key = Some((key, banks));
         self.token = token;
         self.next = time + 2.;
         self.pending = false;
@@ -190,12 +190,12 @@ impl Streaming {
         &self,
         epoch: u32,
         point: [f64; 2],
-        radius: f64,
+        (radius, banks): (f64, local_mist::Banks),
         time: f64,
         renderer: &Renderer,
     ) -> Result<Option<(u64, u32)>> {
         let mut s = self.local_mist.borrow_mut();
-        match s.update(self, epoch, point, radius, time, renderer) {
+        match s.update(self, epoch, point, (radius, banks), time, renderer) {
             Ok(v) => {
                 s.error = None;
                 Ok(v)
@@ -219,7 +219,7 @@ impl Streaming {
     }
     pub fn local_mist_status(&self, epoch: u32) -> serde_json::Value {
         let s = self.local_mist.borrow();
-        serde_json::json!({"requested":s.requested,"pending":s.pending,"error":s.error,"epoch":s.epoch,"banks":s.key.map(Key::count),"bank_key":s.key.map(|k|[k.x,k.z,k.rings]),"vertices":s.current.vertices.len(),"source_owners":s.current.proofs.len(),"current_epoch":s.epoch==epoch,"current_owner":s.epoch==epoch&&s.map.ptr_eq(&Arc::downgrade(&self.index)),"source_current":s.epoch==epoch&&s.current.current(&self.cache),"cpu_allowance_bytes":CPU_BYTES,"interest":s.interest,"token":s.token})
+        serde_json::json!({"requested":s.requested,"pending":s.pending,"error":s.error,"epoch":s.epoch,"banks":s.key.map(|(k,_)|k.count()),"bank_key":s.key.map(|(k,_)|[k.x,k.z,k.rings]),"vertices":s.current.vertices.len(),"source_owners":s.current.proofs.len(),"current_epoch":s.epoch==epoch,"current_owner":s.epoch==epoch&&s.map.ptr_eq(&Arc::downgrade(&self.index)),"source_current":s.epoch==epoch&&s.current.current(&self.cache),"cpu_allowance_bytes":CPU_BYTES,"interest":s.interest,"token":s.token})
     }
     pub(super) fn add_local_mist_demands(&self, demand: &mut Vec<sop_world::streaming::Demand>) {
         let s = self.local_mist.borrow();

@@ -225,10 +225,10 @@ impl App {
         let packet=packet.with_native_roof_snow(conditions.snow)?;
         let sky=self.sky_state.as_ref().context("weather actual sky")?;
         if let Some(stream)=&self.streaming{let cold=sop_core::season::Season::at(self.progress.season_day).context("chimney actual season")?.cold;gpu.renderer.stage_chimney_smoke(stream.index(),self.scene_epoch,&view,detail.smoke(cold),conditions.storm,sky)?;}
-        let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
-            if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],radius,state.time,&gpu.renderer)?}else{None}
+        let volume=if self.mist_tune.mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
+            if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],(radius,self.mist_tune.banks()),state.time,&gpu.renderer)?}else{None}
         }else{if let Some(stream)=&self.streaming{stream.clear_local_mist();}None};
-        packet.with_precipitation(sop_render::precipitation::Input::at_centre(view,conditions,sky,height,point)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
+        packet.with_precipitation(sop_render::precipitation::Input::at_centre_with_sheets(view,conditions,sky,height,point,self.mist_tune.sheets())?.with_mist_origin(mist_origin)?.with_volume(&view,conditions.mist,sky,self.scene_epoch,volume,self.mist_tune.volume())?)
     }
     pub(super) fn poll_live_weather(&mut self) {
         // Source startscreen.ts offers one Prague report without changing
@@ -299,7 +299,7 @@ impl App {
         status["particle_lamplight"] = true.into();
         status["particle_lamplight_cpu_bytes"]=sop_render::precipitation::LAMP_CPU_BYTES.into();
         status["weather_detail"] = self.graphics_settings.inputs().look.into();
-        status["mist_mode"] = self.options.mist_mode.to_string().into();
+        status["mist_mode"] = self.mist_tune.mode.to_string().into();
         status["local_mist"]=self.streaming.as_ref().map(|s|s.local_mist_status(self.scene_epoch)).into();
         status["local_mist_gpu"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.local_mist_status())).unwrap();
         status["mist_source_view_ready"] = self.camera.is_some_and(|camera| {

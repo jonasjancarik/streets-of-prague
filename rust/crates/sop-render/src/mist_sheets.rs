@@ -3,7 +3,7 @@
 crate::antialiasing::visit::fields!(Ready; pipeline);
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
-pub const UNIFORM_BYTES: u64 = 48;
+pub const UNIFORM_BYTES: u64 = 80;
 pub const WGSL: &str = concat!(
     include_str!("street_lamps/lookup.wgsl"),
     "\n",
@@ -11,7 +11,8 @@ pub const WGSL: &str = concat!(
 );
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Input {
-    values: [[f32; 4]; 3],
+    values: [[f32; 4]; 5],
+    low:f64,
     pub sheets: u32,
 }
 impl Input {
@@ -26,7 +27,7 @@ impl Input {
         );
         self.values[0] = [
             point[0] as f32,
-            (point[1] + 0.2) as f32,
+            (point[1] + self.low) as f32,
             point[2] as f32,
             (2.6 * radius + 60.) as f32,
         ];
@@ -40,26 +41,34 @@ impl Input {
         v: &crate::precipitation::View,
         mist: f64,
         sky: &crate::atmosphere::SourceSkyFrame,
+        m:crate::local_mist::Sheets,
     ) -> Result<Self> {
         ensure!(
             mist.is_finite() && (0. ..=1.).contains(&mist),
             "mist actual weather amount"
         );
-        // src/weather.ts: THIN_MIST=.4, full=7, at least3 sheets. Preserve
-        // optical weight when the thin rain/snow banks use fewer layers.
-        let sheets = (7. * (mist / 0.4).min(1.)).round().clamp(3., 7.) as u32;
+        ensure!((0. ..=0.6).contains(&m.most) && (0.2..=1.).contains(&m.from)
+            && (0.01..=0.6).contains(&m.soft) && (40. ..=800.).contains(&m.bank_size)
+            && (8. ..=150.).contains(&m.wisp_size) && (3. ..=50.).contains(&m.fine_size)
+            && (0. ..=1.2).contains(&m.bank_share) && (0. ..=1.2).contains(&m.wisp_share)
+            && (0. ..=5.).contains(&m.low) && (2. ..=40.).contains(&m.high)
+            && (0. ..=0.8).contains(&m.thin) && (2. ..=14.).contains(&m.sheets)
+            && (0. ..=8.).contains(&m.speed), "mist sheet controls");
+        // Source THIN_MIST preserves optical weight in light precipitation.
+        let full = m.sheets.round();
+        let sheets = (full * (mist / 0.4).min(1.)).round().max(3.).min(full) as u32;
         let values = [
             [
                 v.camera.target[0] as f32,
-                (v.ground + 0.2) as f32,
+                (v.ground + m.low) as f32,
                 v.camera.target[2] as f32,
                 (2.6 * v.radius + 60.) as f32,
             ],
             [
-                (7.5 - 0.2) / (sheets - 1) as f32,
+                ((m.high - m.low).max(0.1) / f64::from(sheets - 1)) as f32,
                 1. / (sheets - 1) as f32,
-                v.time as f32,
-                (mist * 0.17 * 7. / sheets as f64) as f32,
+                (v.time * m.speed) as f32,
+                (mist * m.most * full / sheets as f64) as f32,
             ],
             [
                 sky.atmosphere.haze[0] as f32,
@@ -67,6 +76,8 @@ impl Input {
                 sky.atmosphere.haze[2] as f32,
                 sky.lighting.exposure as f32,
             ],
+            [m.bank_size as f32,m.wisp_size as f32,m.fine_size as f32,m.thin as f32],
+            [m.bank_share as f32,m.wisp_share as f32,m.from as f32,(m.from + m.soft) as f32],
         ];
         ensure!(
             values.iter().flatten().all(|v| v.is_finite())
@@ -76,6 +87,7 @@ impl Input {
         );
         Ok(Self {
             values,
+            low:m.low,
             sheets: if mist > 0.01 { sheets } else { 0 },
         })
     }
@@ -96,7 +108,7 @@ impl Ready {
             .as_ref()
             .context("mist actual atmosphere owner")?;
         let uniform = r.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Source mist current frame48"),
+            label: Some("Source mist current frame80"),
             size: UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R960 Connect mist profiles to bank placement and atmospheric shading (17 Dec 2026)
+
+With --developer-controls, Backquote cycles mist shape, shared haze and the relevant Source sheet or volume settings. Brackets change, backslash resets one, Shift+backslash resets both profiles and F4 returns to picture editing. Explicit --mist-mode wins at startup. The nested dev-mist record drives sky shading, the amount and optical weight of 2 to 14 sheets, noise and drift, and local ray samples. Real bank placement, water proximity, slope probes and streaming bounds use the selected dimensions. Geometry changes invalidate the retained placement. Updated uniform allocation by 32 bytes. Strict native and Wasm checks and native/world/render test compilation passed. Both deterministic precipitation tests passed including Naga and layer bounds. Visual behavior and live residency across device resets still need verification.
+
 ## R959 Apply opt-in driving adjustments to player wheel commands (17 Dec 2026)
 
 With --developer-controls, Shift+F4 cycles eight physical driving settings. F4 returns to picture controls. Brackets change values, backslash resets one and Shift+backslash resets the group. Source dev-driving-2 profile, logarithmic steps, bilingual notices and opt-in event reach native input. Only occupied primary wheel commands receive tuning. Assist follows the new turning circle. Unattended and traffic wheels, retained baselines and Rapier movement authority stay intact. The browser caller keeps stock radius. Arcade-only turn and fade round-trip without physical controls. Extreme wet grip bottoms at zero, bicycle downhill limits request physical braking. Strict native and Wasm checks and native/core/physics test compilation passed. Verify damage, grip, high-speed braking, cycle balance, held ticks and transfers before relying on changed-path evidence.

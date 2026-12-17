@@ -19,6 +19,20 @@ pub struct Vertex {
 }
 const _: () = assert!(size_of::<Vertex>() == 52);
 pub const MESH_BYTES: usize = VERTICES * 52 + INDICES * 2;
+/// Geometry inputs participate in the cache identity even while the eye
+/// stays in the same cell. Density and drift are per-frame shader inputs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Banks {
+    pub spacing: f64,
+    pub width: f64,
+    pub length: f64,
+    pub low: f64,
+    pub high: f64,
+    pub river: f64,
+}
+impl Banks {
+    pub const SOURCE: Self = Self { spacing:64., width:40., length:28., low:0.15, high:2.2, river:1. };
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
     pub x: i32,
@@ -27,11 +41,16 @@ pub struct Key {
 }
 impl Key {
     pub fn from_source(point: [f64; 2], radius: f64) -> Result<Self> {
+        Self::for_banks(point, radius, Banks::SOURCE)
+    }
+    pub fn for_banks(point: [f64;2], radius:f64, banks:Banks)->Result<Self>{
+        let spacing=banks.spacing;
+        ensure!((24. ..=160.).contains(&spacing), "local mist spacing");
         ensure!(
             point.into_iter().chain([radius]).all(f64::is_finite) && radius > 0.,
             "local mist actual Source view"
         );
-        let cell = point.map(|v| (v / 64. + 0.5).floor());
+        let cell = point.map(|v| (v / spacing + 0.5).floor());
         ensure!(
             cell.into_iter().all(|v| v.abs() < f64::from(i32::MAX - 32)),
             "local mist finite cell range"
@@ -39,14 +58,18 @@ impl Key {
         Ok(Self {
             x: cell[0] as i32,
             z: cell[1] as i32,
-            rings: ((radius / 64.).ceil() + 1.).clamp(1., 6.) as i32,
+            rings: ((radius / spacing).ceil() + 1.).clamp(1., 6.) as i32,
         })
     }
     /// Includes every actual bank/slope/water-neighbour query. Native planning is
     /// optional and remains behind actual gameplay/support Source demand.
     pub fn query_bounds(self) -> [[f64; 2]; 2] {
-        let reach = f64::from(self.rings) * 64. + 64. * 0.06 + 64. * 0.56;
-        let p = [f64::from(self.x) * 64., -f64::from(self.z) * 64.];
+        self.bounds_for(Banks::SOURCE)
+    }
+    pub fn bounds_for(self, banks:Banks) -> [[f64;2];2] {
+        let spacing=banks.spacing;
+        let reach = f64::from(self.rings) * spacing + spacing * 0.06 + spacing * 0.56;
+        let p = [f64::from(self.x) * spacing, -f64::from(self.z) * spacing];
         [[p[0] - reach, p[1] - reach], [p[0] + reach, p[1] + reach]]
     }
     pub fn count(self) -> usize {
@@ -101,6 +124,13 @@ pub fn vertices() -> Result<Vec<Vertex>> {
 /// Writes only the candidate; caller retains the prior complete bank on any
 /// unavailable terrain, nonfinite sample or ownership failure.
 pub fn prepare(key: Key, env: &mut impl Environment, out: &mut Vec<Vertex>) -> Result<()> {
+    prepare_banks(key, Banks::SOURCE, env, out)
+}
+pub fn prepare_banks(key: Key, banks:Banks, env: &mut impl Environment, out: &mut Vec<Vertex>) -> Result<()> {
+    let Banks{spacing,width,length,low,high,river}=banks;
+    ensure!((24. ..=160.).contains(&spacing) && (8. ..=100.).contains(&width) && (8. ..=100.).contains(&length)
+        && (0. ..=3.).contains(&low) && (0.5 ..=8.).contains(&high) && (0. ..=1.).contains(&river),"mist volume dimensions");
+    let reach = spacing * 0.4;
     ensure!(
         out.capacity() == VERTICES && key.rings >= 1 && key.rings <= 6,
         "local mist prepaid candidate"
@@ -111,21 +141,21 @@ pub fn prepare(key: Key, env: &mut impl Environment, out: &mut Vec<Vertex>) -> R
             let gx = key.x + dx;
             let gz = key.z + dz;
             let s = seed(gx, gz);
-            let cx = f64::from(gx) * 64. + (s - 0.5) * 64. * 0.12;
-            let cz = f64::from(gz) * 64. + (seed(gz, gx + 13) - 0.5) * 64. * 0.12;
-            let level = env.water([cx, -cz])?;
-            let wet = if level.is_some() {
-                1.
+            let cx = f64::from(gx) * spacing + (s - 0.5) * spacing * 0.12;
+            let cz = f64::from(gz) * spacing + (seed(gz, gx + 13) - 0.5) * spacing * 0.12;
+            let level = if river > 0. {env.water([cx, -cz])?} else {None};
+            let wet = if river == 0. { 0. } else if level.is_some() {
+                river
             } else {
                 let mut wet = 0.;
-                for [x, z] in [[-25.6, 0.], [25.6, 0.], [0., -25.6], [0., 25.6]] {
+                for [x, z] in [[-reach, 0.], [reach, 0.], [0., -reach], [0., reach]] {
                     wet += f64::from(env.water([cx + x, -(cz + z)])?.is_some());
                 }
-                wet * 0.15
+                wet * (river * 0.15)
             };
-            let hx = (25.6f64.min(2f64.max(40. * (0.45 + s * 0.1)))) * (1. - wet) + 35.84 * wet;
-            let hz = (25.6f64.min(2f64.max(28. * (0.55 - s * 0.1)))) * (1. - wet) + 35.84 * wet;
-            let hy = (2.2 - 0.15) * 0.5;
+            let hx = (reach.min(2f64.max(width * (0.45 + s * 0.1)))) * (1. - wet) + (spacing * 0.56) * wet;
+            let hz = (reach.min(2f64.max(length * (0.55 - s * 0.1)))) * (1. - wet) + (spacing * 0.56) * wet;
+            let hy = (high-low).max(0.1) * 0.5;
             let (g, sx, sz) = if let Some(g) = level {
                 (g, 0., 0.)
             } else {
@@ -142,7 +172,7 @@ pub fn prepare(key: Key, env: &mut impl Environment, out: &mut Vec<Vertex>) -> R
                 [g, sx, sz].into_iter().all(f64::is_finite),
                 "local mist authentic finite support"
             );
-            let cy = g + 0.15 + hy;
+            let cy = g + low + hy;
             let half = hy + sx.abs() * hx + sz.abs() * hz;
             for c in cube::CORNERS {
                 let v = Vertex {

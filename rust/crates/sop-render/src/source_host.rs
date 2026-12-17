@@ -70,6 +70,9 @@ impl Input {
         self.sky_with_grade(height, look, eye_reach, GradeTune::SOURCE)
     }
     pub fn sky_with_grade(self, height: f64, look: bool, eye_reach: f64, grade: GradeTune) -> Result<crate::atmosphere::SourceSkyFrame> {
+        self.sky_with_haze(height,look,eye_reach,grade,0.06)
+    }
+    pub fn sky_with_haze(self, height: f64, look: bool, eye_reach: f64, grade: GradeTune, mist_haze:f64) -> Result<crate::atmosphere::SourceSkyFrame> {
         anyhow::ensure!([250.,300.,400.,500.,700.,1000.].contains(&eye_reach),"Source street distance unsupported");
         crate::atmosphere::source_sky(
             crate::atmosphere::SourceAtmosphereInput {
@@ -83,7 +86,7 @@ impl Input {
                     height
                 },
                 eye_reach,
-                mist_haze: 0.06,
+                mist_haze,
                 show_dome: self.show_sky,
             },
             LightTune::SOURCE,
