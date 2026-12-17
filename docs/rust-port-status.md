@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1031 Drape surveyed street paint and lane arrows on native ground (17 Dec 2026)
+
+Added a final lane survey after signs and signals. Map assembly uses the pinned turn, island, tram-stop and road paint functions, carrying split arrows, hatching, stop cuts, red cycle boxes, symbols, tapers, solid transitions and median guides into the actual native draper. Shader paint widths retain separate pixel holds. Legacy maps retain the earlier path. Nine isolated Praha tile assemblies yielded 232 finished lines and 44 arrow or stop polygons. Strict native and Wasm checks and test compilation passed. The sample lacked bike markings. Elevated road paint, dynamic geography, fitted junctions and contemporary full map regeneration remain separate work.
+
 ## R1030 Place florist buckets and greengrocer crates on surveyed pavements (17 Dec 2026)
 
 Generated four Source models and their original price cards with the existing market kit. Wall clipping now reserves door approaches and downpipes in mapped order. Visible wall publication checks the three ground samples and twelve pavement positions once and stages stock in the lit and shadow passes while shops are open. Strict Windows and Wasm checks and affected test compilation passed. Verify slopes and tile seams, card readability and the 08–18 daylight gate against regenerated data.

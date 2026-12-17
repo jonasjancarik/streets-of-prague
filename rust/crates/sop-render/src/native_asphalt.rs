@@ -88,7 +88,7 @@ pub const PREPARATION_BYTES: u64 = 16 * 1024 * 1024;
 // Select width with first_instance on the original single indexed draw.
 // Retain the browser's original zero-based draws and specialized entries.
 const COMBINED: bool = !cfg!(target_arch = "wasm32");
-const PIPELINES: usize = if COMBINED { 16 } else { 24 };
+const PIPELINES: usize = if COMBINED { 16 } else { 30 };
 fn material_slot(family: sop_world::MaterialFamily) -> (usize,u32) {
     use sop_world::MaterialFamily::*;
     let paint = |original, instance| if COMBINED { (6,instance) } else { (original,0) };
@@ -102,6 +102,9 @@ fn material_slot(family: sop_world::MaterialFamily) -> (usize,u32) {
         LanePaint => paint(14,2),
         ParkingPaint => paint(16,3),
         ArrowPaint => paint(18,4),
+        HatchPaint => paint(24,5),
+        TaperPaint => paint(26,6),
+        CyclePaint => paint(28,7),
         GraniteTread => (if COMBINED {12} else {20},0),
         KerbStone => (if COMBINED {14} else {22},0),
         _ => (0,0),
@@ -337,7 +340,7 @@ impl crate::Renderer {
                 match slot { 0..=7 => slot, 8..=11 => slot+2, _ => slot+8 }
             } else { slot };
             let double = i % 2 == 1;
-            let kerb=i>=22;let tread=i>=20;let court=i>=6&&!tread;
+            let kerb=(22..24).contains(&i);let tread=(20..24).contains(&i);let court=i>=6&&!tread;
             let area = i == 2 || i == 3 || court;
             let sheltered = i == 4 || i == 5;
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
@@ -345,7 +348,7 @@ impl crate::Renderer {
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(if COMBINED && matches!(i,6|7){"vs_paint"}else if tread{"vs_granite_tread"}else if i>=18{"vs_arrow"}else if i>=16{"vs_parking_paint"}else if i>=14{"vs_lane_paint"}else if i>=10{"vs_tactile"}else if i>=8{"vs_zebra"}else if court{"vs_court"}else{"vs_main"}),
+                        entry_point: Some(if COMBINED && matches!(i,6|7){"vs_paint"}else if tread{"vs_granite_tread"}else if i>=28{"vs_cycle"}else if i>=26{"vs_taper"}else if i>=24{"vs_hatch"}else if i>=18{"vs_arrow"}else if i>=16{"vs_parking_paint"}else if i>=14{"vs_lane_paint"}else if i>=10{"vs_tactile"}else if i>=8{"vs_zebra"}else if court{"vs_court"}else{"vs_main"}),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: 44,

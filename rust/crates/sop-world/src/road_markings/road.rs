@@ -56,7 +56,7 @@ impl Builder<'_> {
             "road paint initial geometry credit"
         );
         let role = match family {
-            MaterialFamily::LanePaint => Role::RoadLanePaint,
+            MaterialFamily::LanePaint|MaterialFamily::HatchPaint|MaterialFamily::TaperPaint|MaterialFamily::CyclePaint => Role::RoadLanePaint,
             MaterialFamily::ParkingPaint => Role::RoadParkingPaint,
             MaterialFamily::ArrowPaint => Role::RoadArrowPaint,
             _ => anyhow::bail!("road paint family"),
@@ -122,6 +122,32 @@ impl Builder<'_> {
             "paint geometry before allocation"
         );
         sports_ground::geometry_width(lines, width)
+    }
+    fn survey(&mut self,s:&super::StreetPaint)->Result<()> {
+        use MaterialFamily::*;
+        for (paths,width,family) in [(&s.hatching,0.32,HatchPaint),(&s.bars,0.30,TaperPaint),(&s.lines,0.13,LanePaint),(&s.symbols,0.078,CyclePaint)] {
+            self.stats.solid+=paths.len();
+            // The hold search visits the original lines of each layer.
+            if !paths.is_empty(){
+                let geometry=self.geometry(paths,width)?;
+                self.layer(geometry,Some((paths,width)),None,family,[239,237,228])?;
+            }
+        }
+        for (polys,colour) in [(&s.red,[178,76,60]),(&s.arrows,[239,237,228])]{
+            if polys.is_empty(){continue;}
+            let mut corners=0usize;
+            for p in polys{
+                ensure!(!(self.cancel)()&&!p.is_empty(),"street paint cancellation or empty polygon");
+                for ring in p{
+                    corners=corners.checked_add(ring.len()).context("street paint vertices")?;
+                    ensure!(corners<=131072 && ring.iter().flatten().all(|v|v.is_finite()&&v.abs()<=1e7),"street paint coordinate bound");
+                }
+            }
+            ensure!(self.base+crate::pavement_laying::mesh_bytes(&self.mesh)+corners*128+65536<=self.available,"surveyed street paint allocation");
+            self.layer(super::polygons(polys)?,None,None,ArrowPaint,colour)?;
+        }
+        self.stats.arrows+=s.arrows.len();
+        Ok(())
     }
     fn finish(&mut self, out: paint::Output, level: Option<usize>) -> Result<()> {
         self.stats.work = self
@@ -312,6 +338,7 @@ pub(crate) fn prepare(
     let empty = Vec::new();
     let out = paint::prepare(
         paint::Input {
+            surveyed:t.native_paint.is_some(),
             clipped: &clipped,
             original: &original,
             trams: &trams,
@@ -325,6 +352,7 @@ pub(crate) fn prepare(
         cancel,
     )?;
     b.finish(out, None)?;
+    if let Some(survey)=&t.native_paint{b.survey(survey)?;}
     let (lines, work) = world.tram_level_lines((WORK - b.stats.work) as usize)?;
     b.stats.work += work as u64;
     for level in 0..t.structures.len() {
@@ -347,6 +375,7 @@ pub(crate) fn prepare(
         }
         let out = paint::prepare(
             paint::Input {
+                surveyed:false,
                 clipped: &edges,
                 original: &[],
                 trams: if t.structures[level].kind == crate::levels::Kind::Tunnel {

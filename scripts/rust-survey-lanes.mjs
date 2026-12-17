@@ -9,16 +9,19 @@ const { measureStreets, bedStreets } = await import('../src/laneMiddle.ts');
 const { tramStreets } = await import('../src/tramLanes.ts');
 const { paintIndex } = await import('../src/map/signs.ts');
 const dir = process.argv[2];
-const signs = join(dir, 'traffic-signs.json');
-const paint = paintIndex(existsSync(signs) ? JSON.parse(readFileSync(signs, 'utf8')).paint : []);
+const json=name=>existsSync(join(dir,name))?JSON.parse(readFileSync(join(dir,name),'utf8')):{};
+const tags=json('traffic-signs.json'), paint=paintIndex(tags.paint??[]);
+const {streetPrinter}=await import('./rust-street-paint.mjs');
+const print=streetPrinter(tags,json('signals.json'),json('lines.json'),paint);
 const cache = new Map();
 function read(i,j) {
   const key = i + '_' + j;
   const path = join(dir, 'tiles',key + '.json');
   if (cache.has(key)) return cache.get(key);
   if (!existsSync(path)) return;
-  const {roads, sections, rails, box} = JSON.parse(readFileSync(path,'utf8'));
-  const part = {box, roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
+  const {roads, sections, rails, box, areas, crossings} = JSON.parse(readFileSync(path,'utf8'));
+  const part = {box,asphalt:roads?.road??[],pavements:[...(roads?.pavement??[]),...(roads?.pavement_asphalt??[])],
+    crossings:crossings??[],parking:areas?.parking??[],roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
     beds:roads?.trambed ?? [], bays:(sections ?? []).flatMap(s=>s.bays??[]),
     trams:(rails??[]).filter(r=>r.kind==='tram').map(r=>r.pts)};
   if (cache.size >= 24) cache.delete(cache.keys().next().value);
@@ -44,13 +47,17 @@ function lanes(i,j,drive) {
   measureStreets(drive,survey,measured);
   bedStreets(drive,survey,measured,beds);
   tramStreets(drive,survey.trams,measured,trams);
-  return new DriveGraph().add(drive,measured,beds,trams).map(e=>{
+  const edges=new DriveGraph().add(drive,measured,beds,trams);
+  const own=read(i,j);
+  const nativePaint=print(own,tiles.filter(t=>t!==own),edges);
+  const rows=edges.map(e=>{
     const c=e.carriageway;
     if(!c && !beds.get(e.id)) return {split:e.split,lanes:e.lanes};
     return {split:e.split,lanes:e.lanes,sourceLane:{path:e.path.pts,rel:e.rels,
       middle:e.middle,offset:e.laneOffset,width:c?.width,kerbs:c?.kerbs,stretches:e.stretches,
       center:c?.pts,speed:e.speed,levels:e.laneLevels}};
   });
+  return {rows,nativePaint};
 }
 for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
   const {i,j,drive}=JSON.parse(line);

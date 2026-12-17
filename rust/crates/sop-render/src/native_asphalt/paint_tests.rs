@@ -1,4 +1,4 @@
-//! Exercise the actual first-instance path against all five specialized vertices.
+//! Exercise the actual first-instance path against all eight specialized vertices.
 use super::*;
 use crate::test_device::{dx12, ready};
 use sop_world::MaterialFamily::*;
@@ -68,7 +68,7 @@ fn dx12_paint_widths_match_specialized_draws() {
     const BYTES: usize = 256 * 64;
     let buffer = d.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: (10 * BYTES) as u64,
+        size: (16 * BYTES) as u64,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -79,6 +79,7 @@ fn dx12_paint_widths_match_specialized_draws() {
         (LanePaint, "vs_lane_paint"),
         (ParkingPaint, "vs_parking_paint"),
         (ArrowPaint, "vs_arrow"),
+        (HatchPaint,"vs_hatch"),(TaperPaint,"vs_taper"),(CyclePaint,"vs_cycle"),
     ];
     for (i, (family, entry)) in cases.into_iter().enumerate() {
         let old = pipeline(entry);
@@ -128,7 +129,7 @@ fn dx12_paint_widths_match_specialized_draws() {
     .unwrap();
     let data = buffer.slice(..).get_mapped_range().unwrap();
     let images: Vec<_> = data.chunks_exact(BYTES).collect();
-    for i in 0..5 {
+    for i in 0..8 {
         assert!(images[2 * i].contains(&255));
         assert!(
             images[2 * i] == images[2 * i + 1],

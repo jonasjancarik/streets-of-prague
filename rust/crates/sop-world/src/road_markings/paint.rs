@@ -863,6 +863,7 @@ fn parking(
     Ok(out)
 }
 pub(super) struct Input<'a> {
+    pub surveyed:bool,
     pub clipped: &'a [Edge<'a>],
     pub original: &'a [Edge<'a>],
     pub trams: &'a [Vec<Point>],
@@ -902,8 +903,8 @@ pub(super) fn prepare(input: Input<'_>, limit: u64, cancel: &dyn Fn() -> bool) -
             );
         }
     }
-    let (dashed, solid) = roads(input.clipped, input.trams, &mut b)?;
-    let arrows = arrows(input.original, input.turns, input.box_, &mut b)?;
+    let (dashed, solid) = if input.surveyed{(Vec::new(),Vec::new())}else{roads(input.clipped, input.trams, &mut b)?};
+    let arrows = if input.surveyed{Vec::new()}else{arrows(input.original, input.turns, input.box_, &mut b)?};
     let bays = parking(
         input.clipped,
         input.original,

@@ -606,16 +606,16 @@ def survey_lanes(out, keys):
         for key in sorted(keys):
             path = out / "tiles" / f"{key}.json"
             tile = json.loads(path.read_text(encoding="utf-8"))
-            drive = tile.get("drive")
-            if not drive:
-                continue
+            drive = tile.get("drive", [])
             for edge in drive:
                 edge.pop("sourceLane", None)
                 edge.pop("sourceSplit", None)
                 edge.pop("sourceLanes", None)
             worker.stdin.write(dumps({"i": tile["i"], "j": tile["j"], "drive": drive}) + "\n")
             worker.stdin.flush()
-            rows = json.loads(worker.stdout.readline())
+            result = json.loads(worker.stdout.readline())
+            rows = result["rows"]
+            tile["nativePaint"] = result["nativePaint"]
             if len(rows) != len(drive):
                 raise ValueError(f"{key}: incomplete lane survey")
             for edge, row in zip(drive, rows):
