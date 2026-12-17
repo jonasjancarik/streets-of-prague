@@ -273,12 +273,17 @@ impl Renderer {
     pub fn world_view(&mut self, street: bool, underground: bool) {
         self.world_view = (street, underground);
         self.ground_picture_street = street;
+        self.ground_depth_view = street;
     }
     /// Existing visibility detail and actual street picture are distinct in Photo.
     /// Callers without a separate photo camera use the street flag for both.
     pub fn world_view_with_ground_picture(&mut self, detail: bool, underground: bool, street: bool) {
         self.world_view(detail, underground);
         self.ground_picture_street = street;
+        self.ground_depth_view = street;
+    }
+    pub fn ground_depth_view(&mut self,visible:bool) {
+        self.ground_depth_view=visible;
     }
     pub fn world_stone_chunks(&self) -> usize {
         self.pages

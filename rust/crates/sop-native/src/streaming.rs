@@ -2613,6 +2613,9 @@ pub enum GroundView<'a> {
     Stream(&'a Streaming),
 }
 impl<'a> GroundView<'a> {
+    pub(super) fn needs_tunnel_cut(&self,x:f64,y:f64,level:i32)->bool {
+        level<0 && self.boat_world(x,y).is_none_or(|w|w.needs_tunnel_cut(x,y,level))
+    }
     pub(super) fn sight_trunk(&self,x:f64,y:f64)->bool{
         let Some(world)=self.boat_world(x,y)else{return true};
         world.standing_error.is_some()||world.standing.as_ref().is_some_and(|p|p.occupancy.blocked(x,y))

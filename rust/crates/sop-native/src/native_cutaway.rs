@@ -101,12 +101,18 @@ impl App {
         self.cutaway.phase = Some(phase);
         Ok(())
     }
+    pub(super) fn inside_view(&self)->bool {
+        self.render_life_size() || self.photo.picture().is_some_and(|p|p.detail() && p.height<3.)
+    }
+    pub(super) fn cut_through_deck(&self)->bool {
+        self.cutaway.recipe.cut_through_deck()
+    }
     pub(super) fn source_cutaway_picture(&self) -> Picture {
         self.cutaway
             .recipe
             // Source eyesFor returns an Eyes object in BOTH street cameras.
             // Metro remains an explicit exception in State::picture.
-            .picture(self.render_life_size())
+            .picture(self.inside_view())
     }
     pub(super) fn tunnels_available(&self) -> bool {
         self.options.stream

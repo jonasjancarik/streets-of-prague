@@ -182,6 +182,9 @@ impl State {
     pub fn pending(self) -> bool {
         self.pending
     }
+    pub fn cut_through_deck(self)->bool {
+        self.radius>0.3 && self.accepted.is_some_and(|o|!o.buried && o.metro_radius.is_none())
+    }
     pub fn radius(self) -> f64 {
         self.radius
     }

@@ -1766,6 +1766,9 @@ impl World {
     /// Source tiles.ts tinRelief's `sample`: tinSampler over this tile's TIN,
     /// heightSampler's clamped lattice (labels, terraces, step lines) off it,
     /// before the road/kerb/grade wrappers. Read-only; the ground_relief bake.
+    pub fn needs_tunnel_cut(&self,x:f64,y:f64,level:i32)->bool {
+        level<0 && !self.deck_fit().is_some_and(|fit|fit.in_box_pass(x,y,level))
+    }
     pub(crate) fn deck_fit(&self)->Option<&crate::terrain_fit::Fit>{self.tin.as_ref()?.fit.as_deref()}
     pub(crate) fn deck_finish(&self,d:usize,x:f64,y:f64,h:f64)->f64{
         let terrain=|u,v|self.deck_terrain(u,v);

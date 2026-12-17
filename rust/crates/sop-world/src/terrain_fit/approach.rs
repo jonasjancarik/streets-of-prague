@@ -188,6 +188,13 @@ impl Approaches {
     pub(super) fn portal_axes(&self)->impl ExactSizeIterator<Item=[f64;6]>+'_{
         self.portals.iter().map(|p|[p.x,p.y,p.dx,p.dy,p.half,p.depth])
     }
+    pub(super) fn in_box_pass(&self,x:f64,y:f64,level:i32)->bool {
+        self.boxes.iter().any(|p| {
+            let station=(x-p.x)*p.dx+(y-p.y)*p.dy;
+            level==p.level && station>=0. && station<=p.length
+                && ((y-p.y)*p.dx-(x-p.x)*p.dy).abs()<=p.half
+        })
+    }
     pub(super) fn formation(&self)->bool{self.boxes.iter().any(|b|b.level==0)}
     pub(super) fn lift(&self,level:i32,x:f64,y:f64)->f64{
         let d=|a,b|crate::source_math::hypot2(x-a,y-b);

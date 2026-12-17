@@ -10339,6 +10339,9 @@ impl App {
         let pointer_panel=self.pointer_panel();
         let corner_buttons=self.street_corners(pointer_panel);
         let street_foot=render_life_size && self.transit_on_foot() && !self.metro_trip.active();
+        let inside_view=self.inside_view();
+        let through_deck=self.cut_through_deck();
+        let street_lens=self.render_detail();
         let touch_overlay=self.touch_overlay();
         let transport_buttons=self.touch_transport(touch_overlay);
         let touch_foot=touch_overlay.is_some() && self.transit_on_foot();
@@ -10441,19 +10444,18 @@ impl App {
         let g = &self.game;
         // Source tunnelEarthView only removes the bore when the current
         // street subject is physically inside it. The hidden walker does
-        // not supply a tunnel level to overhead, free or aircraft views.
-        let level = if !render_life_size || metro_watch || watching.is_some() || self.player_air.active() {
+        // not supply a tunnel level to overhead or aircraft views.
+        let level = if !inside_view || metro_watch || watching.is_some() || self.player_air.active() {
             None
         } else if g.driving {
             g.car_support.level
         } else {
             g.walker_support.level
         };
-        gpu.renderer.world_view_with_ground_picture(
-            render_detail,
-            level.is_some_and(|l| l < 0),
-            render_life_size,
-        );
+        let (x,y)=if g.driving {(g.car.x,g.car.y)}else{(g.walker.x,g.walker.y)};
+        let cut_earth=level.is_some_and(|l|world.needs_tunnel_cut(x,y,l));
+        gpu.renderer.world_view_with_ground_picture(render_detail,cut_earth,inside_view||through_deck);
+        gpu.renderer.ground_depth_view(street_lens||through_deck);
         if render_life_size && !self.options.no_street_culling && !self.metro_trip.active()
             && level.is_none_or(|l|l>=0) && let Some(camera)=self.camera && let Some(stream)=&self.streaming {
             let _phase=native_cpu_phase("street_visibility");

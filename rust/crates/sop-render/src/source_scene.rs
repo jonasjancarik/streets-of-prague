@@ -2182,7 +2182,7 @@ impl Renderer {
                     // colour. Keep the weir replacement paired with its own
                     // depth pass and use only its retained outside triangles.
                     use crate::land_use::Wall;
-                    if self.ground_picture_street {
+                    if self.ground_depth_view || post.is_some_and(|(_,_,frame)|frame.ambient.is_some()) {
                         kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Behind);
                         for (ticket,page) in self.pages.iter().filter(|(_,p)|p.renderable()&&p.land_source) {
                             let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));

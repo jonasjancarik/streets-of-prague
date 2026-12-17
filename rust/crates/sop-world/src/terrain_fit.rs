@@ -135,6 +135,9 @@ impl Fit {
         self.banks.as_ref()?.mount(x,y,reference)
     }
     pub(crate) fn portal_axes(&self)->impl ExactSizeIterator<Item=[f64;6]>+'_{self.approaches.portal_axes()}
+    pub(crate) fn in_box_pass(&self,x:f64,y:f64,level:i32)->bool {
+        self.approaches.in_box_pass(x,y,level)
+    }
     pub(crate) fn formation(&self)->bool{!self.rail_bed.is_empty()||self.approaches.formation()}
     pub(crate) fn approach_lift(&self,level:i32,x:f64,y:f64)->f64{self.approaches.lift(level,x,y)}
     pub(crate) fn extend_span(&self,level:i32,pts:&mut [[f64;2]]){self.approaches.extend(level,pts)}
@@ -387,6 +390,10 @@ mod tests {
             bounds: fit.bounds,
             side: None,
         };
+        assert!(fit.in_box_pass(10.,9.,-1));
+        assert!(fit.in_box_pass(30.,15.,-1));
+        assert!(!fit.in_box_pass(30.01,12.,-1));
+        assert!(!fit.in_box_pass(20.,12.,-2));
         let at = |q| fit.approaches.at(q, 5., Some(4), &|_| 5.);
         assert_eq!(at(q), 6.);
         assert_eq!(at(Query { side: Some(4), ..q }), 13.);
