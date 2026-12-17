@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R965 Retain surface passenger actions through streamed landing waits (17 Dec 2026)
+
+Bus and tram exits retain the original vehicle and manual, automatic or takeover decision while walking support streams. Ferry and funicular exits also wait for inspector probes. Restored deferred shore input and manual tram horn reporting. Strict Windows and Wasm checks and native/app/core/world test compilation passed. Recheck manual tram and passenger stops, cabin and ferry decision escape, lost bus and F takeover, tram horn events and restore.
+
 ## R964 Scope person crash cooldowns to actual participants (17 Dec 2026)
 
 Both the ordinary and physical person contact paths carry the real CityActorId through to the sound cooldown pair. SELF retains the scene-local walker key. Officer, inspector and refuse contacts no longer share it, and actor generation prevents a replacement from inheriting suppression. The Wasm event now takes 56 bytes, within the same 64-byte record bank. Preserved the original 48-byte historical baseline for savings accounting. Strict native and Wasm checks and native/app test compilation passed. Verify close successive collisions against distinct people and repeated hits on the same pair.

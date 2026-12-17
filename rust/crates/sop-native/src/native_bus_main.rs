@@ -527,7 +527,11 @@ impl App {
             false
         };
         if !self.game.paused && leave {
-            self.bus_alight()?;
+            if !self.bus_alight(native_surface_exit::BusExit::Automatic{lost:service_lost})? {
+                // watch() has already advanced. Retain the sampled frame at
+                // the post-departure scale until the real landing is ready.
+                return Ok(None);
+            }
             if service_lost&&!self.bus_service.active(){self.ticket_notice.bus_lost(self.pause_menu.status().language);}
         }
         let (Some(owner), Some(traffic), Some(stream), Some(mvp)) = (
@@ -565,6 +569,8 @@ impl App {
             return Ok(false);
         }
         if self.bus_active() {
+            let id=self.bus_service.owner.as_ref().unwrap().ride.vehicle.context("bus passenger identity")?;
+            if self.defer_surface_action(native_surface_exit::Action::Bus(id,native_surface_exit::BusExit::Manual)){return Ok(true);}
             let owner = self.bus_service.owner.as_ref().unwrap();
             if owner.ride.can_leave(
                 self.city_traffic
@@ -572,7 +578,7 @@ impl App {
                     .context("bus actual traffic")?
                     .core_traffic(),
             )? {
-                self.bus_alight()?;
+                self.bus_alight(native_surface_exit::BusExit::Manual)?;
             } else {
                 self.bus_service.owner.as_mut().unwrap().ride.off = true;
             }
@@ -616,7 +622,7 @@ impl App {
         self.eye_camera = Default::default();
         Ok(true)
     }
-    pub(super) fn bus_alight(&mut self) -> Result<bool> {
+    pub(super) fn bus_alight(&mut self, reason:native_surface_exit::BusExit) -> Result<bool> {
         let Some(owner) = self.bus_service.owner.as_ref().filter(|o| o.active()) else {
             return Ok(false);
         };
@@ -631,30 +637,14 @@ impl App {
             &self.mvp.as_ref().context("bus world")?.world,
             self.streaming.as_ref(),
         );
-        let point = sop_world::placement::nearest_walkable(
-            |x, y| {
-                sop_core::support::untracked_cell(&world, x, y)
-                    .context("bus landing is preparing")
-            },
-            exit.position[0],
-            exit.position[1],
-            60.,
-        )?;
         let run = self
             .police
             .inspector
             .as_ref()
             .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
-        if run {
-            for side in [0., 1., -1.] {
-                let h = exit.heading + side * std::f64::consts::FRAC_PI_2;
-                let d = if side == 0. { 0. } else { 1.5 };
-                ensure!(
-                    world.ready(point[0] + h.cos() * d, point[1] + h.sin() * d),
-                    "bus landing is preparing"
-                );
-            }
-        }
+        let Some(point)=native_surface_exit::landing(&mut self.tram_service.exit,
+            native_surface_exit::Action::Bus(id,reason),&world,exit.position,exit.heading,run)?
+            else{return Ok(false);};
         let route = owner.route_of(id).context("bus landing actual line")?;
         let halt = traffic
             .core_traffic()

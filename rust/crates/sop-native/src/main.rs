@@ -380,6 +380,7 @@ mod native_fares;
 mod native_banner;
 mod native_ticket_notice;
 mod native_interaction;
+mod native_surface_exit;
 mod native_passenger_hud;
 mod native_tram_driver_main;
 mod native_tram_exit;
@@ -1711,6 +1712,16 @@ impl App {
     fn interact_street(&mut self) -> Result<bool> {
         if self.police.cancel_take(){return Ok(true);}
         if self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),self.streaming.as_ref().map(|s|s.index()).or_else(||self.mvp.as_ref().map(|m|&m.world.index)))?{return Ok(true);}
+        // Occupied surface seats can remember E without releasing a body
+        // inside an accepted city prefix. New boarding still waits.
+        if self.retained_r2_frame() && self.tram_service.takeover.is_none()
+            && !self.game.paused && self.recovery.pending.is_none() && self.recovery.state.frozen<=0.
+            && !self.police.active() && !self.controls_help.is_open() && !self.first_person_settings.is_open() {
+            if self.bus_service.active(){return self.bus_interact();}
+            if self.tram_service.active(){return self.tram_interact();}
+            if self.ferries.active(){return self.ferry_interact();}
+            if self.funicular.active(){return self.funicular_interact();}
+        }
         anyhow::ensure!(self.city_continuation.is_none()&&self.tram_service.takeover.is_none(),"city Source phase is preparing");
         anyhow::ensure!(!self.controls_help.is_open(),"close controls help first");
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
@@ -9142,6 +9153,10 @@ impl App {
             match self.boat_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"boat input unavailable");return},Ok(false)=>{}}
             match self.ferry_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"ferry input unavailable");return},Ok(false)=>{}}
             match self.funicular_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"funicular input unavailable");return},Ok(false)=>{}}
+            if key==KeyCode::KeyF && self.city_continuation.is_some() && self.bus_active() && !self.game.paused {
+                if let Err(error)=self.bus_takeover(){tracing::warn!(%error,"bus takeover unavailable");}
+                return;
+            }
             if (self.city_continuation.is_some()||self.tram_service.takeover.is_some())&&matches!(key,KeyCode::KeyE|KeyCode::KeyF|KeyCode::KeyR){return;}
             if self.police_key(key)||self.medical_key(key)||self.fire_key(key){return;}
             // R3 opens vehicle doors only in a cab. At a platform it can

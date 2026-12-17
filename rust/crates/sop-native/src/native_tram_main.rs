@@ -111,6 +111,7 @@ struct TransitFrame {
 mod candidate;
 pub use candidate::Candidate;
 pub struct State {
+    pub(super) exit: Option<native_surface_exit::Pending>,
     driver_record_memory:Option<GraphMemory>,
     driver_record_budget:Option<GraphBudget>,
     pub(crate) takeover:Option<crate::native_tram_driver_main::Takeover>,
@@ -146,7 +147,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
+            exit:None,takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
             sampled: None,
             frame: None,
@@ -212,7 +213,7 @@ impl State {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release)
         }
-        self.owner = None;self.takeover_requested=None;self.takeover=None;self.driver_record_memory=None;self.driver_record_budget=None;
+        self.owner = None;self.exit=None;self.takeover_requested=None;self.takeover=None;self.driver_record_memory=None;self.driver_record_budget=None;
         self.permit = None;
         self.ride_at = None;
         self.sampled = None;
@@ -317,7 +318,7 @@ impl State {
         let physics=self.owner.iter().flat_map(|o|o.physics_needed()).map(|b|([b[0],b[1]],[b[2],b[3]]));
         #[cfg(not(feature="rapier-physics"))]
         let physics=std::iter::empty();
-        missing.into_iter().chain(ahead).chain(physics).chain(self.takeover.as_ref().and_then(|t|t.pending()).map(|p|([p.x,p.y],[p.x,p.y])))
+        missing.into_iter().chain(ahead).chain(physics).chain(self.exit.and_then(|e|e.interest())).chain(self.takeover.as_ref().and_then(|t|t.pending()).map(|p|([p.x,p.y],[p.x,p.y])))
     }
     pub fn rows(
         &mut self,
@@ -499,6 +500,10 @@ impl App {
             self.tram_service.hold = Some("renderer_preparing");
             return Ok(false);
         }
+        if !self.resume_surface_exit()? {
+            self.tram_service.hold=Some("surface_landing_preparing");
+            return Ok(false);
+        }
         if !self.resume_shore_exit()? {
             self.tram_service.hold=Some("shore_exit_support_preparing");
             return Ok(false);
@@ -646,6 +651,10 @@ impl App {
         {
             return Ok(true);
         }
+        if self.tram_service.exit.is_some_and(|p|p.before_steps()){
+            self.tram_service.hold=Some("bus_landing_preparing");
+            return Ok(false);
+        }
         let mut frame = self.tram_service.frame.take().unwrap();
         while frame.next < frame.steps.count {
             if self.city_continuation.is_none()&&self.boats.active(){let world=GroundView::new(&self.mvp.as_ref().context("boat world")?.world,self.streaming.as_ref());if !self.boats.ride_ready(frame.steps.dt,&world)?{self.tram_service.frame=Some(frame);self.tram_service.hold=Some("boat_support_preparing");return Ok(false);}}
@@ -733,6 +742,8 @@ impl App {
             return Ok(false);
         }
         if self.tram_service.active() {
+            let id=self.tram_service.owner.as_ref().unwrap().ride.vehicle.context("tram passenger identity")?;
+            if self.defer_surface_action(native_surface_exit::Action::Tram(id,true)){return Ok(true);}
             if self.tram_service.owner.as_ref().unwrap().can_leave()? {
                 self.tram_alight(true)?;
             } else {
@@ -791,34 +802,15 @@ impl App {
         let exit = owner.exit_point()?;
         let mvp = self.mvp.as_ref().context("tram landing world")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        let point = sop_world::placement::nearest_walkable(
-            |x, y| {
-                sop_core::support::untracked_cell(&world, x, y)
-                    .context("tram landing is preparing")
-            },
-            exit.x,
-            exit.y,
-            60.,
-        )?;
-        anyhow::ensure!(world.ready(point[0], point[1]), "tram landing is preparing");
         let run = self
             .police
             .inspector
             .as_ref()
             .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
-        // Real inspector.run checks these same side points before consuming its
-        // retained person credit. Missing terrain must preserve the ride cursor.
-        if run {
-            for side in [0., 1., -1.] {
-                let h = exit.angle + side * std::f64::consts::FRAC_PI_2;
-                let d = if side == 0. { 0. } else { 1.5 };
-                anyhow::ensure!(
-                    world.ready(point[0] + h.cos() * d, point[1] + h.sin() * d),
-                    "tram landing is preparing"
-                );
-            }
-        }
         let actor = owner.ride.actual(&owner.service)?;
+        let Some(point)=native_surface_exit::landing(&mut self.tram_service.exit,
+            native_surface_exit::Action::Tram(actor.id,manual_exit),&world,[exit.x,exit.y],exit.angle,run)?
+            else{return Ok(false);};
         let fall = native_tram_exit::Fall::prepare(manual_exit && owner.driving(), actor.speed, exit.angle)?
             .map(|hit| crate::native_foot_injury::preflight(self).map(|admission| (hit, admission))).transpose()?;
         let landing = native_tram_service::Landing {
@@ -857,6 +849,7 @@ impl App {
         Ok(true)
     }
     pub(super) fn tram_interrupt(&mut self) {
+        self.tram_service.exit=None;self.funicular.exit_request=None;
         if self.tram_service.driving(){self.horn_gameplay.release();}
         self.boats.reset_scene(self.scene_epoch);
         if self.ferries.active(){self.ferries.reset_scene(self.scene_epoch);self.game.walker.perch=0.;}

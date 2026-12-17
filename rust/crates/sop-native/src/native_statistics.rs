@@ -614,7 +614,8 @@ impl App {
             Event::Spray,
             self.game.driving && self.fire.cannon.jet.is_some(),
         );
-        totals.doing(Event::Horn, self.audio_events.horn_held());
+        // main.ts hornHeld also includes the manual tram bell.
+        totals.doing(Event::Horn, self.horn_gameplay.held());
         totals.doing(Event::Driver, self.tram_service.driving());
         totals.doing(Event::Rider, self.taxi.riding());
         totals.doing(Event::Call, self.taxi.coming());

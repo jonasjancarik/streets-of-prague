@@ -54,10 +54,11 @@ pub enum Landing {
     Metro,
     Ferry,
     Funicular,
+    Surface,
 }
 impl Landing {
     fn radius(self)->f64{
-        match self {Self::Metro|Self::Ferry=>30.,Self::Funicular=>60.}
+        match self {Self::Metro|Self::Ferry=>30.,Self::Funicular|Self::Surface=>60.}
     }
     pub fn bounds(self,[x,y]:[f64;2])->[[f64;2];2]{
         let r=self.radius()+1.;
@@ -222,7 +223,7 @@ mod tests {
 
     #[test]
     fn shore_landing_waits_for_the_furthest_footprint_sample() {
-        for landing in [Landing::Ferry,Landing::Funicular] {
+        for landing in [Landing::Ferry,Landing::Funicular,Landing::Surface] {
             let at=[0.,0.];
             let end=landing.bounds(at)[1][0];
             let centre=end-1.;

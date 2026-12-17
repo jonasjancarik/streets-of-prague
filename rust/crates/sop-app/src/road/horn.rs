@@ -35,6 +35,7 @@ impl State {
         self.input(epoch,true,true);
         self.tram=true;
     }
+    pub fn held(&self)->bool { self.held }
     pub fn release(&mut self) { self.held = false; self.tram=false; self.remaining = 0.; }
     /// The actual late Source tail, never a render/readiness retry. Like
     /// Source, a due pulse resets to .5 rather than catching up missed pulses.
@@ -78,6 +79,7 @@ mod tests {
         assert!(!state.input(1,true,false));
         assert!(state.advance_frame(1,0.01,&game,Some(p)).is_none());
         state.bell(1);
+        assert!(state.held());
         let first=state.advance_frame(1,0.01,&game,Some(p)).unwrap();
         assert_eq!((first.point,first.radius),([15.,2.],10.));
         p.angle=std::f64::consts::FRAC_PI_2;
@@ -90,6 +92,7 @@ mod tests {
         assert!((next.point[0]-1.).abs()<1e-10);
         game.driving=true;
         assert!(state.advance(1,1.,&game).is_none());
+        assert!(!state.held());
         assert!(state.advance_frame(1,1.,&game,Some(p)).is_none());
         state.input(1,true,true);
         assert!(state.advance_frame(1,1.,&game,Some(p)).is_none());

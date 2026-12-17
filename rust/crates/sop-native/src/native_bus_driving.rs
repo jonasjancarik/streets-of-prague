@@ -13,6 +13,8 @@ impl App {
         {
             return Ok(true);
         }
+        let id=self.bus_service.owner.as_ref().and_then(|o|o.ride.vehicle).context("takeover passenger identity")?;
+        if self.defer_surface_action(native_surface_exit::Action::Bus(id,native_surface_exit::BusExit::Takeover)){return Ok(true);}
         self.take_scheduled_bus(None)
     }
     pub(crate) fn street_bus_entry(&mut self, id:sop_core::city_identity::CityActorId) -> Result<bool> {
@@ -42,7 +44,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("bus return: {e:?}"))?;
         // F deliberately leaves even between stops, exactly before ordinary
         // enterOrExit restricted to this same car. No alternative is selected.
-        if street.is_none() && !self.bus_alight()? { return Ok(true); }
+        if street.is_none() && !self.bus_alight(native_surface_exit::BusExit::Takeover)? { return Ok(true); }
         let world = GroundView::new(
             &self.mvp.as_ref().context("actual bus World")?.world,
             self.streaming.as_ref(),

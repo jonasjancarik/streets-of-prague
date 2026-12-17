@@ -233,7 +233,19 @@ pub(crate) struct ShoreExit {
     pub bounds:[[f64;2];2],
 }
 impl ShoreExit {
-    pub(crate) fn interest(self)->([f64;2],[f64;2]){(self.bounds[0],self.bounds[1])}
+    pub(crate) fn interest(self)->([f64;2],[f64;2]){
+        // The inspector can step 1.5 m from the last candidate.
+        (self.bounds[0].map(|v|v-0.5),self.bounds[1].map(|v|v+0.5))
+    }
+}
+
+pub(super) fn inspector_support(world:&impl sop_core::play::Ground,at:[f64;2],heading:f64)->bool{
+    [0.,1.,-1.].into_iter().all(|side|{
+        let angle=heading+side*std::f64::consts::FRAC_PI_2;
+        let d=if side==0.{0.}else{1.5};
+        let x=at[0]+angle.cos()*d;let y=at[1]+angle.sin()*d;
+        world.ready(x,y)||(side!=0. && world.outside_coverage(x,y))
+    })
 }
 
 /// Match the five samples in play::foot_blocked. Unknown support must

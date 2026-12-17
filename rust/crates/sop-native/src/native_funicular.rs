@@ -565,6 +565,7 @@ impl App {
             .inspector
             .as_ref()
             .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
+        if run && !native_interaction::inspector_support(&world,point,pose.heading){return Ok(false);}
         let line = self.funicular.prepared.as_ref().unwrap().cars[id].line;
         ensure!(self.funicular.owner.leave(), "actual funicular departure");
         self.street.clear();

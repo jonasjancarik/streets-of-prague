@@ -230,7 +230,7 @@ impl App {
     pub(super) fn tram_driver_key(&mut self, key: KeyCode) -> Result<bool> {
         match key {
             KeyCode::KeyE => {
-                self.tram_alight(true)?;
+                self.tram_interact()?;
             }
             KeyCode::KeyX => {
                 self.statistics.did(crate::native_statistics::Event::Doors);
