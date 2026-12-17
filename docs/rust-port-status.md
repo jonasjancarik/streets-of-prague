@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R916 Detect touch-first Linux seats before the first press (17 Dec 2026)
+
+Linux startup now queries the active seat through the existing libudev version. A touchscreen without a fine pointer enables the established touch interface. Mixed devices, SSH, incomplete enumeration and unsupported desktops keep first-touch activation, and --touch remains explicit. No device file is opened. Windows strict native and test compilation passed including the classification test. The Linux target is not installed here and needs target compilation and real device verification.
+
 ## R915 Connect consent-bound activity and wallet counters to native events (17 Dec 2026)
 
 The native opt-in aggregate reporter now observes successful spending in five fixed categories, street tickets, Metro entry and arrival, inspections, menus and committed profile changes, bag transfers, actual vehicle seats, falls and moving exits. Preserve the 40-row service cap, clear pending counters at consent changes, coalesce visibility requests and share the existing exit deadline. No free text or gameplay RNG. Disabled by default and absent for --go. Strict native and shared wasm checks passed and native and core tests typechecked. No reporting or network tests.

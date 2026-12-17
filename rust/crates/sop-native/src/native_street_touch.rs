@@ -70,11 +70,17 @@ mod primary {
     }
 }
 
+#[cfg(any(target_os="linux",test))]
+#[path = "native_touch_linux.rs"]
+mod linux;
+
 pub(super) fn primary_touch() -> bool {
     #[cfg(windows)]
     { primary::detect() }
+    #[cfg(target_os="linux")]
+    { linux::detect() }
     // Elsewhere keep the first real touch as the activation witness.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows,target_os="linux")))]
     { false }
 }
 
