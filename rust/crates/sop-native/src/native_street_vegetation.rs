@@ -150,7 +150,7 @@ impl State {
             self.root_eye=eye;
         }
         if let Some((mut builder,credit))=self.root_job.take(){
-            let mut ground=Environment{stream};
+            let mut ground=Environment { stream, roots: true };
             match source_slice(||builder.step(&mut ground),750){
                 Ok(true)=>renderer.stage_tree_roots(Some((builder.finish()?,credit))),
                 Ok(false)=>self.root_job=Some((builder,credit)),
@@ -362,7 +362,7 @@ impl State {
             return Ok(());
         }
         if root_detail {self.advance_roots(stream,renderer,eye)?;}
-        let mut ground = Environment { stream };
+        let mut ground = Environment { stream, roots: false };
         if leaves
             && (self.litter_eye[0] - eye[0]).hypot(self.litter_eye[1] - eye[1]) > 4.
             && self.leaf_job.is_none()
@@ -569,6 +569,7 @@ fn near_trees(stream: &Streaming, eye: [f64; 2], mut out: Option<&mut Vec<litter
     n
 }
 struct Environment<'a> {
+    roots: bool,
     stream: &'a Streaming,
 }
 impl Environment<'_> {
@@ -600,16 +601,26 @@ impl street_vegetation::Ground for Environment<'_> {
         let Some(t) = self.tile(p)? else {
             return Ok(false);
         };
-        // The separate Source fence probe below handles fence-only raster
-        // cells. Keep all other solids and live furniture overlays.
-        if self.stream.base_cell(p[0], p[1]) == 255 {
-            return Ok(false);
-        }
         let sound = t
             .sound
             .as_ref()
             .map_err(|e| anyhow::anyhow!("vegetation actual Source footing: {e}"))?;
         if sound.foot_surface(p[0], p[1], 0, true)? != sop_world::sound_surface::Footing::Grass {
+            return Ok(false);
+        }
+        // Both Source grass queries reject all positive decks, including
+        // railway spans that the lamp support search deliberately skips.
+        if t.world.positive_deck_at(p[0], p[1])
+            .ok_or(street_vegetation::Pending("vegetation bridge grids"))?
+        {
+            return Ok(false);
+        }
+        // Root collars start inside the tree's own occupied cell. Only
+        // scattered grass checks solid cells and the standing fence index.
+        if self.roots {
+            return Ok(!t.world.water_at(p[0], p[1]).context("root water grid")?);
+        }
+        if self.stream.base_cell(p[0], p[1]) == 255 {
             return Ok(false);
         }
         let bounds = [[p[0] - 2.1, p[1] - 2.1], [p[0] + 2.1, p[1] + 2.1]];

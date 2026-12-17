@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1094 Restore root collars on occupied grass and exclude bridge cover (17 Dec 2026)
+
+Match main.ts root and blade predicates. Tree roots accept their occupied trunk cell and reject water. Scattered grass still checks the fence and blocking grid. Both reject any positive deck including railway spans and wait on missing level grids. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
+
 ## R1093 Keep one gravel finish on classified tram beds (17 Dec 2026)
 
 The road mesh already owns classified gravel cut against higher features. Stop adding an independent full-polygon ballast projection there. Retain the gravel mask for raised rail separation, formed sleepers and granite borders. Legacy trambed projections remain unchanged. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.

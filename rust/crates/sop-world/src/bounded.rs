@@ -1679,6 +1679,11 @@ impl World {
     pub fn weather_terrain(&self,x:f64,y:f64,on_water:bool)->Option<f64>{
         self.lamp_terrain(x,y)?;let h=self.base_ground_on(x,y,on_water.then_some(1));h.is_finite().then_some(h)
     }
+    /// Source grass and roots only need presence, including railway spans.
+    pub fn positive_deck_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.level_grids_ready().then(|| self.levels.iter().zip(&self.tiles[0].metadata.structures)
+            .any(|(l, s)| s.level > 0 && l.mask.at(x, y)))
+    }
     /// Source lowestBridge: smallest positive level ID among actual masked
     /// bridge samplers. A missing declared grid is pending, not NoDeck.
     pub fn lamp_deck(&self, x:f64,y:f64)->Result<Option<f64>> {
