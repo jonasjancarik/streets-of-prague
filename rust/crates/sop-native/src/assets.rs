@@ -87,6 +87,24 @@ impl AssetSource for Assets {
     fn countryside(&self)->Option<std::sync::Arc<sop_world::countryside::Extent>>{match self{Self::Country(c)=>Some(c.extent.clone()),Self::Dynamic(d)=>Some(d.extent.clone()),_=>None}}
     async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
         match self.read(path).await {
+            // Only the original Prague catalogue can use this supplemental
+            // print set. A fresh map already carries its own names and ordinals.
+            Ok(bytes) if path == "shops.json" && matches!(self, Self::Local(_) | Self::Http { .. })
+                && bytes.len() == 382073
+                && sop_world::asset_hash::sha256(&bytes) == sop_world::asset_hash::digest(
+                    b"ae7579c553e4c1e91faf1ddfe4efed6407996ac25de3b3097486925f3544ac27"
+                ) => {
+                match self.read_bounded("native-frontage-art/shops-e0af0444.json", 627643).await {
+                    Ok(catalogue) => {
+                        ensure!(sop_world::asset_hash::sha256(&catalogue) == sop_world::asset_hash::digest(
+                            b"e18f60927df0a70fc106978c5ee71f17d1b53544e945f59e3d49282137c00afe"
+                        ), "Prague shop supplement does not match the pinned print set");
+                        Ok(Some(catalogue))
+                    }
+                    Err(error) if missing(&error, false) => Ok(Some(bytes)),
+                    Err(error) => Err(error),
+                }
+            }
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if missing(&error, false) => Ok(None),
             Err(error) => Err(error),
