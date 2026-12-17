@@ -61,6 +61,20 @@ def steps(area, quick):
     return out
 
 
+def prepare_passages(out):
+    """Bind the final Prague tile and index bytes to the surveyed entrances."""
+    script = HERE.parent / "scripts" / "rust-prepare-passages.mjs"
+    subprocess.run(["node", str(script), "--data", str(out), "--out", str(out), "--all"], check=True)
+
+
+def refresh_passages(out):
+    # Standalone layer changes invalidate bank hashes even when the passage
+    # geometry is unchanged. The full pipeline finalizes once after landmarks.
+    if (out.name == "praha_now" and not os.environ.get("SOP_ASSEMBLING_PRAGUE")
+            and any((out / "tiles").glob("*.passages.json.gz"))):
+        prepare_passages(out)
+
+
 def missing_tools(quick):
     """What a build needs on the PATH and doesn't find, as lines to print."""
     out = []
@@ -86,16 +100,21 @@ def main():
         sys.exit(2)
     uv = shutil.which("uv") or "uv"
     started = time.monotonic()
+    env = os.environ.copy()
+    if args.area == "praha" and not args.quick:
+        env["SOP_ASSEMBLING_PRAGUE"] = "1"
     for step in steps(args.area, args.quick):
         print(f"\n==> uv run {' '.join(step)}", flush=True)
         t = time.monotonic()
-        code = subprocess.run([uv, "run", *step], cwd=HERE).returncode
+        code = subprocess.run([uv, "run", *step], cwd=HERE, env=env).returncode
         if code:
             print(f"\nStopped: uv run {' '.join(step)} failed (exit code {code}). Fix it and run this "
                   "again; the steps already done are kept.", file=sys.stderr)
             sys.exit(code)
         print(f"    done in {time.monotonic() - t:.0f} s", flush=True)
     data = Path("public") / "data" / f"{args.area}_now"
+    if args.area == "praha" and not args.quick:
+        prepare_passages(HERE.parent / data)
     print(f"\nBuilt {args.area} in {(time.monotonic() - started) / 60:.0f} min: {data}")
     print("Check it:  node scripts/check-data-format.mjs public/data")
     print(f"Play it:   npm run dev, then http://localhost:5191/?area={args.area}")

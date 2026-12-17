@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1100 Prepare Prague passage banks after the final survey (17 Dec 2026)
+
+Full Prague assembly now generates authenticated passage banks after landmarks. Standalone updates of already banked Prague maps rebuild them after tree, street, parking and index changes. The isolated refresh uses the same invocation. The smaller grids and quick builds do not supply the required matching landmarks. Focused parking update test and mocked subprocess ordering for four build modes passed. No full map build or qualification.
+
 ## R1099 Include surveyed passage companions in native package checks (17 Dec 2026)
 
 Package planning and verification require the passage bank for surveyed crossings and authenticate dense companions by length and digest. The staged city has 64,849 files. Public assets, licences and notices together took the package past the old 65,536 entry limit. The bounded entry allowance is now 81,920 with byte ceilings unchanged. The private survey receipt lives beside the data root. Node syntax and inline and dense map closure checks passed. No package or qualification.

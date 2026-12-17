@@ -47,6 +47,7 @@ from contextlib import ExitStack
 from osm_area import OUT
 import barrier_levels
 import build_cache
+from build_map import refresh_passages
 import tin_record
 
 CACHE = Path(__file__).parent / ".cache" / "layers"
@@ -595,11 +596,14 @@ def assemble_treesize(area: str) -> dict:
         raw = dumps(tile)
         if raw != before:
             written += write(path, raw)
+    if written:
+        refresh_passages(out)
     print(f"{area}: tree sizes and canopy put into {written} tiles; other layers preserved", flush=True)
 
 
 def survey_directory(out):
     survey_lanes(out, (p.stem for p in (out / "tiles").glob("*_*.json") if re.fullmatch(r"-?\d+_-?\d+", p.stem)))
+    refresh_passages(out)
 
 
 def survey_lanes(out, keys):
@@ -701,6 +705,7 @@ def _assemble_parking(area, project_parking):
     index["parkingInTiles"] = bool(meta.get("parking"))
     index["parkingBuilt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     write(out / "index.json", dumps(index))
+    refresh_passages(out)
     print(f"{area}: parking sections updated in {written} tiles; other layers preserved", flush=True)
     return index
 
@@ -1022,6 +1027,7 @@ def _put_together(area, strict, project_parking):
     print(f"{area}: {len(listed)} tiles, {written} changed → {out_dir.name}/")
     remove_stale(out_dir / "tiles", keys)
     survey_lanes(out_dir, keys)
+    refresh_passages(out_dir)
     build_cache.report_times(f"{area} assemble", {"total": time.perf_counter() - started})
     return index
 

@@ -10,12 +10,12 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
 import layers
+from build_map import prepare_passages
 from shapely.geometry import box
 
 
@@ -120,8 +120,7 @@ def main():
         print("Lane survey", min(start+500, len(pending)), "of", len(pending), flush=True)
     if passages:
         guard(out)
-        subprocess.run(["node", str(ROOT / "scripts/rust-prepare-passages.mjs"),
-                        "--data", str(out), "--out", str(out), "--all"], check=True)
+        prepare_passages(out)
 
 
 if __name__ == "__main__":

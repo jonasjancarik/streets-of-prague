@@ -27,16 +27,27 @@ class ParkingGeometryTests(unittest.TestCase):
             index = {**meta, "format": layers.FORMAT, "built": "original-build", "tin": {"tiles": ["0_0"]}}
             tile = {"sections": [], "areas": {"cover_grass": [[[[1, 2], [3, 4], [1, 2]]]]},
                     "trees": [[5, 6, 1, 10, 4]], "canopy": [7], "utility": [[8, 9, 1]], "ipr": {"triangles": 123}}
-            sections = [{"code": "P1-0606", "bays": []}]
+            sections = [{"code": "P1-0606", "polys": [[[[0, 0], [10, 0], [10, 10], [0, 0]]]], "bays": []}]
             for path, data in [(cache / "meta.json", meta), (out / "index.json", index),
                                (out / "tiles/0_0.json", tile),
                                (cache / "parking/0_0.json", {"tiles": {"0_0": {"sections": sections}}})]:
                 path.write_text(json.dumps(data), encoding="utf-8")
             (out / "road-fit.json").write_text("original road fit", encoding="utf-8")
-            with patch.object(layers, "CACHE", root / "cache"), patch.object(layers, "OUT", root / "public"):
+            # This unit map has no terrain files. Check the survey requests and
+            # their ordering separately from the real technical lot projection.
+            updates = []
+            def measure(directory, keys):
+                updates.append((directory, list(keys)))
+
+            def passages(directory):
+                updates.append((directory, json.loads((directory / "index.json").read_bytes())["parkingBuilt"]))
+
+            with (patch.object(layers, "CACHE", root / "cache"), patch.object(layers, "OUT", root / "public"),
+                  patch.object(layers, "survey_lanes", measure), patch.object(layers, "refresh_passages", passages)):
                 got = layers.assemble_parking("test")
+            self.assertEqual(updates, [(out, ["0_0"]), (out, got["parkingBuilt"])])
             actual = json.loads((out / "tiles/0_0.json").read_text(encoding="utf-8"))
-            self.assertEqual(actual, {**tile, "sections": sections})
+            self.assertEqual(actual, {**tile, "sections": sections, "technicalLots": []})
             self.assertEqual(got["built"], "original-build")
             self.assertEqual(got["tin"], index["tin"])
             self.assertIn("parkingBuilt", got)
