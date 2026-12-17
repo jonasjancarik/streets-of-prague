@@ -180,7 +180,7 @@ pub fn offset_point(pts: &[Point], i: usize, d: f64) -> Point {
 pub fn lane_offset(e: &RawStreetEdge) -> f64 {
     offset_with_middle(e,kerb_middle(e))
 }
-fn offset_with_middle(e:&RawStreetEdge,middle:f64)->f64{
+pub fn offset_with_middle(e:&RawStreetEdge,middle:f64)->f64{
     if let Some(l)=&e.source_lane{return l.offset;}
     let n = e.lanes.unwrap_or(0.);
     let w = carriageway(e);

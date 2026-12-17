@@ -453,3 +453,20 @@ fn roof_cohort_known_empty_differs_from_missing_and_out_of_map() {
     }
     assert_ne!(cohort_revision(a), cohort_revision([([0, 0], 1, true)]));
 }
+
+#[test]
+fn tyres_use_the_survey_path_and_offset_relative_to_the_road_middle() {
+    let edge: RawStreetEdge = serde_json::from_value(json!({
+        "id":"a","u":"from","v":"to","hw":"residential","pts":[[0,0],[20,0]],
+        "width":6,"surface":"sett",
+        "sourceLane":{"offset":2,"middle":1.5,"path":[[0,2],[20,2]],"speed":8}
+    })).unwrap();
+    let mut graph = DriveGraph::default();
+    let rows = [edge];
+    let batch = graph.add_batch(rows.to_vec()).unwrap();
+    // Distance from the measured path must be strictly below 3 + .5 + 1.
+    for (y, expected) in [(6.49,TyreSurface::Setts),(6.5,TyreSurface::Pavement)] {
+        assert_eq!(tyre_surface(10.,y,true,batch.edges().iter().map(|e|e.as_ref())),Ok(expected));
+        assert_eq!(tyre_surface_streets(10.,y,true,&[Some(&rows)]),Ok(expected));
+    }
+}

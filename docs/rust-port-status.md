@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1091 Measure tyre surfaces relative to the surveyed street middle (17 Dec 2026)
+
+Both graph and allocation-free street receipt queries follow the measured driving path and subtract the lane displacement relative to the carriageway middle. Shared unsurveyed streets resolve the same reverse direction used at graph admission. Added a strict tyre boundary fixture for both consumers. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.
+
 ## R1090 Allow injured civilian witnesses to report crimes (17 Dec 2026)
 
 Police now includes knocked-down victims and evicted drivers in civilian observation and sight preflight as main.ts does. Both sight paths multiply before division at grid edges. Retains the nine-witness cap, civilian then traffic ordering, police sight priority, hearing rules and existing phone delay draw. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

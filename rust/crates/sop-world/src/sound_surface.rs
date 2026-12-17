@@ -598,7 +598,7 @@ pub fn tyre_surface<'a>(
         let path = edge.path();
         let d = sop_core::network::project(path, x, y, 0.0, path.length()).d
             - edge.raw().width / 2.0
-            - edge.lane_offset().abs();
+            - (edge.lane_offset()-edge.middle()).abs();
         if d < best_d {
             best_d = d;
             best = Some(edge);

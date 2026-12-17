@@ -6,7 +6,10 @@
 use super::{Error, Missing, Result, TyreSurface, spend, surface_of, valid_point};
 use sop_core::{
     interaction::distance,
-    network::{GraphLimits, RawStreetEdge, admit_batch, lane_offset, offset_point, seg_dist},
+    network::{
+        GraphLimits, RawStreetEdge, admit_batch, kerb_middle, offset_point, offset_with_middle,
+        seg_dist,
+    },
 };
 
 /// Source `surfaceUnder(x, y)` over `tiles`. These are the tiles of Source
@@ -15,7 +18,7 @@ use sop_core::{
 ///
 /// - Every tile is admitted exactly as `DriveGraph::add_batch` admits it. A
 ///   refused tile is missing graph coverage, as for the native graph host.
-/// - Each edge's distance is `project(lane path).d - width / 2 - |laneOffset|`.
+/// - Each edge's distance is `project(lane path).d - width / 2 - |laneOffset - middle|`.
 ///   The lane path is computed point by point, with the same arithmetic.
 /// - Source `DriveGraph.add` returns the already known edge for an id. So
 ///   every repeat of an id (in a later tile or later in the same tile) is the
@@ -40,15 +43,30 @@ pub fn tyre_surface_streets(
         admit_batch(edges, GraphLimits::default())
             .map_err(|_| Error::Missing(Missing::GraphCoverage))?;
     }
+    let shifted = tiles
+        .iter()
+        .flatten()
+        .flat_map(|t| t.iter())
+        .any(|e| kerb_middle(e) != 0.);
     let mut best: Option<&RawStreetEdge> = None;
     let mut best_d = f64::INFINITY;
     let mut work = 0;
     for (t, tile) in tiles.iter().enumerate() {
         let edges = tile.unwrap_or_default();
         for (i, raw) in edges.iter().enumerate() {
-            spend(&mut work, raw.pts.len())?;
-            let off = lane_offset(raw);
-            let d = lane_distance(raw, off, x, y)? - raw.width / 2.0 - off.abs();
+            spend(
+                &mut work,
+                raw.source_lane
+                    .as_ref()
+                    .map_or(raw.pts.len(), |l| l.path.len()),
+            )?;
+            let middle = if shifted {
+                receipt_middle(tiles, t, raw)
+            } else {
+                0.
+            };
+            let off = offset_with_middle(raw, middle);
+            let d = lane_distance(raw, off, x, y)? - raw.width / 2.0 - (off - middle).abs();
             if d < best_d && !known_before(tiles, t, i, &raw.id) {
                 best_d = d;
                 best = Some(raw);
@@ -60,6 +78,53 @@ pub fn tyre_surface_streets(
         .map_or(TyreSurface::Pavement, |e| surface_of(e.surface.as_deref())))
 }
 
+// Same first reverse direction as DriveGraph::add_batch. A reverse already
+// admitted owns its middle. Two new directions split their kerb estimates.
+fn receipt_middle(tiles: &[Option<&[RawStreetEdge]>], t: usize, edge: &RawStreetEdge) -> f64 {
+    let own = kerb_middle(edge);
+    if edge.oneway || edge.source_lane.is_some() {
+        return own;
+    }
+    let first = |end: usize, reverse: bool| {
+        tiles[..=end].iter().enumerate().find_map(|(index, rows)| {
+            rows.unwrap_or_default()
+                .iter()
+                .find(|r| {
+                    if reverse {
+                        r.u == edge.v && r.v == edge.u
+                    } else {
+                        r.u == edge.u && r.v == edge.v
+                    }
+                })
+                .map(|r| (index, r))
+        })
+    };
+    let Some((j, other)) = first(t, true) else {
+        return own;
+    };
+    if other.oneway {
+        return own;
+    }
+    let reverse = kerb_middle(other);
+    if j == t {
+        return (own - reverse) / 2.;
+    }
+    if other.source_lane.is_some() {
+        return -reverse;
+    }
+    let Some((i, forward)) = first(j, false) else {
+        return -reverse;
+    };
+    if forward.oneway {
+        return -reverse;
+    }
+    if i < j {
+        kerb_middle(forward)
+    } else {
+        (kerb_middle(forward) - reverse) / 2.
+    }
+}
+
 /// `project(&Polyline::new(offset_line(pts, off))?, x, y, 0, length).d`, without
 /// building the path. The points come from `offset_point` and the segment
 /// distance from `seg_dist`, which uses the same arithmetic as `project`. The
@@ -68,14 +133,15 @@ pub fn tyre_surface_streets(
 /// segments or length.
 fn lane_distance(raw: &RawStreetEdge, off: f64, x: f64, y: f64) -> Result<f64> {
     let refused = Error::Missing(Missing::GraphCoverage);
-    let pts = &raw.pts;
-    let mut a = offset_point(pts, 0, off);
+    let pts = raw.source_lane.as_ref().map_or(&raw.pts, |lane| &lane.path);
+    let offset = if raw.source_lane.is_some() { 0. } else { off };
+    let mut a = offset_point(pts, 0, offset);
     if !a.iter().all(|v| v.is_finite()) {
         return Err(refused);
     }
     let (mut d, mut length) = (f64::INFINITY, 0.0);
     for i in 1..pts.len() {
-        let b = offset_point(pts, i, off);
+        let b = offset_point(pts, i, offset);
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         if !b.iter().all(|v| v.is_finite()) || !(dx * dx + dy * dy).is_finite() {
             return Err(refused);
