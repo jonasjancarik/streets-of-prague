@@ -187,7 +187,7 @@ pub async fn load_streamed_from_index<D:AssetSource,A:AssetSource,C:AssetSource>
             async {
                 let mapped = data.read("street-furniture.json").await?;
                 let survey = data.read("lamps.bin.gz").await?;
-                sop_world::native_bins::Catalogue::decode(index.clone(), &mapped, &survey)
+                sop_world::native_bins::Catalogue::from_map(index.clone(), mapped, &survey)
                     .map(Arc::new)
             }
             .await

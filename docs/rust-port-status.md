@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1067 Load the updated Prague furniture survey (17 Dec 2026)
+
+Ran e0af0444 build_street_furniture.furniture on cached Praha PBF 2615772b. Embedded bounded gzip of exact JSON 1c6d68f4 with 67,673 records across 37 kinds including 99 button and 102 touch machines before placement. Only the matching Prague projection and original 6144ea9d sidecar use this upgrade in the streamed host. All 1,198 shell plaques match. Fresh maps use their own survey. Previous furniture row ordinals, fixed bodies, clearance, navigation and appearance evidence require renewed checks. No change to the delivered map.
+
 ## R1066 Sell PID tickets at street machines (17 Dec 2026)
 
 Connected both accepted machine kinds, including adjacent tiles and exact arm reach and face checks, to street input, retained frame presses keyed by placement generation, all four fares, default B and touch, pointer, spoken HUD, purchase statistics, funds, notices and save capture. Existing aboard and fine handlers remain authoritative. Geometry regression code compiled. Original Prague sidecar lacks these machines. Fresh survey integration follows separately. Recheck mixed platform and job panels, eligibility and restored tickets.

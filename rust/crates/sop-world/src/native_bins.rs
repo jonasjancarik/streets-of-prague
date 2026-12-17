@@ -118,6 +118,24 @@ impl Catalogue {
         Ok(Self{index,rows:Vec::new(),counts:[0; furniture::KINDS],hash:sha256(b"Source anywhere: no furniture file"),survey_hash:sha256(b"Source anywhere: no survey file"),survey_rows:0,lamps:Vec::new()})
     }
 
+    /// Upgrade only the original Prague sidecar. Production keeps the file
+    /// itself for the delivered player. The shell reads its identical plaques.
+    pub fn from_map(index: Arc<MapIndex>, mut mapped: Vec<u8>, survey: &[u8]) -> Result<Self> {
+        const OLD: [u8;32] = [0x61,0x44,0xEA,0x9D,0xCC,0xE0,0x82,0x1F,0x03,0x8C,0xD2,0x1A,0x58,0x66,0x3C,0x5A,0x3D,0x73,0x23,0x25,0x86,0x1B,0xB3,0xEE,0x6F,0x67,0xA4,0x92,0x43,0xEE,0x82,0x4F];
+        const CURRENT: [u8;32] = [0x1c,0x6d,0x68,0xf4,0x01,0xe8,0xa6,0x3d,0x3e,0xa0,0xa6,0x43,0x0c,0xc5,0x1e,0xa7,0x0b,0x3e,0xb3,0x8b,0xe1,0xab,0x52,0xb1,0xd9,0x06,0x05,0x61,0xde,0xdf,0x39,0x5a];
+        const SIZE: usize = 1_587_082;
+        if index.area=="praha" && index.tile==250. && index.origin==[17313.84,13069.33]
+            && index.bbox_wgs84==Some([14.2244,49.9419,14.7068,50.1774])
+            && mapped.len()==1_498_566 && sha256(&mapped)==OLD {
+            mapped.clear();
+            mapped.try_reserve_exact(SIZE+1)?;
+            let bytes=include_bytes!("../../../assets/street-furniture-e0af0444.json.gz");
+            flate2::read::GzDecoder::new(bytes.as_slice()).take(SIZE as u64+1).read_to_end(&mut mapped)?;
+            ensure!(mapped.len()==SIZE && sha256(&mapped)==CURRENT,"Prague furniture survey identity");
+        }
+        Self::decode(index,&mapped,survey)
+    }
+
     /// Both actual map-wide files are required by source furnitureEnabled. The
     /// survey is authenticated/validated once, not used as invented lamp geometry.
     pub fn decode(index: Arc<MapIndex>, json: &[u8], survey: &[u8]) -> Result<Self> {
@@ -579,6 +597,19 @@ mod tests {
                 Err(e) => Err(e.into()),
             }
         }
+    }
+    #[test]
+    #[ignore="requires original Prague survey and lamps"]
+    fn prague_furniture_upgrade_preserves_machine_types(){
+        use furniture::Kind::{TicketMachine,TouchTicketMachine};
+        let files=Files(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let mapped=ready(files.read("street-furniture.json")).unwrap();
+        let lamps=ready(files.read("lamps.bin.gz")).unwrap();
+        let current=Catalogue::from_map(index,mapped,&lamps).unwrap();
+        assert_eq!(current.rows.len(),67673);
+        assert_eq!(current.mapped_counts()[TicketMachine as usize],99);
+        assert_eq!(current.mapped_counts()[TouchTicketMachine as usize],102);
     }
     #[test]
     #[ignore="actual production sources and complete furniture worker"]
