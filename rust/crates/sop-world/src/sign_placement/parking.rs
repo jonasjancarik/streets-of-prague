@@ -520,6 +520,9 @@ pub fn prepare_tile(
     flags: Flags,
     limits: ParkingLimits,
 ) -> Result<Candidate> {
+    prepare_with_islands(catalogue,inputs,flags,limits,&[])
+}
+pub(crate) fn prepare_with_islands(catalogue:&CatalogueSnapshot,inputs:&InputSnapshot,flags:Flags,limits:ParkingLimits,islands:&[[f64;3]])->Result<Candidate>{
     let mut b = budget(limits)?;
     inputs.0.counts.check(limits)?;
     b.text = inputs.0.counts.text;
@@ -537,6 +540,7 @@ pub fn prepare_tile(
         &catalogue.0.asset,
         &inputs.0,
         &mut next,
+        islands,
         flags,
         limits,
         &mut b,

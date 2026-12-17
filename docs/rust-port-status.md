@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1033 Stop traffic for boarding trams and place island boards (17 Dec 2026)
+
+R1032 feeds surveyed boarding lanes into the frozen traffic snapshot in tram order. Stopped cars queue behind the boarding area without creating another contact body. R1033 places independent low keep-right boards on surveyed island noses. Regenerated the 396-image road sign bank. Isolated Ujezd map preparation produced four stop lanes and eight island noses. Fresh survey output and matching map banks remain required for production coverage. Recheck queue release, sign clearance and sign receipts after assembly.
+
 ## R1031 Drape surveyed street paint and lane arrows on native ground (17 Dec 2026)
 
 Added a final lane survey after signs and signals. Map assembly uses the pinned turn, island, tram-stop and road paint functions, carrying split arrows, hatching, stop cuts, red cycle boxes, symbols, tapers, solid transitions and median guides into the actual native draper. Shader paint widths retain separate pixel holds. Legacy maps retain the earlier path. Nine isolated Praha tile assemblies yielded 232 finished lines and 44 arrow or stop polygons. Strict native and Wasm checks and test compilation passed. The sample lacked bike markings. Elevated road paint, dynamic geography, fitted junctions and contemporary full map regeneration remain separate work.

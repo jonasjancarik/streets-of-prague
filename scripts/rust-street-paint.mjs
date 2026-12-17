@@ -49,6 +49,7 @@ export function streetPrinter(tags,signals,lines,paint){
   const lines=cutOut([...finishLines(dashed.filter(keep),solid.filter(keep),bars,trams),...split.guides],cuts);
   const bays=bayTapers(asphalt,parking,bars,trams,arrows,lines,box);
   const cycles=cyclePaint(markings,asphalt,parking,bars,trams,arrows,lines,bays.areas,box);
-  return {hatching,bars:bays.bars,lines:[...lines,...bays.borders,...cycles.dividers],symbols:cycles.symbols,red,arrows};
+  const lanes=new Map(stop.lanes.map(l=>[[Math.round(l.x),Math.round(l.y),Math.round(l.ang*10)].join(),l]));
+  return {islands:islands.map(n=>[n.x,n.y,n.ang]),stops:[...lanes.values()],hatching,bars:bays.bars,lines:[...lines,...bays.borders,...cycles.dividers],symbols:cycles.symbols,red,arrows};
  };
 }

@@ -124,7 +124,7 @@ fn traffic(
         let first = counts.vertices - base.vertices;
         let mut mids = b.reserve::<f64>(post.signs.len())?;
         mids.resize(post.signs.len(), 0.);
-        let mut y = 2.1;
+        let mut y = if post.signs.len()==1 && c.names()[post.signs[0] as usize]=="keep right board"{0.45}else{2.1};
         let mut widest = f64::NEG_INFINITY;
         for k in (0..post.signs.len()).rev() {
             let s = style(c, post.signs[k], b)?;

@@ -63,6 +63,7 @@ pub fn style(name: &str) -> Option<Style> {
         "give way" => return appearance(Give, 0.75, 0.65, 0),
         "stop" => return appearance(Octagon, 0.6, 0.6, 0),
         "main road" => return appearance(Diamond, 0.6, 0.6, 0),
+        "keep right board" => return appearance(Rect, 0.25, 1., 2),
         "crossing lit" => return appearance(Box, 0.7, 0.7, 3),
         "except access" => return appearance(Plate, 0.55, 0.25, 9),
         "one way" | "crossing" | "speed bump" => return appearance(Square, 0.5, 0.5, 3),

@@ -566,3 +566,29 @@ fn catalogue_and_post_staging_release_temporary_allocations_on_failure() {
     assert!(peak <= Limits::default().bytes);
     eprintln!("Traffic sign staging maximum tracked new-owned peak {peak} bytes");
 }
+
+#[test]
+fn island_boards_stand_alone_without_kerb_or_wall_search() {
+    struct Island;
+    impl Environment for Island {
+        fn on_road(&mut self, _: f64, _: f64) -> Result<bool, ProviderError> {
+            panic!("island noses are surveyed")
+        }
+        fn inside(&mut self, _: f64, _: f64) -> Result<bool, ProviderError> {
+            panic!("island boards cannot mount on walls")
+        }
+        fn height(&mut self, _: f64, _: f64) -> Result<f64, ProviderError> {
+            Ok(2.)
+        }
+    }
+    let table = Catalogue::new(vec!["keep right board".into()], 10, Limits::default()).unwrap();
+    let posts = sign_placement::prepare_posts(
+        &table,
+        &[[0., 1., 2., 3.], [0., 1., 2., 3.]],
+        &mut Island,
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(posts.posts.len(), 2);
+    posts.validate_native_data().unwrap();
+}

@@ -331,9 +331,12 @@ pub(super) fn prepare_ready(
         };
         let sign = p[0] as u32;
         let angle = p[3] as f64;
-        let Some(at) = standing(p[1] as f64, p[2] as f64, angle, e, b)? else {
-            continue;
-        };
+        // Z 4a is anchored at the island nose. Keep its finite source coordinates
+        // and explicitly exclude this post from every merge, including plates.
+        let alone=catalogue.names()[sign as usize]=="keep right board";
+        let at=if alone{Standing{x:p[1] as f64,y:p[2] as f64,wall:false}}
+            else if let Some(at)=standing(p[1] as f64,p[2] as f64,angle,e,b)?{at}
+            else{continue};
         let z = height(e, at.x, at.y, b)?;
         if !z.is_finite() {
             continue;
@@ -343,6 +346,8 @@ pub(super) fn prepare_ready(
         let mut found = None;
         for (k, post) in posts.iter().enumerate() {
             b.take(1)?;
+            if alone{break}
+            if post.signs.first().is_some_and(|&s|catalogue.names()[s as usize]=="keep right board"){continue}
             if plate {
                 if has_from(post, src, b)? && !has_sign(post, sign, b)? {
                     found = Some(k);

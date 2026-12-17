@@ -347,7 +347,7 @@ impl Source {
             .lock()
             .map_err(|_| anyhow::anyhow!("sign catalogue owner poisoned"))?;
         let candidate =
-            parking::prepare_tile(&catalogue.snapshot(), &inputs.snapshot(), flags, limits)
+            parking::prepare_with_islands(&catalogue.snapshot(), &inputs.snapshot(), flags, limits, t.native_paint.as_deref().map_or(&[],|p|p.islands.as_slice()))
                 .map_err(|e| anyhow::anyhow!("sign Source parking: {e:?}"))?;
         let spare = input_credit.checked_sub(candidate.output().charged_bytes)
             .ok_or_else(|| anyhow::anyhow!("sign parking output credit"))?;

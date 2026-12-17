@@ -298,6 +298,7 @@ pub(super) fn prepare(
     asset: &Asset,
     inputs: &InputsVersion,
     catalogue: &mut Catalogue,
+    islands:&[[f64;3]],
     flags: Flags,
     limits: ParkingLimits,
     b: &mut Budget,
@@ -401,6 +402,13 @@ pub(super) fn prepare(
                     since = at;
                 }
             }
+        }
+    }
+    for &[x,y,angle] in islands{
+        b.take(1)?;
+        if let Some(index)=request(&["keep right board"],catalogue,&mut requests,limits,b)?{
+            b.grow(&mut points,b.limits.points)?;
+            points.push([f64::from(index),x,y,angle-std::f64::consts::FRAC_PI_2]);
         }
     }
     // Source always filters directions after parking, before no-sign delivery.

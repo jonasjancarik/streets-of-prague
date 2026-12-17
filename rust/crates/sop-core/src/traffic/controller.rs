@@ -50,6 +50,7 @@ pub enum ObstacleKind {
     Person,
     Tram,
     Piece,
+    Stop,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Obstacle {
@@ -1031,7 +1032,7 @@ fn step(
             continue;
         }
         if a.ignore > 0. && !matches!(o.kind, ObstacleKind::Person | ObstacleKind::Player) {
-            let queue = o.kind == ObstacleKind::Tram
+            let queue = matches!(o.kind,ObstacleKind::Tram|ObstacleKind::Stop)
                 || oc.is_some_and(|car| {
                     car.mode == CarMode::Traffic
                         && (car.h - c.h).cos() > 0.5

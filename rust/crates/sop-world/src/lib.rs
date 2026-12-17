@@ -434,6 +434,12 @@ impl TileMetadata {
         }
         let extras=serde_json::from_slice::<Extras>(&decoded)?;
         t.source_solid_present=extras.solid.is_some();
+        if let Some(p)=&t.native_paint {
+            ensure!(p.stops.len()<=4096 && p.stops.iter().all(|l|
+                [l.x,l.y,l.ang,l.near,l.far,l.from,l.to].into_iter().all(f64::is_finite)
+                && l.near>=0.&&l.far>l.near&&l.far<64.&&l.from>=0.&&l.to>l.from&&l.to<128.),
+                "invalid surveyed tram boarding lane");
+        }
         if let Some(lots)=extras.technical_lots {
             ensure!(t.sections.iter().any(|s|s.bays.is_some()),"unexpected technical parking geometry");
             t.areas.insert("parking".into(),lots.into_iter().map(|l|l.rings).collect());

@@ -18,6 +18,8 @@ pub use road::Stats as RoadStats;
 /// heights, subdivision, finish and GPU lifetime belong to the loaded tile.
 #[derive(Debug,serde::Deserialize)]
 pub struct StreetPaint{
+    #[serde(default)] pub(crate) islands:Vec<[f64;3]>,
+    #[serde(default)] pub(crate) stops:Vec<sop_core::play::TramStopLane>,
     hatching:Vec<Vec<[f64;2]>>,
     bars:Vec<Vec<[f64;2]>>,
     lines:Vec<Vec<[f64;2]>>,

@@ -2297,6 +2297,12 @@ fn crowd_decks_use_only_positive_masked_cells() {
     }
 }
 impl sop_core::play::Ground for World {
+    fn tram_stop_lanes(&self,x:f64,y:f64)->&[sop_core::play::TramStopLane]{
+        self.tiles.iter().find(|t|{
+            let [a,b,c,d]=t.metadata.r#box;
+            x>=a&&x<c&&y>=b&&y<d
+        }).and_then(|t|t.metadata.native_paint.as_deref()).map_or(&[],|p|p.stops.as_slice())
+    }
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
         Some(self.crowd_grid_at(x,y,0))
     }

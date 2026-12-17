@@ -9,6 +9,8 @@
 //! this native readiness interruption does not claim global source RNG parity.
 //! Fatal errors can follow partial core movement and latch: stop the host's
 //! traffic path, report the error, and retire/recreate deliberately; never retry.
+#[path="native_traffic_stops.rs"]
+mod stops;
 /// Published only after the actual source splice, physical retirement and
 /// removal from the frozen query. No ownership or pose is retained.
 #[derive(Clone,Copy,serde::Serialize)]
@@ -1988,6 +1990,7 @@ impl NativeTraffic {
             })?;
         }
         for &v in &self.tram_obstacles {self.snapshot.push(v)?;}
+        stops::insert(world,&self.tram_obstacles,&mut self.snapshot)?;
         for &v in &self.funicular_obstacles {self.snapshot.push(v)?;}
         for &v in &self.pieces {self.snapshot.push(v)?;}
         self.snapshot.finish();
