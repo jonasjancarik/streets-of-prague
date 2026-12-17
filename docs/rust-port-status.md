@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R920 Slice dense startup street searches across cold polls (17 Dec 2026)
+
+Native startup pays for a deduplicated cohort of live road edges within actual graph limits. It advances 16,384 three-metre samples per poll and discards stale topology before any constructor runs. Shared scoring retains serial tie order, named street preference and the precise sample station. The synchronous browser caller keeps its original limits. Strict native and wasm passed, native and app tests typechecked. A focused CPU test passed across multiple slices, duplicate references and a stale revision. Production startup remains unverified.
+
 ## R919 Count actual vehicle and recovery events after statistics consent (17 Dec 2026)
 
 Opted-in native sessions count the occupied chassis crossing the Source tip threshold, own-car ignition, unblamed blasts, arrests and fatal recoveries. Profile changes rebase host counters and mid-session consent excludes earlier wrecks and injuries. No simulation writes or additional random draws. Strict native passed, native test code compiled. Event sequences and hosted packets unverified.

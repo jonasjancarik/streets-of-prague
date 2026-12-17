@@ -568,7 +568,7 @@ impl Near<'_> {
     /// Validated source receipt order, retaining the actual shared edge owner.
     pub fn drive_shared(
         &self,
-    ) -> impl Iterator<Item = &std::sync::Arc<sop_core::network::DriveEdge>> {
+    ) -> impl Iterator<Item = &std::sync::Arc<sop_core::network::DriveEdge>> + Clone {
         self.tiles.entries().iter().flat_map(|(_, tile)| {
             self.navigation
                 .receipt(*tile)

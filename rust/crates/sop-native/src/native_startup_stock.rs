@@ -3,7 +3,7 @@ use crate::{native_player_vehicle::NativePlayerVehicle, navigation::Navigation};
 use anyhow::{Context, Result, ensure};
 use sop_core::{
     driving::Car,
-    network::{DriveEdge, DriveGraphIdentity, GraphMemory},
+    network::{DriveGraphIdentity, GraphMemory},
     play::{Game, Ground},
 };
 use sop_world::{
@@ -19,7 +19,6 @@ pub enum Kind {
     SavedFoot,
 }
 const OWNER_BYTES: usize = 16 * 1024;
-const MAX_EDGES: usize = sop_app::road_startup::MAX_EDGES;
 type Selection = sop_app::road_startup::Selection;
 pub struct State {
     kind: Kind,
@@ -43,6 +42,7 @@ pub struct State {
     nearby: NearbyTiles,
     wanted: [TileId; 128],
     len: usize,
+    search: Option<sop_app::road_startup::StreetSearch>,
     selected: Option<Selection>,
     hold: Option<&'static str>,
     omitted: Option<&'static str>,
@@ -107,6 +107,7 @@ impl State {
             nearby,
             wanted,
             len,
+            search: None,
             selected: None,
             hold: Some("metadata"),
             omitted: None,
@@ -187,27 +188,26 @@ impl State {
             .as_ref()
             .is_none_or(|s| s.revision != nav.revision())
         {
-            let near = nav
-                .near(&self.nearby)
-                .map_err(|t| anyhow::anyhow!("startup metadata missing {t:?}"))?;
-            let count = near.drive_shared().count();
-            ensure!(count <= MAX_EDGES, "startup edge bound");
-            // Scratch is borrowed edge references, not a second graph or source-map pin.
-            let bytes = count
-                .checked_mul(size_of::<&Arc<DriveEdge>>())
-                .context("startup scratch overflow")?;
-            let _scratch = nav.drive.budget().reserve_memory(bytes)?;
-            let mut edges = Vec::new();
-            edges.try_reserve_exact(count)?;
-            edges.extend(near.drive_shared());
-            ensure!(
-                edges.capacity() * size_of::<&Arc<DriveEdge>>() <= bytes,
-                "startup scratch allocation"
-            );
-            edges.sort_unstable_by_key(|e| e.serial().0);
-            edges.dedup_by(|a, b| Arc::ptr_eq(a, b));
-            if let Some((_,search))=&mut self.spot{*search=sop_world::placement::ArrivalSearch::new(target);}
-            self.selected=Some(sop_app::road_startup::select(&nav.drive,&edges,nav.revision(),target)?);
+            self.selected = None;
+            let revision = nav.revision();
+            if self.search.as_ref().is_none_or(|s| s.revision() != revision) {
+                self.search = None;
+                self.needed = None;
+                let near = nav.near(&self.nearby)
+                    .map_err(|t| anyhow::anyhow!("startup metadata missing {t:?}"))?;
+                self.search = Some(sop_app::road_startup::StreetSearch::new(
+                    &nav.drive, near.drive_shared(), revision, target,
+                )?);
+                if let Some((_, search)) = &mut self.spot {
+                    *search = sop_world::placement::ArrivalSearch::new(target);
+                }
+            }
+            self.selected = self.search.as_mut().unwrap().advance(&nav.drive, revision)?;
+            if self.selected.is_none() {
+                self.hold = Some("street_search");
+                return Ok(false);
+            }
+            self.search = None;
         }
         let selection = self.selected.as_ref().unwrap();
         let p = match self.kind {

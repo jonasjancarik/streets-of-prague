@@ -95,3 +95,26 @@ fn actual_legii_bridge_start_keeps_source_foot_original_and_starter_on_prepared_
  println!("actual Source bridge: selected={:?},foot={foot:?},Original level={:?}/height={:?},Bike={p:?}/level={:?},door2={q:?},worldBytes={retained},coldLoan={}",selection.pose,game.car_support.level,game.car_support.height,starter.support.level,loan.bytes());
  drop(starter);drop(player);drop(game);drop(edges);drop(selection);drop(batch);drop(graph);drop(worlds);drop(sources);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
+
+#[test]
+fn sliced_street_search_resumes_exact_samples_and_breaks_ties_by_serial() -> Result<()> {
+    let edge = |id: &str| serde_json::from_value::<sop_core::network::RawStreetEdge>(
+        serde_json::json!({"id":id,"u":"a","v":"b","hw":"primary","width":6.,
+            "name":"Test","pts":[[0.,0.],[60000.,0.]]})
+    );
+    let mut graph = DriveGraph::default();
+    let batch = graph.add_batch(vec![edge("first")?, edge("second")?])?;
+    let edges = batch.edges();
+    let target = [59100., 0.];
+    let expected = select(&graph, &[&edges[0], &edges[1]], 3, target)?;
+    let mut scan = StreetSearch::new(&graph, [&edges[1], &edges[0], &edges[1]].into_iter(), 3, target)?;
+    assert!(scan.advance(&graph, 3)?.is_none());
+    assert!(scan.advance(&graph, 4).is_err());
+    assert!(scan.advance(&graph, 3)?.is_none());
+    let actual = scan.advance(&graph, 3)?.unwrap();
+    assert!(Arc::ptr_eq(&actual.edge, &edges[0]));
+    assert_eq!(actual.samples, expected.samples);
+    assert_eq!(actual.station, 59100.);
+    assert_eq!(actual.pose, expected.pose);
+    Ok(())
+}

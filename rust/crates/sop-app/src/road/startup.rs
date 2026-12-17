@@ -45,13 +45,30 @@ pub fn select(
         edges.iter().all(|e| graph.owns_edge(e) && e.refs() > 0),
         "Source startup actual graph cohort"
     );
-    let mut best: Option<Selection> = None;
-    let mut samples = 0;
-    for edge in edges {
-        let mut d = 0.;
-        while d <= edge.path().length() {
-            samples += 1;
-            ensure!(samples <= MAX_SAMPLES, "startup street sample bound");
+    Cursor::default().advance(graph, edges, revision, target, MAX_SAMPLES)?
+        .context("startup street sample bound")
+}
+
+#[derive(Default)]
+struct Cursor {
+    edge: usize,
+    station: f64,
+    samples: usize,
+    best: Option<Selection>,
+}
+impl Cursor {
+    fn advance<E: std::borrow::Borrow<Arc<DriveEdge>>>(
+        &mut self, graph: &DriveGraph, edges: &[E], revision: u64,
+        target: [f64; 2], quota: usize,
+    ) -> Result<Option<Selection>> {
+        let until = self.samples.saturating_add(quota);
+        while self.edge < edges.len() && self.samples < until {
+            let edge = edges[self.edge].borrow();
+            if self.station == 0. {
+                ensure!(graph.owns_edge(edge) && edge.refs() > 0, "inactive startup edge");
+            }
+            let d = self.station;
+            self.samples += 1;
             let q = edge.path().at(d);
             let raw = edge.raw();
             let score = (q.x - target[0]).hypot(q.y - target[1])
@@ -61,7 +78,7 @@ pub fn select(
                     60.
                 };
             ensure!(score.is_finite(), "invalid startup street score");
-            if best.as_ref().is_none_or(|b| score < b.score) {
+            if self.best.as_ref().is_none_or(|b| score < b.score) {
                 let side = raw.kerb.and_then(|k| k[0]).unwrap_or(raw.width / 2.) + 1.2;
                 let pose = [
                     q.x + q.ang.sin() * (side - 2.3),
@@ -72,7 +89,7 @@ pub fn select(
                     pose.into_iter().all(f64::is_finite),
                     "invalid startup stock pose"
                 );
-                best = Some(Selection {
+                self.best = Some(Selection {
                     edge: Arc::clone(edge),
                     revision,
                     station: d,
@@ -82,13 +99,63 @@ pub fn select(
                     samples: 0,
                 });
             }
-            d += 3.;
+            self.station += 3.;
+            if self.station > edge.path().length() {
+                self.edge += 1;
+                self.station = 0.;
+            }
         }
+        if self.edge < edges.len() {
+            return Ok(None);
+        }
+        let mut best = self.best.take().context("startup has no genuine street")?;
+        best.samples = self.samples;
+        Ok(Some(best))
     }
-    let mut best = best.context("startup has no genuine street")?;
-    best.samples = samples;
+}
 
-    Ok(best)
+/// A cold host polls this search while the startup cohort is retained.
+/// Shared tile seams are visited once. Serial order breaks exact score ties.
+/// No graph mutation or constructor draws occur during a partial scan.
+pub struct StreetSearch {
+    edges: Vec<Arc<DriveEdge>>,
+    cursor: Cursor,
+    revision: u64,
+    target: [f64; 2],
+    _memory: sop_core::network::GraphMemory,
+}
+impl StreetSearch {
+    pub fn new<'a>(
+        graph: &DriveGraph,
+        cohort: impl Iterator<Item = &'a Arc<DriveEdge>> + Clone,
+        revision: u64,
+        target: [f64; 2],
+    ) -> Result<Self> {
+        let count = cohort.clone().count();
+        ensure!(count > 0 && count <= graph.budget().limits().references
+            && target.into_iter().all(f64::is_finite), "startup cohort bounds");
+        let bytes = count.checked_mul(size_of::<Arc<DriveEdge>>()).context("startup edge bytes")?;
+        let memory = graph.budget().reserve_memory(bytes)?;
+        let mut edges = Vec::new();
+        edges.try_reserve_exact(count)?;
+        ensure!(edges.capacity() == count, "startup edge allocation");
+        for edge in cohort {
+            ensure!(edges.len() < count, "startup cohort grew");
+            edges.push(edge.clone());
+        }
+        ensure!(edges.len() == count, "startup cohort shrank");
+        edges.sort_unstable_by_key(|e| e.serial().0);
+        edges.dedup_by(|a,b| Arc::ptr_eq(a,b));
+        ensure!(edges.len() <= graph.budget().limits().edges, "startup graph edge bound");
+        Ok(Self { edges, cursor: Cursor::default(), revision, target, _memory: memory })
+    }
+    pub fn revision(&self) -> u64 { self.revision }
+    pub fn advance(&mut self, graph: &DriveGraph, revision: u64) -> Result<Option<Selection>> {
+        const MAX_TOTAL: usize = 64 * 1024 * 1024;
+        ensure!(revision == self.revision && graph.owns_edge(&self.edges[0]), "stale startup graph");
+        ensure!(self.cursor.samples < MAX_TOTAL, "pathological startup street length");
+        self.cursor.advance(graph, &self.edges, revision, self.target, 16 * 1024)
+    }
 }
 /// A missing query retains this SAME selection. All Ground reads and the
 /// Source five-metre owned cleanup precede any constructor/RNG publication.
