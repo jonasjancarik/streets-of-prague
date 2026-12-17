@@ -1,6 +1,6 @@
 //! Bounded Source station-placement queries over the ACTUAL current native
-//! collision/road fields and receipt-owned walkNear metadata. NativeKnown is not
-//! full Source grid/fence parity. Unknown support/road/metadata is never empty.
+//! placement/road fields and receipt-owned walkNear metadata. Only permanent
+//! holes have a known blocked grid cell and no road. Cold data must wait.
 use crate::navigation::Navigation;
 use sop_core::{
     bike_share::{Error, StockWorld},
@@ -27,10 +27,7 @@ impl<G: Ground, F: FnMut(f64, f64) -> Result<bool, Error>> Environment<'_, G, F>
     }
     fn cell(&mut self, x: f64, y: f64) -> Result<u8, Error> {
         self.charge()?;
-        if !self.ground.ready(x, y) {
-            return Err(Error::Unready);
-        }
-        Ok(self.ground.grid_at(x, y))
+        self.ground.placement_cell(x, y).ok_or(Error::Unready)
     }
 }
 impl<G: Ground, F: FnMut(f64, f64) -> Result<bool, Error>> StockWorld for Environment<'_, G, F> {
@@ -39,6 +36,9 @@ impl<G: Ground, F: FnMut(f64, f64) -> Result<bool, Error>> StockWorld for Enviro
     }
     fn on_road(&mut self, x: f64, y: f64) -> Result<bool, Error> {
         self.charge()?;
+        if self.ground.outside_coverage(x, y) {
+            return Ok(false);
+        }
         if !self.ground.ready(x, y) {
             return Err(Error::Unready);
         }

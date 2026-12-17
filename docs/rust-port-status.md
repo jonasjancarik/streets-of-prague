@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R978 Keep shared bike station placement live at cold and trimmed map boundaries (17 Dec 2026)
+
+Source bikeshare grid and road samples now use placement cells and distinguish a permanent hole from a cold tile. Station preparation requests the standAt and walkNear footprint on missing data. Retained sampled bikes continue requesting their own chassis envelope through travel. A new candidate that can never obtain physical support is rejected before identity allocation after its real constructor draws. Existing stock and rentals stay owned. Strict native checks and native test compilation passed. Verify cut-edge stations, Metro relocation, billing and stock order.
+
 ## R977 Bind manual load and delete confirmation to listed save contents (17 Dec 2026)
 
 Each manual slot carries an in-memory SHA-256 revision excluded from serialized catalog output. A changed revision resets panel confirmation. Load compares the same buffer used for decoding and Delete rechecks even malformed bytes before removal. Host serialization protects in-game operations. External writers can still race the final unlink. Regression cases cover unchanged display fields and damaged replacements. Strict native and test compilation passed. External replacement and refresh remain unverified in play.

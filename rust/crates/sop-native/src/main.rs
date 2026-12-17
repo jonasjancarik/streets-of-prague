@@ -13613,7 +13613,8 @@ impl ApplicationHandler<Event> for App {
                     // A car search extends 52m on each side. The ordinary
                     // passenger target only requests 24m and is speculative.
                     let consumer_regions=consumer_regions.into_iter().chain(self.missions.iter()
-                        .map(|m|m.car_placement_bounds().map_err(anyhow::Error::from)));
+                        .map(|m|m.car_placement_bounds().map_err(anyhow::Error::from)))
+                        .chain(self.shared_bikes.iter().map(|book| Ok(book.stock_support())));
                     if let Some(point)=self.car_areas.take_place_query() {
                         stream.request_country_place(u64::from(self.scene_epoch),point);
                     }

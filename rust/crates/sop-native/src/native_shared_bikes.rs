@@ -182,6 +182,7 @@ pub struct NativeSharedBikes {
     nearby: NearbyTiles,
     book: Rentals<CityActorId>,
     pending: Option<Pending>,
+    station_query: Option<[f64; 2]>,
     events: Vec<Event>,
     last_life: Option<u64>,
     loose_prelude: Option<u64>,
@@ -294,6 +295,7 @@ impl NativeSharedBikes {
             nearby: NearbyTiles::new(64).map_err(|_| Error::Limit)?,
             book: Rentals::new(MAX_BODIES)?,
             pending: None,
+            station_query: None,
             events: reserve(MAX_EVENTS)?,
             last_life: None,
             loose_prelude: None,
@@ -346,6 +348,23 @@ impl NativeSharedBikes {
     }
     pub fn fault(&self) -> Option<Error> {
         self.fault
+    }
+    /// Retain the actual sampled bike even when the player leaves its
+    /// district. Before a draw, station preparation may need standAt(20)
+    /// followed by walkNear(40). Only a failed query requests that area.
+    pub fn stock_support(&self) -> Option<[[f64; 2]; 2]> {
+        let ([x, y], radius) = if let Some(p) = &self.pending {
+            let car = p.body.as_ref().map(|b| &b.car)
+                .or_else(|| p.constructed.as_ref().map(|b| b.car()))
+                .or_else(|| p.stock.pending());
+            // Capacity or model waits between candidates have no sampled
+            // constructor requiring world support.
+            let car = car?;
+            ([car.x, car.y], 8.)
+        } else {
+            (self.station_query?, 60.)
+        };
+        Some([[x - radius, y - radius], [x + radius, y + radius]])
     }
     pub fn pending(&self) -> bool {
         self.pending.is_some()
@@ -779,6 +798,7 @@ impl NativeSharedBikes {
         if protected > self.ids.capacity() {
             return Err(Error::Invalid);
         }
+        self.station_query = None;
         self.near.clear();
         self.catalogue
             .near(me[0], me[1], 300., |row, _| self.near.push(row))
@@ -799,7 +819,7 @@ impl NativeSharedBikes {
                 }
                 let st = &catalogue.stations()[row];
                 // Exact Source loaded contract: unavailable/255 anchor skips it.
-                if !ground.ready(st.x, st.y) || ground.grid_at(st.x, st.y) == 255 {
+                if matches!(ground.placement_cell(st.x, st.y), None | Some(255)) {
                     continue;
                 }
                 ready.bike(&catalogue.systems()[st.system].colour)?;
@@ -820,7 +840,11 @@ impl NativeSharedBikes {
                         left: self.stations[row].left,
                     },
                     &mut env,
-                )?;
+                ).inspect_err(|e| {
+                    if matches!(e, bike_share::Error::Unready) {
+                        self.station_query = Some([st.x, st.y]);
+                    }
+                })?;
                 self.stations[row].stocked = true;
                 self.pending = Some(Pending {
                     row,
@@ -868,6 +892,14 @@ impl NativeSharedBikes {
                     if self.ids.available() <= protected {
                         pending.constructed = Some(stocked);
                         return Err(Error::Limit);
+                    }
+                    // Source has already consumed heading and paint. A
+                    // permanent cut in the chassis envelope cannot be fixed
+                    // by streaming. Reject only this unpublished proposal,
+                    // before allocating an actor identity or physics lease.
+                    if crate::native_traffic::birth_outside_map(ground, stocked.car())
+                        .map_err(Error::Graph)? {
+                        continue;
                     }
                     let mut support = Support::default();
                     if !ground.ready(stocked.car().x, stocked.car().y) {
