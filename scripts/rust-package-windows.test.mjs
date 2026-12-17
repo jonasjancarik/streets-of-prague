@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
   sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity, boatServiceIdentity, busServiceIdentity,
-  fileIdentity, elevationIdentity, stopBankIdentity,
+  fileIdentity, elevationIdentity, stopBankIdentity, requireFullStopMetadata,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -124,6 +124,29 @@ test('Native build identity authenticates one bounded canonical record without e
   assert.throws(()=>nativeBuildRecord({...stamp,private_path:'C:/private'}),/schema/);
   const unknown={...stamp,game:null,commit:null,dirty:null};assert.deepEqual(nativeBuildIdentity(nativeBuildRecord(unknown)),unknown);
 });
+test('full Praha checks the combined stop identity independently of file names', () => {
+  assert.throws(() => requireFullStopMetadata('7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf'), /combined bus and tram/);
+  requireFullStopMetadata('951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888');
+});
+
+test('full play cannot silently shed a family, bank or presentation group', () => {
+  const load = () => JSON.parse(readFileSync(join(repo,'scripts/rust-windows-full-runtime-assets.json')));
+  const withoutWaiting = load();
+  const play = withoutWaiting.launchers[0];
+  play.args = play.args.filter(a => a !== '--stop-waiting');
+  assert.throws(() => validateSpec(withoutWaiting), /missing --stop-waiting/);
+  const unused = load();
+  const launcher = unused.launchers[0];
+  launcher.prepared = launcher.prepared.filter(n => n !== 'formedCoupe');
+  assert.throws(() => validateSpec(unused), /missing preparation formedCoupe/);
+  const partial = load();
+  const extra = structuredClone(partial.launchers[0]);
+  extra.file = 'extra.cmd';
+  partial.launchers.push(extra);
+  partial.launchers[0].groups = extra.groups.filter(g => g !== 'missionDialog');
+  assert.throws(() => validateSpec(partial), /full play launcher missing public/);
+});
+
 test('full Native catalogue includes all admitted body portraits, roles and installed presentation inputs',()=>{
   const full=validateSpec(JSON.parse(readFileSync(join(repo,'scripts/rust-windows-full-runtime-assets.json'))));
   assert.equal(full.profile,'full-city');

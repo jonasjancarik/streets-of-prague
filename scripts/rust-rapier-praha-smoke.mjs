@@ -25,7 +25,7 @@ import {sourceGpuProfile,acceptedRenderSamples,checkGroundSpacing,checkGlobalLoo
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 import {checkStartScreen,selfTestStartPlaces} from './rust-start-screen-check.mjs';
 import {padStepper} from './rust-gamepad-check.mjs';
-import {validateSpec,launcherPrepared,launcherArguments,launchStart,fileIdentity} from './rust-package-windows.mjs';
+import {requireFullStopMetadata,validateSpec,launcherPrepared,launcherArguments,launchStart,fileIdentity} from './rust-package-windows.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {sceneBudget} from './rust-physics-scene-budget.mjs';
 import {linkedNewStart,linkedStartArguments,startupStockPlan,checkStartupInputs,validateNewFoot} from './rust-startup-stock-check.mjs';
@@ -346,7 +346,10 @@ export function fullProductLaunch({project,index,point,profile,option,data=join(
   const near=paths.get(spec.preparations.nearTraffic.target);assert(near);
   for(const name of ['formedSedan','formedCoupe']){const p=spec.preparations[name],file=p.target.split('/').at(-1);paths.set(p.target,note(join(near,'..',file)));}
   for(const [rel,identity]of Object.entries(spec.assetIdentity))note(join(project,'public',rel),identity);
-  const stopPath=resolve(project,stop);for(const file of ['stop-bank-v2.json','stop-images-v2.bin'])note(join(stopPath,file));
+  const stopPath=resolve(project,stop);
+  note(join(stopPath,'stop-bank-v2.json'));
+  requireFullStopMetadata(inputs.at(-1).sha256);
+  note(join(stopPath,'stop-images-v2.bin'));
   for(const file of spec.dataRequired.files)note(join(data,file));
   paths.set('assets/native/stop-bank-v2',stopPath);paths.set('public',join(project,'public'));paths.set('public/data/'+index.area,data);paths.set('profile',profile);
   const start=launchStart(index,point),canonical=launcherArguments(launcher,index.area,prepared,start.at,{departures:'public/data/'+index.area,stopBank:'assets/native/stop-bank-v2'});

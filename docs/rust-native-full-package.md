@@ -6,9 +6,10 @@ the finite current Native catalogue and admitted service launch flags, rather
 than the retired Stage 2 two-model copier. `scripts/rust-package.mjs` delegates
 to the same canonical Windows implementation.
 
-The full catalogue has 133 public files (57,536,519 bytes): all 14 selectable
+The full catalogue has 165 public files (64,976,750 bytes): all 14 selectable
 Rocketbox bodies and 28 portraits, real role uniforms/clips/actions, installed
-world/facade/vegetation/Charles/ironwork/CastleHorizon inputs, and all external
+world/facade/vegetation/Charles/ironwork/CastleHorizon inputs, the crowd atlas
+and animation data, poster images, the street pigeon and all external
 recorded audio. Each file has an exact byte/hash identity. Embedded prepared
 models, material banks, the grade/noise tables and generated DSP stay in the
 supplied executable; the packager does not substitute public provenance files
@@ -49,8 +50,9 @@ authorized real assembly; `verify <folder>` and `archive <folder>` use the same
 existing manifest/identity flow. Real assembly/archive/clean-machine launch
 remain separate qualification steps, not results of this source-only change.
 
-The default preview launchers remain available. Full-city requires all eight
-complete near/formed/transit banks, the complete v2 tram route bank, an embedded
+The default preview launchers remain available. The full play launcher must
+select all 18 production flags, cover the whole public catalogue and use all eight
+required near/formed/transit banks. Full-city also requires the complete v2 tram route bank, an embedded
 Source build identity and a dependency-notice inventory with no missing texts.
 Optional source-facade preparations are checked against the exact copied map;
 the actual current Native World builder remains responsible for other pages.
@@ -62,7 +64,8 @@ timetable shard. The package does not invent a timetable, relabel Praha as
 Újezd, or change Source fallback semantics. Other prepared banks retain their
 own original map/river/model checks; incompatible combinations refuse.
 
-The complete 3,102-stop v2 bank uses `--stop-bank-cache <existing directory>`.
+The combined v2 bank has 3,102 bus and 620 tram signs. The bus-only bank
+remains valid for previews. Full Praha uses `--stop-bank-cache <existing directory>`.
 Only its two named metadata/range files are read, never the producer's Chrome
 profile or receipts. Packaging checks actual Source provenance, ordered complete
 records and every compressed image range; Native rederives descriptors from its

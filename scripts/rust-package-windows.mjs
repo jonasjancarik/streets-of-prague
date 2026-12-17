@@ -156,9 +156,16 @@ function countryInputs(opts, repo, out, selectedProfile) {
 
 /** Complete v2 stop range provenance/association and compressed-image integrity.
  * Native additionally rederives each descriptor from Routes and decodes RGBA. */
+const COMBINED_STOP_METADATA = '951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888';
+// The older, bus-only bank remains readable for previews. A full Praha
+// launch needs the tram descriptor tail too, even with no visible stops.
+export function requireFullStopMetadata(digest) {
+  if (digest !== COMBINED_STOP_METADATA) fail('full Praha requires the combined bus and tram stop bank');
+}
+
 export function stopBankIdentity(raw, readRange, catalog, index) {
   if(raw.length>8<<20)fail('stop bank metadata byte limit');
-  const identity=sha256(raw), combined=identity==='951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888';
+  const identity=sha256(raw), combined=identity===COMBINED_STOP_METADATA;
   if(!combined&&identity!=='7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf')fail('stop bank canonical complete Source metadata identity');
   const m=JSON.parse(raw);
   const geometry='11f8ce1735645d99313f35874e02e614b1c9ec514b2607bb0f0ac72973c06c82';
@@ -400,6 +407,31 @@ const PREPARATION_KINDS = {
   'formed-sedan': { flag: null, needs: ['--traffic'] },
   'formed-coupe': { flag: null, needs: ['--traffic'] },
 };
+// Full-city and country share one product entry point across Windows and
+// the two Unix hosts. Preview dependencies alone cannot tell whether a
+// feature was silently omitted, or a supplied bank is unused by play.
+const FULL_PLAY_FLAGS = [
+  '--stream', '--source-atmosphere', '--traffic', '--crowd', '--cycles',
+  '--police', '--rapier-r1', '--rapier-r2', '--trams', '--buses',
+  '--funiculars', '--ferries', '--boats', '--ambulances', '--fire-brigade',
+  '--refuse', '--player-helicopters', '--stop-waiting',
+];
+function requireFullPlayer(spec) {
+  const play = spec.launchers.find(l => l.file === 'play.cmd');
+  if (!play) fail('full profile lacks the play launcher');
+  for (const flag of FULL_PLAY_FLAGS) {
+    if (!play.args.includes(flag)) fail('full play launcher missing ' + flag);
+  }
+  if (play.args.includes('--mute')) fail('full play launcher must enable audio');
+  for (const name of spec.requiredPreparations) {
+    if (!play.prepared?.includes(name)) fail('full play launcher missing preparation ' + name);
+  }
+  const available = new Set([...spec.publicLicenceFiles, ...play.groups.flatMap(g => spec.groups[g].files)]);
+  for (const path of Object.keys(spec.assetIdentity)) {
+    if (!available.has(path)) fail('full play launcher missing public/' + path);
+  }
+}
+
 export function validateSpec(spec) {
   if (spec?.schema !== 'sop-native-runtime-assets/1') fail('unknown runtime asset manifest schema');
   const paths=(values) => {
@@ -483,6 +515,7 @@ export function validateSpec(spec) {
       safeRelative(rel);
       if(!Number.isSafeInteger(identity.bytes)||identity.bytes<1||identity.bytes>LIMITS.fileBytes||!hex64(identity.sha256))fail(`invalid full public identity ${rel}`);
     }
+    requireFullPlayer(spec);
     const files=new Set([...spec.publicLicenceFiles,...spec.launchers.flatMap(l=>l.groups.flatMap(g=>spec.groups[g].files))]);
     if(files.size!==Object.keys(spec.assetIdentity).length||[...files].some(f=>!Object.hasOwn(spec.assetIdentity,f)))fail('full profile exact public identity closure');
   }
@@ -1248,6 +1281,7 @@ export function build(opts) {
   const readData = (rel) => (dataPaths.has(rel) ? readRegular(dataPaths.get(rel), 64 << 20) : null);
   const stop=stopInput(opts.stopBankCache,index,readData('buses.json'),out);
   if(selectedProfile!=='preview'&&index.area==='praha'&&!stop)fail('full Praha profile requires --stop-bank-cache for the complete actual stop catalogue');
+  if(selectedProfile!=='preview'&&index.area==='praha')requireFullStopMetadata(stop.identity.metadata.sha256);
   if(stop&&spec.launchers.some(l=>!l.args.includes('--source-atmosphere')))fail('stop bank launcher requires Source atmosphere');
   if(stop)launcherInputs.stopBank=stop.identity.directory;
   const preparedFiles = [], preparations = [];
@@ -1556,6 +1590,7 @@ export function verify(dir) {
     if(!/^public\/data\/[a-z0-9_-]+$/.test(dataDir))fail('stop bank map path');
     const currentIndex=JSON.parse(read(`${dataDir}/index.json`));
     const actual=stopInput(join(root,inputs.stopBank),currentIndex,read(`${dataDir}/buses.json`),join(root,'not-an-output'));
+    if(packageProfile!=='preview'&&currentIndex.area==='praha')requireFullStopMetadata(actual.identity.metadata.sha256);
     if(!sameJson(actual.identity,manifest.stopBank))fail('stop bank packaged identity differs');
   }else if(manifest.stopBank)fail('stop bank identity lacks launcher input');
   if(packageProfile!=='preview'&&manifest.data?.area==='praha'&&!inputs.stopBank)fail('full Praha profile lacks complete stop bank');

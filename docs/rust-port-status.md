@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R962 Require all production inputs on the full play launcher (17 Dec 2026)
+
+The full-city and country catalogue validator now checks that play itself selects all 18 flags, all eight required preparations and every catalogue entry. Full Praha assembly, verification and candidate input selection require the authenticated combined metadata for 3,102 bus and 620 tram signs. The bus-only reader remains available in previews. Updated input documentation to 165 files and 64,976,750 bytes. Existing launchers, packages and players are untouched. Node syntax checks, current in-memory catalogue validation and four rejection invariants passed. Older bus-only Praha receipts cannot establish combined coverage. Assembly, archive checks, clean-host launches and platform qualification remain deferred.
+
 ## R961 Retain passenger exits across cold landing support (17 Dec 2026)
 
 Ferry and funicular exits retain one request for the current seat and stop. A held scaled frame finishes with its original rider. Before the next frame, look up the first unknown walking sample again, retaining both doors in order, and transfer PID and inspector state only on departure. The shared Metro and shore grid search includes the last one-metre footprint in streaming bounds. The ferry still prefetches shore data, with mandatory deck admission independent of speculative shore samples. Strict native and Wasm checks and native/world test compilation passed. Recheck cold landing, scaled departure, scene reset, fare evasion and previously accepted ferry and funicular paths.
