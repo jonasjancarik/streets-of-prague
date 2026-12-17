@@ -25,6 +25,20 @@ impl PassengerHud {
         if self.pad { "X" } else { "E" }
     }
 
+    pub fn machine(self,rows:&mut [String;2]) {
+        for row in rows.iter_mut() {row.clear();}
+        if self.touch || self.pad {
+            let _=write!(rows[0],"{}{} ({} \u{4b}\u{10d})",if self.touch {""} else {"B "},
+                self.text("Buy a ticket","Koupit j\u{ed}zdenku"),TICKET.price);
+        } else {
+            for (i,k) in TICKETS.iter().enumerate() {
+                let row=&mut rows[i/2];
+                if i%2==1 {row.push_str("   ");}
+                let (duration,unit)=sop_app::hud::ticket_label(*k);
+                let _=write!(row,"{} {duration} {unit} {} K\u{10d}",i+1,k.price);
+            }
+        }
+    }
     // main.ts ticketHint. Exactly two existing rows, including on the bus.
     pub fn fare(self, rows: &mut [String], ride: &PidRide, required: bool) {
         let [first, second] = rows else {

@@ -184,6 +184,7 @@ pub(crate) struct State {
     dock: Option<OfferDock>,
     marks: offer::Marks,
     next_marks: offer::Marks,
+    pub(crate) fare: [String;2],
 }
 impl State {
     pub fn new() -> Self {
@@ -206,6 +207,7 @@ impl State {
             dock: None,
             marks: Default::default(),
             next_marks: Default::default(),
+            fare: Default::default(),
         }
     }
     pub fn edges(&mut self,edges:[Option<Edge>;2]){
@@ -254,6 +256,21 @@ impl State {
     pub fn update_gameplay(&mut self, heading: &str, lines: &[impl AsRef<str>], width: u32, height: u32, transit: bool) -> Result<bool, HudRejection> {
         self.start_mode(None);
         self.take_marks();
+        // Keep street and platform actions indexed from the bottom. The
+        // machine prompts precede those panels and never displace a fare.
+        let extra=usize::from(!self.fare[0].is_empty())+usize::from(!self.fare[1].is_empty());
+        if extra>0 && !heading.is_empty() && lines.len()+extra<=MAX_ROWS
+            && height>=16+20*(lines.len()+extra) as u32 {
+            let fare=std::mem::take(&mut self.fare);
+            let mut rows=["";MAX_ROWS];
+            let title=usize::from(lines.len()+extra<MAX_ROWS && height>=16+20*(lines.len()+extra+1) as u32);
+            rows[0]=heading;
+            for i in 0..extra {rows[title+i]=&fare[i];}
+            for (row,line) in rows[title+extra..].iter_mut().zip(lines) {*row=line.as_ref();}
+            let result=self.update_text(&rows[..title+extra+lines.len()],width,height,None,transit);
+            self.fare=fare;
+            if result.is_ok() {return result;}
+        }
         if heading.is_empty() || lines.len() >= MAX_ROWS
             || height < 16 + 20 * (lines.len() as u32 + 1)
         {

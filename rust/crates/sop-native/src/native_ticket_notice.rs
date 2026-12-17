@@ -169,9 +169,16 @@ impl TicketNotice {
         if !matches!(pid.state, Some(PidState::Grace | PidState::Dodging)) {
             return false;
         }
-        let price = kind.price;
-        self.show("");
         let bought=pid.buy(&mut progress.wallet, progress.clock.t, kind);
+        self.sale(progress,kind,lang,bought)
+    }
+    pub fn machine(&mut self,progress:&mut Progress,kind:TicketKind,lang:Lang)->bool {
+        let bought=progress.wallet.buy_ticket(progress.clock.t,kind);
+        self.sale(progress,kind,lang,bought)
+    }
+    fn sale(&mut self,progress:&mut Progress,kind:TicketKind,lang:Lang,bought:bool)->bool {
+        let price=kind.price;
+        self.show("");
         self.text = if bought {
             progress.ticket_capture = TicketCapture::Purchased;
             let (duration, unit) = sop_app::hud::ticket_label(kind);

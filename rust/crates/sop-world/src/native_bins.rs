@@ -264,6 +264,16 @@ pub struct MappedInstance {
     pub spot:[f64;4],
 }
 impl MappedInstance {
+    /// Tiles.atTicketMachine measures from the accepted face, in map axes.
+    pub fn ticket_controls(&self,x:f64,y:f64)->bool {
+        use furniture::Kind::{TicketMachine,TouchTicketMachine};
+        if !matches!(self.kind,TicketMachine|TouchTicketMachine) { return false; }
+        let [px,py,_,angle]=self.spot;
+        let (dx,dy)=(x-px,y-py);
+        if dx*dx+dy*dy>1.8*1.8 {return false;}
+        let (s,c)=angle.sin_cos();
+        dx*s-dy*c>0.15 && (dx*c+dy*s).abs()<1.05
+    }
     /// Source furnitureModels street bounds above the placement origin.
     /// Permanent solids use the same horizontal support as tileWorker.
     pub(crate) fn fixed_span(&self) -> Option<[f64; 2]> {
@@ -742,4 +752,19 @@ mod tests {
             r.work()
         );
     }
+}
+
+#[test]
+fn ticket_machine_reach_is_on_the_control_side() {
+    use furniture::Kind::*;
+    let mut p=MappedInstance{row:0,kind:TicketMachine,size:[1.;2],matrix:[0.;16],spot:[0.;4]};
+    assert!(p.ticket_controls(0.,-1.8));
+    assert!(!p.ticket_controls(0.,-0.15));
+    assert!(!p.ticket_controls(1.05,-1.));
+    assert!(!p.ticket_controls(0.,1.));
+    p.kind=TouchTicketMachine;
+    p.spot[3]=std::f64::consts::FRAC_PI_2;
+    assert!(p.ticket_controls(1.,0.));
+    p.kind=Bench;
+    assert!(!p.ticket_controls(1.,0.));
 }

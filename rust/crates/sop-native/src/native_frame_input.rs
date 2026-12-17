@@ -20,6 +20,7 @@ use winit::keyboard::KeyCode;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ride {
+    Machine(sop_world::streaming::Ticket,u32),
     Bus(CityActorId),
     Tram(TramId),
     Ferry(usize),
@@ -70,6 +71,7 @@ impl Pending {
 impl App {
     fn ride_for_input(&self, seat: Seat) -> Option<Ride> {
         match seat {
+            Seat::Street=>self.street_machine().map(|(owner,row)|Ride::Machine(owner,row)),
             Seat::Tram if !self.tram_service.driving() => self
                 .tram_service
                 .owner

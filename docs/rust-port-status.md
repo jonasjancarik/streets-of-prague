@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1066 Sell PID tickets at street machines (17 Dec 2026)
+
+Connected both accepted machine kinds, including adjacent tiles and exact arm reach and face checks, to street input, retained frame presses keyed by placement generation, all four fares, default B and touch, pointer, spoken HUD, purchase statistics, funds, notices and save capture. Existing aboard and fine handlers remain authoritative. Geometry regression code compiled. Original Prague sidecar lacks these machines. Fresh survey integration follows separately. Recheck mixed platform and job panels, eligibility and restored tickets.
+
 ## R1065 Place lamps on surveyed banks and bridge spans (17 Dec 2026)
 
 Ported e0af0444 span selection, edge setback and post height, carriageway exclusion, bank mounting and soffit scale. Connected resident road ownership to post and light placement, pole matrices, banners, glows, pools and light effects. Knocked pole dimensions keep Source nominal height. Recheck placement and pole contacts across reloads. New bank mounts require regenerated terrain data. Lantern finishes remain separate.

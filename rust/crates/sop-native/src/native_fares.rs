@@ -48,6 +48,25 @@ fn action(key: KeyCode, deciding: bool) -> Option<Action> {
 }
 
 impl App {
+    pub(super) fn street_machine(&self)->Option<(sop_world::streaming::Ticket,u32)> {
+        let g=&self.game;
+        let w=&g.walker;
+        if !self.platform_eligible() || self.metro_trip.active() || g.paused
+            || g.walker_support.level.unwrap_or(0)!=0 || w.down>0. || w.z+w.perch>=1.
+            || self.deciding_fine() || self.police.active() || self.recovery.state.wasted_t>0.
+            || self.progress.health.dead() || self.recovery.pending.is_some()
+            || self.missions.as_ref().is_some_and(|m|m.dialog_active())
+            || self.cycle_take.active() || self.traffic_take.active() || self.police.pending_take.is_some()
+            || self.progress.wallet.clone().has_ticket(self.progress.clock.t) {return None;}
+        self.streaming.as_ref()?.cache.residents().find_map(|resident|{
+            let tile=resident.payload.as_ref()?;
+            let [a,b,c,d]=tile.world.tiles.first()?.metadata.r#box;
+            if w.x<a-1.8 || w.x>c+1.8 || w.y<b-1.8 || w.y>d+1.8 {return None;}
+            let receipt=tile.bins.as_ref().ok()?.as_ref()?;
+            receipt.mapped().iter().find(|p|p.ticket_controls(w.x,w.y)).map(|p|(resident.ticket,p.row))
+        })
+    }
+
     fn deciding_fine(&self) -> bool {
         self.police
             .inspector
@@ -78,7 +97,14 @@ impl App {
             Seat::Bus => &mut self.bus_service.pid,
             Seat::Ferry => &mut self.ferries.pid,
             Seat::Funicular => &mut self.funicular.pid,
-            Seat::Street => return Ok(false),
+            Seat::Street => {
+                if self.street_machine().is_none() {return Ok(false);}
+                if retained {return self.retain_ticket(seat,key);}
+                if self.ticket_notice.machine(&mut self.progress,ticket,self.pause_menu.status().language) {
+                    self.statistics.ticket();
+                }
+                return Ok(true);
+            }
         };
         // Preserve native camera shortcuts outside each existing fare context.
         if !pid.on() && seat != Seat::Bus && !(seat == Seat::Tram && key == KeyCode::KeyB) {
@@ -106,8 +132,8 @@ impl App {
         }
         let state = match seat {
             Seat::Street => {
-                return fine
-                    && self
+                if !fine {return self.street_machine().is_some();}
+                return self
                         .police
                         .inspector
                         .as_ref()
@@ -139,6 +165,13 @@ pub(super) struct Card {
 }
 
 impl Card {
+    pub(super) fn machine(renderer:&sop_render::Renderer,rows:&[String;2])->Option<Self>{
+        let shown=renderer.hud_lines()?;
+        let n=if rows[1].is_empty(){1}else{2};
+        let first=shown.windows(n).take(2).position(|w|w==&rows[..n])?;
+        Some(Self {revision:renderer.hud_layout()?.revision,seat:Seat::Street,fine:false,first})
+    }
+
     pub fn published(
         renderer: &sop_render::Renderer,
         rows: &[String],
@@ -173,6 +206,10 @@ impl Card {
 
     pub(super) fn spoken(self,visible:&[String])->Option<[&str;3]>{
         let first=visible.get(self.first)?.as_str();
+        if self.seat==Seat::Street && !self.fine {
+            let other=if first.starts_with("1 ") {visible.get(self.first+1)?.as_str()} else {""};
+            return Some(["",first,other]);
+        }
         let second=visible.get(self.first+1)?.as_str();
         let title=if self.seat==Seat::Street {visible.get(self.first.checked_sub(1)?)?.as_str()} else {""};
         // Only the final field is a countdown. A controller ticket prompt
@@ -191,6 +228,10 @@ impl Card {
             let end = label.chars().count();
             return (matches!(action, "get off and run" | "vystoupit a utéct")
                 && column < end && end <= visible).then_some(KeyCode::KeyE);
+        }
+        if self.seat==Seat::Street && !self.fine && index==0 && !line.starts_with("1 ") {
+            let end=line.chars().count();
+            return (column<end && end<=visible).then_some(KeyCode::KeyB);
         }
         if self.fine || line.starts_with("B ") {
             let label = if self.fine && self.seat != Seat::Street {

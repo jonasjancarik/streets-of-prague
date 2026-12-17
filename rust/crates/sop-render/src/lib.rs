@@ -1153,6 +1153,14 @@ impl Renderer {
             hud.state.stage_job(tone, rows, compact, trailing);
         }
     }
+    pub fn stage_machine_fares(&mut self,rows:Option<&[String;2]>) {
+        if let Some(hud)=&mut self.hud {
+            for (i,line) in hud.state.fare.iter_mut().enumerate() {
+                line.clear();
+                if let Some(rows)=rows {line.push_str(&rows[i]);}
+            }
+        }
+    }
     pub fn stage_departures(&mut self, badges: DepartureBadges, rows:usize) {
         if let Some(hud) = &mut self.hud { hud.state.stage_departures(badges.for_rows(rows)); }
     }

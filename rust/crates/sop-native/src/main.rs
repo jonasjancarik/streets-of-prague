@@ -1212,6 +1212,7 @@ struct App {
     weather:std::cell::RefCell<native_weather::State>,
     live_weather:native_live_weather::State,
     game_hud: native_game_hud::State,
+    machine_fares:[String;2],
     hud_heading: native_game_hud::Heading,
     ticket_notice: native_ticket_notice::TicketNotice,
     saved_games: native_saved_games::Panel,
@@ -9212,6 +9213,13 @@ impl App {
             // R3 opens vehicle doors only in a cab. At a platform it can
             // cycle calls without taking the D-pad away from walking.
             if from_pad && key==KeyCode::KeyX && self.page_board(native_departures::Page::Cycle){return;}
+            if matches!(key,KeyCode::KeyB|KeyCode::Digit1|KeyCode::Digit2|KeyCode::Digit3|KeyCode::Digit4)
+                && self.fare_visible(native_fares::Seat::Street,false) {
+                if let Err(error)=self.seat_fare(native_fares::Seat::Street,key) {
+                    tracing::warn!(%error,"ticket machine input unavailable");
+                }
+                return;
+            }
             match self.bus_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"bus input unavailable");return},Ok(false)=>{}}
             match self.tram_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"tram input unavailable");return},Ok(false)=>{}}
             match key {
@@ -10359,6 +10367,7 @@ impl App {
         let mut spoken_ride=None;
         let mut spoken_taxi=false;
         let radio_car=self.game.driving.then(||self.car_key());
+        let machine_sale=!modal && self.fare_visible(native_fares::Seat::Street,false);
         let touch_hints=touch_overlay.is_some() && !self.pad.using_pad();
         // Choosing a firm hides the street controls but still receives HUD taps.
         let taxi_touch=touch_hints || (self.taxi.choosing_firm() && self.street_touch.enabled() && !self.pad.using_pad());
@@ -10627,6 +10636,8 @@ impl App {
                 .filter(|i| i.core.phase == sop_core::inspector::Phase::Decide)
                 .map(|i| i.core.left),
         };
+        if machine_sale {passenger_hud.machine(&mut self.machine_fares);}
+        gpu.renderer.stage_machine_fares(machine_sale.then_some(&self.machine_fares));
         // Source interact exchanges first. A platform still publishes its
         // live departures while the same nearby handoff owns the key.
         let tram_board = self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
@@ -11005,6 +11016,10 @@ impl App {
             let hints=(!self.pad.using_pad() && phase==Phase::Active && self.recovery.state.frozen<=0.)
                 .then(||self.audio_preferences.help_folded());
             street=native_pointer::Street::published(&gpu.renderer,rows,nav,hints,buttons);
+        }
+        if machine_sale {
+            fare_card=native_fares::Card::machine(&gpu.renderer,&self.machine_fares);
+            gpu.renderer.stage_machine_fares(None);
         }
         if listening {
             if let Some(mut frame)=live {
@@ -14916,6 +14931,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         weather:std::cell::RefCell::new(native_weather::State::default()),
         live_weather:native_live_weather::State::default(),
         game_hud: Default::default(),
+        machine_fares:Default::default(),
         hud_heading: Default::default(),
         ticket_notice: Default::default(),
         saved_games: Default::default(),
