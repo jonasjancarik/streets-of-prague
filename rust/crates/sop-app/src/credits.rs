@@ -32,10 +32,11 @@ pub fn rows(lang: Lang) -> [&'static str; 15] {
         } else {
             "STREETS OF PRAGUE - CREDITS"
         },
-        "OpenStreetMap contributors - ODbL",
+        "© OpenStreetMap contributors - ODbL",
         "IPR Praha - 3D city, terrain, streets - CC BY",
         "ČÚZK / RÚIAN - districts and terrain",
-        "PID / ROPID - timetables - CC BY 4.0",
+        if cs { "PID / ROPID - jízdní řády CC BY 4.0    TSK Praha - parkování" }
+        else { "PID / ROPID - timetables CC BY 4.0    TSK Praha - parking" },
         "Microsoft Rocketbox / CodePawl - avatars - MIT",
         "Poly Haven - materials - CC0",
         "Freesound - recordings and authors linked below",
@@ -47,9 +48,9 @@ pub fn rows(lang: Lang) -> [&'static str; 15] {
             "FULL SOURCES, AUTHORS AND LICENCES IN YOUR BROWSER:"
         },
         if cs {
-            "ENTER ZDROJE A LICENCE"
+            "ENTER ZDROJE A LICENCE    D SOUKROMÍ"
         } else {
-            "ENTER OPEN FULL CREDITS AND LICENCES"
+            "ENTER OPEN FULL CREDITS AND LICENCES    D PRIVACY"
         },
         if cs {
             "S ZDROJOVÝ KÓD    A AUTOŘI ZVUKOVÝCH NAHRÁVEK"

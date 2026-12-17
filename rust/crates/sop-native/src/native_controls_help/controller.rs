@@ -22,6 +22,8 @@ impl Panel {
         Some(match (self.page, button) {
             (Page::Controls, 2) | (Page::Credits | Page::Services, 8) => KeyCode::KeyC,
             (Page::Controls, 3) | (Page::Updates, 8) => KeyCode::KeyW,
+            (Page::Credits | Page::Services, 10)
+            | (Page::CreditsPrivacy | Page::ServicesPrivacy, 8) => KeyCode::KeyD,
             (Page::Credits, 2) => KeyCode::KeyS,
             (Page::Credits, 3) => KeyCode::KeyA,
             (Page::Services, 2) => KeyCode::KeyN,
@@ -41,11 +43,15 @@ impl Panel {
         // dynamic URLs and the feedback response. Only replace control rows.
         lines[14] = t("VIEW CONTROLS    B CLOSE", "VIEW OVLÁDÁNÍ    B ZAVŘÍT");
         match self.page {
+            Page::CreditsPrivacy | Page::ServicesPrivacy => {
+                lines[14] = t("VIEW BACK    B CLOSE", "VIEW ZPĚT    B ZAVŘÍT");
+            }
             Page::Credits => {
-                lines[11] = t("A FULL CREDITS AND LICENCES", "A ZDROJE A LICENCE");
+                lines[11] = t("A FULL CREDITS AND LICENCES    L3 PRIVACY", "A ZDROJE A LICENCE    L3 SOUKROMÍ");
                 lines[12] = t("X SOURCE CODE    Y AUDIO CREDITS", "X ZDROJOVÝ KÓD    Y AUTOŘI NAHRÁVEK");
             }
             Page::Services => {
+                lines[1] = t("L3 PRIVACY", "L3 SOUKROMÍ");
                 lines[2] = t("X NEWS BY EMAIL", "X NOVINKY E-MAILEM");
                 lines[5] = t("Y BUILD AND PUBLISHED VERSION", "Y SESTAVA A ZVEŘEJNĚNÁ VERZE");
                 lines[6] = t("LB PREPARE NATIVE FEEDBACK", "LB PŘIPRAVIT ZPĚTNOU VAZBU");
@@ -195,6 +201,19 @@ mod tests {
                 assert!(panel.rows()[1].starts_with("C "));
             }
             panel.toggle_credits();
+            for services in [false, true] {
+                if services { panel.toggle_services(); }
+                assert_eq!(panel.pad_shortcut(10), Some(KeyCode::KeyD));
+                panel.toggle_privacy();
+                assert!(panel.privacy_open() && panel.pointer_footer(14).is_some());
+                assert_eq!(panel.pad_shortcut(8), Some(KeyCode::KeyD));
+                assert_eq!(panel.pad_shortcut(2), None);
+                assert!(panel.rows().iter().all(|l| l.len() <= 96 && l.chars().count() <= 64));
+                assert!(panel.rows()[13].contains("@streetsofprague.com"));
+                panel.toggle_privacy();
+                assert_eq!(panel.services_open(), services);
+                if services { panel.toggle_credits(); }
+            }
             assert_eq!(panel.pad_shortcut(2), Some(KeyCode::KeyS));
             assert_eq!(panel.pad_shortcut(3), Some(KeyCode::KeyA));
             assert!(panel.pad_lines()[11].starts_with("A "));

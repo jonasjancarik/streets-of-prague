@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R969 Expose native privacy details from credits and services (17 Dec 2026)
+
+Bilingual privacy panel covers online requests, opt-in anonymous statistics, diagnostic attachment contents, hosted newsletter and contact. Keyboard D, L3, touch and pointer routes return to the originating panel with pause ownership preserved. Added TSK Praha attribution. Strict Windows and Wasm checks and native/app test compilation passed. Verify narration, modal routing and language changes. No hosted submissions.
+
 ## R968 Resume helicopter actions after flight and deck support waits (17 Dec 2026)
 
 Retain the occupied aircraft key until the active prefix completes. Retry voluntary boarding or exit on missing support or renderer recovery without replacing flight and combat demands. Landed voluntary and arrest exits evaluate all five foot samples in order per door, including indexed boundaries. Strict Windows and native test compilation passed including a cold side regression. Check bridge, roof, street fallback, airborne jump, interruption and arrest.

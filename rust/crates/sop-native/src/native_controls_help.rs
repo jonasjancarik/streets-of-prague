@@ -8,7 +8,7 @@ mod emergency;
 mod controller;
 pub(crate) use controller::pause_shortcut;
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page { Controls, Credits, Services, Updates }
+enum Page { Controls, Credits, Services, Updates, CreditsPrivacy, ServicesPrivacy }
 const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());
 pub struct Panel {
     open: bool,
@@ -267,6 +267,23 @@ impl Panel {
             line.push_str(text);
         }
     }
+    pub fn privacy_open(&self) -> bool {
+        self.open && matches!(self.page, Page::CreditsPrivacy | Page::ServicesPrivacy)
+    }
+    fn toggle_privacy(&mut self) {
+        let Some(context) = self.context else { return };
+        self.page = match self.page {
+            Page::Credits => Page::CreditsPrivacy,
+            Page::Services => Page::ServicesPrivacy,
+            Page::CreditsPrivacy => return self.toggle_credits(),
+            Page::ServicesPrivacy => return self.toggle_services(),
+            _ => return,
+        };
+        for (line, text) in self.lines.iter_mut().zip(crate::native_web_services::privacy(context.lang)) {
+            line.clear();
+            line.push_str(text);
+        }
+    }
     pub fn services_open(&self)->bool {self.open&&self.page==Page::Services}
     pub fn updates_open(&self)->bool{self.open&&self.page==Page::Updates}
     pub fn show_updates(&mut self,state:&crate::native_update::State){
@@ -306,13 +323,13 @@ impl Panel {
         self.open = false;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::Services=>matches!(row,2|5|6|8|14),Page::Updates=>matches!(row,11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
+        (self.open&&match self.page{Page::Credits=>matches!(row,11|12|14),Page::CreditsPrivacy|Page::ServicesPrivacy=>row==14,Page::Services=>matches!(row,1|2|5|6|8|14),Page::Updates=>matches!(row,11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
     }
     pub fn rows(&self) -> &[String] {
         &self.lines
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"open":self.open,"credits":self.credits_open(),"services":self.services_open(),"updates":self.updates_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
+        serde_json::json!({"open":self.open,"credits":self.credits_open(),"privacy":self.privacy_open(),"services":self.services_open(),"updates":self.updates_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
     }
 }
 
@@ -325,6 +342,13 @@ impl crate::App {
         use sop_app::mvp::ControlsHelpAction;
         match action {
             ControlsHelpAction::Updates|ControlsHelpAction::CheckUpdates|ControlsHelpAction::OpenPublishedGame=>return self.version_notice_action(action),
+            ControlsHelpAction::Privacy => {
+                anyhow::ensure!(self.controls_help.credits_open() || self.controls_help.services_open()
+                    || self.controls_help.privacy_open(), "open credits or web services first");
+                self.controls_help.toggle_privacy();
+                self.clear_play_input();
+                return Ok(());
+            }
             ControlsHelpAction::Services => {
                 self.update_notice.leave_panel();
                 anyhow::ensure!(self.controls_help.is_open(), "open help first");
