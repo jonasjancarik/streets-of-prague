@@ -5,12 +5,13 @@ use anyhow::{Context,Result,ensure};
 use serde::Deserialize;
 use std::{collections::BTreeMap,io::Read,mem::size_of,sync::Arc};
 mod descriptor;
+mod upstream;
 // Previously qualified banks still authenticate against their exact producer.
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
 mod ground;
-pub const ENCODED_LIMIT:usize=2*1024*1024;
-pub const DECODED_LIMIT:usize=8*1024*1024;
+pub const ENCODED_LIMIT:usize=4*1024*1024;
+pub const DECODED_LIMIT:usize=16*1024*1024;
 pub const RETAINED_LIMIT:usize=16*1024*1024;
 #[derive(Deserialize)]
 pub struct Path {pub pts:Vec<[f64;2]>,pub w:f64}
@@ -56,6 +57,8 @@ impl Prepared {
         let producer = match result.format.as_str() {
             "source_passages_v1" => result.source_digest == V1_DIGEST
                 && !result.input_hashes.contains_key("landmarks.json"),
+            "source_passages_v3" => result.source_digest == upstream::UPSTREAM_DIGEST
+                && result.input_hashes.contains_key("landmarks.json"),
             "source_passages_v2" => result.source_digest == descriptor::SOURCE_DIGEST
                 && result.input_hashes.contains_key("landmarks.json"),
             _ => false,
@@ -111,7 +114,16 @@ pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&
     if declared.passages.is_empty(){return Ok(None);}
     let key=format!("tiles/{}_{}.passages.json.gz",id.0,id.1);
     let Some(encoded)=source.read_optional(&key).await?else{return Ok(None);};
-    let prepared=Prepared::decode(&encoded,index,id)?;let mut total=0usize;
+    // Upgrade only the original, byte-identical Prague banks. The new
+    // producer still authenticates every map dependency below.
+    let bytes:&[u8]=match (id,hex(&encoded).as_str()){
+        (TileId(49,62),"04d6313f938d751da12ff9ef3ca3d1fe5f35593e9e90f1087c0492948110730c")=>include_bytes!("../../../assets/passages-e0af0444/tiles/49_62.passages.json.gz"),
+        (TileId(51,62),"7489cfe49fdc51011066cdbcd19158e2c8ad2340890c4e510990fbe55ce48759")=>include_bytes!("../../../assets/passages-e0af0444/tiles/51_62.passages.json.gz"),
+        (TileId(64,51),"fb1bf44fe7efd34d76e298ee2d0f9c1fe9a039167c0445955b035724e3bfbd63")=>include_bytes!("../../../assets/passages-e0af0444/tiles/64_51.passages.json.gz"),
+        (TileId(64,52),"8e83b4dc85fb6ffff572e5e0e0185f5cdda344b997227e89462ffcbbe45a0c34")=>include_bytes!("../../../assets/passages-e0af0444/tiles/64_52.passages.json.gz"),
+        _=>&encoded,
+    };
+    let prepared=Prepared::decode(bytes,index,id)?;let mut total=0usize;
     for(path,expected)in &prepared.input_hashes{
         ensure!(path=="index.json"||path=="landmarks.json"||(path.starts_with("tiles/")&&!path.contains("..")&&path.bytes().all(|b|b.is_ascii_alphanumeric()||b"/_-.".contains(&b))),"passage source path scope");
         let bytes=if path==&format!("tiles/{}_{}.json",id.0,id.1){metadata.to_vec()}else{source.read(path).await.with_context(||format!("passage dependency {path}"))?};

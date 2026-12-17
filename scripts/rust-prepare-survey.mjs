@@ -53,6 +53,24 @@ for(const name of pending){
   const decode=bytes=>JSON.parse(gunzipSync(bytes,{maxOutputLength:32*1024*1024}));
   const bytes=fs.readFileSync(join(prepared??out,name));
   const old=decode(fs.readFileSync(join(source,name))),current=decode(bytes);
+  if(current.format==='source_passages_v3'){
+    const canonical=decode(fs.readFileSync(join(root,'rust/assets/passages-e0af0444',name)));
+    const descriptor=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages/upstream.rs'),'utf8');
+    assert(descriptor.includes('const UPSTREAM_DIGEST: &str = "'+current.source_digest+'";'));
+    assert.equal(sha(JSON.stringify(Object.entries(current.source_hashes).sort(([a],[b])=>a.localeCompare(b)))),current.source_digest);
+    for(const [key,digest] of Object.entries(current.source_hashes)){
+      const raw=fs.readFileSync(join(root,key));
+      assert.equal(sha(key.endsWith('.glb')?raw:raw.toString('utf8').replaceAll('\r\n','\n')),digest);
+    }
+    for(const [key,expected] of Object.entries(canonical.input_hashes)){
+      assert.equal(sha(fs.readFileSync(join(source,key))),expected);
+      canonical.input_hashes[key]=sha(fs.readFileSync(join(out,key)));
+    }
+    assert.deepEqual(current,canonical,'upstream passage content changed in '+name);
+    if(prepared)fs.writeFileSync(join(out,name),bytes,{flag:'wx'});
+    hashes[name]=sha(bytes);files++;
+    continue;
+  }
   if(current.format==='source_passages_v2'){
     const sources=Object.entries(current.source_hashes).sort(([a],[b])=>a.localeCompare(b));
     const descriptor=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages/descriptor.rs'),'utf8');

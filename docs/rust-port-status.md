@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1047 Regenerate authenticated passage linings against upstream landmarks (17 Dec 2026)
+
+Version 3 prepares the Source landmark exclusions, mapped passage exceptions, authored floors, TIN fits, grades and rail kerb joins. Four embedded canonical banks upgrade only matching original bytes and retain per-input authentication. All four keep identical geometry and support samples, three revise UV and finish. The 10,255,855-byte Castle output exceeded the old 8 MiB limit. Raised compressed and decoded bounds to 4 and 16 MiB, retaining actual retained-byte checks. Two additional tile producers checked in isolation. Full map generation, supplementary landings, tips and gameplay remain open. Strict Windows, Wasm and native/world test compilation passed.
+
 ## R1046 Integrate authored garden planting and landmark terrain grades (17 Dec 2026)
 
 The Castle steps, Smetanovo and three Museum strips precede map survey patches. The wall mesh drops only covered segments. Ambrozova, Rangherka and Liben planting uses mapped garden borders and homes. Barrandov supplies the western walking seed. Kept the original Hus survey digest independent of catalogue extension. Catalogue freshness, strict Windows and Wasm checks and native/world test compilation passed. No runtime qualification.
