@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1096 Fit the poster cover to accepted menu dimensions (17 Dec 2026)
+
+Apply the second Source dark wedge above the poster band in both loading and interactive HUD publication. Clip it at the actual right and bottom of the localized panel, including the portrait stripe exception. Count the extra triangles in the existing HUD allocation and retain the original reading order and hit rectangles. Added a cover extent regression. Strict Windows and Wasm checks and native and render test compilation passed. No runtime qualification.
+
 ## R1095 Retain sampled rail heights across journeys on the same network (17 Dec 2026)
 
 Keep line profiles and their charged graph storage with the exact transit network between trips. Clear train visibility, portal easing and tracking height at handoff. Match the first forward sample after a probe reset. The real journey constructor and teardown own this transfer. Focused repeat train ownership test passed. Strict Windows and Wasm checks plus test compilation for all six affected crates passed. No runtime qualification.

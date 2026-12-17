@@ -5,6 +5,65 @@ use super::*;
 const TITLE: &[u8] = include_bytes!("start_poster/wordmark.bin");
 const MAX_TITLE_VERTICES: usize = TITLE.len() / 2; // xy i16, two passes
 
+// The second wedge in portraits.ts sits above the red band but below
+// menu ink. Clip a screen rectangle against two CSS half planes. At most
+// two new corners enter the convex polygon, even with a very tall menu.
+const COVER_VERTICES: usize = 12;
+fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom: f32) {
+    let (w, h) = (width as f32, height as f32);
+    let end = (bottom + right * 0.07).round();
+    let side = if w <= 0.8 * h {
+        if end <= 0.77 * h {
+            return;
+        }
+        // In portrait the sky already has its wedge above the stripe.
+        [-0.07, -1., 0.77 * h]
+    } else if h <= 500. && w >= h {
+        [1., 0.08 * w / h, 0.64 * w]
+    } else {
+        [1., 0.1 * w / h, if w <= 1.5 * h { 0.56 * w } else { 0.46 * w }]
+    };
+    let mut points = [[0., 0.], [0., h], [w, h], [w, 0.], [0.; 2], [0.; 2]];
+    let mut n = 4;
+    for [a, b, c] in [side, [0.07, 1., end]] {
+        let input = points;
+        let mut prev = input[n - 1];
+        let distance = |p: [f32; 2]| a * p[0] + b * p[1] - c;
+        let mut d = distance(prev);
+        let count = n;
+        n = 0;
+        for &next in &input[..count] {
+            let e = distance(next);
+            if (d < 0. && e > 0.) || (d > 0. && e < 0.) {
+                points[n] = std::array::from_fn(|i| prev[i] + (next[i] - prev[i]) * (d / (d - e)));
+                n += 1;
+            }
+            if e <= 0. {
+                points[n] = next;
+                n += 1;
+            }
+            prev = next;
+            d = e;
+        }
+        if n < 3 {
+            return;
+        }
+    }
+    let before = out.len();
+    for i in 2..n {
+        for [x, y] in [points[0], points[i - 1], points[i]] {
+            out.push(Vertex {
+                position: [2. * x / w - 1., 1. - 2. * y / h, 0.],
+                normal: [0., 0.93, 0.],
+                color: [0.007, 0.004, 0.00368],
+                uv: [0.; 2],
+            });
+        }
+    }
+    let added = out.len() - before;
+    out.rotate_right(added);
+}
+
 fn metrics(width: u32, height: u32) -> (f32, f32, f32) {
     let (w, h) = (width as f32, height as f32);
     let u = (w * 0.005625).min(h * 0.01);
@@ -135,18 +194,44 @@ impl State {
             || panel.origin[1] < 0.
             || !panel.scale.is_finite()
             || !plan(lines, width, height)
-                .is_ok_and(|p| p.vertices + MAX_TITLE_VERTICES + 6 * lines.len() <= MAX_VERTICES)
+                .is_ok_and(|p| p.vertices + COVER_VERTICES + MAX_TITLE_VERTICES + 6 * lines.len() <= MAX_VERTICES)
         {
             return self.update_at(lines, width, height, None);
         }
         self.start_mode(Some(cs));
-        self.update_text(lines, width, height, Some(panel), false)
+        let changed = self.update_text(lines, width, height, Some(panel), false)?;
+        if changed {
+            let right = panel.origin[0] + (cols as f32 * 6. + 4.) * panel.scale;
+            let bottom = panel.origin[1] + (lines.len() as f32 * 10. + 3.) * panel.scale;
+            menu_cover(&mut self.vertices, width, height, right, bottom);
+            self.status.vertices = self.vertices.len();
+        }
+        Ok(changed)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cover_tracks_the_lower_right_of_the_menu() {
+        let mut vertices = Vec::with_capacity(COVER_VERTICES);
+        menu_cover(&mut vertices, 480, 800, 360., 500.);
+        assert!(vertices.is_empty());
+        for (w, h) in [(480, 800), (1280, 720), (960, 640), (800, 450)] {
+            vertices.clear();
+            let end = (0.92 * h as f32 + 0.07 * 0.5 * w as f32).round();
+            menu_cover(&mut vertices, w, h, 0.5 * w as f32, 0.92 * h as f32);
+            assert!((6..=COVER_VERTICES).contains(&vertices.len()));
+            let mut furthest = 0f32;
+            for v in &vertices {
+                let x = (1. + v.position[0]) * w as f32 * 0.5;
+                let y = (1. - v.position[1]) * h as f32 * 0.5;
+                furthest = furthest.max(y + x * 0.07);
+            }
+            assert!((furthest - end).abs() < 0.01);
+        }
+    }
     #[test]
     fn bilingual_title_and_rebased_hits_share_the_accepted_panel() {
         let mut s = State::new();
