@@ -64,7 +64,11 @@ impl Input {
     }
 }
 pub fn shader() -> Result<String> {
-    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
+    let mut s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
+    // Locations 6-9 belong to laying, ground and projected rail data.
+    let output = s.find("struct Output").context("paint World output")?;
+    let end = output + s[output..].find("};").context("paint World output end")?;
+    s.insert_str(end, "@location(10) paint_hold:vec3<f32>,");
     let at = s.find("@fragment").context("asphalt World vertex seam")?;
     // The ground mirror hook (plain: the sky only) precedes the ground code;
     // materials whose group 2 is the ground mirror swap it (source_mirror).

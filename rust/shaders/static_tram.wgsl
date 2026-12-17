@@ -10,9 +10,29 @@ fn tram_linear(c:vec3<f32>)->vec3<f32>{return select(c/12.92,pow((c+vec3(.055))/
 fn tram_output(position:vec3<f32>,coordinate:f32,instance:u32)->Output{var o:Output;o.world=position;o.normal=vec3(0.,1.,0.);o.color=vec3(1.);o.clip=camera.view_projection*vec4(position,1.);o.view_depth=o.clip.w;o.lay=coordinate;o.source_ground=instance;return o;}
 fn tram_normal(p:vec3<f32>,front:bool)->vec3<f32>{let n=cross(dpdx(p),dpdy(p));let up=normalize(select(n,-n,n.y<0.));return select(-up,up,front);}
 @vertex fn vs_static_tram(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@builtin(instance_index) instance:u32)->Output{return tram_output(position,coordinate,instance);}
-@vertex fn vs_deck_paint(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@location(2) hold:vec3<f32>,@builtin(instance_index) instance:u32)->Output{let depth=(camera.view_projection*vec4(position,1.)).w;let grow=max(1.,tram_frame.held.y*tram_frame.held.x*depth/hold.z)-1.;let world=position+vec3(hold.x,0.,hold.y)*grow;return tram_output(world,coordinate,instance);}
+@vertex fn vs_deck_paint(@location(0) position:vec3<f32>,@location(1) coordinate:f32,@location(2) hold:vec3<f32>,@builtin(instance_index) instance:u32)->Output{let depth=(camera.view_projection*vec4(position,1.)).w;let grow=max(1.,tram_frame.held.y*tram_frame.held.x*depth/hold.z)-1.;let world=position+vec3(hold.x,0.,hold.y)*grow;var o=tram_output(world,coordinate,instance);o.paint_hold=hold;return o;}
 fn tram_band(u:f32,a:f32,b:f32,w:f32)->f32{return smoothstep(a-w,a+w,u)-smoothstep(b-w,b+w,u);}
-fn tram_profile(base:vec3<f32>,u:f32)->vec3<f32>{let w=max(.004,fwidth(u)*.6);var c=(base*.83+vec3(.12,.12,.105)*tram_band(u,.1,.235,w))*(1.-tram_band(u,.25,.483,w)*.58)+vec3(.20,.225,.23)*tram_band(u,.483,.865,w)+vec3(.064,.069,.066)*tram_band(u,.54,.67,w);return mix(base,c,1.-smoothstep(.12,.72,fwidth(u)));}
+fn tram_profile(base:vec3<f32>,u:f32,p:vec2<f32>)->vec3<f32>{
+ let footprint=fwidth(u);
+ let w=max(.004,footprint*.6);
+ let keeper=tram_band(u,.1,.235,w);
+ let groove=tram_band(u,.25,.483,w);
+ let head=tram_band(u,.483,.865,w);
+ var steel=(base*.83+vec3(.12,.12,.105)*keeper)*(1.-groove*.58)+vec3(.20,.225,.23)*head+vec3(.064,.069,.066)*tram_band(u,.54,.67,w);
+ if(asphalt_frame.control.y*asphalt_frame.control.w>.5){
+   let patches=road_noise(p*1.7+vec2(23.));
+   let fine=road_noise(p*13.+vec2(5.));
+   let rust=mix(vec3(.075,.048,.032),vec3(.12,.07,.042),fine);
+   steel=mix(steel,rust*(patches*.5+.75),keeper*.7);
+   let grime=mix(vec3(.035,.032,.03),vec3(.09,.05,.03),smoothstep(.4,.7,patches));
+   steel=mix(steel,mix(grime,vec3(.2,.18,.15),smoothstep(.62,.78,fine*.5+patches*.5)),groove*.9);
+   steel=mix(steel,vec3(.3,.32,.33)*(fine*.15+.92),head*.6);
+   let seal=tram_band(u,0.,.1,w)+tram_band(u,.865,1.,w);
+   let stained=smoothstep(.55,.8,patches)*.6;
+   steel=mix(steel,mix(vec3(.045,.045,.048),vec3(.12,.07,.04),stained),seal*.85);
+ }
+ return mix(base,steel,1.-smoothstep(.12,.72,footprint));
+}
 fn tram_granite(base:vec3<f32>,p:vec2<f32>,along:f32,y:f32)->vec3<f32>{let aa=max(.0015,fwidth(along)*.62);var stone=base;if(asphalt_frame.control.y>.5){let q=along+road_noise(p*23.)*.006;let u=q-3.12*floor(q/3.12);let edge=min(min(u,3.12-u),min(abs(u-1.08),abs(u-2.02)));let joint=1.-smoothstep(.007-aa,.007+aa,edge);let arris=1.-smoothstep(.009,.022,edge)-joint;let id=floor(along/3.12)*3.+step(1.08,u)+step(2.02,u);let bed=road_noise(vec2(id,17.3))*.19+.89;let grit=textureSample(asphalt_scan,asphalt_sampler,p*3.1/4.).r-.5;let mineral=vec3(1.+grit*1.7,1.+grit*1.55,1.+grit*1.4);let fine=(vec2(along,y)+p)*70.;let specks=1.-smoothstep(.7,.86,road_noise(fine))*.25+smoothstep(.74,.9,road_noise(fine+vec2(17.3)))*.14;stone=base*bed*mineral*specks*(1.+(arris*.12-joint*.48)*(1.-smoothstep(.025,.15,aa)));}else{var q=p/vec2(3.,2.4);q.x+=step(1.,q.y-floor(q.y/2.)*2.)*.5;let f=fract(q);let edges=min(f,vec2(1.)-f)*vec2(3.,2.4);let d=1.-smoothstep(.2,.7,length(fwidth(p)));stone=base*(.9+.12*road_fbm(p*.4))*mix(.8,1.,smoothstep(.01,.04,min(edges.x,edges.y))*d+1.-d);let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){stone*=(1.-grit.x*.22)*(1.-grit.y*.12*(1.-smoothstep(.12,.42,length(fwidth(p)))));}}return stone;}
 fn tram_detail(p:vec2<f32>,size:f32)->f32{return 1.-smoothstep(size*.2,size*.7,length(fwidth(p)));}
 fn tram_bumped(world:vec3<f32>,h:f32,front:bool)->vec3<f32>{let n=tram_normal(world,front);let dpx=dpdx(world);let dpy=dpdy(world);let r1=cross(dpy,n);let r2=cross(n,dpx);let det=dot(dpx,r1);let grad=(r1*dpdx(h)+r2*dpdy(h))*sign(det);return normalize(n*abs(det)-grad);}
@@ -25,7 +45,7 @@ fn tram_lit(i:Output,c0:vec3<f32>,id:u32,front:bool)->vec4<f32>{
  var n=tram_normal(i.world,front);if(id==18u){let aa=max(.004,fwidth(i.lay)*.6);let h=tram_band(i.lay,.25,.483,max(aa,.008))*(-.025)*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y;n=tram_bumped(i.world,h,front);}else if(id==27u){n=tram_bumped(i.world,smoothstep(0.,.012,path_border_edge(p,i.lay,i.color.x))*.005*asphalt_frame.control.w,front);}else if(id==20u){n=tram_bumped(i.world,tram_kerb_height(i,p),front);}
  c=source_dig_colour(c,i.world,i.source_ground==1u);var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);if(id==12u||id==13u||i.source_ground==13u){tram_cut(i.world);}else{tram_keep(i.world);}return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
-@fragment fn fs_tram_rail(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_profile(tram_linear(vec3(58.,59.,61.)/255.),i.lay),18u,front);}
+@fragment fn fs_tram_rail(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_profile(tram_linear(vec3(58.,59.,61.)/255.),i.lay,vec2(i.world.x,-i.world.z)),18u,front);}
 @fragment fn fs_tram_kerb(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return tram_lit(i,tram_granite(tram_linear(vec3(171.,167.,158.)/255.),vec2(i.world.x,-i.world.z),i.lay,i.world.y),20u,front);}
 @fragment fn fs_tram_asphalt(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(109.,108.,106.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_keep(i.world);return c;}
 @fragment fn fs_tram_survey_pavement(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{var o=i;o.color=tram_linear(vec3(146.,144.,140.)/255.);let c=road_surface(o,tram_normal(i.world,front),false,i.source_ground!=0u);tram_cut(i.world);return c;}
@@ -64,7 +84,14 @@ fn tram_stones(p:vec2<f32>)->vec2<f32>{let i=floor(p);let f=fract(p);var d1=64.;
     return lit;
 }
 
-@fragment fn fs_deck_paint(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let p=vec2(i.world.x,-i.world.z);var c=tram_linear(vec3(239.,237.,228.)/255.);c*=vec3(.93,.92,.88)*(.88+.14*road_fbm(p*.35));let wear=smoothstep(.5,.8,road_fbm(p*1.1+vec2(13.))*.7+road_noise(p*4.3)*.3);let near=tram_detail(p,.04);let flaky=smoothstep(.45,.7,road_fbm(p*2.3+vec2(5.)));let chips=smoothstep(.55,.7,road_noise(p*34.))*flaky*near;let specks=smoothstep(.86,.95,road_noise(p*61.+vec2(7.)))*near;c=mix(c,vec3(.3,.3,.29),clamp(wear*.72+chips*.7,0.,.85))*(1.-specks*.35);if(asphalt_frame.control.z>.5){for(var j=0;j<2;j++){let g=textureSample(asphalt_grit,asphalt_noise_sampler,(p+vec2(f32(j)*41.))/512.).rg;c*=(1.-g.x*.22)*(1.-g.y*.12*tram_detail(p,.6));}}return tram_lit(i,c,22u,front);}
+@fragment fn fs_deck_paint(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+ var paint=i;
+ paint.color=tram_linear(vec3(239.,237.,228.)/255.);
+ let coat=paint_colour(paint);
+ let lit=tram_lit(i,coat.rgb,22u,front);
+ if(coat.a<.5){discard;}
+ return lit;
+}
 
 @fragment fn fs_end_curtain(i:Output)->@location(0) vec4<f32>{tram_cut(i.world);return vec4(0.);}
 

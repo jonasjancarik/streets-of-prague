@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1081 Apply grooved rail finishes and neighbourhood road paint wear (17 Dec 2026)
+
+Source railProfile now shades the keeper, groove, polished running head and bitumen with the shared street relief setting in direct and projected tram draws. Surface and deck markings share section age, grit, aggregate, tyre streaks and edge loss from the original held strip dimensions. Paint over setts still needs the surveyed laying and scan. Strict Windows and Wasm checks and native and render test compilation passed. No runtime qualification.
+
 ## R1080 Restart wall courses at tile cuts and orient tunnel returns (17 Dec 2026)
 
 Retaining wall UVs restart where Source splits an outline at the tile boundary. Tunnel jamb faces now follow the opening normal in both the world mesh and physical triangle stream. Added separate e0af0444 fixtures for wet and dry UVs, portal fill and updated collision edges on the original 13 inputs. Strict Windows and Wasm checks and world, render and native test compilation passed. No runtime qualification.
