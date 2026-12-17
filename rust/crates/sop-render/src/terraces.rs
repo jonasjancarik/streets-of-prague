@@ -7,12 +7,20 @@ use sop_world::terraces::{CLOSE, FRAME_BYTES, GEOMETRY_BYTES, MOST, Table};
 use std::sync::Mutex;
 use wgpu::BufferUsages as Usage;
 
-const CAP: usize = MOST + CLOSE;
-pub const GPU_BYTES: usize = GEOMETRY_BYTES + CAP * 80;
+const STALLS:usize=59;
+const CAP: usize = MOST + CLOSE + STALLS;
+use sop_world::terraces::{MARKET_SIZE,STALL_VERTICES};
+#[derive(Clone,Copy,PartialEq)]
+pub struct Stall {pub pose:[f32;4],pub kind:usize}
+pub const GPU_BYTES: usize = GEOMETRY_BYTES + CAP * 80 + MARKET_SIZE - 32 - 512*512*4 + 1_398_100;
 pub const CPU_BYTES: usize =
-    2 * GEOMETRY_BYTES + 256 * 1024 + MOST * size_of::<Table>() + CAP * 160 + size_of::<Bank>();
-crate::antialiasing::visit::fields!(Bank;wood);
+    2 * MARKET_SIZE + 2 * GEOMETRY_BYTES + STALLS*size_of::<Stall>() + 256 * 1024 + MOST * size_of::<Table>() + CAP * 160 + size_of::<Bank>();
+crate::antialiasing::visit::fields!(Bank;wood,market);
 pub(super) struct Bank {
+    market:crate::antialiasing::Pipeline,
+    market_shadow:wgpu::RenderPipeline,
+    stalls:wgpu::Buffer,
+    cards:wgpu::BindGroup,
     geometry: wgpu::Buffer,
     buffer: wgpu::Buffer,
     bind: wgpu::BindGroup,
@@ -22,6 +30,8 @@ pub(super) struct Bank {
     upload: Mutex<Upload>,
 }
 struct Upload {
+    previous_stalls:Vec<Stall>,
+    ends:[usize;8],
     previous: Vec<Table>,
     rows: Vec<Instance>,
     far: usize,
@@ -33,7 +43,10 @@ impl Upload {
         let mut rows = Vec::new();
         previous.try_reserve_exact(MOST)?;
         rows.try_reserve_exact(CAP)?;
+        let mut previous_stalls=Vec::new();
+        previous_stalls.try_reserve_exact(STALLS)?;
         Ok(Self {
+            previous_stalls,ends:[0;8],
             previous,
             rows,
             far: 0,
@@ -52,6 +65,8 @@ impl Upload {
                     .all(|t| t.pose.into_iter().all(f32::is_finite)),
             "Source terrace frame"
         );
+        self.previous_stalls.clear();
+        self.ends=[0;8];
         self.previous.clear();
         self.previous.extend_from_slice(tables);
         self.rows.clear();
@@ -126,7 +141,7 @@ struct Instance{matrix:"#,
     Ok(s)
 }
 impl Renderer {
-    pub async fn prepare_terraces(&mut self, geometry: &[u8], samples: u32) -> Result<()> {
+    pub async fn prepare_terraces(&mut self, geometry: &[u8], market_data:&[u8], samples: u32) -> Result<()> {
         let kit = self.umbrellas.as_ref().context("terrace canopy kit")?;
         let bins = self
             .furniture_bins
@@ -134,7 +149,7 @@ impl Renderer {
             .context("terrace furniture atlas")?;
         let light = self.shared_atmosphere.as_ref().context("terrace light")?;
         ensure!(
-            kit.terraces.is_none() && geometry.len() == GEOMETRY_BYTES,
+            kit.terraces.is_none() && geometry.len() == GEOMETRY_BYTES && market_data.len()==MARKET_SIZE,
             "terrace geometry or owner"
         );
         let upload = Mutex::new(Upload::new()?);
@@ -150,6 +165,17 @@ impl Renderer {
         let layout = kit.pipeline.get_bind_group_layout(1);
         let material = bins.material_bind.clone();
         let atlas = bins.terrace_layout();
+        let mut encoder=self.device.create_command_encoder(&Default::default());
+        let split=32+512*512*4;
+        let texture=crate::formed_sedan::upload_mips_levels(self,&mut encoder,&market_data[32..split],512,512,wgpu::TextureFormat::Rgba8UnormSrgb,10);
+        self.queue.submit([encoder.finish()]);
+        let view=texture.create_view(&Default::default());
+        let sampler=self.device.create_sampler(&crate::formed_sedan::textures::sampler(true));
+        let cards=self.device.create_bind_group(&wgpu::BindGroupDescriptor{
+            label:Some("Source farmers market cards"),layout:&atlas,
+            entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},
+                wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&sampler)}]});
+        let stalls=crate::buffer_upload::create(&self.device,"Source market stalls",&market_data[split..],Usage::VERTEX);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Source terrace transforms"),
             size: (CAP * 80) as u64,
@@ -191,11 +217,12 @@ impl Renderer {
             self.shadow_quality(),
         );
         let (wood, shadow, workers) =
-            self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, true);
+            self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, Some(true));
+        let (market,market_shadow,market_workers)=self.canopy_pipelines(&pl,&module,samples,kit.vertex_instances,Some(false));
         let validation = validation.pop();
         let oom = oom.pop();
         let (validation, oom) = (validation.await, oom.await);
-        for errors in workers { errors.await?; }
+        for errors in workers.into_iter().chain(market_workers) { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "terrace GPU preparation: {validation:?} {oom:?}"
@@ -203,6 +230,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         self.umbrellas.as_mut().unwrap().terraces = Some(Bank {
+            market,market_shadow,stalls:stalls?,cards,
             geometry: geometry?,
             buffer,
             bind,
@@ -220,6 +248,27 @@ impl Renderer {
             return Ok(());
         };
         bank.upload.lock().unwrap().stage(tables)
+    }
+    pub fn stage_stalls(&self, stalls:&[Stall])->Result<()> {
+        let Some(bank)=self.umbrellas.as_ref().and_then(|u|u.terraces.as_ref()) else {
+            ensure!(stalls.is_empty(),"market models unavailable");return Ok(());
+        };
+        let mut u=bank.upload.lock().unwrap();
+        if u.previous_stalls==stalls{return Ok(());}
+        ensure!(stalls.len()<=STALLS && stalls.iter().all(|s|s.kind<8 && s.pose.into_iter().all(f32::is_finite)),"market stall frame");
+        let tables=u.previous.len()*2-u.far;
+        u.rows.truncate(tables);
+        u.previous_stalls.clear();u.previous_stalls.extend_from_slice(stalls);
+        for kind in 0..8 {
+            for stall in stalls.iter().filter(|s|s.kind==kind) {
+                let [x,y,z,a]=stall.pose;
+                let (s,c)=a.sin_cos();
+                u.rows.push(Instance{matrix:[[c,0.,-s,0.],[0.,1.,0.,0.],[s,0.,c,0.],[x,z,-y,1.]],colour:[1.;4]});
+            }
+            u.ends[kind]=u.rows.len();
+        }
+        u.dirty=true;
+        Ok(())
     }
     pub(crate) fn flush_terraces(&self) -> (u64, u64) {
         let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.terraces.as_ref()) else {
@@ -255,7 +304,7 @@ impl Ready {
         for (start, end, offset, vertices) in [
             (0, u.far, FRAME_BYTES + 240 * 36, 390),
             (u.far, n, FRAME_BYTES, 240),
-            (n, u.rows.len(), 0, 8340),
+            (n, 2*n-u.far, 0, 8340),
         ] {
             if start == end {
                 continue;
@@ -279,6 +328,24 @@ impl Ready {
             pass.draw(0..vertices, instances);
             stats.actor_draws += 1;
             stats.triangles += u64::from(vertices) / 3 * (end - start) as u64;
+        }
+        if u.previous_stalls.is_empty(){return;}
+        pass.set_pipeline(if shadow{&bank.market_shadow}else{&bank.market});
+        pass.set_bind_group(2,&bank.cards,&[]);
+        pass.set_vertex_buffer(0,bank.stalls.slice(..));
+        let mut start=2*n-u.far;
+        let mut first=0;
+        for (vertices,end) in STALL_VERTICES.into_iter().zip(u.ends){
+            if end>start {
+                let instances=if self.vertex_instances{
+                    pass.set_vertex_buffer(1,bank.buffer.slice((80*start)as u64..(80*end)as u64));
+                    0..(end-start)as u32
+                }else{start as u32..end as u32};
+                pass.draw(first..first+vertices,instances);
+                stats.actor_draws+=1;
+                stats.triangles+=u64::from(vertices)/3*(end-start)as u64;
+            }
+            start=end;first+=vertices;
         }
     }
 }

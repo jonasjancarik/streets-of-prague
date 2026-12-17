@@ -125,9 +125,10 @@ pub struct Status {
     pub cpu_allowance: usize,
 }
 impl Renderer {
-    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,timber:bool)
+    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,wood_cull:Option<bool>)
         -> (crate::antialiasing::Pipeline, wgpu::RenderPipeline, Vec<impl Future<Output = Result<()>> + use<>>)
     {
+        let timber = wood_cull.is_some();
         const WOOD:[wgpu::VertexAttribute;4]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,8=>Float32x2];
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
@@ -164,7 +165,7 @@ impl Renderer {
                         })
                     },
                     primitive: wgpu::PrimitiveState {
-                        cull_mode: timber.then_some(if shadow{wgpu::Face::Front}else{wgpu::Face::Back}),
+                        cull_mode: (wood_cull == Some(true)).then_some(if shadow{wgpu::Face::Front}else{wgpu::Face::Back}),
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
@@ -278,7 +279,7 @@ impl Renderer {
                 label: Some("Source double-sided umbrella"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let (pipeline,shadow,workers)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,false);
+        let (pipeline,shadow,workers)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,None);
         let ready = Ready {
             #[cfg(not(target_arch="wasm32"))]
             birds: None,

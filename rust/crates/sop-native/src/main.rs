@@ -247,6 +247,7 @@ mod native_weather_detail;
 mod native_umbrella_picture;
 mod native_birds;
 mod native_terraces;
+mod native_markets;
 mod native_umbrellas;
 mod native_spray;
 mod native_light_fx;
@@ -6826,7 +6827,7 @@ impl App {
         };
         let formed_sedan_source = self.formed_sedan_source.clone();
         let formed_coupe_source = self.formed_coupe_source.clone();
-        let prepare_terraces=self.terraces.places()>0;
+        let prepare_terraces=self.terraces.places()>0 || (source_atmosphere && self.bin_source.is_some() && self.streaming.as_ref().is_some_and(|s|!s.index().is_source_anywhere()));
         let bin_source = self.bin_source.clone();
         let signal_head_source = self.signal_head_source.clone();
         let metro_source = self.metro.as_ref().and_then(|m| m.source().cloned());
@@ -7569,8 +7570,10 @@ impl App {
                     if bin_error.is_none(){match renderer.prepare_furniture_benches(&source.benches).await.and_then(|ready|renderer.install_furniture_benches(&source.benches,ready)){Ok(())=>{},Err(error)=>bin_error=Some(format!("bench material/model: {error:#}")),}}
                 }
                 if prepare_terraces {
-                    let geometry=tokio::task::spawn_blocking(sop_world::terraces::geometry).await??;
-                    renderer.prepare_terraces(&geometry,render_samples).await.context("Source terraces")?;
+                    let (geometry,markets)=tokio::task::spawn_blocking(||->Result<_>{
+                        Ok((sop_world::terraces::geometry()?,sop_world::terraces::market_geometry()?))
+                    }).await??;
+                    renderer.prepare_terraces(&geometry,&markets,render_samples).await.context("Source terraces")?;
                 }
                 if let Some(source) = signal_head_source {
                     match renderer.prepare_signal_heads(&source).await

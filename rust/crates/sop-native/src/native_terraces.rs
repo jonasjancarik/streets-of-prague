@@ -44,6 +44,17 @@ impl App {
             let windows = self.lighting_state.map_or(0., |s| s.windows as f32);
             gpu.renderer.show_christmas_lights(festive, windows)?;
         }
+        let street=self.render_detail();
+        if self.options.source_atmosphere && self.bin_source.is_some()
+            && let (Some(stream),Some(gpu))=(&mut self.streaming,&self.gpu)
+        {
+            let mut markets=std::mem::take(&mut stream.markets);
+            markets.update(stream,dt,self.progress.clock.day(),self.progress.clock.hour(),self.progress.season_day,street);
+            stream.markets=markets;
+            #[cfg(feature="rapier-physics")]
+            self.physics.sync_markets(u64::from(self.scene_epoch),&mut stream.markets.bodies)?;
+            if self.terraces.places()==0{return gpu.renderer.stage_stalls(&stream.markets.rows);}
+        }
         if self.terraces.places() == 0 {
             return Ok(());
         }
@@ -65,6 +76,8 @@ impl App {
             reach,
             &world,
         );
-        gpu.renderer.stage_terraces(self.terraces.tables())
+        gpu.renderer.stage_terraces(self.terraces.tables())?;
+        if let Some(stream)=&self.streaming{gpu.renderer.stage_stalls(&stream.markets.rows)?;}
+        Ok(())
     }
 }

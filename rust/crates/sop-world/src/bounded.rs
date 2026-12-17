@@ -1787,7 +1787,7 @@ impl World {
     pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
     pub fn blocked(&self,x:f64,y:f64)->bool{self.blocked_with_base(x,y,None)}
     pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
-    fn base_index(&self,x:f64,y:f64)->Option<usize>{
+    pub fn base_index(&self,x:f64,y:f64)->Option<usize>{
         if self.source_ground {
             return crate::raster::Geo::from_bounds(self.bounds).south_index(self.width,self.height,x,y);
         }

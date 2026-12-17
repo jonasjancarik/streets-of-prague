@@ -261,6 +261,14 @@ impl State {
         if let Some(scene)=&self.scene{scene.refresh_fence_page(self.epoch,bank).map_err(|e|anyhow::anyhow!("Source fence reload {e:?}"))?;}
         Ok(())
     }
+    pub fn sync_markets(&mut self,epoch:u64,stalls:&mut Vec<(Ticket,[f64;4])>)->Result<()> {
+        if let Some(scene)=self.scene.as_deref_mut(){
+            if scene.r2_pending_contacts(){return Ok(());}
+            stalls.retain(|(ticket,_)|scene.tickets().any(|t|t==*ticket));
+            scene.sync_markets(epoch,stalls).map_err(|e|anyhow::anyhow!("market collision: {e:?}"))?;
+        }
+        Ok(())
+    }
     pub fn has_scene(&self)->bool{self.scene.is_some()}
 
     pub fn plan_player_air_source(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<()> {

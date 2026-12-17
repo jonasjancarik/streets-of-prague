@@ -106,6 +106,7 @@ impl Scene {
             r2_primary_id:None,
             trunks: None,
             tree_frame_seconds: None,
+            markets: Vec::new(),
             doorsteps: None,
             benches: None,
             pins: pins,

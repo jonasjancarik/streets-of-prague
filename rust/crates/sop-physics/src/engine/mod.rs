@@ -23,6 +23,7 @@ mod player_air;
 pub use r2::{PlayerAirCarContact,ParkedHandback};
 pub mod trunks;
 mod steps;
+mod markets;
 pub mod prop_impacts;
 pub mod npc_prop_impacts;
 mod tires;
@@ -393,6 +394,7 @@ pub struct Scene {
     r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
     tree_frame_seconds: Option<f64>,
+    markets:Vec<markets::Pitch>,
     doorsteps: Option<Box<steps::Steps>>,
     benches:Option<Box<benches::Bank>>,
     pins: pins::Pins,
@@ -458,6 +460,7 @@ impl Scene {
             r2_walker_support:None,
             trunks: None,
             tree_frame_seconds: None,
+            markets:Vec::new(),
             doorsteps: None,
             benches:None,
             pins,
@@ -733,7 +736,7 @@ impl Scene {
             .iter()
             .map(|c| c.colliders.len())
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count()))
+            .checked_add(3*self.markets.len()+self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count()))
             .and_then(|n| n.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.count())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len());
@@ -798,6 +801,7 @@ impl Scene {
         if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
             trunks.replace(self.chunks[i].ticket,ticket,&cooked.world,&mut self.backend);
         }
+        if let Some(i)=old{for p in &mut self.markets{if p.ticket==self.chunks[i].ticket{p.ticket=ticket;}}}
         if let Some(i)=old && let Some(steps)=self.doorsteps.as_mut(){steps.replace(self.chunks[i].ticket,ticket);}
         let mut colliders = Vec::with_capacity(cooked.colliders.len());
         let mut panes=Vec::with_capacity(cooked.panes.len());
@@ -1071,6 +1075,7 @@ impl Scene {
                 self.backend.remove_static(h);
             }
         }
+        self.markets.retain(|p|{if p.ticket!=ticket{return true} for h in p.handles{self.backend.remove_static(h);}false});
         if let Some(b)=self.benches.as_mut(){b.retire(ticket,&mut self.backend);}
         if let Some(t)=self.trunks.as_mut(){t.retire_prepared(ticket);}
         self.expected.retain(|t| *t != ticket);
@@ -1114,7 +1119,7 @@ impl Scene {
     /// Diagnostic only; ordinary play and every new Scene start with timing off.
     pub fn set_solve_timing(&mut self,enabled:bool){self.backend.set_solve_timing(enabled);}
     fn static_colliders(&self) -> usize {
-        self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
+        3*self.markets.len()+self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
             + self.trunks.as_ref().map_or(0, |t| t.count())
             + self.doorsteps.as_ref().map_or(0, |s| s.count())
             + self.benches.as_ref().map_or(0, |b| b.count())
@@ -1125,6 +1130,7 @@ impl Scene {
         } else {
             0
         } + std::mem::size_of::<Self>()
+            + self.markets.capacity()*std::mem::size_of::<markets::Pitch>()
             + self.pins.owned_bytes()
             - std::mem::size_of::<pins::Pins>()
             + self.expected.capacity() * std::mem::size_of::<Ticket>()

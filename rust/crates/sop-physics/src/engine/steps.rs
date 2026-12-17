@@ -398,7 +398,7 @@ impl Scene {
             }
         }
         let static_count = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
-            + self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count());
+            + self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count())+3*self.markets.len();
         // Both prior and candidate shapes/records coexist through the cold
         // transaction. The existing reservations cover that actual peak.
         let target=self.status().shape_reservation_bytes.checked_add(new_bytes).ok_or(Error::Limit)?;

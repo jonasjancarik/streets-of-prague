@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1013 Stream Saturday farmers markets at the quay and roundabout (17 Dec 2026)
+
+Pinned farmersMarkets and marketStall now place the 35 and 24 scheduled pitches with real tile, water, street, slope and grid checks. Ticketed separate stamps retire without clearing overlapping obstacles. Rapier scenes share counter and rear tent foot colliders with the static arena, with geometry approximated by three fixed boxes per tent. Source signs and eight detail meshes use the canopy lit and shadow passes with a dedicated two-sided pipeline. Offline geometry SHA256 734406c550b3d09f83aa37eda1b1e3f13e8291761761c05b0000682b592c853e. Revalidate physical clearance, renderer and schedule during stabilization. Christmas markets are separate.
+
 ## R1012 Reconcile police dispatch, searches and armed pursuit (17 Dec 2026)
 
 Pinned e0af0444 police and main changes now reach wanted reports and cooldowns, first-star escape time, returning patrols, lead and side clearance for runners, braking at open doors, foot search progress and outrun, nearest arrest officer and weapon-dependent fire, accuracy and damage. Rapier retains physical movement. Added timing and accuracy regressions and changed shot continuation coverage to a moving driver. Strict native and Wasm checks and six-crate test compilation passed. Earlier police journeys require revalidation. Initial R995 findings remain separate.
