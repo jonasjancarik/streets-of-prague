@@ -228,6 +228,14 @@ pub(crate) fn drape(
     mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,street:bool,
     limits:g::Limits,cancel:&dyn Fn()->bool,
 )->Result<g::Arrays>{
+    // The parent worker may fund multiple meshes. A single subdivision
+    // takes at most its own hard allowance and reports actual peak usage.
+    let hard = g::Limits::default();
+    let limits = g::Limits {
+        bytes: limits.bytes.min(hard.bytes),
+        work: limits.work.min(hard.work),
+        ..limits
+    };
     for t in mesh.indices.as_chunks_mut::<3>().0 {
         let a = mesh.positions[t[0]];
         let b = mesh.positions[t[1]];

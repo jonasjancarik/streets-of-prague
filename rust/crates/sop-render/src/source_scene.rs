@@ -991,7 +991,7 @@ impl Renderer {
             .as_ref()
             .context("source overhead avatar not prepared")?;
         ensure!(
-            (actors==SourceActors::PortableCanonical || self.actors.len() == 1) && self.actors[0].source_actions && self.hud.is_some(),
+            (actors==SourceActors::PortableCanonical || self.actors.len() == 1) && self.actors[0].source_actions && self.has_scene_hud(),
             "source profile requires exact overhead avatar/HUD kit; generic fallback car not admitted"
         );
         validate_target_formats(

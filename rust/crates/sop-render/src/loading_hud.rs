@@ -4,15 +4,25 @@ use super::{Hud, HudPlacement, Renderer};
 
 pub struct LoadingHud {
     hud: Hud,
+    owner: std::sync::Arc<()>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     poster: Option<Box<crate::start_poster::Bank>>,
 }
 
 impl Renderer {
+    // Setup only compiles pipelines. The loading page continues drawing
+    // with this renderer's kit until the worker reclaims it for play.
+    pub(crate) fn has_scene_hud(&self) -> bool {
+        self.hud.is_some() || self.loading_hud_owner.strong_count() != 0
+    }
     pub fn take_loading_hud(&mut self) -> Option<LoadingHud> {
+        let hud = self.hud.take()?;
+        let owner = std::sync::Arc::new(());
+        self.loading_hud_owner = std::sync::Arc::downgrade(&owner);
         Some(LoadingHud {
-            hud: self.hud.take()?,
+            hud,
+            owner,
             poster: self.start_poster.take(),
             device: self.device.clone(),
             queue: self.queue.clone(),
@@ -20,6 +30,8 @@ impl Renderer {
     }
     pub fn return_loading_hud(&mut self, mut page: LoadingHud) {
         assert!(self.hud.is_none() && self.start_poster.is_none() && self.device == page.device);
+        assert!(self.loading_hud_owner.ptr_eq(&std::sync::Arc::downgrade(&page.owner)));
+        self.loading_hud_owner = std::sync::Weak::new();
         self.start_poster = page.poster.take();
         page.hud.state.invalidate();
         page.hud.count = 0;

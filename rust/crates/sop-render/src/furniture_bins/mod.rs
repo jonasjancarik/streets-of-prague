@@ -321,6 +321,11 @@ pub struct ReadyBins {
 }
 impl ReadyBins {
     #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn market_cards(&self, renderer: &Renderer, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, cards: &wgpu::Texture) -> wgpu::BindGroup {
+        // Stalls and seating share one pipeline layout. Only the atlas changes.
+        self.street_bank.bind(renderer, layout, sampler, cards)
+    }
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn terrace_layout(&self)->wgpu::BindGroupLayout{
         self.pipelines[0].get_bind_group_layout(2)
     }

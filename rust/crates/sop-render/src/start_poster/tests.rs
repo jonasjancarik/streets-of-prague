@@ -67,7 +67,11 @@ fn dx12_start_poster_upload_display_and_release() {
     let page = r.take_loading_hud().unwrap();
     assert!(r.start_poster_status().is_none());
     assert!(r.hud.is_none());
+    assert!(r.has_scene_hud());
+    assert!(r.take_loading_hud().is_none());
     r.return_loading_hud(page);
+    assert!(r.has_scene_hud());
+    assert!(r.loading_hud_owner.upgrade().is_none());
     assert!(r.start_poster_funded(&cache));
     assert!(r.hud.is_some());
     let mut previous = None;

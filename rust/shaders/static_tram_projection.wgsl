@@ -20,7 +20,9 @@ fn projection_ground(id:u32)->array<vec3<f32>,3>{
  return array<vec3<f32>,3>(projection_load(at).xyz,projection_load(at+4u).xyz,projection_load(at+8u).xyz);
 }
 fn projection_cross(a:vec2<f32>,b:vec2<f32>)->f32{return a.x*b.y-a.y*b.x;}
-fn projection_exponent(value:f32)->u32{return (bitcast<u32>(abs(value))>>23u)&255u;}
+// The mask excludes the sign bit. Applying abs before asuint can emit an
+// invalid integer operand modifier in optimized DX12 FXC bytecode.
+fn projection_exponent(value:f32)->u32{return (bitcast<u32>(value)>>23u)&255u;}
 fn projection_coordinate(point:vec2<f32>,source:array<vec4<f32>,3>)->f32{
  let u=source[1].xz-source[0].xz;let v=source[2].xz-source[0].xz;let p=point-source[0].xz;
  let d=projection_cross(u,v);let b=projection_cross(p,v)/d;let c=projection_cross(u,p)/d;

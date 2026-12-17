@@ -170,12 +170,8 @@ impl Renderer {
         let split=48+512*1024*4;
         let texture=crate::formed_sedan::upload_mips_levels(self,&mut encoder,&market_data[48..split],512,1024,wgpu::TextureFormat::Rgba8UnormSrgb,11);
         self.queue.submit([encoder.finish()]);
-        let view=texture.create_view(&Default::default());
         let sampler=self.device.create_sampler(&crate::formed_sedan::textures::sampler(true));
-        let cards=self.device.create_bind_group(&wgpu::BindGroupDescriptor{
-            label:Some("Source farmers market cards"),layout:&atlas,
-            entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},
-                wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&sampler)}]});
+        let cards = bins.market_cards(self, &atlas, &sampler, &texture);
         let stalls=crate::buffer_upload::create(&self.device,"Source market stalls",&market_data[split..],Usage::VERTEX);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Source terrace transforms"),
