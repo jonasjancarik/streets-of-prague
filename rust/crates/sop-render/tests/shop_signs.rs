@@ -86,7 +86,7 @@ fn exact_source_print_words_rows_and_decode_envelope() {
         a::SOURCE_SHA256
     );
     assert_eq!(a::WORDS[3], "KERAMIKA");
-    assert_eq!(a::WORDS.len(), 32);
+    assert_eq!(a::WORDS.len(), 38);
     let (p, s) = counted(|| a::PreparedShopSigns::embedded().unwrap());
     assert_eq!(p.rgba().len(), a::BASE_BYTES);
     assert!(s.peak + a::PreparedShopSigns::encoded().len() <= a::PREPARATION_BYTES);
@@ -104,8 +104,8 @@ fn exact_source_print_words_rows_and_decode_envelope() {
             .iter()
             .all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255)
     );
-    for row in 0..32 {
-        let lo = (31 - row) * 64 * 512 * 4;
+    for row in 0..38 {
+        let lo = (37 - row) * 64 * 512 * 4;
         let hi = lo + 64 * 512 * 4;
         assert!(
             p.rgba()[lo..hi]

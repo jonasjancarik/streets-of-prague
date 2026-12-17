@@ -4,7 +4,7 @@ impl Ready {
         &self,
         d: &wgpu::Device,
         q: crate::texture_filtering::Filtering,
-    ) -> [wgpu::BindGroup; 10] {
+    ) -> [wgpu::BindGroup; 26] {
         let views = self
             ._textures
             .each_ref()
@@ -40,7 +40,7 @@ impl Ready {
             })
         })
     }
-    pub(crate) fn publish_filtering(&mut self, binds: [wgpu::BindGroup; 10]) {
+    pub(crate) fn publish_filtering(&mut self, binds: [wgpu::BindGroup; 26]) {
         self.binds = binds;
     }
 }

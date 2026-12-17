@@ -5,11 +5,11 @@ use anyhow::{Result, ensure};
 use image::{ColorType, ImageDecoder, codecs::webp::WebPDecoder};
 use std::{io::Cursor, mem::size_of};
 pub const SHOP_HASH: [u8; 32] =
-    digest(b"65ab04074333fe6ebea0af9a4f2f42d9705142424fd1f1c5130a236b89589a7c");
+    digest(b"10293731d905842c31ec8da0f7ee0416a4379e93325e44e78bf6e357fd7ad3d2");
 pub const STRIP_HASH: [u8; 32] =
     digest(b"bc23f79c3c729c86b23a6bd97946431707273b316b2925e2bc0654e401d0b6e2");
-pub const GPU_TEXTURE_BYTES: u64 = 10_485_744;
-pub const BASE_BYTES: usize = 7_864_320;
+pub const GPU_TEXTURE_BYTES: u64 = 32_855_372;
+pub const BASE_BYTES: usize = 24_641_536;
 pub const CANONICAL_DECODE_REGRESSION_BYTES: usize = 64 * 1024 * 1024;
 pub struct CanonicalDisplayTextures {
     shops: Vec<u8>,
@@ -18,10 +18,10 @@ pub struct CanonicalDisplayTextures {
 impl CanonicalDisplayTextures {
     pub fn validate_encoded(shops: &[u8], strips: &[u8], max_dimension: u32) -> Result<()> {
         ensure!(
-            max_dimension >= 1024,
-            "source display textures need1024 dimension"
+            max_dimension >= 5120,
+            "source display textures need 5120 dimension"
         );
-        for (bytes, len, hash) in [(shops, 331738, SHOP_HASH), (strips, 199752, STRIP_HASH)] {
+        for (bytes, len, hash) in [(shops, 896386, SHOP_HASH), (strips, 199752, STRIP_HASH)] {
             ensure!(
                 bytes.len() == len && sha256(bytes) == hash,
                 "canonical display texture length/SHA256"
@@ -38,7 +38,7 @@ impl CanonicalDisplayTextures {
     pub fn decode(shops: &[u8], strips: &[u8], max_dimension: u32) -> Result<Self> {
         Self::validate_encoded(shops, strips, max_dimension)?;
         Ok(Self {
-            shops: decode(shops, 1024, 1024)?,
+            shops: decode(shops, 1024, 5120)?,
             strips: decode(strips, 1024, 896)?,
         })
     }

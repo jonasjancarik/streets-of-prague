@@ -63,6 +63,7 @@ pub struct SourceLook {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SourceLightingSnapshot {
+    pub hour:f64,
     pub elevation: f64,
     pub azimuth: f64,
     /// Target-to-light offset used by the source directional light, metres.
@@ -400,6 +401,7 @@ pub(crate) fn source_light_parts(
     ];
     let len = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
     let out = SourceLightingSnapshot {
+        hour:input.sec_of_day/3600.,
         elevation: el,
         azimuth: az,
         offset,

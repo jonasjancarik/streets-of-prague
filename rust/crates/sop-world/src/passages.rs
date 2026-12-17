@@ -77,7 +77,7 @@ impl Prepared {
         if let Some(l)=&result.lining{
             let n=l.position.len()/3;ensure!(l.position.len().is_multiple_of(9)&&n<=262144*3&&l.color.len()==n*3&&l.uv.len()==n*2&&l.finish.len()==n&&l.portal_position.len().is_multiple_of(9)&&l.portal_position.len()<=262144*9&&l.portal_color.len()==l.portal_position.len(),"actual lining attributes");
             ensure!(l.position.iter().chain(&l.color).chain(&l.uv).chain(&l.finish).chain(&l.portal_position).chain(&l.portal_color).all(|n|n.is_finite()&&n.abs()<1e6),"finite passage lining");
-            ensure!(l.finish.iter().all(|n|n.fract()==0.&&(0. ..=8.).contains(n)),"Source lining finish");
+            ensure!(l.finish.iter().all(|n|n.fract()==0.&&(0. ..=24.).contains(n)),"Source lining finish");
             for f in l.finish.as_chunks::<3>().0{ensure!(f.iter().all(|v|*v==f[0]),"one actual lining finish per triangle");}
         }
         ensure!(result.retained_bytes()<=RETAINED_LIMIT,"passage retained credit");Ok(Arc::new(result))

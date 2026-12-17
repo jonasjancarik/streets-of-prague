@@ -216,7 +216,7 @@ impl Inputs {
         #[derive(serde::Deserialize)]
         struct Shops {
             trades:Vec<String>,
-            shops: Vec<[f64; 5]>,
+            shops: Vec<Vec<f64>>,
         }
         #[derive(serde::Deserialize)]
         struct Furniture {
@@ -238,11 +238,11 @@ impl Inputs {
                 if path == "shops.json" {
                     let data=serde_json::from_slice::<Shops>(&raw)?;
                     let valid = |trade:f64| trade>=0. && trade.fract()==0. && trade < data.trades.len() as f64;
-                    rays.try_reserve_exact(data.shops.iter().filter(|r|valid(r[4])).count())?;
+                    rays.try_reserve_exact(data.shops.iter().filter(|r|r.len()>=5 && valid(r[4])).count())?;
                     for r in data.shops {
                         // Source mappedFrontages.read only emits a ray for
                         // an actual entry of the trade array.
-                        if !valid(r[4]) { continue; }
+                        if !(5..=7).contains(&r.len()) || !valid(r[4]) { continue; }
                         let name=&data.trades[r[4] as usize];
                         let [stock,word]=crate::building_close::tables().trades.get(name).copied().unwrap_or([-1,-1]);
                         rays.push([r[0], r[1], r[2], r[3], 10.,f64::from(stock),f64::from(word)]);

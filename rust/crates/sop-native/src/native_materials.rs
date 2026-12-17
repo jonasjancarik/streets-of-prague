@@ -81,12 +81,9 @@ pub async fn pavement(a: &Assets, loan: Loan) -> Result<Arc<pavement_assets::Pre
     decode(loan, move || Prepared::decode(&close, &relief)).await
 }
 pub async fn passages(a: &Assets, loan: Loan) -> Result<Arc<native_passages::assets::Prepared>> {
-    let (passage, shops) = tokio::try_join!(
-        a.read_bounded("passage-finishes.webp", 256366),
-        a.read_bounded("shop-displays.webp", 331738)
-    )?;
+    let passage=a.read_bounded("passage-finishes.webp",256366).await?;
     decode(loan, move || {
-        native_passages::assets::Prepared::decode(&passage, &shops)
+        native_passages::assets::Prepared::decode(&passage)
     })
     .await
 }

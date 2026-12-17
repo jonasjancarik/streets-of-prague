@@ -100,13 +100,15 @@ fn box_times(face:vec2<f32>,size:vec2<f32>,depth:f32,ray:vec3<f32>)->vec4<f32>{
 }
 fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  let width=f.z/b*2.;let height=storey(f).x;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
- let design=select(floor(pick(seed,column,9.)*4.),clamp(floor(frontage)-1.,0.,3.),frontage>=1.);
+ let design=modulo(floor(frontage),64.)-1.;
  let depth=1.05;let face=vec2(width*(1.-fract(f.x/width)),f.y);
  let ray=vec3(dot(eye,vec3(n.z,0.,-n.x)),eye.y,max(.001,-dot(eye,n)));
  let times=box_times(face,vec2(width,height),depth,ray);let tx=times.x;let ty=times.y;let tz=times.z;
  let hit=vec3(face,0.)+ray*times.w;
- let u=clamp(hit.x/width,.012,.988);let v=clamp(hit.y/height,.012,.988);
- let uv=vec2(modulo(design,2.)+u,1.-floor(design/2.)+v)*.5;
+ let v=hit.y/height;let sx=(hit.x-width*.25)/2.2+.5;
+ let sy=clamp((hit.y-height*.52)/2.2+.5,v*.28,v*.2+.8);
+ let section=clamp(vec2(1.-abs(modulo(sx,2.)-1.),sy),vec2(.012),vec2(.988));
+ let uv=(vec2(modulo(design,2.),9.-floor(design*.5))+section)/vec2(2.,10.);
  let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
  let stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
  let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));

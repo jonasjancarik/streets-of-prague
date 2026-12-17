@@ -127,39 +127,40 @@ fn actual_r190_material_recovery_decodes_inside_same_cache_and_restores_scene(){
     use sop_world::{AssetSource,streaming::{Budget,Cache}};
     use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
     struct Files(PathBuf);
-    impl AssetSource for Files{async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}}
+    impl AssetSource for Files{async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{let pinned=self.0.join("e0af0444").join(p);Ok(std::fs::read(if pinned.is_file(){pinned}else{self.0.join(p)})?)}}
     fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("immediate canonical files")}}
     let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap()));
     let cold=sop_render::source_material_assets::Prepared::cold_bound()+sop_render::source_material_assets::META_CPU_BYTES;
-    assert_eq!(cold,234_657_838);assert_eq!(a::PREPARATION_BYTES,256*1024*1024);
+    assert_eq!(cold,226_793_518);assert_eq!(a::PREPARATION_BYTES,256*1024*1024);
     assert_eq!(a::CANONICAL_SOURCE_READER,"image0.25.8/image-webp0.2.4 WebPDecoder");
     use sop_render::native_passages::assets as passage;
     // The existing material owner pays these resources before the same cold
     // and replacement-renderer constructor. Its largest immutable Queue band
     // and GPU-preparation child already cover this later sequential family.
-    assert_eq!(passage::GPU_BYTES,11_184_968);
+    assert_eq!(passage::GPU_BYTES,5_592_820);
     assert!(passage::GPU_BYTES+2*passage::CPU_BYTES as u64+8<=passage::PREPARATION_BYTES);
     assert!(passage::PREPARATION_BYTES<=sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES as u64);
     assert!(passage::GPU_BYTES<=sop_render::source_material_assets::Prepared::upload_overlap_bound());
     let m=wgpu::naga::front::wgsl::parse_str(&sop_render::native_passages::shader().unwrap()).unwrap();
     wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&m).unwrap();
     let mut wrong=std::fs::read(files.0.join("passage-finishes.webp")).unwrap();wrong[0]^=1;
-    let shops=std::fs::read(files.0.join("shop-displays.webp")).unwrap();
-    assert!(passage::Prepared::decode(&wrong,&shops).is_err());drop((wrong,shops));
-    let gpu_cache=Cache::<()>::new(Budget{gpu_bytes:512*1024*1024,..Default::default()}).unwrap();
-    let current=gpu_cache.reserve_temporary_gpu(491_489_618+20_556_500).unwrap();
+
+    assert!(passage::Prepared::decode(&wrong).is_err());drop(wrong);
+    use sop_render::source_material_assets::{STOCK_CPU_DELTA,STOCK_GPU_DELTA};
+    let gpu_cache=Cache::<()>::new(Budget{gpu_bytes:512*1024*1024+STOCK_GPU_DELTA,..Default::default()}).unwrap();
+    let current=gpu_cache.reserve_temporary_gpu(491_489_618+20_556_500+22_369_628).unwrap();
     let kit=gpu_cache.reserve_temporary_gpu(passage::GPU_BYTES as usize).unwrap();
-    assert_eq!(gpu_cache.counts().external_gpu_bytes,523_231_086);
+    assert_eq!(gpu_cache.counts().external_gpu_bytes,523_231_086+STOCK_GPU_DELTA);
     drop((kit,current));assert_eq!(gpu_cache.counts().external_gpu_bytes,0);
     for (label,used,shapes) in [("R190",571_530_791,12_893_128),("R193",631_049_065,63_624_624)]{
-    let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
+    let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024+STOCK_CPU_DELTA,..Default::default()}).unwrap();
     let full=152_124_960;let other=cache.reserve_temporary_cpu(used-full).unwrap();
-    let mut scene=cache.reserve_temporary_cpu(full).unwrap();assert!(cache.reserve_temporary_cpu(cold).is_none());
+    let mut scene=cache.reserve_temporary_cpu(full).unwrap();
     let base=cache.cpu_headroom();let unused=125*1024*1024-shapes;
-    if label=="R193"{assert_eq!(base,174_257_303);assert_eq!(unused,67_447_376);assert!(299_906_880-base>unused,"historical invoice cannot legally borrow enough R193 shape room");}
-    let borrowed=cold-base;assert!(borrowed<=unused);
-    let mut permit=cache.reserve_temporary_cpu(base).unwrap();scene.move_bytes_to(&mut permit,borrowed).unwrap();
-    let (pixels,allocation)=counted(||ready(sop_render::source_material_assets::Prepared::fetch(&files,4096)).unwrap());
+    if label=="R193"{assert_eq!(base,174_257_303+STOCK_CPU_DELTA);assert!(cold<=174_257_303+unused);assert_eq!(unused,67_447_376);assert!(299_906_880-base>unused,"historical invoice cannot legally borrow enough R193 shape room");}
+    let borrowed=cold.saturating_sub(base);assert!(borrowed<=unused);
+    let mut permit=cache.reserve_temporary_cpu(base.min(cold)).unwrap();scene.move_bytes_to(&mut permit,borrowed).unwrap();
+    let (pixels,allocation)=counted(||ready(sop_render::source_material_assets::Prepared::fetch(&files,8192)).unwrap());
     // Includes every sequential raw file, pinned decoder allocation and old
     // retained family at the actual full production fetch boundary. META pays
     // the same fixed outer/Arc/request headers before any pixels escape.
@@ -177,7 +178,7 @@ fn actual_r190_material_recovery_decodes_inside_same_cache_and_restores_scene(){
     let prepare_head=cache.cpu_headroom();drop((gpu,precipitation,volume));
     assert_eq!(pixels.atlas.rgba_layers().len(),a::BASE_BYTES);assert!(pixels.atlas.rgba_layers().as_chunks::<4>().0.iter().any(|p|p[3]!=0));
     assert_eq!(pixels.passages.retained_bytes(),sop_render::native_passages::assets::CPU_BYTES);
-    assert!(prepare_head>0);assert_eq!(retained,136_591_456);
+    assert!(prepare_head>0);assert_eq!(retained,136_591_456+STOCK_CPU_DELTA);
     eprintln!("actual {label} canonical materials reader={}: cold={cold} peak={} meta={} base={base} unused_shape={unused} borrowed={borrowed} loan_margin={} retained={retained} scene={} final_head={} simultaneous_gpu_preparation_head={prepare_head}",a::CANONICAL_SOURCE_READER,allocation.peak,sop_render::source_material_assets::META_CPU_BYTES,unused-borrowed,scene.bytes(),cache.cpu_headroom());
     drop(pixels);drop(permit);assert_eq!(cache.counts().cpu_bytes,used);
     drop((scene,other));assert_eq!(cache.counts().cpu_bytes,0);

@@ -14,7 +14,7 @@ pub fn shader()->Result<String>{
     source=source.replace("@location(2) color: vec3<f32>)","@location(2) color: vec3<f32>,@location(3) passage_uv:vec2<f32>)").replace("out.view_depth=out.clip.w;return out;","out.passage_uv=passage_uv;out.view_depth=out.clip.w;return out;");
     source.push_str(include_str!("../../../shaders/native_passages.wgsl"));Ok(source)
 }
-pub(crate) struct Ready {owner:Arc<()>,shared:Arc<()>,samples:u32,pipeline:crate::antialiasing::Pipeline,binds:[wgpu::BindGroup;10],_textures:[wgpu::Texture;2],_finish:[wgpu::Buffer;10]}
+pub(crate) struct Ready {owner:Arc<()>,shared:Arc<()>,samples:u32,pipeline:crate::antialiasing::Pipeline,binds:[wgpu::BindGroup;26],_textures:[wgpu::Texture;2],_finish:[wgpu::Buffer;26]}
 impl Ready{
     pub(crate) fn check(&self,owner:&Arc<()>,shared:&Arc<()>,samples:u32)->Result<()>{ensure!(Arc::ptr_eq(&self.owner,owner)&&Arc::ptr_eq(&self.shared,shared)&&self.samples==samples,"passage renderer/atmosphere owner");Ok(())}
     pub(crate) fn bind<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,finish:u8){pass.set_pipeline(&self.pipeline);pass.set_bind_group(1,&self.binds[usize::from(finish)],&[]);}
@@ -32,10 +32,10 @@ impl crate::Renderer{
         for format in[wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureFormat::Rgba8UnormSrgb]{crate::building_plaster_mips::validate_format(self.adapter.get_texture_format_features(format),self.adapter.get_downlevel_capabilities().flags)?;}
         let code=shader()?;self.device_loss.poll_and_check(&self.device,&self.lighting_owner)?;
         let passage_picture=self.picture(&source.passage,[assets::WIDTH,assets::WIDTH],true)?;
-        let shops_picture=self.picture(&source.shops,[assets::WIDTH,assets::WIDTH],true)?;
+        let shops=self.native_display.as_ref().context("shared authenticated shop texture")?.shop_texture();
         let oom=self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);let validation=self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let passage=passage_picture.prepare_mips(wgpu::TextureFormat::Rgba8Unorm);
-        let shops=shops_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
+
         let texture=|binding|wgpu::BindGroupLayoutEntry{binding,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None};
         let layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source passage two actual atlases and finish"),entries:&[
             wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:std::num::NonZeroU64::new(16)},count:None},texture(1),texture(2),
@@ -44,7 +44,7 @@ impl crate::Renderer{
         let sampler=self.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source passage atlas bilinear/trilinear"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,mipmap_filter:wgpu::MipmapFilterMode::Linear,anisotropy_clamp:1,..Default::default()});
         let stock_sampler=self.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source shop stock anisotropy4"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,mipmap_filter:wgpu::MipmapFilterMode::Linear,anisotropy_clamp:self.texture_filtering.authored(4),..Default::default()});
         let pv=passage.create_view(&Default::default());let sv=shops.create_view(&Default::default());
-        let finish=std::array::from_fn::<_,10,_>(|i|self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source per-chunk passage finish"),contents:bytemuck::cast_slice(&[i as u32,0,0,0]),usage:wgpu::BufferUsages::UNIFORM}));
+        let finish=std::array::from_fn::<_,26,_>(|i|self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source per-chunk passage finish"),contents:bytemuck::cast_slice(&[i as u32,0,0,0]),usage:wgpu::BufferUsages::UNIFORM}));
         let binds=std::array::from_fn(|i|self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source passage finish and immutable atlases"),layout:&layout,entries:&[
             wgpu::BindGroupEntry{binding:0,resource:finish[i].as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::TextureView(&pv)},wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::TextureView(&sv)},wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&sampler)},wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::Sampler(&stock_sampler)}]}));
         let empty=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("passage unused group2"),entries:&[]});
@@ -59,5 +59,5 @@ impl crate::Renderer{
         self.native_passages=Some(Ready{owner:self.lighting_owner.clone(),shared:shared.token.clone(),samples,pipeline,binds,_textures:[passage,shops],_finish:finish});self.source_generation=generation;Ok(())
     }
     pub fn native_passages_ready(&self)->bool{self.native_passages.is_some()}
-    pub fn retained_native_passage_gpu_bytes(&self)->u64{self.native_passages.as_ref().map_or(0,|r|r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>()+r._finish.iter().map(wgpu::Buffer::size).sum::<u64>())}
+    pub fn retained_native_passage_gpu_bytes(&self)->u64{self.native_passages.as_ref().map_or(0,|r|crate::texture_resolution::rgba_texture_bytes(&r._textures[0])+r._finish.iter().map(wgpu::Buffer::size).sum::<u64>())}
 }

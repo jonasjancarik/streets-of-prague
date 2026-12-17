@@ -65,7 +65,7 @@ impl NativeDisplayFrame {
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_stone::validate_limits(l)?;
     ensure!(
-        l.max_texture_dimension_2d >= 1024
+        l.max_texture_dimension_2d >= 5120
             && l.max_bindings_per_bind_group >= 8
             && l.max_samplers_per_shader_stage >= 6
             && l.max_sampled_textures_per_shader_stage >= 9,
@@ -318,6 +318,7 @@ impl ReadyNativeDisplay {
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
     }
+    pub(super) fn shop_texture(&self)->wgpu::Texture{self._textures[0].clone()}
     pub(crate) fn views(&self) -> [wgpu::TextureView; 2] {
         self._textures
             .each_ref()
@@ -370,7 +371,7 @@ impl crate::Renderer {
                 .as_ref()
                 .and_then(crate::car_environment::CarEnvironment::strips_texture),
             self.texture_filtering,
-            self.picture(assets.shops(),[1024,1024],true)?,
+            self.picture(assets.shops(),[1024,5120],true)?,
             self.car_environment.as_ref().and_then(crate::car_environment::CarEnvironment::strips_texture).is_none().then(||self.picture(assets.strips(),[1024,896],true)).transpose()?,
         )
         .await?;

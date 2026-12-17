@@ -49,6 +49,7 @@ pub struct Tables {
     pub openings: Vec<Vec<Vec<f64>>>,
     pub caps: Vec<Vec<[f64; 2]>>,
     pub words: Vec<String>,
+    pub stock_signs:[i32;20],
     pub trades: BTreeMap<String, [i32; 2]>,
 }
 pub fn tables() -> &'static Tables {

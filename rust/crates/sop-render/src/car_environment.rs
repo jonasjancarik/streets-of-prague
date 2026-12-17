@@ -44,7 +44,7 @@ const _: () = assert!(STRIP_TEXTURE_BYTES == 4_893_340);
 // The display owner's charge is exactly the shop chain (1024x1024, 11
 // levels: 5,592,404 B) plus this one, so its share stays exact when adopted.
 const _: () = assert!(
-    crate::display_textures::GPU_TEXTURE_BYTES - STRIP_TEXTURE_BYTES == 5_592_404
+    crate::display_textures::GPU_TEXTURE_BYTES - STRIP_TEXTURE_BYTES == 27_962_032
 );
 
 pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {

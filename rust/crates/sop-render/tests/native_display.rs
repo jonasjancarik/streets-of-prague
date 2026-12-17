@@ -10,7 +10,7 @@ use std::{
 };
 #[path = "support/shader_math.rs"]
 mod shader_math;
-const SHOPS: &[u8] = include_bytes!("../../../../public/shop-displays.webp");
+const SHOPS: &[u8] = include_bytes!("../../../../public/e0af0444/shop-displays.webp");
 const STRIPS: &[u8] = include_bytes!("../../../../public/reflections.webp");
 #[derive(Clone, Copy, Default)]
 struct Stats {
@@ -89,10 +89,10 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, Stats) {
 #[test]
 fn canonical_source_texture_bytes_decode_overlap_and_limits() {
     let (_, s) =
-        counted(|| CanonicalDisplayTextures::validate_encoded(SHOPS, STRIPS, 2048).unwrap());
+        counted(|| CanonicalDisplayTextures::validate_encoded(SHOPS, STRIPS, 8192).unwrap());
     assert_eq!(s.allocations, 0);
-    let (p, s) = counted(|| CanonicalDisplayTextures::decode(SHOPS, STRIPS, 2048).unwrap());
-    assert_eq!(p.shops().len(), 1024 * 1024 * 4);
+    let (p, s) = counted(|| CanonicalDisplayTextures::decode(SHOPS, STRIPS, 8192).unwrap());
+    assert_eq!(p.shops().len(), 1024 * 5120 * 4);
     assert_eq!(p.strips().len(), 1024 * 896 * 4);
     assert_eq!(s.live, display_textures::BASE_BYTES);
     assert_eq!(p.retained_cpu_bytes(), s.live + std::mem::size_of_val(&p));
@@ -113,11 +113,11 @@ fn canonical_source_texture_bytes_decode_overlap_and_limits() {
     let mut changed = SHOPS.to_vec();
     let end = changed.len() - 1;
     changed[end] ^= 1;
-    let (r, s) = counted(|| CanonicalDisplayTextures::decode(&changed, STRIPS, 2048));
+    let (r, s) = counted(|| CanonicalDisplayTextures::decode(&changed, STRIPS, 8192));
     assert!(r.is_err());
     assert!(s.peak < 1024);
     assert!(CanonicalDisplayTextures::decode(SHOPS, &STRIPS[..STRIPS.len() - 1], 2048).is_err());
-    assert!(CanonicalDisplayTextures::validate_encoded(SHOPS, STRIPS, 1023).is_err());
+    assert!(CanonicalDisplayTextures::validate_encoded(SHOPS, STRIPS, 5119).is_err());
     let bytes = |mut w: u64, mut h: u64| {
         let mut sum = 0;
         loop {
@@ -131,7 +131,7 @@ fn canonical_source_texture_bytes_decode_overlap_and_limits() {
         sum
     };
     assert_eq!(
-        bytes(1024, 1024) + bytes(1024, 896),
+        bytes(1024, 5120) + bytes(1024, 896),
         display_textures::GPU_TEXTURE_BYTES
     );
 }

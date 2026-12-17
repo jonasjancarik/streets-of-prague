@@ -596,10 +596,14 @@ pub(crate) fn prepare_limited(
                         },
                         |m| m.1 >= 0,
                     );
-                let trade = mapped.map_or_else(
-                    || (pick(seed, group as f64, 9.) * 4.).floor() as i32,
-                    |m| m.1,
-                );
+                let room=mapped.or_else(||if shop{displays.get(&other).copied()}else{None});
+                let any=(pick(seed,group as f64,9.)*20.).floor() as usize;
+                let stock=match room{
+                    Some((id,_)) if id>=0=>id as usize,
+                    Some(_) if any==14=>15,
+                    _=>any,
+                };
+                let trade=mapped.map_or_else(||tables().stock_signs[stock],|m|m.1);
                 let furnishing = pick(seed, j as f64, 20. + row as f64);
                 let shape_key = layer * 4 + usize::from(row > 0) * 2 + usize::from(awning);
                 if let std::collections::btree_map::Entry::Vacant(e) = shapes.entry(shape_key) {
@@ -658,7 +662,7 @@ pub(crate) fn prepare_limited(
                     } else if kind == 13 {
                         Some(f64::from(trade))
                     } else if kind == 9 {
-                        mapped.filter(|m| m.0 >= 0).map(|m| f64::from(m.0 + 1))
+                        Some((stock+1) as f64)
                     } else {
                         None
                     };

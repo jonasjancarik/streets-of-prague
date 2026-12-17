@@ -40,7 +40,7 @@ impl Prepared {
             for(i,t)in l.portal_position.as_chunks::<9>().0.iter().enumerate(){
                 let a=glam::DVec3::from_slice(&t[..3]);let b=glam::DVec3::from_slice(&t[3..6]);let c=glam::DVec3::from_slice(&t[6..]);let n=(b-a).cross(c-a).normalize_or_zero().as_vec3().to_array();let first=added.vertices.len();
                 for v in 0..3{let at=i*3+v;added.vertices.push(Vertex{position:[t[v*3]as f32,t[v*3+1]as f32,t[v*3+2]as f32],normal:n,color:std::array::from_fn(|k|l.portal_color[at*3+k]as f32),uv:[0.;2]});}
-                added.materials.push(MaterialRange{vertices:first..first+3,family:MaterialFamily::Passage(9)});
+                added.materials.push(MaterialRange{vertices:first..first+3,family:MaterialFamily::Passage(25)});
             }
             if added.vertices.len()>beginning{
                 added.double_sided.push(beginning..added.vertices.len());

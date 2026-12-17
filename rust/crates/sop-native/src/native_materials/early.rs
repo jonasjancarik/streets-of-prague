@@ -8,7 +8,7 @@ use sop_render::{
 };
 use std::{sync::Arc, time::Instant};
 
-pub const BYTES: usize = 80 * 1024 * 1024;
+pub const BYTES: usize = 96 * 1024 * 1024;
 const _: () = assert!(
     display::CANONICAL_DECODE_REGRESSION_BYTES <= BYTES
         && display::BASE_BYTES + plaster::CANONICAL_DECODE_REGRESSION_BUDGET < BYTES
@@ -25,7 +25,7 @@ pub struct Early {
 
 pub async fn displays(a: &Assets, loan: Loan, limit: u32) -> Result<Arc<CanonicalDisplayTextures>> {
     let (shops, strips) = tokio::try_join!(
-        a.read_bounded("shop-displays.webp", 331738),
+        a.read_bounded("shop-displays.webp", 896386),
         a.read_bounded("reflections.webp", 199752)
     )?;
     decode(loan, move || {
@@ -49,7 +49,7 @@ pub async fn cold(a: Assets, credit: TemporaryCpu, trace: Arc<Trace>) -> Early {
     // Decode against the exact asset dimensions. The consumer must still
     // check the real adapter limit before taking either texture.
     let result = Early {
-        displays: Some(displays(&a, loan.clone(), 1024).await),
+        displays: Some(displays(&a, loan.clone(), 5120).await),
         stone: Some(stone(&a, loan.clone(), plaster::WIDTH).await),
         vegetation: Some(vegetation(&a, loan.clone()).await),
         _loan: loan,

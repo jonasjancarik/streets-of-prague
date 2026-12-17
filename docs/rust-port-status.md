@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1028 Share twenty shop interiors across street and passage materials (17 Dec 2026)
+
+Rebuilt e0af0444 trade tables and 38 Czech word masks. Connected neighbouring stock, mapped vacancy rules, shelving scale, night lighting and the enlarged authenticated image to native displays and passage finishes. Both retain a single copy. Sequential recovery decodes the large facade first, with the fixed stock delta charged separately from portable page capacity. Strict native and Wasm checks and native, render and world test compilation passed. Recheck actual constrained recovery, shader validity, stock seams and passage lighting. Mapped names and window films follow.
+
 ## R1027 Carry local campaign artwork through moving cases and survey shelter panels (17 Dec 2026)
 
 Regenerated five banks from the e0af0444 constructors and authenticated the 1024-square furniture image and the replacement fence image. Source print selection follows each tile’s first case and remains with the rigid descriptor after detachment. Shelter paper uses both sides of the actual lightbox and receives lighting without casting duplicate shadows. Updated counts, fixed heights, UVs and storage. Native and Wasm strict checks and native/world/render/physics test compilation passed. New surface normal and triplanar details still need integration. Revalidate physical bounds, night prints, filtering and recovery.

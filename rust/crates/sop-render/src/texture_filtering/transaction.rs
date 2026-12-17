@@ -35,7 +35,7 @@ struct PreparedFiltering {
     ironwork:Option<wgpu::BindGroup>,
     fences: Option<Vec<wgpu::BindGroup>>,
     charles: Option<[wgpu::BindGroup; 2]>,
-    passages: Option<[wgpu::BindGroup; 10]>,
+    passages: Option<[wgpu::BindGroup; 26]>,
     stop: Option<(wgpu::BindGroup, wgpu::Sampler)>,
     metro: Option<(wgpu::BindGroup, wgpu::Sampler)>,
     tunnel: Option<([wgpu::BindGroup; 2], wgpu::Sampler)>,

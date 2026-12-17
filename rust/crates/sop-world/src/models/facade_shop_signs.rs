@@ -9,10 +9,10 @@ mod descriptor {
 pub use descriptor::{CACHE_SHA256, SOURCE_SHA256, WORDS};
 const CACHE: &[u8] = include_bytes!("../../../../assets/facade-shop-signs-v1.bin");
 pub const WIDTH: u32 = 512;
-pub const HEIGHT: u32 = 2048;
+pub const HEIGHT: u32 = 2432;
 pub const LEVELS: u32 = 12;
-pub const BASE_BYTES: usize = 4194304;
-pub const GPU_BYTES: u64 = 5592412;
+pub const BASE_BYTES: usize = 4980736;
+pub const GPU_BYTES: u64 = 6640980;
 pub const PREPARATION_BYTES: usize = 10 * 1024 * 1024;
 #[derive(Deserialize)]
 struct Meta {
@@ -57,7 +57,7 @@ impl PreparedShopSigns {
             meta.version == 1
                 && meta.width == WIDTH
                 && meta.height == HEIGHT
-                && meta.words.len() == 32
+                && meta.words.len() == 38
                 && meta.words.iter().zip(WORDS).all(|(a, b)| a == b)
                 && meta.colour.is_empty()
                 && meta.flip

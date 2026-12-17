@@ -12,6 +12,11 @@ pub struct Prepared {
     pub setts: crate::native_setts::assets::Prepared,
     pub passages: crate::native_passages::assets::Prepared,
 }
+// Net fixed content increase over the previous two separately paid stock
+// copies. Do not consume any of the streaming cache reserved for live pages.
+pub const STOCK_CPU_DELTA: usize = crate::display_textures::BASE_BYTES - 7_864_320 - 4_194_304 - std::mem::size_of::<Vec<u8>>();
+pub const STOCK_GPU_DELTA: usize = (crate::display_textures::GPU_TEXTURE_BYTES + crate::native_passages::assets::GPU_BYTES - 10_485_744 - 11_184_968) as usize;
+const _: () = assert!(crate::display_textures::CANONICAL_DECODE_REGRESSION_BYTES + crate::facade_atlas::BASE_BYTES <= crate::facade_atlas::CANONICAL_SOURCE_PREPARATION_BYTES);
 pub const META_CPU_BYTES: usize = 4 * 1024 * 1024;
 pub const GPU_PREPARATION_CPU_BYTES: usize = 32 * 1024 * 1024;
 pub const TUNNEL_GPU_BYTES: u64 = 8_388_600;
@@ -53,14 +58,14 @@ impl Prepared {
             &assets.read("street-plaster.webp").await?,
             max_dimension,
         )?;
+        let atlas = crate::facade_atlas::CanonicalFacadeAtlas::decode_source(
+            &assets.read("facades.webp").await?,
+            &assets.read("facades-mask.webp").await?,
+        )?;
         let displays = crate::display_textures::CanonicalDisplayTextures::decode(
             &assets.read("shop-displays.webp").await?,
             &assets.read("reflections.webp").await?,
             max_dimension,
-        )?;
-        let atlas = crate::facade_atlas::CanonicalFacadeAtlas::decode_source(
-            &assets.read("facades.webp").await?,
-            &assets.read("facades-mask.webp").await?,
         )?;
         let asphalt = crate::native_asphalt::assets::Prepared::decode(
             &assets.read("street-asphalt.webp").await?,
@@ -72,11 +77,10 @@ impl Prepared {
         let setts = crate::native_setts::assets::Prepared::decode(
             &assets.read("street-setts.webp").await?,
         )?;
-        // Last: both authenticated atlases fit below the earlier facade decode
+        // Last: authenticated passage finishes fit below the earlier facade decode
         // peak, with every preceding family's pixels still retained and paid.
         let passages = crate::native_passages::assets::Prepared::decode(
             &assets.read("passage-finishes.webp").await?,
-            &assets.read("shop-displays.webp").await?,
         )?;
         Ok(Self {
             sky,
@@ -113,7 +117,8 @@ impl Prepared {
         crate::facade_atlas::CANONICAL_SOURCE_PREPARATION_BYTES
             + crate::sky_textures::BANK_BYTES
             + crate::building_plaster_base::BASE_BYTES
-            + crate::display_textures::BASE_BYTES
+            // Decode stock after the atlas. Its decoder plus retained atlas
+            // pixels fits inside the same sequential allocation.
     }
     /// Fixed material buffers/textures plus full atmosphere map allowance.
     /// Actual HDR target, foreground and page owners are charged separately.

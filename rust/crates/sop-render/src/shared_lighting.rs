@@ -14,6 +14,7 @@ pub struct LightingUniform {
     sun_radiance: [f32; 4],
     hemi_sky: [f32; 4],
     hemi_ground: [f32; 4],
+    // The fourth channel is local game time in hours for shop lighting.
     sky_ref: [f32; 4],
     street_ref: [f32; 4],
     cloud: [f32; 4],
@@ -28,7 +29,7 @@ impl LightingUniform {
             sun_radiance: v(s.sun_radiance),
             hemi_sky: v(s.hemi_sky),
             hemi_ground: v(s.hemi_ground),
-            sky_ref: v(s.sky_ref),
+            sky_ref: [s.sky_ref[0] as f32,s.sky_ref[1] as f32,s.sky_ref[2] as f32,s.hour as f32],
             street_ref: v(s.street_ref),
             cloud: [
                 s.cloud[0] as f32,
@@ -66,7 +67,7 @@ impl LightingUniform {
             self.sun_radiance,
             self.hemi_sky,
             self.hemi_ground,
-            self.sky_ref,
+
             self.street_ref,
         ] {
             ensure!(
@@ -74,6 +75,7 @@ impl LightingUniform {
                 "shared lighting radiance/padding invalid"
             );
         }
+        ensure!(self.sky_ref[..3].iter().all(|v|*v>=0.) && (0. ..=24.).contains(&self.sky_ref[3]),"shared sky and shop hour");
         let d = self.sun_direction;
         ensure!(
             matches!(d[3],0.|1.) && (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - 1.).abs() <= 1e-5,

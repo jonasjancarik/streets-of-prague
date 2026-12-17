@@ -29,7 +29,7 @@ pub fn shader() -> String {
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_windows::validate_limits(l)?;
     ensure!(
-        l.max_texture_dimension_2d >= 2048
+        l.max_texture_dimension_2d >= 2432
             && l.max_bindings_per_bind_group >= 13
             && l.max_sampled_textures_per_shader_stage >= 9
             && l.max_samplers_per_shader_stage >= 8
