@@ -81,7 +81,12 @@ impl ArrivalSearch {
     /// At most 2048 five-cell footprints per call, even on a fully blocked
     /// district. Missing terrain retries the same footprint, including its
     /// centre, so a partially ready pavement cannot win.
-    pub fn advance(&mut self, mut cell: impl FnMut(f64, f64) -> Option<u8>) -> Result<Option<[f64; 2]>> {
+    pub fn advance(&mut self, cell: impl FnMut(f64, f64) -> Option<u8>) -> Result<Option<[f64; 2]>> {
+        self.advance_checked(cell, |_,_|Some(true))
+    }
+    /// Physical startup also needs support for the smaller tracked walker
+    /// footprint. Missing samples hold this exact candidate across frames.
+    pub fn advance_checked(&mut self, mut cell:impl FnMut(f64,f64)->Option<u8>,mut accept:impl FnMut(f64,f64)->Option<bool>)->Result<Option<[f64;2]>>{
         ensure!(self.origin.into_iter().all(f64::is_finite), "invalid arrival point");
         for _ in 0..2048 {
             if self.ring > 150 {
@@ -91,7 +96,11 @@ impl ArrivalSearch {
             let n = (self.ring * 6).max(8);
             let point = ring_point(self.origin, f64::from(self.ring), self.index.into(), n.into());
             match footprint(&mut |x,y| cell(x,y).ok_or(()), point) {
-                Ok(true) => return Ok(Some(point)),
+                Ok(true) => match accept(point[0],point[1]){
+                    Some(true)=>return Ok(Some(point)),
+                    Some(false)=>{},
+                    None=>return Ok(None),
+                },
                 Err(()) => return Ok(None),
                 Ok(false) => {}
             }
@@ -127,6 +136,15 @@ fn search<E>(
     }
     Ok(None)
 }
+#[test]
+fn arrival_retries_unloaded_walking_support_before_later_candidates() {
+    let mut search = ArrivalSearch::new([0., 0.]);
+    let open = |_: f64, _: f64| Some(0);
+    let held = search.advance_checked(open, |x, y| (x == 0. && y == 0.).then_some(false));
+    assert_eq!(held.unwrap(), None);
+    assert_eq!(search.advance_checked(open, |_, _| Some(true)).unwrap(), Some([1., 0.]));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

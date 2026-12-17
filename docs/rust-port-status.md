@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R917 Resolve Source spot links before fresh player publication (17 Dec 2026)
+
+Fresh --spot latitude,longitude[,heading] links project through the selected map. The original 150 m five-cell search now waits at incomplete tracked walking support and checks the physical footprint before publication. Starter vehicles keep their street selection. Continue and live actors retain ownership. Strict native and wasm checks passed and native/world test code compiled. Check linked starts, crossings and menu overrides in stabilization. No gameplay qualification.
+
 ## R916 Detect touch-first Linux seats before the first press (17 Dec 2026)
 
 Linux startup now queries the active seat through the existing libudev version. A touchscreen without a fine pointer enables the established touch interface. Mixed devices, SSH, incomplete enumeration and unsupported desktops keep first-touch activation, and --touch remains explicit. No device file is opened. Windows strict native and test compilation passed including the classification test. The Linux target is not installed here and needs target compilation and real device verification.

@@ -8,6 +8,9 @@ pub(super) struct Location {
     /// Source start link, longitude then latitude (WGS84).
     #[arg(long, requires="stream", conflicts_with="at", value_parser=parse_link, allow_hyphen_values=true)]
     start: Option<Point>,
+    /// Source situation link, latitude,longitude[,compass heading in degrees].
+    #[arg(long, requires="stream", conflicts_with_all=["at","start","foundation"], value_parser=parse_spot, allow_hyphen_values=true)]
+    spot: Option<Spot>,
     /// A named Source testkit location, e.g. staromak, ujezd or petrin.
     #[arg(long, requires="stream", conflicts_with="at", value_parser=parse_place)]
     place: Option<Point>,
@@ -28,6 +31,31 @@ fn parse_link(value: &str) -> Result<Point, String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spot {
+    point: Point,
+    heading: Option<f64>,
+}
+
+fn parse_spot(value: &str) -> Result<Spot, String> {
+    let mut parts = value.split(',');
+    let lat = parts.next().unwrap_or_default();
+    let lon = parts
+        .next()
+        .ok_or("expected latitude,longitude[,heading]")?;
+    let point = parse_link(&format!("{lon},{lat}"))?;
+    let heading = parts
+        .next()
+        .map(|s| sop_core::money::number_from_string(s.trim()));
+    if parts.next().is_some() || heading.is_some_and(|h| !h.is_finite()) {
+        return Err("expected latitude,longitude[,heading]".into());
+    }
+    Ok(Spot {
+        point,
+        heading: heading.map(|h| (90. - h).to_radians()),
+    })
+}
+
 fn parse_place(value: &str) -> Result<Point, String> {
     Ok(Point(match value {
         "staromak" => [14.4206, 50.0873],
@@ -46,6 +74,9 @@ fn parse_place(value: &str) -> Result<Point, String> {
 
 impl Point {
     fn project(self, map: &MapIndex) -> Result<[f64; 2]> {
+        Ok(self.surveyed(map)?.unwrap_or([0.; 2]))
+    }
+    fn surveyed(self, map: &MapIndex) -> Result<Option<[f64; 2]>> {
         let bbox = map
             .bbox_wgs84
             .context("geographic start requires map bounds")?;
@@ -55,7 +86,7 @@ impl Point {
         let inside = lon > w && lon < e && lat > s && lat < n;
         let local = match projection.to_local(lon, lat) {
             Ok(p) => p,
-            Err(_) if !inside => return Ok([0.; 2]),
+            Err(_) if !inside => return Ok(None),
             Err(error) => return Err(error),
         };
         let tile = TileId(
@@ -63,11 +94,7 @@ impl Point {
             ((local[1] + map.origin[1]) / map.tile).floor() as i32,
         );
         // main.ts hasAt includes country outside the survey rectangle.
-        Ok(if inside || map.contains_tile(tile) {
-            local
-        } else {
-            [0.; 2]
-        })
+        Ok((inside || map.contains_tile(tile)).then_some(local))
     }
 }
 
@@ -78,13 +105,27 @@ pub(super) struct Targets {
 }
 impl Location {
     pub fn linked(self) -> bool {
-        self.start.is_some()
+        self.start.is_some() || self.spot.is_some()
+    }
+    pub fn spot_heading(self) -> Option<Option<f64>> {
+        self.spot.map(|s| s.heading)
     }
     pub fn resolve(self, map: Option<&MapIndex>) -> Result<Targets> {
         let project = |p: Point| p.project(map.context("geographic start index")?);
         Ok(Targets {
-            link: self.start.map(project).transpose()?,
-            named: self.place.map(project).transpose()?,
+            link: match self.spot {
+                Some(s) => Some(
+                    s.point
+                        .surveyed(map.context("geographic situation index")?)?
+                        .context("situation outside the selected map")?,
+                ),
+                None => self.start.map(project).transpose()?,
+            },
+            named: self
+                .place
+                .filter(|_| self.spot.is_none())
+                .map(project)
+                .transpose()?,
         })
     }
 }
@@ -109,11 +150,27 @@ fn source_locations_use_lon_lat_and_the_active_projection() -> Result<()> {
     let named = parse_place("ujezd").unwrap();
     let targets = Location {
         start: Some(link),
+        spot: None,
         place: Some(named),
     }
     .resolve(Some(&map))?;
     assert!(targets.initial(true).unwrap()[0] > 0.);
     assert!(targets.initial(false).unwrap()[0] < 0.);
     assert_eq!(Point([0., 0.]).project(&map)?, [0.; 2]);
+    let east = parse_spot("50.08,14.411,90").unwrap();
+    let location = Location {
+        spot: Some(east),
+        ..Default::default()
+    };
+    assert_eq!(location.resolve(Some(&map))?.link, targets.link);
+    assert_eq!(east.heading, Some(0.));
+    assert_eq!(
+        parse_spot("50,14,0").unwrap().heading,
+        Some(std::f64::consts::FRAC_PI_2)
+    );
+    assert_eq!(parse_spot("50,14").unwrap().heading, None);
+    for s in ["91,14", "50,181", "50,14,NaN", "50,14,15,3"] {
+        assert!(parse_spot(s).is_err());
+    }
     Ok(())
 }

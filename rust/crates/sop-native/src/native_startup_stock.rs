@@ -23,6 +23,9 @@ const MAX_EDGES: usize = sop_app::road_startup::MAX_EDGES;
 type Selection = sop_app::road_startup::Selection;
 pub struct State {
     kind: Kind,
+    // Source fromLink lands on foot after the normal starter vehicles are
+    // selected. Resolve that arrival before publishing any physical owner.
+    spot: Option<(Option<f64>,sop_world::placement::ArrivalSearch)>,
     foot: Option<[f64; 2]>,
     bike: Option<[f64; 3]>,
     bike_omitted: Option<&'static str>,
@@ -87,6 +90,7 @@ impl State {
         }
         Ok(Self {
             kind,
+            spot:None,
             foot: None,
             bike: None,
             bike_omitted: None,
@@ -128,8 +132,13 @@ impl State {
     pub fn foot(&self) -> Option<[f64; 2]> {
         self.foot
     }
+    pub fn set_spot(&mut self,heading:Option<Option<f64>>){
+        if self.spot.as_ref().map(|s|s.0)!=heading {
+            self.spot=heading.map(|h|(h,sop_world::placement::ArrivalSearch::new(self.target)));
+        }
+    }
     pub fn heading(&self) -> Option<f64> {
-        self.selected.as_ref().map(|s| s.pose[2])
+        self.spot.as_ref().and_then(|s|s.0).or_else(||self.selected.as_ref().map(|s|s.pose[2]))
     }
     pub fn starter_pose(&self) -> Option<[f64; 3]> {
         self.bike
@@ -197,6 +206,7 @@ impl State {
             );
             edges.sort_unstable_by_key(|e| e.serial().0);
             edges.dedup_by(|a, b| Arc::ptr_eq(a, b));
+            if let Some((_,search))=&mut self.spot{*search=sop_world::placement::ArrivalSearch::new(target);}
             self.selected=Some(sop_app::road_startup::select(&nav.drive,&edges,nav.revision(),target)?);
         }
         let selection = self.selected.as_ref().unwrap();
@@ -206,7 +216,42 @@ impl State {
             Kind::Owned => sop_app::road_startup::resolve(selection, world, Some(target))?,
         };
         self.foot=p.foot;self.bike=p.bike;self.bike_omitted=p.bike_omitted;self.needed=p.needed;
-        self.foot_queries=p.foot_queries;self.hold=p.hold;self.omitted=p.omitted;Ok(p.ready)
+        self.foot_queries=p.foot_queries;self.hold=p.hold;self.omitted=p.omitted;
+        if p.ready && let Some((_,search))=&mut self.spot {
+            ensure!(self.kind==Kind::FreshFoot,"situation link cannot replace a save");
+            let missing=std::cell::Cell::new(None);
+            let mut queries=0;
+            let arrival=search.advance_checked(|x,y|{
+                queries+=1;
+                let cell=sop_core::support::untracked_cell(world,x,y);
+                if cell.is_none(){missing.set(Some([x,y]));}
+                cell
+            },|x,y|{
+                for [dx,dy] in [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]]{
+                    if !world.ready(x+dx,y+dy){
+                        missing.set(Some([x+dx,y+dy]));
+                        return None;
+                    }
+                }
+                let mut support=sop_core::support::Support::default();
+                support.track(world,x,y);
+                Some(support.height.is_some_and(f64::is_finite)
+                    && !sop_core::play::foot_blocked(&support.view(world),x,y))
+            })?;
+            self.foot_queries+=queries;
+            self.foot=arrival;
+            let Some([x,y])=arrival else{
+                self.needed=missing.get();
+                self.hold=Some("spot_support");
+                return Ok(false);
+            };
+            let mut support=sop_core::support::Support::default();
+            support.track(world,x,y);
+            ensure!(support.height.is_some_and(f64::is_finite)
+                && !sop_core::play::foot_blocked(&support.view(world),x,y),
+                "linked arrival has no clear walking surface");
+        }
+        Ok(p.ready)
     }
     #[cfg(test)]
     #[allow(dead_code,reason="Historical explicit-base startup integration carriers preserve their accepted constructor")]

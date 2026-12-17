@@ -231,6 +231,11 @@ impl App {
         if stream.index().is_source_anywhere()&&self.startup_stock.as_ref().unwrap().wanted().iter().any(|t|!stream.cache.playable(*t)){
             return Ok(false);
         }
+        let linked=kind==native_startup_stock::Kind::FreshFoot && self.scene_epoch==1
+            && self.start.place.link()==Some(target)
+            && (!self.start.screen.is_open()||self.start.screen.place()==sop_app::start::Place::Link);
+        let spot=self.options.location.spot_heading().filter(|_|linked);
+        self.startup_stock.as_mut().unwrap().set_spot(spot);
         let ready=self.startup_stock.as_mut().unwrap().ready(
             stream.index(),
             &stream.navigation,
