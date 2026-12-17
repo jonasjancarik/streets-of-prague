@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R979 Deliver job controls and dialogue advances after retained city ticks (17 Dec 2026)
+
+Mission keys and pointer or touch dialogue advances arriving during a retained city frame now wait for completion. Eight ordered edges carry scene, card state and offer sequence or exact dialogue line ownership. Stale selections cannot act on a different offer or briefing. Interruptions clear pending actions. Strict native checks and native test compilation passed. Verify job cancellation, phone control and offer expiry across cold contacts and accelerated transit.
+
 ## R978 Keep shared bike station placement live at cold and trimmed map boundaries (17 Dec 2026)
 
 Source bikeshare grid and road samples now use placement cells and distinguish a permanent hole from a cold tile. Station preparation requests the standAt and walkNear footprint on missing data. Retained sampled bikes continue requesting their own chassis envelope through travel. A new candidate that can never obtain physical support is rejected before identity allocation after its real constructor draws. Existing stock and rentals stay owned. Strict native checks and native test compilation passed. Verify cut-edge stations, Metro relocation, billing and stock order.

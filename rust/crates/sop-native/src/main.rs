@@ -236,6 +236,7 @@ mod native_mission_hud;
 mod native_mission_progress;
 #[allow(dead_code, reason = "Source mission host retains explicit transitions")]
 mod native_mission_host;
+mod native_mission_input;
 mod native_mission_route;
 mod native_motion;
 mod native_motion_bridge;
@@ -1323,6 +1324,7 @@ struct App {
     shared_bikes_cancel:Arc<std::sync::atomic::AtomicBool>,
     shared_bikes_budget_attempt:Option<usize>,
     missions: Option<native_mission_runtime::NativeMissionRuntime>,
+    mission_edges: native_mission_input::Pending,
     mission_portraits:native_mission_portraits::State,
     mission_progress: Option<native_mission_progress::State>,
     mission_unavailable: Option<String>,
@@ -2234,6 +2236,7 @@ impl App {
     fn clear_play_input(&mut self) {
         #[cfg(feature="rapier-physics")]
         { self.launch_drive = None; }
+        self.mission_edges = Default::default();
         self.exit_after_frame=None;
         self.scripted_pad_clock.complete();
         self.transit_card=None;
@@ -3468,6 +3471,7 @@ impl App {
             self.pistol.clear();self.keys.clear();
             self.keyboard_keys.clear();
             self.pad.suspend();self.street_touch.cancel();
+            self.mission_edges = Default::default();
             self.exit_after_frame=None;
             self.input = Controls::default();
             self.release_look();
@@ -4031,6 +4035,7 @@ impl App {
             i.finish_fare_frame(completed, p.wanted.stars());
         }
         if completed && !self.retained_r2_frame() {
+            self.finish_mission_input();
             self.street_touch.release_frame();
             if let Some(key)=self.exit_after_frame.take()
                 && self.game.driving && !self.game.boarding.active()
@@ -6325,6 +6330,7 @@ impl App {
     fn cancel_exit(&mut self) {
         self.exit_requested = false;
         self.exit_write_started = false;
+        self.mission_edges = Default::default();
         self.exit_after_frame=None;
         self.game.paused = self.exit_previous_pause;
         if let Some(stream) = &mut self.streaming { stream.start_navigation(&self.runtime, &self.proxy); }
@@ -9414,6 +9420,7 @@ impl App {
         self.merge_street_touch();
     }
     fn mission_dialog_key(&mut self,key:native_mission_dialog::Key)->Result<bool> {
+        if self.profile_frame_pending() { return self.retain_line(key); }
         let runtime=self.missions.as_mut().context("missions are unavailable for this profile")?;
         let projection=self.mission_progress.as_mut().context("mission progress is unavailable")?;
         let result=runtime.handle_dialog(u64::from(self.scene_epoch),key);
@@ -9432,6 +9439,7 @@ impl App {
         if matches!(action,sop_app::mvp::MissionAction::Next) {
             return self.mission_dialog_key(native_mission_dialog::Key::Enter);
         }
+        if self.profile_frame_pending() { return self.retain_job(action); }
         // Unknown courier progress keeps the legacy Taxi-only admission. The
         // full host proves actual pedestrian resources separately and refuses
         // every unported job definition before accepting a new plan.
@@ -14970,6 +14978,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         shared_bikes_cancel:Arc::new(std::sync::atomic::AtomicBool::new(false)),
         shared_bikes_budget_attempt:None,
         missions: None,
+        mission_edges: Default::default(),
         mission_portraits:Default::default(),
         mission_progress: None,
         mission_unavailable: None,
