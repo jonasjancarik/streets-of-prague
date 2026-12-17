@@ -720,13 +720,23 @@ impl Renderer {
             "lamp finite packet"
         );
         ensure!(
-            models.iter().all(|p| {
+            source.meshes().iter().zip(counts).flat_map(|(mesh, n)| {
+                std::iter::repeat_n(&mesh.info, n as usize)
+            }).zip(models).all(|(info, p)| {
                 let m = p.matrix;
-                m[0][3] == 0.
-                    && m[1][3] == 0.
-                    && m[2][3] == 0.
-                    && m[3][3] == 1.
-                    && m[1] == [0., 1., 0., 0.]
+                // The shader reads the last row as RGB for close electric
+                // fixtures. Only pole height scales under a deck.
+                let optics = [m[0][3], m[1][3], m[2][3]];
+                let valid = if info.close && matches!(info.model, 0 | 4 | 5 | 7) {
+                    ["WARM", "SODIUM", "NEUTRAL"].iter().any(|key| {
+                        source.metadata().palette.get(*key).is_some_and(|c| c.map(|v| v as f32) == optics)
+                    })
+                } else {
+                    optics == [0.; 3]
+                };
+                valid && m[3][3] == 1.
+                    && m[1][0] == 0. && m[1][2] == 0.
+                    && m[1][1] > 0. && m[1][1] <= 1.
                     && m[0][1] == 0.
                     && m[2][1] == 0.
                     && (m[0][0] * m[0][0] + m[0][2] * m[0][2] - 1.).abs() < 1e-5

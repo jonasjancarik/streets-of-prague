@@ -13,6 +13,27 @@ pub mod physics_budget;
 mod r1_facades;
 mod courtyard;
 
+/// Five-file recheck of an existing wire home. This cannot be built as
+/// a fresh tile because it borrows the passage identity from the pinned World.
+pub struct WireInputs(TileBytes);
+impl WireInputs {
+    pub async fn fetch(source: &impl AssetSource, home: &crate::native_wires::Coverage) -> Result<Self> {
+        let world = home.world();
+        let id = home.provenance().ticket.tile;
+        Ok(Self(TileBytes::fetch_parts(source, &world.index, id, None, Some(home)).await?))
+    }
+    pub fn prepare(
+        &self, index: Arc<MapIndex>, sources: Option<Arc<crate::tile_sources::TileSources>>,
+        home: &crate::native_wires::Coverage, coverage: &[crate::native_wires::Coverage],
+        cancelled: impl Fn() -> bool, limit: usize,
+    ) -> std::result::Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error> {
+        self.0.prepare_wires_for_existing_world_with_limit(index, sources, home, coverage, cancelled, limit)
+    }
+}
+impl From<TileBytes> for WireInputs {
+    fn from(bytes: TileBytes) -> Self { Self(bytes) }
+}
+
 pub struct TileBytes {
     trial_digest: Option<[u8;32]>,
     preview_digest: Option<[u8;32]>,
@@ -246,12 +267,12 @@ impl TileBytes {
     pub fn with_mapped_fences_request(mut self,request:crate::mapped_fences::Request)->Self{self.mapped_fences_request=request;self}
 
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
-        Self::fetch_parts(source,index,id,None).await
+        Self::fetch_parts(source,index,id,None,None).await
     }
     pub async fn fetch_generated(source:&impl AssetSource,index:&MapIndex,id:TileId,generated:crate::countryside::packet::GeneratedTile)->Result<Self>{
-        Self::fetch_parts(source,index,id,Some(generated.take(index,id)?)).await
+        Self::fetch_parts(source,index,id,Some(generated.take(index,id)?),None).await
     }
-    async fn fetch_parts(source:&impl AssetSource,index:&MapIndex,id:TileId,generated:Option<(Vec<u8>,Option<Vec<u8>>)>) -> Result<Self> {
+    async fn fetch_parts(source:&impl AssetSource,index:&MapIndex,id:TileId,generated:Option<(Vec<u8>,Option<Vec<u8>>)>,wire:Option<&crate::native_wires::Coverage>) -> Result<Self> {
         ensure!(
             index.contains_tile(id),
             "requested tile is not in map index"
@@ -308,7 +329,15 @@ impl TileBytes {
         ])?;
         let declared_passages:serde_json::Value=serde_json::from_slice(&crate::unpack(&metadata)?)?;
         let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
-        let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
+        let passage_input = if let Some(home) = wire {
+            // The five-file reader cannot open a sixth file. The resident
+            // bank already authenticated its dependencies. Its artifact hash
+            // remains part of the full digest checked before preparing wires.
+            Ok(home.world().passages.prepared.clone())
+        } else {
+            crate::passages::fetch(source,index,id,&metadata).await
+        };
+        let passages=crate::passages::State::from_fetch(passage_input,declared);
         Ok(Self {
             signs:None,signs_flags:Default::default(),
             ground_spacing:Default::default(),roof_clutter:true,
@@ -980,7 +1009,7 @@ impl TileBytes {
                 .context("bridge survey input allowance")?;
             p.to_tile_owned(left)
         }).transpose()?};
-        let survey=crate::road_surfaces::Prepared::prefix(landmarks.site_grades(&index),survey,index.reference(),physics_budget::INPUT_BYTES.saturating_sub(metadata_budget))?;
+        let survey=crate::road_surfaces::Prepared::prefix(landmarks.site_grades(&index,sources.as_deref(),&tile.metadata)?,survey,index.reference(),physics_budget::INPUT_BYTES.saturating_sub(metadata_budget))?;
         let surfaces = crate::bounded::TileSurfaces {
             survey,
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,

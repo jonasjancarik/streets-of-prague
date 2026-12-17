@@ -274,18 +274,29 @@ impl crate::landmarks::Outcome {
 }
 
 impl crate::landmarks::Outcome {
-    pub(crate) fn site_grades(&self, index: &crate::MapIndex) -> Vec<crate::road_surfaces::Patch> {
+    pub(crate) fn site_grades(&self, index: &crate::MapIndex, sources: Option<&crate::tile_sources::TileSources>, tile: &crate::TileMetadata) -> anyhow::Result<Vec<crate::road_surfaces::Patch>> {
         if !MODELS.matches(index) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut patches = Vec::new();
-        for s in self.sites() {
-            if let Some(m) = model(&s.model.name) {
-                patches.extend(m.grades.iter().cloned());
+        // Ground workers use the authored site grades even on a collision
+        // page before its visual model or the adjacent donor is resident.
+        if let Some(sources) = sources.filter(|s| s.known()) {
+            let id = crate::streaming::TileId(tile.i, tile.j);
+            for site in sources.landmark_entries(id)?.filter(|s| s.placed && s.applies(tile)) {
+                if let Some(m) = model(&site.name) {
+                    patches.extend(m.grades.iter().cloned());
+                }
+            }
+        } else {
+            for s in self.sites() {
+                if let Some(m) = model(&s.model.name) {
+                    patches.extend(m.grades.iter().cloned());
+                }
             }
         }
         patches.sort_by_key(|p| !p.lower_only.unwrap_or(false));
-        patches
+        Ok(patches)
     }
     pub(crate) fn garden_seed(&self, index: &crate::MapIndex) -> Option<[f64; 2]> {
         if !MODELS.matches(index) {

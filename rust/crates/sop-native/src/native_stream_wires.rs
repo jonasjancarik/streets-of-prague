@@ -6,7 +6,7 @@ use sop_world::{
     bounded::World,
     native_wires::{Coverage, Error as WireError, Provenance, Receipt},
     streaming::{Cache, Demand, Ticket, TileId},
-    tile_job::{PreparedTile, TileBytes},
+    tile_job::{PreparedTile, WireInputs},
     tile_sources::TileSources,
 };
 use std::{
@@ -285,8 +285,9 @@ impl<P> Work<P> {
         self.cancel.load(Ordering::Acquire)
     }
     /// Root fetched through its bounded five-read, NO-facades AssetSource.
-    pub fn prepare(self, bytes: TileBytes) -> Finished<P> {
-        let result = bytes.prepare_wires_for_existing_world_with_limit(
+    pub fn home(&self) -> &sop_world::native_wires::Coverage { &self.plan.home }
+    pub fn prepare(self, bytes: impl Into<WireInputs>) -> Finished<P> {
+        let result = bytes.into().prepare(
             Arc::clone(&self.plan.index),
             self.plan.sources.clone(),
             &self.plan.home,

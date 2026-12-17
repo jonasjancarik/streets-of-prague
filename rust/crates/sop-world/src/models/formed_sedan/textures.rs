@@ -13,7 +13,7 @@ pub const GPU_MIP_BYTES: usize = 699052;
 pub const MAX_CACHE_BYTES: usize = 1024 * 1024;
 pub const MAX_RETAINED_BYTES: usize = 2 * 1024 * 1024;
 const MAX_METADATA: usize = 64 * 1024;
-const CACHE_HASH: &str = "ae4703b2a64abf1a0a72cb4ffe2d328f89daf21e7fda4ea8c48a8b745474c22c";
+const CACHE_HASH: &str = "44b31818f16a4bc75458abeca0ce8842ee1d3cdbd5bdf8dd93e7b0a5fff6f68d";
 const PIXEL_HASH: &str = "8eac0d6850bbca4f8dce7a35e6e426ce79420f7f67cac8ee28aa62774a58dd45";
 const EMBEDDED: &[u8] = include_bytes!("../../../../../assets/sedan-instruments-v1.bin.gz");
 

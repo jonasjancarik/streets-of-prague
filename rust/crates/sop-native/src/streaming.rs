@@ -2152,7 +2152,7 @@ impl Streaming {
                     work.expected_encoded_limit(),
                     work.cancel_flag(),
                 )?.with_country(country.as_ref());
-                TileBytes::fetch(&bounded, &work.index(), work.ticket().tile).await
+                sop_world::tile_job::WireInputs::fetch(&bounded, work.home()).await
             }
             .await;
             drop(scratch);

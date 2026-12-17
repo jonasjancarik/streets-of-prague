@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1105 Authenticate standing lamp optics and reuse resident wire passage inputs (17 Dec 2026)
+
+R1104A 79133688 south-1797544684807 admitted 1555 parked bodies and failed on the first standing lamp packet. The old validator demanded zero optics and unit height. Updated per-model palette and pole checks. Regenerated the sedan instrument metadata with identical RGBA pixels. At ordinary-1797544742851 the wire reader rejected 54_61 because the five reread files omitted the passage hash. Recheck all five against the same immutable resident passage bank. Pass the original site grades to collision workers before model residency. Optimized retest pending. No qualification.
+
 ## R1104 Admit the installed traffic roster and authenticate updated signal and bridge inputs (17 Dec 2026)
 
 R1103A 0ed19179 ordinary-1797544072065 and south-1797544188885 passed GPU Setup and land draping but waited with no frames for actual parking car models. Installed geometry alone measures 19,270,708 bytes after six street replacements. Use a 20 MiB retained bound just for that combined roster. Regenerated signal heads and checked the three staged Charles tiles against original ordered deck clips and metadata before adding separate hashes. Signal generator test and bridge replay passed. Three passage height mismatches and tram projection coverage remain on ordinary Start. Optimized retest pending. No qualification.
