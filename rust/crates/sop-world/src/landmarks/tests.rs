@@ -84,7 +84,13 @@ fn actual_native_bank_duplicate_interests_keep_complete_landmark_family() {
     let capacity = demands.capacity();
     assert!(demands.len() > 49);
     super::source_demands(sources.all_landmark_entries().unwrap(), &mut demands, 49, |_| Ok(false)).unwrap();
-    assert_eq!(demands.len(), 27);
+    // The pinned placed sites add Smetanovo and the shared north-932 /
+    // east-kinsky tile to the original 25-tile view and Tyn pair.
+    let mut expected = (52..=56).flat_map(|x| (59..=63).map(move |y|TileId(x,y)))
+        .collect::<std::collections::BTreeSet<_>>();
+    expected.extend([TileId(56,64),TileId(57,64),TileId(54,64),TileId(56,65)]);
+    assert_eq!(demands.len(), expected.len());
+    assert_eq!(demands.iter().map(|d| d.tile).collect::<std::collections::BTreeSet<_>>(),expected);
     assert_eq!(demands.capacity(), capacity, "existing private demand allocation covers the complete family");
     for tile in &tyn.tiles {
         let row = demands.iter().find(|r| r.tile == *tile).unwrap();
@@ -93,13 +99,25 @@ fn actual_native_bank_duplicate_interests_keep_complete_landmark_family() {
     let mut cache = Cache::<()>::new(Budget { tiles:49, cpu_bytes:2*1024*1024*1024, ..Default::default() }).unwrap();
     let retained = cache.reserve_temporary_cpu(1024).unwrap();
     cache.reconcile(demands).unwrap();
-    assert_eq!(cache.counts().wanted, 27);
+    assert_eq!(cache.counts().wanted, expected.len());
     assert_eq!(retained.bytes(), 1024);
     let before = cache.residents().map(|r|r.ticket).collect::<Vec<_>>();
     let mut full = index.tile_ids().filter(|id|!tyn.tiles.contains(id)).take(48).map(|tile|Demand { tile,priority:0,required:true,cpu_required:true,gpu_requested:true }).collect::<Vec<_>>();
     full.push(Demand {tile:tyn.home.unwrap(),priority:0,required:true,cpu_required:true,gpu_requested:true});
     assert!(super::source_demands(sources.all_landmark_entries().unwrap(), &mut full, crate::streaming::NATIVE_CPU_WORLDS, |_| Ok(false)).is_err(), "real unique mandatory overflow remains a refusal");
     assert_eq!(cache.residents().map(|r|r.ticket).collect::<Vec<_>>(), before, "private refusal cannot retire current owners");
+    // An optional requested picture is a candidate until render-union
+    // reconciliation. Keep its intent and the complete mandatory pair.
+    let mut ranked = full.clone();
+    let optional = ranked.iter_mut().find(|r|!tyn.tiles.contains(&r.tile)).unwrap();
+    optional.required=false;
+    optional.cpu_required=false;
+    let optional=optional.tile;
+    super::source_demands(std::iter::once(tyn), &mut ranked, crate::streaming::NATIVE_CPU_WORLDS, |_| Ok(true)).unwrap();
+    assert_eq!(ranked.len(),50);
+    assert_eq!(ranked.iter().filter(|r|r.required).count(),49);
+    assert!(ranked.iter().any(|r|r.tile==optional && r.gpu_requested && !r.required));
+    assert!(tyn.tiles.iter().all(|tile|ranked.iter().any(|r|r.tile==*tile && r.required)));
     // A real mandatory image pair fits when one other owner is CPU-only.
     let mut mixed = full.clone();
     let cpu=mixed.iter_mut().find(|r|!tyn.tiles.contains(&r.tile)).unwrap();

@@ -47,6 +47,10 @@ pub fn source_demands<'a>(
         let viewed = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.gpu_requested || d.required));
         let cpu = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.cpu_required || d.required));
         if !cpu && !viewed && !support { continue; }
+        // An optional camera request is not a committed image. In FullCity
+        // the protected render pass joins visible families and ranks the
+        // speculative ring after all CPU and independent image owners.
+        let protected_image = support || demand.iter().any(|d| d.required && entry.tiles.contains(&d.tile));
         for &tile in &entry.tiles {
             if let Some(row) = demand.iter_mut().find(|d| d.tile == tile) {
                 row.required |= support;
@@ -54,7 +58,14 @@ pub fn source_demands<'a>(
                 row.gpu_requested |= viewed;
                 row.priority = row.priority.min(if support { 0 } else { 100 });
             } else {
-                ensure!(crate::streaming::Demand::donor_fits(demand,tile_limit,support || viewed), "whole authored Source family residency limit");
+                let direct = crate::streaming::Demand::donor_fits(demand,tile_limit,support || viewed);
+                let provisional = tile_limit == crate::streaming::NATIVE_CPU_WORLDS
+                    && demand.len() < tile_limit
+                    && demand.iter().filter(|d| d.required).count() + usize::from(protected_image) <= 49;
+                ensure!(direct || provisional,
+                    "whole authored Source family residency limit for {} at {:?} ({} rows, {} required, {} requested, limit {})",
+                    entry.name, tile, demand.len(), demand.iter().filter(|d| d.required).count(),
+                    demand.iter().filter(|d| d.gpu_requested).count(), tile_limit);
                 demand.try_reserve(1)?;
                 demand.push(crate::streaming::Demand {
                     tile, priority: if support { 0 } else { 100 }, required: support,
