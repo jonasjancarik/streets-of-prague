@@ -14255,6 +14255,8 @@ impl ApplicationHandler<Event> for App {
         self.release_look();
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        self.uia_settings(event_loop);
         self.statistics.retry_pending(&self.runtime);
         #[cfg(windows)]
         if self.live_status.take_settings_change() {

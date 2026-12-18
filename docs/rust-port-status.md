@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1168 Connect Windows accessible settings at the event-loop boundary (18 Dec 2026)
+
+Merged the UI Automation provider (5374ca2b5) and corrected live mixer identities and toolbar hit tests (2e4e5c37c) after freezing R1167A at 148874d44. App::about_to_wait now publishes visible settings and dispatches validated UIA requests on Windows. The earlier x804 test expected Feedback on the Map button. Combined production Clippy passed. Native settings, UIA, pointer, navigation, taxi, benches and search subset 92 passed, one public tile service test ignored, using beta data. Shared wasm passed with the updated address parser. Desktop Narrator, live UIA clients, actual gain and gameplay on a subsequent candidate remain open. R1167A includes the passenger taxi and map-search merges but excludes this provider.
+
 ## R1167 Identify the physical family behind a refused picture replacement (18 Dec 2026)
 
 R1160A patrol and Bachova logs repeatedly refused render changes on exact geometry disagreement. Report the first failing physical family and comparison at the existing refusal, retaining the old owner and all exact input, coverage, ordered layer, signed-bit vertex and index checks. Strict native Clippy, shared wasm and native test compilation passed. Root cause and repeat journeys outstanding.
