@@ -375,8 +375,11 @@ impl State {
     pub fn sample_dots(&mut self,cars:impl IntoIterator<Item=[f64;2]>,mission:Option<[f64;2]>,job:bool)->Result<()> {
         let Some(me) = self.actor else { return Ok(()) };
         let secondary = mission.filter(|_| self.goal.is_some() && !job);
-        let half = f64::from((sop_render::minimap::SIZE * self.dpr).round()) * 0.5;
-        let limit = RADIUS * (half + 5.) / half;
+        // minimap.ts tests the projected canvas pixels, not a symmetric
+        // world-space radius. The two edges can round differently at ±5.
+        let size = f64::from((sop_render::minimap::SIZE * self.dpr).round());
+        let scale = size / (2. * RADIUS);
+        let visible = -5.0..=size + 5.;
         // The exclusive borrow lets us stage in the existing bounded buffer.
         self.dots.clear();
         let result: Result<()> = cars.into_iter().map(|p| (p, false))
@@ -384,7 +387,9 @@ impl State {
             .try_for_each(|([x, y], green)| {
                 let (dx, dy) = (x - me.x, y - me.y);
                 ensure!(dx.is_finite() && dy.is_finite(), "invalid minimap dot");
-                if dx.abs() > limit || dy.abs() > limit { return Ok(()); }
+                let px = dx * scale + size * 0.5;
+                let py = -dy * scale + size * 0.5;
+                if !visible.contains(&px) || !visible.contains(&py) { return Ok(()); }
                 ensure!(self.dots.len() < sop_render::minimap::MAX_DOTS, "minimap city dot limit");
                 self.dots.push(sop_render::minimap::Dot::new([dx as f32, dy as f32], green));
                 Ok(())
@@ -562,6 +567,75 @@ mod tests {
         assert_eq!(map.route_station(7), Some(50.));
         assert_eq!(map.status().rebuilds, 2);
         assert_eq!(map.retained_bytes(), retained);
+    }
+
+    #[test]
+    fn dot_margin_uses_rounded_backing_pixels_before_converting_to_f32() {
+        let mut map = State::new().unwrap();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let roads = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 });
+        // Source canvas sizes 188, 225 and 300. For 225 the negative
+        // edge projects to -5.000000000000014, while the positive is 230.
+        for (dpr, edge, negative_in) in [
+            (1.25, 589.7872340425532_f64, true),
+            (1.5, 584.8888888888889, false),
+            (3.5, 578.6666666666666, true),
+        ] {
+            assert!(map.update(TICK, true, actor, 1, dpr, roads).unwrap());
+            map.sample_dots([
+                [edge, 0.], [0., -edge], [-edge, 0.], [0., edge],
+                [edge + 0.001, 0.], [0., -edge - 0.001],
+                [-edge - 0.001, 0.], [0., edge + 0.001],
+            ], None, false).unwrap();
+            assert_eq!(map.dots.len(), if negative_in { 4 } else { 2 });
+            assert_eq!(map.dots[0].offset, [edge as f32, 0.]);
+            assert_eq!(map.dots[1].offset, [0., -edge as f32]);
+            if negative_in {
+                assert_eq!(map.dots[2].offset, [-edge as f32, 0.]);
+                assert_eq!(map.dots[3].offset, [0., edge as f32]);
+            }
+        }
+        // One representable step farther still rounds to S + 5 on the
+        // capped canvas. The next step exceeds the inclusive cutoff.
+        let x = 578.6666666666667;
+        map.sample_dots([[x, 1.], [578.6666666666669, 2.]], None, false).unwrap();
+        assert_eq!(map.dots.len(), 1);
+        assert_eq!(map.dots[0].offset, [x as f32, 1.]);
+    }
+
+    #[test]
+    fn reopening_replays_police_then_obscured_job_until_the_next_look() {
+        let mut map = State::new().unwrap();
+        let roads = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 });
+        let mut actor = Actor { x: 10., y: 20., h: 0. };
+        let police = [[12., 23.], [900., 20.], [15., 26.]];
+        let mission = Some([18., 29.]);
+        let picked = Some([100., 110.]);
+        assert!(map.update_with_target(0., true, actor, 1, 1.25, picked, roads).unwrap());
+        map.sample_dots(police, mission, false).unwrap();
+        let frame = map.frame(960, 640).unwrap();
+        actor.x += 1.;
+        assert!(!map.update_with_target(10., false, actor, 1, 2., mission, roads).unwrap());
+        assert!(map.frame(960, 640).is_none());
+        assert!(!map.update_with_target(0., true, actor, 1, 2., mission, roads).unwrap());
+        assert_eq!(map.frame(960, 640), Some(frame));
+        assert!(!map.job);
+        assert_eq!(map.dots.len(), 3);
+        assert_eq!(map.dots[0].offset, [2., 3.]);
+        assert_eq!(map.dots[1].offset, [5., 6.]);
+        assert_eq!(map.dots[2].offset, [8., 9.]);
+
+        // No secondary when the job itself is selected or navigation
+        // is quiet. Both looks still retain actual police in input order.
+        for (target, job) in [(mission, true), (None, false)] {
+            assert!(map.update_with_target(TICK, true, actor, 1, 2., target, roads).unwrap());
+            map.sample_dots(police, mission, job).unwrap();
+            assert_eq!(map.job, job);
+            assert_eq!(map.status().target, target);
+            assert_eq!(map.dots.len(), 2);
+            assert_eq!(map.dots[0].offset, [1., 3.]);
+            assert_eq!(map.dots[1].offset, [4., 6.]);
+        }
     }
 
     #[test]
