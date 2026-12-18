@@ -61,7 +61,13 @@ impl Prepared {
         )
         .map_err(Error::Raster)?;
         let raster_work = raster.as_ref().map_or(0, |p| p.work);
-        let raster = raster.map(|p| Arc::new(p.raster));
+        let raster = raster.map(|mut p| {
+            if let Some(paint) = &tile.native_paint {
+                p.raster.lowered.try_reserve_exact(paint.lowered.len()).map_err(|_|Error::Limit)?;
+                p.raster.lowered.extend_from_slice(&paint.lowered);
+            }
+            Ok::<_, Error>(Arc::new(p.raster))
+        }).transpose()?;
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -263,11 +269,14 @@ impl Prepared {
                         .street_depth(q[0], q[1])
                         .map_err(|_| Error::Invalid)?
                         * crate::kerb_height::KERB_HEIGHT;
+                    let lp = raster.lower_at(p[0],p[1]).map_err(|_|Error::Invalid)?;
+                    let lq = raster.lower_at(q[0],q[1]).map_err(|_|Error::Invalid)?;
+                    let (dp,dq) = ((dp-lp).max(0.),(dq-lq).max(0.));
                     if dp < 0.005 && dq < 0.005 {
                         continue;
                     }
-                    let hp = height(p[0], p[1])?;
-                    let hq = height(q[0], q[1])?;
+                    let hp = height(p[0], p[1])? - lp;
+                    let hq = height(q[0], q[1])? - lq;
                     if !hp.is_finite() || !hq.is_finite() {
                         return Err(Error::Height);
                     }

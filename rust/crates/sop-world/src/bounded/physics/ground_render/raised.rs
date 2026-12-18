@@ -95,8 +95,11 @@ pub(in super::super) fn stones(
                     .map_err(|_| anyhow::anyhow!("kerb depth"))
             };
             let (dp, dq) = (depth(p)?, depth(q)?);
-            let hp = world.capture_base_on(p[0], p[1], None);
-            let hq = world.capture_base_on(q[0], q[1], None);
+            let lp = raster.lower_at(p[0],p[1]).map_err(|_|anyhow::anyhow!("kerb ramp"))?;
+            let lq = raster.lower_at(q[0],q[1]).map_err(|_|anyhow::anyhow!("kerb ramp"))?;
+            let (dp,dq) = ((dp-lp).max(0.),(dq-lq).max(0.));
+            let hp = world.capture_base_on(p[0], p[1], None) - lp;
+            let hq = world.capture_base_on(q[0], q[1], None) - lq;
             ensure!(hp.is_finite() && hq.is_finite(), "kerb surface height");
             let rear = |i, h| {
                 let [x, y] = sop_core::network::offset_point(pts, i, width);

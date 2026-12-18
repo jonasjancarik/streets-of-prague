@@ -24,6 +24,8 @@ pub const ACROSS: f64 = 8.;
 pub const REACH: f64 = 11.;
 /// A pole: how far out from the outermost track, and how tall.
 pub const POLE_OUT: f64 = 3.3;
+pub const KERB_SET: f64 = 0.8;
+const ISLAND: f64 = 4.;
 pub const POLE_H: f64 = 8.2;
 /// m from the outermost track a pole may move to get off the carriageway.
 pub const POLE_MAX_OUT: f64 = 40.;
@@ -1009,18 +1011,33 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
                 });
                 continue;
             }
-            // Beside the tracks, but not in the carriageway.
+            // Scan the clear strip to its far boundary. Narrow refuges are
+            // skipped unless the strip ends at a wall, seam or span limit.
+            let at = |d: f64| (ox + nx * s * d, oy + ny * s * d);
             let mut out = POLE_OUT;
             while out <= POLE_MAX_OUT {
                 let (x,y)=(ox+nx*s*out,oy+ny*s*out);
                 if !self.own(x,y) { break; }
                 if !self.decks.is_empty() && self.roof(x,y,z)<self.terrain(x,y)?+POLE_H { break; }
                 if !self.on_road(x,y)? && !self.on_track(tracks,x,y)? {
+                    let wall = self.cast(walls, x, y, nx*s, ny*s, POLE_MAX_OUT)?;
+                    let mut w = 0.;
+                    while out+w+0.25 <= POLE_MAX_OUT && w+0.25 < wall {
+                        let (a,b) = at(out+w+0.25);
+                        if !self.own(a,b) || self.on_road(a,b)? || self.on_track(tracks,a,b)? { break; }
+                        w += 0.25;
+                    }
+                    let (ex,ey) = at(out+w+0.25);
+                    if self.own(ex,ey) && w+0.25 < wall && out+w+0.25 <= POLE_MAX_OUT && w < ISLAND {
+                        out += w + 0.25;
+                        continue;
+                    }
+                    let (x,y) = at(out + KERB_SET.min(w/2.));
                     let h=js_max(self.terrain(x,y)?+POLE_H-0.6,z+WIRE+0.6);
                     *end=Some(End{x,y,z:h,pole:true});
                     break;
                 }
-                out+=0.5;
+                out+=0.25;
             }
         }
         if arm.is_none() && ends.iter().any(Option::is_none) && hi-lo<5. {

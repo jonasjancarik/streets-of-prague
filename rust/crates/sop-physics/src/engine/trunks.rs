@@ -612,13 +612,9 @@ fn required_tree(
     let source_circle=0.35+0.06*crown;
     let radius = if root_kind {ground.and_then(|p|p.reach).unwrap_or(source_circle)}else{source_circle.max(SOURCE_RADIUS * (crown + other))};
     let kind = usize::from(i >= broadleaf);
-    // Source room-fit can collapse a retained big-tree row to exact zero
-    // scale. Its authored grid circle still exists; do not feed a nonexistent
-    // wood transform into strictly positive-height canonical geometry.
-    let collapsed=crown==0.&&other==0.&&x.is_finite()&&z.is_finite()
-        &&matrix[13].is_finite()&&matrix[15]==1.
-        &&[3,4,5,6,7,11].into_iter().all(|n|matrix[n]==0.);
-    let mature = !collapsed && i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
+    // tileWorker omits room-fitted instances with no visible crown.
+    if crown < 0.01 { return Ok(TreeNeed::Unused); }
+    let mature = i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
     let coarse = if mature {
         *work += 4;
         Some(templates[kind].horizontal_envelope(
@@ -677,7 +673,7 @@ fn required_tree(
     };
     let mut needed = false;
     if near {
-        if collapsed || i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
+        if i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
             return Ok(TreeNeed::Unsupported);
         }
         *work += VERTICES;
@@ -1258,7 +1254,7 @@ impl Installed {
                 3=>self.ordinal>=t.count()-t.conifers&&self.ordinal<t.count(),
                 _=>false,
             };
-            same_kind
+            crown >= 0.01 && same_kind
                 && s.instances
                     .matrices
                     .get(self.ordinal)

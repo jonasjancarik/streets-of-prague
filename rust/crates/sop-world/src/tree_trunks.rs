@@ -192,7 +192,18 @@ pub fn stamp(
         // Source Math.hypot uses scaled summation, not chained hypot calls.
         let crown = source_hypot([f64::from(e[0]), f64::from(e[1]), f64::from(e[2])]);
         let rad = 0.35 + crown * 0.06;
-        let snap = if crown < 0.5 {
+        // Preserve the matrix ordinal even for trees hidden under low decks.
+        let col = ((x + geo.origin[0]) * RES).floor() as i64;
+        let row = ((geo.size[1] - (y + geo.origin[1])) * RES).floor() as i64;
+        shapes.push(Shape {
+            x: (col as f64 + 0.5) / RES - geo.origin[0],
+            y: geo.size[1] - (row as f64 + 0.5) / RES - geo.origin[1],
+            radius: rad + std::f64::consts::FRAC_1_SQRT_2 / RES,
+        });
+        if crown < 0.01 { continue; }
+        let snap = if i >= broadleaf + trees.big && i < count - trees.conifers {
+            Some([2.5, 0.15, 1.])
+        } else if crown < 0.5 {
             None
         } else if i < broadleaf && crown <= 3.2 {
             Some(if crown < 2.2 {
@@ -206,8 +217,6 @@ pub fn stamp(
             } else {
                 None
             }
-        } else if i >= broadleaf + trees.big {
-            Some([2.5, 0.15, 1.])
         } else {
             None
         };
@@ -248,13 +257,6 @@ pub fn stamp(
                 s[2] as f32,
             ]);
         }
-        let col = ((x + geo.origin[0]) * RES).floor() as i64;
-        let row = ((geo.size[1] - (y + geo.origin[1])) * RES).floor() as i64;
-        shapes.push(Shape {
-            x: (col as f64 + 0.5) / RES - geo.origin[0],
-            y: geo.size[1] - (row as f64 + 0.5) / RES - geo.origin[1],
-            radius: rad + std::f64::consts::FRAC_1_SQRT_2 / RES,
-        });
         let r = (rad * RES).ceil() as i64;
         for j in -r..=r {
             for k in -r..=r {

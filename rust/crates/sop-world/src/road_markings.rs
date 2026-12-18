@@ -17,7 +17,15 @@ pub use road::Stats as RoadStats;
 /// Source street survey output. Lines are already clipped and dashed. All
 /// heights, subdivision, finish and GPU lifetime belong to the loaded tile.
 #[derive(Debug,serde::Deserialize)]
+pub(crate) struct TactileEnd {
+    at: [f64;2],
+    skip: bool,
+    stone: bool,
+}
+#[derive(Debug,serde::Deserialize)]
 pub struct StreetPaint{
+    #[serde(default)] pub(crate) lowered: Vec<crate::kerb_height::Lowered>,
+    #[serde(default)] pub(crate) tactile: Vec<TactileEnd>,
     #[serde(default)] pub(crate) decks:Vec<crate::static_tram::streets::Streets>,
     #[serde(default)] pub(crate) islands:Vec<[f64;3]>,
     #[serde(default)] pub(crate) stops:Vec<sop_core::play::TramStopLane>,
@@ -97,6 +105,7 @@ impl Finish<'_> {
         counts: sports_ground::Stats,
         hold: Option<(&[Vec<[f64; 2]>], f64)>,
         family: MaterialFamily,
+        stone: bool,
     ) -> Result<()> {
         if geometry.indices.is_empty() {
             return Ok(());
@@ -159,6 +168,8 @@ impl Finish<'_> {
         }
         let color = if family == MaterialFamily::ZebraPaint {
             [239, 237, 228]
+        } else if stone {
+            [169,164,154]
         } else {
             [142, 74, 62]
         }
@@ -263,6 +274,7 @@ pub(crate) fn prepare(
     stats.phase_bytes=stats.phase_bytes.max(stats.scratch_bound);
     ensure!(edge_work <= WORK, "crossing clipping work bound");
     let out = zebra::prepare(
+        t.native_paint.as_deref().map_or(&[][..],|p|p.tactile.as_slice()),
         zebra::Input {
             crossings: &t.crossings,
             edges: &edges,
@@ -285,8 +297,8 @@ pub(crate) fn prepare(
     stats.bars = out.bars.len();
     stats.ends = out.ends.len();
     stats.classed_ends = out.ends.iter().filter(|e| !e.hw.is_empty()).count();
-    stats.studs = out.studs.len();
-    stats.ribs = out.ribs.len();
+    stats.studs = out.studs.len() + out.stone_studs.len();
+    stats.ribs = out.ribs.len() + out.stone_ribs.len();
     let mut finish = Finish {
         world,
         available,
@@ -307,12 +319,14 @@ pub(crate) fn prepare(
                 ..Default::default()
             },
             Some((&out.bars, 0.5)),
-            MaterialFamily::ZebraPaint,
+            MaterialFamily::ZebraPaint, false,
         )?;
     }
-    for (shapes, family) in [
-        (&out.studs, MaterialFamily::TactileStuds),
-        (&out.ribs, MaterialFamily::TactileRibs),
+    for (shapes, family, stone) in [
+        (&out.studs, MaterialFamily::TactileStuds, false),
+        (&out.ribs, MaterialFamily::TactileRibs, false),
+        (&out.stone_studs, MaterialFamily::TactileStuds, true),
+        (&out.stone_ribs, MaterialFamily::TactileRibs, true),
     ] {
         if !shapes.is_empty() {
             let corners = shapes
@@ -330,7 +344,7 @@ pub(crate) fn prepare(
                     ..Default::default()
                 },
                 None,
-                family,
+                family, stone,
             )?;
         }
     }

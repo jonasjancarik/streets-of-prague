@@ -41,7 +41,21 @@ pub enum QueryError<E> {
     Invalid,
     Base(E),
 }
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(crate) struct Lowered {
+    at: [f64; 2],
+    out: [f64; 2],
+    along: [f64; 2],
+    half: f64,
+}
+impl Lowered {
+    pub(crate) fn valid(&self) -> bool {
+        self.at.iter().copied().all(finite) && self.half.is_finite() && self.half > 0.
+            && [self.out,self.along].iter().all(|v| (v[0].hypot(v[1])-1.).abs() < 1e-6)
+    }
+}
 pub struct Raster {
+    pub(crate) lowered: Vec<Lowered>,
     input: Input,
 }
 fn finite(v: f64) -> bool {
@@ -90,28 +104,43 @@ impl Raster {
         if cells > limits.cells || bytes > limits.bytes {
             return Err(PrepareError::Limit);
         }
-        Ok(Self { input })
+        Ok(Self { input, lowered: Vec::new() })
     }
     pub fn source(&self) -> &Input {
         &self.input
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            + self.lowered.capacity() * size_of::<Lowered>()
             + self.input.drop.capacity()
             + self.input.fade.as_ref().map_or(0, |f| f.cells.capacity())
+    }
+    // Source lowerAt. Intersecting ramps take the deepest lowering once.
+    pub(crate) fn lower_at(&self, x: f64, y: f64) -> Result<f64, QueryError<()>> {
+        if !finite(x) || !finite(y) { return Err(QueryError::Invalid); }
+        let mut low = 0_f64;
+        for e in &self.lowered {
+            let (dx,dy) = (x-e.at[0], y-e.at[1]);
+            let d = dx*e.out[0] + dy*e.out[1];
+            let s = (dx*e.along[0] + dy*e.along[1]).abs();
+            if !(-1.0..=1.5).contains(&d) || s > e.half+1. { continue; }
+            low = low.max(((1.5-d)/1.2).min(1.) * (e.half+1.-s).min(1.));
+        }
+        if low == 0. { return Ok(0.); }
+        Ok(low * (KERB_HEIGHT-0.02) * self.street_depth(x,y)?)
     }
     pub fn drop_at(&self, x: f64, y: f64) -> Result<f64, QueryError<()>> {
         if !finite(x) || !finite(y) {
             return Err(QueryError::Invalid);
         }
         let k = &self.input;
-        Ok(bilinear(
+        Ok(self.lower_at(x,y)?.max(bilinear(
             &k.drop,
             k.w,
             k.h,
             (x - k.box_[0]) * 4. - 0.5,
             (y - k.box_[1]) * 4. - 0.5,
-        ) * (KERB_HEIGHT / 255.))
+        ) * (KERB_HEIGHT / 255.)))
     }
     pub fn street_depth(&self, x: f64, y: f64) -> Result<f64, QueryError<()>> {
         if !finite(x) || !finite(y) {
@@ -167,4 +196,23 @@ pub fn street_depth(k: Option<&Raster>, x: f64, y: f64) -> Result<f64, QueryErro
         return Err(QueryError::Invalid);
     }
     k.map_or(Ok(0.), |k| k.street_depth(x, y))
+}
+
+#[cfg(test)]
+mod crossing_tests {
+    use super::*;
+    #[test]
+    fn crossing_ramps_do_not_stack_or_lift_the_street() {
+        let mut raster = Raster::new(Input {
+            box_: [0.,0.,4.,4.], w: 16, h: 16, drop: vec![0;256], fade: None,
+        }, Limits::default()).unwrap();
+        let end = Lowered { at:[2.,1.], out:[0.,1.], along:[1.,0.], half:2. };
+        raster.lowered.extend([end,end]);
+        assert!((raster.drop_at(2.,1.).unwrap()-0.1).abs()<1e-12);
+        assert!((raster.drop_at(2.,1.9).unwrap()-0.05).abs()<1e-12);
+        assert_eq!(raster.drop_at(2.,2.5),Ok(0.));
+        assert!((raster.drop_at(4.5,1.).unwrap()-0.05).abs()<1e-12);
+        raster.input.drop.fill(255);
+        assert!((raster.drop_at(2.,1.).unwrap()-KERB_HEIGHT).abs()<1e-12);
+    }
 }

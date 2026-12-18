@@ -18,7 +18,10 @@ const garden=gardenPrinter(json('index.json'),json);
 const terrain=terrainPrinter(dir,json('index.json'));
 const tags=json('traffic-signs.json'), paint=paintIndex(tags.paint??[]);
 const {streetPrinter}=await import('./rust-street-paint.mjs');
-const print=streetPrinter(tags,json('signals.json'),json('lines.json'),paint);
+const {indexCrossings}=await import('../src/crossingInfo.ts');
+const {historicCore}=await import('../src/facades.ts');
+const print=streetPrinter(tags,json('signals.json'),json('lines.json'),paint,
+  indexCrossings(json('crossings.json').ends??[]),historicCore(json('index.json').bbox_wgs84).inCore);
 const cache = new Map();
 function read(i,j) {
   const key = i + '_' + j;
@@ -32,7 +35,7 @@ function read(i,j) {
   const projected=sections?.some(s=>'bays' in s)
     ? technicalLots ?? technicalParking(zone,new Zones(zone)).lots : undefined;
   const part = {box,structures,deckRails,asphalt:roads?.road??[],pavements:[...(roads?.pavement??[]),...(roads?.pavement_asphalt??[])],
-    crossings:crossings??[],parking:zone.areas.parking,projected,roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
+    crossings:crossings??[],rawParking:areas?.parking??[],parking:zone.areas.parking,projected,roads:[...(roads?.road ?? []), ...(roads?.sett ?? [])],
     beds:roads?.trambed ?? [], bays:(sections ?? []).flatMap(s=>s.bays??[]),
     trams:(rails??[]).filter(r=>r.kind==='tram').map(r=>r.pts)};
   if (cache.size >= 24) cache.delete(cache.keys().next().value);

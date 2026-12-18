@@ -39,6 +39,7 @@ import { withTramTips, groundLayers, layerBuffers, levelMask } from './ground.ts
 import { flatTerraces, heightSampler, lineReach, stepLineIndex, terraceAt, withRamps } from './terrain.ts';
 import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
+import { loweredKerbs } from './loweredKerbs.ts';
 import { kerbDrop, withKerbs } from './kerbDrop.ts';
 import { skyView } from './map/skyView.ts';
 import { stepEdges, stampEdges, parapetArrays, underDecks, separateWalls } from './stepEdges.ts';
@@ -393,10 +394,13 @@ function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shr
     const e = matrices.subarray(i * 16, i * 16 + 16);
     const x = e[12], y = -e[14];
     const crown = Math.hypot(e[0], e[1], e[2]);
+    // (One with no room under a low deck is drawn at no size: nothing stands there.)
+    if (crown < 0.01) continue;
     const rad = 0.35 + crown * 0.06;
-    const snap = crown < 0.5 ? null : i < broadleaf && crown <= SNAPS ? (crown < YOUNG ? SNAP.young : SNAP.small)
-      : i >= count - conifers ? (crown <= SMALL_CONIFER ? SNAP.conifer : null)
-      : i >= broadleaf + big ? SNAP.shrub : null;
+    // (A shrub flattens however small: one squeezed under a deck too.)
+    const snap = i >= broadleaf + big && i < count - conifers ? SNAP.shrub
+      : crown < 0.5 ? null : i < broadleaf && crown <= SNAPS ? (crown < YOUNG ? SNAP.young : SNAP.small)
+      : i >= count - conifers ? (crown <= SMALL_CONIFER ? SNAP.conifer : null) : null;
     const owner = snap ? TREE_OWNER + i : -1;
     // (Its reach: as far out as its cells go, a cell's half diagonal past its radius.)
     if (snap) breakable.push(i, ground(x, y), snap[0], snap[1], rad + 0.4, snap[2]);
@@ -653,8 +657,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         break;
       }
       case 'kerbs': {
-        const { box, low, joins } = event.data.data;
-        const result = kerbDrop(box, low, joins);
+        const { box, low, joins, crossings, info, edges, road } = event.data.data;
+        const result = kerbDrop(box, low, joins, loweredKerbs(box, low, crossings, info, edges, road));
         worker.postMessage({ id, result } satisfies WorkerResponse, result ? [result.drop.buffer, ...(result.fade ? [result.fade.cells.buffer] : [])] as ArrayBuffer[] : []);
         break;
       }

@@ -147,7 +147,7 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
     // Normal (-dy, dx) = (0, 1): the -1 side first, POLE_OUT from the track.
     assert_eq!(
         feet[..2],
-        [[65., 100. - POLE_OUT, 200.], [65., 100. + POLE_OUT, 200.]]
+        [[65., 100. - (POLE_OUT + KERB_SET), 200.], [65., 100. + (POLE_OUT + KERB_SET), 200.]]
     );
     assert_eq!(w.standing[0].span, w.standing[1].span);
     assert_eq!(w.standing[1].vertices, 240..480);
@@ -167,7 +167,7 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
     })
     .unwrap();
     assert_eq!((w.counts.poles, w.counts.rosettes), (3, 3));
-    assert!(w.standing.iter().all(|s| s.y == 100. - POLE_OUT));
+    assert!(w.standing.iter().all(|s| s.y == 100. - (POLE_OUT + KERB_SET)));
     assert_eq!(w.poles.len(), 3 * POLE_VERTICES + 3 * ROSETTE_VERTICES);
     assert!(
         w.poles[POLE_VERTICES..POLE_VERTICES + ROSETTE_VERTICES]
@@ -175,18 +175,18 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
             .all(|v| v[6] == ROSETTE_WEAR_H)
     );
 
-    // Carriageway south: the pole steps out 0.5 m at a time past its edge.
+    // Carriageway south: the pole steps out 0.25 m at a time past its edge.
     let road = vec![vec![[0., 90.], [250., 90.], [250., 100.], [0., 100.]]];
     let w = prepare_with(&tile(track.clone(), vec![], vec![road]), deck, flat, || {
         false
     })
     .unwrap();
-    // (3.3 m, then 0.5 m steps until y=100-out leaves the road below y=90.)
+    // (3.3 m, then 0.25 m steps, first clear at 10.05 m plus 0.8 m setback.)
     assert!(
         w.standing
             .iter()
             .step_by(2)
-            .all(|s| (s.y - 89.7).abs() < 1e-9),
+            .all(|s| (s.y - 89.15).abs() < 1e-9),
         "{:?}",
         w.standing[0]
     );
@@ -195,7 +195,7 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
             .iter()
             .skip(1)
             .step_by(2)
-            .all(|s| s.y == 100. + POLE_OUT)
+            .all(|s| s.y == 100. + (POLE_OUT + KERB_SET))
     );
 
     // Along the tile's south edge no pole may stand below it: no span.
@@ -232,7 +232,7 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
     assert_eq!(w.counts.spans, 3);
     assert_eq!(
         [w.standing[0].y, w.standing[1].y],
-        [100. - POLE_OUT, 104. + POLE_OUT]
+        [100. - (POLE_OUT + KERB_SET), 104. + (POLE_OUT + KERB_SET)]
     );
 
     // No tram track: nothing, and no bounds.

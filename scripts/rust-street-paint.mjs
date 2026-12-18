@@ -1,5 +1,6 @@
 // Static map assembly only. The Source paths and polygons retain map coordinates.
 // The runtime drapes them on the actual native terrain and resolves material owners.
+import { loweredKerbs } from '../src/loweredKerbs.ts';
 import { turnArrows } from '../src/laneArrows.ts';
 import {deckPaint} from './rust-deck-paint.mjs';
 import { alignDividedPaint, roadPaint, zebras } from '../src/ground.ts';
@@ -9,7 +10,7 @@ import { clipLine } from '../src/map/geo.ts';
 import { tramIslandNoses } from '../src/tramIslands.ts';
 import { tramHalts, tramStopPaint } from '../src/tramStopPaint.ts';
 
-export function streetPrinter(tags,signals,lines,paint){
+export function streetPrinter(tags,signals,lines,paint,index,inCore){
  const turns=new Map();
  for(const row of tags.turns??[]){
   if(!Array.isArray(row)||typeof row[2]!=='string') continue;
@@ -43,10 +44,13 @@ export function streetPrinter(tags,signals,lines,paint){
     ...(e.carriageway?.pts?{carriageway:{width:e.carriageway.width,middle:0},centre:n?[]:clipLine(e.carriageway.pts,box)}:{})
    }));
   }));
+  const info=crossings.length?index?.within(box,10):undefined;
+  const lowered=loweredKerbs(box,[...roads,...(tile.rawParking??parking),...beds],crossings,info,clipped,roads);
   if(fit?.deckJoints?.length)clipped=alignDividedPaint(clipped,fit.deckJoints);
   const decks=await deckPaint(tile,clipped,fit);
   const markings=clipped.filter(e=>!e.tunnel&&!(e.level===undefined?e.bridge:e.level>0));
-  const bars=zebras(crossings,markings,roads,box);
+  const ends=[],bars=zebras(crossings,markings,roads,box,ends,info);
+  const tactile=ends.map(e=>({at:e.at,skip:e.tactile===0,stone:inCore?.(...e.at)??false}));
   const {dashed,solid,hatching}=roadPaint(markings,trams,asphalt,box,bars,beds);
   const split=medianGuides(markings,dashed,asphalt,box,bars,trams,parking,arrows,solid);
   const keep=l=>!split.replace.has(l);
@@ -54,6 +58,6 @@ export function streetPrinter(tags,signals,lines,paint){
   const bays=bayTapers(asphalt,parking,bars,trams,arrows,lines,box);
   const cycles=cyclePaint(markings,asphalt,parking,bars,trams,arrows,lines,bays.areas,box);
   const lanes=new Map(stop.lanes.map(l=>[[Math.round(l.x),Math.round(l.y),Math.round(l.ang*10)].join(),l]));
-  return {decks,islands:islands.map(n=>[n.x,n.y,n.ang]),stops:[...lanes.values()],hatching,bars:bays.bars,lines:[...lines,...bays.borders,...cycles.dividers],symbols:cycles.symbols,red,arrows};
+  return {...(lowered.length?{lowered}:{}),...(tactile.length?{tactile}:{}),decks,islands:islands.map(n=>[n.x,n.y,n.ang]),stops:[...lanes.values()],hatching,bars:bays.bars,lines:[...lines,...bays.borders,...cycles.dividers],symbols:cycles.symbols,red,arrows};
  };
 }

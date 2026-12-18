@@ -22,6 +22,8 @@ pub struct Output<'a> {
     pub ends: Vec<End<'a>>,
     pub studs: Vec<Polygon>,
     pub ribs: Vec<Polygon>,
+    pub stone_studs: Vec<Polygon>,
+    pub stone_ribs: Vec<Polygon>,
     pub work: u64,
 }
 // Complete typed maximum, including the previous largest Vec during one
@@ -31,7 +33,7 @@ pub const SCRATCH: usize = 2 * 8192 * std::mem::size_of::<Hit<'static>>()
     + 2048 * std::mem::size_of::<Point>()
     + 4096 * (std::mem::size_of::<Vec<Point>>() + 2 * std::mem::size_of::<Point>())
     + 4096 * std::mem::size_of::<End<'static>>()
-    + 4096
+    + 8192
         * (std::mem::size_of::<Polygon>()
             + std::mem::size_of::<Vec<Point>>()
             + 5 * std::mem::size_of::<Point>())
@@ -225,11 +227,16 @@ fn rect(p: Point, u: Point, len: f64, width: f64) -> Polygon {
     ]]
 }
 fn tactile(
+    surveyed: &[super::TactileEnd],
     out: &mut Output<'_>,
     blocked: &mut impl FnMut(Point, u64, &mut u64) -> Result<bool>,
     m: &mut Meter<'_>,
 ) -> Result<()> {
     for e in &out.ends {
+        m.take(surveyed.len())?;
+        let tag = surveyed.iter().find(|p| (p.at[0]-e.at[0]).abs()<1e-6 && (p.at[1]-e.at[1]).abs()<1e-6);
+        if tag.is_some_and(|p|p.skip) { continue; }
+        let stone = tag.is_some_and(|p|p.stone);
         let at = |d: f64, s: f64| {
             [
                 e.at[0] + e.out[0] * d + e.along[0] * s,
@@ -259,7 +266,7 @@ fn tactile(
             continue;
         }
         push(
-            &mut out.studs,
+            if stone { &mut out.stone_studs } else { &mut out.studs },
             rect(
                 at((w0 + w1) / 2., (right - left) / 2.),
                 e.along,
@@ -278,7 +285,7 @@ fn tactile(
         }
         if reach - w1 >= 0.75 {
             push(
-                &mut out.ribs,
+                if stone { &mut out.stone_ribs } else { &mut out.ribs },
                 rect(at((w1 + reach) / 2., 0.), e.out, reach - w1, 0.8),
                 2048,
             )?;
@@ -292,7 +299,8 @@ pub struct Input<'a, 's> {
     pub road: &'a [&'a Polygon],
     pub box_: [f64; 4],
 }
-pub fn prepare<'a>(
+pub(super) fn prepare<'a>(
+    surveyed: &[super::TactileEnd],
     input: Input<'_, 'a>,
     work: u64,
     cancel: &dyn Fn() -> bool,
@@ -300,7 +308,7 @@ pub fn prepare<'a>(
 ) -> Result<Output<'a>> {
     let mut out = crossings(input, work, cancel)?;
     let mut m = Meter { work: out.work, limit: work.min(20_000_000), cancel };
-    tactile(&mut out, &mut blocked, &mut m)?;
+    tactile(surveyed, &mut out, &mut blocked, &mut m)?;
     out.work = m.work;
     Ok(out)
 }
@@ -356,6 +364,8 @@ pub(crate) fn crossings<'a>(
     let mut out = Output {
         bars: Vec::new(),
         ends: Vec::new(),
+        stone_studs: Vec::new(),
+        stone_ribs: Vec::new(),
         studs: Vec::new(),
         ribs: Vec::new(),
         work: 0,
@@ -468,6 +478,7 @@ mod tests {
         assert!(in_road(&polys, [-3., 0.], &mut meter)?);
         assert!(
             prepare(
+                &[],
                 Input {
                     crossings: &[],
                     edges: &[],

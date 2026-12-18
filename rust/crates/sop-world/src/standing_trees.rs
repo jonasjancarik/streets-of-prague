@@ -148,12 +148,12 @@ impl Prepared {
         let broad = t.count().checked_sub(t.big + t.shrubs + t.conifers)?;
         (i < t.count()).then_some(if i < broad {0} else if i < broad+t.big {3} else if i < t.count()-t.conifers {1} else {2})
     }
-    /// tileWorker.ts SNAP, after the exact common crown<.5 exclusion.
+    /// tileWorker.ts SNAP, including small shrubs under decks.
     pub fn breakable(&self, i: usize) -> Option<Breakable> {
         let t = &self.instances;
         let m = t.matrices.get(i)?;
         let crown = crate::source_math::hypot3([f64::from(m[0]), f64::from(m[1]), f64::from(m[2])]);
-        if !crown.is_finite() || crown < 0.5 {return None;}
+        if !crown.is_finite() || crown < 0.01 || (crown < 0.5 && self.source_kind(i)? != 1) {return None;}
         let (tough,give,flat)=match self.source_kind(i)? {
             0 if crown<=3.2 => if crown<2.2 {(5.5,0.25,false)} else {(9.,0.45,false)},
             1 => (2.5,0.15,true),

@@ -456,6 +456,8 @@ impl TileMetadata {
         path_bridges::validate(&t.path_bridges)?;
         path_bridges::canopies(&mut t);
         if let Some(p)=&t.native_paint {
+            ensure!(p.lowered.len()<=4096 && p.lowered.iter().all(kerb_height::Lowered::valid)
+                && p.tactile.len()<=4096, "crossing end survey");
             ensure!(p.decks.len()<=t.structures.len(),"deck paint level count");
             for (i,d) in p.decks.iter().enumerate(){
                 ensure!(!p.decks[..i].iter().any(|e|e.level==d.level)&&t.structures.iter().any(|s|s.level==d.level&&s.kind==levels::Kind::Bridge),"deck paint ownership");

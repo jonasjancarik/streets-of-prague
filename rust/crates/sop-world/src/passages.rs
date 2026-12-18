@@ -10,6 +10,8 @@ mod surveyed;
 mod packed;
 mod streamed;
 // Previously qualified banks still authenticate against their exact producer.
+// Same v5 encoding, with the crossing survey included in the authenticated tile.
+const CROSSING_DIGEST: &str = "3476de90b48d19b2000095668193d550cf1ad19d1e0cf72014b5ead9f696ce75";
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
 mod ground;
@@ -67,7 +69,7 @@ impl Prepared {
         let producer = match result.format.as_str() {
             "source_passages_v1" => result.source_digest == V1_DIGEST
                 && !result.input_hashes.contains_key("landmarks.json"),
-            "source_passages_v5" => result.source_digest == streamed::UPSTREAM_DIGEST
+            "source_passages_v5" => matches!(result.source_digest.as_str(), streamed::UPSTREAM_DIGEST | CROSSING_DIGEST)
                 && result.input_hashes.contains_key("landmarks.json"),
             "source_passages_v4" => result.source_digest == surveyed::UPSTREAM_DIGEST
                 && result.input_hashes.contains_key("landmarks.json"),

@@ -650,7 +650,16 @@ impl World {
         let mut render_work=0u64;
         let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
-        let mut terrain_source=|t| {
+        let lower = |t: &mut [[f64;3];3]| -> Result<()> {
+            if let Some(r) = &k.raster && !r.lowered.is_empty() {
+                for p in t {
+                    p[2] -= r.lower_at(p[0],p[1]).map_err(|_|anyhow::anyhow!("crossing ramp"))?;
+                }
+            }
+            Ok(())
+        };
+        let mut terrain_source=|mut t: [[f64;3];3]| {
+            if !quality { lower(&mut t)?; }
             ensure!(!cancelled(), "R1 lattice cancelled");
             push(&mut input, t)
         };
@@ -684,7 +693,7 @@ impl World {
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
-        terrain_picture.remaining(witness.bytes())?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,&mut render_work,&mut|t,_,held|terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel))?;
+        terrain_picture.remaining(witness.bytes())?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
         drop(seeds);
         let mut street=ground_render::Street::default();
         for (i, (name, p)) in ordered.iter().enumerate() {
@@ -718,7 +727,7 @@ impl World {
                                 .map_err(|_| anyhow::anyhow!("R1 street depth query"))?
                                 * crate::kerb_height::KERB_HEIGHT;
                         }
-                    }
+                    } else if !quality { lower(&mut t)?; }
                     push(&mut input, t)
                 })
             })?;
@@ -795,7 +804,7 @@ impl World {
                 continue;
             }
             road_picture.capped(road_phase.bytes().checked_sub(witness.bytes()).context("road witness kernel phase")?).finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t,held|{
-                if matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
+                if matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}} else { lower(&mut t)?; }
                 road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
             })?;
             if (crate::land_use::road_finish(name).is_some()||matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"bed_sett"|"bed_asphalt"|"parking"|"bridge")) && out.road.vertices.len() > render_first {
