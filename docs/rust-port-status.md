@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1131 Respect collision-only tile demand during hospital recovery (18 Dec 2026)
+
+R1130A passed the prior flight contact failure, then a real airborne exit and fatal rooftop fall reached Všeobecná fakultní nemocnice. Simulation held at tick 1870 despite 48 collision owners, 31 render pages, zero pending jobs and no missing required tiles. Hospital preparation required even CPU-only tiles to render. Now require every collision payload, every requested GPU page, zero failures, no pending jobs and a playable hospital target before placement. Strict native check passed. Repeat landing injury, recovery, population and subsequent movement pending.
+
 ## R1130 Resolve dormant parking during aircraft contact validation (18 Dec 2026)
 
 R1129A verified the pause close click and recovery. Tram 12, P2, controller refocus and Bachova damage handoff repeated. Zítkovy sady helicopter flew north past Palackého náměstí before the aircraft car lookup failed after the tick 962 poll. The frozen spatial query also returns dormant parking. Both contact callers now provide the live registry. Validate those poses with the original contact test before compacting separated pairs in order. Actual impacts still require an active physical owner. Strict native check passed. Repeat flight, bailout, low contact and skyline verification pending.

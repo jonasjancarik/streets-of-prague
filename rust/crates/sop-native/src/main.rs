@@ -6601,7 +6601,12 @@ impl App {
             return;
         };
         let c = stream.cache.counts();
-        if c.wanted == 0 || c.pending_jobs != 0 || c.coarse_ready != c.wanted {
+        // Support-only tiles keep collision payloads without ever uploading
+        // a picture. Require all payloads and every requested render page.
+        if c.wanted == 0 || c.pending_jobs != 0 || c.failed != 0
+            || c.collision_ready != c.wanted
+            || stream.cache.residents().any(|r| r.gpu_requested() && !stream.cache.playable(r.ticket.tile))
+        {
             return;
         }
         if !stream
