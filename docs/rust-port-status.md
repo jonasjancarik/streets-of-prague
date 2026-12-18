@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1155 Keep route arrows clear of compact jobs and preserve the desktop offer (18 Dec 2026)
+
+R1153A stationdrive obs19 had a route marker through the destination and distance. Inline fallback now reserves measured text and feedback rows for marker clearance. A single side marker or the district title no longer forces desktop offers into the inline grid when the centred strip is free. Banners and competing markers keep the fallback. All 62 HUD tests passed including the marker regression and desktop offer hit targets. Repeat with actual road and job inputs. No qualification.
+
 ## R1154 Retain approaching signs through a retired tile generation (18 Dec 2026)
 
 R1150A reports stopped at tick 1966 with ForeignSource during post admission. The host retains posts in a two-tick approach sweep wider than the immediate contact test. R2 now recognises that sweep for the exact already-admitted descriptor after loss of its birth ticket. New bodies, replacement rows and current tickets still require source validation. The two actual Home sign tests passed with the local Home fixture, including omitted live source rejection, same body and charge through retirement, impact and release. This is a candidate correction pending beta retest. No qualification.

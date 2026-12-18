@@ -381,8 +381,19 @@ impl State {
             || height < 110 + 20 * (lines.len() + self.feedback.rows(width)) as u32 {
             marks.action = None;
         }
+        // District names enter above the desktop offer. A single side
+        // marker also stays outside its centred 460 px strip. Keep the
+        // inline fallback for banners, lower markers and short screens.
+        let desktop = width >= 720 && height >= 540;
+        let clear_title = self.title.is_none_or(|t| desktop && t.banner.is_none());
+        let mut edges = self.edges.iter().flatten();
+        let clear_edges = edges.next().is_none_or(|e| {
+            let w = i64::from(e.viewport[0]);
+            desktop && edges.next().is_none() && w >= 720
+                && (e.pixel[0] <= 54 || i64::from(e.pixel[0]) >= w - 54)
+        });
         if marks.offer_rows != 0 && placement.is_none() && self.start.is_none() && bars==0.
-            && self.title.is_none() && self.edges.iter().all(Option::is_none) && self.marks.action.is_none()
+            && clear_title && clear_edges && self.marks.action.is_none()
         {
             plan.dock=OfferDock::fit(lines,marks.street_rows,marks.offer_rows,width,
                 height.saturating_sub(20*self.feedback.rows(width) as u32),plan.vertices);
@@ -434,6 +445,16 @@ impl State {
         if placement.is_none() {
             let street = match self.board {
                 Some(board::Board::Street(c)) => Some([(c.right+14.)/width as f32, c.bottom/height as f32]),
+                None if marks.street_rows != 0 && self.edges.iter().any(Option::is_some) => {
+                    // Inline jobs and route confirmations use the compact grid.
+                    // Reserve the entire stack, including the feedback below it.
+                    let widest = self.advances[..lines.len()].iter()
+                        .map(|row| row.iter().map(|&px| u32::from(px)).sum::<u32>())
+                        .max().unwrap_or(0);
+                    let rows = painted_rows + overlay.rows(width);
+                    Some([(24. + widest as f32) / width as f32,
+                          (18. + 20. * rows as f32) / height as f32])
+                }
                 _ => None,
             };
             destinations::append(&mut self.vertices,self.edges,street);

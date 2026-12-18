@@ -28,7 +28,11 @@ pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2], street: Op
         }
         let [right,bottom] = street.map_or([0.,0.],|[r,b]| [r*w+50.,b*h+24.]);
         if x < right && y < bottom {
-            if x <= 54. { y = bottom; } else { x = right; }
+            if bottom <= h - 24. && (x <= 54. || right > w - 50.) {
+                y = bottom;
+            } else if right <= w - 50. {
+                x = right;
+            }
         }
         // Keep both arrows readable when the player picks a nearby job site.
         if let Some([a, b]) = previous
@@ -76,6 +80,24 @@ pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2], street: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_route_confirmation_keeps_the_turn_marker_clear() {
+        let mut hud = super::super::State::new();
+        let mut rows = ["Route"; 16];
+        rows[6] = "TUE 13:02   10,000 Kč   36 KM/H";
+        rows[14] = "Opatovská · Háje";
+        rows[15] = "730 m to go";
+        hud.stage_street(10, 5);
+        let arrow = Edge { viewport: [960,640], pixel: [54,285],
+            degrees: -90, distance: Distance::Metres(320) };
+        hud.edges([None,Some(arrow)]);
+        hud.stage_street(10, 5);
+        hud.update_gameplay(rows[0], &rows[1..], 960, 640, true).unwrap();
+        let slice = hud.vertices();
+        let marker = &slice[slice.len() - (12 + 12 * 4)..];
+        assert!(marker.iter().all(|v| (1. - v.position[1]) * 320. >= 330.));
+    }
+
     #[test]
     fn coexisting_navigation_goals_preserve_hud_cells_and_retained_storage() {
         let mut hud = super::super::State::new();

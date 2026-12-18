@@ -263,6 +263,25 @@ mod tests {
         assert_eq!(l.job_cell_at(x-50.,y+h/2.),Some((1,0)));
         assert_eq!(l.job_cell_at(x,551.),Some((1,0)));
         assert_eq!(l.job_cell_at(x,558.),None);
+        use crate::car_environment::frame::{Districts, titles::Titles};
+        use crate::navigation_indicators::destinations::{Distance, Edge};
+        let mut district = Districts::default();
+        let mut titles = Titles::default();
+        titles.reserve().unwrap();
+        for dt in [1.5, 0.54] {
+            titles.update(&mut district, dt, [0.; 2], false, false, || Some("Malá Strana"));
+        }
+        s.title(Some(titles.picture().unwrap()));
+        let mut edge = Edge { viewport:[960,640], pixel:[54,285], degrees:-90, distance:Distance::Metres(320) };
+        s.edges([None,Some(edge)]);
+        s.stage_street(3,4);
+        s.update_gameplay("PRAHA",&rows,960,640,true).unwrap();
+        assert!(s.layout().unwrap().offer_dock.unwrap().styled);
+        edge.pixel=[480,586];
+        s.edges([None,Some(edge)]);
+        s.stage_street(3,4);
+        s.update_gameplay("PRAHA",&rows,960,640,true).unwrap();
+        assert!(s.layout().unwrap().offer_dock.is_none());
         assert!(s.vertices().iter().all(|v|v.position[..2].iter().all(|x|x.abs()<=1.)));
     }
     #[test]
