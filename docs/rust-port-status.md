@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1173 Native water surface and render-page work accounting (18 Dec 2026)
+
+The beta T15 run on R1171A retained the old 52,62 owner when a 4/8 m refresh exceeded the water work bound. R1172A reproduced the same 20,100,353-unit refusal against generation 136 and the scripted journey stopped at tick 10795. Native initial and replacement jobs now budget the full Source surface and the current page cut separately. Each phase keeps its 20M ceiling, all work stays charged cumulatively and memory, cancellation and ownership checks remain in force. Shared prepare retains the prior single budget.
+
+The focused beta 52,62 test completed at 20,670,908 work and 998,828 retained bytes with matching chunk ownership and cancellation rejection. Retest T15 through the Castle district, the separate fire support wait and water at both camera heights on a combined player. No gameplay qualification.
+
 ## R1172 Passenger taxi list, fares and pointer selection (18 Dec 2026)
 
 Compared the pinned taxi.ts menu with the native Václavské náměstí eye view at 960×640. Reflowed the firm and destination controls in the shared renderer. The 312 px card uses a wrapped Inter fare list, Bebas Neue heading and clock, separate cursor and destination treatments, and preserves the native meter, status and exit prompts. Button hit regions map back to the original action and vehicle witness, including the second logical column. Compact views and unsupported combinations retain the prior layout. All 67 HUD tests, strict native Clippy and the wasm check passed. Combined gameplay, controller, pointer, translated layout and clipping checks remain open.

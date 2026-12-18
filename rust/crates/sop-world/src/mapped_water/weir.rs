@@ -148,7 +148,7 @@ fn slice(
                 .preparation_bytes
                 .checked_sub(external + fixed + m.external)
                 .context("water boundary index overlap")?,
-            work: WORK
+            work: m.work_limit
                 .checked_sub(m.stats.work)
                 .context("water boundary index work")?,
             ..Default::default()
@@ -279,7 +279,7 @@ fn slice(
             .preparation_bytes
             .checked_sub(external + fixed + m.external)
             .context("water base cut overlap")?,
-        work: WORK
+        work: m.work_limit
             .checked_sub(m.stats.work)
             .context("water base cut work")?,
     };
@@ -612,6 +612,30 @@ pub fn prepare(
     budget: Budget,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
+    prepare_pair(world, chunks, digest, budget, cancel, false)
+}
+
+/// The full native worker cuts both the Source surface and the current
+/// render page. Neither pass can consume the other's work allowance.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_native(
+    world: &Arc<World>,
+    chunks: &Arc<Vec<Chunk>>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    prepare_pair(world, chunks, digest, budget, cancel, true)
+}
+
+fn prepare_pair(
+    world: &Arc<World>,
+    chunks: &Arc<Vec<Chunk>>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+    separate_page: bool,
+) -> Result<Prepared> {
     let mut out = prepare_profile(world, digest, budget, cancel, true)?;
     let d = &world.tiles[0].metadata;
     if out.stats.polygons==0 {
@@ -759,6 +783,10 @@ pub fn prepare(
     base.indices.words = base.indices.words.into_boxed_slice().into_vec();
     compact(&mut base, out.retained_bytes(), &mut m)?;
     base.indices.seal(out.retained_bytes()+base.vertices.capacity()*16,&mut m)?;
+    if separate_page {
+        // Keep one cumulative invoice and the original peak and output caps.
+        m.work_limit = m.stats.work.checked_add(WORK).context("water page work")?;
+    }
     let sliced = slice(
         chunks,
         d.areas.get("water").unwrap(),

@@ -37,6 +37,37 @@ fn actual_praha_water_packets_fit_original_envelope() -> Result<()> {
 fn actual_praha_native_default_water_packets_fit_original_envelope() -> Result<()> {
     actual_praha_water_packets(true)
 }
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA with the beta survey"]
+fn beta_tram_water_page_at_52_62() -> Result<()> {
+    let files = Files(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").context("beta data path")?));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let mut input = ready(TileBytes::fetch(&files, &index, TileId(52, 62)))?
+        .with_source_ground()
+        .with_ground_spacing(crate::ground_quality::Spacing { fine: 4., flat: 8. })?
+        .with_roof_clutter(false)
+        .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+        .with_ground_relief_request(crate::ground_relief::Request::Requested)
+        .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false));
+    ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    if sources.traffic_sign_source().is_some() {
+        ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &||false))?;
+    }
+    ready(input.fetch_ground_relief(&files, &index));
+    let p = input.build_with_sources_and_coverage_and_bins(index, Some(sources), &[], None, ||false)?;
+    let prepare = |cancel: bool| weir::prepare_native(&p.world, &p.chunks, p.source_digest,
+        Budget { preparation_bytes: PREPARATION_BYTES, retained_bytes: PAIR_LIMIT }, &||cancel);
+    let bank = prepare(false)?;
+    eprintln!("52_62 water work {} retained {}", bank.stats.work, bank.retained_bytes());
+    assert!(bank.stats.work <= 2 * weir::WORK);
+    assert!(bank.pair.is_some() && bank.matches_chunks(&Arc::downgrade(&p.chunks)));
+    assert!(bank.retained_bytes() <= PAIR_LIMIT && bank.stats.preparation_peak <= PREPARATION_BYTES);
+    assert!(prepare(true).is_err());
+    Ok(())
+}
+
 fn actual_praha_water_packets(native:bool) -> Result<()> {
     let files = Files(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").context("actual Prague data path")?));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);

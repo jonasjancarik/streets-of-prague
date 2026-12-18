@@ -112,7 +112,7 @@ impl<R> Work<R> {
             permit,
         } = self;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            mapped_water::weir::prepare(
+            mapped_water::weir::prepare_native(
                 &world,
                 &chunks,
                 seen.digest,
@@ -161,7 +161,7 @@ impl Replacement {
         mut permit: TemporaryCpu,
         cancel: &AtomicBool,
     ) -> Result<Self> {
-        let bank = Arc::new(mapped_water::weir::prepare(
+        let bank = Arc::new(mapped_water::weir::prepare_native(
             &tile.world,
             &tile.chunks,
             tile.source_digest,
