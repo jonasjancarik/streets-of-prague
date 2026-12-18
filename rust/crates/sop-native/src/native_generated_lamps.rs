@@ -11,6 +11,7 @@ use std::{
     mem::size_of,
     sync::{Arc, Weak},
 };
+const _: () = assert!(sop_world::streaming::NATIVE_CPU_WORLDS <= u128::BITS as usize);
 pub const CAP: usize = 16_384;
 pub const FIRST: u32 = sop_world::street_lamps::MAX_ROWS as u32;
 #[derive(Clone, Copy)]
@@ -19,7 +20,7 @@ pub struct Lamp {
     pub deck: Option<f64>,
     level: Option<i32>,
     pub anchors: [[f64; 2]; 2],
-    owners: u64,
+    owners: u128,
     serial: u64,
 }
 impl Lamp {
@@ -50,25 +51,25 @@ pub struct State {
     post_cells:Vec<(i64,u32)>,
     // Set only after a complete sync. A pending bridge still polls the real
     // deck even when the resident Worlds themselves have not changed.
-    indexed_owners: Option<u64>,
+    indexed_owners: Option<u128>,
     pub status: Status,
 }
 fn cell(p: [f64; 2]) -> i64 {
     ((p[0] / 100.).floor() as i64 + 2048) * 4096 + (p[1] / 100.).floor() as i64 + 2048
 }
 impl State {
-    pub const fn preparation_bytes()->usize{size_of::<Self>()+CAP*(size_of::<Lamp>()+size_of::<(i64,u32)>())+64*size_of::<Weak<World>>()}
+    pub const fn preparation_bytes()->usize{size_of::<Self>()+CAP*(size_of::<Lamp>()+size_of::<(i64,u32)>())+sop_world::streaming::NATIVE_CPU_WORLDS*size_of::<Weak<World>>()}
     pub fn allocated(&self)->bool{self.lamps.capacity()!=0}
     pub fn new() -> Result<Self> {
         let mut lamps = Vec::new();
         lamps.try_reserve_exact(CAP)?;
         let mut owners = Vec::new();
-        owners.try_reserve_exact(64)?;
+        owners.try_reserve_exact(sop_world::streaming::NATIVE_CPU_WORLDS)?;
         ensure!(
-            lamps.capacity() == CAP && owners.capacity() == 64,
+            lamps.capacity() == CAP && owners.capacity() == sop_world::streaming::NATIVE_CPU_WORLDS,
             "generated lamp exact capacity"
         );
-        owners.resize_with(64, Weak::new);
+        owners.resize_with(sop_world::streaming::NATIVE_CPU_WORLDS, Weak::new);
         let mut post_cells=Vec::new();post_cells.try_reserve_exact(CAP)?;
         let bytes = post_cells.capacity()*size_of::<(i64,u32)>()+size_of::<Self>()
             + lamps.capacity() * size_of::<Lamp>()
@@ -165,7 +166,7 @@ impl State {
         p: [f64; 2],
         r: f64,
         survey_only: bool,
-        owner: u64,
+        owner: u128,
         work: &mut u64,
     ) -> Result<bool> {
         let found = survey.first_within(p, r, work)?;
@@ -193,10 +194,10 @@ impl State {
         }
         Ok(found.is_some())
     }
-    fn add(&mut self, p: [f64; 2], kind: u8, owner: u64, anchors: [[f64; 2]; 2]) -> Result<()> {
+    fn add(&mut self, p: [f64; 2], kind: u8, owner: u128, anchors: [[f64; 2]; 2]) -> Result<()> {
         self.add_at_level(p,kind,owner,anchors,None)
     }
-    fn add_at_level(&mut self,p:[f64;2],kind:u8,owner:u64,anchors:[[f64;2];2],level:Option<i32>)->Result<()> {
+    fn add_at_level(&mut self,p:[f64;2],kind:u8,owner:u128,anchors:[[f64;2];2],level:Option<i32>)->Result<()> {
         let i = self
             .lamps
             .iter()
@@ -233,11 +234,11 @@ impl State {
         worlds: &[Weak<World>],
         env: &impl Environment,
     ) -> Result<()> {
-        let mut current = 0u64;
+        let mut current = 0u128;
         let mut work = 0;
         for (i, old) in self.owners.iter_mut().enumerate() {
             if old.strong_count() > 0 && worlds.iter().any(|w| w.ptr_eq(old)) {
-                current |= 1u64 << i;
+                current |= 1u128 << i;
             } else {
                 *old = Weak::new();
             }
@@ -246,7 +247,7 @@ impl State {
         // same tile, a new World or any earlier error requires a full sync.
         if self.indexed_owners.take() == Some(current) && self.status.bridge_pending == 0
             && worlds.iter().all(|world| self.owners.iter().enumerate().any(|(i, old)|
-                current & (1u64 << i) != 0 && old.ptr_eq(world)))
+                current & (1u128 << i) != 0 && old.ptr_eq(world)))
         {
             self.indexed_owners = Some(current);
             self.status.work = 0;
@@ -277,7 +278,7 @@ impl State {
                 .iter()
                 .position(|w| w.strong_count() == 0)
                 .context("generated resident owner cap")?;
-            let bit = 1u64 << slot;
+            let bit = 1u128 << slot;
             ensure!(
                 survey.owns(&world.index) && lit.is_none_or(|l| l.owns(&world.index)),
                 "generated actual map identity"
@@ -374,7 +375,7 @@ impl State {
         survey: &Source,
         lit: Option<&Index>,
         world: &World,
-        owner: u64,
+        owner: u128,
         work: &mut u64,
     ) -> Result<()> {
         for tile in &world.tiles {
@@ -511,7 +512,7 @@ impl State {
         for x in min[0]..=max[0]{for y in min[1]..=max[1]{let key=(x+2048)*4096+y+2048;let a=self.post_cells.partition_point(|p|p.0<key);let b=self.post_cells.partition_point(|p|p.0<=key);for &(_,slot)in &self.post_cells[a..b]{let l=&self.lamps[slot as usize];if l.owners!=0&&[0,2,3].contains(&l.row.kind)&&l.row.point[0]>=bounds[0]&&l.row.point[0]<=bounds[2]&&l.row.point[1]>=bounds[1]&&l.row.point[1]<=bounds[3]{each(l.row)?;}}}}Ok(())
     }
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn owns_post(&self,row:Row)->bool{self.lamp(row.id).is_some_and(|l|l.row.kind==row.kind&&l.row.point.map(f64::to_bits)==row.point.map(f64::to_bits)&&l.owners!=0&&self.owners.iter().enumerate().any(|(i,w)|l.owners&(1u64<<i)!=0&&w.strong_count()>0))}
+    pub(crate) fn owns_post(&self,row:Row)->bool{self.lamp(row.id).is_some_and(|l|l.row.kind==row.kind&&l.row.point.map(f64::to_bits)==row.point.map(f64::to_bits)&&l.owners!=0&&self.owners.iter().enumerate().any(|(i,w)|l.owners&(1u128<<i)!=0&&w.strong_count()>0))}
     fn index_posts(&mut self){self.post_cells.clear();for(i,l)in self.lamps.iter().enumerate(){if l.owners!=0&&[0,2,3].contains(&l.row.kind){self.post_cells.push((cell(l.row.point),i as u32));}}self.post_cells.sort_unstable_by_key(|p|*p);}
     /// Merge after original survey rows in each Source100m cell, then apply its
     ///5600 near truncation. No second6000-pool budget or hidden extra draws.

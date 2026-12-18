@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1134 Track the complete streamed lamp ownership set at rail arrivals (18 Dec 2026)
+
+R1133A beta northbound flight and parachute reached a rooftop. Dense park, controller, tram 12 and bus 176 ran again. Ordinary Start had one access violation after resize and two successful repeats. Mikulášská remained obstructed. The paid rail transfer revealed lamp resident owner cap at Praha hlavní nádraží when the 65th CPU world arrived. Use NATIVE_CPU_WORLDS throughout lamp and parking preparation, generated membership and cable retirement with charged 128-bit masks and compile-time width check. Native and shared strict checks passed and six test targets compiled. Repeat full rail arrival and Start. No qualification.
+
 ## R1133 Refine oversized spinning vehicle sweeps from the Rapier mass centre (18 Dec 2026)
 
 R1132A passed the prior flight, fatal landing, hospital, delayed wreck and resumed walk to tick 2701. An independent flight stopped before canopy deployment when a traffic car spun at 50.88 rad/s and its full-length sweep estimate reached 5.711 m. For otherwise refused four-wheel sweeps with real readback, reconstruct centre velocity and use the farthest corner radius from the shared suspension mass layout. Preserve the 5 m guard, peer and acceleration margins, body authority and work limits. Native and shared strict checks, test compilation and the transformed-corner speed regression passed. Spin cause and integrated replay remain open.

@@ -58,12 +58,12 @@ impl State {
         let mut contributions = Vec::new();
         contributions.try_reserve_exact(CONTRIBUTIONS)?;
         let mut owners = Vec::new();
-        owners.try_reserve_exact(64)?;
+        owners.try_reserve_exact(sop_world::streaming::NATIVE_CPU_WORLDS)?;
         ensure!(
-            contributions.capacity() == CONTRIBUTIONS && owners.capacity() == 64,
+            contributions.capacity() == CONTRIBUTIONS && owners.capacity() == sop_world::streaming::NATIVE_CPU_WORLDS,
             "cable exact retained capacities"
         );
-        owners.resize_with(64, Weak::new);
+        owners.resize_with(sop_world::streaming::NATIVE_CPU_WORLDS, Weak::new);
         let bytes = size_of::<Self>()
             + contributions.capacity() * size_of::<Contribution>()
             + owners.capacity() * size_of::<Weak<World>>();
@@ -92,17 +92,17 @@ impl State {
     pub fn sync(&mut self, source: &Source, worlds: &[Weak<World>], point: [f64; 2]) -> Result<()> {
         self.sample_origin = point;
         self.samples = [None; 8];
-        let mut current = 0u64;
+        let mut current = 0u128;
         let mut work = 0;
         for (i, old) in self.owners.iter_mut().enumerate() {
             if old.strong_count() > 0 && worlds.iter().any(|w| w.ptr_eq(old)) {
-                current |= 1u64 << i;
+                current |= 1u128 << i;
             } else {
                 *old = Weak::new();
             }
         }
         self.contributions
-            .retain(|c| current & (1u64 << c.owner) != 0);
+            .retain(|c| current & (1u128 << c.owner) != 0);
         for world in worlds {
             if self
                 .owners

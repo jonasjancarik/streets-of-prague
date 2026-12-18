@@ -332,7 +332,7 @@ impl State {
             cables: reserve(crate::native_lamp_cables::VERTICES)?,
             vehicles: crate::native_vehicle_lights::State::new(true)?,
             trams: crate::native_tram_lights::State::new(true)?,
-            owners: reserve(64)?,
+            owners: reserve(sop_world::streaming::NATIVE_CPU_WORLDS)?,
             owner_revision: 0,
             origin: ViewOrigin::default(),
             placement_epoch:None,
@@ -357,7 +357,7 @@ impl State {
             parking_memory:None,
             #[cfg(feature="rapier-physics")] post_down:[None;32],
         };
-        s.status.cpu_bytes = 64
+        s.status.cpu_bytes = sop_world::streaming::NATIVE_CPU_WORLDS
             * (size_of::<Weak<sop_world::bounded::World>>()
                 + size_of::<sop_world::bounded::World>()
                 + 16)
@@ -428,8 +428,8 @@ impl State {
         ensure!(source.lit_error.is_none(),"parking genuine lamp placement input failed");
         // Authenticate the complete actual cohort before changing accepted
         // recipe ownership. Preserve its original occurrence order.
-        let mut current=[None;64];let mut count=0;
-        for world in worlds{ensure!(count<64&&source.survey.owns(&world.index),"parking recipe actual survey/World map");current[count]=Some(world);count+=1;}
+        let mut current=[None;sop_world::streaming::NATIVE_CPU_WORLDS];let mut count=0;
+        for world in worlds{ensure!(count<sop_world::streaming::NATIVE_CPU_WORLDS&&source.survey.owns(&world.index),"parking recipe actual survey/World map");current[count]=Some(world);count+=1;}
         let Some(world)=current[0]else{return Ok(false);};
         if !self.placement_map.ptr_eq(&Arc::downgrade(&world.index)){
             self.generated.clear();
@@ -437,10 +437,10 @@ impl State {
             self.placement_epoch=None;self.placement_map=Arc::downgrade(&world.index);
         }
         if !self.generated.allocated(){
-            let bytes=crate::native_generated_lamps::State::preparation_bytes()+64*size_of::<Weak<sop_world::bounded::World>>()+size_of::<sop_world::streaming::TemporaryCpu>();
+            let bytes=crate::native_generated_lamps::State::preparation_bytes()+sop_world::streaming::NATIVE_CPU_WORLDS*size_of::<Weak<sop_world::bounded::World>>()+size_of::<sop_world::streaming::TemporaryCpu>();
             let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
             let generated=crate::native_generated_lamps::State::new()?;
-            let owners=reserve(64)?;
+            let owners=reserve(sop_world::streaming::NATIVE_CPU_WORLDS)?;
             self.generated=generated;self.owners=owners;self.parking_memory=Some(memory);
         }
         self.sync_owners(Some(current[..count].iter().copied().flatten()))?;
@@ -502,7 +502,7 @@ impl State {
         let mut changed = false;
         let mut n = 0;
         for world in worlds {
-            if n >= 64 {
+            if n >= sop_world::streaming::NATIVE_CPU_WORLDS {
                 self.last = None;
                 anyhow::bail!("lamp resident owner cap");
             }
