@@ -359,7 +359,10 @@ impl State {
         let Some(target) = self.core.target() else {
             return base;
         };
-        if base.len() > 14
+        // street_picture supplies at most 8 ordinary and 6 station rows.
+        // Preserve the base verbatim, even for wider action prompts. If a
+        // caller exceeds the retained byte budget, leave its slice intact.
+        if base.len() >= self.hud.len() || base.iter().any(|line| line.len() > 256)
             || target.job
                 && (self.core.here()
                     || !self.core.driving() && !(self.core.walking() && self.walk_contact))
@@ -373,12 +376,15 @@ impl State {
             }
             r.clear();
         }
-        for (i, line) in base.iter().enumerate() {
-            for c in line.chars().take(64) {
-                self.hud[i].push(c);
-            }
-        }
         let i = base.len();
+        for (row, line) in self.hud.iter_mut().zip(base) {
+            row.push_str(line);
+        }
+        // published_directions and nav_rows require fixed offsets. Keep
+        // the Source priority (head, onto, goal, total) in the available
+        // prefix. Never slide a destination into the spoken street slot.
+        let end = (i + 4).min(self.hud.len());
+        let card = &mut self.hud[i..end];
         let w = self.core.way().filter(|_| self.hold.is_none() && (self.core.walking() || self.core.driving()));
         let next = w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.));
         { self.spoken_turn=next.map(|turn|(self.plans,turn.at.to_bits())); }
@@ -449,15 +455,15 @@ impl State {
             None if w.is_some() && remaining.is_none() => '↑',
             None => '◎',
         };
-        write!(self.hud[i], "{arrow} {instruction}").unwrap();
+        write!(card[0], "{arrow} {instruction}").unwrap();
         let distance = if let Some(t) = next {
-            if let Some(name) = &t.onto {
-                write_map_label(&mut self.hud[i + 1], name);
+            if let (Some(row), Some(name)) = (card.get_mut(1), &t.onto) {
+                write_map_label(row, name);
             }
-            if let Some(rest) = remaining {
-                if cs { self.hud[i + 3].push_str("zbývá "); }
-                far(&mut self.hud[i + 3], rest);
-                if !cs { self.hud[i + 3].push_str(" to go"); }
+            if let (Some(row), Some(rest)) = (card.get_mut(3), remaining) {
+                if cs { row.push_str("zbývá "); }
+                far(row, rest);
+                if !cs { row.push_str(" to go"); }
             }
             Some(t.at - self.core.station())
         } else if final_approach {
@@ -466,11 +472,13 @@ impl State {
             remaining
         };
         if let Some(d) = distance {
-            self.hud[i].push_str("  ");
-            far(&mut self.hud[i], d);
+            card[0].push_str("  ");
+            far(&mut card[0], d);
         }
-        write_map_label(&mut self.hud[i + 2], target.name);
-        &self.hud[..i + 4]
+        if let Some(row) = card.get_mut(2) {
+            write_map_label(row, target.name);
+        }
+        &self.hud[..end]
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update<'a>(
@@ -589,10 +597,43 @@ mod tests {
         assert_eq!(&rows[..14], &base[..]);
         assert!(rows[16].ends_with("... · Háje"));
         assert_eq!(state.goal().unwrap().name(), name);
-        state.spoken_turn = Some((1, 2));
+        base[1] = format!("{}   H OVLÁDÁNÍ", "Ř".repeat(65));
         base.push("extra".into());
+        let rows = state.rows(&base, Lang::Cs);
+        assert_eq!(&rows[..15], &base[..]);
+        assert_eq!(rows[15], "◎ Nasedni do auta a ukáže se cesta");
+        assert!(rows[16].is_empty());
+        assert!(rows[17].ends_with("... · Háje"));
+        base.resize(17, "radio".into());
+        let rows = state.rows(&base, Lang::En);
+        assert_eq!(&rows[..17], &base[..]);
+        assert_eq!(rows[17], "◎ Get in a car to see the way");
+        state.spoken_turn = Some((1, 2));
+        base.push("last".into());
         assert_eq!(state.rows(&base, Lang::Cs), &base[..]);
         assert_eq!(state.spoken_turn(), None);
+        base.truncate(14);
+        base[1] = "🚋".repeat(65);
+        assert_eq!(state.rows(&base, Lang::En), &base[..]);
+        assert!(state.hud.iter().all(|row| row.capacity() <= 256));
+    }
+
+    #[test]
+    fn hidden_job_never_claims_crowded_street_rows_or_speech() {
+        let mut state = State::default();
+        let base = vec!["radio".to_owned(); 15];
+        let job = [400., 0.];
+        state.core.update(0., Mode::Other, [0., 0.], Some(job), Contact::None, 1,
+            &mut |_| Ok::<_, Hold>(None)).unwrap();
+        assert!(state.job());
+        state.spoken_turn = Some((1, 2));
+        assert_eq!(state.rows(&base, Lang::Cs), &base[..]);
+        assert_eq!(state.spoken_turn(), None);
+        state.core.pick(Some(Goal::new(job, "Anděl".into()).unwrap()));
+        assert_eq!(state.rows(&base, Lang::Cs)[17], "Anděl");
+        state.clear();
+        assert!(state.core.quiet());
+        assert_eq!(state.rows(&base, Lang::En), &base[..]);
     }
 
     #[test]
