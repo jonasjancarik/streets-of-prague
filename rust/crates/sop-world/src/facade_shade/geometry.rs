@@ -422,6 +422,26 @@ fn diagnose(index: &GroundIndex<'_>, source: [[f64; 4]; 3], current: &[Cell], er
         return;
     }
     eprintln!("PROOF_FAIL {error:?} source={source:?}");
+    // The projected query excludes faces that vanish on upload. Show
+    // the corresponding producer edges too when investigating a hole.
+    for owner in 0..16 {
+        for layer in index.bore_layers(owner).unwrap_or_default() {
+            if layer.level()!=0 { continue; }
+            let o=layer.origin();
+            for ids in layer.triangles() {
+                let p=ids.map(|i|{
+                    let q=layer.positions()[i as usize];
+                    [q[0]+o[0],q[2]+o[2],-(q[1]+o[1])]
+                });
+                if (0..3).any(|i| {
+                    let [x,_,z]=p[i]; let [a,_,b]=p[(i+1)%3];
+                    sop_core::network::seg_dist(point[0],point[1],[x,z],[a,b])<0.001
+                }) {
+                    eprintln!("PROOF_RAW {owner} {:?} {p:?}",layer.kind());
+                }
+            }
+        }
+    }
     for c in current.iter().filter(|c| c.winner.is_none()) {
         eprintln!("PROOF_CELL {:?}", &c.points[..c.len]);
     }
@@ -723,7 +743,15 @@ fn cells_with_source(
                                     seams.0 += count;
                                     seams.1 += area;
                                     charge_refinish(current, meter)?;
-                                    finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())?
+                                    match finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs()){
+                                        Err(previous @ Error::Uncovered{..})=>{
+                                            let (n,covered)=source_seam::draped_slivers(current,next,candidates,index,meter)?;
+                                            seams.0+=n;
+                                            seams.1+=covered;
+                                            recheck(current,meter,n!=0,previous)?
+                                        }
+                                        other=>other?,
+                                    }
                                 }
                                 other => other?,
                             }
@@ -785,7 +813,9 @@ fn overlay_candidate(
 // full. This occurs at independently triangulated road/kerb boundaries.
 // Replay only that cell, clipping by the recorded f64 footprints while
 // selecting heights on the same final planes as ordinary emission.
-// Partial repairs are discarded, so genuine holes still reach finish_cells.
+// Keep any uncovered remainder in the partition for finish_cells and the
+// existing total quantization budget. Charge only actual receiver overlap
+// as recovered area, never a gap between the original triangles.
 fn restore_source_coverage(
     current: &mut Vec<Cell>, next: &mut Vec<Cell>, candidates: &[GroundTriangle],
     index: &GroundIndex<'_>, resolve_crossings: bool, meter: &mut Meter<'_>,
@@ -810,7 +840,9 @@ fn restore_source_coverage(
         }
         let parts = &current[start..];
         meter.tick(1 + parts.len() as u64 * 2)?;
-        if parts.is_empty() || parts.iter().any(|c| c.winner.is_none())
+        let covered = parts.iter().filter(|c| c.winner.is_some())
+            .map(|c| c.area().abs()).sum::<f64>();
+        if covered <= AREA_EPS
             || (parts.iter().map(|c|c.area().abs()).sum::<f64>() - cell.area().abs()).abs() > AREA_EPS
         {
             current.truncate(start);
@@ -818,7 +850,7 @@ fn restore_source_coverage(
         }
         current[slot] = current.pop().ok_or(Error::Invalid)?;
         repaired.0 += 1;
-        repaired.1 += cell.area().abs();
+        repaired.1 += covered;
         repaired.2 += crossings;
     }
     Ok(repaired)

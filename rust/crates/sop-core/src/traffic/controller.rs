@@ -1457,8 +1457,19 @@ fn step(
             2. + a.speed * 0.4
         } + heavy_reference.map_or(0., |r| r.centre_offset);
         let ahead = a.route.lookahead(preview).p;
+        // Oncoming coaches can close the gap before the lateral slew
+        // reaches even half the required clearance. Aim at the bounded
+        // pass offset now. Wheel angle, grip and inertia still determine
+        // the path, and the Source lateral state continues to slew.
+        let aim = if meeting.is_finite() && room && a.kerb.is_none()
+            && retreat == 0. && !held && want > a.off
+        {
+            a.off.max(want.min(meeting).min(right).min(hi))
+        } else {
+            a.off
+        };
         a.controller.motion_intent = Some(MotionIntent {
-            target: [ahead.x + ahead.ang.sin() * a.off, ahead.y - ahead.ang.cos() * a.off],
+            target: [ahead.x + ahead.ang.sin() * aim, ahead.y - ahead.ang.cos() * aim],
             heading: ang,
             speed: if retreat > 0. { -(retreat / dt).min(1.2) } else { a.speed },
             braking,

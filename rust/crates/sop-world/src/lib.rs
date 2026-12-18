@@ -426,6 +426,12 @@ pub struct TileMetadata {
     pub weirs: Vec<Vec<[f64; 2]>>,
 }
 impl TileMetadata {
+    /// The overlay also draws weir strips crossing an adjacent dry tile.
+    /// Both Page admission paths must retain the worker's exact chunk owner.
+    pub fn has_water_overlay(&self) -> bool {
+        !self.weirs.is_empty() || self.areas.get("water").is_some_and(|p| !p.is_empty())
+    }
+
     pub fn decode(bytes: &[u8], index: &MapIndex, i: i32, j: i32) -> Result<Self> {
         let mut tile = Self::decode_original(bytes,index,i,j)?;
         if let Some(p) = &index.bridge_preview {

@@ -1878,7 +1878,7 @@ impl Streaming {
             let at = self.uploads.entry(ticket).or_default();
             let land=tile.land_use.as_ref().ok().and_then(Option::as_ref);
             renderer.expect_tile_land_use(ticket,land)?;
-            if tile.world.tiles[0].metadata.areas.get("water").is_some_and(|p|!p.is_empty()){renderer.expect_water_ground_owner(ticket,&tile.chunks)?;}
+            if tile.world.tiles[0].metadata.has_water_overlay(){renderer.expect_water_ground_owner(ticket,&tile.chunks)?;}
             let fences=tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready());
             renderer.expect_tile_mapped_fences(ticket,fences)?;
             let tram=tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(ticket,tram)?;

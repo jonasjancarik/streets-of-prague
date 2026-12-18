@@ -65,7 +65,11 @@ pub(super) fn paint(
     let time=Font::body(13.,false);
     let face=Font::display(18.);
     let route_font=Font::display(20.);
-    let eta_width=|eta:&str|eta.chars().flat_map(char::to_lowercase).map(|c|time.advance(c)).sum::<f32>();
+    // Source uses tabular figures for the countdown. Centre each
+    // proportional numeral in the widest digit cell of this face.
+    let digit = ('0'..='9').map(|c|time.advance(c)).fold(0.,f32::max);
+    let advance=|c:char|if c.is_ascii_digit(){digit}else{time.advance(c)};
+    let eta_width=|eta:&str|eta.chars().flat_map(char::to_lowercase).map(advance).sum::<f32>();
     let title=Font::display(22.);
     let hold=if cs{"Podržením "}else{"Hold "};
     let key=if cs{"mezerníku"}else{"Space"};
@@ -134,19 +138,20 @@ pub(super) fn paint(
         let platform=line[end..a].trim();
         let eta=line[a..b].trim();
         let y=165.+i as f32*28.;
-        p.rect([34.,y,42.,24.],badge.backing(),1.);
-        p.text(reference,route_font,55.-width(reference,route_font)*0.5,y+19.,badge.ink(2,INK));
-        let color=badge.ink(end,INK);
+        p.rect([34.,y,42.,24.],badge.board_colour(badge.board_background()),1.);
+        p.text(reference,route_font,55.-width(reference,route_font)*0.5,y+19.,badge.board_colour([1.;3]));
+        let color=badge.board_colour(INK);
         p.text(&line[b..],body,84.,y+17.,color);
-        let x=right-26.-eta_width(eta);
+        let x=right-29.-eta_width(eta);
         if !platform.is_empty(){
             for rect in [[x,y+3.,20.,1.],[x,y+21.,20.,1.],[x,y+3.,1.,18.],[x+19.,y+3.,1.,18.]] {p.rect(rect,color,1.);}
-            p.text(platform,body,x+10.-width(platform,body)*0.5,y+16.,color);
+            let letter=Font::body(12.,true);
+            p.text(platform,letter,x+10.-width(platform,letter)*0.5,y+16.,color);
         }
-        let eta_color=badge.ink(end,super::departures::ACCENT);
+        let eta_color=badge.board_colour(super::departures::ACCENT);
         let mut x=right-eta_width(eta);
         for c in eta.chars().flat_map(char::to_lowercase){
-            time.draw(p.out,extent,c,[x,y+17.],eta_color);x+=time.advance(c);
+            time.draw(p.out,extent,c,[x+(advance(c)-time.advance(c))*0.5,y+17.],eta_color);x+=advance(c);
         }
     }
     Some(Board{base,right,tram})

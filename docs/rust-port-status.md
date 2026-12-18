@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1116 Bind dry weirs to their ground pages and trace collapsed road strips (18 Dec 2026)
+
+R1115A 6f0680e1 restored both former-survey and beta hand saves, changed view and completed another save after 227 ticks each. Újezd Controls and Map pointer checks passed. Matched rainy 960x640 source captures prompted tabular countdown, dimming and platform corrections. Vršovice failed water ownership for dry strips in 62_55 and 63_55. Share the water worker predicate with both GPU page creation paths. Setup reached a separate 59_71 rail failure. Retain proven original overlaps and authenticate collapsed drape wedges against both live XYZ edges, preserving coverage limits. Opposing buses contacted in 204 of 210 samples over 9180 ticks. Aim earlier at bounded clearance while retaining steering physics. Native and Wasm strict checks and affected test compilation passed. Optimized retest pending. No qualification.
+
 ## R1115 Recover verified tram footprints and steer opposing buses apart (18 Dec 2026)
 
 R1114A on deployed beta reached streets via ordinary and random Start, saved a job and drove 223 m across a seam with exit and focus recovery. Two fresh-process restores and one Setup journey exposed receiver rounding at 54_62 and 59_70. Reclip residuals against original double-precision receivers with the same planes, visibility, work and area gates. Both recorded tiles now pass focused replay. Opposing buses stalled before Kobrova over 9124 ticks. Apply kerb-bounded right-hand steering through the existing physical controller. Align district and credit layout with Source and connect stop board help to keyboard, pointer and accessibility. Native and Wasm strict checks and affected test compilation passed before refining the title test. Optimized retest pending. No qualification.

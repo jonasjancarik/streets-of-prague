@@ -192,6 +192,20 @@ impl DepartureBadges {
     }
 }
 impl Badge {
+    // CSS composites the whole other-platform row at half opacity
+    // in display space. Native HUD vertices carry linear colours.
+    pub(super) fn board_colour(self, ink: [f32; 3]) -> [f32; 3] {
+        if !self.other { return ink; }
+        let srgb = |x: f32| if x <= 0.0031308 { 12.92*x } else { 1.055*x.powf(1./2.4)-0.055 };
+        std::array::from_fn(|i| {
+            let v = 0.5 * (srgb(ink[i]) + srgb(super::board::PAPER[i]));
+            if v <= 0.04045 { v/12.92 } else { ((v+0.055)/1.055).powf(2.4) }
+        })
+    }
+    pub(super) fn board_background(mut self) -> [f32; 3] {
+        self.other = false;
+        self.backing()
+    }
     fn shade(self, ink: [f32; 3]) -> [f32; 3] {
         if self.other {
             std::array::from_fn(|i| 0.5 * (ink[i] + [0.012, 0.018, 0.024][i]))

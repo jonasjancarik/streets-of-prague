@@ -743,3 +743,80 @@ fn independently_clipped_endpoint_requires_one_parameter_for_all_axes() {
     }
     assert!(super::endpoint_station(a, a, a).is_none());
 }
+
+// A narrow draped triangle can disappear along its short side while
+// BOTH remaining edges are subsegments of live triangles. Authenticate
+// those XYZ segments independently, with opposite interiors. Only the
+// exact recorded triangle may contribute to the coverage certificate.
+fn flank(face: Face, apex: usize, end: usize, live: Face) -> bool {
+    let a = face[apex];
+    let b = face[end];
+    let c = face[3 - apex - end];
+    (0..3).any(|i| {
+        let p = live[i];
+        let q = live[(i + 1) % 3];
+        let r = live[(i + 2) % 3];
+        side(a,b,c) * side(a,b,r) < 0.
+            && super::station(p,q,a).is_some()
+            && super::station(p,q,b).is_some()
+    })
+}
+
+pub(in super::super) fn draped_slivers(
+    cells: &mut Vec<Cell>, pending: &mut Vec<Cell>, candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>, meter: &mut Meter<'_>,
+) -> Result<(usize,f64)> {
+    let mut repaired = (0,0.);
+    for (i,t) in candidates.iter().enumerate() {
+        meter.tick(4)?;
+        let Some(key @ (owner,layer)) = index.road_drape(t) else { continue; };
+        meter.tick(4*i as u64)?;
+        if candidates[..i].iter().any(|v|index.road_drape(v)==Some(key)) { continue; }
+        let source = &index.bore_layers(owner).ok_or(super::super::Error::Invalid)?[layer];
+        let o=source.origin();
+        for ids in source.triangles() {
+            meter.tick(24)?;
+            let face=ids.map(|j| {
+                let p=source.positions()[j as usize];
+                [o[0]+p[0],o[2]+p[2],-(o[1]+p[1])]
+            });
+            if !collapsed_xz(face) || side(face[0],face[1],face[2]).abs() <= super::super::AREA_EPS {continue;}
+            let flat=face.map(|p|[p[0] as f32,p[2] as f32]);
+            let Some(apex)=(0..3).find(|&j|flat[(j+1)%3]==flat[(j+2)%3] && flat[j]!=flat[(j+1)%3]) else {continue;};
+            let mut wedge=Cell::empty(None);
+            for [x,_,z] in face {wedge.push([x,z,0.])?;}
+            let mut touches=false;
+            for c in cells.iter() {
+                meter.tick(1)?;
+                if c.winner.is_none() && super::overlap(*c,&wedge,meter)?.len>=3 {touches=true;break;}
+            }
+            if !touches {continue;}
+            let mut planes=[None;2];
+            for (j,u) in candidates.iter().enumerate(){
+                meter.tick(4)?;
+                if index.road_drape(u)!=Some(key){continue;}
+                meter.tick(192)?;
+                let Some(live)=index.source(u)? else {continue;};
+                for (k,slot) in planes.iter_mut().enumerate(){
+                    if slot.is_none() && flank(face,apex,(apex+k+1)%3,live){*slot=Some(j);}
+                }
+            }
+            let [Some(a),Some(b)]=planes else {continue;};
+            if a==b {continue;}
+            for at in (0..cells.len()).rev(){
+                meter.tick(1)?;
+                if cells[at].winner.is_some(){continue;}
+                pending.clear();
+                keep_fragment(pending,cells[at],meter)?;
+                let start=cells.len();
+                if !subtract::<true>(pending,cells,&wedge,a,meter)? {cells.truncate(start);continue;}
+                meter.tick((cells.len()-start) as u64)?;
+                repaired.0+=cells.len()-start;
+                repaired.1+=cells[start..].iter().map(|c|c.area().abs()).sum::<f64>();
+                cells.swap_remove(at);
+                for c in pending.drain(..){keep_fragment(cells,c,meter)?;}
+            }
+        }
+    }
+    Ok(repaired)
+}

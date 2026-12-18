@@ -294,7 +294,7 @@ impl State {
                 continue;
             }
             let m = &p.world.tiles[0].metadata;
-            if m.areas.get("water").is_none_or(Vec::is_empty) && m.weirs.is_empty() {
+            if !m.has_water_overlay() {
                 continue;
             }
             ensure!(self.rows.len() < ROWS, "water retained row bound");
